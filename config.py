@@ -3,6 +3,12 @@
 #
 # 이 파일 하나에서 시스템 전체 설정을 관리합니다.
 # 새 지표 추가, BM 변경, 판정 기준 수정은 모두 여기서만 하면 됩니다.
+#
+# 변경 이력:
+#   2026-04-03  [add] CORR_RULES — 자산별 SPY 상관계수 판정 기준 추가
+#               [add] CORR_GROUP — 티커별 그룹 매핑 추가
+#               [add] PORTFOLIO_TICKERS — RSSY weight=0.10 유지 확정
+#                     (63일 -0.788 독립성 확인, 252일 모니터링 대상 등록)
 # ══════════════════════════════════════════════════════════════════════
 
 import os
@@ -82,9 +88,10 @@ MARKET_TICKERS = [
 # ──────────────────────────────────────────────
 
 PORTFOLIO_TICKERS = [
-    {"ticker": "QLD",  "weight": 0.25, "label_kr": "나스닥 2x 레버리지"},
+    {"ticker": "QLD",  "weight": 0.20, "label_kr": "나스닥 2x 레버리지"},
     {"ticker": "RSSB", "weight": 0.20, "label_kr": "주식+채권 스태킹"},
-    {"ticker": "EDV",  "weight": 0.15, "label_kr": "초장기 국채"},
+    {"ticker": "EDV",  "weight": 0.10, "label_kr": "초장기 국채"},
+    {"ticker": "RSSY", "weight": 0.10, "label_kr": "캐리"},
     {"ticker": "KMLM", "weight": 0.10, "label_kr": "추세추종"},
     {"ticker": "CTA",  "weight": 0.10, "label_kr": "추세추종+캐리"},
     {"ticker": "GDE",  "weight": 0.10, "label_kr": "주식+금"},
@@ -95,9 +102,39 @@ PORTFOLIO_TICKERS = [
     {"ticker": "RSP",  "weight": 0.00, "label_kr": "동일가중 S&P500"},
     {"ticker": "SGOV", "weight": 0.00, "label_kr": "단기채 (파킹)"},
     {"ticker": "RSST", "weight": 0.00, "label_kr": "주식+추세추종 (구 보유)"},
-    {"ticker": "RSSY", "weight": 0.00, "label_kr": "캐리 (구 보유)"},
     {"ticker": "QUAL", "weight": 0.00, "label_kr": "대형우량주"},
 ]
+
+# 자산별 SPY 롤링 상관계수 판정 기준
+CORR_RULES = {
+    "stacking": {   # RSSB, GDE, RSST — 주식 내장형 (스태킹 구조)
+        "normal":   (0.40, 0.85),
+        "caution":  (0.85, 0.90),   # 초과 시 경계
+        "danger_hi": 0.90,
+        "danger_lo": 0.40,
+    },
+    "alternative": {  # KMLM, RSSY, CTA — 순수 대체
+        "normal_max": 0.20,
+        "caution":    (0.20, 0.40),
+        "danger_hi":  0.40,
+    },
+    "regime_dependent": {  # EDV
+        "note": "레짐 판단 필요 — 단순 수치 기준 없음"
+    },
+}
+
+# 티커별 그룹 매핑
+CORR_GROUP = {
+    "RSSB": "stacking",
+    "GDE":  "stacking",
+    "RSST": "stacking",   # ← 추가. S&P500 100% + MF 100% 스태킹 자산
+    "KMLM": "alternative",
+    "RSSY": "alternative",
+    "CTA":  "alternative",
+    "EDV":  "regime_dependent",
+    "QLD":  "stacking",   # 레버리지 주식, 참고용
+    "AVUV": "stacking",   # 소형가치, 참고용
+}
 
 # ──────────────────────────────────────────────
 # BM (벤치마크) 설정

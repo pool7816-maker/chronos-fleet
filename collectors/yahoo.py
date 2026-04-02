@@ -8,6 +8,12 @@
 #   from collectors.yahoo import fetch_market, fetch_portfolio
 #   market = fetch_market()       # 시장 지표 전체
 #   port   = fetch_portfolio()    # 포트폴리오 ETF 전체
+#
+# 변경 이력:
+#   2026-04-03  .normalize() 추가 — timezone-aware 인덱스로 인한
+#               intersection() 실패 방지
+#               WTI 이상값 필터 추가 — 선물 롤오버 스파이크 방지
+#               월간 수익률 기준 수정 — iloc[0] → iloc[-22] (21 거래일)
 # ══════════════════════════════════════════════════════════════════════
 
 import numpy as np
@@ -30,14 +36,25 @@ def fetch_history(ticker: str, period: str = "1y") -> pd.Series | None:
         period : 기간 (예: "5d", "1y", "2y")
 
     Returns:
-        pandas Series (날짜 인덱스, 종가 값) 또는 None
+        pandas Series (날짜 인덱스 정규화됨) 또는 None
+
+    Note:
+        .normalize()로 timezone 정보를 제거합니다.
+        이렇게 해야 서로 다른 티커의 인덱스를 intersection()으로
+        안전하게 교차할 수 있습니다.
     """
     try:
-        t = yf.Ticker(ticker)
+        t    = yf.Ticker(ticker)
         hist = t.history(period=period)
         if hist.empty:
             return None
-        return hist["Close"]
+        closes = hist["Close"]
+        # ── timezone 제거 — date 레벨만 사용 ──────
+        # yfinance는 timezone-aware DatetimeIndex를 반환하는데,
+        # 티커마다 시간대가 다를 수 있어 intersection()이 실패할 수 있음.
+        # normalize()로 시간 부분을 00:00:00으로 통일 후 tz_localize(None)으로 제거.
+        closes.index = closes.index.normalize().tz_localize(None)
+        return closes
     except Exception as e:
         print(f"  [Yahoo] 수집 오류 ({ticker}): {e}")
         return None
@@ -69,6 +86,16 @@ def fetch_market() -> dict:
             )
             results[keyword] = {"price": price, "daily": daily}
             print(f"  {label_kr:15s} ({keyword}): {price}  ({daily:+.4f})")
+
+            # ── WTI 이상값 필터 ──────────────────
+            # 선물 롤오버 시점에 일시적으로 비정상 스파이크 발생 가능
+            # 실제 WTI 가격이 $20 미만이거나 $200 초과인 경우는 없음
+            if keyword == "WTI" and price is not None:
+                if price > 200 or price < 20:
+                    print(f"  ⚠️ WTI 이상값 감지 ({price:.2f}) — 저장 건너뜀")
+                    results[keyword] = {"price": None, "daily": None}
+                    continue
+
         else:
             results[keyword] = {"price": None, "daily": None}
             print(f"  {label_kr:15s} ({keyword}): ❌ 수집 실패")
@@ -95,7 +122,7 @@ def fetch_market() -> dict:
         print(f"  {'VIX 5일 평균':15s} (VIX_MA5): {vix_ma}")
 
     # ── USD/KRW Z-Score 계산 ─────────────────────
-    # 현재 환율이 과거 252일 대비 얼마나 높은지 표준편차로 측정
+    # 현재 환율이 과거 252 거래일 대비 얼마나 높은지 표준편차로 측정
     # Z-Score > 2.0 이면 역사적으로 높은 환율 수준 (위험)
     krw_closes = fetch_history("KRW=X", "2y")
     if krw_closes is not None and len(krw_closes) >= USDKRW_ZSCORE_WINDOW:
@@ -109,7 +136,9 @@ def fetch_market() -> dict:
             print(f"  {'환율 Z-Score':15s} (USDKRW_ZSCORE): {zscore}")
 
     # ── 주간/월간 수익률 계산 ────────────────────
-    # DXY, GLD, CPER, WTI, HYG의 1주(5거래일), 1개월(21거래일) 수익률
+    # DXY, GLD, CPER, WTI, HYG의 1주(5 거래일), 1개월(21 거래일) 수익률
+    # iloc[0] 대신 iloc[-22]를 사용 — 35d 요청 시 실제 행 수가
+    # 시장 휴장일에 따라 달라지므로 명시적 거래일 기준으로 계산
     return_targets = [
         ("DXY",  "DX-Y.NYB"),
         ("GLD",  "GLD"),
@@ -120,12 +149,17 @@ def fetch_market() -> dict:
     print("\n  [주간/월간 수익률]")
     for keyword, ticker in return_targets:
         closes = fetch_history(ticker, "35d")
-        if closes is not None and len(closes) >= 6:
+        if closes is not None and len(closes) >= 22:
             w = round((closes.iloc[-1] - closes.iloc[-6])  / closes.iloc[-6],  6)
-            m = round((closes.iloc[-1] - closes.iloc[0])   / closes.iloc[0],   6)
-            results[f"{keyword}_1W"] = {"price": w,    "daily": None}
-            results[f"{keyword}_1M"] = {"price": m,    "daily": None}
+            m = round((closes.iloc[-1] - closes.iloc[-22]) / closes.iloc[-22], 6)
+            results[f"{keyword}_1W"] = {"price": w, "daily": None}
+            results[f"{keyword}_1M"] = {"price": m, "daily": None}
             print(f"  {keyword:8s} 1주: {w:+.4f}  1개월: {m:+.4f}")
+        elif closes is not None and len(closes) >= 6:
+            # 데이터가 22개 미만이면 주간만 계산
+            w = round((closes.iloc[-1] - closes.iloc[-6]) / closes.iloc[-6], 6)
+            results[f"{keyword}_1W"] = {"price": w, "daily": None}
+            print(f"  {keyword:8s} 1주: {w:+.4f}  1개월: ❌ 데이터 부족")
 
     return results
 
@@ -136,18 +170,25 @@ def fetch_portfolio() -> dict:
     수익률(1M·3M·6M), 이동평균선(20·60·120·200일), 롤링 상관계수를 계산합니다.
 
     Returns:
-        {ticker: {price, ret_1M, ret_3M, ret_6M, sma20, sma20_status, ...}} 딕셔너리
+        {ticker: {price, ret_1M, ret_3M, ret_6M,
+                  sma20, sma20_status, ...,
+                  corr_21d, corr_63d, corr_252d}} 딕셔너리
+
+    Note:
+        상관계수는 거래일 기준 252일 (금융 1년 = 1 trading year) 사용.
+        Google Finance의 TODAY()-252(캘린더 기준)와 수치가 다를 수 있으나
+        거래일 기준이 금융 관례에 부합함.
     """
     print("\n[포트폴리오 ETF 분석]")
-    results     = {}
-    all_closes  = {}   # 상관계수 계산용 전체 데이터 보관
+    results    = {}
+    all_closes = {}   # 상관계수 계산용 전체 데이터 보관
 
     # ── ETF별 데이터 수집 및 계산 ───────────────
     for item in PORTFOLIO_TICKERS:
         ticker   = item["ticker"]
         label_kr = item.get("label_kr", ticker)
 
-        # 200일선 계산을 위해 최소 1년치 필요 → 2년 요청
+        # 200일선 + 252일 상관계수 계산을 위해 2년치 요청
         closes = fetch_history(ticker, "2y")
         if closes is None:
             print(f"  {ticker:6s}: ❌ 수집 실패")
@@ -157,7 +198,7 @@ def fetch_portfolio() -> dict:
         current = round(float(closes.iloc[-1]), 2)
         results[ticker] = {"price": current}
 
-        # 기간별 수익률 (1개월=21일, 3개월=63일, 6개월=126일)
+        # 기간별 수익률 (1개월=21 거래일, 3개월=63 거래일, 6개월=126 거래일)
         for days, label in [(21, "ret_1M"), (63, "ret_3M"), (126, "ret_6M")]:
             if len(closes) > days:
                 ret = round(
@@ -169,9 +210,8 @@ def fetch_portfolio() -> dict:
         for period, label_p in [(20, "sma20"), (60, "sma60"),
                                  (120, "sma120"), (200, "sma200")]:
             if len(closes) >= period:
-                sma     = round(float(closes.iloc[-period:].mean()), 2)
-                above   = closes.iloc[-1] > sma
-                # 이탈 수준에 따라 경고 강도 다르게 표시
+                sma   = round(float(closes.iloc[-period:].mean()), 2)
+                above = closes.iloc[-1] > sma
                 if above:
                     status = "✅ 추세 유지"
                 elif period == 20:
@@ -183,7 +223,7 @@ def fetch_portfolio() -> dict:
                 else:
                     status = "🚨 200선 붕괴(위험)"
 
-                results[ticker][label_p]            = sma
+                results[ticker][label_p]             = sma
                 results[ticker][f"{label_p}_status"] = status
 
         ret_1m = results[ticker].get("ret_1M", "-")
@@ -191,10 +231,11 @@ def fetch_portfolio() -> dict:
         print(f"  {ticker:6s} ({label_kr}): ${current}  1M:{ret_1m:>7}%  {sma_st}")
 
     # ── 롤링 상관계수 계산 (SPY 기준) ───────────
-    # SPY 대비 각 ETF의 21일·63일·252일 상관계수
-    # 높을수록 SPY와 동조화 → 분산 효과 약화
+    # 거래일 기준 21일·63일·252일 상관계수
+    # 금융 관례: 252 거래일 = 1 trading year
+    # .normalize()로 인덱스를 정규화했으므로 intersection()이 안전하게 작동함
     print("\n  [롤링 상관계수 vs SPY]")
-    spy_closes = all_closes.get("SPY")
+    spy_closes   = all_closes.get("SPY")
     corr_targets = ["RSSB", "KMLM", "EDV", "CTA", "RSST", "GDE", "RSSY"]
 
     if spy_closes is not None:
@@ -202,9 +243,11 @@ def fetch_portfolio() -> dict:
             if ticker not in all_closes:
                 continue
             etf_closes = all_closes[ticker]
-            # 두 시리즈의 공통 날짜만 사용
+
+            # 공통 거래일만 사용 — 상장일 차이·거래 정지일 등 처리
             common_idx = spy_closes.index.intersection(etf_closes.index)
             if len(common_idx) < 21:
+                print(f"  {ticker:6s}: ❌ 공통 데이터 부족 ({len(common_idx)}일)")
                 continue
 
             spy_c = spy_closes[common_idx]
@@ -219,6 +262,13 @@ def fetch_portfolio() -> dict:
                     if ticker in results:
                         results[ticker][label] = corr
                     print(f"  {ticker:6s} {label}: {corr:+.3f}")
+                else:
+                    # 데이터가 window보다 적으면 가용한 전체로 계산 후 표시
+                    corr = round(float(spy_c.corr(etf_c)), 3)
+                    if ticker in results:
+                        results[ticker][label] = corr
+                    print(f"  {ticker:6s} {label}: {corr:+.3f} "
+                          f"(⚠️ {len(common_idx)}일만 가용)")
 
     # ── RSP/SPY 시장내부 비율 계산 ──────────────
     # RSP(동일가중) / SPY(시가총액가중) 비율
