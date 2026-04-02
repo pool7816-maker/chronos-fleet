@@ -1,0 +1,244 @@
+# ══════════════════════════════════════════════════════════════════════
+# collectors/yahoo.py
+#
+# Yahoo Finance 지표 수집 모듈
+# 시장 지표, 포트폴리오 ETF, 파생 계산(구리/금 비율, USDKRW Z-Score 등)
+#
+# 사용법:
+#   from collectors.yahoo import fetch_market, fetch_portfolio
+#   market = fetch_market()       # 시장 지표 전체
+#   port   = fetch_portfolio()    # 포트폴리오 ETF 전체
+# ══════════════════════════════════════════════════════════════════════
+
+import numpy as np
+import yfinance as yf
+import pandas as pd
+from config import (
+    MARKET_TICKERS,
+    PORTFOLIO_TICKERS,
+    USDKRW_ZSCORE_WINDOW,
+    VIX_MA_PERIOD,
+)
+
+
+def fetch_history(ticker: str, period: str = "1y") -> pd.Series | None:
+    """
+    Yahoo Finance에서 종가 시계열을 가져옵니다.
+
+    Args:
+        ticker : Yahoo Finance 티커 (예: "^VIX", "QQQ")
+        period : 기간 (예: "5d", "1y", "2y")
+
+    Returns:
+        pandas Series (날짜 인덱스, 종가 값) 또는 None
+    """
+    try:
+        t = yf.Ticker(ticker)
+        hist = t.history(period=period)
+        if hist.empty:
+            return None
+        return hist["Close"]
+    except Exception as e:
+        print(f"  [Yahoo] 수집 오류 ({ticker}): {e}")
+        return None
+
+
+def fetch_market() -> dict:
+    """
+    config.py의 MARKET_TICKERS 기반으로 시장 지표를 수집합니다.
+    현재가, 일일등락, 파생 지표(구리/금 비율, VIX MA, USDKRW Z-Score)도 계산합니다.
+
+    Returns:
+        {keyword: {"price": float, "daily": float}} 딕셔너리
+        파생 지표는 {"price": float} 형태로 추가됨
+    """
+    print("\n[Yahoo 시장 지표 수집]")
+    results = {}
+
+    # ── 기본 시장 지표 수집 ──────────────────────
+    for item in MARKET_TICKERS:
+        keyword  = item["keyword"]
+        ticker   = item["ticker"]
+        label_kr = item.get("label_kr", keyword)
+
+        closes = fetch_history(ticker, "5d")
+        if closes is not None and len(closes) >= 2:
+            price = round(float(closes.iloc[-1]), 4)
+            daily = round(
+                (closes.iloc[-1] - closes.iloc[-2]) / closes.iloc[-2], 6
+            )
+            results[keyword] = {"price": price, "daily": daily}
+            print(f"  {label_kr:15s} ({keyword}): {price}  ({daily:+.4f})")
+        else:
+            results[keyword] = {"price": None, "daily": None}
+            print(f"  {label_kr:15s} ({keyword}): ❌ 수집 실패")
+
+    # ── 구리/금 비율 계산 ────────────────────────
+    # 경기 선행 지표: 구리가 금보다 강하면 경기 확장 신호
+    copper_closes = fetch_history("HG=F", "5d")  # 구리 선물
+    gold_closes   = fetch_history("GC=F", "5d")  # 금 선물
+
+    if copper_closes is not None and gold_closes is not None:
+        copper = float(copper_closes.iloc[-1])
+        gold   = float(gold_closes.iloc[-1])
+        if gold > 0:
+            ratio = round(copper / gold, 6)
+            results["COPPER_GOLD_RATIO"] = {"price": ratio, "daily": None}
+            print(f"  {'구리/금 비율':15s} (COPPER_GOLD_RATIO): {ratio}")
+
+    # ── VIX 5일 이동평균 계산 ────────────────────
+    # 단기 VIX 급등보다 추세를 보기 위해 MA 사용
+    vix_closes = fetch_history("^VIX", f"{VIX_MA_PERIOD + 5}d")
+    if vix_closes is not None and len(vix_closes) >= VIX_MA_PERIOD:
+        vix_ma = round(float(vix_closes.iloc[-VIX_MA_PERIOD:].mean()), 2)
+        results["VIX_MA5"] = {"price": vix_ma, "daily": None}
+        print(f"  {'VIX 5일 평균':15s} (VIX_MA5): {vix_ma}")
+
+    # ── USD/KRW Z-Score 계산 ─────────────────────
+    # 현재 환율이 과거 252일 대비 얼마나 높은지 표준편차로 측정
+    # Z-Score > 2.0 이면 역사적으로 높은 환율 수준 (위험)
+    krw_closes = fetch_history("KRW=X", "2y")
+    if krw_closes is not None and len(krw_closes) >= USDKRW_ZSCORE_WINDOW:
+        window_data = krw_closes.iloc[-USDKRW_ZSCORE_WINDOW:]
+        mean   = float(window_data.mean())
+        std    = float(window_data.std())
+        latest = float(krw_closes.iloc[-1])
+        if std > 0:
+            zscore = round((latest - mean) / std, 4)
+            results["USDKRW_ZSCORE"] = {"price": zscore, "daily": None}
+            print(f"  {'환율 Z-Score':15s} (USDKRW_ZSCORE): {zscore}")
+
+    # ── 주간/월간 수익률 계산 ────────────────────
+    # DXY, GLD, CPER, WTI, HYG의 1주(5거래일), 1개월(21거래일) 수익률
+    return_targets = [
+        ("DXY",  "DX-Y.NYB"),
+        ("GLD",  "GLD"),
+        ("CPER", "CPER"),
+        ("WTI",  "CL=F"),
+        ("HYG",  "HYG"),
+    ]
+    print("\n  [주간/월간 수익률]")
+    for keyword, ticker in return_targets:
+        closes = fetch_history(ticker, "35d")
+        if closes is not None and len(closes) >= 6:
+            w = round((closes.iloc[-1] - closes.iloc[-6])  / closes.iloc[-6],  6)
+            m = round((closes.iloc[-1] - closes.iloc[0])   / closes.iloc[0],   6)
+            results[f"{keyword}_1W"] = {"price": w,    "daily": None}
+            results[f"{keyword}_1M"] = {"price": m,    "daily": None}
+            print(f"  {keyword:8s} 1주: {w:+.4f}  1개월: {m:+.4f}")
+
+    return results
+
+
+def fetch_portfolio() -> dict:
+    """
+    config.py의 PORTFOLIO_TICKERS 기반으로 ETF 분석을 수행합니다.
+    수익률(1M·3M·6M), 이동평균선(20·60·120·200일), 롤링 상관계수를 계산합니다.
+
+    Returns:
+        {ticker: {price, ret_1M, ret_3M, ret_6M, sma20, sma20_status, ...}} 딕셔너리
+    """
+    print("\n[포트폴리오 ETF 분석]")
+    results     = {}
+    all_closes  = {}   # 상관계수 계산용 전체 데이터 보관
+
+    # ── ETF별 데이터 수집 및 계산 ───────────────
+    for item in PORTFOLIO_TICKERS:
+        ticker   = item["ticker"]
+        label_kr = item.get("label_kr", ticker)
+
+        # 200일선 계산을 위해 최소 1년치 필요 → 2년 요청
+        closes = fetch_history(ticker, "2y")
+        if closes is None:
+            print(f"  {ticker:6s}: ❌ 수집 실패")
+            continue
+
+        all_closes[ticker] = closes
+        current = round(float(closes.iloc[-1]), 2)
+        results[ticker] = {"price": current}
+
+        # 기간별 수익률 (1개월=21일, 3개월=63일, 6개월=126일)
+        for days, label in [(21, "ret_1M"), (63, "ret_3M"), (126, "ret_6M")]:
+            if len(closes) > days:
+                ret = round(
+                    (closes.iloc[-1] - closes.iloc[-days]) / closes.iloc[-days] * 100, 2
+                )
+                results[ticker][label] = ret
+
+        # 이동평균선 판정 (20·60·120·200일)
+        for period, label_p in [(20, "sma20"), (60, "sma60"),
+                                 (120, "sma120"), (200, "sma200")]:
+            if len(closes) >= period:
+                sma     = round(float(closes.iloc[-period:].mean()), 2)
+                above   = closes.iloc[-1] > sma
+                # 이탈 수준에 따라 경고 강도 다르게 표시
+                if above:
+                    status = "✅ 추세 유지"
+                elif period == 20:
+                    status = "⚠️ 20선 붕괴"
+                elif period == 60:
+                    status = "⚠️ 60선 붕괴(주의)"
+                elif period == 120:
+                    status = "🚨 120선 붕괴(위험)"
+                else:
+                    status = "🚨 200선 붕괴(위험)"
+
+                results[ticker][label_p]            = sma
+                results[ticker][f"{label_p}_status"] = status
+
+        ret_1m = results[ticker].get("ret_1M", "-")
+        sma_st = results[ticker].get("sma20_status", "")
+        print(f"  {ticker:6s} ({label_kr}): ${current}  1M:{ret_1m:>7}%  {sma_st}")
+
+    # ── 롤링 상관계수 계산 (SPY 기준) ───────────
+    # SPY 대비 각 ETF의 21일·63일·252일 상관계수
+    # 높을수록 SPY와 동조화 → 분산 효과 약화
+    print("\n  [롤링 상관계수 vs SPY]")
+    spy_closes = all_closes.get("SPY")
+    corr_targets = ["RSSB", "KMLM", "EDV", "CTA", "RSST", "GDE", "RSSY"]
+
+    if spy_closes is not None:
+        for ticker in corr_targets:
+            if ticker not in all_closes:
+                continue
+            etf_closes = all_closes[ticker]
+            # 두 시리즈의 공통 날짜만 사용
+            common_idx = spy_closes.index.intersection(etf_closes.index)
+            if len(common_idx) < 21:
+                continue
+
+            spy_c = spy_closes[common_idx]
+            etf_c = etf_closes[common_idx]
+
+            for window, label in [(21, "corr_21d"), (63, "corr_63d"),
+                                   (252, "corr_252d")]:
+                if len(common_idx) >= window:
+                    corr = round(float(
+                        spy_c.iloc[-window:].corr(etf_c.iloc[-window:])
+                    ), 3)
+                    if ticker in results:
+                        results[ticker][label] = corr
+                    print(f"  {ticker:6s} {label}: {corr:+.3f}")
+
+    # ── RSP/SPY 시장내부 비율 계산 ──────────────
+    # RSP(동일가중) / SPY(시가총액가중) 비율
+    # 낮아지면 대형주 쏠림 — 내부 건강도 악화 신호
+    rsp_closes = all_closes.get("RSP")
+    if rsp_closes is not None and spy_closes is not None:
+        common = rsp_closes.index.intersection(spy_closes.index)
+        if len(common) >= 1:
+            ratio = round(
+                float(rsp_closes[common].iloc[-1] /
+                      spy_closes[common].iloc[-1] * 100), 4
+            )
+            results["RSP_SPY_RATIO"] = {"price": ratio, "daily": None}
+            print(f"\n  RSP/SPY 비율: {ratio}%")
+
+    return results
+
+
+# ── 단독 실행 테스트 ──────────────────────────
+if __name__ == "__main__":
+    market    = fetch_market()
+    portfolio = fetch_portfolio()
+    print("\n[완료]")
