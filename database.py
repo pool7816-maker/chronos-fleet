@@ -8,8 +8,27 @@ from datetime import datetime
 import pytz
 
 import os
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-DB_PATH = os.path.join(BASE_DIR, "data", "chronos.db")
+
+# 구글 드라이브 DB 경로 (동기화용)
+# 드라이브 문자가 컴퓨터마다 다를 수 있으므로 자동 탐색
+def _find_db_path():
+    candidates = [
+        # 구글 드라이브 가능한 경로들
+        r"G:\내 드라이브\chronos-fleet-db\chronos.db",
+        r"G:\My Drive\chronos-fleet-db\chronos.db",
+        r"H:\내 드라이브\chronos-fleet-db\chronos.db",
+        r"H:\My Drive\chronos-fleet-db\chronos.db",
+        r"I:\내 드라이브\chronos-fleet-db\chronos.db",
+        r"I:\My Drive\chronos-fleet-db\chronos.db",
+    ]
+    for path in candidates:
+        if os.path.exists(os.path.dirname(path)):
+            return path
+    # 구글 드라이브 못 찾으면 로컬 fallback
+    BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+    return os.path.join(BASE_DIR, "data", "chronos.db")
+
+DB_PATH = _find_db_path()
 KST = pytz.timezone("Asia/Seoul")
 
 
