@@ -7,7 +7,9 @@ import os
 from datetime import datetime
 import pytz
 
-DB_PATH = "D:/chronos-fleet/data/chronos.db"
+import os
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+DB_PATH = os.path.join(BASE_DIR, "data", "chronos.db")
 KST = pytz.timezone("Asia/Seoul")
 
 
