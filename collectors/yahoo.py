@@ -226,9 +226,17 @@ def fetch_portfolio() -> dict:
                 results[ticker][label_p]             = sma
                 results[ticker][f"{label_p}_status"] = status
 
+        # 52주(252 거래일) 고점 대비 MDD 계산
+        if len(closes) >= 252:
+            peak = float(closes.iloc[-252:].max())
+        else:
+            peak = float(closes.max())
+        mdd = round((current - peak) / peak * 100, 2)
+        results[ticker]["mdd_52w"] = mdd
+
         ret_1m = results[ticker].get("ret_1M", "-")
         sma_st = results[ticker].get("sma20_status", "")
-        print(f"  {ticker:6s} ({label_kr}): ${current}  1M:{ret_1m:>7}%  {sma_st}")
+        print(f"  {ticker:6s} ({label_kr}): ${current}  1M:{ret_1m:>7}%  MDD:{mdd:>7}%  {sma_st}")
 
     # ── 롤링 상관계수 계산 (SPY 기준) ───────────
     # 거래일 기준 21일·63일·252일 상관계수

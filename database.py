@@ -166,8 +166,8 @@ def save_portfolio(date_str, portfolio_data):
                 (date, ticker, price, ret_1m, ret_3m, ret_6m,
                  sma20, sma20_st, sma60, sma60_st,
                  sma120, sma120_st, sma200, sma200_st,
-                 corr_21d, corr_63d, corr_252d)
-            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                 corr_21d, corr_63d, corr_252d, mdd_52w)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
         """, (
             date_str, ticker,
             d.get("price"),
@@ -177,6 +177,7 @@ def save_portfolio(date_str, portfolio_data):
             d.get("sma120"), d.get("sma120_status"),
             d.get("sma200"), d.get("sma200_status"),
             d.get("corr_21d"), d.get("corr_63d"), d.get("corr_252d"),
+            d.get("mdd_52w"),
         ))
 
     conn.commit()
@@ -297,3 +298,159 @@ if __name__ == "__main__":
     print("\n[최신 시장 지표]")
     for keyword, value, date in load_latest():
         print(f"  {keyword:25s}: {value}")
+
+
+        # ══════════════════════════════════════════════════════════════════════
+# 신규 테이블 4개 초기화 및 저장 함수 (Step 4)
+# ══════════════════════════════════════════════════════════════════════
+
+def init_new_tables():
+    """
+    regime_log, portfolio_holdings, action_log, hysteresis_state
+    테이블을 생성한다. 이미 존재하면 무시.
+    """
+    con = get_connection()
+    con.executescript("""
+        CREATE TABLE IF NOT EXISTS regime_log (
+            date               TEXT UNIQUE,
+            priority           INTEGER,
+            label              TEXT,
+            active_rule        TEXT,
+            qqq_mdd            REAL,
+            vix                REAL,
+            vix_ma5            REAL,
+            move               REAL,
+            hy_spread          REAL,
+            ig_spread          REAL,
+            sahm               REAL,
+            real_rate          REAL,
+            t10y2y             REAL,
+            tnx                REAL,
+            skew               REAL,
+            pc_equity          REAL,
+            fear_greed         REAL,
+            usdkrw_zscore      REAL,
+            qqq_sma20_status   TEXT,
+            qqq_sma60_status   TEXT,
+            macro_light        TEXT,
+            action_items       TEXT,
+            created_at         TEXT DEFAULT (datetime('now','localtime'))
+        );
+
+        CREATE TABLE IF NOT EXISTS portfolio_holdings (
+            date        TEXT,
+            ticker      TEXT,
+            weight_pct  REAL,
+            amount_krw  REAL,
+            memo        TEXT,
+            UNIQUE(date, ticker)
+        );
+
+        CREATE TABLE IF NOT EXISTS action_log (
+            date             TEXT,
+            suggested_action TEXT,
+            executed         INTEGER DEFAULT 0,
+            reason           TEXT,
+            memo             TEXT
+        );
+
+        CREATE TABLE IF NOT EXISTS hysteresis_state (
+            date         TEXT,
+            indicator    TEXT,
+            state        TEXT,
+            triggered_at TEXT,
+            UNIQUE(date, indicator)
+        );
+    """)
+    con.commit()
+    con.close()
+
+
+def save_hysteresis(date_str: str, hysteresis: dict) -> None:
+    """
+    히스테리시스 판정 결과를 hysteresis_state 테이블에 저장.
+
+    Args:
+        date_str   : 날짜 문자열 (YYYY-MM-DD)
+        hysteresis : {"VIX": "ACTIVE", "MOVE": "INACTIVE", ...}
+    """
+    con = get_connection()
+    for indicator, state in hysteresis.items():
+        # ACTIVE로 새로 전환된 경우 triggered_at 기록
+        cur = con.execute(
+            "SELECT state FROM hysteresis_state WHERE indicator=? ORDER BY date DESC LIMIT 1",
+            (indicator,)
+        )
+        prev = cur.fetchone()
+        triggered_at = None
+        if state == "ACTIVE" and (prev is None or prev[0] != "ACTIVE"):
+            triggered_at = date_str
+
+        con.execute("""
+            INSERT INTO hysteresis_state (date, indicator, state, triggered_at)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(date, indicator) DO UPDATE SET
+                state=excluded.state,
+                triggered_at=COALESCE(excluded.triggered_at, hysteresis_state.triggered_at)
+        """, (date_str, indicator, state, triggered_at))
+    con.commit()
+    con.close()
+
+
+def save_action_log(date_str: str, suggested_action: str,
+                    executed: int = 0, reason: str = "", memo: str = "") -> None:
+    """
+    매매 지시 이행 기록을 action_log 테이블에 저장.
+
+    Args:
+        date_str         : 날짜 문자열
+        suggested_action : 시스템 권장 행동
+        executed         : 이행 여부 (1=실행 / 0=미실행)
+        reason           : 미실행 사유
+        memo             : 메모
+    """
+    con = get_connection()
+    con.execute("""
+        INSERT INTO action_log (date, suggested_action, executed, reason, memo)
+        VALUES (?, ?, ?, ?, ?)
+    """, (date_str, suggested_action, executed, reason, memo))
+    con.commit()
+    con.close()
+
+
+def save_portfolio_holdings(date_str: str, holdings: list) -> None:
+    """
+    현재 보유 비중을 portfolio_holdings 테이블에 저장.
+
+    Args:
+        date_str : 날짜 문자열
+        holdings : [{"ticker": "QLD", "weight_pct": 20.0, "amount_krw": 0, "memo": ""}, ...]
+    """
+    con = get_connection()
+    for h in holdings:
+        con.execute("""
+            INSERT INTO portfolio_holdings (date, ticker, weight_pct, amount_krw, memo)
+            VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(date, ticker) DO UPDATE SET
+                weight_pct=excluded.weight_pct,
+                amount_krw=excluded.amount_krw,
+                memo=excluded.memo
+        """, (date_str, h["ticker"], h["weight_pct"],
+              h.get("amount_krw", 0), h.get("memo", "")))
+    con.commit()
+    con.close()
+    
+
+def migrate_portfolio_etf():
+    """
+    portfolio_etf 테이블에 mdd_52w 컬럼을 추가한다.
+    이미 존재하면 무시.
+    """
+    con = get_connection()
+    try:
+        con.execute("ALTER TABLE portfolio_etf ADD COLUMN mdd_52w REAL")
+        print("  컬럼 추가: mdd_52w REAL")
+    except Exception:
+        pass
+    con.commit()
+    con.close()
