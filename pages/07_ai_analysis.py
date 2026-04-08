@@ -1,0 +1,661 @@
+# ══════════════════════════════════════════════════════════════════════
+# pages/07_ai_analysis.py
+#
+# 크로노스 함대 — AI 분석 + 정보 장교실
+#
+# Tab 1: 시스템 분석 (Claude API 연동)
+#   ① 현재 전황 분석  ② 매매 타이밍 점검  ③ 월간 매매 리뷰
+#   ④ 딥바이 시뮬     ⑤ 세금 최적화
+#
+# Tab 2: 통합 정보 장교실
+#   Sub 1: 새 리포트 입력 (Bloomberg 등 외부 리포트 대조 분석)
+#   Sub 2: 심층 거시 검증 (8-Phase 레짐 검증)
+#   Sub 3: 외부 지성 아카이브
+#
+# 사용법:
+#   streamlit run app.py 후 사이드바에서 접근
+# ══════════════════════════════════════════════════════════════════════
+
+import json
+import requests
+import pandas as pd
+import streamlit as st
+from datetime import date, timedelta
+
+from database import DB_PATH, get_connection, get_anthropic_key
+
+st.title("🤖 AI 분석 + 정보 장교실")
+
+# ── API 키 확인 ───────────────────────────────
+ANTHROPIC_API_KEY = get_anthropic_key()
+if not ANTHROPIC_API_KEY:
+    st.error("⚠️ Anthropic API 키가 없습니다. secrets.json에 ANTHROPIC_API_KEY를 입력해주세요.")
+    st.stop()
+
+tab1, tab2 = st.tabs([
+    "🧠 시스템 분석",
+    "🏛️ 정보 장교실",
+])
+
+
+# ──────────────────────────────────────────────
+# 공통 헬퍼
+# ──────────────────────────────────────────────
+
+def _call_claude(system_prompt: str, user_prompt: str,
+                 model: str = "claude-haiku-4-5-20251001",
+                 max_tokens: int = 2000) -> str:
+    """
+    Claude API 호출.
+
+    Args:
+        system_prompt : 시스템 프롬프트
+        user_prompt   : 사용자 메시지
+        model         : 사용할 모델
+        max_tokens    : 최대 출력 토큰
+
+    Returns:
+        Claude 응답 텍스트
+    """
+    headers = {
+        "x-api-key":         ANTHROPIC_API_KEY,
+        "anthropic-version": "2023-06-01",
+        "content-type":      "application/json",
+    }
+    payload = {
+        "model":      model,
+        "max_tokens": max_tokens,
+        "system":     system_prompt,
+        "messages":   [{"role": "user", "content": user_prompt}],
+    }
+    try:
+        resp = requests.post(
+            "https://api.anthropic.com/v1/messages",
+            headers=headers,
+            json=payload,
+            timeout=60,
+        )
+        resp.raise_for_status()
+        data = resp.json()
+        return data["content"][0]["text"]
+    except requests.exceptions.Timeout:
+        return "⚠️ API 타임아웃. 잠시 후 다시 시도해주세요."
+    except Exception as e:
+        return f"⚠️ API 오류: {e}"
+
+
+def _get_latest_regime() -> dict:
+    """regime_log에서 최신 판정 결과 반환."""
+    try:
+        con = get_connection()
+        row = con.execute("""
+            SELECT date, priority, label, active_rule,
+                   qqq_mdd, vix, macro_light, vix_weather,
+                   gear_state, action_items
+            FROM regime_log ORDER BY date DESC LIMIT 1
+        """).fetchone()
+        con.close()
+        if not row:
+            return {}
+        return {
+            "date":         row[0],
+            "priority":     row[1],
+            "label":        row[2],
+            "active_rule":  row[3],
+            "qqq_mdd":      row[4],
+            "vix":          row[5],
+            "macro_light":  row[6],
+            "vix_weather":  row[7],
+            "gear_state":   row[8],
+            "action_items": json.loads(row[9]) if row[9] else [],
+        }
+    except Exception:
+        return {}
+
+
+def _get_latest_indicators() -> dict:
+    """market_indicators + manual_indicators에서 최신 지표 반환."""
+    keywords = [
+        "VIX", "MOVE", "SKEW", "HY_SPREAD", "SAHM_RULE",
+        "T10YIE", "T5YIE", "DFII10", "ICSA", "PPIACO",
+        "UMCSENT", "TNX", "T10Y2Y", "USDKRW_ZSCORE",
+        "PC_EQUITY", "GRID", "REAL_RATE", "DXY", "WTI", "GLD",
+    ]
+    result = {}
+    try:
+        con = get_connection()
+        for kw in keywords:
+            row = con.execute("""
+                SELECT value FROM market_indicators
+                WHERE keyword=? ORDER BY date DESC LIMIT 1
+            """, (kw,)).fetchone()
+            result[kw] = round(float(row[0]), 4) if row else None
+
+        # 수동 입력 지표
+        for kw in ["Bull-Bear Spread", "ISM_MANUFACTURING", "ISM_SERVICES", "BofA_FMS_CASH"]:
+            row = con.execute("""
+                SELECT value FROM manual_indicators
+                WHERE keyword=? ORDER BY date DESC LIMIT 1
+            """, (kw,)).fetchone()
+            result[kw] = round(float(row[0]), 2) if row else None
+        con.close()
+    except Exception:
+        pass
+    return result
+
+
+def _get_portfolio_status() -> dict:
+    """portfolio_holdings + portfolio_etf에서 현재 상태 반환."""
+    try:
+        con = get_connection()
+        holdings = {}
+        rows = con.execute("""
+            SELECT ticker, weight_pct FROM portfolio_holdings
+            WHERE date = (SELECT MAX(date) FROM portfolio_holdings)
+        """).fetchall()
+        for r in rows:
+            holdings[r[0]] = r[1]
+
+        etf_rets = {}
+        rows2 = con.execute("""
+            SELECT ticker, ret_1m, ret_3m, mdd_52w
+            FROM portfolio_etf
+            WHERE date = (SELECT MAX(date) FROM portfolio_etf)
+        """).fetchall()
+        for r in rows2:
+            etf_rets[r[0]] = {"ret_1m": r[1], "ret_3m": r[2], "mdd_52w": r[3]}
+        con.close()
+        return {"holdings": holdings, "etf_rets": etf_rets}
+    except Exception:
+        return {}
+
+
+def _build_situation_context() -> str:
+    """현재 전황 컨텍스트 문자열 생성 (API 프롬프트용)."""
+    regime    = _get_latest_regime()
+    indic     = _get_latest_indicators()
+    portfolio = _get_portfolio_status()
+
+    ctx = f"""=== 크로노스 함대 현재 전황 ({regime.get('date', 'N/A')}) ===
+
+[레짐 판정]
+- 상태: {regime.get('label', 'N/A')}
+- 발동 룰: {regime.get('active_rule', 'N/A')}
+- QQQ MDD: {f"{regime.get('qqq_mdd', 0)*100:.1f}%" if regime.get('qqq_mdd') else 'N/A'}
+- VIX: {regime.get('vix', 'N/A')} / 기상도: {regime.get('vix_weather', 'N/A')}
+- 거시 신호등: {regime.get('macro_light', 'N/A')} / 기어: {regime.get('gear_state', 'N/A')}
+
+[핵심 지표]
+- HY 스프레드: {indic.get('HY_SPREAD', 'N/A')}% / 샴룰: {indic.get('SAHM_RULE', 'N/A')}
+- MOVE: {indic.get('MOVE', 'N/A')} / SKEW: {indic.get('SKEW', 'N/A')}
+- Fear & Greed: {indic.get('GRID', 'N/A')} / PC_EQUITY: {indic.get('PC_EQUITY', 'N/A')}
+- ICSA: {indic.get('ICSA', 'N/A')} / T5YIE: {indic.get('T5YIE', 'N/A')}%
+- DFII10: {indic.get('DFII10', 'N/A')}% / PPIACO: {indic.get('PPIACO', 'N/A')}
+- Bull-Bear: {indic.get('Bull-Bear Spread', 'N/A')}% / BofA FMS: {indic.get('BofA_FMS_CASH', 'N/A')}%
+- ISM 제조업: {indic.get('ISM_MANUFACTURING', 'N/A')} / ISM 서비스: {indic.get('ISM_SERVICES', 'N/A')}
+
+[ETF 수익률 (1M/MDD)]"""
+
+    for ticker in ["QLD", "RSSB", "EDV", "KMLM", "CTA", "GDE", "RSSY", "AVUV"]:
+        r = portfolio.get("etf_rets", {}).get(ticker)
+        if r:
+            ctx += f"\n- {ticker}: 1M {r.get('ret_1m', 0):.1f}% / MDD {r.get('mdd_52w', 0):.1f}%"
+
+    action_items = regime.get("action_items", [])
+    if action_items:
+        ctx += "\n\n[시스템 매매 지시서]"
+        for item in action_items[:3]:
+            ctx += f"\n- [{item.get('action')}] {item.get('ticker')}: {item.get('reason', '')}"
+
+    return ctx
+
+
+# ── 공통 시스템 프롬프트 ──────────────────────
+SYSTEM_PROMPT = """당신은 크로노스 함대 투자 시스템의 AI 분석 참모입니다.
+
+핵심 원칙:
+1. Fact(시스템 지표)와 Narrative(외부 인사이트)를 철저히 분리하라
+2. 절대 헌법(0~4순위 룰)은 어떤 분석으로도 훼손할 수 없다
+3. 시스템이 판정한 룰은 재검토 대상이 아니며, 분석은 사령관 판단을 보조할 뿐이다
+4. 한국어로 명확하고 간결하게 답변하라
+5. 불필요한 서론 없이 바로 핵심부터 말하라
+
+포트폴리오 v5.0: QLD 20% / RSSB 20% / EDV 10% / CTA 10% / KMLM 10% / RSSY 10% / GDE 10% / AVUV 10%
+딥바이: 1단계(-10%) → 경보(-15%) → 2단계(-20%) → 3단계(-30%)
+Annex D 신호등: Green(샴<0.25 AND HY<3.5%) / Yellow(샴0.25~0.5 OR HY3.5~5%) / Red(샴≥0.5 OR HY≥6%)"""
+
+
+# ══════════════════════════════════════════════
+# Tab 1: 시스템 분석
+# ══════════════════════════════════════════════
+
+with tab1:
+    st.subheader("🧠 시스템 분석")
+    st.caption("현재 DB 데이터를 기반으로 Claude가 실시간 분석을 제공합니다.")
+
+    model_choice = st.selectbox(
+        "분석 모델",
+        ["claude-haiku-4-5-20251001", "claude-sonnet-4-6"],
+        format_func=lambda x: {
+            "claude-haiku-4-5-20251001": "Haiku 4.5 (빠름 / 저비용 ★추천)",
+            "claude-sonnet-4-6":         "Sonnet 4.6 (정밀 / 고품질)",
+        }.get(x, x),
+        key="ai_model"
+    )
+
+    st.markdown("---")
+
+    # ── ① 현재 전황 분석 ──────────────────────
+    with st.expander("① 현재 전황 분석", expanded=True):
+        st.caption("현재 레짐·지표·포트폴리오 상태를 종합 분석합니다.")
+        if st.button("🔍 전황 분석 실행", key="btn_situation"):
+            with st.spinner("Claude 분석 중..."):
+                ctx = _build_situation_context()
+                user_msg = f"""{ctx}
+
+위 데이터를 바탕으로 다음을 분석해주세요:
+1. 현재 레짐 종합 평가 (2~3문장)
+2. 주목해야 할 지표 TOP 3 (이유 포함)
+3. 포트폴리오 강점과 취약점
+4. 지금 당장 확인해야 할 행동 사항
+5. 향후 1~2주 모니터링 포인트"""
+                response = _call_claude(SYSTEM_PROMPT, user_msg, model_choice)
+            st.markdown(response)
+
+            # action_log 저장
+            try:
+                con = get_connection()
+                con.execute("""
+                    INSERT OR IGNORE INTO action_log (date, suggested_action, executed, memo)
+                    VALUES (?, '전황 분석', 0, ?)
+                """, (date.today().isoformat(), response[:300]))
+                con.commit()
+                con.close()
+            except Exception:
+                pass
+
+    # ── ② 매매 타이밍 점검 ────────────────────
+    with st.expander("② 매매 타이밍 점검"):
+        st.caption("시스템 매매 지시서를 기반으로 집행 타이밍을 점검합니다.")
+        if st.button("⏱️ 타이밍 점검 실행", key="btn_timing"):
+            with st.spinner("Claude 분석 중..."):
+                regime = _get_latest_regime()
+                ctx    = _build_situation_context()
+                user_msg = f"""{ctx}
+
+매매 타이밍을 점검해주세요:
+1. 시스템 매매 지시서 각 항목의 집행 적절성
+2. VIX 기상도({regime.get('vix_weather', 'N/A')})에서 자본 통제 상태
+3. QQQ SMA 안착 상황과 격발 조건 충족 여부
+4. SKEW/PC_EQUITY 옵션 시장 신호 해석
+5. 집행 시 주의사항
+
+⚠️ 절대 헌법(0~4순위 룰) 위반 행동은 제안 금지"""
+                response = _call_claude(SYSTEM_PROMPT, user_msg, model_choice)
+            st.markdown(response)
+
+    # ── ③ 월간 매매 리뷰 ──────────────────────
+    with st.expander("③ 월간 매매 리뷰"):
+        st.caption("지난 한 달간 매매 기록을 검토하고 개선점을 분석합니다.")
+        review_month = st.selectbox(
+            "리뷰 월",
+            [f"{date.today().year}-{m:02d}"
+             for m in range(date.today().month, 0, -1)][:6],
+            key="review_month"
+        )
+        if st.button("📋 월간 리뷰 실행", key="btn_monthly"):
+            with st.spinner("분석 중..."):
+                year, month = review_month.split("-")
+                try:
+                    con = get_connection()
+                    trades = con.execute("""
+                        SELECT date, ticker, action, quantity, price, amount_krw
+                        FROM trades WHERE date LIKE ?
+                        ORDER BY date
+                    """, (f"{year}-{month}%",)).fetchall()
+                    con.close()
+                except Exception:
+                    trades = []
+
+                trades_text = "\n".join([
+                    f"- {t[0]} {t[2]} {t[1]} {t[3]:.1f}주 @${t[4]:.2f}"
+                    for t in trades
+                ]) if trades else "해당 월 매매 기록 없음"
+
+                ctx = _build_situation_context()
+                user_msg = f"""[{review_month} 매매 기록]
+{trades_text}
+
+[현재 전황 참고]
+{ctx}
+
+월간 리뷰:
+1. 이번 달 매매 활동 요약
+2. 시스템 룰 준수 여부 (0~4순위 위반 여부)
+3. 잘된 점
+4. 개선 필요한 점
+5. 다음 달 주요 모니터링"""
+                response = _call_claude(SYSTEM_PROMPT, user_msg, model_choice, max_tokens=2500)
+            st.markdown(response)
+
+            if st.button("💾 투자 일지 저장", key="btn_save_review"):
+                try:
+                    con = get_connection()
+                    con.execute("""
+                        INSERT INTO trade_journal
+                        (date, review_type, intent, actual_result, lesson)
+                        VALUES (?, 'monthly', ?, ?, '(AI 자동 생성)')
+                    """, (date.today().isoformat(),
+                          f"{review_month} 월간 자동 리뷰", response[:1000]))
+                    con.commit()
+                    con.close()
+                    st.success("✅ 투자 일지에 저장됐습니다!")
+                except Exception as e:
+                    st.error(f"저장 실패: {e}")
+
+    # ── ④ 딥바이 시뮬 ─────────────────────────
+    with st.expander("④ 딥바이 시뮬 분석"):
+        st.caption("가정 MDD에서 딥바이 프로토콜 집행 시뮬레이션을 분석합니다.")
+        col_d1, col_d2 = st.columns(2)
+        with col_d1:
+            sim_mdd  = st.slider("가정 QQQ MDD (%)", -50, -5, -20, step=5, key="sim_mdd")
+        with col_d2:
+            sim_sgov = st.number_input("SGOV 실탄 (만원)", min_value=0,
+                                       value=1000, step=100, key="sim_sgov")
+
+        if st.button("🎯 딥바이 시뮬 실행", key="btn_deepsim"):
+            with st.spinner("시뮬레이션 분석 중..."):
+                regime = _get_latest_regime()
+                indic  = _get_latest_indicators()
+                user_msg = f"""딥바이 프로토콜 시뮬레이션:
+- 가정 QQQ MDD: {sim_mdd}%
+- SGOV 실탄: {sim_sgov}만원
+- 거시 신호등: {regime.get('macro_light', 'N/A')}
+- HY 스프레드: {indic.get('HY_SPREAD', 'N/A')}% / 샴룰: {indic.get('SAHM_RULE', 'N/A')}
+- VIX: {regime.get('vix', 'N/A')}
+
+분석:
+1. {sim_mdd}% MDD 발동 시 해당 단계 및 행동 지침
+2. Annex D 신호등 판정 (Green/Yellow/Red) + 선발대 무기
+3. {sim_sgov}만원 실탄 단계별 배분 (구체적 금액)
+4. 위기 알파 수확 대상 자산
+5. 충돌 룰 및 주의사항"""
+                response = _call_claude(SYSTEM_PROMPT, user_msg, model_choice)
+            st.markdown(response)
+
+    # ── ⑤ 세금 최적화 ─────────────────────────
+    with st.expander("⑤ 세금 최적화 분석"):
+        st.caption("현재 포지션에서 세금 추수(TLH) 기회를 분석합니다.")
+        if st.button("💰 세금 최적화 실행", key="btn_tax"):
+            with st.spinner("세금 분석 중..."):
+                portfolio    = _get_portfolio_status()
+                current_year = date.today().year
+                try:
+                    con      = get_connection()
+                    realized = con.execute("""
+                        SELECT SUM(CASE WHEN action='SELL'
+                               THEN amount_krw ELSE -amount_krw END)
+                        FROM trades WHERE date LIKE ?
+                    """, (f"{current_year}%",)).fetchone()[0] or 0
+                    con.close()
+                except Exception:
+                    realized = 0
+
+                etf_rets    = portfolio.get("etf_rets", {})
+                loss_assets = {t: r for t, r in etf_rets.items()
+                               if r.get("mdd_52w") and r["mdd_52w"] < -5}
+
+                user_msg = f"""{current_year}년 세금 최적화 분석:
+- 실현 손익 추정: {realized/10000:.0f}만원
+- 250만원 공제 여유: {max(0, (2_500_000-realized))/10000:.0f}만원
+- 세율: 22%
+
+손실 포지션 (TLH 후보):
+{json.dumps({t: f"MDD {r.get('mdd_52w',0):.1f}%" for t, r in loss_assets.items()}, ensure_ascii=False)}
+
+포트폴리오:
+{json.dumps(portfolio.get('holdings', {}), ensure_ascii=False)}
+
+분석:
+1. 올해 세금 납부 예상액
+2. TLH 실행 가능한 자산 목록
+3. TLH 절세 효과 (구체적 금액)
+4. TLH 주의사항 (전시 여부, 재매수 타이밍)
+5. 12월 연말 전략"""
+                response = _call_claude(SYSTEM_PROMPT, user_msg, model_choice, max_tokens=1500)
+            st.markdown(response)
+
+
+# ══════════════════════════════════════════════
+# Tab 2: 정보 장교실
+# ══════════════════════════════════════════════
+
+with tab2:
+    st.subheader("🏛️ 통합 정보 장교실")
+    st.caption("외부 리포트를 붙여넣으면 Claude가 시스템과 대조 분석합니다.")
+
+    # external_intelligence 테이블 생성
+    try:
+        con = get_connection()
+        con.execute("""
+            CREATE TABLE IF NOT EXISTS external_intelligence (
+                id               INTEGER PRIMARY KEY AUTOINCREMENT,
+                date             TEXT NOT NULL,
+                source           TEXT,
+                report_type      TEXT,
+                raw_text         TEXT,
+                claude_summary   TEXT,
+                conflict_flag    INTEGER DEFAULT 0,
+                conflict_reason  TEXT,
+                regime_snapshot  TEXT,
+                created_at       TEXT DEFAULT (datetime('now','localtime'))
+            )
+        """)
+        con.commit()
+        con.close()
+    except Exception as e:
+        st.error(f"테이블 생성 실패: {e}")
+
+    intel_mode = st.radio(
+        "모드",
+        ["📥 새 리포트 입력", "🔭 심층 거시 검증", "📚 아카이브"],
+        horizontal=True,
+        key="intel_mode"
+    )
+
+    # ── Sub 1: 새 리포트 입력 ─────────────────
+    if intel_mode == "📥 새 리포트 입력":
+        st.markdown("**외부 리포트 → Claude 대조 분석**")
+
+        col_r1, col_r2 = st.columns(2)
+        with col_r1:
+            report_source = st.selectbox(
+                "출처",
+                ["Bloomberg", "MacroCompass", "Chartstorm", "WSJ", "FT", "기타"],
+                key="intel_source"
+            )
+        with col_r2:
+            report_type = st.selectbox(
+                "유형",
+                ["daily", "weekly", "monthly"],
+                format_func=lambda x: {"daily": "일간", "weekly": "주간",
+                                       "monthly": "월간"}.get(x, x),
+                key="intel_type"
+            )
+
+        raw_text = st.text_area(
+            "리포트 원문 붙여넣기",
+            height=200,
+            placeholder="Bloomberg, MacroCompass, Chartstorm 등 내용을 붙여넣으세요...",
+            key="intel_raw"
+        )
+
+        analysis_focus = st.multiselect(
+            "분석 집중 항목",
+            ["거시 지표 충돌 여부", "위성 계좌 아이디어", "레짐 판단 검증",
+             "딥바이 타이밍", "인플레/침체 시그널", "채권 시장 분석"],
+            default=["거시 지표 충돌 여부", "레짐 판단 검증"],
+            key="intel_focus"
+        )
+
+        if st.button("🔍 대조 분석 실행", key="btn_intel") and raw_text:
+            with st.spinner("분석 중..."):
+                ctx       = _build_situation_context()
+                focus_str = " / ".join(analysis_focus)
+
+                user_msg = f"""외부 리포트를 크로노스 함대 시스템과 대조 분석:
+
+[외부 리포트 ({report_source} / {report_type})]
+{raw_text}
+
+[현재 전황]
+{ctx}
+
+분석 집중: {focus_str}
+
+1. 리포트 핵심 주장 요약 (3줄)
+2. 시스템 판정과의 일치/충돌 여부
+3. 충돌 시 사령관 판단 기준 제안
+4. 예의주시 지표 (시스템 반영 후보)
+5. 위성 계좌 아이디어 (있다면)
+
+⚠️ 외부 Narrative가 절대 헌법(0~4순위 룰)을 훼손하면 명확히 경고하세요."""
+
+                response = _call_claude(SYSTEM_PROMPT, user_msg, model_choice, max_tokens=2000)
+
+            conflict = 1 if ("충돌" in response and
+                             ("경고" in response or "위배" in response)) else 0
+
+            if conflict:
+                st.warning("⚠️ 시스템과 충돌이 감지됐습니다. 주의 깊게 확인하세요.")
+            st.markdown(response)
+
+            # DB 저장
+            try:
+                regime = _get_latest_regime()
+                con    = get_connection()
+                con.execute("""
+                    INSERT INTO external_intelligence
+                    (date, source, report_type, raw_text,
+                     claude_summary, conflict_flag, regime_snapshot)
+                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                """, (
+                    date.today().isoformat(), report_source, report_type,
+                    raw_text[:2000], response[:2000], conflict,
+                    json.dumps(regime, ensure_ascii=False)[:500],
+                ))
+                con.commit()
+                con.close()
+                st.success("✅ 아카이브에 저장됐습니다.")
+            except Exception as e:
+                st.error(f"저장 실패: {e}")
+
+    # ── Sub 2: 심층 거시 검증 ─────────────────
+    elif intel_mode == "🔭 심층 거시 검증":
+        st.markdown("**8-Phase 레짐 검증 + 거시 시나리오 분석**")
+        st.caption("Sonnet 4.6 사용을 권장합니다.")
+
+        scenario = st.selectbox(
+            "검증할 시나리오",
+            ["현재 국면 판정 검증 (8-Phase)",
+             "인플레/스태그 심화 시나리오",
+             "침체 확정 시나리오",
+             "연준 피벗 시나리오",
+             "블랙스완 시나리오 (VIX 60+)"],
+            key="macro_scenario"
+        )
+
+        if st.button("🔭 거시 검증 실행", key="btn_macro"):
+            with st.spinner("거시 분석 중... (Sonnet 사용 시 10~20초)"):
+                ctx       = _build_situation_context()
+                phase_ref = """
+[8-Phase 기준]
+① 초기 회복: ISM 49→51 OR ICSA 고점-20% OR QQQ 200일선 상향
+② 순항 확장: VIX 15~20 AND HY 3~4% AND 샴룰<0.1
+③ 과열 경계: AAII Bull-Bear +30% AND BofA 현금<3.5%
+④ 인플레 초입: PPI 4% 돌파 OR WTI 1M +10~15%
+⑤ 인플레 심화: DFII10 2.0% 돌파 OR BEI 2.7% OR MOVE 115
+⑥ 스태그 초입: WTI +15% AND ISM 50~53
+⑦ 스태그 심화: ICSA 280K+ AND HY 4%+ AND ISM 47↓
+⑧ 침체 확정: 샴룰 0.5+ AND HY 5%+ AND CB LEI 6개월↓"""
+
+                user_msg = f"""'{scenario}' 거시 검증:
+
+{ctx}
+{phase_ref}
+
+1. '{scenario}' 시나리오에서 현재 데이터 포지션
+2. 현재 8-Phase 국면 판정 (가장 가까운 국면 + 이유)
+3. 시나리오 현실화 시 포트폴리오 영향
+4. v5.0 사전 대응 전략
+5. 선행 지표 TOP 3"""
+
+                response = _call_claude(SYSTEM_PROMPT, user_msg,
+                                        "claude-sonnet-4-6", max_tokens=2500)
+            st.markdown(response)
+
+    # ── Sub 3: 아카이브 ───────────────────────
+    elif intel_mode == "📚 아카이브":
+        st.markdown("**외부 지성 아카이브**")
+
+        try:
+            con      = get_connection()
+            df_intel = pd.read_sql_query("""
+                SELECT id, date, source, report_type,
+                       conflict_flag, claude_summary, created_at
+                FROM external_intelligence
+                ORDER BY date DESC LIMIT 50
+            """, con)
+            con.close()
+
+            if df_intel.empty:
+                st.info("저장된 리포트가 없습니다. '새 리포트 입력'에서 시작하세요.")
+            else:
+                c1, c2, c3 = st.columns(3)
+                with c1:
+                    st.metric("총 리포트", f"{len(df_intel)}건")
+                with c2:
+                    conflict_cnt = int(df_intel["conflict_flag"].sum())
+                    st.metric("충돌 감지", f"{conflict_cnt}건",
+                              delta=f"{conflict_cnt}건 주의" if conflict_cnt else None,
+                              delta_color="inverse")
+                with c3:
+                    st.metric("최근 입력", df_intel["date"].iloc[0])
+
+                st.markdown("---")
+
+                src_filter = st.selectbox(
+                    "출처 필터",
+                    ["전체"] + df_intel["source"].dropna().unique().tolist(),
+                    key="archive_src"
+                )
+                df_show = df_intel if src_filter == "전체" else \
+                          df_intel[df_intel["source"] == src_filter]
+
+                df_disp = df_show[["id", "date", "source",
+                                   "report_type", "conflict_flag"]].copy()
+                df_disp.columns = ["ID", "날짜", "출처", "유형", "충돌"]
+                df_disp["충돌"] = df_disp["충돌"].map({0: "✅", 1: "⚠️ 충돌"})
+                st.dataframe(df_disp, use_container_width=True, hide_index=True)
+
+                st.markdown("**상세 보기**")
+                sel_id = st.number_input("ID", min_value=1, step=1, key="intel_sel_id")
+                if st.button("📖 보기", key="intel_view_btn"):
+                    con  = get_connection()
+                    row  = con.execute(
+                        "SELECT * FROM external_intelligence WHERE id=?",
+                        (sel_id,)
+                    ).fetchone()
+                    con.close()
+                    if row:
+                        st.markdown(f"**{row[1]}** | {row[2]} | "
+                                    f"{'⚠️ 충돌' if row[6] else '✅ 일치'}")
+                        st.markdown("**원문 (일부):**")
+                        st.text((row[4] or "")[:500])
+                        st.markdown("**Claude 분석:**")
+                        st.markdown(row[5] or "")
+                    else:
+                        st.warning(f"ID {sel_id}를 찾을 수 없습니다.")
+
+        except Exception as e:
+            st.error(f"아카이브 로드 실패: {e}")

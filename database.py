@@ -475,3 +475,27 @@ def migrate_portfolio_etf():
         pass
     con.commit()
     con.close()
+
+def get_anthropic_key() -> str | None:
+    """secrets.json에서 Anthropic API 키를 읽어 반환."""
+    try:
+        secrets_path = os.path.join(os.path.dirname(DB_PATH), "secrets.json")
+        if os.path.exists(secrets_path):
+            import json
+            with open(secrets_path, encoding="utf-8") as f:
+                s = json.load(f)
+            return s.get("ANTHROPIC_API_KEY") or None
+    except Exception:
+        return None 
+
+def get_gemini_key() -> str | None:
+    """secrets.json에서 Gemini API 키를 읽어 반환."""
+    try:
+        secrets_path = os.path.join(os.path.dirname(DB_PATH), "secrets.json")
+        if os.path.exists(secrets_path):
+            import json
+            with open(secrets_path, encoding="utf-8") as f:
+                s = json.load(f)
+            return s.get("GEMINI_API_KEY") or None
+    except Exception:
+        return None       
