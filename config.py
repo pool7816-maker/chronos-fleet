@@ -61,7 +61,7 @@ FRED_INDICATORS = [
     {"keyword": "DFII10",    "series": "DFII10",         "limit": 1, "label_kr": "실질금리(10Y TIPS)"},
     {"keyword": "T5YIE",     "series": "T5YIE",          "limit": 1, "label_kr": "기대인플레이션(5Y BEI)"},
     {"keyword": "PPIACO",    "series": "PPIACO",         "limit": 1, "label_kr": "PPI (전체)"},
-    {"keyword": "PCE",       "series": "DPCERX1M086SBEA","limit": 1, "label_kr": "PCE 물가 (실질)"},
+    {"keyword": "PCE", "series": "PCEPI", "limit": 1, "label_kr": "PCE 물가지수"},
     # ── v4.1 신규 2순위 ────────────────────────
     {"keyword": "TEDRATE",   "series": "TEDRATE",        "limit": 1, "label_kr": "TED 스프레드"},
     {"keyword": "USSLIND",   "series": "USSLIND",        "limit": 1, "label_kr": "경기선행지수(CB LEI)"},
