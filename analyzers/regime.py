@@ -23,7 +23,7 @@
 import sqlite3
 import json
 from datetime import date
-from database import DB_PATH   # ← 이 줄 추가
+from database import DB_PATH, save_hysteresis   # ← 이 줄 추가
 from config import (
     MDD_LEVELS,                # ← DB_PATH 제거
     PORTFOLIO_TICKERS,
@@ -855,6 +855,9 @@ def run_regime() -> dict:
         "action_items":      action_items,
         "hysteresis":        hysteresis,
     }
+
+    # 히스테리시스 상태 저장
+    save_hysteresis(today, hysteresis)
 
     # ── regime_log 저장 ────────────────────────
     _save_regime_log(result)

@@ -30,6 +30,19 @@ from analyzers.regime import run_regime
 from database import load_latest, save_action_log, DB_PATH
 from config import PORTFOLIO_TICKERS, MDD_LEVELS, GEAR_STATES
 
+def _get_skew_from_pc():
+    """SKEW는 put_call_history 테이블에서 조회"""
+    try:
+        con = sqlite3.connect(DB_PATH)
+        cur = con.execute(
+            "SELECT skew FROM put_call_history ORDER BY date DESC LIMIT 1"
+        )
+        row = cur.fetchone()
+        con.close()
+        return float(row[0]) if row and row[0] else None
+    except Exception:
+        return None
+
 # ── 30분 자동 갱신 ───────────────────────────
 st_autorefresh(interval=30 * 60 * 1000, key="dashboard_refresh")
 
@@ -492,8 +505,8 @@ card_data = [
     ("MOVE",         indicators.get("MOVE"),       _state("MOVE"),       None),
     ("HY 스프레드",   indicators.get("HY_SPREAD"),  _state("HY_SPREAD"),  None),
     ("샴룰",          indicators.get("SAHM_RULE"),  _state("SAHM_RULE"),  None),
-    ("Fear & Greed", indicators.get("FEAR_GREED"), "normal",             None),
-    ("SKEW",         indicators.get("SKEW"),       _state("SKEW"),       None),
+    ("Fear & Greed", indicators.get("GRID"),       "normal",              None),
+    ("SKEW",         indicators.get("SKEW") or _get_skew_from_pc(), _state("SKEW"), None),
     ("10Y 금리",      indicators.get("TNX"),        _state("TNX"),        None),
     ("실질금리",      indicators.get("REAL_RATE"),  "normal",             None),
 ]

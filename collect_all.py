@@ -19,12 +19,13 @@ from collectors.fred        import fetch_all as fred_fetch_all
 from collectors.yahoo       import fetch_market, fetch_portfolio
 from collectors.cboe        import fetch_all as cboe_fetch_all
 from collectors.fear_greed  import fetch_all as fg_fetch_all
-from database               import (
+from database import (
     init_db,
     save_indicators,
     save_portfolio,
     save_put_call,
     save_qqq_sma,
+    get_connection,
 )
 from analyzers.sma          import check_qqq_sma
 from config                 import TIMEZONE
@@ -82,6 +83,17 @@ def collect_all(save_to_db: bool = True) -> dict:
         print("[DB 저장 시작]")
         init_db()
         save_indicators(today, fred_data, yahoo_data, fg_data)
+
+        # SKEW를 market_indicators에도 저장 (히스테리시스 판정용)
+        if cboe_data.get("SKEW"):
+            con = get_connection()
+            con.execute(
+                "INSERT OR REPLACE INTO market_indicators (date, keyword, value) VALUES (?, 'SKEW', ?)",
+                (today, cboe_data["SKEW"])
+            )
+            con.commit()
+            con.close()
+
         save_portfolio(today, portfolio_data)
         save_put_call(today, cboe_data)
         save_qqq_sma(today, sma_data)
