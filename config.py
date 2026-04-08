@@ -248,6 +248,22 @@ BUFFER_INDICATORS = [
         ],
         "normal": "🟢 정상"
     },
+    {
+        "keyword": "ICSA", "label_kr": "주간 실업급여 청구", "direction": "above",
+        "tiers": [
+            {"label": "🔴 위험",  "enter": 280000, "exit": 265000},
+            {"label": "🟡 주의",  "enter": 260000, "exit": 245000},
+        ],
+        "normal": "🟢 정상"
+    },
+    {
+        "keyword": "T5YIE", "label_kr": "5Y 기대인플레이션", "direction": "above",
+        "tiers": [
+            {"label": "🔴 위험",  "enter": 2.8, "exit": 2.6},
+            {"label": "🟡 주의",  "enter": 2.5, "exit": 2.3},
+        ],
+        "normal": "🟢 정상"
+    },
 ]
 
 # ──────────────────────────────────────────────

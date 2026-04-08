@@ -571,7 +571,7 @@ def _build_action_items(priority: int, qqq_mdd: float | None,
             # -15% 경보 (Level 1.5): 관찰 모드
             items.append({
                 "action": "WATCH", "ticker": "방어자산",
-                "reason": f"QQQ MDD {mdd_pct:.1f}% — [경보] -15% 구간 진입. 위기 알파 수확 대기.",
+                "reason": f"QQQ MDD {mdd_pct:.1f}% — [경보] -15% 구간. 1단계 룰 계속 유지. 위기 알파(KMLM/CTA/EDV) 수확 타이밍 모니터링. 신규 매수/매도 없음.",
                 "weapon": None,
             })
         else:
@@ -787,7 +787,7 @@ def run_regime() -> dict:
         if qqq_mdd <= MDD_LEVELS["level_alert"]:
             mdd_alert = True
             label = "🟠 경보 — Level 1.5 (-15%)"
-            active_rule = f"경보 — QQQ MDD {qqq_mdd*100:.1f}% (위기 알파 모니터링 구간)"
+            active_rule = f"경보 — QQQ MDD {qqq_mdd*100:.1f}% (1단계 룰 유지 + 위기 알파 모니터링. 신규 룰 없음)"
             
     # 2단계: QQQ MDD -20% 돌파
     if qqq_mdd is not None and qqq_mdd <= MDD_LEVELS["level2"]:
