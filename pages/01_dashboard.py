@@ -1,19 +1,34 @@
 # ══════════════════════════════════════════════════════════════════════
 # pages/01_dashboard.py
 #
-# 크로노스 함대 — 현재 전황판
-# DEFCON 상태판 / 매매 지시서 / 시장 지표 카드 / ETF 현황
+# 크로노스 함대 — 현재 전황판 v4.0
+# DEFCON / VIX기상도 / 기어상태 / 격발단계 / 딥바이게이지
+# 위기알파 / SEMI신호 / 역VIX / 컷로스 / 매매지시서 / 지표카드 / ETF현황
 #
-# 사용법:
-#   streamlit run app.py 후 사이드바에서 접근
+# 변경 이력:
+#   v4.0  2026-04-08  VIX 기상도 배너 추가
+#                     기어 상태 패널 추가
+#                     격발 단계 현황판 추가 (-15% 경보 포함)
+#                     딥바이 게이지 추가
+#                     위기 알파 현황 추가
+#                     딥바이 탄약 현황 추가
+#                     히스테리시스 경보 요약 추가
+#                     SEMI 신호 현황 추가
+#                     역VIX 트리거 상태 추가
+#                     QLD 컷로스 상태 추가
+#                     이행 체크박스 → 04_trades 자동 연동
 # ══════════════════════════════════════════════════════════════════════
 
+import sqlite3
+import pandas as pd
 import streamlit as st
 from streamlit_autorefresh import st_autorefresh
+from datetime import date
+
 from collect_all import collect_all
 from analyzers.regime import run_regime
-from database import load_latest, save_action_log
-from datetime import date
+from database import load_latest, save_action_log, DB_PATH
+from config import PORTFOLIO_TICKERS, MDD_LEVELS, GEAR_STATES
 
 # ── 30분 자동 갱신 ───────────────────────────
 st_autorefresh(interval=30 * 60 * 1000, key="dashboard_refresh")
@@ -39,46 +54,368 @@ st.markdown("---")
 with st.spinner("레짐 판정 중..."):
     regime = run_regime()
 
+# 자주 쓰는 값 추출
+priority     = regime["priority"]
+label        = regime["label"]
+active_rule  = regime["active_rule"]
+macro_light  = regime["macro_light"]
+qqq_mdd      = regime["qqq_mdd"]
+vix          = regime["vix"]
+vix_weather  = regime["vix_weather"]
+gear_state   = regime["gear_state"]
+semi         = regime["semi_signals"]
+cutloss      = regime["cutloss"]
+reverse_vix  = regime["reverse_vix"]
+extreme_fear = regime["extreme_fear"]
+mdd_alert    = regime["mdd_alert"]
+hysteresis   = regime["hysteresis"]
+action_items = regime["action_items"]
+today_str    = date.today().isoformat()
+
 # ══════════════════════════════════════════════
 # ① DEFCON 상태판
 # ══════════════════════════════════════════════
 
-priority    = regime["priority"]
-label       = regime["label"]
-active_rule = regime["active_rule"]
-macro_light = regime["macro_light"]
-qqq_mdd     = regime["qqq_mdd"]
-vix         = regime["vix"]
-
-# 배경 색상
 color_map = {
-    0: "#fff3cd",  # 노랑
-    1: "#f8d7da",  # 빨강
-    2: "#f8d7da",
-    3: "#ffe5cc",  # 주황
-    4: "#d4edda",  # 초록
+    0: ("#fff3cd", "#856404"),
+    1: ("#f8d7da", "#721c24"),
+    2: ("#f8d7da", "#721c24"),
+    3: ("#ffe5cc", "#7d4200"),
+    4: ("#d4edda", "#155724"),
 }
-bg = color_map.get(priority, "#ffffff")
+bg, fg = color_map.get(priority, ("#ffffff", "#000000"))
+
+macro_emoji = {"green": "🟢 Green", "yellow": "🟡 Yellow",
+               "yellow_deep": "🟡 Yellow 심화", "red": "🔴 Red"}
 
 st.markdown(f"""
-<div style="background:{bg}; padding:20px; border-radius:12px; margin-bottom:16px;">
+<div style="background:{bg}; color:{fg}; padding:20px; border-radius:12px; margin-bottom:8px;">
     <h2 style="margin:0">{label}</h2>
     <p style="margin:6px 0 0; font-size:15px">{active_rule}</p>
-    <p style="margin:4px 0 0; font-size:13px; color:#555">
-        QQQ MDD: {f"{qqq_mdd*100:.1f}%" if qqq_mdd is not None else "N/A"} &nbsp;|&nbsp;
-        VIX: {f"{vix:.2f}" if vix is not None else "N/A"} &nbsp;|&nbsp;
-        거시 신호등: {"🟢 Green" if macro_light=="green" else "🟡 Yellow" if macro_light=="yellow" else "🔴 Red"}
+    <p style="margin:4px 0 0; font-size:13px; opacity:0.8">
+        QQQ MDD: <b>{f"{qqq_mdd*100:.1f}%" if qqq_mdd else "N/A"}</b> &nbsp;|&nbsp;
+        VIX: <b>{f"{vix:.2f}" if vix else "N/A"}</b> &nbsp;|&nbsp;
+        거시 신호등: <b>{macro_emoji.get(macro_light, macro_light)}</b>
     </p>
 </div>
 """, unsafe_allow_html=True)
 
 # ══════════════════════════════════════════════
-# ② 매매 지시서
+# ② VIX 기상도 배너 (v4.0 신설)
+# ══════════════════════════════════════════════
+
+weather_cfg = {
+    "cruise":        ("🟢", "순항", "#d4edda", "#155724",
+                      "평시 적립 정상 가동 — 승자독식 보급"),
+    "caution":       ("🟡", "경계", "#fff3cd", "#856404",
+                      "듀얼 모멘텀 자본 통제 — 1위 자산 50% / SGOV 50%"),
+    "storm":         ("🔴", "태풍", "#f8d7da", "#721c24",
+                      "신규 매수 원칙적 중지 — 딥바이 격발 조건 대기"),
+    "counterattack": ("🔵", "반격", "#cce5ff", "#004085",
+                      "QQQ 이평선 돌파 + VIX 하락 — SGOV 분할 스위칭"),
+}
+w_icon, w_label, w_bg, w_fg, w_desc = weather_cfg.get(
+    vix_weather, ("⚪", "불명", "#f8f9fa", "#333", "")
+)
+
+st.markdown(f"""
+<div style="background:{w_bg}; color:{w_fg}; padding:14px 20px;
+            border-radius:10px; margin-bottom:8px; font-size:14px;">
+    <b>{w_icon} VIX 기상도: {w_label}</b>
+    (VIX {f"{vix:.2f}" if vix else "N/A"}) — {w_desc}
+</div>
+""", unsafe_allow_html=True)
+
+# ══════════════════════════════════════════════
+# ③ 기어 상태 (v4.0 신설)
+# ══════════════════════════════════════════════
+
+gear_desc = GEAR_STATES.get(gear_state, "⚙️ 알 수 없음")
+
+st.markdown(f"""
+<div style="background:#f0f2f6; padding:12px 20px; border-radius:10px;
+            margin-bottom:8px; font-size:13px;">
+    <b>⚙️ 현재 기어 상태:</b> {gear_desc}
+</div>
+""", unsafe_allow_html=True)
+
+st.markdown("---")
+
+# ══════════════════════════════════════════════
+# ④ 격발 단계 현황판 + ⑤ 딥바이 게이지
+# ══════════════════════════════════════════════
+
+col_trigger, col_gauge = st.columns([1, 1])
+
+with col_trigger:
+    st.subheader("📍 격발 단계 현황판")
+
+    mdd_pct = qqq_mdd * 100 if qqq_mdd is not None else 0
+
+    # SMA 안착 상태
+    sma_status = regime.get("qqq_sma20_status", "데이터 없음")
+    consec = 0
+    if "진행" in sma_status or "확정" in sma_status:
+        import re
+        m = re.search(r"(\d+)/", sma_status)
+        if m:
+            consec = int(m.group(1))
+        elif "확정" in sma_status:
+            consec = 3
+
+    def _stage_row(icon, name, detail, done):
+        check = "✅" if done else "⏳"
+        return f"{check} **{icon} {name}** — {detail}"
+
+    # 1단계
+    stage1_done = qqq_mdd is not None and qqq_mdd <= MDD_LEVELS["level1"]
+    st.markdown(_stage_row("🟡", "1단계 (-10%)",
+                            f"QQQ MDD {mdd_pct:.1f}%", stage1_done))
+
+    # -15% 경보
+    alert_done = qqq_mdd is not None and qqq_mdd <= MDD_LEVELS["level_alert"]
+    st.markdown(_stage_row("🟠", "경보 (-15%)",
+                            "위기 알파 모니터링 전용", alert_done))
+
+    # 20일선 안착
+    sma_done = consec >= 3
+    st.markdown(_stage_row("🔵", "20일선 3일 안착",
+                            f"현재 {consec}/3일 — {sma_status}", sma_done))
+
+    # 2단계
+    stage2_done = qqq_mdd is not None and qqq_mdd <= MDD_LEVELS["level2"]
+    st.markdown(_stage_row("🔴", "2단계 (-20%)",
+                            "방어자산 수확 + 본대", stage2_done))
+
+    # 3단계
+    stage3_done = qqq_mdd is not None and qqq_mdd <= MDD_LEVELS["level3"]
+    st.markdown(_stage_row("☠️", "3단계 (-30%)",
+                            "SGOV 전량 투하", stage3_done))
+
+    # 극단 공포
+    ef = extreme_fear
+    ef_conds = " / ".join([
+        f"F&G:{regime.get('fear_greed', 'N/A')}{'✅' if ef['conditions'].get('F&G≤20') else '❌'}",
+        f"BB{'✅' if ef['conditions'].get('BB≤-30%') else '❌'}",
+        f"VIX{'✅' if ef['conditions'].get('VIX≥30') else '❌'}",
+    ])
+    st.markdown(f"{'✅' if ef['active'] else '⏳'} **⚡ 극단공포 합류 예외** — {ef_conds}")
+
+with col_gauge:
+    st.subheader("📊 딥바이 게이지")
+
+    if qqq_mdd is not None:
+        levels = [
+            ("1단계", MDD_LEVELS["level1"],    "#ffc107"),
+            ("경보",  MDD_LEVELS["level_alert"],"#fd7e14"),
+            ("2단계", MDD_LEVELS["level2"],    "#dc3545"),
+            ("3단계", MDD_LEVELS["level3"],    "#6f1020"),
+        ]
+        for lv_name, lv_val, lv_color in levels:
+            remain = qqq_mdd - lv_val   # 양수면 아직 미달
+            filled = min(1.0, max(0.0, 1 - remain / abs(lv_val)))
+
+            if qqq_mdd <= lv_val:
+                bar_label = f"✅ {lv_name} ({lv_val*100:.0f}%) 돌파"
+                filled = 1.0
+            else:
+                bar_label = f"⏳ {lv_name} ({lv_val*100:.0f}%) — {remain*100:.1f}%p 남음"
+
+            st.markdown(f"<small>{bar_label}</small>", unsafe_allow_html=True)
+            st.progress(filled)
+    else:
+        st.info("QQQ MDD 데이터 없음")
+
+st.markdown("---")
+
+# ══════════════════════════════════════════════
+# ⑥ 위기 알파 현황 (v4.0 신설)
+# ══════════════════════════════════════════════
+
+st.subheader("🛡️ 위기 알파 현황")
+st.caption("방어 자산의 1M/3M 수익률 — -15% 이후 매도 타이밍 판단용")
+
+DEFENSE_ASSETS = ["KMLM", "CTA", "EDV", "RSSY"]
+
+try:
+    con = sqlite3.connect(DB_PATH)
+    cur = con.execute(f"""
+        SELECT ticker, ret_1m, ret_3m, mdd_52w
+        FROM portfolio_etf
+        WHERE ticker IN ({','.join('?'*len(DEFENSE_ASSETS))})
+        AND date = (SELECT MAX(date) FROM portfolio_etf)
+    """, DEFENSE_ASSETS)
+    alpha_rows = {r[0]: r for r in cur.fetchall()}
+    con.close()
+
+    cols_alpha = st.columns(len(DEFENSE_ASSETS))
+    for i, ticker in enumerate(DEFENSE_ASSETS):
+        with cols_alpha[i]:
+            if ticker in alpha_rows:
+                _, r1m, r3m, mdd = alpha_rows[ticker]
+                r1m_f = r1m if r1m is not None else 0
+                r3m_f = r3m if r3m is not None else 0
+                color1 = "#1D9E75" if r1m_f > 0 else "#D85A30"
+                color3 = "#1D9E75" if r3m_f > 0 else "#D85A30"
+                ready = "✅ 수확 가능" if r1m_f > 0 else "❌ 수익권 아님"
+                st.markdown(f"""
+                <div style="background:#f8f9fa; padding:12px; border-radius:8px; text-align:center;">
+                    <div style="font-size:13px; font-weight:600">{ticker}</div>
+                    <div style="color:{color1}; font-size:13px">1M {r1m_f:+.1f}%</div>
+                    <div style="color:{color3}; font-size:12px">3M {r3m_f:+.1f}%</div>
+                    <div style="font-size:11px; margin-top:4px">{ready}</div>
+                </div>
+                """, unsafe_allow_html=True)
+            else:
+                st.markdown(f"**{ticker}**: 데이터 없음")
+except Exception as e:
+    st.error(f"위기 알파 로드 실패: {e}")
+
+st.markdown("---")
+
+# ══════════════════════════════════════════════
+# ⑦ 딥바이 탄약 현황 + ⑧ 히스테리시스 요약
+# ══════════════════════════════════════════════
+
+col_ammo, col_hyst = st.columns([1, 1])
+
+with col_ammo:
+    st.subheader("💣 딥바이 탄약")
+    try:
+        con = sqlite3.connect(DB_PATH)
+        cur = con.execute("""
+            SELECT ticker, weight_pct FROM portfolio_holdings
+            WHERE date = (SELECT MAX(date) FROM portfolio_holdings)
+            AND ticker IN ('EDV','SGOV','KMLM','CTA')
+        """)
+        ammo = {r[0]: r[1] for r in cur.fetchall()}
+        con.close()
+
+        ammo_cfg = {
+            "EDV":  {"target": 10, "max": 14, "role": "딥바이 탄약"},
+            "SGOV": {"target": 0,  "max": 100,"role": "파킹 실탄"},
+            "KMLM": {"target": 10, "max": 20, "role": "추세 탄약"},
+            "CTA":  {"target": 10, "max": 14, "role": "추세 탄약"},
+        }
+        for ticker, cfg in ammo_cfg.items():
+            pct = ammo.get(ticker, 0)
+            st.markdown(
+                f"**{ticker}** ({cfg['role']}): "
+                f"`{pct:.1f}%` / 목표 {cfg['target']}% / Max {cfg['max']}%"
+            )
+    except Exception as e:
+        st.error(f"탄약 로드 실패: {e}")
+
+with col_hyst:
+    st.subheader("⚠️ 히스테리시스 경보")
+    active_list = [k for k, v in hysteresis.items() if v == "ACTIVE"]
+    inactive_list = [k for k, v in hysteresis.items() if v == "INACTIVE"]
+
+    if active_list:
+        st.markdown(f"🔴 **ACTIVE ({len(active_list)}개):** {' · '.join(active_list)}")
+    else:
+        st.markdown("🟢 **ACTIVE: 없음**")
+
+    if inactive_list:
+        st.markdown(
+            f"<small>🟢 정상: {' · '.join(inactive_list)}</small>",
+            unsafe_allow_html=True
+        )
+
+st.markdown("---")
+
+# ══════════════════════════════════════════════
+# ⑨ 다음 행동까지 남은 조건
+# ══════════════════════════════════════════════
+
+st.subheader("🎯 다음 행동까지 남은 조건")
+
+conditions = []
+
+# 20일선 안착
+sma_ok = consec >= 3
+conditions.append(
+    f"{'✅' if sma_ok else '❌'} 20일선 {3}일 안착 "
+    f"(현재 {consec}/3일)"
+)
+
+# VIX caution 이하
+vix_ok = vix is not None and vix < 25
+conditions.append(
+    f"{'✅' if vix_ok else '❌'} VIX 순항 기준(25) 이하 "
+    f"(현재 {f'{vix:.1f}' if vix else 'N/A'})"
+)
+
+# 거시 green
+macro_ok = macro_light in ("green",)
+conditions.append(
+    f"{'✅' if macro_ok else '❌'} 거시 신호등 Green "
+    f"(현재 {macro_light.upper()})"
+)
+
+for c in conditions:
+    st.markdown(f"└ {c}")
+
+st.markdown("---")
+
+# ══════════════════════════════════════════════
+# ⑩ SEMI 신호 현황 (v4.0 신설)
+# ══════════════════════════════════════════════
+
+st.subheader("⚡ 준 숏 SEMI 신호")
+
+semi_rows = [
+    ("신호1", "VIX>40 + QQQ 60일선↓ → KMLM Max20%", semi["signal1"]),
+    ("신호2", "샴룰≥0.5 → GDE+KMLM Max25%",          semi["signal2"]),
+    ("신호3", "MOVE≥130 + HY≥5% → RSSB축소+EDV Max20%", semi["signal3"]),
+]
+
+semi_cols = st.columns(3)
+for i, (name, desc, active) in enumerate(semi_rows):
+    with semi_cols[i]:
+        bg_s = "#f8d7da" if active else "#d4edda"
+        icon_s = "🔴 발동" if active else "🟢 미발동"
+        st.markdown(f"""
+        <div style="background:{bg_s}; padding:10px; border-radius:8px; text-align:center;">
+            <div style="font-size:12px; font-weight:600">{name}</div>
+            <div style="font-size:11px; margin:4px 0">{desc}</div>
+            <div style="font-size:13px">{icon_s}</div>
+        </div>
+        """, unsafe_allow_html=True)
+
+st.markdown("---")
+
+# ══════════════════════════════════════════════
+# ⑪ 역VIX 트리거 + ⑫ QLD 컷로스 상태
+# ══════════════════════════════════════════════
+
+col_rvix, col_cut = st.columns([1, 1])
+
+with col_rvix:
+    st.subheader("🔥 역VIX 트리거")
+    rv = reverse_vix
+    if rv["active"]:
+        st.error(rv["label"])
+    else:
+        st.success(rv["label"])
+
+with col_cut:
+    st.subheader("✂️ QLD 컷로스")
+    cl = cutloss
+    if cl["status"] == "cutloss_2":
+        st.error(cl["label"])
+    elif cl["status"] == "cutloss_1":
+        st.warning(cl["label"])
+    else:
+        st.success(cl["label"])
+
+st.markdown("---")
+
+# ══════════════════════════════════════════════
+# ⑬ 매매 지시서 + 이행 체크박스 → 04_trades 연동
 # ══════════════════════════════════════════════
 
 st.subheader("📋 매매 지시서")
-action_items = regime["action_items"]
-today_str = date.today().isoformat()
 
 for i, item in enumerate(action_items):
     action  = item.get("action", "")
@@ -86,118 +423,139 @@ for i, item in enumerate(action_items):
     reason  = item.get("reason", "")
     t_pct   = item.get("target_pct")
     c_pct   = item.get("current_pct")
+    weapon  = item.get("weapon", "")
 
     icon = {"BUY": "🟢", "SELL": "🔴", "WATCH": "🟡", "HOLD": "⚪"}.get(action, "")
-
-    label_str = f"{icon} [{action}] {ticker}"
+    label_str = f"{icon} **[{action}] {ticker}**"
     if c_pct is not None and t_pct is not None:
         label_str += f"  {c_pct:.1f}% → {t_pct:.1f}%"
+    if weapon:
+        label_str += f"  (무기: {weapon})"
 
-    col1, col2 = st.columns([6, 1])
+    col1, col2 = st.columns([7, 1])
     with col1:
-        st.markdown(f"**{label_str}**  \n{reason}")
+        st.markdown(f"{label_str}  \n{reason}")
     with col2:
         key = f"action_check_{i}"
         if key not in st.session_state:
             st.session_state[key] = False
         checked = st.checkbox("이행", key=key)
-        if checked:
+        if checked and not st.session_state.get(f"action_logged_{i}"):
+            # action_log 저장
             save_action_log(today_str, f"{action} {ticker}", executed=1, memo=reason)
+            st.session_state[f"action_logged_{i}"] = True
+
+            # 04_trades 자동 연동 (BUY/SELL만)
+            if action in ("BUY", "SELL") and ticker not in ("ALL", "수익권자산", "방어자산", "SEMI"):
+                st.session_state["trade_prefill"] = {
+                    "ticker":       ticker,
+                    "action":       action,
+                    "regime_label": label,
+                    "vix":          f"{vix:.2f}" if vix else "N/A",
+                    "qqq_mdd":      f"{qqq_mdd*100:.1f}%" if qqq_mdd else "N/A",
+                }
+                st.success(f"✅ 이행 기록 완료 — 매매 달력으로 이동해서 입력해줘")
+                st.page_link("pages/04_trades.py", label="📅 매매 달력으로 이동 →")
 
 st.markdown("---")
 
 # ══════════════════════════════════════════════
-# ③ 시장 지표 카드
+# ⑭ 시장 지표 카드
 # ══════════════════════════════════════════════
 
 st.subheader("📊 시장 지표")
 
 indicators = {row[0]: row[1] for row in load_latest("market_indicators")}
 
-def _card(label, value, state="normal"):
+def _card(label, value, state="normal", sub=None):
     colors = {"normal": "#d4edda", "caution": "#fff3cd", "danger": "#f8d7da"}
-    bg = colors.get(state, "#f8f9fa")
-    val_str = f"{value:.2f}" if isinstance(value, float) else str(value)
+    bg_c = colors.get(state, "#f8f9fa")
+    if isinstance(value, float):
+        val_str = f"{value:.2f}"
+    elif value is None:
+        val_str = "N/A"
+    else:
+        val_str = str(value)
+    sub_html = f'<div style="font-size:11px;color:#888;margin-top:2px">{sub}</div>' if sub else ""
     return f"""
-    <div style="background:{bg}; padding:14px; border-radius:10px; text-align:center;">
-        <div style="font-size:12px; color:#555">{label}</div>
-        <div style="font-size:22px; font-weight:600">{val_str}</div>
+    <div style="background:{bg_c}; padding:14px; border-radius:10px; text-align:center;">
+        <div style="font-size:11px; color:#555">{label}</div>
+        <div style="font-size:20px; font-weight:600">{val_str}</div>
+        {sub_html}
     </div>"""
-
-hysteresis = regime["hysteresis"]
 
 def _state(keyword):
     return "danger" if hysteresis.get(keyword) == "ACTIVE" else "normal"
 
-vix_val  = indicators.get("VIX")
-move_val = indicators.get("MOVE")
-hy_val   = indicators.get("HY_SPREAD")
-sahm_val = indicators.get("SAHM_RULE")
-fg_val   = indicators.get("FEAR_GREED")
-tnx_val  = indicators.get("TNX")
-
-cols = st.columns(6)
 card_data = [
-    ("VIX",           vix_val,  _state("VIX")),
-    ("MOVE",          move_val, _state("MOVE")),
-    ("HY 스프레드",    hy_val,   _state("HY_SPREAD")),
-    ("샴룰",          sahm_val, _state("SAHM_RULE")),
-    ("Fear & Greed",  fg_val,   "normal"),
-    ("10Y 금리",      tnx_val,  _state("TNX")),
+    ("VIX",          indicators.get("VIX"),       _state("VIX"),        f"MA5: {indicators.get('VIX_MA5', 'N/A')}"),
+    ("MOVE",         indicators.get("MOVE"),       _state("MOVE"),       None),
+    ("HY 스프레드",   indicators.get("HY_SPREAD"),  _state("HY_SPREAD"),  None),
+    ("샴룰",          indicators.get("SAHM_RULE"),  _state("SAHM_RULE"),  None),
+    ("Fear & Greed", indicators.get("FEAR_GREED"), "normal",             None),
+    ("SKEW",         indicators.get("SKEW"),       _state("SKEW"),       None),
+    ("10Y 금리",      indicators.get("TNX"),        _state("TNX"),        None),
+    ("실질금리",      indicators.get("REAL_RATE"),  "normal",             None),
 ]
-for col, (lbl, val, state) in zip(cols, card_data):
+
+# 2행 4열
+row1 = card_data[:4]
+row2 = card_data[4:]
+
+cols1 = st.columns(4)
+for col, (lbl, val, state, sub) in zip(cols1, row1):
     with col:
-        st.markdown(_card(lbl, val if val is not None else "N/A", state),
-                    unsafe_allow_html=True)
+        st.markdown(_card(lbl, val, state, sub), unsafe_allow_html=True)
+
+st.markdown("<div style='margin-top:8px'></div>", unsafe_allow_html=True)
+
+cols2 = st.columns(4)
+for col, (lbl, val, state, sub) in zip(cols2, row2):
+    with col:
+        st.markdown(_card(lbl, val, state, sub), unsafe_allow_html=True)
 
 st.markdown("---")
 
 # ══════════════════════════════════════════════
-# ④ 격발 판정 배너 (QQQ SMA)
+# ⑮ QQQ SMA 격발 판정 배너
 # ══════════════════════════════════════════════
 
 st.subheader("🎯 QQQ SMA 격발 판정")
 sma20_st = regime.get("qqq_sma20_status", "데이터 없음")
-st.info(f"20일선 안착 상태: **{sma20_st}**")
+sma60_st = regime.get("qqq_sma60_status", "데이터 없음")
+
+col_s1, col_s2 = st.columns(2)
+with col_s1:
+    if "확정" in sma20_st or "VIX" in sma20_st:
+        st.success(f"20일선: {sma20_st}")
+    elif "진행" in sma20_st:
+        st.warning(f"20일선: {sma20_st}")
+    else:
+        st.error(f"20일선: {sma20_st}")
+with col_s2:
+    if sma60_st and "추세 유지" in sma60_st:
+        st.success(f"60일선: {sma60_st}")
+    elif sma60_st and "붕괴" in sma60_st:
+        st.error(f"60일선: {sma60_st}")
+    else:
+        st.info(f"60일선: {sma60_st or '데이터 없음'}")
 
 st.markdown("---")
 
-# ══════════════════════════════════════════════════════════════════════
-# ⑤ 포트폴리오 ETF 테이블 (그룹별)
-# ══════════════════════════════════════════════════════════════════════
+# ══════════════════════════════════════════════
+# ⑯ 포트폴리오 ETF 테이블 (그룹별)
+# ══════════════════════════════════════════════
 
 st.subheader("📈 포트폴리오 ETF 현황")
 
 ETF_GROUPS = [
-    {
-        "label": "🚀 성장 엔진",
-        "tickers": ["QLD"],
-    },
-    {
-        "label": "📦 리턴 스태킹",
-        "tickers": ["RSSB", "GDE"],
-    },
-    {
-        "label": "🛡️ 방어 / 탄약",
-        "tickers": ["EDV", "SGOV"],
-    },
-    {
-        "label": "🔄 대체 / 추세 / 캐리",
-        "tickers": ["KMLM", "CTA", "RSSY"],
-    },
-    {
-        "label": "💎 팩터",
-        "tickers": ["AVUV"],
-    },
-    {
-        "label": "📊 모니터링 (편입 제외)",
-        "tickers": ["QQQ", "SPY", "RSP", "RSST", "QUAL"],
-    },
+    {"label": "🚀 성장 엔진",           "tickers": ["QLD"]},
+    {"label": "📦 리턴 스태킹",          "tickers": ["RSSB", "GDE"]},
+    {"label": "🛡️ 방어 / 탄약",         "tickers": ["EDV", "SGOV"]},
+    {"label": "🔄 대체 / 추세 / 캐리",   "tickers": ["KMLM", "CTA", "RSSY"]},
+    {"label": "💎 팩터",                 "tickers": ["AVUV"]},
+    {"label": "📊 모니터링",             "tickers": ["QQQ", "SPY", "RSP", "RSST", "QUAL"]},
 ]
-
-import sqlite3
-import pandas as pd
-from config import DB_PATH, PORTFOLIO_TICKERS
 
 try:
     con = sqlite3.connect(DB_PATH)
@@ -212,8 +570,7 @@ try:
 
     if rows:
         target_map = {p["ticker"]: p["weight"] * 100 for p in PORTFOLIO_TICKERS}
-        etf_map = {r[0]: r for r in rows}
-
+        etf_map    = {r[0]: r for r in rows}
         COLS = ["티커", "현재가", "1M", "3M", "6M", "52W MDD", "SMA20", "SMA60", "63일상관", "목표비중"]
 
         for group in ETF_GROUPS:
@@ -246,19 +603,14 @@ try:
                     return ""
                 try:
                     v = float(str(val).replace("%", ""))
-                    if v > 0:
-                        return "color: #1D9E75; font-weight:500"
-                    elif v < 0:
-                        return "color: #D85A30; font-weight:500"
-                except:
-                    pass
+                    if v > 0:  return "color: #1D9E75; font-weight:500"
+                    if v < 0:  return "color: #D85A30; font-weight:500"
+                except: pass
                 return ""
 
             def _color_sma(val):
-                if "추세 유지" in str(val):
-                    return "color: #1D9E75"
-                elif "붕괴" in str(val):
-                    return "color: #D85A30"
+                if "추세 유지" in str(val): return "color: #1D9E75"
+                if "붕괴"     in str(val): return "color: #D85A30"
                 return ""
 
             styled = (
@@ -266,14 +618,15 @@ try:
                 .map(_color_ret, subset=["1M", "3M", "6M", "52W MDD"])
                 .map(_color_sma, subset=["SMA20", "SMA60"])
                 .set_properties(**{"text-align": "center"})
-                .set_table_styles([
-                    {"selector": "th", "props": [
-                        ("background-color", "#f0f2f6"),
-                        ("text-align", "center"),
-                        ("font-size", "12px"),
-                    ]},
-                    {"selector": "td", "props": [("font-size", "13px")]},
-                ])
+                .set_table_styles([{
+                    "selector": "th",
+                    "props": [("background-color", "#f0f2f6"),
+                              ("text-align", "center"),
+                              ("font-size", "12px")]
+                }, {
+                    "selector": "td",
+                    "props": [("font-size", "13px")]
+                }])
             )
             st.dataframe(styled, use_container_width=True, hide_index=True)
             st.markdown("")
