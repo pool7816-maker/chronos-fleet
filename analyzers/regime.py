@@ -8,39 +8,76 @@
 # 사용법:
 #   from analyzers.regime import run_regime
 #   result = run_regime()
+#
+# 변경 이력:
+#   v4.0  2026-04-07  vix_weather 판정 추가 (순항/경계/태풍)
+#                     gear_state 필드 추가 (standby/scout_qqq/main_qqq/main_qld)
+#                     SEMI_SIGNALS 3종 판정 추가
+#                     QLD 컷로스 상태 판정 추가
+#                     역VIX 트리거 상태 추가
+#                     MDD -15% 경보 단계 추가
+#                     Annex D 신호등 세분화 (yellow_deep 추가)
+#                     극단 공포 합류 예외 판정 추가
 # ══════════════════════════════════════════════════════════════════════
 
 import sqlite3
 import json
 from datetime import date
-from config import DB_PATH, MDD_LEVELS, PORTFOLIO_TICKERS, BUFFER_INDICATORS
+from database import DB_PATH   # ← 이 줄 추가
+from config import (
+    MDD_LEVELS,                # ← DB_PATH 제거
+    PORTFOLIO_TICKERS,
+    BUFFER_INDICATORS,
+    VIX_WEATHER,
+    MOVE_THRESHOLDS,
+    SAHM_THRESHOLDS,
+    HY_THRESHOLDS,
+    MACRO_LIGHT_RULES,
+    QLD_CUTLOSS,
+    REVERSE_VIX,
+    SEMI_SIGNALS,
+    EXTREME_FEAR,
+    GEAR_STATES,
+)
 
 
 # ──────────────────────────────────────────────
 # 내부 헬퍼: DB에서 최신값 단건 조회
 # ──────────────────────────────────────────────
 
-def _get(keyword: str) -> float | None:
+def _get_latest(keyword: str, limit: int = 1) -> list:
     """
-    market_indicators 테이블에서 keyword의 최신값을 반환.
-
-    Args:
-        keyword : DB 저장 키워드 (예: VIX, HY_SPREAD)
-
-    Returns:
-        float 값 또는 None (데이터 없음)
+    DB에서 특정 키워드의 최신값 N개를 리스트로 반환하는 공통 헬퍼.
+    'with' 문을 사용하여 DB 연결과 해제를 안전하게 처리합니다.
     """
     try:
-        con = sqlite3.connect(DB_PATH)
-        cur = con.execute(
-            "SELECT value FROM market_indicators WHERE keyword=? ORDER BY date DESC LIMIT 1",
-            (keyword,)
-        )
-        row = cur.fetchone()
-        con.close()
-        return float(row[0]) if row else None
-    except Exception:
+        with sqlite3.connect(DB_PATH) as con:
+            cur = con.execute(
+                "SELECT value FROM market_indicators WHERE keyword=? ORDER BY date DESC LIMIT ?",
+                (keyword, limit)
+            )
+            # 결과가 (value,) 형태의 튜플 리스트이므로 float만 추출
+            return [float(row[0]) for row in cur.fetchall()]
+    except Exception as e:
+        print(f"[DB Error] {keyword} 조회 실패: {e}")
+        return []
+
+def _get(keyword: str) -> float | None:
+    """최신값 1개만 반환 (기존 기능 유지)"""
+    res = _get_latest(keyword, 1)
+    return res[0] if res else None
+
+def _get_ma5(keyword: str) -> float | None:
+    """
+    최근 5거래일 평균값 계산 (이평선 필터용).
+    데이터가 5개 미만이면 최신값이라도 반환하여 로직 끊김을 방지합니다.
+    """
+    res = _get_latest(keyword, 5)
+    if not res:
         return None
+    
+    # 데이터가 5개 미만일 경우 가용한 데이터만으로 평균 산출 (Fallback)
+    return sum(res) / len(res)
 
 
 def _get_qqq_sma() -> dict:
@@ -106,8 +143,31 @@ def _get_current_holdings() -> dict:
             return {r[0]: r[1] for r in rows}
     except Exception:
         pass
-    # 보유 데이터 없으면 config 기본값 사용
     return {p["ticker"]: p["weight"] * 100 for p in PORTFOLIO_TICKERS if p["weight"] > 0}
+
+
+def _get_manual(keyword: str) -> float | None:
+    """
+    manual_indicators 테이블에서 keyword의 최신값을 반환.
+    극단공포 합류 예외 판정(Bull-Bear Spread)에 사용.
+
+    Args:
+        keyword : 수동 입력 키워드
+
+    Returns:
+        float 값 또는 None
+    """
+    try:
+        con = sqlite3.connect(DB_PATH)
+        cur = con.execute(
+            "SELECT value FROM manual_indicators WHERE keyword=? ORDER BY date DESC LIMIT 1",
+            (keyword,)
+        )
+        row = cur.fetchone()
+        con.close()
+        return float(row[0]) if row else None
+    except Exception:
+        return None
 
 
 # ──────────────────────────────────────────────
@@ -117,12 +177,11 @@ def _get_current_holdings() -> dict:
 def _judge_hysteresis(keyword: str, value: float, direction: str, tiers: list) -> str:
     """
     히스테리시스 버퍼 로직으로 지표 상태를 판정.
-    이전 상태(ACTIVE/INACTIVE)를 참조해 enter/exit 기준을 다르게 적용.
 
     Args:
         keyword   : 지표 키워드
         value     : 현재값
-        direction : "above" (값이 클수록 위험) / "below" (값이 작을수록 위험)
+        direction : "above" / "below"
         tiers     : config의 tiers 리스트
 
     Returns:
@@ -130,21 +189,14 @@ def _judge_hysteresis(keyword: str, value: float, direction: str, tiers: list) -
     """
     prev_state = _get_hysteresis(keyword)
 
-    # 가장 위험한 tier부터 순서대로 판정
     for tier in tiers:
         enter = tier["enter"]
         exit_ = tier["exit"]
 
         if direction == "above":
-            if prev_state == "ACTIVE":
-                triggered = value >= exit_   # 해제 기준
-            else:
-                triggered = value >= enter   # 진입 기준
-        else:  # below
-            if prev_state == "ACTIVE":
-                triggered = value <= exit_
-            else:
-                triggered = value <= enter
+            triggered = value >= exit_ if prev_state == "ACTIVE" else value >= enter
+        else:
+            triggered = value <= exit_ if prev_state == "ACTIVE" else value <= enter
 
         if triggered:
             return "ACTIVE"
@@ -153,36 +205,273 @@ def _judge_hysteresis(keyword: str, value: float, direction: str, tiers: list) -
 
 
 # ──────────────────────────────────────────────
-# 거시 신호등 판정
+# ★ v4.0 신규: VIX 기상도 판정 (§3-A)
+# ──────────────────────────────────────────────
+
+def _judge_vix_weather(vix: float | None, qqq_above_sma20: bool,
+                        qqq_above_sma60: bool) -> str:
+    """
+    VIX 기상도를 판정한다. (순항/경계/태풍/반격)
+
+    Args:
+        vix            : 현재 VIX 값
+        qqq_above_sma20: QQQ가 20일선 위에 있는지
+        qqq_above_sma60: QQQ가 60일선 위에 있는지
+
+    Returns:
+        "cruise" / "caution" / "storm" / "counterattack"
+    """
+    if vix is None:
+        return "cruise"
+
+    # 반격: QQQ 20일/60일 돌파 + VIX 하락 중 (태풍 이후 복귀)
+    if qqq_above_sma20 and qqq_above_sma60 and vix < VIX_WEATHER["caution"]:
+        prev_vix_state = _get_hysteresis("VIX")
+        if prev_vix_state == "ACTIVE":
+            return "counterattack"
+
+    if vix >= VIX_WEATHER["caution"]:   # 35 이상
+        return "storm"
+    elif vix >= VIX_WEATHER["cruise"]:  # 25~35
+        return "caution"
+    else:                                # 25 미만
+        return "cruise"
+
+
+# ──────────────────────────────────────────────
+# ★ v4.0 신규: Annex D 거시 신호등 세분화
 # ──────────────────────────────────────────────
 
 def _judge_macro_light(hy: float | None, sahm: float | None) -> str:
     """
-    거시 신호등을 green / yellow / red 로 판정.
+    거시 신호등을 green / yellow / yellow_deep / red 로 판정.
 
     Args:
         hy   : HY 스프레드
         sahm : 샴룰 값
 
     Returns:
-        "red" / "yellow" / "green"
+        "red" / "yellow_deep" / "yellow" / "green"
     """
-    danger = 0
-    if hy is not None and hy >= 5.0:
-        danger += 2
-    elif hy is not None and hy >= 4.0:
-        danger += 1
+    if hy is None and sahm is None:
+        return "green"
 
-    if sahm is not None and sahm >= 0.50:
-        danger += 2
-    elif sahm is not None and sahm >= 0.30:
-        danger += 1
-
-    if danger >= 3:
+    # Red: 샴룰 ≥ 0.5 OR HY ≥ 6.0%
+    if (sahm is not None and sahm >= SAHM_THRESHOLDS["recession"]) or \
+       (hy is not None and hy >= HY_THRESHOLDS["danger"]):
         return "red"
-    elif danger >= 1:
+
+    # Yellow 심화: HY 5.0~6.0% AND 샴룰 < 0.5
+    if hy is not None and HY_THRESHOLDS["caution"] <= hy < HY_THRESHOLDS["danger"]:
+        if sahm is None or sahm < SAHM_THRESHOLDS["recession"]:
+            return "yellow_deep"
+
+    # Yellow: 샴룰 0.25~0.5 OR HY 3.5~5.0%
+    sahm_yellow = sahm is not None and sahm >= SAHM_THRESHOLDS["watch"]
+    hy_yellow   = hy is not None and hy >= HY_THRESHOLDS["stable"]
+    if sahm_yellow or hy_yellow:
         return "yellow"
+
     return "green"
+
+
+# ──────────────────────────────────────────────
+# ★ v4.0 신규: SEMI 신호 판정 (§22-C)
+# ──────────────────────────────────────────────
+
+def _judge_semi_signals(vix: float | None, sahm: float | None,
+                         move: float | None, hy: float | None,
+                         qqq_above_sma60: bool) -> dict:
+    """
+    준 숏 SEMI 신호 3종을 판정한다.
+
+    Returns:
+        {
+            "signal1": bool,  # VIX>40 + QQQ60일선 하향
+            "signal2": bool,  # 샴룰≥0.5
+            "signal3": bool,  # MOVE≥130 + HY≥5%
+            "active":  list,  # 발동 중인 신호 레이블 목록
+        }
+    """
+    s1_cfg = SEMI_SIGNALS["signal1"]
+    s2_cfg = SEMI_SIGNALS["signal2"]
+    s3_cfg = SEMI_SIGNALS["signal3"]
+
+    signal1 = (
+        vix is not None and vix > s1_cfg["vix_min"] and
+        not qqq_above_sma60
+    )
+    signal2 = (
+        sahm is not None and sahm >= s2_cfg["sahm_min"]
+    )
+    signal3 = (
+        move is not None and move >= s3_cfg["move_min"] and
+        hy is not None and hy >= s3_cfg["hy_min"]
+    )
+
+    active = []
+    if signal1:
+        active.append(s1_cfg["label"])
+    if signal2:
+        active.append(s2_cfg["label"])
+    if signal3:
+        active.append(s3_cfg["label"])
+
+    return {
+        "signal1": signal1,
+        "signal2": signal2,
+        "signal3": signal3,
+        "active":  active,
+    }
+
+
+# ──────────────────────────────────────────────
+# ★ v4.0 신규: QLD 컷로스 상태 판정 (§2-E)
+# ──────────────────────────────────────────────
+
+def _judge_qld_cutloss(holdings: dict) -> dict:
+    """
+    QLD 컷로스 룰 상태를 판정한다.
+    실제 SMA 돌파 여부는 portfolio_etf 테이블에서 확인.
+
+    Returns:
+        {
+            "status":       str,   # "ok" / "cutloss_1" / "cutloss_2" / "skip"
+            "current_pct":  float, # 현재 QLD 비중
+            "label":        str,   # 화면 표시용 텍스트
+        }
+    """
+    qld_pct = holdings.get("QLD", 20.0)
+    cfg = QLD_CUTLOSS
+
+    # 현재 비중이 min_apply_pct 이하면 컷로스 미적용
+    if qld_pct <= cfg["min_apply_pct"]:
+        return {
+            "status":      "skip",
+            "current_pct": qld_pct,
+            "label":       f"QLD {qld_pct:.1f}% ≤ 20% — 컷로스 미적용",
+        }
+
+    # SMA 상태 조회
+    try:
+        con = sqlite3.connect(DB_PATH)
+        cur = con.execute("""
+            SELECT sma60_st, sma120_st FROM portfolio_etf
+            WHERE ticker='QQQ'
+            AND date = (SELECT MAX(date) FROM portfolio_etf WHERE ticker='QQQ')
+        """)
+        row = cur.fetchone()
+        con.close()
+        sma60_st  = row[0] if row else ""
+        sma120_st = row[1] if row else ""
+    except Exception:
+        sma60_st = sma120_st = ""
+
+    sma60_broken  = "붕괴" in (sma60_st or "")
+    sma120_broken = "붕괴" in (sma120_st or "")
+
+    if sma120_broken and qld_pct > cfg["trigger_sma120"]["to_pct"]:
+        return {
+            "status":      "cutloss_2",
+            "current_pct": qld_pct,
+            "label":       f"🚨 2차 컷로스 — QQQ 120일선 붕괴 → QLD {qld_pct:.1f}%→20%",
+        }
+    elif sma60_broken and qld_pct > cfg["trigger_sma60"]["to_pct"]:
+        return {
+            "status":      "cutloss_1",
+            "current_pct": qld_pct,
+            "label":       f"⚠️ 1차 컷로스 — QQQ 60일선 붕괴 → QLD {qld_pct:.1f}%→30%",
+        }
+    else:
+        return {
+            "status":      "ok",
+            "current_pct": qld_pct,
+            "label":       f"✅ QQQ 60일선 위 — QLD {qld_pct:.1f}% Let Run",
+        }
+
+
+# ──────────────────────────────────────────────
+# ★ v4.0 신규: 역VIX 트리거 상태 판정
+# ──────────────────────────────────────────────
+
+def _judge_reverse_vix(vix: float | None, pc_equity: float | None) -> dict:
+    """
+    역VIX 트리거 발동 여부를 판정한다.
+
+    Returns:
+        {
+            "active": bool,
+            "reason": str,
+            "label":  str,
+        }
+    """
+    cfg = REVERSE_VIX
+
+    # 조건 A: VIX > 40 단독
+    if vix is not None and vix > cfg["vix_solo"]:
+        return {
+            "active": True,
+            "reason": f"VIX {vix:.1f} > {cfg['vix_solo']} (단독 발동)",
+            "label":  f"🔥 역VIX 발동 — VIX {vix:.1f} (오버슈팅 수확 기회)",
+        }
+
+    # 조건 B: VIX > 35 + PC_EQUITY MA5 ≥ 0.85
+    # PC_EQUITY MA5는 단일값으로 근사 (실제로는 5일 평균 필요)
+    # 실제 5일 평균값 가져오기
+    pc_ma5 = _get_ma5("PC_EQUITY")
+
+    if (vix is not None and vix > cfg["vix_combo"] and
+            pc_ma5 is not None and pc_ma5 >= cfg["pc_equity_ma5"]):
+        return {
+            "active": True,
+            "reason": f"VIX {vix:.1f} > {cfg['vix_combo']} + PC_EQUITY MA5 {pc_ma5:.2f} ≥ {cfg['pc_equity_ma5']}",
+            "label":  f"🔥 역VIX 발동 (복합) — VIX {vix:.1f} + PC MA5 {pc_ma5:.2f}",
+        }
+
+    return {
+        "active": False,
+        "reason": "",
+        "label":  f"역VIX 미발동 — VIX {f'{vix:.1f}' if vix else 'N/A'} (기준: {cfg['vix_solo']} 미달)",
+    }
+    
+# ──────────────────────────────────────────────
+# ★ v4.0 신규: 극단 공포 합류 예외 판정
+# ──────────────────────────────────────────────
+
+def _judge_extreme_fear(vix: float | None, fear_greed: float | None) -> dict:
+    """
+    극단 공포 합류 예외 조건을 판정한다.
+    세 조건 동시 충족 시 Yellow Light → Green Light 취급.
+
+    Returns:
+        {
+            "active":      bool,
+            "conditions":  dict,  # 각 조건 충족 여부
+            "label":       str,
+        }
+    """
+    cfg = EXTREME_FEAR
+    bull_bear = _get_manual("Bull-Bear Spread")
+
+    fg_ok = fear_greed is not None and fear_greed <= cfg["fear_greed_max"]
+    bb_ok = bull_bear  is not None and bull_bear  <= cfg["bull_bear_max"]
+    vx_ok = vix        is not None and vix        >= cfg["vix_min"]
+
+    active = fg_ok and bb_ok and vx_ok
+
+    return {
+        "active": active,
+        "conditions": {
+            f"F&G≤{cfg['fear_greed_max']}":    fg_ok,
+            f"BB≤{cfg['bull_bear_max']}%":     bb_ok,
+            f"VIX≥{cfg['vix_min']}":           vx_ok,
+        },
+        "label": (
+            "⚡ 극단공포 예외 발동 — Yellow→Green 취급 (선발대 40% QQQ 허용)"
+            if active else
+            f"극단공포 미발동 — F&G:{fear_greed or 'N/A'} BB:{bull_bear or 'N/A'} VIX:{vix or 'N/A'}"
+        ),
+    }
 
 
 # ──────────────────────────────────────────────
@@ -201,20 +490,25 @@ def _calc_qqq_mdd() -> float | None:
         hist = yf.Ticker("QQQ").history(period="1y")
         if hist.empty:
             return None
-        closes = hist["Close"]
-        peak   = float(closes.max())
+        closes  = hist["Close"]
+        peak    = float(closes.max())
         current = float(closes.iloc[-1])
         return round((current - peak) / peak, 4)
-    except Exception:
-        return None
+    except Exception as e:
+        print(f"[Warning] yfinance 호출 실패: {e}. DB 백업 데이터를 사용합니다.")
+        backup_mdd = _get("QQQ_MDD")
+        return backup_mdd if backup_mdd is not None else None
 
 
 # ──────────────────────────────────────────────
-# 매매 지시서 생성
+# 매매 지시서 생성 (v4.0 확장)
 # ──────────────────────────────────────────────
 
 def _build_action_items(priority: int, qqq_mdd: float | None,
-                        holdings: dict, macro_light: str) -> list:
+                         holdings: dict, macro_light: str,
+                         vix_weather: str, semi: dict,
+                         cutloss: dict, reverse_vix: dict,
+                         mdd_alert: bool = False) -> list:  # ← 추가
     """
     현재 레짐 판정 결과를 바탕으로 매매 지시서 리스트를 생성.
 
@@ -223,6 +517,10 @@ def _build_action_items(priority: int, qqq_mdd: float | None,
         qqq_mdd     : QQQ MDD 비율
         holdings    : 현재 보유 비중 딕셔너리
         macro_light : 거시 신호등 상태
+        vix_weather : VIX 기상도 상태
+        semi        : SEMI 신호 판정 결과
+        cutloss     : QLD 컷로스 상태
+        reverse_vix : 역VIX 트리거 상태
 
     Returns:
         매매 지시서 딕셔너리 리스트
@@ -231,73 +529,150 @@ def _build_action_items(priority: int, qqq_mdd: float | None,
     target = {p["ticker"]: p["weight"] * 100
               for p in PORTFOLIO_TICKERS if p["weight"] > 0}
 
-    if priority == 0:
-        # 딥바이 1단계: EDV → QLD 전환 준비
+    mdd_pct = qqq_mdd * 100 if qqq_mdd is not None else 0
+
+    # ── QLD 컷로스 최우선 처리 ────────────────
+    if cutloss["status"] == "cutloss_2":
         items.append({
-            "action": "HOLD",
-            "ticker": "EDV",
-            "reason": f"QQQ MDD {qqq_mdd*100:.1f}% — Level 1 경계. EDV 유지, 추가 하락 모니터링"
+            "action": "SELL", "ticker": "QLD",
+            "target_pct": QLD_CUTLOSS["trigger_sma120"]["to_pct"],
+            "current_pct": cutloss["current_pct"],
+            "reason": cutloss["label"],
+            "weapon": "QLD",
+        })
+    elif cutloss["status"] == "cutloss_1":
+        items.append({
+            "action": "SELL", "ticker": "QLD",
+            "target_pct": QLD_CUTLOSS["trigger_sma60"]["to_pct"],
+            "current_pct": cutloss["current_pct"],
+            "reason": cutloss["label"],
+            "weapon": "QLD",
+        })
+
+    # ── 역VIX 수확 지시 ──────────────────────
+    if reverse_vix["active"]:
+        items.append({
+            "action": "SELL", "ticker": "방어자산",
+            "reason": f"🔥 역VIX 수확 — {reverse_vix['reason']} → 10~20% 추가 매도 후 SGOV",
+            "weapon": "SGOV",
+        })
+
+    # ── SEMI 신호 지시 ────────────────────────
+    for label in semi.get("active", []):
+        items.append({
+            "action": "WATCH", "ticker": "SEMI",
+            "reason": f"⚡ SEMI 신호 발동: {label}",
+            "weapon": "SGOV",
+        })
+
+    # ── MDD 단계별 지시 ──────────────────────
+    if priority == 0:
+        if mdd_alert:
+            # -15% 경보 (Level 1.5): 관찰 모드
+            items.append({
+                "action": "WATCH", "ticker": "방어자산",
+                "reason": f"QQQ MDD {mdd_pct:.1f}% — [경보] -15% 구간 진입. 위기 알파 수확 대기.",
+                "weapon": None,
+            })
+        else:
+            # -10% 진입 (Level 1): 1단계 교전
+            items.append({
+                "action": "SELL", "ticker": "수익권자산",
+                "reason": f"QQQ MDD {mdd_pct:.1f}% — [경계] 1단계 교전. 수익권 비방어자산 Min까지 매도 → SGOV",
+                "weapon": "SGOV",
+            })
+            items.append({
+                "action": "WATCH", "ticker": "QQQ",
+                "reason": "20일선 3일 안착 + VIX 45↓ 대기 (선발대 격발 조건)",
+                "weapon": "QQQ",
+            })   
+        
+    elif qqq_mdd is not None and qqq_mdd <= MDD_LEVELS["level_alert"] and priority == 0:
+        # -15% 경보: 행동 없음, 모니터링만
+        items.append({
+            "action": "WATCH", "ticker": "방어자산",
+            "reason": f"QQQ MDD {mdd_pct:.1f}% — -15% 경보 구간. 위기 알파 모니터링. 매수/매도 없음.",
+            "weapon": None,
         })
 
     elif priority == 1:
-        # 딥바이 2단계: EDV 매도 → QLD 매수
+        # 2단계: 방어자산 위기 알파 수확 + 본대 투하
         edv_now = holdings.get("EDV", 10.0)
-        if edv_now > 5.0:
+        kmlm_now = holdings.get("KMLM", 10.0)
+        if edv_now > 7.0:
             items.append({
-                "action": "SELL",
-                "ticker": "EDV",
-                "target_pct": 5.0,
-                "current_pct": edv_now,
-                "reason": f"QQQ MDD {qqq_mdd*100:.1f}% — 2단계 교전 수칙. EDV {edv_now:.1f}% → 5.0% 축소"
+                "action": "SELL", "ticker": "EDV",
+                "target_pct": 7.0, "current_pct": edv_now,
+                "reason": f"2단계 위기 알파 수확 — EDV {edv_now:.1f}%→7% 매도 → SGOV",
+                "weapon": "SGOV",
             })
+        if kmlm_now > 7.0:
             items.append({
-                "action": "BUY",
-                "ticker": "QLD",
-                "target_pct": holdings.get("QLD", 20.0) + (edv_now - 5.0),
-                "reason": "EDV 매도 대금 QLD 추가 매수"
+                "action": "SELL", "ticker": "KMLM",
+                "target_pct": 7.0, "current_pct": kmlm_now,
+                "reason": f"2단계 위기 알파 수확 — KMLM {kmlm_now:.1f}%→7% 매도 → SGOV",
+                "weapon": "SGOV",
             })
 
-    elif priority == 2:
-        # 딥바이 3단계
+        # 무기 결정 (Annex D 신호등)
+        weapon = "QQQ" if macro_light == "green" else "SGOV"
         items.append({
-            "action": "BUY",
-            "ticker": "QLD",
-            "reason": f"QQQ MDD {qqq_mdd*100:.1f}% — 3단계 풀베팅 구역"
+            "action": "BUY", "ticker": weapon,
+            "reason": f"2단계 본대 준비 — 거시신호등 {macro_light.upper()} → 선발대 무기: {weapon}",
+            "weapon": weapon,
+        })
+
+    elif priority == 2:
+        # 3단계: 모래시계 해제, SGOV 전량 투하
+        items.append({
+            "action": "BUY", "ticker": "QLD",
+            "reason": f"QQQ MDD {mdd_pct:.1f}% — 3단계 풀베팅. 모래시계 해제. SGOV 전량 QLD 투하.",
+            "weapon": "QLD",
         })
 
     elif priority == 3:
-        # VIX 급등: 관망 또는 소량 매수
-        items.append({
-            "action": "WATCH",
-            "ticker": "QQQ",
-            "reason": "VIX 급등 구간. QQQ SMA 안착 확인 후 행동"
-        })
+        # VIX 급등 or 거시 red
+        if vix_weather == "storm":
+            items.append({
+                "action": "WATCH", "ticker": "QQQ",
+                "reason": f"VIX 태풍 구간. 신규 매수 중지. 딥바이 격발 조건 대기.",
+                "weapon": "SGOV",
+            })
+        else:
+            items.append({
+                "action": "WATCH", "ticker": "QQQ",
+                "reason": "VIX 경계 구간. 듀얼 모멘텀 자본 통제 — 1위 자산 50% / SGOV 50%",
+                "weapon": "QQQ",
+            })
 
     else:
-        # 평시: 밴드 이탈 종목 리밸런싱
+        # 4순위 평시: 밴드 이탈 리밸런싱
         for ticker, t_pct in target.items():
             c_pct = holdings.get(ticker, t_pct)
+            # 자산별 밴드 (기본 ±5%)
+            band = 5.0
             diff = c_pct - t_pct
-            band = 5.0  # ±5% 밴드
             if diff > band:
                 items.append({
-                    "action": "SELL",
-                    "ticker": ticker,
-                    "target_pct": t_pct,
-                    "current_pct": round(c_pct, 1),
-                    "reason": f"밴드 이탈 (+{diff:.1f}%) → 목표 비중 복귀"
+                    "action": "SELL", "ticker": ticker,
+                    "target_pct": t_pct, "current_pct": round(c_pct, 1),
+                    "reason": f"밴드 이탈 (+{diff:.1f}%) → 목표 비중 복귀",
+                    "weapon": "SGOV",
                 })
             elif diff < -band:
                 items.append({
-                    "action": "BUY",
-                    "ticker": ticker,
-                    "target_pct": t_pct,
-                    "current_pct": round(c_pct, 1),
-                    "reason": f"밴드 이탈 ({diff:.1f}%) → 목표 비중 복귀"
+                    "action": "BUY", "ticker": ticker,
+                    "target_pct": t_pct, "current_pct": round(c_pct, 1),
+                    "reason": f"밴드 이탈 ({diff:.1f}%) → 목표 비중 복귀",
+                    "weapon": ticker,
                 })
 
     if not items:
-        items.append({"action": "HOLD", "ticker": "ALL", "reason": "현재 매매 지시 없음 — 유지"})
+        items.append({
+            "action": "HOLD", "ticker": "ALL",
+            "reason": "현재 매매 지시 없음 — 시스템 유지",
+            "weapon": None,
+        })
 
     return items
 
@@ -313,16 +688,12 @@ def run_regime() -> dict:
 
     Returns:
         {
-            "date": str,
-            "priority": int,
-            "label": str,
-            "active_rule": str,
-            "qqq_mdd": float,
-            "vix": float,
-            "macro_light": str,
-            "action_items": list,
-            "hysteresis": dict,
-            ...
+            "date", "priority", "label", "active_rule",
+            "qqq_mdd", "vix", "macro_light",
+            "vix_weather", "gear_state",
+            "semi_signals", "cutloss", "reverse_vix",
+            "extreme_fear", "mdd_alert",
+            "action_items", "hysteresis", ...
         }
     """
     today = date.today().isoformat()
@@ -345,10 +716,24 @@ def run_regime() -> dict:
 
     sma_info   = _get_qqq_sma()
     sma20_st   = sma_info.get("status", "데이터 없음")
-    sma60_st   = "데이터 없음"  # 60일선은 sma.py 확장 시 추가
 
-    # ── 거시 신호등 ────────────────────────────
-    macro_light = _judge_macro_light(hy, sahm)
+    # QQQ SMA 위/아래 여부 (portfolio_etf에서 조회)
+    try:
+        con = sqlite3.connect(DB_PATH)
+        cur = con.execute("""
+            SELECT sma20_st, sma60_st FROM portfolio_etf
+            WHERE ticker='QQQ'
+            AND date = (SELECT MAX(date) FROM portfolio_etf WHERE ticker='QQQ')
+        """)
+        row = cur.fetchone()
+        con.close()
+        sma60_st       = row[1] if row else ""
+        qqq_above_sma20 = "추세 유지" in (row[0] or "") if row else False
+        qqq_above_sma60 = "추세 유지" in (row[1] or "") if row else False
+    except Exception:
+        sma60_st = ""
+        qqq_above_sma20 = False
+        qqq_above_sma60 = False
 
     # ── 히스테리시스 판정 ──────────────────────
     hysteresis = {}
@@ -362,68 +747,113 @@ def run_regime() -> dict:
         else:
             hysteresis[kw] = "INACTIVE"
 
-    # ── 0~4순위 룰 판정 ────────────────────────
-    priority  = 4
-    label     = "🟢 평시 순항"
-    active_rule = "4순위 — 평시 유지 (승자독식 보급)"
+    # ── ★ v4.0: VIX 기상도 판정 ───────────────
+    vix_weather = _judge_vix_weather(vix, qqq_above_sma20, qqq_above_sma60)
 
-    # 0순위: QQQ MDD -10% 돌파
-    if qqq_mdd is not None and qqq_mdd <= MDD_LEVELS["level1"]:
-        priority = 0
-        label = "🟡 경계 — Level 1"
-        active_rule = f"0순위 — QQQ MDD {qqq_mdd*100:.1f}% (Level 1 발동)"
-
-    # 1순위: QQQ MDD -20% 돌파
-    if qqq_mdd is not None and qqq_mdd <= MDD_LEVELS["level2"]:
-        priority = 1
-        label = "🔴 태풍 — Level 2"
-        active_rule = f"1순위 — QQQ MDD {qqq_mdd*100:.1f}% (Level 2 딥바이)"
-
-    # 2순위: QQQ MDD -30% 돌파
-    if qqq_mdd is not None and qqq_mdd <= MDD_LEVELS["level3"]:
-        priority = 2
-        label = "🔴 폭풍 — Level 3"
-        active_rule = f"2순위 — QQQ MDD {qqq_mdd*100:.1f}% (Level 3 풀베팅)"
-
-    # 3순위: VIX 급등 or 거시 red
-    if priority == 4:
-        vix_active = hysteresis.get("VIX") == "ACTIVE"
-        if vix_active or macro_light == "red":
-            priority = 3
-            label = "🟠 주의 — VIX/거시 경보"
-            active_rule = "3순위 — VIX 급등 또는 거시 red"
+    # ── ★ v4.0: 거시 신호등 세분화 ────────────
+    macro_light = _judge_macro_light(hy, sahm)
+    # 대시보드 표시용으로 green/yellow_deep/yellow/red 그대로 사용
+    # Annex D 판정에서 yellow_deep은 yellow로 집계
+    macro_light_simple = "yellow" if macro_light == "yellow_deep" else macro_light
 
     # ── 현재 보유 비중 ─────────────────────────
     holdings = _get_current_holdings()
 
+    # ── ★ v4.0: SEMI 신호 판정 ─────────────────
+    semi = _judge_semi_signals(vix, sahm, move, hy, qqq_above_sma60)
+
+    # ── ★ v4.0: QLD 컷로스 판정 ────────────────
+    cutloss = _judge_qld_cutloss(holdings)
+
+    # ── ★ v4.0: 역VIX 트리거 판정 ─────────────
+    reverse_vix = _judge_reverse_vix(vix, pc_equity)
+
+    # ── ★ v4.0: 극단 공포 합류 예외 판정 ───────
+    extreme_fear = _judge_extreme_fear(vix, fear_greed)
+
+    # ── 0~4순위 룰 판정 ────────────────────────
+    priority    = 4
+    label       = "🟢 평시 순항"
+    active_rule = "4순위 — 평시 유지 (승자독식 보급)"
+    mdd_alert   = False   # -15% 경보 단계 여부
+
+    # 1단계: QQQ MDD -10% 돌파
+    if qqq_mdd is not None and qqq_mdd <= MDD_LEVELS["level1"]:
+        priority = 0
+        label = "🟡 경계 — Level 1 (-10%)"
+        active_rule = f"0순위 — QQQ MDD {qqq_mdd*100:.1f}% (1단계 전시체제)"
+
+    # 1.5단계 경보 체크 (P0 유지하되 라벨만 변경)
+        if qqq_mdd <= MDD_LEVELS["level_alert"]:
+            mdd_alert = True
+            label = "🟠 경보 — Level 1.5 (-15%)"
+            active_rule = f"경보 — QQQ MDD {qqq_mdd*100:.1f}% (위기 알파 모니터링 구간)"
+            
+    # 2단계: QQQ MDD -20% 돌파
+    if qqq_mdd is not None and qqq_mdd <= MDD_LEVELS["level2"]:
+        priority    = 1
+        mdd_alert   = False
+        label       = "🔴 태풍 — Level 2 (-20%)"
+        active_rule = f"1순위 — QQQ MDD {qqq_mdd*100:.1f}% (2단계 방어자산 수확 + 본대)"
+
+    # 3단계: QQQ MDD -30% 돌파
+    if qqq_mdd is not None and qqq_mdd <= MDD_LEVELS["level3"]:
+        priority    = 2
+        label       = "🔴 폭풍 — Level 3 (-30%)"
+        active_rule = f"2순위 — QQQ MDD {qqq_mdd*100:.1f}% (3단계 풀베팅)"
+
+    # VIX 급등 or 거시 red (평시일 때만 적용)
+    if priority == 4:
+        vix_active = hysteresis.get("VIX") == "ACTIVE"
+        if vix_active or macro_light_simple == "red":
+            priority    = 3
+            label       = "🟠 주의 — VIX/거시 경보"
+            active_rule = f"3순위 — VIX 급등({vix_weather}) 또는 거시 {macro_light.upper()}"
+
+    # ── ★ v4.0: gear_state 판정 ────────────────
+    # action_log에서 최근 기어 상태 조회 (없으면 standby)
+    gear_state = _get_gear_state()
+
     # ── 매매 지시서 ────────────────────────────
-    action_items = _build_action_items(priority, qqq_mdd, holdings, macro_light)
+    action_items = _build_action_items(
+        priority, qqq_mdd, holdings,
+        macro_light_simple, vix_weather,
+        semi, cutloss, reverse_vix,
+        mdd_alert     # ← 추가
+    )
 
     # ── 결과 딕셔너리 ──────────────────────────
     result = {
-        "date":             today,
-        "priority":         priority,
-        "label":            label,
-        "active_rule":      active_rule,
-        "qqq_mdd":          qqq_mdd,
-        "vix":              vix,
-        "vix_ma5":          vix_ma5,
-        "move":             move,
-        "hy_spread":        hy,
-        "ig_spread":        ig,
-        "sahm":             sahm,
-        "real_rate":        real_rate,
-        "t10y2y":           t10y2y,
-        "tnx":              tnx,
-        "skew":             skew,
-        "pc_equity":        pc_equity,
-        "fear_greed":       fear_greed,
-        "usdkrw_zscore":    usdkrw_z,
-        "qqq_sma20_status": sma20_st,
-        "qqq_sma60_status": sma60_st,
-        "macro_light":      macro_light,
-        "action_items":     action_items,
-        "hysteresis":       hysteresis,
+        "date":              today,
+        "priority":          priority,
+        "label":             label,
+        "active_rule":       active_rule,
+        "qqq_mdd":           qqq_mdd,
+        "vix":               vix,
+        "vix_ma5":           vix_ma5,
+        "vix_weather":       vix_weather,       # ★ v4.0
+        "move":              move,
+        "hy_spread":         hy,
+        "ig_spread":         ig,
+        "sahm":              sahm,
+        "real_rate":         real_rate,
+        "t10y2y":            t10y2y,
+        "tnx":               tnx,
+        "skew":              skew,
+        "pc_equity":         pc_equity,
+        "fear_greed":        fear_greed,
+        "usdkrw_zscore":     usdkrw_z,
+        "qqq_sma20_status":  sma20_st,
+        "qqq_sma60_status":  sma60_st,
+        "macro_light":       macro_light,        # 세분화 포함 (yellow_deep)
+        "gear_state":        gear_state,         # ★ v4.0
+        "semi_signals":      semi,               # ★ v4.0
+        "cutloss":           cutloss,            # ★ v4.0
+        "reverse_vix":       reverse_vix,        # ★ v4.0
+        "extreme_fear":      extreme_fear,       # ★ v4.0
+        "mdd_alert":         mdd_alert,          # ★ v4.0 (-15% 경보)
+        "action_items":      action_items,
+        "hysteresis":        hysteresis,
     }
 
     # ── regime_log 저장 ────────────────────────
@@ -433,35 +863,59 @@ def run_regime() -> dict:
 
 
 # ──────────────────────────────────────────────
-# regime_log 저장
+# ★ v4.0: gear_state 조회
+# ──────────────────────────────────────────────
+
+def _get_gear_state() -> str:
+    """
+    regime_log에서 가장 최근 gear_state를 조회.
+    없으면 "standby" 반환.
+
+    Returns:
+        "standby" / "scout_qqq" / "main_qqq" / "main_qld"
+    """
+    try:
+        con = sqlite3.connect(DB_PATH)
+        cur = con.execute(
+            "SELECT gear_state FROM regime_log ORDER BY date DESC LIMIT 1"
+        )
+        row = cur.fetchone()
+        con.close()
+        if row and row[0]:
+            return row[0]
+    except Exception:
+        pass
+    return "standby"
+
+
+# ──────────────────────────────────────────────
+# regime_log 저장 (v4.0 확장)
 # ──────────────────────────────────────────────
 
 def _save_regime_log(r: dict) -> None:
     """
     regime_log 테이블에 오늘 판정 결과를 저장(UPSERT).
-
-    Args:
-        r : run_regime() 반환 딕셔너리
+    SQL에 없는 v4.0 신규 키는 별도 추출해서 바인딩.
     """
     try:
         con = sqlite3.connect(DB_PATH)
         con.execute("""
             INSERT INTO regime_log (
                 date, priority, label, active_rule,
-                qqq_mdd, vix, vix_ma5, move,
-                hy_spread, ig_spread, sahm, real_rate,
+                qqq_mdd, vix, vix_ma5, vix_weather,
+                move, hy_spread, ig_spread, sahm, real_rate,
                 t10y2y, tnx, skew, pc_equity,
                 fear_greed, usdkrw_zscore,
                 qqq_sma20_status, qqq_sma60_status,
-                macro_light, action_items
+                macro_light, gear_state, action_items
             ) VALUES (
                 :date, :priority, :label, :active_rule,
-                :qqq_mdd, :vix, :vix_ma5, :move,
-                :hy_spread, :ig_spread, :sahm, :real_rate,
+                :qqq_mdd, :vix, :vix_ma5, :vix_weather,
+                :move, :hy_spread, :ig_spread, :sahm, :real_rate,
                 :t10y2y, :tnx, :skew, :pc_equity,
                 :fear_greed, :usdkrw_zscore,
                 :qqq_sma20_status, :qqq_sma60_status,
-                :macro_light, :action_items
+                :macro_light, :gear_state, :action_items
             )
             ON CONFLICT(date) DO UPDATE SET
                 priority=excluded.priority,
@@ -469,9 +923,36 @@ def _save_regime_log(r: dict) -> None:
                 active_rule=excluded.active_rule,
                 qqq_mdd=excluded.qqq_mdd,
                 vix=excluded.vix,
+                vix_weather=excluded.vix_weather,
                 macro_light=excluded.macro_light,
+                gear_state=excluded.gear_state,
                 action_items=excluded.action_items
-        """, {**r, "action_items": json.dumps(r["action_items"], ensure_ascii=False)})
+        """, {
+            "date":             r["date"],
+            "priority":         r["priority"],
+            "label":            r["label"],
+            "active_rule":      r["active_rule"],
+            "qqq_mdd":          r["qqq_mdd"],
+            "vix":              r["vix"],
+            "vix_ma5":          r["vix_ma5"],
+            "vix_weather":      r["vix_weather"],
+            "move":             r["move"],
+            "hy_spread":        r["hy_spread"],
+            "ig_spread":        r["ig_spread"],
+            "sahm":             r["sahm"],
+            "real_rate":        r["real_rate"],
+            "t10y2y":           r["t10y2y"],
+            "tnx":              r["tnx"],
+            "skew":             r["skew"],
+            "pc_equity":        r["pc_equity"],
+            "fear_greed":       r["fear_greed"],
+            "usdkrw_zscore":    r["usdkrw_zscore"],
+            "qqq_sma20_status": r["qqq_sma20_status"],
+            "qqq_sma60_status": r["qqq_sma60_status"],
+            "macro_light":      r["macro_light"],
+            "gear_state":       r["gear_state"],
+            "action_items":     json.dumps(r["action_items"], ensure_ascii=False),
+        })
         con.commit()
         con.close()
     except Exception as e:
@@ -484,17 +965,26 @@ def _save_regime_log(r: dict) -> None:
 
 if __name__ == "__main__":
     result = run_regime()
-    print(f"\n{'='*50}")
+    print(f"\n{'='*55}")
     print(f"  {result['label']}")
     print(f"  {result['active_rule']}")
-    print(f"{'='*50}")
-    print(f"  QQQ MDD   : {result['qqq_mdd']}")
-    print(f"  VIX       : {result['vix']}")
+    print(f"{'='*55}")
+    print(f"  QQQ MDD    : {result['qqq_mdd']}")
+    print(f"  VIX        : {result['vix']}")
+    print(f"  VIX 기상도 : {result['vix_weather']}")
     print(f"  거시신호등 : {result['macro_light']}")
+    print(f"  기어 상태  : {result['gear_state']}")
+    print(f"  -15% 경보  : {result['mdd_alert']}")
+    print(f"\n[SEMI 신호]")
+    for label in result["semi_signals"]["active"] or ["없음"]:
+        print(f"  {label}")
+    print(f"\n[QLD 컷로스] {result['cutloss']['label']}")
+    print(f"[역VIX]      {result['reverse_vix']['label']}")
+    print(f"[극단공포]   {result['extreme_fear']['label']}")
     print(f"\n[매매 지시서]")
     for item in result["action_items"]:
-        print(f"  {item}")
-    print(f"\n[히스테리시스]")
+        print(f"  [{item['action']}] {item['ticker']} — {item['reason']}")
+    print(f"\n[히스테리시스 ACTIVE]")
     for k, v in result["hysteresis"].items():
         if v == "ACTIVE":
-            print(f"  ⚠️  {k}: {v}")
+            print(f"  ⚠️  {k}")
