@@ -5,10 +5,16 @@
 # 새 지표 추가, BM 변경, 판정 기준 수정은 모두 여기서만 하면 됩니다.
 #
 # 변경 이력:
-#   2026-04-03  [add] CORR_RULES — 자산별 SPY 상관계수 판정 기준 추가
-#               [add] CORR_GROUP — 티커별 그룹 매핑 추가
-#               [add] PORTFOLIO_TICKERS — RSSY weight=0.10 유지 확정
-#                     (63일 -0.788 독립성 확인, 252일 모니터링 대상 등록)
+#   2026-04-03  [add] CORR_RULES / CORR_GROUP / PORTFOLIO_TICKERS 확정
+#   2026-04-07  [add] v4.1 — 누락 항목 전부 추가
+#               VIX_WEATHER / MOVE_THRESHOLDS / SAHM_THRESHOLDS
+#               HY_THRESHOLDS / MACRO_LIGHT_RULES / QLD_CUTLOSS
+#               REVERSE_VIX / SKEW_BRAKE / EXTREME_FEAR
+#               REFIRING_RULE / SEMI_SIGNALS / FACTOR_ROTATION
+#               HOURGLASS / GEAR_STATES / MACRO_THRESHOLDS
+#               SENTIMENT_THRESHOLDS / REGIME_PHASES
+#               MDD_LEVELS에 level_alert(-15%) 추가
+#               FRED_INDICATORS에 신규 지표 8개 추가
 # ══════════════════════════════════════════════════════════════════════
 
 import os
@@ -17,14 +23,9 @@ import os
 # 경로 설정
 # ──────────────────────────────────────────────
 
-# 프로젝트 루트 경로 (이 파일 기준 자동 계산)
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-
-# 데이터 저장 경로
 DATA_DIR = os.path.join(BASE_DIR, "data")
-
-# SQLite DB 파일 경로
-DB_PATH = os.path.join(DATA_DIR, "chronos.db")
+DB_PATH  = os.path.join(DATA_DIR, "chronos.db")
 
 # ──────────────────────────────────────────────
 # API 키
@@ -47,20 +48,28 @@ TIMEZONE = "Asia/Seoul"
 # ──────────────────────────────────────────────
 
 FRED_INDICATORS = [
-    {"keyword": "HY_SPREAD",  "series": "BAMLH0A0HYM2", "limit": 1, "label_kr": "하이일드 스프레드"},
-    {"keyword": "IG_SPREAD",  "series": "BAMLC0A0CM",   "limit": 1, "label_kr": "IG 스프레드"},
-    {"keyword": "STLFSI4",    "series": "STLFSI4",       "limit": 1, "label_kr": "금융스트레스지수"},
-    {"keyword": "SAHM_RULE",  "series": "SAHMREALTIME",  "limit": 5, "label_kr": "샴 룰"},
-    {"keyword": "T10Y2Y",     "series": "T10Y2Y",        "limit": 5, "label_kr": "장단기 금리차"},
-    {"keyword": "T10YIE",     "series": "T10YIE",        "limit": 1, "label_kr": "기대인플레이션"},
-    {"keyword": "UMCSENT",    "series": "UMCSENT",       "limit": 1, "label_kr": "소비자심리"},
+    # ── 기존 지표 ─────────────────────────────
+    {"keyword": "HY_SPREAD", "series": "BAMLH0A0HYM2",  "limit": 1, "label_kr": "하이일드 스프레드"},
+    {"keyword": "IG_SPREAD", "series": "BAMLC0A0CM",    "limit": 1, "label_kr": "IG 스프레드"},
+    {"keyword": "STLFSI4",   "series": "STLFSI4",        "limit": 1, "label_kr": "금융스트레스지수"},
+    {"keyword": "SAHM_RULE", "series": "SAHMREALTIME",   "limit": 5, "label_kr": "샴 룰"},
+    {"keyword": "T10Y2Y",    "series": "T10Y2Y",         "limit": 5, "label_kr": "장단기 금리차"},
+    {"keyword": "T10YIE",    "series": "T10YIE",         "limit": 1, "label_kr": "기대인플레이션(10Y BEI)"},
+    {"keyword": "UMCSENT",   "series": "UMCSENT",        "limit": 1, "label_kr": "소비자심리"},
+    # ── v4.1 신규 1순위 ────────────────────────
+    {"keyword": "ICSA",      "series": "ICSA",           "limit": 5, "label_kr": "주간 실업급여 청구"},
+    {"keyword": "DFII10",    "series": "DFII10",         "limit": 1, "label_kr": "실질금리(10Y TIPS)"},
+    {"keyword": "T5YIE",     "series": "T5YIE",          "limit": 1, "label_kr": "기대인플레이션(5Y BEI)"},
+    {"keyword": "PPIACO",    "series": "PPIACO",         "limit": 1, "label_kr": "PPI (전체)"},
+    {"keyword": "PCE",       "series": "DPCERX1M086SBEA","limit": 1, "label_kr": "PCE 물가 (실질)"},
+    # ── v4.1 신규 2순위 ────────────────────────
+    {"keyword": "TEDRATE",   "series": "TEDRATE",        "limit": 1, "label_kr": "TED 스프레드"},
+    {"keyword": "USSLIND",   "series": "USSLIND",        "limit": 1, "label_kr": "경기선행지수(CB LEI)"},
+    {"keyword": "M2SL",      "series": "M2SL",           "limit": 1, "label_kr": "M2 통화량"},
 ]
 
 # ──────────────────────────────────────────────
 # Yahoo Finance 시장 지표 티커
-# keyword  : DB 저장 키
-# ticker   : Yahoo Finance 티커
-# label_kr : 한국어 이름
 # ──────────────────────────────────────────────
 
 MARKET_TICKERS = [
@@ -84,7 +93,6 @@ MARKET_TICKERS = [
 # ──────────────────────────────────────────────
 # 포트폴리오 ETF (v5.0 구성 + 참고용)
 # weight : 목표 비중 (0~1). 0이면 모니터링만
-# label_kr : 한국어 이름
 # ──────────────────────────────────────────────
 
 PORTFOLIO_TICKERS = [
@@ -107,142 +115,120 @@ PORTFOLIO_TICKERS = [
 
 # 자산별 SPY 롤링 상관계수 판정 기준
 CORR_RULES = {
-    "stacking": {   # RSSB, GDE, RSST — 주식 내장형 (스태킹 구조)
-        "normal":   (0.40, 0.85),
-        "caution":  (0.85, 0.90),   # 초과 시 경계
+    "stacking": {
+        "normal":    (0.40, 0.85),
+        "caution":   (0.85, 0.90),
         "danger_hi": 0.90,
         "danger_lo": 0.40,
     },
-    "alternative": {  # KMLM, RSSY, CTA — 순수 대체
+    "alternative": {
         "normal_max": 0.20,
         "caution":    (0.20, 0.40),
         "danger_hi":  0.40,
     },
-    "regime_dependent": {  # EDV
+    "regime_dependent": {
         "note": "레짐 판단 필요 — 단순 수치 기준 없음"
     },
 }
 
-# 티커별 그룹 매핑
 CORR_GROUP = {
     "RSSB": "stacking",
     "GDE":  "stacking",
-    "RSST": "stacking",   # ← 추가. S&P500 100% + MF 100% 스태킹 자산
+    "RSST": "stacking",
     "KMLM": "alternative",
     "RSSY": "alternative",
     "CTA":  "alternative",
     "EDV":  "regime_dependent",
-    "QLD":  "stacking",   # 레버리지 주식, 참고용
-    "AVUV": "stacking",   # 소형가치, 참고용
+    "QLD":  "stacking",
+    "AVUV": "stacking",
 }
 
 # ──────────────────────────────────────────────
 # BM (벤치마크) 설정
-# name     : BM 이름
-# tickers  : 티커와 비중 딕셔너리
-# label_kr : 설명
 # ──────────────────────────────────────────────
 
 BENCHMARKS = [
-    {
-        "name": "SPY_BM",
-        "tickers": {"SPY": 1.0},
-        "label_kr": "적립식 S&P500 (SPY 100%)",
-        "color": "#378ADD",   # 차트 색상
-    },
-    {
-        "name": "QQQ_BM",
-        "tickers": {"QQQ": 1.0},
-        "label_kr": "적립식 나스닥 (QQQ 100%)",
-        "color": "#1D9E75",
-    },
-    {
-        "name": "6040_BM",
-        "tickers": {"SPY": 0.6, "TLT": 0.4},
-        "label_kr": "60/40 전통 분산 (SPY 60 + TLT 40)",
-        "color": "#BA7517",
-    },
+    {"name": "SPY_BM",  "tickers": {"SPY": 1.0},              "label_kr": "적립식 S&P500 (SPY 100%)",        "color": "#378ADD"},
+    {"name": "QQQ_BM",  "tickers": {"QQQ": 1.0},              "label_kr": "적립식 나스닥 (QQQ 100%)",         "color": "#1D9E75"},
+    {"name": "6040_BM", "tickers": {"SPY": 0.6, "TLT": 0.4},  "label_kr": "60/40 전통 분산 (SPY 60 + TLT 40)", "color": "#BA7517"},
 ]
 
 # ──────────────────────────────────────────────
 # 히스테리시스 버퍼 판정 기준
-# keyword   : DB 저장 키 (시장 지표와 동일)
-# direction : "above" = 올라갈수록 위험 / "below" = 내려갈수록 위험
-# tiers     : 판정 단계 (enter=진입 기준, exit=탈출 기준)
-# normal    : 정상 판정 텍스트
-# label_kr  : 한국어 이름
+# direction : "above" (올라갈수록 위험) / "below" (내려갈수록 위험)
+# tiers     : enter=진입 기준, exit=탈출 기준
 # ──────────────────────────────────────────────
 
 BUFFER_INDICATORS = [
     {
         "keyword": "VIX", "label_kr": "공포지수", "direction": "above",
         "tiers": [
-            {"label": "🔴 위험",  "enter": 30, "exit": 27},
-            {"label": "🟡 주의",  "enter": 20, "exit": 18},
+            {"label": "🔴 위험", "enter": 30, "exit": 27},
+            {"label": "🟡 주의", "enter": 20, "exit": 18},
         ],
         "normal": "🟢 정상"
     },
     {
         "keyword": "MOVE", "label_kr": "국채변동성", "direction": "above",
         "tiers": [
-            {"label": "🔴 급등",  "enter": 140, "exit": 125},
-            {"label": "🟡 주의",  "enter": 120, "exit": 110},
+            {"label": "🔴 급등", "enter": 140, "exit": 125},
+            {"label": "🟡 주의", "enter": 120, "exit": 110},
         ],
         "normal": "🟢 정상"
     },
     {
         "keyword": "SKEW", "label_kr": "블랙스완", "direction": "above",
         "tiers": [
-            {"label": "🔴 위험",  "enter": 145, "exit": 140},
-            {"label": "🟡 주의",  "enter": 130, "exit": 125},
+            {"label": "🔴 위험", "enter": 145, "exit": 140},
+            {"label": "🟡 주의", "enter": 130, "exit": 125},
         ],
         "normal": "🟢 정상"
     },
     {
         "keyword": "SAHM_RULE", "label_kr": "샴 룰", "direction": "above",
         "tiers": [
-            {"label": "🔴 침체",  "enter": 0.50, "exit": 0.43},
-            {"label": "🟡 경계",  "enter": 0.30, "exit": 0.25},
+            {"label": "🔴 침체", "enter": 0.50, "exit": 0.43},
+            {"label": "🟡 경계", "enter": 0.30, "exit": 0.25},
         ],
         "normal": "🟢 정상"
     },
     {
         "keyword": "COPPER_GOLD_RATIO", "label_kr": "구리/금 비율", "direction": "below",
         "tiers": [
-            {"label": "🔴 위축",  "enter": 0.0010, "exit": 0.0012},
-            {"label": "🟡 둔화",  "enter": 0.0013, "exit": 0.0015},
+            {"label": "🔴 위축", "enter": 0.0010, "exit": 0.0012},
+            {"label": "🟡 둔화", "enter": 0.0013, "exit": 0.0015},
         ],
         "normal": "🟢 정상"
     },
     {
         "keyword": "HY_SPREAD", "label_kr": "HY 스프레드", "direction": "above",
         "tiers": [
-            {"label": "🔴 위험",  "enter": 5.0, "exit": 4.5},
-            {"label": "🟡 주의",  "enter": 4.0, "exit": 3.7},
+            {"label": "🔴 위험", "enter": 5.0, "exit": 4.5},
+            {"label": "🟡 주의", "enter": 4.0, "exit": 3.7},
         ],
         "normal": "🟢 정상"
     },
     {
         "keyword": "UMCSENT", "label_kr": "소비자심리", "direction": "below",
         "tiers": [
-            {"label": "🔴 위축",  "enter": 55, "exit": 58},
-            {"label": "🟡 둔화",  "enter": 60, "exit": 63},
+            {"label": "🔴 위축", "enter": 55, "exit": 58},
+            {"label": "🟡 둔화", "enter": 60, "exit": 63},
         ],
         "normal": "🟢 정상"
     },
     {
         "keyword": "TNX", "label_kr": "10년물 금리", "direction": "above",
         "tiers": [
-            {"label": "🔴 위험",  "enter": 4.5, "exit": 4.3},
-            {"label": "🟡 주의",  "enter": 4.0, "exit": 3.8},
+            {"label": "🔴 위험", "enter": 4.5, "exit": 4.3},
+            {"label": "🟡 주의", "enter": 4.0, "exit": 3.8},
         ],
         "normal": "🟢 정상"
     },
     {
         "keyword": "USDKRW_ZSCORE", "label_kr": "환율 Z-Score", "direction": "above",
         "tiers": [
-            {"label": "🔴 위험",  "enter": 2.0, "exit": 1.7},
-            {"label": "🟡 주의",  "enter": 1.5, "exit": 1.2},
+            {"label": "🔴 위험",     "enter": 2.0, "exit": 1.7},
+            {"label": "🟡 주의",     "enter": 1.5, "exit": 1.2},
         ],
         "normal": "🟢 정상"
     },
@@ -257,8 +243,8 @@ BUFFER_INDICATORS = [
     {
         "keyword": "STLFSI4", "label_kr": "금융스트레스", "direction": "above",
         "tiers": [
-            {"label": "🔴 위험",  "enter": 2.0, "exit": 1.5},
-            {"label": "🟡 경계",  "enter": 1.0, "exit": 0.7},
+            {"label": "🔴 위험", "enter": 2.0, "exit": 1.5},
+            {"label": "🟡 경계", "enter": 1.0, "exit": 0.7},
         ],
         "normal": "🟢 정상"
     },
@@ -266,10 +252,6 @@ BUFFER_INDICATORS = [
 
 # ──────────────────────────────────────────────
 # 수동 입력 지표 정의
-# keyword      : DB 저장 키
-# label_kr     : 화면 표시 이름
-# frequency    : "weekly" 또는 "monthly"
-# description  : 입력 안내 문구
 # ──────────────────────────────────────────────
 
 MANUAL_INDICATORS = [
@@ -280,7 +262,7 @@ MANUAL_INDICATORS = [
         "description": "AAII.com → Sentiment Survey → Bullish% - Bearish%",
     },
     {
-        "keyword": "ISM 제조업 PMI",
+        "keyword": "ISM_MANUFACTURING",
         "label_kr": "ISM 제조업 PMI",
         "frequency": "monthly",
         "description": "매월 첫째 주 수요일 발표. ismworld.org",
@@ -303,47 +285,45 @@ MANUAL_INDICATORS = [
 # QQQ SMA 격발 판정 설정
 # ──────────────────────────────────────────────
 
-QQQ_SMA_PERIOD = 20          # 이동평균 기간 (일)
-QQQ_CONSEC_REQUIRED = 3      # 연속 안착 필요 일수
-VIX_CRUSH_THRESHOLD = 25     # VIX 크러시 즉시 격발 기준
+QQQ_SMA_PERIOD      = 20   # 이동평균 기간 (일)
+QQQ_CONSEC_REQUIRED = 3    # 연속 안착 필요 일수
+VIX_CRUSH_THRESHOLD = 25   # VIX 크러시 즉시 격발 기준 (§3-A)
 
 # ──────────────────────────────────────────────
-# MDD 프로토콜 기준
+# MDD 프로토콜 기준 (§2-D)
+# v4.1: level_alert(-15%) 경보 단계 신설
 # ──────────────────────────────────────────────
 
 MDD_LEVELS = {
-    "level1": -0.10,   # -10%: Level 1 전시체제
-    "level2": -0.20,   # -20%: Level 2
-    "level3": -0.30,   # -30%: Level 3
-    "level4": -0.40,   # -40%: Level 4 (최대 딥바이)
+    "level1":      -0.10,   # -10%: 1단계 — 전시체제, 수익 자산 Min까지 매도
+    "level_alert": -0.15,   # -15%: 경보 단계 (v4.0 신설) — 매수/매도 없음, 위기 알파 모니터링
+    "level2":      -0.20,   # -20%: 2단계 — 방어 자산 위기 알파 수확 + 본대 투하
+    "level3":      -0.30,   # -30%: 3단계 — 모래시계 해제, SGOV 전량 딥바이 투하
 }
 
 # ──────────────────────────────────────────────
 # 세금 설정
 # ──────────────────────────────────────────────
 
-TAX_RATE = 0.22              # 해외주식 양도세율 22%
+TAX_RATE      = 0.22        # 해외주식 양도세율 22%
 TAX_DEDUCTION = 2_500_000   # 기본공제 250만원 (원)
 
 # ──────────────────────────────────────────────
 # Streamlit 페이지 설정
-# 페이지 순서 변경이나 추가는 여기서만 수정하면 됩니다.
 # ──────────────────────────────────────────────
 
 PAGES = [
-    {"id": "dashboard",   "label": "📊 현재 전황판",          "file": "pages/01_dashboard.py"},
-    {"id": "manual_input","label": "✏️ 수동 입력",            "file": "pages/02_manual_input.py"},
-    {"id": "history",     "label": "📅 과거 기록",            "file": "pages/03_history.py"},
-    {"id": "trades",      "label": "💼 매매 달력",            "file": "pages/04_trades.py"},
-    {"id": "comparison",  "label": "⚖️ BM 성과 비교",         "file": "pages/05_comparison.py"},
-    {"id": "backtest",    "label": "🧪 백테스트",             "file": "pages/06_backtest.py"},
-    {"id": "ai_analysis", "label": "🤖 AI 분석",              "file": "pages/07_ai_analysis.py"},
+    {"id": "dashboard",    "label": "📊 현재 전황판",  "file": "pages/01_dashboard.py"},
+    {"id": "manual_input", "label": "✏️ 수동 입력",    "file": "pages/02_manual_input.py"},
+    {"id": "history",      "label": "📅 과거 기록",    "file": "pages/03_history.py"},
+    {"id": "trades",       "label": "💼 매매 달력",    "file": "pages/04_trades.py"},
+    {"id": "comparison",   "label": "⚖️ BM 성과 비교", "file": "pages/05_comparison.py"},
+    {"id": "backtest",     "label": "🧪 백테스트",     "file": "pages/06_backtest.py"},
+    {"id": "ai_analysis",  "label": "🤖 AI 분석",      "file": "pages/07_ai_analysis.py"},
 ]
-
 
 # ──────────────────────────────────────────────
 # 파생 지표 판정 기준
-# (자동 계산되는 지표 — FRED·Yahoo 조합)
 # ──────────────────────────────────────────────
 
 DERIVED_INDICATORS = [
@@ -352,10 +332,10 @@ DERIVED_INDICATORS = [
         "label_kr": "실질금리 (TNX - T10YIE)",
         "description": "10년 명목금리 - 기대인플레이션. 주식 할인율 압력",
         "tiers": [
-            {"label": "🔴 위험",  "min": 2.5,  "max": None},
-            {"label": "🟡 주의",  "min": 1.5,  "max": 2.5},
-            {"label": "🟢 중립",  "min": 0.0,  "max": 1.5},
-            {"label": "🟢 완화",  "min": None, "max": 0.0},
+            {"label": "🔴 위험", "min": 2.5,  "max": None},
+            {"label": "🟡 주의", "min": 1.5,  "max": 2.5},
+            {"label": "🟢 중립", "min": 0.0,  "max": 1.5},
+            {"label": "🟢 완화", "min": None, "max": 0.0},
         ],
     },
     {
@@ -363,9 +343,9 @@ DERIVED_INDICATORS = [
         "label_kr": "HY-IG 스프레드 (정크 프리미엄)",
         "description": "HY 스프레드 - IG 스프레드. 스트레스 진원지 파악",
         "tiers": [
-            {"label": "🔴 위험",  "min": 3.5,  "max": None},
-            {"label": "🟡 경계",  "min": 2.5,  "max": 3.5},
-            {"label": "🟢 정상",  "min": None, "max": 2.5},
+            {"label": "🔴 위험", "min": 3.5,  "max": None},
+            {"label": "🟡 경계", "min": 2.5,  "max": 3.5},
+            {"label": "🟢 정상", "min": None, "max": 2.5},
         ],
     },
     {
@@ -381,14 +361,385 @@ DERIVED_INDICATORS = [
 ]
 
 # ──────────────────────────────────────────────
-# 환율 Z-Score 계산 설정
-# 과거 N일 평균/표준편차 기준으로 현재 환율 위치 계산
+# 환율 / VIX MA 설정
 # ──────────────────────────────────────────────
 
 USDKRW_ZSCORE_WINDOW = 252   # 1년(252 거래일) 기준
+VIX_MA_PERIOD        = 5     # VIX 5일 평균
+
+
+# ══════════════════════════════════════════════════════════════════════
+# ★ v4.1 신규 추가 항목들
+# ══════════════════════════════════════════════════════════════════════
 
 # ──────────────────────────────────────────────
-# VIX 이동평균 설정
+# VIX 기상도 (§3-A)
+# regime.py의 vix_weather 판정에 사용
 # ──────────────────────────────────────────────
 
-VIX_MA_PERIOD = 5   # VIX 5일 평균
+VIX_WEATHER = {
+    # 🟢 순항: VIX < 25 — 평시 적립, QLD 40% Let Run
+    "cruise":  25,
+    # 🟡 경계: VIX 25~35 — 듀얼 모멘텀 자본 통제
+    "caution": 35,
+    # 🔴 태풍: VIX ≥ 35 — 원칙적 신규 매수 중지
+    # 🔵 반격: QQQ 20일/60일 돌파 + VIX 하락 → regime.py에서 자동 판정
+}
+
+# ──────────────────────────────────────────────
+# MOVE 임계값 세분화 (§4-1)
+# ──────────────────────────────────────────────
+
+MOVE_THRESHOLDS = {
+    "stable":   105,   # 미만: 안정. RSSB 정상 운용
+    "caution":  115,   # 미만: 경계. RSSB 적립 제외, 현 비중 유지
+    "trigger":  115,   # 이상 + TLT 1M 마이너스: RSSB 20%→15% 즉시 축소
+    "extreme":  140,   # 이상: 극단. SEMI 신호3 연동
+}
+
+# ──────────────────────────────────────────────
+# 샴룰 세분화 (Annex D)
+# ──────────────────────────────────────────────
+
+SAHM_THRESHOLDS = {
+    "normal":    0.10,   # 미만: 정상 → Green
+    "watch":     0.25,   # 미만: 주의 → Green 유지, 모니터링
+    "caution":   0.50,   # 미만: 경계 → HY 교차 판정 필수
+    "recession": 0.50,   # 이상: 침체 확정 → Red 단독 발동
+}
+
+# ──────────────────────────────────────────────
+# HY 스프레드 세분화 (Annex D + §2-D)
+# ──────────────────────────────────────────────
+
+HY_THRESHOLDS = {
+    "stable":  3.5,   # 미만: 안정 → Green
+    "watch":   4.5,   # 미만: 주의 → Yellow (샴룰 교차 판정)
+    "caution": 5.0,   # 미만: 경계 → Yellow 심화 (선발대 40%→20%)
+    "danger":  6.0,   # 이상: 위험 → Red 단독 발동
+}
+
+# ──────────────────────────────────────────────
+# Annex D 거시 신호등 (macro_light) 판정 규칙
+# ──────────────────────────────────────────────
+
+MACRO_LIGHT_RULES = {
+    "green": {
+        "sahm_max": 0.25,
+        "hy_max":   3.5,
+        "desc": "샴룰 < 0.25 AND HY < 3.5%",
+    },
+    "yellow": {
+        "sahm_range": (0.25, 0.50),
+        "hy_range":   (3.5,  6.0),
+        "desc": "샴룰 0.25~0.5 OR HY 3.5~6.0%",
+    },
+    "yellow_deep": {
+        "hy_range":   (5.0, 6.0),
+        "sahm_max":   0.50,
+        "desc": "HY 5.0~6.0% AND 샴룰 < 0.5 → 선발대 40%→20%",
+        "scout_pct":  0.20,   # 선발대 비율 축소 (40%→20%)
+    },
+    "red": {
+        "sahm_min": 0.50,
+        "hy_min":   6.0,
+        "desc": "샴룰 ≥ 0.5 OR HY ≥ 6.0% → Red 단독 발동",
+    },
+}
+
+# ──────────────────────────────────────────────
+# QLD 컷로스 룰 (§2-E)
+# ──────────────────────────────────────────────
+
+QLD_CUTLOSS = {
+    # QQQ 60일선 하향 돌파 종가 → 1차 축소
+    "trigger_sma60":   {"from_pct": 40.0, "to_pct": 30.0},
+    # QQQ 120일선 하향 돌파 종가 → 2차 축소
+    "trigger_sma120":  {"from_pct": 30.0, "to_pct": 20.0},
+    # 현재 비중 ≤ 20%이면 컷로스 미적용
+    "min_apply_pct":   20.0,
+    # Let Run 상한: QQQ 60일선 위 → 40%까지 확장 허용
+    "let_run_max_pct": 40.0,
+}
+
+# ──────────────────────────────────────────────
+# 역 VIX 트리거 — 오버슈팅 수확 (§2-D)
+# ──────────────────────────────────────────────
+
+REVERSE_VIX = {
+    "vix_solo":       40,    # 조건A: VIX > 40 단독
+    "vix_combo":      35,    # 조건B: VIX > 35
+    "pc_equity_ma5":  0.85,  #         + PC_EQUITY 5일 MA ≥ 0.85
+    "extra_sell_pct": 15.0,  # 추가 매도 기준 % (10~20% 중간값)
+}
+
+# ──────────────────────────────────────────────
+# SKEW 감속 장치 (§2-B)
+# ──────────────────────────────────────────────
+
+SKEW_BRAKE = {
+    "trigger":        145,   # SKEW ≥ 145 → 해당 월 투입분 50% 축소
+    "release":        130,   # SKEW < 130 복귀 시 정상 복귀, 비축분 합산
+    "reduction_rate": 0.50,  # 투입분 축소 비율 (50%)
+    # MDD -20% 가속 진입 시 SKEW 감속 즉시 무효화
+}
+
+# ──────────────────────────────────────────────
+# 극단 공포 합류 예외 (§2-D)
+# 세 조건 동시 충족 → Yellow Light를 Green Light 취급
+# 선발대(40%)에만 적용. Red Light 시 미적용.
+# ──────────────────────────────────────────────
+
+EXTREME_FEAR = {
+    "fear_greed_max": 20,    # F&G ≤ 20
+    "bull_bear_max":  -30,   # Bull-Bear ≤ -30%
+    "vix_min":        30,    # VIX ≥ 30
+}
+
+# ──────────────────────────────────────────────
+# 재격발 규칙 (백테스트 결론 §22-B)
+# ──────────────────────────────────────────────
+
+REFIRING_RULE = {
+    # 1차 격발 후 재이탈 시 2차 격발 조건
+    "second_trigger": {
+        "sma":     60,   # QQQ 60일선 돌파 필요
+        "vix_max": 30,   # VIX < 30
+    },
+    # 극단 공포 예외: F&G ≤ 20 AND VIX ≥ 45 → 20일선 재안착 허용
+    "extreme_exception": {
+        "fear_greed_max": 20,
+        "vix_min":        45,
+    },
+}
+
+# ──────────────────────────────────────────────
+# 준 숏 SEMI 신호 (백테스트 결론 §22-C)
+# ──────────────────────────────────────────────
+
+SEMI_SIGNALS = {
+    "signal1": {
+        "vix_min":      40,     # VIX > 40 (35→40 상향)
+        "qqq_sma":      60,     # QQQ 60일선 하향
+        "kmlm_max":     0.20,   # KMLM 최대 비중
+        "label": "신호1 — VIX>40+QQQ60일선↓ → KMLM Max20%",
+    },
+    "signal2": {
+        "sahm_min":      0.50,  # 샴룰 ≥ 0.5
+        "gde_kmlm_max":  0.25,  # GDE+KMLM 합산 최대
+        "label": "신호2 — 샴룰≥0.5 → GDE+KMLM Max25%",
+    },
+    "signal3": {
+        "move_min":    130,     # MOVE ≥ 130
+        "hy_min":      5.0,     # HY ≥ 5%
+        "rssb_reduce": 0.10,    # RSSB 축소 비중
+        "edv_max":     0.20,    # EDV 최대 비중
+        "label": "신호3 — MOVE≥130+HY≥5% → RSSB10%축소+EDV Max20%",
+    },
+}
+
+# ──────────────────────────────────────────────
+# 팩터 순환 기동 — AVUV ↔ QUAL (§2-H)
+# ──────────────────────────────────────────────
+
+FACTOR_ROTATION = {
+    "qual_entry": {
+        "hy_min":              4.5,  # HY ≥ 4.5%
+        "avuv_underperform_m": 3,    # 3M AVUV < SPY
+        "avuv_underperform_m2": 6,   # AND 6M AVUV < SPY
+        "action": "AVUV → QUAL 스위칭",
+    },
+    "avuv_entry": {
+        "hy_max":              4.0,  # HY < 4.0%
+        "avuv_outperform_m":   3,    # 3M AVUV > SPY
+        "avuv_outperform_m2":  6,    # AND 6M AVUV > SPY
+        "rsp_spy_rising_m":    3,    # RSP/SPY 3M 상승
+        "action": "QUAL → AVUV 재진입",
+    },
+    "min_hold_months":  2,      # 스위칭 후 최소 유지 기간
+    "gray_zone_hy_min": 4.0,    # 회색지대 하한
+    "gray_zone_hy_max": 4.5,    # 회색지대 상한
+}
+
+# ──────────────────────────────────────────────
+# 모래시계 규칙 (§4-A)
+# ──────────────────────────────────────────────
+
+HOURGLASS = {
+    "trigger": {
+        "mdd_min":       -0.20,   # QQQ MDD 2단계(-20%) 이상
+        "sma200_months": 6,       # QQQ 200일선 하향 6개월 경과
+    },
+    "action_internal": {
+        "qld_reduce":    0.05,    # QLD 5%p 감축 (20%→15%)
+        "qld_min_apply": 0.15,    # 현재 비중 15% 미만이면 미적용
+        "rssy_increase": 0.15,    # RSSY 15%로 증액
+    },
+    "release": {
+        "desc": "QQQ 주간 종가 200일선 상향 돌파 안착",
+        "action": "RSSY 5% 원복 매도 + SGOV 전량 QLD 융단 폭격 + 평시 복귀",
+    },
+    "emergency_release_mdd": -0.30,   # 3단계(-30%) 진입 시 즉시 해제
+}
+
+# ──────────────────────────────────────────────
+# 기어 상태 정의 (§2-D 2단 기어 변속)
+# regime.py의 gear_state 필드에 저장
+# ──────────────────────────────────────────────
+
+GEAR_STATES = {
+    "standby":   "⚙️ 대기(Standby)  — 딥바이 미발동 평시",
+    "scout_qqq": "🛡️ 선발대(Scout)  — QQQ 1배수 매수 완료, 본대 대기",
+    "main_qqq":  "⚔️ 본대1차(Main1) — SGOV 절반 QQQ 투하 완료",
+    "main_qld":  "🚀 본대2차(Main2) — 잔여 SGOV QLD 최종 투하 완료",
+}
+
+# ──────────────────────────────────────────────
+# 거시 지표 임계값 (MACRO_THRESHOLDS)
+# 8-Phase 레짐 연동 및 07_ai_analysis 참조용
+# ──────────────────────────────────────────────
+
+MACRO_THRESHOLDS = {
+    "ICSA": {
+        "normal":  230,   # 미만: 정상 (천 명)
+        "caution": 260,   # 이상: 주의
+        "danger":  280,   # 이상: 스태그 심화 ⑦ 선행
+    },
+    "DFII10": {
+        "loose":   0.0,   # 미만: 완화
+        "neutral": 1.5,   # 미만: 중립
+        "tight":   2.0,   # 이상: 인플레 심화 ⑤ 진입 조건
+    },
+    "PPIACO": {
+        "normal":  2.0,   # 미만: 정상 (전년비 %)
+        "caution": 4.0,   # 이상: 인플레 초입 ④ 진입 조건
+        "danger":  6.0,   # 이상: 인플레 심화 ⑤
+    },
+    "T10YIE": {
+        "anchor":  2.5,   # 이하: 인플레 통제
+        "caution": 2.7,   # 이상: ⑤ 보조 조건
+        "danger":  3.0,   # 이상: 위험
+    },
+    "T5YIE": {
+        "anchor":  2.3,
+        "caution": 2.5,
+        "danger":  2.8,
+    },
+    "T10Y2Y": {
+        "inversion": 0.0,   # 미만: 역전 (침체 선행)
+        "normal":    0.5,   # 이상: 정상화
+    },
+    "USSLIND": {
+        "consecutive_decline_months": 6,   # ⑧ 침체 확정 조건
+    },
+}
+
+# ──────────────────────────────────────────────
+# 심리·수급 지표 임계값 (SENTIMENT_THRESHOLDS)
+# 02_manual_input 및 07_ai_analysis 참조용
+# ──────────────────────────────────────────────
+
+SENTIMENT_THRESHOLDS = {
+    "BULL_BEAR": {
+        "extreme_bull":  30,    # 이상: 과열 경계 ③
+        "extreme_bear": -30,    # 이하: 극단공포 합류 예외 조건
+    },
+    "BofA_FMS_CASH": {
+        "contrarian_buy": 5.0,   # 이상: 역발상 매수 신호
+        "neutral_lo":     4.0,
+        "neutral_hi":     5.0,
+        "overheating":    3.5,   # 이하: 기관 과열
+    },
+    "ISM_MANUFACTURING": {
+        "expansion":   50.0,
+        "contraction": 47.0,   # 이하: ⑥⑦ 선행
+        "recession":   44.0,
+    },
+    "ISM_SERVICES": {
+        "expansion":   50.0,
+        "contraction": 47.0,
+    },
+    "CREDIT_CARD_DELINQUENCY": {
+        "caution": 3.5,   # 이상: 소비 둔화 경계 (분기)
+        "danger":  5.0,   # 이상: 소비 위기 ⑦⑧
+    },
+    "BUFFETT_INDICATOR": {
+        "overvalued": 180,   # 이상: 과열 극단 ③ 교차 검증 (분기)
+    },
+    "ATLANTA_WAGE": {
+        "inflation_spiral": 4.5,   # 이상: 인플레-임금 나선 ④⑤ 확증 (월간)
+    },
+    "NFIB": {
+        "slowdown":    95,   # 이하: 둔화 ⑥⑦ 선행 (월간)
+        "contraction": 90,
+    },
+    "UMCSENT": {
+        "danger": 55,   # 미만: 판독 주기 주간 격상
+        "normal": 60,   # 이상: 월간 복귀
+    },
+}
+
+# ──────────────────────────────────────────────
+# 8-Phase 레짐 목표 비중 (LAYER2)
+# analyzers/regime_phase.py 엔진에서 사용
+# 7페이지 완성 후 도입 예정
+# ──────────────────────────────────────────────
+
+REGIME_PHASES = {
+    "early_recovery": {
+        "label":    "① 초기 회복 (Early Recovery)",
+        "weights":  {"QLD": 0.25, "RSSB": 0.18, "EDV": 0.07,
+                     "CTA": 0.10, "KMLM": 0.07, "RSSY": 0.08,
+                     "GDE": 0.08, "AVUV": 0.17},
+        "triggers": ["ISM 제조 49→51 반등", "ICSA 고점 -20%", "QQQ 200일선 상향"],
+    },
+    "cruising_bull": {
+        "label":    "② 순항 확장 (Cruising Bull)",
+        "weights":  {"QLD": 0.20, "RSSB": 0.20, "EDV": 0.10,
+                     "CTA": 0.10, "KMLM": 0.10, "RSSY": 0.10,
+                     "GDE": 0.10, "AVUV": 0.10},
+        "triggers": ["VIX 15~20", "HY 3~4%", "샴룰 < 0.1"],
+    },
+    "overheating_warning": {
+        "label":    "③ 과열 경계 (Overheating Warning)",
+        "weights":  {"QLD": 0.20, "RSSB": 0.18, "EDV": 0.08,
+                     "CTA": 0.10, "KMLM": 0.13, "RSSY": 0.10,
+                     "GDE": 0.13, "AVUV": 0.08},
+        "triggers": ["AAII Bull-Bear +30% 이상", "BofA FMS 현금 3.5% 이하"],
+    },
+    "inflation_early": {
+        "label":    "④ 인플레 초입 (Inflation Early)",
+        "weights":  {"QLD": 0.15, "RSSB": 0.17, "EDV": 0.06,
+                     "CTA": 0.12, "KMLM": 0.15, "RSSY": 0.10,
+                     "GDE": 0.15, "AVUV": 0.10},
+        "triggers": ["PPI 4% 돌파", "WTI 1M +10~15%", "TLT·SPY 동반 1M 마이너스"],
+    },
+    "inflation_entrenched": {
+        "label":    "⑤ 인플레 심화 (Inflation Entrenched)",
+        "weights":  {"QLD": 0.12, "RSSB": 0.12, "EDV": 0.05,
+                     "CTA": 0.13, "KMLM": 0.20, "RSSY": 0.10,
+                     "GDE": 0.20, "AVUV": 0.08},
+        "triggers": ["DFII10 2.0% 돌파", "BEI 2.7% 이상", "MOVE 115 발동"],
+    },
+    "stagflation_early": {
+        "label":    "⑥ 스태그 초입 (Stagflation Early) ← 2026.04 현재",
+        "weights":  {"QLD": 0.15, "RSSB": 0.15, "EDV": 0.08,
+                     "CTA": 0.12, "KMLM": 0.18, "RSSY": 0.12,
+                     "GDE": 0.15, "AVUV": 0.05},
+        "triggers": ["WTI +15% 충격", "ISM 제조 50~53 둔화", "HY 3~4% 안정"],
+    },
+    "stagflation_deep": {
+        "label":    "⑦ 스태그 심화 (Stagflation Deep)",
+        "weights":  {"QLD": 0.10, "RSSB": 0.10, "EDV": 0.08,
+                     "CTA": 0.15, "KMLM": 0.20, "RSSY": 0.12,
+                     "GDE": 0.18, "AVUV": 0.07},
+        "triggers": ["ICSA 280K 이상", "HY 4.0% 이상", "ISM 47 이하"],
+    },
+    "recession": {
+        "label":    "⑧ 침체 확정 (Deflation/Recession)",
+        "weights":  {"QLD": 0.10, "RSSB": 0.12, "EDV": 0.20,
+                     "CTA": 0.15, "KMLM": 0.12, "RSSY": 0.08,
+                     "GDE": 0.12, "AVUV": 0.11},
+        "triggers": ["샴룰 0.5 이상", "HY 5.0% 이상", "CB LEI 6개월 연속 하락"],
+    },
+}
