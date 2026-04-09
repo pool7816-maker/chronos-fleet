@@ -99,15 +99,17 @@ with st.form("form_trade"):
 
             # 대시보드 연동 시 action_log 자동 기록
             if prefill:
+                gear_memo = prefill.get("gear_memo", memo)
                 save_action_log(
                     trade_date.isoformat(),
                     f"{action} {ticker}",
                     executed=1,
-                    memo=memo
+                    memo=gear_memo   # ← [main_qqq] 등 gear 키워드 포함
                 )
                 st.session_state.pop("trade_prefill", None)
-
-            st.success(f"저장 완료: {action} {ticker} {quantity}주 @ ${price_usd} ({trade_date})")
+                st.success(f"✅ 저장 완료 + 기어 상태 업데이트: {action} {ticker} {quantity}주 @ ${price_usd} ({trade_date})")
+            else:
+                st.success(f"저장 완료: {action} {ticker} {quantity}주 @ ${price_usd} ({trade_date})")
             st.rerun()
 
 st.markdown("---")

@@ -167,14 +167,7 @@ with col_trigger:
 
     # SMA 안착 상태
     sma_status = regime.get("qqq_sma20_status", "데이터 없음")
-    consec = 0
-    if "진행" in sma_status or "확정" in sma_status:
-        import re
-        m = re.search(r"(\d+)/", sma_status)
-        if m:
-            consec = int(m.group(1))
-        elif "확정" in sma_status:
-            consec = 3
+    consec     = regime.get("qqq_sma20_days", 0)
 
     def _stage_row(icon, name, detail, done):
         check = "✅" if done else "⏳"
@@ -207,10 +200,11 @@ with col_trigger:
 
     # 극단 공포
     ef = extreme_fear
+    fg_val = regime.get("fear_greed")
     ef_conds = " / ".join([
-        f"F&G:{regime.get('fear_greed', 'N/A')}{'✅' if ef['conditions'].get('F&G≤20') else '❌'}",
-        f"BB{'✅' if ef['conditions'].get('BB≤-30%') else '❌'}",
-        f"VIX{'✅' if ef['conditions'].get('VIX≥30') else '❌'}",
+        f"F&G:{f'{fg_val:.0f}' if fg_val else 'N/A'} {'✅' if ef['conditions'].get('F&G≤20') else '❌(≤20 필요)'}",
+        f"BB:{'✅' if ef['conditions'].get('BB≤-30%') else '❌(≤-30% 필요)'}",
+        f"VIX:{'✅' if ef['conditions'].get('VIX≥30') else f'❌({vix:.1f}, ≥30 필요)'}",
     ])
     st.markdown(f"{'✅' if ef['active'] else '⏳'} **⚡ 극단공포 합류 예외** — {ef_conds}")
 
@@ -321,17 +315,48 @@ with col_ammo:
 
 with col_hyst:
     st.subheader("⚠️ 히스테리시스 경보")
-    active_list = [k for k, v in hysteresis.items() if v == "ACTIVE"]
+    active_list   = [k for k, v in hysteresis.items() if v == "ACTIVE"]
     inactive_list = [k for k, v in hysteresis.items() if v == "INACTIVE"]
 
+    # 현재 수치 매핑 (regime + indicators 통합)
+    # indicators가 아직 정의 안 됐을 수 있으므로 DB 직접 조회
+    _extra = {row[0]: row[1] for row in load_latest("market_indicators")}
+
+    value_map = {
+        "VIX":               regime.get("vix"),
+        "MOVE":              regime.get("move"),
+        "SKEW":              regime.get("skew") or _extra.get("SKEW"),
+        "HY_SPREAD":         regime.get("hy_spread"),
+        "SAHM_RULE":         regime.get("sahm"),
+        "COPPER_GOLD_RATIO": _extra.get("COPPER_GOLD_RATIO"),
+        "UMCSENT":           _extra.get("UMCSENT"),
+        "TNX":               regime.get("tnx"),
+        "T5YIE":             _extra.get("T5YIE"),
+        "USDKRW_ZSCORE":     regime.get("usdkrw_zscore"),
+        "PC_EQUITY":         regime.get("pc_equity"),
+        "STLFSI4":           _extra.get("STLFSI4"),
+        "ICSA":              _extra.get("ICSA"),
+    }
+
+    def _fmt_hyst(k):
+        v = value_map.get(k)
+        if v is None:
+            return k
+        try:
+            return f"{k}({float(v):.2f})"
+        except Exception:
+            return k
+
     if active_list:
-        st.markdown(f"🔴 **ACTIVE ({len(active_list)}개):** {' · '.join(active_list)}")
+        active_str = " · ".join(_fmt_hyst(k) for k in active_list)
+        st.markdown(f"🔴 **ACTIVE ({len(active_list)}개):** {active_str}")
     else:
         st.markdown("🟢 **ACTIVE: 없음**")
 
     if inactive_list:
+        inactive_str = " · ".join(_fmt_hyst(k) for k in inactive_list)
         st.markdown(
-            f"<small>🟢 정상: {' · '.join(inactive_list)}</small>",
+            f"<small>🟢 정상: {inactive_str}</small>",
             unsafe_allow_html=True
         )
 
@@ -449,26 +474,42 @@ for i, item in enumerate(action_items):
     with col1:
         st.markdown(f"{label_str}  \n{reason}")
     with col2:
-        key = f"action_check_{i}"
-        if key not in st.session_state:
-            st.session_state[key] = False
-        checked = st.checkbox("이행", key=key)
-        if checked and not st.session_state.get(f"action_logged_{i}"):
-            # action_log 저장
-            save_action_log(today_str, f"{action} {ticker}", executed=1, memo=reason)
-            st.session_state[f"action_logged_{i}"] = True
-
-            # 04_trades 자동 연동 (BUY/SELL만)
-            if action in ("BUY", "SELL") and ticker not in ("ALL", "수익권자산", "방어자산", "SEMI"):
+        # BUY/SELL은 매매 달력 연동, WATCH/HOLD는 확인 체크만
+        if action in ("BUY", "SELL") and ticker not in ("ALL", "수익권자산", "방어자산", "SEMI"):
+            key = f"action_check_{i}"
+            if key not in st.session_state:
+                st.session_state[key] = False
+            checked = st.checkbox("준비", key=key)
+            if checked:
+                # gear 키워드 포함해서 session_state에 예약만 해둠
+                gear_keyword = ""
+                if "선발대" in reason:
+                    gear_keyword = " [scout]"
+                elif "본대 1차" in reason:
+                    gear_keyword = " [main_qqq]"
+                elif "본대 2차" in reason:
+                    gear_keyword = " [main_qld]"
+                # 매매 달력 pre-fill 세팅
                 st.session_state["trade_prefill"] = {
                     "ticker":       ticker,
                     "action":       action,
                     "regime_label": label,
                     "vix":          f"{vix:.2f}" if vix else "N/A",
                     "qqq_mdd":      f"{qqq_mdd*100:.1f}%" if qqq_mdd else "N/A",
+                    "gear_memo":    reason + gear_keyword,  # ← 달력에서 저장할 memo
                 }
-                st.success(f"✅ 이행 기록 완료 — 매매 달력으로 이동해서 입력해줘")
+                st.warning("📝 매매 달력에서 실제 매수/매도를 기록해야 완료됩니다")
                 st.page_link("pages/04_trades.py", label="📅 매매 달력으로 이동 →")
+        else:
+            # WATCH/HOLD는 단순 확인 체크
+            key = f"action_check_{i}"
+            if key not in st.session_state:
+                st.session_state[key] = False
+            checked = st.checkbox("확인", key=key)
+            if checked and not st.session_state.get(f"action_logged_{i}"):
+                save_action_log(today_str, f"{action} {ticker}", executed=1, memo=reason)
+                st.session_state[f"action_logged_{i}"] = True
+                st.success("✅ 확인 완료")
 
 st.markdown("---")
 
@@ -539,12 +580,13 @@ sma60_st = regime.get("qqq_sma60_status", "데이터 없음")
 
 col_s1, col_s2 = st.columns(2)
 with col_s1:
-    if "확정" in sma20_st or "VIX" in sma20_st:
-        st.success(f"20일선: {sma20_st}")
-    elif "진행" in sma20_st:
-        st.warning(f"20일선: {sma20_st}")
+    sma20_days_val = regime.get("qqq_sma20_days", 0)
+    if sma20_days_val >= 3:
+        st.success(f"20일선: ✅ 3일 안착 완료 ({sma20_days_val}/3일) — 격발 조건 충족")
+    elif sma20_days_val > 0:
+        st.warning(f"20일선: ⏳ 안착 진행 중 ({sma20_days_val}/3일)")
     else:
-        st.error(f"20일선: {sma20_st}")
+        st.error(f"20일선: ❌ 20일선 하향 (0/3일)")
 with col_s2:
     if sma60_st and "추세 유지" in sma60_st:
         st.success(f"60일선: {sma60_st}")

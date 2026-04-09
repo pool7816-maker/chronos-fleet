@@ -508,7 +508,9 @@ def _build_action_items(priority: int, qqq_mdd: float | None,
                          holdings: dict, macro_light: str,
                          vix_weather: str, semi: dict,
                          cutloss: dict, reverse_vix: dict,
-                         mdd_alert: bool = False) -> list:  # ← 추가
+                         mdd_alert: bool = False,
+                         sma20_days: int = 0,
+                         gear_state: str = "standby") -> list:  # ← 추가
     """
     현재 레짐 판정 결과를 바탕으로 매매 지시서 리스트를 생성.
 
@@ -638,6 +640,31 @@ def _build_action_items(priority: int, qqq_mdd: float | None,
                 "reason": f"VIX 태풍 구간. 신규 매수 중지. 딥바이 격발 조건 대기.",
                 "weapon": "SGOV",
             })
+        elif vix_weather == "counterattack" and sma20_days >= 3 and macro_light == "green":
+            if gear_state == "standby":
+                items.append({
+                    "action": "BUY", "ticker": "QQQ",
+                    "reason": "🟢 반격 격발 [선발대] — 20일선 3일 안착 + VIX 하락 + 거시 Green → SGOV 매도금 40% QQQ 1배수 매수",
+                    "weapon": "QQQ",
+                })
+            elif gear_state == "scout_qqq":
+                items.append({
+                    "action": "BUY", "ticker": "QLD",
+                    "reason": "🟢 반격 격발 [본대 1차] — 선발대 완료. 60일선 돌파 확인 → SGOV 30% QLD 매수",
+                    "weapon": "QLD",
+                })
+            elif gear_state == "main_qqq":
+                items.append({
+                    "action": "BUY", "ticker": "QLD",
+                    "reason": "🟢 반격 격발 [본대 2차] — 본대 1차 완료. 추가 확인 → SGOV 나머지 30% QLD 매수",
+                    "weapon": "QLD",
+                })
+            else:
+                items.append({
+                    "action": "HOLD", "ticker": "ALL",
+                    "reason": "✅ 반격 격발 완료 — 전 트랜치 집행. 시스템 유지",
+                    "weapon": None,
+                })
         else:
             items.append({
                 "action": "WATCH", "ticker": "QQQ",
@@ -710,12 +737,13 @@ def run_regime() -> dict:
     tnx        = _get("TNX")
     skew       = _get("SKEW")
     pc_equity  = _get("PC_EQUITY")
-    fear_greed = _get("FEAR_GREED")
+    fear_greed = _get("GRID")
     usdkrw_z   = _get("USDKRW_ZSCORE")
     qqq_mdd    = _calc_qqq_mdd()
 
     sma_info   = _get_qqq_sma()
     sma20_st   = sma_info.get("status", "데이터 없음")
+    sma20_days = sma_info.get("consec_days", 0)
 
     # QQQ SMA 위/아래 여부 (portfolio_etf에서 조회)
     try:
@@ -806,9 +834,17 @@ def run_regime() -> dict:
     if priority == 4:
         vix_active = hysteresis.get("VIX") == "ACTIVE"
         if vix_active or macro_light_simple == "red":
-            priority    = 3
-            label       = "🟠 주의 — VIX/거시 경보"
-            active_rule = f"3순위 — VIX 급등({vix_weather}) 또는 거시 {macro_light.upper()}"
+            priority = 3
+            label    = "🟠 주의 — VIX/거시 경보"
+            if vix_weather == "counterattack":
+                vix_desc = "VIX 반격 중 (이전 급등 히스테리시스 유지)"
+            elif vix_weather == "storm":
+                vix_desc = "VIX 태풍"
+            elif vix_weather == "caution":
+                vix_desc = "VIX 경계"
+            else:
+                vix_desc = f"VIX {vix_weather}"
+            active_rule = f"3순위 — {vix_desc} / 거시 {macro_light.upper()}"
 
     # ── ★ v4.0: gear_state 판정 ────────────────
     # action_log에서 최근 기어 상태 조회 (없으면 standby)
@@ -819,9 +855,11 @@ def run_regime() -> dict:
         priority, qqq_mdd, holdings,
         macro_light_simple, vix_weather,
         semi, cutloss, reverse_vix,
-        mdd_alert     # ← 추가
+        mdd_alert,
+        sma20_days,
+        gear_state
     )
-
+    
     # ── 결과 딕셔너리 ──────────────────────────
     result = {
         "date":              today,
@@ -844,6 +882,7 @@ def run_regime() -> dict:
         "fear_greed":        fear_greed,
         "usdkrw_zscore":     usdkrw_z,
         "qqq_sma20_status":  sma20_st,
+        "qqq_sma20_days":    sma20_days,
         "qqq_sma60_status":  sma60_st,
         "macro_light":       macro_light,        # 세분화 포함 (yellow_deep)
         "gear_state":        gear_state,         # ★ v4.0
@@ -871,21 +910,48 @@ def run_regime() -> dict:
 
 def _get_gear_state() -> str:
     """
-    regime_log에서 가장 최근 gear_state를 조회.
-    없으면 "standby" 반환.
+    action_log에서 최근 매수 이행 기록을 확인해 gear_state를 판정.
+    선발대(scout) 이행 여부 → 본대 1차(main_1) → 본대 2차(main_2) 순서로 추적.
 
     Returns:
         "standby" / "scout_qqq" / "main_qqq" / "main_qld"
     """
+    # MDD가 -10% 위로 복귀하면 gear_state 자동 리셋
+    try:
+        mdd_now = _calc_qqq_mdd()
+        if mdd_now is not None and mdd_now > MDD_LEVELS["level1"]:
+            # 딥바이 구간 완전 이탈 → standby 리셋
+            return "standby"
+    except Exception:
+        pass
+
     try:
         con = sqlite3.connect(DB_PATH)
-        cur = con.execute(
-            "SELECT gear_state FROM regime_log ORDER BY date DESC LIMIT 1"
-        )
-        row = cur.fetchone()
+        cur = con.execute("""
+            SELECT suggested_action, memo FROM action_log
+            WHERE executed = 1
+            ORDER BY date DESC LIMIT 10
+        """)
+        rows = cur.fetchall()
         con.close()
-        if row and row[0]:
-            return row[0]
+
+        actions = [(r[0] or "", r[1] or "") for r in rows]
+
+        # 본대 2차 집행 여부
+        for suggested_action, memo in actions:
+            if "본대 2차" in memo or "main_qld" in memo:
+                return "main_qld"
+
+        # 본대 1차 집행 여부
+        for suggested_action, memo in actions:
+            if "본대 1차" in memo or "main_qqq" in memo:
+                return "main_qqq"
+
+        # 선발대 집행 여부
+        for suggested_action, memo in actions:
+            if "선발대" in memo or "scout" in memo or "BUY QQQ" in suggested_action:
+                return "scout_qqq"
+
     except Exception:
         pass
     return "standby"
