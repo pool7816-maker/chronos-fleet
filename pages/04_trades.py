@@ -467,27 +467,18 @@ if is_tab1:
                 
                 with col1:
                     edit_date = st.text_input("날짜 (YYYY-MM-DD)", str(target_data['date']))
-                    
                     if is_cash:
-                        # 현금 전용 Action UI
                         action_list_cash = ["입금 (BUY)", "출금 (SELL)"]
-                        current_action = str(target_data['action'])
-                        idx = 0 if current_action == "BUY" else 1
+                        idx = 0 if str(target_data['action']) == "BUY" else 1
                         sel_action = st.selectbox("구분", action_list_cash, index=idx)
                         edit_action = "BUY" if "입금" in sel_action else "SELL"
                     else:
-                        # 일반 주식 Action UI
-                        action_list = ["BUY", "SELL", "INVEST", "REBAL", "REPLACE"]
-                        current_action = str(target_data['action'])
-                        if current_action not in action_list:
-                            action_list.append(current_action)
-                        idx = action_list.index(current_action)
+                        action_list = ["BUY", "SELL"]
+                        idx = action_list.index(str(target_data['action'])) if str(target_data['action']) in action_list else 0
                         edit_action = st.selectbox("구분 (Action)", action_list, index=idx)
                         
                 with col2:
-                    # 현금일 경우 티커 변경 불가 처리
                     edit_ticker = st.text_input("티커", str(target_data['ticker']), disabled=is_cash)
-                    
                     if is_cash:
                         edit_quantity = st.number_input("달러 금액 ($)", value=float(target_data['quantity']), step=10.0, format="%.2f")
                     else:
@@ -495,20 +486,29 @@ if is_tab1:
                         
                 with col3:
                     if is_cash:
-                        # 현금 전용 금액/환율 UI
-                        edit_price = 1.0  # DB 저장을 위해 1.0 고정
-                        
-                        # 기존 기록 기반 환율 역산 (ZeroDivision 방지)
-                        qty = float(target_data['quantity'])
-                        amt = float(target_data['amount_krw'])
-                        ex_rate = (amt / qty) if qty > 0 else 0.0
-                        
+                        edit_price = 1.0  # 현금은 단가 1.0 고정
+                        qty_c = float(target_data['quantity'])
+                        amt_c = float(target_data['amount_krw'])
+                        ex_rate = (amt_c / qty_c) if qty_c > 0 else 1500.0
                         st.text_input("당시 적용 환율 (참고용)", value=f"{ex_rate:,.2f} 원/$", disabled=True)
                         edit_amount = st.number_input("투입된 원화 총액 (원)", value=float(target_data['amount_krw']), step=1000.0)
                     else:
-                        # 일반 주식 단가/금액 UI
                         edit_price = st.number_input("체결 단가 ($)", value=float(target_data['price']), step=1.0, format="%.2f")
                         edit_amount = st.number_input("투입 원화 금액 (원)", value=float(target_data['amount_krw']), step=1000.0)
+
+                # --- v4.31: 매매 유형 및 메모 수정 필드 추가 ---
+                st.markdown("---")
+                con_m = get_connection()
+                # rowid를 사용하여 정확한 메모 조회
+                existing_memo = con_m.execute("SELECT memo FROM trades WHERE rowid=?", (target_rowid,)).fetchone()[0] or ""
+                con_m.close()
+
+                col_m1, col_m2 = st.columns([1, 2])
+                with col_m1:
+                    edit_type = st.selectbox("매매 유형", ["INVEST", "REBAL", "REPLACE"], 
+                                             index=2 if "REPLACE" in existing_memo else (1 if "REBAL" in existing_memo else 0))
+                with col_m2:
+                    edit_memo_text = st.text_input("메모 내용", value=existing_memo.replace("[INVEST]","").replace("[REBAL]","").replace("[REPLACE]","").strip())
 
                 st.markdown("<br>", unsafe_allow_html=True)
                 
@@ -516,7 +516,11 @@ if is_tab1:
                 
                 with col_btn1:
                     if st.button("💾 위 내용으로 덮어쓰기 (수정)", use_container_width=True):
-                        if update_trade(target_rowid, edit_date, edit_action, edit_ticker, edit_quantity, edit_price, edit_amount):
+                        # 최종 메모 생성 (유형 태그 결합)
+                        final_memo = f"[{edit_type}] {edit_memo_text}".strip()
+                        
+                        # database.py의 update_trade 함수에 final_memo 전달
+                        if update_trade(target_rowid, edit_date, edit_action, edit_ticker, edit_quantity, edit_price, edit_amount, final_memo):
                             st.success(f"✅ 기록(ID: {target_rowid})이 성공적으로 수정되었습니다.")
                             st.rerun()
                         else:

@@ -557,16 +557,16 @@ def delete_trade(row_id: int):
         print(f"[database] 매매 기록 삭제 실패: {e}")
         return False    
     
-def update_trade(row_id: int, date_str: str, action: str, ticker: str, quantity: float, price: float, amount_krw: float):
-    """v4.31: 매매 기록 수정 기능"""
+def update_trade(row_id: int, date_str: str, action: str, ticker: str, quantity: float, price: float, amount_krw: float, memo: str):
+    """v4.31: 매매 기록 수정 기능 (메모 포함)"""
     try:
         from database import get_connection
         con = get_connection()
         con.execute("""
             UPDATE trades 
-            SET date = ?, action = ?, ticker = ?, quantity = ?, price = ?, amount_krw = ?
+            SET date = ?, action = ?, ticker = ?, quantity = ?, price = ?, amount_krw = ?, memo = ?
             WHERE rowid = ?
-        """, (date_str, action, ticker, float(quantity), float(price), float(amount_krw), row_id))
+        """, (date_str, action, ticker, float(quantity), float(price), float(amount_krw), memo, row_id))
         con.commit()
         con.close()
         return True

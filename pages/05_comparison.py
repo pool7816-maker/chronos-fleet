@@ -197,7 +197,7 @@ else:
 st.markdown("---")
 
 # ══════════════════════════════════════════════
-# ② 현금 현황 섹션
+# ② 현금 현황 섹션 (v4.31 가독성 최적화)
 # ══════════════════════════════════════════════
 st.subheader("💵 현금 현황")
 st.caption("파킹 실탄(SGOV) 및 원화/달러 현금 잔고를 입력합니다.")
@@ -208,17 +208,35 @@ with col1:
     sgov_qty = st.number_input("SGOV 수량 (주)", min_value=0.0, step=1.0, value=float(sgov_qty_db), key="cash_sgov")
     sgov_price = price_map.get("SGOV", 100.43)
     sgov_usd = sgov_qty * sgov_price
-    if sgov_qty_db > 0: st.caption(f"DB 역산: {sgov_qty_db:.0f}주 | 현재가: ${sgov_price:.2f} → 평가 ${sgov_usd:,.0f}")
-    else: st.caption(f"SGOV 현재가: ${sgov_price:.2f} → 평가 ${sgov_usd:,.0f}")
+    
+    # SGOV 상세 정보 (줄바꿈 및 아이콘 최적화 구조)
+    info_html = (
+        f"<div style='line-height: 1.5; margin-top: -10px;'>"
+        f"📦 <b>DB 역산:</b> {sgov_qty_db:.0f}주<br>"
+        f"💰 <b>평가액:</b> <span style='color:#007bff; font-weight:bold;'>${sgov_usd:,.0f}</span> "
+        f"<span style='font-size:0.75rem; color:#888;'>(${sgov_price:.2f}/주)</span>"
+        f"</div>"
+    )
+    st.markdown(f"<div style='font-size: 0.82rem; color: #444;'>{info_html}</div>", unsafe_allow_html=True)
+
 with col2:
     krw_cash = st.number_input("원화 현금 (원)", min_value=0, step=100000, key="cash_krw")
 with col3:
     usd_cash  = st.number_input("달러 현금 (USD)", min_value=0.0, step=100.0, value=float(cash_usd_db), key="cash_usd")
     fx_rate   = st.number_input("환율 (원/달러)", min_value=0.0, step=1.0, value=1500.0, key="cash_fx")
 
+# 합계 계산 및 출력
 total_cash_krw = krw_cash + (usd_cash + sgov_usd) * fx_rate
 if total_cash_krw > 0 or sgov_qty > 0:
-    st.markdown(f"**💰 현금 합계:** SGOV ${sgov_usd:,.0f} + 달러 ${usd_cash:,.0f} + 원화 {krw_cash:,.0f}원 ≈ **{total_cash_krw:,.0f}원**")
+    st.markdown(f"#### 💰 현금 합계: <span style='color:#007bff;'>{total_cash_krw:,.0f}원</span>", unsafe_allow_html=True)
+    
+    # 하단 상세 내역 (소수점 2자리 유지 및 색상 통일)
+    detail_html = (
+        f"SGOV <span style='color:#28a745;'>${sgov_usd:,.0f}</span> + "
+        f"달러 <span style='color:#28a745;'>${usd_cash:,.2f}</span> + "
+        f"원화 <span style='color:#28a745;'>{krw_cash:,.0f}원</span>"
+    )
+    st.markdown(f"<p style='font-size: 0.9rem; color: #666; margin-top:-15px;'>{detail_html}</p>", unsafe_allow_html=True)
 
 if st.button("💾 달러 현금 저장", key="cash_save_btn"):
     diff = round(usd_cash - cash_usd_db, 4)
@@ -226,7 +244,7 @@ if st.button("💾 달러 현금 저장", key="cash_save_btn"):
         st.info("변동 없음 — 저장 생략")
     else:
         action = "BUY" if diff > 0 else "SELL"
-        memo_txt = f"[현금] {'입금' if action == 'BUY' else '출금'} | 잔고 ${cash_usd_db:,.2f} → ${usd_cash:,.2f}"
+        memo_txt = f"[REPLACE] [현금] {'입금' if action == 'BUY' else '출금'} | 잔고 ${cash_usd_db:,.2f} → ${usd_cash:,.2f}"
         try:
             con = get_connection()
             con.execute(
