@@ -1,7 +1,8 @@
 # 크로노스 함대 — 개발 인수인계 문서 v4.2
 > 새 대화창에서 바로 작업을 이어갈 수 있도록 작성된 완전한 인수인계 문서입니다.
 > v4.2 변경: 전황판 버그 수정 전체 반영 + gear_state 추적 시스템 신설 + 매매달력 연동 개선 + 04_trades 재설계 계획 추가
-> 마지막 업데이트: 2026-04-09
+> v4.3 변경: 04_trades 매매유형 시스템 + 05_comparison TWR BM + 현금 저장 버튼 + yahoo/database 동적 티커 + Claude 작동 원칙 추가
+> 마지막 업데이트: 2026-04-10
 
 ---
 
@@ -1180,6 +1181,12 @@ def _load_secrets():
 6. **하드코딩 금지**: 숫자·문자열 직접 사용 금지, 반드시 config.py 변수 참조
 7. **철학 수호**: 외부 정보가 0~4순위 룰을 변경하는 코드 절대 금지
 
+### Claude 작동 원칙 (필독)
+- 통코드 출력 금지. 수정 위치(원문 일부)와 수정 문구만 제공할 것
+- 이 대화창에서 하지 않은 수정은 Claude가 모를 수 있음
+- 통코드 쓰려 할 때는 반드시 해당 파일을 먼저 올려달라고 요청한 후 확인하고 수정 위치/문구만 제공
+- 파일 업로드 시 CRLF 인코딩으로 grep 오탐 가능 — 실제 화면 동작을 우선 신뢰할 것
+
 ---
 
 ## 12. 모듈화 구조 원칙
@@ -1446,12 +1453,26 @@ python collectors/fred.py       # ❌ ModuleNotFoundError
 | 01_dashboard.py v4.1 | 극단공포 조건 표시 개선 (F&G:31 ❌(≤20 필요) 형식) |
 | 04_trades.py v4.1 | gear_memo 저장으로 gear_state 자동 업데이트 연동 |
 
+### 완료 ✅ (2026-04-10 — v4.3)
+| 05_comparison.py | 그룹별 현황판 (CASH_TICKERS/LEGACY_TICKERS/PORT_SET 분리) |
+| 05_comparison.py | 현금 섹션 달러현금 DB 역산 + 💾 저장 버튼 |
+| 05_comparison.py | BM 비교 TWR 방식 전면 교체 + 기간 필터 + 커스텀 날짜 |
+| 04_trades.py | 매매유형 드롭다운 (INVEST/REBAL/REPLACE) 필수 선택 |
+| 04_trades.py | 매매 기록 필터 확장 (INVEST/REBAL/REPLACE) |
+| 04_trades.py | CASH 티커 입금/출금 표시 (_display_action) |
+| database.py | get_active_tickers() 추가 |
+| database.py | save_portfolio() 하드코딩 제거 → portfolio_data.items() |
+| collect_all.py | 동적 티커 병합 + fetch_portfolio(tickers=target_tickers) |
+| yahoo.py | fetch_portfolio(tickers=None) 파라미터 수용 |
+| regime.py | counterattack 국면 standby 리셋 보류 로직 추가 |
+| 01_dashboard.py | SGOV 통합 풀 (SGOV+달러현금) 탄약 표시 추가 |
+
 ### 미완성 ❌
 | DB 자동 백업 | collect_all.py에 백업 로직 미추가 |
 | CSV 자동 내보내기 | 구글 드라이브 export/ 미구현 |
 | Gemini API 연동 | 07_ai_analysis.py에 추가 예정 |
-| 05_comparison.py 개편 | 포트폴리오 그룹별 현황 + BM 비교 |
-| 04_trades.py 재설계 | 탭 분리 + 투자일지 이전 + 현금/위성 섹션 |
+| BM 적립식 미러링 | CASH 입금 기준 BM 매수, [INVEST]/[REBAL]/[REPLACE] 태그 제외 로직 |
+| 기존 매매기록 소급 태그 | 기존 BUY/SELL에 [INVEST] 태그 일괄 추가 (약 20건) |
 | 03_history.py 재설계 | 투자일지 탭 → 04_trades로 이전 후 탭 정리 |
 
 ### gear_state 추적 시스템 구조 (v4.2 신설)상태값: "standby" / "scout_qqq" / "main_qqq" / "main_qld"판정 기준 (_get_gear_state):
@@ -1468,44 +1489,23 @@ QQQ MDD > -10% → standby 자동 리셋키워드 저장 경로:
 
 ## 21. 다음 작업 우선순위
 
-### Step 1 — 04_trades.py 전면 재설계 (최우선)
+### Step 1 — BM 적립식 미러링 완성 (최우선)
 
-현재 단일 페이지를 탭 구조로 분리한다.
-📅 매매 달력 (04_trades.py)
-├── Tab1: 📋 매매 입력 & 기록
-│   - 현재 폼 유지
-│   - 현금 입출금 (원화/달러) 거래 유형 추가
-│   - 위성 계좌 섹션 별도 분리
-│   - 티커 직접 입력 옵션 추가 (드롭다운 외)
-│   - 매매 기록 테이블 (최근 100건)
-│   - 현재 비중 역산 (trades 기반)
-│   - 세금 계산 + TLH 게이지 (현재 ④ 그대로)
-│
-└── Tab2: 📓 투자 일지
-- 현재 03_history.py Tab4(투자일지)를 이곳으로 이전
-- 날짜별 일지 작성 (날짜/제목/내용/태그)
-- KIP(Key Insight Point) 태그 시스템
-- 매매와 일지를 같은 페이지에서 관리
-- 월별 리뷰 작성 섹션
+CASH 입금 기준 BM 매수, 태그 기반 제외 로직:
+- `_calc_bm_curve` 교체: CASH 티커 BUY 날짜/금액으로 BM 매수
+- [INVEST]/[REBAL]/[REPLACE] 태그 있는 매매는 BM 미러링 제외
+- 기존 매매기록 소급: DB에서 CASH 입금 외 전체 BUY/SELL에 [INVEST] 태그 일괄 추가 (약 20건)
 
-03_history.py에서 투자일지 탭 제거 후 탭 구성:
+---
+
+### Step 2 — 03_history.py 재설계
+
+투자일지 탭 제거 후 탭 구성 (투자일지는 04_trades로 이전 완료):
 📅 과거 기록 (03_history.py)
 ├── Tab1: 📈 지표 트렌드
 ├── Tab2: 🗺️ 레짐 히스토리
 ├── Tab3: 🔗 상관계수 트렌드
 └── Tab4: 📥 CSV 소급 입력
-
----
-
-### Step 2 — 05_comparison.py 전면 개편
-
-포트폴리오 그룹별 현황판으로 재설계:
-- 섹션: 🚀 성장엔진 / 📦 리턴스태킹 / 🛡️ 방어탄약 / 🔄 대체추세캐리 / 💎 팩터 / 🛸 위성
-- 컬럼: 티커/수량/매수평단/현재가/수익률/현재비중/목표비중/괴리율/행동지침/리밸런싱금액
-- 현금 섹션: 원화/달러 각각 입력
-- 위성 섹션: 개별 종목 + 추세레이더
-- 비중 기준: 04_trades 매매기록 역산값과 동일하게 맞춤
-- 합계: 총매수원금/총평가금액/총수익금/수익률
 
 ---
 
