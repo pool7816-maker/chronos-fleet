@@ -164,7 +164,7 @@ def fetch_market() -> dict:
     return results
 
 
-def fetch_portfolio() -> dict:
+def fetch_portfolio(tickers: list | None = None) -> dict:
     """
     config.py의 PORTFOLIO_TICKERS 기반으로 ETF 분석을 수행합니다.
     수익률(1M·3M·6M), 이동평균선(20·60·120·200일), 롤링 상관계수를 계산합니다.
@@ -184,9 +184,15 @@ def fetch_portfolio() -> dict:
     all_closes = {}   # 상관계수 계산용 전체 데이터 보관
 
     # ── ETF별 데이터 수집 및 계산 ───────────────
+    # tickers 지정 시 해당 목록만, 없으면 config 전체 사용
+    if tickers is None:
+        tickers = [p["ticker"] for p in PORTFOLIO_TICKERS]
+
     for item in PORTFOLIO_TICKERS:
         ticker   = item["ticker"]
         label_kr = item.get("label_kr", ticker)
+        if ticker not in tickers:
+            continue
 
         # 200일선 + 252일 상관계수 계산을 위해 2년치 요청
         closes = fetch_history(ticker, "2y")
@@ -244,7 +250,7 @@ def fetch_portfolio() -> dict:
     # .normalize()로 인덱스를 정규화했으므로 intersection()이 안전하게 작동함
     print("\n  [롤링 상관계수 vs SPY]")
     spy_closes   = all_closes.get("SPY")
-    corr_targets = ["RSSB", "KMLM", "EDV", "CTA", "RSST", "GDE", "RSSY"]
+    corr_targets = [t for t in tickers if t not in ("QQQ", "SPY", "RSP", "QLD", "SGOV", "CASH")]
 
     if spy_closes is not None:
         for ticker in corr_targets:

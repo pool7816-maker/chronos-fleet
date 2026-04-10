@@ -26,6 +26,7 @@ from database import (
     save_put_call,
     save_qqq_sma,
     get_connection,
+    get_active_tickers,
 )
 from analyzers.sma          import check_qqq_sma
 from config                 import TIMEZONE
@@ -43,6 +44,13 @@ def collect_all(save_to_db: bool = True) -> dict:
     """
     kst   = pytz.timezone(TIMEZONE)
     today = datetime.now(kst).strftime("%Y-%m-%d")
+
+    # ── 0. 수집 대상 티커 동적 결정 ──────────────────────────────
+    from config import PORTFOLIO_TICKERS
+    base_tickers   = [p["ticker"] for p in PORTFOLIO_TICKERS]
+    active_tickers = get_active_tickers()
+    target_tickers = list(set(base_tickers + active_tickers))
+    print(f"📡 수집 대상: {len(target_tickers)}종 ({', '.join(sorted(target_tickers))})")
 
     print(f"{'═'*60}")
     print(f"크로노스 함대 — 전체 지표 수집")
@@ -65,7 +73,7 @@ def collect_all(save_to_db: bool = True) -> dict:
         print(f"\n  실질금리 (REAL_RATE): {real_rate}")
 
     # ── 3. 포트폴리오 ETF 분석 ───────────────────
-    portfolio_data = fetch_portfolio()
+    portfolio_data = fetch_portfolio(tickers=target_tickers)
 
     # ── 4. CBOE 풋콜·SKEW 수집 ───────────────────
     cboe_data = cboe_fetch_all()

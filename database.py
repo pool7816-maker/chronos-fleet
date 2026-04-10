@@ -137,6 +137,7 @@ def init_db():
     conn.commit()
     conn.close()
     print("✅ DB 초기화 완료")
+    init_new_tables()
 
 
 def save_indicators(date_str, fred_data, yahoo_data, fg_data):
@@ -175,11 +176,7 @@ def save_portfolio(date_str, portfolio_data):
     conn = get_connection()
     c = conn.cursor()
 
-    tickers = ["QLD","QQQ","RSSB","EDV","KMLM","CTA","GDE",
-               "AVUV","RSP","SPY","QUAL","RSST","RSSY","SGOV"]
-
-    for ticker in tickers:
-        d = portfolio_data.get(ticker)
+    for ticker, d in portfolio_data.items():
         if not d:
             continue
         c.execute("""
@@ -203,7 +200,7 @@ def save_portfolio(date_str, portfolio_data):
 
     conn.commit()
     conn.close()
-    print(f"✅ 포트폴리오 저장: {date_str} ({len(tickers)}개)")
+    print(f"✅ 포트폴리오 저장: {date_str} ({len(portfolio_data)}개)")
 
 
 def save_put_call(date_str, pc_data):
@@ -385,6 +382,7 @@ def init_new_tables():
     """)
     con.commit()
     con.close()
+    migrate_regime_log()
 
 
 def save_hysteresis(date_str: str, hysteresis: dict) -> None:
@@ -499,3 +497,31 @@ def get_gemini_key() -> str | None:
             return s.get("GEMINI_API_KEY") or None
     except Exception:
         return None       
+    
+def migrate_regime_log():
+    """regime_log에 v4.0 신규 컬럼 추가"""
+    con = get_connection()
+    for col in ["gear_state TEXT", "vix_weather TEXT"]:
+        try:
+            con.execute(f"ALTER TABLE regime_log ADD COLUMN {col}")
+        except Exception:
+            pass
+    con.commit()
+    con.close()  
+
+def get_active_tickers() -> list:
+    """trades 기반으로 현재 순보유량 > 0인 티커 반환 (CASH 제외)."""
+    try:
+        con = get_connection()
+        cur = con.execute("""
+            SELECT ticker FROM trades
+            WHERE ticker != 'CASH'
+            GROUP BY ticker
+            HAVING SUM(CASE WHEN action='BUY' THEN quantity ELSE -quantity END) > 0.0001
+        """)
+        tickers = [row[0] for row in cur.fetchall()]
+        con.close()
+        return tickers
+    except Exception as e:
+        print(f"❌ 보유 종목 조회 실패: {e}")
+        return []    

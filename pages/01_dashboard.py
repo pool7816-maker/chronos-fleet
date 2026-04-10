@@ -296,7 +296,21 @@ with col_ammo:
             AND ticker IN ('EDV','SGOV','KMLM','CTA')
         """)
         ammo = {r[0]: r[1] for r in cur.fetchall()}
+
+        # SGOV 통합 풀 = SGOV 수량 + 달러 현금(CASH) 잔고
+        cur2 = con.execute("""
+            SELECT ticker,
+                SUM(CASE WHEN action='BUY' THEN quantity ELSE -quantity END) AS net_qty
+            FROM trades WHERE ticker IN ('SGOV','CASH')
+            GROUP BY ticker
+        """)
+        cash_rows = {r[0]: float(r[1] or 0) for r in cur2.fetchall()}
         con.close()
+
+        sgov_qty  = cash_rows.get("SGOV", 0)
+        cash_usd  = cash_rows.get("CASH", 0)
+        sgov_price = 100.43  # 근사값, portfolio_etf에서 갱신 가능
+        total_pool_usd = sgov_qty * sgov_price + cash_usd
 
         ammo_cfg = {
             "EDV":  {"target": 10, "max": 14, "role": "딥바이 탄약"},
@@ -310,6 +324,11 @@ with col_ammo:
                 f"**{ticker}** ({cfg['role']}): "
                 f"`{pct:.1f}%` / 목표 {cfg['target']}% / Max {cfg['max']}%"
             )
+        # SGOV 통합 풀 합계 표시
+        st.markdown(
+            f"💵 **SGOV 통합 풀**: SGOV ${sgov_qty * sgov_price:,.0f} "
+            f"+ 달러현금 ${cash_usd:,.0f} = **${total_pool_usd:,.0f}**"
+        )
     except Exception as e:
         st.error(f"탄약 로드 실패: {e}")
 

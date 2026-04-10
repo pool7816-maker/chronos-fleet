@@ -1,11 +1,7 @@
 # ══════════════════════════════════════════════════════════════════════
-# pages/05_comparison.py
+# pages/05_comparison.py  v4.2 (최종 수정본)
 #
-# 크로노스 함대 — 포트폴리오 현황 + BM 비교
-# 현재 비중 vs 목표 비중 / 실제 납입 기준 SPY·QQQ·60/40 비교
-#
-# 사용법:
-#   streamlit run app.py 후 사이드바에서 접근
+# 크로노스 함대 — 포트폴리오 그룹별 현황판 + BM 비교
 # ══════════════════════════════════════════════════════════════════════
 
 import streamlit as st
@@ -14,222 +10,382 @@ import pandas as pd
 import plotly.graph_objects as go
 from datetime import date
 from database import get_connection
-from config import DB_PATH, PORTFOLIO_TICKERS, BENCHMARKS
+from config import PORTFOLIO_TICKERS, BENCHMARKS
 
-st.title("📊 포트폴리오 현황 + BM 비교")
+st.title("📊 포트폴리오 현황판")
+
+# ──────────────────────────────────────────────
+# 그룹 정의 (v5.0 기준)
+# ──────────────────────────────────────────────
+
+PORTFOLIO_GROUPS = [
+    {"label": "🚀 성장엔진",    "tickers": ["QLD"],               "band": (15, 40)},
+    {"label": "📦 리턴스태킹",  "tickers": ["RSSB"],              "band": (16, 25)},
+    {"label": "🛡️ 방어탄약",    "tickers": ["EDV"],               "band": (7,  14)},
+    {"label": "🔄 대체추세캐리","tickers": ["CTA","KMLM","RSSY"], "band": (7,  14)},
+    {"label": "🌋 스태그방어",  "tickers": ["GDE"],               "band": (7,  14)},
+    {"label": "💎 팩터",        "tickers": ["AVUV", "QUAL"],      "band": (7,  14)},
+]
+
+TARGET_MAP  = {p["ticker"]: p["weight"] * 100 for p in PORTFOLIO_TICKERS}
+LABEL_MAP   = {p["ticker"]: p["label_kr"]     for p in PORTFOLIO_TICKERS}
+PORT_SET    = {p["ticker"] for p in PORTFOLIO_TICKERS if p["weight"] > 0}
+
+CASH_TICKERS = {"CASH", "SGOV"}
+LEGACY_TICKERS = {"RSST"}
+PORT_SET |= {"QUAL"}
+
+BAND_MAP: dict[str, tuple] = {}
+for g in PORTFOLIO_GROUPS:
+    for t in g["tickers"]:
+        BAND_MAP[t] = g["band"]
+
+def _action_label(ticker: str, current_pct: float, target_pct: float) -> str:
+    band_min, band_max = BAND_MAP.get(ticker, (target_pct - 5, target_pct + 5))
+    if current_pct < band_min: return "🟢 매수 필요"
+    elif current_pct > band_max: return "🔴 매도 필요"
+    elif current_pct < target_pct - 2: return "🟡 소폭 부족"
+    elif current_pct > target_pct + 2: return "🟡 소폭 과잉"
+    else: return "✅ 정상"
+
 
 # ══════════════════════════════════════════════
-# ① 현재 비중 vs 목표 비중
+# 데이터 로드
 # ══════════════════════════════════════════════
+@st.cache_data(ttl=60)
+def _load_holdings_and_prices():
+    try:
+        con = get_connection()
+        holdings_raw = pd.read_sql_query("""
+            SELECT ticker,
+                   SUM(CASE WHEN action='BUY'  THEN quantity ELSE 0 END) -
+                   SUM(CASE WHEN action='SELL' THEN quantity ELSE 0 END) AS net_qty,
+                   SUM(CASE WHEN action='BUY'  THEN quantity * price ELSE 0 END) /
+                   NULLIF(SUM(CASE WHEN action='BUY' THEN quantity ELSE 0 END), 0) AS avg_buy_usd
+            FROM trades WHERE ticker != 'CASH' GROUP BY ticker
+        """, con)
+        etf_data = pd.read_sql_query("""
+            SELECT ticker, price, ret_1m, ret_3m, ret_6m, mdd_52w
+            FROM portfolio_etf WHERE date = (SELECT MAX(date) FROM portfolio_etf)
+        """, con)
+        holdings_pct = pd.read_sql_query("""
+            SELECT ticker, weight_pct FROM portfolio_holdings
+            WHERE date = (SELECT MAX(date) FROM portfolio_holdings)
+        """, con)
+        cash_raw = pd.read_sql_query("""
+            SELECT
+                SUM(CASE WHEN action='BUY'  THEN quantity ELSE 0 END) -
+                SUM(CASE WHEN action='SELL' THEN quantity ELSE 0 END) AS cash_usd_balance
+            FROM trades WHERE ticker = 'CASH'
+        """, con)
+        con.close()
+        cash_usd_db = float(cash_raw.iloc[0]["cash_usd_balance"] or 0) if not cash_raw.empty else 0.0
+        return holdings_raw, etf_data, holdings_pct, cash_usd_db
+    except Exception as e:
+        st.error(f"데이터 로드 실패: {e}")
+        return pd.DataFrame(), pd.DataFrame(), pd.DataFrame()
 
-st.subheader("⚖️ 현재 비중 vs 목표 비중")
+holdings_raw, etf_data, holdings_pct, cash_usd_db = _load_holdings_and_prices()
 
-target_map = {p["ticker"]: p["weight"] * 100
-              for p in PORTFOLIO_TICKERS if p["weight"] > 0}
+qty_map     = {r["ticker"]: r["net_qty"] for _, r in holdings_raw.iterrows()} if not holdings_raw.empty else {}
+avgbuy_map  = {r["ticker"]: r["avg_buy_usd"] for _, r in holdings_raw.iterrows()} if not holdings_raw.empty else {}
+price_map   = {r["ticker"]: r["price"] for _, r in etf_data.iterrows()} if not etf_data.empty else {}
+ret1m_map   = {r["ticker"]: r["ret_1m"] for _, r in etf_data.iterrows()} if not etf_data.empty else {}
+pct_map     = {r["ticker"]: r["weight_pct"] for _, r in holdings_pct.iterrows()} if not holdings_pct.empty else {}
 
-try:
-    con = get_connection()
+total_market_val_usd = sum(qty * price_map.get(t, avgbuy_map.get(t, 0) or 0) for t, qty in qty_map.items() if qty and qty > 0)
 
-    # 최신 보유 비중
-    cur = con.execute("""
-        SELECT ticker, weight_pct FROM portfolio_holdings
-        WHERE date = (SELECT MAX(date) FROM portfolio_holdings)
-    """)
-    holdings = {r[0]: r[1] for r in cur.fetchall()}
+# ══════════════════════════════════════════════
+# ① 그룹별 포트폴리오 현황판
+# ══════════════════════════════════════════════
+st.subheader("⚖️ 그룹별 포트폴리오 현황")
 
-    # 최신 ETF 가격
-    cur2 = con.execute("""
-        SELECT ticker, price, ret_1m, ret_3m, ret_6m, mdd_52w
-        FROM portfolio_etf
-        WHERE date = (SELECT MAX(date) FROM portfolio_etf)
-    """)
-    etf_data = {r[0]: r for r in cur2.fetchall()}
-    con.close()
+if not qty_map:
+    st.info("매매 기록이 없습니다. 04_trades에서 매매를 입력해주세요.")
+else:
+    grand_cost_usd = sum(qty * (avgbuy_map.get(t, 0) or 0) for t, qty in qty_map.items() if qty and qty > 0)
+    grand_market_usd = sum(qty * price_map.get(t, avgbuy_map.get(t, 0) or 0) for t, qty in qty_map.items() if qty and qty > 0)
+    grand_gain_usd = grand_market_usd - grand_cost_usd
+    grand_ret_pct  = (grand_gain_usd / grand_cost_usd * 100) if grand_cost_usd > 0 else 0
 
-    if holdings:
+    col1, col2, col3, col4 = st.columns(4)
+    with col1: st.metric("총 매수원금", f"${grand_cost_usd:,.0f}")
+    with col2: st.metric("총 평가금액", f"${grand_market_usd:,.0f}")
+    with col3: st.metric("총 평가손익", f"{'🟢' if grand_gain_usd >= 0 else '🔴'} ${grand_gain_usd:+,.0f}")
+    with col4: st.metric("수익률", f"{'🟢' if grand_ret_pct >= 0 else '🔴'} {grand_ret_pct:+.1f}%")
+
+    st.markdown("---")
+
+    def _build_group_rows(tickers: list) -> list:
         rows = []
-        for ticker, target in target_map.items():
-            current = holdings.get(ticker, 0.0)
-            diff    = current - target
-            etf     = etf_data.get(ticker, {})
-
+        for ticker in tickers:
+            qty = qty_map.get(ticker, 0) or 0
+            avg = avgbuy_map.get(ticker, 0) or 0
+            cp  = price_map.get(ticker, avg) or 0
+            ret1m = ret1m_map.get(ticker)
+            target = TARGET_MAP.get(ticker, 0)
+            current_pct = pct_map.get(ticker, 0) or (qty * cp / total_market_val_usd * 100 if total_market_val_usd > 0 and qty > 0 and cp > 0 else 0)
+            target_val = total_market_val_usd * target / 100
+            current_val = qty * cp if cp else 0
             rows.append({
-                "티커":    ticker,
-                "현재비중": f"{current:.1f}%",
-                "목표비중": f"{target:.0f}%",
-                "차이":    f"{diff:+.1f}%",
-                "1M":     f"{etf[2]:.1f}%" if etf and etf[2] is not None else "N/A",
-                "3M":     f"{etf[3]:.1f}%" if etf and etf[3] is not None else "N/A",
-                "6M":     f"{etf[4]:.1f}%" if etf and etf[4] is not None else "N/A",
-                "52W MDD": f"{etf[5]:.1f}%" if etf and etf[5] is not None else "N/A",
+                "티커": ticker, "역할": LABEL_MAP.get(ticker, "-"), "수량": f"{qty:.2f}주" if qty > 0 else "-",
+                "평단(USD)": f"${avg:.2f}" if avg > 0 else "-", "현재가": f"${cp:.2f}" if cp > 0 else "-",
+                "1M%": f"{ret1m:+.1f}%" if ret1m is not None else "N/A", "현재비중": current_pct, "목표비중": target,
+                "괴리율": current_pct - target, "행동지침": _action_label(ticker, current_pct, target),
+                "리밸런싱(USD)": target_val - current_val, "_market_val": current_val, "_cost_val": qty * avg if qty > 0 and avg > 0 else 0,
             })
+        return rows
 
-        df = pd.DataFrame(rows)
+    def _render_group(group_label: str, rows: list):
+        if not rows: return
+        g_mkt = sum(r["_market_val"] for r in rows)
+        g_cst = sum(r["_cost_val"] for r in rows)
+        g_gain = g_mkt - g_cst
+        g_ret = (g_gain / g_cst * 100) if g_cst > 0 else 0
+        g_wt = g_mkt / total_market_val_usd * 100 if total_market_val_usd > 0 else 0
+        st.markdown(f"**{group_label}** — 비중 {g_wt:.1f}% | 평가 ${g_mkt:,.0f} | {'🟢' if g_gain >= 0 else '🔴'} {g_gain:+,.0f}$ ({g_ret:+.1f}%)")
 
-        def _color_diff(val):
-            if "+" in str(val):
-                try:
-                    v = float(str(val).replace("%","").replace("+",""))
-                    if v > 5:  return "color: #D85A30; font-weight:500"
-                    if v > 0:  return "color: #BA7517"
-                except: pass
-            elif "-" in str(val):
-                try:
-                    v = float(str(val).replace("%",""))
-                    if v < -5: return "color: #D85A30; font-weight:500"
-                    if v < 0:  return "color: #1D9E75"
-                except: pass
-            return ""
+        df = pd.DataFrame([{
+            "티커": r["티커"], "역할": r["역할"], "수량": r["수량"], "평단(USD)": r["평단(USD)"], "현재가": r["현재가"],
+            "1M%": r["1M%"], "현재비중": f"{r['현재비중']:.1f}%", "목표비중": f"{r['목표비중']:.0f}%",
+            "괴리율": f"{r['괴리율']:+.1f}%", "행동지침": r["행동지침"], "리밸런싱(USD)": f"${r['리밸런싱(USD)']:+,.0f}",
+        } for r in rows])
 
-        def _color_ret(val):
-            if "%" not in str(val): return ""
+        def _style_row(row):
+            s = [""] * len(row)
+            idx = df.columns.tolist()
             try:
-                v = float(str(val).replace("%",""))
-                if v > 0: return "color: #1D9E75; font-weight:500"
-                if v < 0: return "color: #D85A30; font-weight:500"
+                d = float(row["괴리율"].replace("%","").replace("+",""))
+                ci = idx.index("괴리율")
+                if abs(d) > 5: s[ci] = "color: #D85A30; font-weight:600"
+                elif d > 0: s[ci] = "color: #BA7517"
+                elif d < 0: s[ci] = "color: #1D9E75"
             except: pass
-            return ""
+            try:
+                r_val = float(row["1M%"].replace("%","").replace("+",""))
+                s[idx.index("1M%")] = "color: #1D9E75; font-weight:500" if r_val >= 0 else "color: #D85A30; font-weight:500"
+            except: pass
+            try:
+                rv = float(row["리밸런싱(USD)"].replace("$","").replace(",","").replace("+",""))
+                s[idx.index("리밸런싱(USD)")] = "color: #1D9E75" if rv > 0 else ("color: #D85A30" if rv < 0 else "")
+            except: pass
+            return s
+        st.dataframe(df.style.apply(_style_row, axis=1), use_container_width=True, hide_index=True)
 
-        styled = (
-            df.style
-            .map(_color_diff, subset=["차이"])
-            .map(_color_ret,  subset=["1M","3M","6M","52W MDD"])
-            .set_properties(**{"text-align": "center"})
-        )
-        st.dataframe(styled, use_container_width=True, hide_index=True)
+    for group in PORTFOLIO_GROUPS:
+        rows = [r for r in _build_group_rows(group["tickers"]) if r["수량"] != "-"]
+        if rows:
+            _render_group(group["label"], rows)
+            st.markdown("")
 
-        # 비중 차이 바 차트
-        tickers = [r["티커"] for r in rows]
-        diffs   = [float(r["차이"].replace("%","").replace("+","")) for r in rows]
-        colors  = ["#D85A30" if abs(d) > 5 else "#BA7517" if d > 0 else "#1D9E75"
-                   for d in diffs]
+    legacy_tickers = [t for t in qty_map.keys() if t in LEGACY_TICKERS and qty_map.get(t, 0) > 0]
+    if legacy_tickers:
+        legacy_rows = [r for r in _build_group_rows(legacy_tickers) if r["수량"] != "-"]
+        if legacy_rows:
+            _render_group("⚠️ 교체 예정 (v5.0 제외 자산)", legacy_rows)
+            st.caption("RSST → CTA 교체 예정. 매매 타이밍 결정 후 04_trades에 기록해주세요.")
+            st.markdown("")
 
-        fig = go.Figure(go.Bar(
-            x=tickers, y=diffs,
-            marker_color=colors,
-            text=[f"{d:+.1f}%" for d in diffs],
-            textposition="outside"
-        ))
-        fig.add_hline(y=5,  line_dash="dash", line_color="#D85A30",
-                      annotation_text="+5% 밴드")
-        fig.add_hline(y=-5, line_dash="dash", line_color="#D85A30",
-                      annotation_text="-5% 밴드")
-        fig.update_layout(
-            title="현재 비중 - 목표 비중 (±5% 밴드)",
-            yaxis_title="차이(%)",
-            height=350,
-            plot_bgcolor="rgba(0,0,0,0)",
-            paper_bgcolor="rgba(0,0,0,0)",
-        )
-        st.plotly_chart(fig, use_container_width=True)
-
-    else:
-        st.info("보유 비중 데이터가 없습니다. 04_trades에서 매매를 입력하거나 02_manual_input에서 비중을 입력해주세요.")
-
-except Exception as e:
-    st.error(f"비중 데이터 로드 실패: {e}")
+    satellite_tickers = [t for t in qty_map.keys() if t not in PORT_SET and t not in CASH_TICKERS and t not in LEGACY_TICKERS and qty_map.get(t, 0) > 0]
+    if satellite_tickers:
+        sat_rows = [r for r in _build_group_rows(satellite_tickers) if r["수량"] != "-"]
+        sat_total_pct = sum(r["_market_val"] / total_market_val_usd * 100 for r in sat_rows if total_market_val_usd > 0)
+        if sat_total_pct > 5.0: st.error(f"🚨 [0순위 위성 Hard Cap 위반] 위성 합계 {sat_total_pct:.1f}% > 5.0% — 즉시 매도하여 Hard Cap 이내로 복귀하십시오.")
+        elif sat_rows: st.info(f"🛸 위성 합계: {sat_total_pct:.1f}% / Hard Cap 5.0% — 정상")
+        _render_group(f"🛸 위성 (합계 {sat_total_pct:.1f}% / Hard Cap 5%)", sat_rows)
 
 st.markdown("---")
 
 # ══════════════════════════════════════════════
-# ② 실제 납입 기준 BM 비교
+# ② 현금 현황 섹션
 # ══════════════════════════════════════════════
+st.subheader("💵 현금 현황")
+st.caption("파킹 실탄(SGOV) 및 원화/달러 현금 잔고를 입력합니다.")
 
-st.subheader("📈 실제 납입 기준 BM 비교")
-st.caption("매매 달력에 입력한 납입일·납입금액과 동일한 조건으로 BM을 샀을 때의 결과")
+col1, col2, col3 = st.columns(3)
+with col1:
+    sgov_qty_db = qty_map.get("SGOV", 0) or 0
+    sgov_qty = st.number_input("SGOV 수량 (주)", min_value=0.0, step=1.0, value=float(sgov_qty_db), key="cash_sgov")
+    sgov_price = price_map.get("SGOV", 100.43)
+    sgov_usd = sgov_qty * sgov_price
+    if sgov_qty_db > 0: st.caption(f"DB 역산: {sgov_qty_db:.0f}주 | 현재가: ${sgov_price:.2f} → 평가 ${sgov_usd:,.0f}")
+    else: st.caption(f"SGOV 현재가: ${sgov_price:.2f} → 평가 ${sgov_usd:,.0f}")
+with col2:
+    krw_cash = st.number_input("원화 현금 (원)", min_value=0, step=100000, key="cash_krw")
+with col3:
+    usd_cash  = st.number_input("달러 현금 (USD)", min_value=0.0, step=100.0, value=float(cash_usd_db), key="cash_usd")
+    fx_rate   = st.number_input("환율 (원/달러)", min_value=0.0, step=1.0, value=1500.0, key="cash_fx")
+
+total_cash_krw = krw_cash + (usd_cash + sgov_usd) * fx_rate
+if total_cash_krw > 0 or sgov_qty > 0:
+    st.markdown(f"**💰 현금 합계:** SGOV ${sgov_usd:,.0f} + 달러 ${usd_cash:,.0f} + 원화 {krw_cash:,.0f}원 ≈ **{total_cash_krw:,.0f}원**")
+
+if st.button("💾 달러 현금 저장", key="cash_save_btn"):
+    diff = round(usd_cash - cash_usd_db, 4)
+    if abs(diff) < 0.001:
+        st.info("변동 없음 — 저장 생략")
+    else:
+        action = "BUY" if diff > 0 else "SELL"
+        memo_txt = f"[현금] {'입금' if action == 'BUY' else '출금'} | 잔고 ${cash_usd_db:,.2f} → ${usd_cash:,.2f}"
+        try:
+            con = get_connection()
+            con.execute(
+                "INSERT INTO trades (date, ticker, action, quantity, price, amount_krw, memo) VALUES (?, 'CASH', ?, ?, 1.0, ?, ?)",
+                (date.today().isoformat(), action, abs(diff), abs(diff) * fx_rate, memo_txt)
+            )
+            con.commit()
+            con.close()
+            st.cache_data.clear()
+            st.success(f"✅ {'입금' if action == 'BUY' else '출금'} ${abs(diff):,.2f} 저장 완료")
+            st.rerun()
+        except Exception as e:
+            st.error(f"저장 실패: {e}")
+
+st.markdown("---")
+
+
+# ══════════════════════════════════════════════
+# ③ 펀드 운용 성과 (TWR) 기반 BM 비교
+# ══════════════════════════════════════════════
+st.subheader("📈 포트폴리오 운용 성과 vs 벤치마크 (TWR)")
+st.caption("입출금으로 인한 왜곡을 제거한 시간가중수익률(TWR) 방식. 상단의 숫자와 하단의 차트가 100% 완벽히 일치합니다.")
+
+@st.cache_data(ttl=3600)
+def _download_bm_history(start_date: str, tickers: tuple) -> pd.DataFrame:
+    import yfinance as yf
+    try:
+        data = yf.download(list(tickers), start=start_date, progress=False)["Close"]
+        if isinstance(data, pd.Series): return pd.DataFrame({tickers[0]: data})
+        return data
+    except: return pd.DataFrame()
+
+def _calc_portfolio_curve(trades_df: pd.DataFrame, hist_df: pd.DataFrame) -> pd.Series | None:
+    if hist_df.empty: return None
+    hist_df = hist_df.ffill().bfill()
+    events = trades_df[trades_df["ticker"] != "CASH"].copy()
+    events["date"] = pd.to_datetime(events["date"])
+    events = events.sort_values("date")
+
+    daily_nav = {}
+    current_nav = 100.0
+    holdings: dict[str, float] = {}  
+    available_tickers = set(hist_df.columns)
+
+    for i in range(len(hist_df.index)):
+        dt = hist_df.index[i]
+        if i > 0 and len(holdings) > 0:
+            prev_dt = hist_df.index[i-1]
+            val_yesterday = sum(qty * float(hist_df.loc[prev_dt, t]) for t, qty in holdings.items() if qty > 0 and t in available_tickers)
+            val_today = sum(qty * float(hist_df.loc[dt, t]) for t, qty in holdings.items() if qty > 0 and t in available_tickers)
+            if val_yesterday > 0:
+                current_nav = current_nav * (1 + (val_today - val_yesterday) / val_yesterday)
+
+        if len(holdings) > 0 or current_nav > 100.0:
+            daily_nav[dt] = current_nav
+
+        today_trades = events[events["date"] == dt]
+        for _, row in today_trades.iterrows():
+            t = row["ticker"]
+            qty = row["quantity"] or 0.0
+            if qty <= 0: continue
+            if row["action"] == "BUY": holdings[t] = holdings.get(t, 0.0) + qty
+            elif row["action"] == "SELL": holdings[t] = max(0.0, holdings.get(t, 0.0) - qty)
+
+    return pd.Series(daily_nav) if daily_nav else None
+
+def _calc_bm_curve(hist_df: pd.DataFrame, bm: dict) -> pd.Series | None:
+    if hist_df.empty: return None
+    df = hist_df.ffill().bfill()
+    valid_tickers = [t for t in bm["tickers"].keys() if t in df.columns]
+    if not valid_tickers: return None
+    normalized_prices = df[valid_tickers] / df[valid_tickers].iloc[0]
+    weights = [bm["tickers"][t] for t in valid_tickers]
+    if sum(weights) == 0: return None
+    norm_weights = [w / sum(weights) for w in weights]
+    return (normalized_prices * norm_weights).sum(axis=1) * 100.0
 
 try:
     con = get_connection()
-    cur = con.execute("""
-        SELECT date, ticker, action, quantity, price, amount_krw
-        FROM trades ORDER BY date ASC
-    """)
-    trades = cur.fetchall()
+    trades_all = pd.read_sql_query("SELECT date, ticker, action, quantity, price FROM trades ORDER BY date ASC", con)
     con.close()
 
-    if not trades:
+    if trades_all.empty:
         st.info("매매 기록이 없습니다. 04_trades에서 매매를 입력해주세요.")
     else:
-        import yfinance as yf
-        import numpy as np
+        trades_all["date_dt"] = pd.to_datetime(trades_all["date"])
+        system_start = trades_all["date_dt"].min()
+        today = pd.Timestamp.today().normalize()
 
-        # 납입 이벤트 추출 (BUY만)
-        buy_events = [
-            {"date": t[0], "amount_krw": t[5]}
-            for t in trades if t[2] == "BUY" and t[5] and t[5] > 0
-        ]
+        months_held = (today - system_start).days / 30
+        period_opts = {"올해 (YTD)": pd.Timestamp(today.year, 1, 1)}
+        if months_held >= 6: period_opts["최근 6개월"] = today - pd.DateOffset(months=6)
+        if months_held >= 12: period_opts["최근 1년"] = today - pd.DateOffset(years=1)
+        if months_held >= 24: period_opts["최근 2년"] = today - pd.DateOffset(years=2)
+        period_opts["전체 기간"] = system_start
+        period_opts["📅 직접 입력"] = None
 
-        if not buy_events:
-            st.info("BUY 기록이 없습니다.")
+        col_sel, col_custom = st.columns([2, 3])
+        with col_sel:
+            selected_period = st.selectbox("기간", list(period_opts.keys()), index=len(period_opts) - 2, key="twr_bm_period")
+
+        if selected_period == "📅 직접 입력":
+            with col_custom:
+                c1, c2 = st.columns(2)
+                with c1:
+                    custom_start = st.date_input("시작일", value=system_start.date(), min_value=system_start.date(), key="twr_custom_start")
+                with c2:
+                    custom_end = st.date_input("종료일", value=today.date(), key="twr_custom_end")
+            period_start = pd.Timestamp(custom_start)
         else:
-            # 전체 기간 설정
-            start = buy_events[0]["date"]
-            end   = date.today().isoformat()
+            period_start = period_opts[selected_period]
 
-            # BM 티커 목록
-            bm_list = [
-                {"name": "SPY 100%",     "tickers": {"SPY": 1.0},         "color": "#378ADD"},
-                {"name": "QQQ 100%",     "tickers": {"QQQ": 1.0},         "color": "#1D9E75"},
-                {"name": "60/40 (SPY+TLT)", "tickers": {"SPY": 0.6, "TLT": 0.4}, "color": "#BA7517"},
-            ]
+        required_tickers = set(t for bm in BENCHMARKS for t in bm["tickers"].keys())
+        required_tickers |= set(t for t in trades_all["ticker"].unique() if t not in CASH_TICKERS)
+        all_hist = _download_bm_history(system_start.strftime("%Y-%m-%d"), tuple(sorted(required_tickers)))
 
-            # BM별 누적 수익률 계산
-            fig2 = go.Figure()
-            bm_summary = []
+        def _rebase_curve(curve: pd.Series, start_dt: pd.Timestamp) -> pd.Series | None:
+            if curve is None or curve.empty: return None
+            c = curve[curve.index >= start_dt].copy()
+            if c.empty or c.iloc[0] <= 0: return None
+            return (c / c.iloc[0]) * 100.0
 
-            for bm in bm_list:
-                total_invested = 0.0
-                total_current  = 0.0
+        port_curve_all = _calc_portfolio_curve(trades_all, all_hist)
+        port_curve = _rebase_curve(port_curve_all, period_start)
 
-                for event in buy_events:
-                    ev_date   = event["date"]
-                    ev_amount = event["amount_krw"]
-                    total_invested += ev_amount
+        bm_curves = {}
+        for bm in BENCHMARKS:
+            bc_all = _calc_bm_curve(all_hist, bm)
+            bc_rebased = _rebase_curve(bc_all, period_start)
+            if bc_rebased is not None:
+                bm_curves[bm["label_kr"]] = {"curve": bc_rebased, "color": bm["color"]}
 
-                    # 각 BM 티커별 가격 조회
-                    for ticker, weight in bm["tickers"].items():
-                        try:
-                            hist = yf.Ticker(ticker).history(
-                                start=ev_date, end=end
-                            )
-                            if hist.empty:
-                                continue
-                            buy_price = float(hist["Close"].iloc[0])
-                            cur_price = float(hist["Close"].iloc[-1])
-                            if buy_price > 0:
-                                units = (ev_amount * weight) / buy_price
-                                total_current += units * cur_price
-                        except:
-                            pass
+        port_ret = (port_curve.iloc[-1] - 100.0) if port_curve is not None else 0.0
 
-                if total_invested > 0:
-                    ret_pct = (total_current - total_invested) / total_invested * 100
-                    bm_summary.append({
-                        "BM": bm["name"],
-                        "납입금": f"{total_invested/10000:,.0f}만원",
-                        "현재가치": f"{total_current/10000:,.0f}만원",
-                        "수익률": f"{ret_pct:+.1f}%",
-                        "color": bm["color"],
-                    })
+        cols = st.columns(len(bm_curves) + 1)
+        with cols[0]:
+            st.metric("🚀 크로노스 함대", f"{'🟢' if port_ret >= 0 else '🔴'} {port_ret:+.1f}%", "포트폴리오 TWR 수익률")
 
-            if bm_summary:
-                # 요약 카드
-                cols = st.columns(len(bm_summary))
-                for i, bm in enumerate(bm_summary):
-                    with cols[i]:
-                        ret_val = float(bm["수익률"].replace("%","").replace("+",""))
-                        color = "#1D9E75" if ret_val >= 0 else "#D85A30"
-                        st.markdown(f"""
-                        <div style="border:1px solid #ddd; border-radius:10px;
-                                    padding:16px; text-align:center;">
-                            <div style="font-size:13px; color:#888">{bm['BM']}</div>
-                            <div style="font-size:22px; font-weight:600;
-                                        color:{color}">{bm['수익률']}</div>
-                            <div style="font-size:12px; color:#aaa">
-                                납입 {bm['납입금']} → {bm['현재가치']}
-                            </div>
-                        </div>
-                        """, unsafe_allow_html=True)
+        for i, (bm_name, data) in enumerate(bm_curves.items()):
+            ret = data["curve"].iloc[-1] - 100.0
+            with cols[i + 1]:
+                vs = ret - port_ret
+                st.metric(bm_name, f"{'🟢' if ret >= 0 else '🔴'} {ret:+.1f}%", f"vs 함대 {vs:+.1f}%p", delta_color="inverse")
+
+        st.markdown("")
+        st.markdown("**📈 누적 수익률 추이 (시작=100 기준)**")
+        fig = go.Figure()
+
+        if port_curve is not None:
+            fig.add_trace(go.Scatter(x=port_curve.index, y=port_curve.values, mode="lines", name="🚀 크로노스 함대", line=dict(color="#4A90D9", width=2.5)))
+        for bm_name, data in bm_curves.items():
+            fig.add_trace(go.Scatter(x=data["curve"].index, y=data["curve"].values, mode="lines", name=bm_name, line=dict(color=data["color"], width=1.5, dash="dot")))
+
+        if fig.data:
+            fig.add_hline(y=100, line_dash="dash", line_color="#aaa", line_width=1)
+            fig.update_layout(yaxis_title="누적 수익률 지수 (시작=100)", height=380, margin=dict(l=40, r=20, t=20, b=20),
+                              plot_bgcolor="rgba(0,0,0,0)", paper_bgcolor="rgba(0,0,0,0)", xaxis=dict(gridcolor="#f0f0f0"),
+                              yaxis=dict(gridcolor="#f0f0f0"), legend=dict(orientation="h", y=-0.15), hovermode="x unified")
+            st.plotly_chart(fig, use_container_width=True)
 
 except Exception as e:
     st.error(f"BM 비교 실패: {e}")
@@ -237,56 +393,69 @@ except Exception as e:
 st.markdown("---")
 
 # ══════════════════════════════════════════════
-# ③ 포트폴리오 ETF 상관계수 히트맵
+# ④ 비중 차이 바 차트 (전체 포트폴리오)
 # ══════════════════════════════════════════════
+st.subheader("📊 현재 비중 vs 목표 비중")
 
-st.subheader("🔥 ETF 상관계수 현황 (63일)")
+if pct_map:
+    active_port = [p["ticker"] for p in PORTFOLIO_TICKERS if p["weight"] > 0]
+    tickers_c   = active_port
+    currents    = [pct_map.get(t, 0) for t in tickers_c]
+    targets     = [TARGET_MAP.get(t, 0) for t in tickers_c]
+    diffs       = [c - tg for c, tg in zip(currents, targets)]
+    colors      = ["#D85A30" if abs(d) > 5 else "#BA7517" if d > 0 else "#1D9E75" for d in diffs]
+
+    fig = go.Figure(go.Bar(x=tickers_c, y=diffs, marker_color=colors, text=[f"{d:+.1f}%" for d in diffs], textposition="outside"))
+    fig.add_hline(y= 5, line_dash="dash", line_color="#D85A30", annotation_text=" +5% 밴드")
+    fig.add_hline(y=-5, line_dash="dash", line_color="#D85A30", annotation_text=" -5% 밴드")
+    fig.update_layout(title="현재 비중 - 목표 비중 (±5% 밴드)", yaxis_title="차이(%)", height=320,
+                      margin=dict(l=40, r=20, t=40, b=20), plot_bgcolor="rgba(0,0,0,0)", paper_bgcolor="rgba(0,0,0,0)")
+    st.plotly_chart(fig, use_container_width=True)
+else:
+    st.info("비중 데이터가 없습니다. 04_trades에서 매매를 입력해주세요.")
+
+st.markdown("---")
+
+# ══════════════════════════════════════════════
+# ⑤ ETF 상관계수 현황 (63일)
+# ══════════════════════════════════════════════
+st.subheader("🔗 방어/대체 자산 상관계수 현황 (SPY 대비 63일 롤링)")
 
 try:
     con = get_connection()
-    cur = con.execute("""
-        SELECT ticker, corr_63d FROM portfolio_etf
-        WHERE date = (SELECT MAX(date) FROM portfolio_etf)
-        AND corr_63d IS NOT NULL
-    """)
-    corr_rows = cur.fetchall()
-    con.close()
+    target_corr_tickers = [t for t in PORT_SET if t not in ["QQQ", "QLD", "SPY", "SGOV"]]
+    
+    if target_corr_tickers:
+        placeholders = ','.join(['?'] * len(target_corr_tickers))
+        corr_df = pd.read_sql_query(f"""
+            SELECT ticker, corr_21d, corr_63d, corr_252d
+            FROM portfolio_etf
+            WHERE ticker IN ({placeholders}) AND date = (SELECT MAX(date) FROM portfolio_etf)
+        """, con, params=target_corr_tickers)
+        con.close()
 
-    if corr_rows:
-        corr_map = {r[0]: r[1] for r in corr_rows}
-        active   = [p["ticker"] for p in PORTFOLIO_TICKERS if p["weight"] > 0]
-        display  = [(t, corr_map.get(t)) for t in active]
-        display  = [(t, c) for t, c in display if c is not None]
+        if not corr_df.empty:
+            corr_df.columns = ["티커", "21일", "63일", "252일"]
+            tickers_r = corr_df["티커"].tolist()
+            corrs_63  = corr_df["63일"].tolist()
+            colors_r  = ["#D85A30" if c > 0.85 else "#BA7517" if c > 0.40 else "#1D9E75" for c in corrs_63]
 
-        if display:
-            tickers_c = [d[0] for d in display]
-            corrs_c   = [d[1] for d in display]
-            colors_c  = [
-                "#D85A30" if c > 0.85 else
-                "#BA7517" if c > 0.40 else
-                "#1D9E75"
-                for c in corrs_c
-            ]
+            fig2 = go.Figure(go.Bar(x=tickers_r, y=corrs_63, marker_color=colors_r, text=[f"{c:+.3f}" for c in corrs_63], textposition="outside"))
+            fig2.add_hline(y=0.85, line_dash="dash", line_color="#D85A30", annotation_text=" 위험(0.85)")
+            fig2.add_hline(y=0.40, line_dash="dash", line_color="#BA7517", annotation_text=" 주의(0.40)")
+            fig2.update_layout(yaxis_title="상관계수", yaxis_range=[-1.1, 1.1], height=300,
+                               margin=dict(l=40, r=20, t=40, b=20), plot_bgcolor="rgba(0,0,0,0)", paper_bgcolor="rgba(0,0,0,0)")
+            st.plotly_chart(fig2, use_container_width=True)
 
-            fig3 = go.Figure(go.Bar(
-                x=tickers_c, y=corrs_c,
-                marker_color=colors_c,
-                text=[f"{c:+.3f}" for c in corrs_c],
-                textposition="outside"
-            ))
-            fig3.add_hline(y=0.85, line_dash="dash", line_color="#D85A30",
-                           annotation_text="위험 경계 (0.85)")
-            fig3.add_hline(y=0.40, line_dash="dash", line_color="#BA7517",
-                           annotation_text="주의 경계 (0.40)")
-            fig3.update_layout(
-                title="SPY 대비 63일 롤링 상관계수",
-                yaxis_title="상관계수",
-                yaxis_range=[-1.1, 1.1],
-                height=350,
-                plot_bgcolor="rgba(0,0,0,0)",
-                paper_bgcolor="rgba(0,0,0,0)",
-            )
-            st.plotly_chart(fig3, use_container_width=True)
-
+            def _color_corr(val):
+                try:
+                    v = float(val)
+                    if v > 0.85: return "background-color: #f8d7da"
+                    if v > 0.40: return "background-color: #fff3cd"
+                    if v < -0.20: return "background-color: #d4edda"
+                except: pass
+                return ""
+            styled_corr = corr_df.style.map(_color_corr, subset=["21일", "63일", "252일"]).format("{:.3f}", subset=["21일", "63일", "252일"]).set_properties(**{"text-align": "center"})
+            st.dataframe(styled_corr, use_container_width=True, hide_index=True)
 except Exception as e:
     st.error(f"상관계수 로드 실패: {e}")

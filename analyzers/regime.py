@@ -504,36 +504,111 @@ def _calc_qqq_mdd() -> float | None:
 # 매매 지시서 생성 (v4.0 확장)
 # ──────────────────────────────────────────────
 
+# ══════════════════════════════════════════════════════════════════════
+# regime_fix_patch.py
+#
+# analyzers/regime.py — _build_action_items() 함수 수정 패치
+#
+# 수정 이력:
+#   v4.1  2026-04-10  [BUG FIX] 본대 1차 격발 시 Green Light → QLD 체급 미적용 버그 수정
+#                     [BUG FIX] priority==0 WATCH 지시에 거시 신호등 연동 설명 추가
+#                     [BUG FIX] priority==3 standby 분기에서 선발대/본대 무기 혼동 버그 수정
+# ══════════════════════════════════════════════════════════════════════
+
+
 def _build_action_items(priority: int, qqq_mdd: float | None,
                          holdings: dict, macro_light: str,
                          vix_weather: str, semi: dict,
                          cutloss: dict, reverse_vix: dict,
                          mdd_alert: bool = False,
                          sma20_days: int = 0,
-                         gear_state: str = "standby") -> list:  # ← 추가
+                         gear_state: str = "standby") -> list:
     """
     현재 레짐 판정 결과를 바탕으로 매매 지시서 리스트를 생성.
 
-    Args:
-        priority    : 현재 발동 룰 순위 (0~4)
-        qqq_mdd     : QQQ MDD 비율
-        holdings    : 현재 보유 비중 딕셔너리
-        macro_light : 거시 신호등 상태
-        vix_weather : VIX 기상도 상태
-        semi        : SEMI 신호 판정 결과
-        cutloss     : QLD 컷로스 상태
-        reverse_vix : 역VIX 트리거 상태
+    [v4.1 수정 요약]
+    ─────────────────────────────────────────────────────────────────
+    ① priority == 0 (1단계 MDD) WATCH 지시:
+       - weapon을 "QQQ"로 고정하던 것을 제거하고 reason에 신호등 안내 추가.
+       - 본대 1차 격발 시 무기는 아래 ② 규칙에 따라 달라지므로
+         WATCH 단계에서 미리 고정하면 안 됨.
 
-    Returns:
-        매매 지시서 딕셔너리 리스트
+    ② priority == 3, gear_state == "standby" (반격 대기 → 격발) 분기:
+       - 기존: weapon = "QQQ" 무조건 고정  ← BUG
+       - 수정:
+           · 선발대(scout)는 신호등에 무관하게 항상 QQQ (방법론 §2-D Phase1)
+           · 본대 1차(main_1): Green → QLD, Yellow → QQQ (방법론 §2-D Phase2 격발1차)
+           · 본대 2차(main_2): 항상 QLD (방법론 §2-D Phase2 격발2차)
+
+    ③ priority == 3, gear_state == "scout_qqq" (선발대 집행 완료 → 본대 1차 대기):
+       - 기존: "60일선 돌파 확인" 조건만 표시  ← 방법론과 다름
+       - 수정: 본대 1차는 20일선 3일 안착 + VIX<45 (방법론 §2-D 격발 1차)
+               Green → QLD / Yellow → QQQ 분기 추가
+
+    ④ 모든 weapon 필드는 실제 집행할 종목명으로 통일.
+       ("SGOV"는 매수 대상이 SGOV일 때만. "QLD" or "QQQ"는 매수 대상 명시)
+    ─────────────────────────────────────────────────────────────────
     """
+    from config import (
+        PORTFOLIO_TICKERS, MDD_LEVELS, QLD_CUTLOSS
+    )
+
     items = []
     target = {p["ticker"]: p["weight"] * 100
               for p in PORTFOLIO_TICKERS if p["weight"] > 0}
 
     mdd_pct = qqq_mdd * 100 if qqq_mdd is not None else 0
 
-    # ── QLD 컷로스 최우선 처리 ────────────────
+    # ── 무기 체급 결정 헬퍼 ──────────────────────────────────────────
+    # 방법론 §2-D Phase2:
+    #   본대 1차(20일선 3일 안착): Green → QLD, Yellow/Red → QQQ
+    #   본대 2차(60일선 돌파)    : Green/Yellow/Red → QLD
+    #                              (Yellow: Yellow 해소 후 / Red: Red 해소 후)
+    def _weapon_main1(light: str) -> str:
+        """본대 1차 격발 무기 결정"""
+        return "QLD" if light == "green" else "QQQ"
+
+    def _weapon_main2(_light: str) -> str:
+        """본대 2차 격발 무기 결정 (신호등 무관 QLD — 단 해소 조건 다름)"""
+        return "QLD"
+
+    def _reason_main1(light: str, weapon: str) -> str:
+        if light == "green":
+            return (
+                f"🟢 본대 1차 격발 [Green Light] — "
+                f"20일선 3일 안착 + VIX<45 → SGOV+달러현금 통합 풀 절반을 {weapon}(2배수) 투하 "
+                f"+ 보유 QQQ 선발대 전량 {weapon}으로 스위칭"
+            )
+        elif light in ("yellow", "yellow_deep"):
+            return (
+                f"🟡 본대 1차 격발 [Yellow Light] — "
+                f"20일선 3일 안착 + VIX<45 → SGOV+달러현금 통합 풀 절반을 {weapon}(1배수) 투하"
+                f" (QLD 업그레이드는 Yellow 해소 + 60일선 돌파 후)"
+            )
+        else:  # red
+            return (
+                f"🔴 본대 1차 격발 불가 [Red Light] — "
+                f"Red 해소 전까지 20일선 안착으로 격발 금지. 60일선 돌파 대기."
+            )
+
+    def _reason_main2(light: str) -> str:
+        if light == "green":
+            return (
+                "🟢 본대 2차 격발 [Green Light] — "
+                "60일선 돌파 + VIX<30 → SGOV+달러현금 통합 풀 전량 QLD(2배수) 최종 투하"
+            )
+        elif light in ("yellow", "yellow_deep"):
+            return (
+                "🟡 본대 2차 격발 [Yellow Light] — "
+                "60일선 돌파 + VIX<30 + Yellow 해소 → 보유 QQQ 전량 QLD 스위칭 + 잔여 통합 풀 QLD 투하"
+            )
+        else:  # red
+            return (
+                "🔴 본대 2차 격발 [Red Light] — "
+                "Red 해소(샴룰<0.5 AND HY<5%) 확인 후 다음 이평선 돌파 시 QLD 업그레이드"
+            )
+
+    # ── QLD 컷로스 최우선 처리 ────────────────────────────────────────
     if cutloss["status"] == "cutloss_2":
         items.append({
             "action": "SELL", "ticker": "QLD",
@@ -551,7 +626,7 @@ def _build_action_items(priority: int, qqq_mdd: float | None,
             "weapon": "QLD",
         })
 
-    # ── 역VIX 수확 지시 ──────────────────────
+    # ── 역VIX 수확 지시 ──────────────────────────────────────────────
     if reverse_vix["active"]:
         items.append({
             "action": "SELL", "ticker": "방어자산",
@@ -559,7 +634,7 @@ def _build_action_items(priority: int, qqq_mdd: float | None,
             "weapon": "SGOV",
         })
 
-    # ── SEMI 신호 지시 ────────────────────────
+    # ── SEMI 신호 지시 ────────────────────────────────────────────────
     for label in semi.get("active", []):
         items.append({
             "action": "WATCH", "ticker": "SEMI",
@@ -567,39 +642,51 @@ def _build_action_items(priority: int, qqq_mdd: float | None,
             "weapon": "SGOV",
         })
 
-    # ── MDD 단계별 지시 ──────────────────────
+    # ── priority == 0: 1단계 MDD (-10% ~ -20%) ───────────────────────
     if priority == 0:
         if mdd_alert:
-            # -15% 경보 (Level 1.5): 관찰 모드
+            # -15% 경보: 모니터링만
             items.append({
                 "action": "WATCH", "ticker": "방어자산",
-                "reason": f"QQQ MDD {mdd_pct:.1f}% — [경보] -15% 구간. 1단계 룰 계속 유지. 위기 알파(KMLM/CTA/EDV) 수확 타이밍 모니터링. 신규 매수/매도 없음.",
+                "reason": (
+                    f"QQQ MDD {mdd_pct:.1f}% — [경보] -15% 구간. "
+                    "1단계 룰 계속 유지. 위기 알파(KMLM/CTA/EDV) 수확 타이밍 모니터링. "
+                    "신규 매수/매도 없음."
+                ),
                 "weapon": None,
             })
         else:
-            # -10% 진입 (Level 1): 1단계 교전
+            # -10% 진입: 1단계 교전
             items.append({
                 "action": "SELL", "ticker": "수익권자산",
-                "reason": f"QQQ MDD {mdd_pct:.1f}% — [경계] 1단계 교전. 수익권 비방어자산 Min까지 매도 → SGOV",
+                "reason": (
+                    f"QQQ MDD {mdd_pct:.1f}% — [1단계 교전] "
+                    "수익권 방어자산 Min까지 매도 → SGOV 실탄 확보. "
+                    "Green Light 시 매도금 40% QQQ 선발대 즉시 매수, "
+                    "Yellow/Red 시 100% SGOV 파킹."
+                ),
                 "weapon": "SGOV",
             })
+
+            # ★ 핵심 수정: 본대 1차 대기 WATCH — 신호등 분기 명시
+            # (실제 격발 시점의 weapon은 sma20_days >= 3 이 되는 시점에
+            #  priority==3 counterattack 분기에서 처리됨)
+            weapon_hint = _weapon_main1(macro_light)
             items.append({
                 "action": "WATCH", "ticker": "QQQ",
-                "reason": "20일선 3일 안착 + VIX 45↓ 대기 (선발대 격발 조건)",
-                "weapon": "QQQ",
-            })   
-        
-    elif qqq_mdd is not None and qqq_mdd <= MDD_LEVELS["level_alert"] and priority == 0:
-        # -15% 경보: 행동 없음, 모니터링만
-        items.append({
-            "action": "WATCH", "ticker": "방어자산",
-            "reason": f"QQQ MDD {mdd_pct:.1f}% — -15% 경보 구간. 위기 알파 모니터링. 매수/매도 없음.",
-            "weapon": None,
-        })
+                "reason": (
+                    f"⏳ 본대 1차 격발 대기 — 20일선 3일 안착({sma20_days}/3일) + VIX<45. "
+                    f"거시 신호등: {macro_light.upper()} → "
+                    f"격발 시 무기: {weapon_hint}"
+                    + (" (2배수)" if weapon_hint == "QLD" else " (1배수, Yellow 해소 후 QLD 업그레이드)")
+                ),
+                # ★ weapon은 None — 아직 격발 전이므로 매매 달력 연동 방지
+                "weapon": None,
+            })
 
+    # ── priority == 1: 2단계 MDD (-20% ~ -30%) ───────────────────────
     elif priority == 1:
-        # 2단계: 방어자산 위기 알파 수확 + 본대 투하
-        edv_now = holdings.get("EDV", 10.0)
+        edv_now  = holdings.get("EDV",  10.0)
         kmlm_now = holdings.get("KMLM", 10.0)
         if edv_now > 7.0:
             items.append({
@@ -616,69 +703,178 @@ def _build_action_items(priority: int, qqq_mdd: float | None,
                 "weapon": "SGOV",
             })
 
-        # 무기 결정 (Annex D 신호등)
-        weapon = "QQQ" if macro_light == "green" else "SGOV"
-        items.append({
-            "action": "BUY", "ticker": weapon,
-            "reason": f"2단계 본대 준비 — 거시신호등 {macro_light.upper()} → 선발대 무기: {weapon}",
-            "weapon": weapon,
-        })
+        # 2단계에서도 선발대는 QQQ, 본대 무기는 신호등 분기
+        if macro_light == "green":
+            items.append({
+                "action": "BUY", "ticker": "QQQ",
+                "reason": (
+                    f"2단계 선발대 [Green Light] — "
+                    "매도금 40% QQQ(1배수) 즉시 VWAP 매수. 나머지 60% SGOV 파킹. "
+                    "이후 20일선 3일 안착 시 본대 1차 → QLD(2배수) 투하."
+                ),
+                "weapon": "QQQ",
+            })
+        elif macro_light in ("yellow", "yellow_deep"):
+            items.append({
+                "action": "WATCH", "ticker": "SGOV",
+                "reason": (
+                    f"2단계 [Yellow Light] — "
+                    "선발대 없음. 100% SGOV 파킹. "
+                    "20일선 3일 안착 후 QQQ(1배수) 투하. "
+                    "60일선 돌파 + Yellow 해소 시 QLD(2배수) 업그레이드."
+                ),
+                "weapon": "SGOV",
+            })
+        else:  # red
+            items.append({
+                "action": "WATCH", "ticker": "SGOV",
+                "reason": (
+                    f"2단계 [Red Light] — "
+                    "선발대 없음. 100% SGOV 파킹. "
+                    "60일선 돌파 + VIX<30 조건 달성 시에만 QQQ(1배수) 투하 허용."
+                ),
+                "weapon": "SGOV",
+            })
 
+    # ── priority == 2: 3단계 MDD (-30%+) ─────────────────────────────
     elif priority == 2:
-        # 3단계: 모래시계 해제, SGOV 전량 투하
         items.append({
             "action": "BUY", "ticker": "QLD",
-            "reason": f"QQQ MDD {mdd_pct:.1f}% — 3단계 풀베팅. 모래시계 해제. SGOV 전량 QLD 투하.",
+            "reason": (
+                f"QQQ MDD {mdd_pct:.1f}% — 3단계 풀베팅. "
+                "모래시계 제약 해제. SGOV 전량 QLD 투하."
+            ),
             "weapon": "QLD",
         })
 
+    # ── priority == 3: VIX 경보 / 반격 ──────────────────────────────
     elif priority == 3:
-        # VIX 급등 or 거시 red
         if vix_weather == "storm":
+            # 태풍: 매수 중지
             items.append({
                 "action": "WATCH", "ticker": "QQQ",
-                "reason": f"VIX 태풍 구간. 신규 매수 중지. 딥바이 격발 조건 대기.",
+                "reason": "VIX 태풍 구간. 신규 매수 중지. 딥바이 격발 조건 대기.",
                 "weapon": "SGOV",
             })
-        elif vix_weather == "counterattack" and sma20_days >= 3 and macro_light == "green":
+
+        elif vix_weather == "counterattack" and macro_light == "green":
+            # ────────────────────────────────────────────────────────
+            # ★ 핵심 수정: gear_state별 QLD/QQQ 분기
+            # ────────────────────────────────────────────────────────
+
             if gear_state == "standby":
-                items.append({
-                    "action": "BUY", "ticker": "QQQ",
-                    "reason": "🟢 반격 격발 [선발대] — 20일선 3일 안착 + VIX 하락 + 거시 Green → SGOV 매도금 40% QQQ 1배수 매수",
-                    "weapon": "QQQ",
-                })
+                # 아직 선발대 미집행 → 선발대는 신호등 무관 항상 QQQ
+                if sma20_days >= 3:
+                    items.append({
+                        "action": "BUY", "ticker": "QQQ",
+                        "reason": (
+                            "🟢 반격 격발 [선발대] — "
+                            "20일선 3일 안착 + VIX<45 + 거시 Green → "
+                            "SGOV 매도금 40% QQQ(1배수) 즉시 VWAP 매수"
+                        ),
+                        # 선발대는 신호등 무관 QQQ (방법론 §2-D Phase1)
+                        "weapon": "QQQ",
+                    })
+                else:
+                    weapon_hint = _weapon_main1(macro_light)
+                    items.append({
+                        "action": "WATCH", "ticker": "QQQ",
+                        "reason": (
+                            f"🟢 반격 격발 대기 — 20일선 안착 {sma20_days}/3일 진행 중. "
+                            f"안착 완료 시 선발대 QQQ 매수 → "
+                            f"이후 본대 1차 무기: {weapon_hint}"
+                            + (" (QLD 2배수)" if weapon_hint == "QLD" else " (QQQ 1배수)")
+                        ),
+                        "weapon": None,
+                    })
+
             elif gear_state == "scout_qqq":
+                # 선발대 집행 완료 → 본대 1차 대기 (20일선 안착 후 격발)
+                # ★ 수정: 기존 "60일선 돌파" 조건은 2차 격발 조건이므로 잘못됨
+                weapon  = _weapon_main1(macro_light)
+                reason  = _reason_main1(macro_light, weapon)
+                # 실제 격발 가능 여부 확인 (sma20_days >= 3)
+                if sma20_days >= 3:
+                    items.append({
+                        "action": "BUY", "ticker": weapon,
+                        "reason": reason,
+                        # ★ 핵심: Green Light면 QLD, Yellow면 QQQ
+                        "weapon": weapon,
+                    })
+                else:
+                    items.append({
+                        "action": "WATCH", "ticker": weapon,
+                        "reason": (
+                            f"본대 1차 격발 대기 — 20일선 안착 {sma20_days}/3일 진행 중. "
+                            f"안착 완료 시 {weapon} 투하 예정. | " + reason
+                        ),
+                        "weapon": None,
+                    })
+
+            elif gear_state == "main_qqq":
+                # 본대 1차 집행 완료 → 본대 2차 대기 (60일선 돌파)
                 items.append({
                     "action": "BUY", "ticker": "QLD",
-                    "reason": "🟢 반격 격발 [본대 1차] — 선발대 완료. 60일선 돌파 확인 → SGOV 30% QLD 매수",
+                    "reason": _reason_main2(macro_light),
                     "weapon": "QLD",
                 })
+
+            else:
+                # main_qld: 전 트랜치 완료
+                items.append({
+                    "action": "HOLD", "ticker": "ALL",
+                    "reason": "✅ 전 격발 트랜치 집행 완료 — 시스템 유지",
+                    "weapon": None,
+                })
+
+        elif vix_weather == "counterattack" and macro_light in ("yellow", "yellow_deep"):
+            # Yellow 반격: 선발대 없음, 20일선 안착 후 QQQ
+            if gear_state == "standby":
+                items.append({
+                    "action": "WATCH", "ticker": "QQQ",
+                    "reason": (
+                        "🟡 반격 대기 [Yellow Light] — "
+                        "선발대 없음. 20일선 3일 안착 + VIX<45 달성 시 SGOV 절반 QQQ(1배수) 투하. "
+                        f"현재 안착 {sma20_days}/3일."
+                    ),
+                    "weapon": None,
+                })
+            elif gear_state == "scout_qqq":
+                if sma20_days >= 3:
+                    items.append({
+                        "action": "BUY", "ticker": "QQQ",
+                        "reason": _reason_main1(macro_light, "QQQ"),
+                        "weapon": "QQQ",
+                    })
             elif gear_state == "main_qqq":
                 items.append({
                     "action": "BUY", "ticker": "QLD",
-                    "reason": "🟢 반격 격발 [본대 2차] — 본대 1차 완료. 추가 확인 → SGOV 나머지 30% QLD 매수",
+                    "reason": _reason_main2(macro_light),
                     "weapon": "QLD",
                 })
             else:
                 items.append({
                     "action": "HOLD", "ticker": "ALL",
-                    "reason": "✅ 반격 격발 완료 — 전 트랜치 집행. 시스템 유지",
+                    "reason": "✅ Yellow Light 격발 완료 — 시스템 유지",
                     "weapon": None,
                 })
         else:
+            # 일반 경계: 듀얼 모멘텀
             items.append({
                 "action": "WATCH", "ticker": "QQQ",
-                "reason": "VIX 경계 구간. 듀얼 모멘텀 자본 통제 — 1위 자산 50% / SGOV 50%",
+                "reason": (
+                    "VIX 경계 구간. 듀얼 모멘텀 자본 통제 — "
+                    "1위 자산 50% 매수 / SGOV 50% 파킹"
+                ),
                 "weapon": "QQQ",
             })
 
+    # ── priority == 4: 평시 밴드 리밸런싱 ────────────────────────────
     else:
-        # 4순위 평시: 밴드 이탈 리밸런싱
         for ticker, t_pct in target.items():
             c_pct = holdings.get(ticker, t_pct)
-            # 자산별 밴드 (기본 ±5%)
-            band = 5.0
-            diff = c_pct - t_pct
+            band  = 5.0
+            diff  = c_pct - t_pct
             if diff > band:
                 items.append({
                     "action": "SELL", "ticker": ticker,
@@ -920,8 +1116,26 @@ def _get_gear_state() -> str:
     try:
         mdd_now = _calc_qqq_mdd()
         if mdd_now is not None and mdd_now > MDD_LEVELS["level1"]:
-            # 딥바이 구간 완전 이탈 → standby 리셋
-            return "standby"
+            # 반격(counterattack) 국면 중에는 리셋 보류
+            # — MDD가 회복됐어도 선발대 미집행 상태면 지시 유지
+            from analyzers.regime import _judge_vix_weather
+            vix_now = _get("VIX")
+            try:
+                con = sqlite3.connect(DB_PATH)
+                cur = con.execute("""
+                    SELECT sma20_st, sma60_st FROM portfolio_etf
+                    WHERE ticker='QQQ'
+                    AND date = (SELECT MAX(date) FROM portfolio_etf WHERE ticker='QQQ')
+                """)
+                row = cur.fetchone()
+                con.close()
+                above20 = "추세 유지" in (row[0] or "") if row else False
+                above60 = "추세 유지" in (row[1] or "") if row else False
+            except Exception:
+                above20 = above60 = False
+            weather = _judge_vix_weather(vix_now, above20, above60)
+            if weather != "counterattack":
+                return "standby"
     except Exception:
         pass
 
