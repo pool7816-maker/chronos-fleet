@@ -1,5 +1,5 @@
 # ══════════════════════════════════════════════════════════════════════
-# pages/05_comparison.py  v4.2 (최종 수정본)
+# pages/05_comparison.py  v4.31 
 #
 # 크로노스 함대 — 포트폴리오 그룹별 현황판 + BM 비교
 # ══════════════════════════════════════════════════════════════════════
@@ -293,20 +293,79 @@ def _calc_portfolio_curve(trades_df: pd.DataFrame, hist_df: pd.DataFrame) -> pd.
 
     return pd.Series(daily_nav) if daily_nav else None
 
-def _calc_bm_curve(hist_df: pd.DataFrame, bm: dict) -> pd.Series | None:
+def _calc_bm_curve(trades_df: pd.DataFrame, hist_df: pd.DataFrame, bm: dict) -> pd.Series | None:
+    """v4.32: CASH 입금 내역과 연동되는 적립식(TWR) BM 계산 엔진"""
     if hist_df.empty: return None
     df = hist_df.ffill().bfill()
+    
     valid_tickers = [t for t in bm["tickers"].keys() if t in df.columns]
     if not valid_tickers: return None
-    normalized_prices = df[valid_tickers] / df[valid_tickers].iloc[0]
-    weights = [bm["tickers"][t] for t in valid_tickers]
-    if sum(weights) == 0: return None
-    norm_weights = [w / sum(weights) for w in weights]
-    return (normalized_prices * norm_weights).sum(axis=1) * 100.0
+    
+    # 1. 역발상 필터링: 내부 자금 이동(자동동기화/리밸/리플레이스)이 아닌 순수 입출금만 추출
+    # ⚠️ 방어코드: memo가 None인 경우를 위해 .fillna('') 추가
+    t_df = trades_df.copy()
+    t_df['memo'] = t_df['memo'].fillna('')
+    
+    cash_events = t_df[
+        (t_df["ticker"] == "CASH") & 
+        (~t_df["memo"].str.contains(r"\[자동현금동기화\]|\[REBAL\]|\[REPLACE\]", na=False, regex=True))
+    ].copy()
+    
+    if cash_events.empty:
+        # 순수 입출금 기록이 없으면 단순 가격 거치식 수익률로 표시
+        normalized_prices = df[valid_tickers] / df[valid_tickers].iloc[0]
+        weights = [bm["tickers"][t] for t in valid_tickers]
+        norm_weights = [w / sum(weights) for w in weights]
+        return (normalized_prices * norm_weights).sum(axis=1) * 100.0
+
+    cash_events["date"] = pd.to_datetime(cash_events["date"])
+    cash_events = cash_events.sort_values("date")
+    
+    daily_nav = {}
+    current_nav = 100.0
+    bm_holdings = {t: 0.0 for t in valid_tickers}
+    has_investment = False
+
+    # 2. TWR 시뮬레이션
+    for i in range(len(df.index)):
+        dt = df.index[i]
+        
+        if has_investment and i > 0:
+            prev_dt = df.index[i-1]
+            val_yesterday = sum(qty * float(df.loc[prev_dt, t]) for t, qty in bm_holdings.items())
+            val_today = sum(qty * float(df.loc[dt, t]) for t, qty in bm_holdings.items())
+            
+            if val_yesterday > 0:
+                # 어제 가치 대비 오늘 가치 변동률만큼 NAV에 반영
+                current_nav = current_nav * (val_today / val_yesterday)
+        
+        # 당일 실제 외부 입출금이 있다면 BM도 비중대로 매수/매도 실행
+        today_cash = cash_events[cash_events["date"].dt.date == dt.date()]
+        for _, row in today_cash.iterrows():
+            action = row["action"]
+            cash_amount_usd = row["quantity"] or 0.0
+            if cash_amount_usd <= 0: continue
+            
+            has_investment = True
+            for t in valid_tickers:
+                weight = bm["tickers"][t]
+                alloc_usd = cash_amount_usd * weight
+                current_price = float(df.loc[dt, t])
+                
+                if current_price > 0:
+                    qty_to_trade = alloc_usd / current_price
+                    if action == "BUY":    bm_holdings[t] += qty_to_trade
+                    elif action == "SELL": bm_holdings[t] = max(0.0, bm_holdings[t] - qty_to_trade)
+                        
+        if has_investment:
+            daily_nav[dt] = current_nav
+
+    return pd.Series(daily_nav) if daily_nav else None
 
 try:
     con = get_connection()
-    trades_all = pd.read_sql_query("SELECT date, ticker, action, quantity, price FROM trades ORDER BY date ASC", con)
+    # 💡 수정: SELECT 명령어에 amount_krw 와 memo 를 추가로 가져오도록 변경
+    trades_all = pd.read_sql_query("SELECT date, ticker, action, quantity, price, amount_krw, memo FROM trades ORDER BY date ASC", con)
     con.close()
 
     if trades_all.empty:
@@ -354,10 +413,18 @@ try:
 
         bm_curves = {}
         for bm in BENCHMARKS:
-            bc_all = _calc_bm_curve(all_hist, bm)
+            bc_all = _calc_bm_curve(trades_all, all_hist, bm)
             bc_rebased = _rebase_curve(bc_all, period_start)
+            
             if bc_rebased is not None:
-                bm_curves[bm["label_kr"]] = {"curve": bc_rebased, "color": bm["color"]}
+                # ✅ 중복 찌꺼기 완벽 제거 & 통일성 확보
+                bm_key = bm.get("label_kr", bm.get("name", "BM"))
+                bm_color = bm.get("color", "#888888")
+                
+                bm_curves[bm_key] = {
+                    "curve": bc_rebased,
+                    "color": bm_color
+                }
 
         port_ret = (port_curve.iloc[-1] - 100.0) if port_curve is not None else 0.0
 

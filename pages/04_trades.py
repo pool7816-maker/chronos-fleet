@@ -19,7 +19,8 @@
 #
 # 변경 이력:
 #   v4.1  2026-04-08  gear_memo → action_log 연동
-#   v4.2  2026-04-10  탭 구조 분리 + 투자일지 이전 + 현금/위성 섹션 추가
+#   v4.2  2026-04-09  탭 구조 분리 + 투자일지 이전 + 현금/위성 섹션 추가
+#   v4.31 2026-04-10  강제 탭 이동 시스템(Segmented Control) + 매매-일지 연동 최적화
 # ══════════════════════════════════════════════════════════════════════
 
 import streamlit as st
@@ -57,10 +58,14 @@ def _ensure_journal_table():
             )
         """)
         # tags 컬럼이 없는 구버전 테이블이면 추가
+        # v4.31 추가: 태그 및 연동 매매 컬럼 보장
         try:
             con.execute("ALTER TABLE trade_journal ADD COLUMN tags TEXT")
-        except Exception:
-            pass  # 이미 있으면 무시
+        except Exception: pass
+        try:
+            con.execute("ALTER TABLE trade_journal ADD COLUMN linked_trades TEXT")
+        except Exception: pass
+        
         con.commit()
         con.close()
     except Exception as e:
@@ -69,17 +74,35 @@ def _ensure_journal_table():
 _ensure_journal_table()
 
 # ══════════════════════════════════════════════
-# 탭 분리
+# v4.31 업그레이드: 세션 기반 네비게이션 (에러 없는 강제 이동)
 # ══════════════════════════════════════════════
 
-tab1, tab2 = st.tabs(["📋 매매 입력 & 기록", "📓 투자 일지"])
+if "active_tab" not in st.session_state:
+    st.session_state["active_tab"] = "📋 매매 입력 & 기록"
+
+# 상단 네비게이션 바 (에러 방지를 위해 key 속성을 제거한 유연한 방식)
+tabs = ["📋 매매 입력 & 기록", "📓 투자 일지"]
+selected_tab = st.segmented_control(
+    "이동", 
+    options=tabs, 
+    default=st.session_state["active_tab"],
+    label_visibility="collapsed"
+)
+
+# 사용자 클릭 시 세션 업데이트
+if selected_tab:
+    st.session_state["active_tab"] = selected_tab
+
+# 판정 변수 정의 (이게 위에 있어야 아래 if is_tab1: 에서 노란 줄이 안 뜹니다)
+is_tab1 = (st.session_state["active_tab"] == "📋 매매 입력 & 기록")
+is_tab2 = (st.session_state["active_tab"] == "📓 투자 일지")
 
 
 # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 # Tab 1: 매매 입력 & 기록
 # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
-with tab1:
+if is_tab1:
 
     # ── 대시보드 연동 배너 ───────────────────
     prefill = st.session_state.get("trade_prefill", {})
@@ -171,6 +194,8 @@ with tab1:
                 type_tag = TRADE_TYPE_MAP.get(trade_type, "")
                 final_memo = f"[{type_tag}] {memo}".strip() if type_tag else memo
                 con = get_connection()
+                
+                # 1. 주식 매매 본거래 기록
                 con.execute("""
                     INSERT INTO trades (date, ticker, action, quantity, price, amount_krw, memo)
                     VALUES (?, ?, ?, ?, ?, ?, ?)
@@ -178,6 +203,19 @@ with tab1:
                     trade_date.isoformat(), final_ticker, action,
                     quantity, price_usd, amount_krw, final_memo
                 ))
+                
+                # 2. [Auto-CASH Sync] 현금 연동 기록 몰래 추가
+                cash_action = "SELL" if action == "BUY" else "BUY"
+                cash_qty_usd = quantity * price_usd
+                auto_cash_memo = f"[자동현금동기화] {final_ticker} {action} ({type_tag})"
+                
+                con.execute("""
+                    INSERT INTO trades (date, ticker, action, quantity, price, amount_krw, memo)
+                    VALUES (?, 'CASH', ?, ?, 1.0, ?, ?)
+                """, (
+                    trade_date.isoformat(), cash_action, cash_qty_usd, amount_krw, auto_cash_memo
+                ))
+                
                 con.commit()
                 con.close()
 
@@ -272,16 +310,32 @@ with tab1:
                 st.error("수량과 체결가를 입력해주세요.")
             else:
                 con = get_connection()
+                
+                # 1. 위성 계좌 본거래 기록
+                sat_clean_ticker = sat_ticker.strip().upper()
                 con.execute("""
                     INSERT INTO trades (date, ticker, action, quantity, price, amount_krw, memo)
                     VALUES (?, ?, ?, ?, ?, ?, ?)
                 """, (
                     sat_date.isoformat(),
-                    sat_ticker.strip().upper(),
+                    sat_clean_ticker,
                     sat_action,
                     sat_quantity, sat_price, sat_amount_krw,
                     f"[SATELLITE] {sat_memo}"
                 ))
+                
+                # 2. [Auto-CASH Sync] 현금 연동 기록 몰래 추가
+                sat_cash_action = "SELL" if sat_action == "BUY" else "BUY"
+                sat_cash_qty_usd = sat_quantity * sat_price
+                sat_auto_cash_memo = f"[자동현금동기화] 위성({sat_clean_ticker}) {sat_action}"
+                
+                con.execute("""
+                    INSERT INTO trades (date, ticker, action, quantity, price, amount_krw, memo)
+                    VALUES (?, 'CASH', ?, ?, 1.0, ?, ?)
+                """, (
+                    sat_date.isoformat(), sat_cash_action, sat_cash_qty_usd, sat_amount_krw, sat_auto_cash_memo
+                ))
+                
                 con.commit()
                 con.close()
                 st.success(f"✅ 위성 매매 저장: {sat_action} {sat_ticker} {sat_quantity}주 @ ${sat_price}")
@@ -372,7 +426,127 @@ with tab1:
     except Exception as e:
         st.error(f"매매 기록 로드 실패: {e}")
 
+    # -----------------------------------------------------------------
+    # v4.31 신규: 매매 기록 관리 (수정/삭제 통합 패널)
+    # -----------------------------------------------------------------
     st.markdown("---")
+
+    with st.expander("⚙️ 매매 기록 수정 및 삭제 (Control Panel)"):
+        from database import get_connection, delete_trade, update_trade
+        import pandas as pd
+        
+        try:
+            con = get_connection()
+            df_for_edit = pd.read_sql(
+                "SELECT rowid AS trade_id, date, action, ticker, quantity, price, amount_krw FROM trades ORDER BY date DESC LIMIT 50", 
+                con
+            )
+            con.close()
+            
+            if not df_for_edit.empty:
+                # 선택 옵션 생성
+                options = df_for_edit.apply(
+                    lambda x: f"[{x['trade_id']}] {x['date']} | {x['action']} | {x['ticker']} | {x['quantity']}주", 
+                    axis=1
+                ).tolist()
+                
+                selected_trade = st.selectbox("🎯 수정 또는 삭제할 기록을 선택하세요", options)
+                
+                # ✅ 버그 완벽 해결: [123] 형태에서 123만 정확히 추출 (리스트 에러 방지)
+                target_rowid = int(selected_trade.split("]")[0].replace("[", ""))
+                
+                # ✅ 버그 완벽 해결: .iloc 뒤에 [0] 추가하여 정확한 1개 행 추출
+                target_data = df_for_edit[df_for_edit['trade_id'] == target_rowid].iloc[0]
+                
+                st.markdown("##### 📝 데이터 수정")
+                
+                # ✅ CASH(현금) 여부 판별
+                is_cash = (str(target_data['ticker']).upper() == "CASH")
+                
+                col1, col2, col3 = st.columns(3)
+                
+                with col1:
+                    edit_date = st.text_input("날짜 (YYYY-MM-DD)", str(target_data['date']))
+                    
+                    if is_cash:
+                        # 현금 전용 Action UI
+                        action_list_cash = ["입금 (BUY)", "출금 (SELL)"]
+                        current_action = str(target_data['action'])
+                        idx = 0 if current_action == "BUY" else 1
+                        sel_action = st.selectbox("구분", action_list_cash, index=idx)
+                        edit_action = "BUY" if "입금" in sel_action else "SELL"
+                    else:
+                        # 일반 주식 Action UI
+                        action_list = ["BUY", "SELL", "INVEST", "REBAL", "REPLACE"]
+                        current_action = str(target_data['action'])
+                        if current_action not in action_list:
+                            action_list.append(current_action)
+                        idx = action_list.index(current_action)
+                        edit_action = st.selectbox("구분 (Action)", action_list, index=idx)
+                        
+                with col2:
+                    # 현금일 경우 티커 변경 불가 처리
+                    edit_ticker = st.text_input("티커", str(target_data['ticker']), disabled=is_cash)
+                    
+                    if is_cash:
+                        edit_quantity = st.number_input("달러 금액 ($)", value=float(target_data['quantity']), step=10.0, format="%.2f")
+                    else:
+                        edit_quantity = st.number_input("수량 (주)", value=float(target_data['quantity']), step=0.0001, format="%.4f")
+                        
+                with col3:
+                    if is_cash:
+                        # 현금 전용 금액/환율 UI
+                        edit_price = 1.0  # DB 저장을 위해 1.0 고정
+                        
+                        # 기존 기록 기반 환율 역산 (ZeroDivision 방지)
+                        qty = float(target_data['quantity'])
+                        amt = float(target_data['amount_krw'])
+                        ex_rate = (amt / qty) if qty > 0 else 0.0
+                        
+                        st.text_input("당시 적용 환율 (참고용)", value=f"{ex_rate:,.2f} 원/$", disabled=True)
+                        edit_amount = st.number_input("투입된 원화 총액 (원)", value=float(target_data['amount_krw']), step=1000.0)
+                    else:
+                        # 일반 주식 단가/금액 UI
+                        edit_price = st.number_input("체결 단가 ($)", value=float(target_data['price']), step=1.0, format="%.2f")
+                        edit_amount = st.number_input("투입 원화 금액 (원)", value=float(target_data['amount_krw']), step=1000.0)
+
+                st.markdown("<br>", unsafe_allow_html=True)
+                
+                col_btn1, col_btn2 = st.columns(2)
+                
+                with col_btn1:
+                    if st.button("💾 위 내용으로 덮어쓰기 (수정)", use_container_width=True):
+                        if update_trade(target_rowid, edit_date, edit_action, edit_ticker, edit_quantity, edit_price, edit_amount):
+                            st.success(f"✅ 기록(ID: {target_rowid})이 성공적으로 수정되었습니다.")
+                            st.rerun()
+                        else:
+                            st.error("수정에 실패했습니다.")
+                            
+                with col_btn2:
+                    if st.button("🗑️ 영구 삭제", type="primary", use_container_width=True):
+                        if delete_trade(target_rowid):
+                            st.warning(f"✅ 기록(ID: {target_rowid})이 영구 삭제되었습니다.")
+                            st.rerun()
+                        else:
+                            st.error("삭제에 실패했습니다.")
+                    
+                    # --- v4.31 신규: 일지 작성 및 탭 강제 이동 ---
+                    st.markdown("---")
+                    if st.button("🚀 이 매매 기록으로 지금 바로 일지 작성하기", use_container_width=True, type="secondary"):
+                        # 1. 일지 탭으로 넘길 데이터 세팅
+                        st.session_state["journal_prefill_trades"] = [target_rowid]
+                        
+                        # ✅ v4.31 핵심 수정: 위젯의 고유 키값을 직접 변경하여 조종간을 강제로 꺾음
+                        st.session_state["nav_bar"] = "📓 투자 일지"
+                        st.session_state["active_tab"] = "📓 투자 일지"
+                        
+                        # 2. 앱 재실행하여 화면 전환
+                        st.rerun()
+            else:
+                st.info("조회된 매매 기록이 없습니다.")
+                
+        except Exception as e:
+            st.error(f"매매 기록 관리 로드 실패: {e}")
 
     # ══════════════════════════════════════════
     # ⑤ 현재 비중 역산 (trades 기반)
@@ -629,7 +803,7 @@ with tab1:
 # (03_history.py Tab4에서 이전 — v4.2)
 # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
-with tab2:
+elif is_tab2:
     st.subheader("📓 투자 일지")
 
     # KIP 태그 정의
@@ -683,6 +857,46 @@ with tab2:
                 help="Key Insight Point — 나중에 검색·필터링에 활용됩니다."
             )
 
+            # --- v4.31 수정: 관련 매매 연결 UI (KeyError & Form Error 해결) ---
+            st.markdown("---")
+            st.markdown("##### 🔗 관련 매매 연결")
+            
+            con = get_connection()
+            # ✅ v4.31 수정: 날짜 제한을 없애고 최근 100건을 불러와 과거 매매 연동 보장
+            recent_trades_df = pd.read_sql("""
+                SELECT rowid AS trade_id, date, ticker, action 
+                FROM trades 
+                ORDER BY date DESC LIMIT 100
+            """, con)
+            con.close()
+            
+            trade_options = []
+            if not recent_trades_df.empty:
+                trade_options = recent_trades_df.apply(
+                    lambda x: f"[{x['trade_id']}] {x['date']} | {x['ticker']} {x['action']}", 
+                    axis=1
+                ).tolist()
+            
+            # 텔레포트 데이터 확인
+            prefilled_ids = st.session_state.get("journal_prefill_trades", [])
+            
+            # 넘어온 ID가 있을 때만 기본 선택값 설정
+            default_sel = []
+            if prefilled_ids and trade_options:
+                default_sel = [opt for opt in trade_options if int(opt.split(']')[0].replace('[','')) in prefilled_ids]
+            
+            # ✅ v4.31: key를 prefilled_ids와 연동하여 데이터 유입 시 강제 리렌더링
+            ms_key = f"journal_trades_sync_{prefilled_ids}"
+            
+            j_linked = st.multiselect(
+                "🔗 이 일지와 관련된 매매를 선택하세요", 
+                options=trade_options, 
+                default=default_sel,
+                key=ms_key
+            )
+            j_linked_ids = [int(opt.split(']')[0].replace('[','')) for opt in j_linked]
+
+            st.markdown("---")
             j_intent   = st.text_area("매매 의도 / 작성 배경", height=80)
             j_expected = st.text_area("예상 효과 / 목표", height=80)
             j_result   = st.text_area("실제 결과 (나중에 채워도 됨)", height=80)
@@ -710,22 +924,23 @@ with tab2:
             except Exception:
                 market_ctx = "{}"
 
-            st.caption(f"📸 자동 레짐 스냅샷: {market_ctx}")
-
+            # ✅ 폼 저장 버튼 (이 버튼이 with st.form 안에 정확히 위치해야 함)
             submitted = st.form_submit_button("💾 일지 저장")
+            
             if submitted:
                 try:
                     con = get_connection()
                     con.execute("""
                         INSERT INTO trade_journal
-                        (date, ticker, review_type, tags, intent, expected,
+                        (date, ticker, review_type, tags, linked_trades, intent, expected,
                          market_context, actual_result, error_found, lesson)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """, (
                         j_date.isoformat(),
                         j_ticker or None,
                         j_type,
                         json.dumps(j_tags, ensure_ascii=False),
+                        json.dumps(j_linked_ids), # 매매 ID 저장
                         j_intent,
                         j_expected,
                         market_ctx,
@@ -735,6 +950,8 @@ with tab2:
                     ))
                     con.commit()
                     con.close()
+                    # 저장 후 텔레포트 세션 비우기
+                    st.session_state.pop("journal_prefill_trades", None)
                     st.success(f"✅ 일지 저장 완료 ({j_date} / {TYPE_KR.get(j_type, j_type)})")
                     st.rerun()
                 except Exception as e:
@@ -803,41 +1020,75 @@ with tab2:
                 st.dataframe(df_j, use_container_width=True, hide_index=True)
                 st.caption(f"총 {len(df_j)}건")
 
-                # 상세 보기
-                st.markdown("**📖 상세 보기**")
-                selected_id = st.number_input(
-                    "ID 입력", min_value=1, step=1, key="t2_detail_id"
-                )
-                if st.button("상세 보기", key="t2_detail_btn"):
-                    con = get_connection()
-                    row = con.execute("""
-                        SELECT * FROM trade_journal WHERE id = ?
-                    """, (selected_id,)).fetchone()
-                    con.close()
-                    if row:
-                        # tags 컬럼 위치 확인 (id,date,ticker,review_type,tags,intent,...)
-                        tags_display = ""
-                        try:
-                            tags_display = " ".join(json.loads(row[4] or "[]"))
-                        except:
-                            pass
+                # --- v4.32 업그레이드: 일지 관리(수정/삭제) Control Panel ---
+                st.markdown("---")
+                with st.expander("🛠️ 일지 상세 보기 및 편집/삭제", expanded=False):
+                    con_e = get_connection()
+                    # ID를 명확히 가져오기 위해 SQL 조회
+                    df_all_j = pd.read_sql_query("SELECT id, date, ticker, review_type FROM trade_journal ORDER BY date DESC", con_e)
+                    con_e.close()
 
-                        st.markdown(f"**날짜:** {row[1]}  |  **티커:** {row[2] or '없음'}  |  **유형:** {TYPE_KR.get(row[3], row[3])}")
-                        if tags_display:
-                            st.markdown(f"**태그:** {tags_display}")
-                        st.markdown(f"**의도:** {row[5]}")
-                        st.markdown(f"**예상:** {row[6]}")
-                        st.markdown(f"**결과:** {row[8]}")
-                        st.markdown(f"**오류:** {row[9]}")
-                        st.markdown(f"**교훈:** {row[10]}")
-                        try:
-                            ctx = json.loads(row[7] or "{}")
-                            if ctx:
-                                st.json(ctx)
-                        except Exception:
-                            pass
+                    if not df_all_j.empty:
+                        # 선택용 옵션 생성
+                        edit_opts = df_all_j.apply(lambda x: f"[{x['id']}] {x['date']} | {x['ticker'] if x['ticker'] else '전체'} ({TYPE_KR.get(x['review_type'], x['review_type'])})", axis=1).tolist()
+                        target_label = st.selectbox("🎯 열람 또는 편집할 일지를 선택하세요", options=["-- 선택하세요 --"] + edit_opts)
+
+                        if target_label != "-- 선택하세요 --":
+                            # ID 추출 (버그 수정 완료)
+                            target_id = int(target_label.split(']')[0].replace('[', ''))
+                            
+                            con_s = get_connection()
+                            target_row = pd.read_sql_query("SELECT * FROM trade_journal WHERE id = ?", con_s, params=(target_id,))
+                            con_s.close()
+
+                            if not target_row.empty:
+                                target_data = target_row.iloc[0]
+                                
+                                with st.form(f"edit_form_{target_id}"):
+                                    st.info(f"📝 ID {target_id}번 일지 제어판")
+                                    e_col1, e_col2, e_col3 = st.columns(3)
+                                    with e_col1:
+                                        e_date = st.date_input("날짜", value=pd.to_datetime(target_data['date']))
+                                    with e_col2:
+                                        type_keys = list(TYPE_KR.keys())
+                                        try: type_idx = type_keys.index(target_data['review_type'])
+                                        except: type_idx = 0
+                                        e_type = st.selectbox("유형", type_keys, index=type_idx, format_func=lambda x: TYPE_KR.get(x, x))
+                                    with e_col3:
+                                        e_ticker = st.text_input("티커", value=target_data['ticker'] if target_data['ticker'] else "")
+
+                                    e_tags = st.multiselect("KIP 태그", KIP_TAGS, default=json.loads(target_data['tags'] or "[]"))
+                                    e_intent = st.text_area("매매 의도 / 작성 배경", value=target_data['intent'] or "", height=150)
+                                    e_lesson = st.text_area("💡 교훈 / 다음에 다를 점", value=target_data['lesson'] or "", height=100)
+
+                                    # 관련 매매 연동 복원
+                                    saved_links = json.loads(target_data['linked_trades'] or "[]")
+                                    st.markdown("🔗 **관련 매매 재연결 (최근 100건)**")
+                                    con_t = get_connection()
+                                    trade_df = pd.read_sql_query("SELECT rowid AS t_id, date, ticker, action FROM trades ORDER BY date DESC LIMIT 100", con_t)
+                                    con_t.close()
+                                    
+                                    trade_opts = trade_df.apply(lambda x: f"[{x['t_id']}] {x['date']} | {x['ticker']} {x['action']}", axis=1).tolist()
+                                    default_links = [opt for opt in trade_opts if int(opt.split(']')[0].replace('[','')) in saved_links]
+                                    e_links = st.multiselect("연동할 매매 선택", options=trade_opts, default=default_links)
+                                    new_linked_ids = [int(opt.split(']')[0].replace('[','')) for opt in e_links]
+
+                                    st.markdown("<br>", unsafe_allow_html=True)
+                                    eb1, eb2 = st.columns(2)
+                                    with eb1:
+                                        if st.form_submit_button("💾 수정 내용 저장", use_container_width=True):
+                                            from database import update_journal
+                                            if update_journal(target_id, e_date.isoformat(), e_ticker.upper() if e_ticker else None, e_type, json.dumps(e_tags, ensure_ascii=False), e_intent, e_lesson, json.dumps(new_linked_ids)):
+                                                st.success("✅ 일지가 수정되었습니다.")
+                                                st.rerun()
+                                    with eb2:
+                                        if st.form_submit_button("🗑️ 이 일지 영구 삭제", type="primary", use_container_width=True):
+                                            from database import delete_journal
+                                            if delete_journal(target_id):
+                                                st.warning("🗑️ 일지가 삭제되었습니다.")
+                                                st.rerun()
                     else:
-                        st.warning(f"ID {selected_id} 일지를 찾을 수 없습니다.")
+                        st.info("작성된 일지가 없습니다.")
 
         except Exception as e:
             st.error(f"일지 로드 실패: {e}")

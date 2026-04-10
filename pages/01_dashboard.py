@@ -183,10 +183,24 @@ with col_trigger:
     st.markdown(_stage_row("🟠", "경보 (-15%)",
                             "위기 알파 모니터링 전용", alert_done))
 
-    # 20일선 안착
-    sma_done = consec >= 3
-    st.markdown(_stage_row("🔵", "20일선 3일 안착",
-                            f"현재 {consec}/3일 — {sma_status}", sma_done))
+    # 1차 격발 조건 (20일선 3일 안착)
+    sma20_done = consec >= 3
+    st.markdown(_stage_row("🔵", "1차 격발 장전 (20일선 3일 안착)",
+                            f"현재 {consec}/3일 — {sma_status}", sma20_done))
+
+    # 2차 격발 조건 (60일선 돌파 안정 + VIX < 30)
+    sma60_status = regime.get("qqq_sma60_status", "데이터 없음")
+    vix_val = regime.get("vix", 99.0)
+    vix_ok = vix_val < 30
+    sma60_done = ("추세 유지" in sma60_status) and vix_ok
+    
+    # VIX 상태 문구 생성
+    vix_icon = "✅" if vix_ok else "❌"
+    vix_display = f"{vix_icon} VIX {vix_val:.1f}(<30)"
+    
+    st.markdown(_stage_row("🟣", "2차 격발 장전 (60일선 안정 + VIX < 30)",
+                            f"상태: {sma60_status} | {vix_display}", sma60_done))
+
 
     # 2단계
     stage2_done = qqq_mdd is not None and qqq_mdd <= MDD_LEVELS["level2"]
@@ -389,11 +403,22 @@ st.subheader("🎯 다음 행동까지 남은 조건")
 
 conditions = []
 
-# 20일선 안착
-sma_ok = consec >= 3
+# 1차 격발 (20일선 안착)
+sma20_ok = consec >= 3
 conditions.append(
-    f"{'✅' if sma_ok else '❌'} 20일선 {3}일 안착 "
+    f"{'✅' if sma20_ok else '❌'} [1차 장전] 20일선 3일 안착 "
     f"(현재 {consec}/3일)"
+)
+
+# 2차 격발 (60일선 돌파 + VIX < 30)
+sma60_status = regime.get("qqq_sma60_status", "데이터 없음")
+vix_val = regime.get("vix", 99.0)
+vix_ok = vix_val < 30
+sma60_ok = ("추세 유지" in sma60_status) and vix_ok
+
+conditions.append(
+    f"{'✅' if sma60_ok else '❌'} [2차 장전] 60일선 안정 + VIX < 30 "
+    f"(상태: {sma60_status} | VIX: {vix_val:.1f})"
 )
 
 # VIX caution 이하

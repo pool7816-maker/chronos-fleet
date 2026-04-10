@@ -106,6 +106,7 @@ PORTFOLIO_TICKERS = [
     {"ticker": "AVUV", "weight": 0.10, "label_kr": "소형가치주"},
     # 모니터링 전용 (비중 0)
     {"ticker": "QQQ",  "weight": 0.00, "label_kr": "나스닥 100"},
+    {"ticker": "QQQM",  "weight": 0.00, "label_kr": "나스닥 1배수 (QQQ 대체용)"},    
     {"ticker": "SPY",  "weight": 0.00, "label_kr": "S&P500"},
     {"ticker": "RSP",  "weight": 0.00, "label_kr": "동일가중 S&P500"},
     {"ticker": "SGOV", "weight": 0.00, "label_kr": "단기채 (파킹)"},

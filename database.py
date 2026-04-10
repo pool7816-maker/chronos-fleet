@@ -525,3 +525,95 @@ def get_active_tickers() -> list:
     except Exception as e:
         print(f"❌ 보유 종목 조회 실패: {e}")
         return []    
+    
+def delete_trade(row_id: int):
+    """v4.32: 매매 기록 삭제 (rowid 기반) + 연쇄 삭제(Smart Cascading)"""
+    try:
+        # (수정) 불필요한 from database import ... 줄 제거
+        con = get_connection()
+        
+        # 1. 삭제할 본거래 정보 확인 (날짜, 티커, 금액)
+        cur = con.execute("SELECT date, ticker, amount_krw FROM trades WHERE rowid = ?", (row_id,))
+        target = cur.fetchone()
+        
+        if target:
+            target_date, target_ticker, target_amount = target
+            # 2. 본거래가 CASH가 아닐 때만 [자동현금동기화] 기록을 찾아 동반 삭제
+            if target_ticker != 'CASH':
+                con.execute("""
+                    DELETE FROM trades 
+                    WHERE date = ? 
+                      AND amount_krw = ? 
+                      AND ticker = 'CASH'
+                      AND memo LIKE '%[자동현금동기화]%'
+                """, (target_date, target_amount))
+            
+        # 3. 본거래 삭제
+        con.execute("DELETE FROM trades WHERE rowid = ?", (row_id,))
+        con.commit()
+        con.close()
+        return True
+    except Exception as e:
+        print(f"[database] 매매 기록 삭제 실패: {e}")
+        return False    
+    
+def update_trade(row_id: int, date_str: str, action: str, ticker: str, quantity: float, price: float, amount_krw: float):
+    """v4.31: 매매 기록 수정 기능"""
+    try:
+        from database import get_connection
+        con = get_connection()
+        con.execute("""
+            UPDATE trades 
+            SET date = ?, action = ?, ticker = ?, quantity = ?, price = ?, amount_krw = ?
+            WHERE rowid = ?
+        """, (date_str, action, ticker, float(quantity), float(price), float(amount_krw), row_id))
+        con.commit()
+        con.close()
+        return True
+    except Exception as e:
+        print(f"[database] 매매 기록 수정 실패: {e}")
+        return False    
+    
+import sqlite3
+from database import DB_PATH
+
+def upgrade_journal_table():
+    """v4.31: 투자 일지 테이블에 매매 연동 컬럼 추가"""
+    try:
+        con = get_connection()
+        # linked_trades 컬럼 추가 (JSON 형태의 문자열 저장용)
+        con.execute("ALTER TABLE trade_journal ADD COLUMN linked_trades TEXT")
+        con.commit()
+        con.close()
+    except Exception:
+        pass # 이미 컬럼이 있으면 무시    
+
+def delete_journal(row_id: int):
+    """v4.31: 투자 일지 삭제"""
+    try:
+        from database import get_connection
+        con = get_connection()
+        con.execute("DELETE FROM trade_journal WHERE id = ?", (row_id,))
+        con.commit()
+        con.close()
+        return True
+    except Exception as e:
+        print(f"[database] 일지 삭제 실패: {e}")
+        return False
+
+def update_journal(row_id: int, date_str: str, ticker: str, review_type: str, tags_json: str, intent: str, lesson: str, linked_trades_json: str):
+    """v4.31: 투자 일지 수정"""
+    try:
+        from database import get_connection
+        con = get_connection()
+        con.execute("""
+            UPDATE trade_journal 
+            SET date = ?, ticker = ?, review_type = ?, tags = ?, intent = ?, lesson = ?, linked_trades = ?, updated_at = datetime('now','localtime')
+            WHERE id = ?
+        """, (date_str, ticker, review_type, tags_json, intent, lesson, linked_trades_json, row_id))
+        con.commit()
+        con.close()
+        return True
+    except Exception as e:
+        print(f"[database] 일지 수정 실패: {e}")
+        return False
