@@ -1062,8 +1062,13 @@ elif is_tab2:
                                         e_ticker = st.text_input("티커", value=target_data['ticker'] if target_data['ticker'] else "")
 
                                     e_tags = st.multiselect("KIP 태그", KIP_TAGS, default=json.loads(target_data['tags'] or "[]"))
-                                    e_intent = st.text_area("매매 의도 / 작성 배경", value=target_data['intent'] or "", height=150)
-                                    e_lesson = st.text_area("💡 교훈 / 다음에 다를 점", value=target_data['lesson'] or "", height=100)
+                                    
+                                    # 5개 항목 모두 표시
+                                    e_intent = st.text_area("매매 의도 / 작성 배경", value=target_data['intent'] or "", height=100)
+                                    e_expected = st.text_area("예상 효과 / 목표", value=target_data['expected'] or "", height=100)
+                                    e_result = st.text_area("실제 결과 (나중에 채워도 됨)", value=target_data['actual_result'] or "", height=100)
+                                    e_error = st.text_area("발견된 오류 / 실수", value=target_data['error_found'] or "", height=80)
+                                    e_lesson = st.text_area("💡 교훈 / 다음에 다를 점", value=target_data['lesson'] or "", height=80)
 
                                     # 관련 매매 연동 복원
                                     saved_links = json.loads(target_data['linked_trades'] or "[]")
@@ -1082,7 +1087,10 @@ elif is_tab2:
                                     with eb1:
                                         if st.form_submit_button("💾 수정 내용 저장", use_container_width=True):
                                             from database import update_journal
-                                            if update_journal(target_id, e_date.isoformat(), e_ticker.upper() if e_ticker else None, e_type, json.dumps(e_tags, ensure_ascii=False), e_intent, e_lesson, json.dumps(new_linked_ids)):
+                                            # 확장된 인자값들(expected, result, error)을 순서대로 전달
+                                            if update_journal(target_id, e_date.isoformat(), e_ticker.upper() if e_ticker else None, e_type, 
+                                                              json.dumps(e_tags, ensure_ascii=False), e_intent, e_expected, e_result, e_error, e_lesson, 
+                                                              json.dumps(new_linked_ids)):
                                                 st.success("✅ 일지가 수정되었습니다.")
                                                 st.rerun()
                                     with eb2:
