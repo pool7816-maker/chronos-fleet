@@ -12,6 +12,8 @@
 # ══════════════════════════════════════════════════════════════════════
 
 import sys
+import shutil
+import os
 import pytz
 from datetime import datetime
 
@@ -27,9 +29,57 @@ from database import (
     save_qqq_sma,
     get_connection,
     get_active_tickers,
+    DB_PATH,
 )
 from analyzers.sma          import check_qqq_sma
 from config                 import TIMEZONE
+
+
+def _backup_db(today: str) -> None:
+    """
+    DB를 구글 드라이브 backup/ 폴더에 날짜별로 복사하고 30일 초과분을 삭제합니다.
+    """
+    backup_dir = os.path.join(os.path.dirname(DB_PATH), "backup")
+    os.makedirs(backup_dir, exist_ok=True)
+    dest = os.path.join(backup_dir, f"chronos_{today}.db")
+    try:
+        shutil.copy2(DB_PATH, dest)
+        print(f"  [백업] {dest}")
+
+        # 30일 초과 백업 파일 삭제
+        cutoff = sorted([
+            f for f in os.listdir(backup_dir)
+            if f.startswith("chronos_") and f.endswith(".db")
+        ])
+        for old in cutoff[:-30]:
+            os.remove(os.path.join(backup_dir, old))
+            print(f"  [백업 정리] {old} 삭제")
+    except Exception as e:
+        print(f"  [백업 실패] {e}")
+
+
+def _export_csv(today: str) -> None:
+    """
+    market_indicators / regime_log / trades 3개 테이블을 구글 드라이브 export/ 폴더에 CSV로 저장합니다.
+    """
+    import pandas as pd
+    export_dir = os.path.join(os.path.dirname(DB_PATH), "export")
+    os.makedirs(export_dir, exist_ok=True)
+
+    tables = [
+        ("market_indicators", f"market_indicators_{today}.csv"),
+        ("regime_log",        f"regime_log_{today}.csv"),
+        ("trades",            f"trades_{today}.csv"),
+    ]
+    try:
+        con = get_connection()
+        for table, filename in tables:
+            df = pd.read_sql_query(f"SELECT * FROM {table}", con)
+            df.to_csv(os.path.join(export_dir, filename), index=False, encoding="utf-8-sig")
+            print(f"  [CSV 내보내기] {filename} ({len(df)}행)")
+        con.close()
+    except Exception as e:
+        print(f"  [CSV 내보내기 실패] {e}")
 
 
 def collect_all(save_to_db: bool = True) -> dict:
@@ -108,6 +158,14 @@ def collect_all(save_to_db: bool = True) -> dict:
         print("[DB 저장 완료]")
     else:
         print("\n[--dry 모드: DB 저장 생략]")
+
+    # ── 8. DB 자동 백업 (30일 보관) ──────────────
+    if save_to_db:
+        _backup_db(today)
+
+    # ── 9. CSV 자동 내보내기 ──────────────────────
+    if save_to_db:
+        _export_csv(today)
 
     print(f"\n{'═'*60}")
     print("수집 완료")
