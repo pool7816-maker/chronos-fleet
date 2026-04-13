@@ -1,5 +1,5 @@
 # ══════════════════════════════════════════════════════════════════════
-# pages/04_trades.py  v4.2
+# pages/04_trades.py  v4.4
 #
 # 크로노스 함대 — 매매 달력 + 투자 일지
 #
@@ -7,20 +7,21 @@
 #   - 매매 입력 폼 (01_dashboard 연동 자동 완성)
 #   - 현금 입출금 섹션 (원화/달러)
 #   - 위성 계좌 섹션
-#   - 매매 기록 테이블 (최근 100건)
+#   - 매매 기록 테이블 (날짜 범위 검색 포함)
 #   - 현재 비중 역산 (trades 기반)
 #   - 세금 계산 + TLH 게이지
 #
 # Tab 2: 📓 투자 일지
-#   - 03_history.py Tab4에서 이전
-#   - 새 일지 작성 / 목록 / 정기 리뷰
+#   - 유형별 동적 PART 폼 (daily 8 PART, 나머지 6 PART)
 #   - KIP(Key Insight Point) 태그 시스템
-#   - 월별 리뷰 작성 섹션
+#   - 일지 목록: 유형/태그/날짜 필터 + 미리보기 컬럼
+#   - 일지 편집/삭제: 유형/태그/날짜 필터
 #
 # 변경 이력:
 #   v4.1  2026-04-08  gear_memo → action_log 연동
 #   v4.2  2026-04-09  탭 구조 분리 + 투자일지 이전 + 현금/위성 섹션 추가
 #   v4.31 2026-04-10  강제 탭 이동 시스템(Segmented Control) + 매매-일지 연동 최적화
+#   v4.4  2026-04-13  PART 구조 폼 전면 교체 + body JSON 저장 + 검색 강화
 # ══════════════════════════════════════════════════════════════════════
 
 import streamlit as st
@@ -65,7 +66,10 @@ def _ensure_journal_table():
         try:
             con.execute("ALTER TABLE trade_journal ADD COLUMN linked_trades TEXT")
         except Exception: pass
-        
+        try:
+            con.execute("ALTER TABLE trade_journal ADD COLUMN body TEXT")
+        except Exception: pass
+
         con.commit()
         con.close()
     except Exception as e:
@@ -360,7 +364,7 @@ if is_tab1:
 
     st.subheader("📋 매매 기록")
 
-    # 필터
+    # 필터 — 1행: 구분/매수매도/최근, 2행: 날짜 범위
     col_f1, col_f2, col_f3 = st.columns(3)
     with col_f1:
         filter_type = st.selectbox(
@@ -373,6 +377,12 @@ if is_tab1:
         filter_action = st.selectbox("매수/매도", ["전체", "BUY", "SELL"], key="t1_filter_action")
     with col_f3:
         filter_limit = st.selectbox("최근", [50, 100, 200, 500], index=1, key="t1_filter_limit")
+
+    col_d1, col_d2 = st.columns(2)
+    with col_d1:
+        filter_date_from = st.date_input("시작 날짜", value=None, key="t1_date_from")
+    with col_d2:
+        filter_date_to   = st.date_input("종료 날짜", value=None, key="t1_date_to")
 
     try:
         con = get_connection()
@@ -400,6 +410,13 @@ if is_tab1:
         if filter_action != "전체":
             where_clauses.append("action = ?")
             params.append(filter_action)
+
+        if filter_date_from:
+            where_clauses.append("date >= ?")
+            params.append(filter_date_from.isoformat())
+        if filter_date_to:
+            where_clauses.append("date <= ?")
+            params.append(filter_date_to.isoformat())
 
         where_sql = ("WHERE " + " AND ".join(where_clauses)) if where_clauses else ""
         params.append(filter_limit)
@@ -445,22 +462,50 @@ if is_tab1:
     with st.expander("⚙️ 매매 기록 수정 및 삭제 (Control Panel)"):
         from database import get_connection, delete_trade, update_trade
         import pandas as pd
-        
+
+        # 필터
+        cp_col1, cp_col2, cp_col3, cp_col4 = st.columns(4)
+        with cp_col1:
+            cp_ticker = st.text_input("티커 검색", placeholder="예: QQQ", key="cp_ticker")
+        with cp_col2:
+            cp_action = st.selectbox("매수/매도", ["전체", "BUY", "SELL"], key="cp_action")
+        with cp_col3:
+            cp_date_from = st.date_input("시작 날짜", value=None, key="cp_date_from")
+        with cp_col4:
+            cp_date_to   = st.date_input("종료 날짜", value=None, key="cp_date_to")
+
         try:
+            cp_where = []
+            cp_params = []
+            if cp_ticker.strip():
+                cp_where.append("ticker = ?")
+                cp_params.append(cp_ticker.strip().upper())
+            if cp_action != "전체":
+                cp_where.append("action = ?")
+                cp_params.append(cp_action)
+            if cp_date_from:
+                cp_where.append("date >= ?")
+                cp_params.append(cp_date_from.isoformat())
+            if cp_date_to:
+                cp_where.append("date <= ?")
+                cp_params.append(cp_date_to.isoformat())
+            cp_where_sql = ("WHERE " + " AND ".join(cp_where)) if cp_where else ""
+
             con = get_connection()
             df_for_edit = pd.read_sql(
-                "SELECT rowid AS trade_id, date, action, ticker, quantity, price, amount_krw FROM trades ORDER BY date DESC LIMIT 50", 
-                con
+                f"SELECT rowid AS trade_id, date, action, ticker, quantity, price, amount_krw FROM trades {cp_where_sql} ORDER BY date DESC LIMIT 200",
+                con, params=cp_params if cp_params else None
             )
             con.close()
-            
+
             if not df_for_edit.empty:
+                st.caption(f"{len(df_for_edit)}건 조회됨")
                 # 선택 옵션 생성
                 options = df_for_edit.apply(
-                    lambda x: f"[{x['trade_id']}] {x['date']} | {x['action']} | {x['ticker']} | {x['quantity']}주", 
+                    lambda x: f"[{x['trade_id']}] {x['date']} | {x['action']} | {x['ticker']} | {x['quantity']}주",
                     axis=1
                 ).tolist()
-                
+
                 selected_trade = st.selectbox("🎯 수정 또는 삭제할 기록을 선택하세요", options)
                 
                 # ✅ 버그 완벽 해결: [123] 형태에서 123만 정확히 추출 (리스트 에러 방지)
@@ -841,54 +886,158 @@ elif is_tab2:
         "🧠 심리 기록",
     ]
 
-    # v4.4: daily/weekly 추가
+    # v4.4: daily/weekly 추가, trade는 맨 끝으로
     TYPE_KR = {
         "daily":     "📅 일간 시장 일지",
         "weekly":    "📆 주간 리뷰",
-        "trade":     "🔖 매매 일지",
         "monthly":   "🗓️ 월간 리뷰",
         "quarterly": "📊 분기 리뷰",
         "semi":      "📈 반기 리뷰",
         "annual":    "🏆 연간 리뷰",
+        "trade":     "🔖 매매 일지",
     }
 
     # 유형별 폼 필드 라벨 (label, placeholder, height)
-    # DB 저장 컬럼: intent / expected / actual_result / error_found / lesson
+    # v4.4: 실제 사용 폼(01~05.txt) 기반 PART 구조로 전면 교체
+    # body TEXT 컬럼에 JSON 저장: [{"part":"PART1","label":"...","content":"..."}]
     FORM_LABELS = {
         "daily": [
-            ("📊 오늘의 시장 환경",    "지수·금리·환율 움직임 등 오늘의 주요 수치를 기록하세요.",     100),
-            ("🧭 나의 판단 / 해석",    "오늘 시장 움직임을 어떻게 읽었나요?",                        100),
-            ("💡 주목할 인사이트",     "새로 발견한 패턴이나 핵심 인사이트가 있다면?",               100),
-            ("🗺️ 레짐과의 부합 여부", "현재 레짐(기어·VIX·MDD)과 오늘 시장이 일치했나요?",          60),
-            ("📌 내일 관찰 포인트",    "내일 주시할 지표나 가격대는?",                               60),
+            ("⚙️ PART 1. 거시 경제 및 유동성",
+             "성장/물가: 샴룰, ISM, 구리/금 비율, 기대인플레 등 주요 지표. 유동성: TNX, DXY, 환율 등",
+             120),
+            ("🌊 PART 2. 금융 스트레스 & 테일 리스크",
+             "변동성 삼각(VIX, MOVE, SKEW) 비교 분석. 신용 스프레드(HY/IG) 변동.",
+             100),
+            ("🔍 PART 3. 주식 시장 내부 지형 & 심리",
+             "대형주 쏠림도(RSP vs SPY), 소형가치주(AVUV) 승자 판독. 풋콜 비율, GRID 극단값.",
+             100),
+            ("🛡️ PART 4. 자산군 상관관계 일간 점검",
+             "채권 방어력(RSSB, EDV) 무력화 징후. 대안자산(KMLM, CTA, RSST) 쿠션 역할.",
+             100),
+            ("⚡ PART 5. 트리거 발동 & 오늘의 액션",
+             "추세 이탈(QQQ 20/60/120일선) 여부. 시스템 격발 여부. 당일 Action Plan: 🟢유지/🟡관찰/🔴대응",
+             120),
+            ("📰 PART 6. 핵심 뉴스 및 인과관계",
+             "오늘 핵심 뉴스가 특정 자산군/매크로 지표에 미친 영향을 명확히 매칭.",
+             80),
+            ("🛠️ PART 7. 데일리 시스템 미세 진단",
+             "현재 위험 기준(Trigger)과 시장 체감 사이 괴리가 느껴지는 수치 1줄 기록 (주간 리뷰 참고용).",
+             60),
+            ("🛠️ PART 8. 사령관 리뷰",
+             "사령관 직접 작성.",
+             100),
         ],
         "weekly": [
-            ("📈 주간 주요 변화",      "이번 주 시장·포트 주요 변화를 요약하세요.",                  100),
-            ("🔄 레짐 변화 체크",      "레짐·기어·VIX 흐름에 변화가 있었나요?",                      80),
-            ("⚔️ 핵심 매매 요약",      "이번 주 실행한 매매와 근거를 기록하세요.",                   100),
-            ("📅 다음 주 전략",        "다음 주에 주시할 이벤트·전략 방향은?",                       80),
-            ("💡 이번 주 교훈",        "이번 주에서 배운 것은?",                                     60),
+            ("🛑 PART 1. 주간 사후 복기 (평점: __/100)",
+             "🎯 종합 평점. 🟢 적중·방어 성공. 🔴 오류·맹점. 🧠 트레이딩 심리 평가.",
+             120),
+            ("📈 PART 2. 주간 모멘텀 & 추세 점검",
+             "핵심 자산 이평선(QQQ, EDV 20/60일선). VIX·MOVE 주간 평균 변화율. PC비율·GRID 추이.",
+             100),
+            ("🛡️ PART 3. 단기 방어선 작동 평가",
+             "하방 압력 시 비상관 자산(CTA, KMLM) 쿠션 역할 수행 여부. 발동된 기계적 알림 상태.",
+             100),
+            ("🔮 PART 4. 차주 시나리오 & 액션 플랜",
+             "다음 주 핵심 이벤트(CPI, 파월 발언 등). 주간 전술 지침: 헷지유지/비중확대/관망.",
+             100),
+            ("🛠️ PART 5. 시스템 & 알고리즘 업데이트",
+             "잦은 휩쏘 유발 단기 지표가 있다면 임계값 조정 제안. (예: 풋콜 비율 경계 수치 조정)",
+             80),
+            ("🛠️ PART 6. 사령관 리뷰",
+             "사령관 직접 작성.",
+             100),
+        ],
+        "monthly": [
+            ("🛑 PART 1. 월간 사후 복기 (평점: __/100)",
+             "🎯 월간 평점. 🟢 시나리오 적중. 🔴 기회비용·맹점. 🧠 심리·실행력(기계적 리밸런싱 완료 여부).",
+             120),
+            ("🌍 PART 2. 매크로 펀더멘털 & 레짐 이동",
+             "성장: SAHM룰, ISM PMI, 구리/금 비율. 물가/유동성: T10YIE, DXY, 실질금리. 👉 현재 매크로 레짐 선고.",
+             100),
+            ("⚡ PART 3. 위험 자산 상관관계 & 방어력",
+             "주식-채권(RSSB) 1M vs 3M 롤링 상관계수 비교 (구조적 붕괴 여부). KMLM·RSST 월간 방어 기여도.",
+             100),
+            ("🔮 PART 4. 1~3개월 시나리오 & 월간 리밸런싱",
+             "향후 3개월 Base/Risk 시나리오. 타겟 자산 비중 조정 및 현금(SGOV 등) 확보율.",
+             100),
+            ("🛠️ PART 5. 시스템 & 알고리즘 업데이트",
+             "신규 지표 추가 제안. 샴룰·구리금 비율 등 거시 지표의 경계/위험 기준치 수정 제안.",
+             80),
+            ("🛠️ PART 6. 사령관 리뷰",
+             "사령관 직접 작성.",
+             100),
+        ],
+        "quarterly": [
+            ("🛑 PART 1. 분기 시스템 사후 복기 (평점: __/100)",
+             "🎯 종합 평점. 🟢 전략적 승리. 🔴 전략적 패배. 🧠 분기 운용 철학: 규칙 준수 vs 내러티브에 휩쓸림.",
+             120),
+            ("🏛️ PART 2. 매크로 스토리 & 통화정책 결산",
+             "연준 스탠스 진단(점도표 변화, T10Y2Y 괴리). 분기 메가 테마(AI 고도화, 금리 인하 지연 등).",
+             100),
+            ("🔍 PART 3. 주식 시장 내부 지형도 심층 진단",
+             "질적 건전성: RSP vs SPY 분기 추세. AVUV vs SPY 승자 판독. SKEW·GRID 분기 평균 극단값.",
+             100),
+            ("🔮 PART 4. 전략적 자산 배분(SAA) 조정",
+             "분기별 승자/패자 자산 평가에 따른 다음 분기 Base Allocation 재설정. 주식/장기채/비상관 타겟 비율.",
+             100),
+            ("🛠️ PART 5. 시스템 & 알고리즘 업데이트",
+             "내부 지형 지표 룰 개정: 대형주 과열 기준(RSP/SPY 이격도), 옵션 심리 지표 트리거값 재조정 사유 및 결과.",
+             80),
+            ("🛠️ PART 6. 사령관 리뷰",
+             "사령관 직접 작성.",
+             100),
+        ],
+        "semi": [
+            ("🛑 PART 1. 반기 시스템 사후 복기 (평점: __/100)",
+             "🎯 반기 평점. 🟢 전략적 승리. 🔴 구조적 실패. 🧠 시스템 신뢰도 점검.",
+             120),
+            ("🌍 PART 2. 반기 매크로 회고 & 레짐 변화",
+             "반기 동안의 경제 사이클 이동 경로. 주요 거시 패러다임 변화 및 지정학 영향.",
+             100),
+            ("⚡ PART 3. 자산 상관관계 & 포트폴리오 방어력",
+             "반기 롤링 상관계수 결산. 비상관 자산(KMLM, CTA, 금)의 반기 헷징 성적표.",
+             100),
+            ("🔮 PART 4. 하반기/내년 상반기 전략 & 자산 배분",
+             "향후 6개월 Base/Bull/Bear 시나리오. 자산군별 타겟 비중 및 리스크 예산 재설정.",
+             100),
+            ("🛠️ PART 5. 시스템 & 알고리즘 업데이트",
+             "반기 성과 기반 지표·룰 개정. 위험 임계값(VIX, 샴룰 등) 수치 재조정 제안.",
+             80),
+            ("🛠️ PART 6. 사령관 리뷰",
+             "사령관 직접 작성.",
+             100),
+        ],
+        "annual": [
+            ("🛑 PART 1. 연간 시스템 전면 감사 (평점: __/100)",
+             "🎯 총평·평점. 🟢 시스템이 살려낸 치명적 위기. 🔴 구조적 결함. 🧠 알고리즘 100% 신뢰 여부.",
+             140),
+            ("🌍 PART 2. 거시경제 회고 & 부채 사이클 위치",
+             "글로벌 장기 부채 사이클 위치(팽창/수축/스태그플레이션). 연간 패러다임 시프트.",
+             100),
+            ("⚡ PART 3. 장기 상관관계 최종 선고 (60/40 Audit)",
+             "1년 롤링 상관계수 결산: 주식-채권 동조화 진단. 리스크 패리티(KMLM, CTA, 금) 헷징 성과.",
+             100),
+            ("🔮 PART 4. 내년도 메가트렌드 시나리오 & 목표 비중",
+             "내년 핵심 3대 시나리오(Base/Bull/Bear). 자산군별 최종 타겟 비중 및 운용 원칙 재수립.",
+             100),
+            ("🛠️ PART 5. 시스템 아키텍처 개편 계획",
+             "❌ 알고리즘 삭제/폐기. ➕ 신규 지표 편입. ⚠️ 핵심 트리거 전면 재수립(VIX, 샴룰, 환율 임계값 수치화).",
+             120),
+            ("🛠️ PART 6. 사령관 리뷰",
+             "사령관 직접 작성.",
+             120),
         ],
         "trade": [
-            ("🎯 매매 의도 / 작성 배경", "왜 이 매매를 했나요?",                                    80),
-            ("📐 예상 효과 / 목표",      "무엇을 기대했나요?",                                       80),
-            ("📊 실제 결과 (나중에 채워도 됨)", "결과는 어땠나요?",                                  80),
-            ("⚠️ 발견된 오류 / 실수",   "실수나 오류가 있었다면?",                                   60),
-            ("💡 교훈 / 다음에 다를 점", "다음엔 어떻게 할 건가요?",                                 60),
-        ],
-        "_periodic": [
-            ("🌐 시장 환경 요약",       "기간 중 시장·거시 환경을 요약하세요.",                     120),
-            ("⚖️ 전략 자기평가",        "내 전략은 이 기간에 잘 작동했나요?",                       100),
-            ("🔖 주요 매매 평가",       "핵심 매매의 결과와 평가를 기록하세요.",                     100),
-            ("📅 다음 기간 계획",       "다음 기간의 방향과 계획은?",                                80),
-            ("💡 핵심 교훈",            "이 기간에서 가장 중요한 배움은?",                            60),
+            ("🎯 매매 의도 / 작성 배경", "왜 이 매매를 했나요? 어떤 신호나 근거가 있었나요?", 80),
+            ("📐 예상 효과 / 목표",      "무엇을 기대했나요? 목표 수익률이나 방어 목적은?", 80),
+            ("📊 실제 결과 (나중에 채워도 됨)", "결과는 어땠나요? 목표 대비 실제 성과는?", 80),
+            ("⚠️ 발견된 오류 / 실수",   "실수나 오류가 있었다면? 시스템을 어겼나요?", 60),
+            ("💡 교훈 / 다음에 다를 점", "다음엔 어떻게 할 건가요?", 60),
         ],
     }
 
     def _get_labels(rtype: str) -> list:
         """유형에 맞는 폼 라벨 리스트 반환."""
-        if rtype in ("monthly", "quarterly", "semi", "annual"):
-            return FORM_LABELS["_periodic"]
         return FORM_LABELS.get(rtype, FORM_LABELS["trade"])
 
     # ── 정기 리뷰 현황 (항상 상단 표시) ──────────
@@ -1003,13 +1152,10 @@ elif is_tab2:
 
             st.markdown("---")
 
-            # v4.4: 유형별 동적 필드
+            # v4.4: 유형별 동적 필드 (PART 수 가변)
             fields = [
-                st.text_area(labels[0][0], height=labels[0][2], placeholder=labels[0][1]),
-                st.text_area(labels[1][0], height=labels[1][2], placeholder=labels[1][1]),
-                st.text_area(labels[2][0], height=labels[2][2], placeholder=labels[2][1]),
-                st.text_area(labels[3][0], height=labels[3][2], placeholder=labels[3][1]),
-                st.text_area(labels[4][0], height=labels[4][2], placeholder=labels[4][1]),
+                st.text_area(lbl, height=ht, placeholder=ph)
+                for lbl, ph, ht in labels
             ]
 
             # 현재 레짐 스냅샷 자동 첨부
@@ -1037,21 +1183,30 @@ elif is_tab2:
 
             if submitted:
                 try:
+                    # body: 모든 PART를 JSON으로 저장
+                    body_parts = [
+                        {"part": f"PART{i+1}", "label": lbl, "content": content}
+                        for i, ((lbl, _, _), content) in enumerate(zip(labels, fields))
+                    ]
+                    body_json = json.dumps(body_parts, ensure_ascii=False)
+                    # 레거시 컬럼: 처음 5개 PART 매핑 (없으면 빈 문자열)
+                    _f = fields + [""] * 5
                     con = get_connection()
                     con.execute("""
                         INSERT INTO trade_journal
                         (date, ticker, review_type, tags, linked_trades, intent, expected,
-                         market_context, actual_result, error_found, lesson)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                         market_context, actual_result, error_found, lesson, body)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """, (
                         j_date.isoformat(),
                         j_ticker.upper() or None,
                         j_type,
                         json.dumps(j_tags, ensure_ascii=False),
                         json.dumps(j_linked_ids),
-                        fields[0], fields[1],
+                        _f[0], _f[1],
                         market_ctx,
-                        fields[2], fields[3], fields[4],
+                        _f[2], _f[3], _f[4],
+                        body_json,
                     ))
                     con.commit()
                     con.close()
@@ -1065,7 +1220,7 @@ elif is_tab2:
     elif journal_tab == "📋 일지 목록":
         st.markdown("**투자 일지 목록**")
 
-        col_f1, col_f2 = st.columns(2)
+        col_f1, col_f2, col_f3, col_f4 = st.columns(4)
         with col_f1:
             type_filter = st.selectbox(
                 "유형 필터",
@@ -1079,20 +1234,39 @@ elif is_tab2:
                 ["전체"] + KIP_TAGS,
                 key="t2_tag_filter"
             )
+        with col_f3:
+            date_from = st.date_input(
+                "시작 날짜",
+                value=None,
+                key="t2_date_from"
+            )
+        with col_f4:
+            date_to = st.date_input(
+                "종료 날짜",
+                value=None,
+                key="t2_date_to"
+            )
 
         try:
             con = get_connection()
-            if type_filter == "전체":
-                df_j = pd.read_sql_query("""
-                    SELECT id, date, ticker, review_type, tags, intent, lesson, created_at
-                    FROM trade_journal ORDER BY date DESC LIMIT 100
-                """, con)
-            else:
-                df_j = pd.read_sql_query("""
-                    SELECT id, date, ticker, review_type, tags, intent, lesson, created_at
-                    FROM trade_journal WHERE review_type = ?
-                    ORDER BY date DESC LIMIT 100
-                """, con, params=(type_filter,))
+            where_clauses = []
+            params = []
+            if type_filter != "전체":
+                where_clauses.append("review_type = ?")
+                params.append(type_filter)
+            if date_from:
+                where_clauses.append("date >= ?")
+                params.append(date_from.isoformat())
+            if date_to:
+                where_clauses.append("date <= ?")
+                params.append(date_to.isoformat())
+            where_sql = ("WHERE " + " AND ".join(where_clauses)) if where_clauses else ""
+            df_j = pd.read_sql_query(
+                f"""SELECT id, date, ticker, review_type, tags, intent, body, created_at
+                    FROM trade_journal {where_sql}
+                    ORDER BY date DESC LIMIT 200""",
+                con, params=params if params else None
+            )
             con.close()
 
             # 태그 필터 적용 (in-memory)
@@ -1108,6 +1282,22 @@ elif is_tab2:
             if df_j.empty:
                 st.info("일지가 없습니다. '새 일지 작성'에서 첫 일지를 작성해주세요.")
             else:
+                # ── 미리보기: body PART1 우선, 없으면 intent fallback ──
+                def _make_preview(row):
+                    try:
+                        body_raw = row.get("body") or ""
+                        if body_raw:
+                            parts = json.loads(body_raw)
+                            text = parts[0].get("content", "") if parts else ""
+                        else:
+                            text = row.get("intent") or ""
+                        text = (text or "").strip().replace("\n", " ")
+                        return text[:75] + "…" if len(text) > 75 else (text or "-")
+                    except Exception:
+                        return (row.get("intent") or "-")[:75]
+
+                df_j["미리보기"] = df_j.apply(_make_preview, axis=1)
+
                 # 태그 표시 가공
                 def _format_tags(tags_json):
                     try:
@@ -1116,25 +1306,65 @@ elif is_tab2:
                     except:
                         return "-"
 
-                df_j["tags"] = df_j["tags"].apply(_format_tags)
-                df_j["review_type"] = df_j["review_type"].map(
-                    lambda x: TYPE_KR.get(x, x)
-                )
-                df_j.columns = ["ID", "날짜", "티커", "유형", "태그", "의도", "교훈", "작성일"]
-                st.dataframe(df_j, use_container_width=True, hide_index=True)
-                st.caption(f"총 {len(df_j)}건")
+                df_j["tags"]        = df_j["tags"].apply(_format_tags)
+                df_j["review_type"] = df_j["review_type"].map(lambda x: TYPE_KR.get(x, x))
+                df_j["ticker"]      = df_j["ticker"].fillna("")
+
+                df_show = df_j[["id", "date", "review_type", "ticker", "tags", "미리보기", "created_at"]].copy()
+                df_show.columns = ["ID", "날짜", "유형", "티커", "태그", "미리보기", "작성일"]
+                # 작성일 짧게
+                df_show["작성일"] = df_show["작성일"].str[:10]
+
+                st.dataframe(df_show, use_container_width=True, hide_index=True)
+                st.caption(f"총 {len(df_show)}건")
 
                 # --- v4.32 업그레이드: 일지 관리(수정/삭제) Control Panel ---
                 st.markdown("---")
                 with st.expander("🛠️ 일지 상세 보기 및 편집/삭제", expanded=False):
+                    # 필터 먼저
+                    ef_col1, ef_col2, ef_col3, ef_col4 = st.columns(4)
+                    with ef_col1:
+                        ef_type = st.selectbox(
+                            "유형 필터",
+                            ["전체"] + list(TYPE_KR.keys()),
+                            format_func=lambda x: "전체" if x == "전체" else TYPE_KR.get(x, x),
+                            key="ef_type_filter"
+                        )
+                    with ef_col2:
+                        ef_tag = st.selectbox("태그 필터", ["전체"] + KIP_TAGS, key="ef_tag_filter")
+                    with ef_col3:
+                        ef_date_from = st.date_input("시작 날짜", value=None, key="ef_date_from")
+                    with ef_col4:
+                        ef_date_to = st.date_input("종료 날짜", value=None, key="ef_date_to")
+
                     con_e = get_connection()
-                    # ID를 명확히 가져오기 위해 SQL 조회
-                    df_all_j = pd.read_sql_query("SELECT id, date, ticker, review_type FROM trade_journal ORDER BY date DESC", con_e)
+                    ef_where = []
+                    ef_params = []
+                    if ef_type != "전체":
+                        ef_where.append("review_type = ?")
+                        ef_params.append(ef_type)
+                    if ef_date_from:
+                        ef_where.append("date >= ?")
+                        ef_params.append(ef_date_from.isoformat())
+                    if ef_date_to:
+                        ef_where.append("date <= ?")
+                        ef_params.append(ef_date_to.isoformat())
+                    ef_where_sql = ("WHERE " + " AND ".join(ef_where)) if ef_where else ""
+                    df_all_j = pd.read_sql_query(
+                        f"SELECT id, date, ticker, review_type, tags FROM trade_journal {ef_where_sql} ORDER BY date DESC",
+                        con_e, params=ef_params if ef_params else None
+                    )
                     con_e.close()
+
+                    # 태그 필터 (in-memory)
+                    if ef_tag != "전체" and not df_all_j.empty:
+                        df_all_j = df_all_j[df_all_j["tags"].apply(
+                            lambda t: ef_tag in json.loads(t or "[]") if t else False
+                        )]
 
                     if not df_all_j.empty:
                         # 선택용 옵션 생성
-                        edit_opts = df_all_j.apply(lambda x: f"[{x['id']}] {x['date']} | {x['ticker'] if x['ticker'] else '전체'} ({TYPE_KR.get(x['review_type'], x['review_type'])})", axis=1).tolist()
+                        edit_opts = df_all_j.apply(lambda x: f"[{x['id']}] {x['date']} | {x['ticker'] if x['ticker'] else '-'} ({TYPE_KR.get(x['review_type'], x['review_type'])})", axis=1).tolist()
                         target_label = st.selectbox("🎯 열람 또는 편집할 일지를 선택하세요", options=["-- 선택하세요 --"] + edit_opts)
 
                         if target_label != "-- 선택하세요 --":
@@ -1164,17 +1394,28 @@ elif is_tab2:
 
                                     st.markdown("---")
 
-                                    # v4.4: 유형별 동적 편집 필드
-                                    stored = [
-                                        target_data.get('intent') or "",
-                                        target_data.get('expected') or "",
-                                        target_data.get('actual_result') or "",
-                                        target_data.get('error_found') or "",
-                                        target_data.get('lesson') or "",
-                                    ]
+                                    # v4.4: body JSON 우선 로드, 없으면 레거시 5컬럼 fallback
+                                    stored = []
+                                    body_raw = target_data.get('body') or ""
+                                    if body_raw:
+                                        try:
+                                            stored = [p.get("content", "") for p in json.loads(body_raw)]
+                                        except Exception:
+                                            stored = []
+                                    if not stored:
+                                        stored = [
+                                            target_data.get('intent') or "",
+                                            target_data.get('expected') or "",
+                                            target_data.get('actual_result') or "",
+                                            target_data.get('error_found') or "",
+                                            target_data.get('lesson') or "",
+                                        ]
+                                    # PART 수에 맞게 패딩
+                                    while len(stored) < len(e_labels):
+                                        stored.append("")
                                     e_fields = [
                                         st.text_area(e_labels[i][0], value=stored[i], height=e_labels[i][2])
-                                        for i in range(5)
+                                        for i in range(len(e_labels))
                                     ]
 
                                     # 매매 일지일 때만 연관 매매 표시
@@ -1207,13 +1448,21 @@ elif is_tab2:
                                     with eb1:
                                         if st.form_submit_button("💾 수정 내용 저장", use_container_width=True):
                                             from database import update_journal
+                                            # body JSON 재생성
+                                            e_body_parts = [
+                                                {"part": f"PART{i+1}", "label": e_labels[i][0], "content": e_fields[i]}
+                                                for i in range(len(e_labels))
+                                            ]
+                                            e_body_json = json.dumps(e_body_parts, ensure_ascii=False)
+                                            _ef = e_fields + [""] * 5
                                             if update_journal(
                                                 target_id, e_date.isoformat(),
                                                 e_ticker.upper() if e_ticker else None,
                                                 e_type_current,
                                                 json.dumps(e_tags, ensure_ascii=False),
-                                                e_fields[0], e_fields[1], e_fields[2], e_fields[3], e_fields[4],
-                                                json.dumps(new_linked_ids)
+                                                _ef[0], _ef[1], _ef[2], _ef[3], _ef[4],
+                                                json.dumps(new_linked_ids),
+                                                e_body_json
                                             ):
                                                 _notify(f"✅ ID {target_id} 일지 수정 완료", icon="✅")
                                                 st.rerun()

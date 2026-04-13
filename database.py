@@ -601,16 +601,18 @@ def delete_journal(row_id: int):
         print(f"[database] 일지 삭제 실패: {e}")
         return False
 
-def update_journal(row_id: int, date_str: str, ticker: str, review_type: str, tags_json: str, intent: str, expected: str, actual_result: str, error_found: str, lesson: str, linked_trades_json: str):
-    """v4.31: 투자 일지 수정 (모든 필드 반영)"""
+def update_journal(row_id: int, date_str: str, ticker: str, review_type: str, tags_json: str, intent: str, expected: str, actual_result: str, error_found: str, lesson: str, linked_trades_json: str, body_json: str = None):
+    """v4.4: 투자 일지 수정 (body JSON 포함)"""
     try:
         from database import get_connection
         con = get_connection()
         con.execute("""
-            UPDATE trade_journal 
-            SET date = ?, ticker = ?, review_type = ?, tags = ?, intent = ?, expected = ?, actual_result = ?, error_found = ?, lesson = ?, linked_trades = ?, updated_at = datetime('now','localtime')
+            UPDATE trade_journal
+            SET date = ?, ticker = ?, review_type = ?, tags = ?, intent = ?, expected = ?,
+                actual_result = ?, error_found = ?, lesson = ?, linked_trades = ?, body = ?,
+                updated_at = datetime('now','localtime')
             WHERE id = ?
-        """, (date_str, ticker, review_type, tags_json, intent, expected, actual_result, error_found, lesson, linked_trades_json, row_id))
+        """, (date_str, ticker, review_type, tags_json, intent, expected, actual_result, error_found, lesson, linked_trades_json, body_json, row_id))
         con.commit()
         con.close()
         return True

@@ -70,6 +70,7 @@ def _export_csv(today: str) -> None:
         ("market_indicators", f"market_indicators_{today}.csv"),
         ("regime_log",        f"regime_log_{today}.csv"),
         ("trades",            f"trades_{today}.csv"),
+        ("trade_journal",     f"trade_journal_{today}.csv"),
     ]
     try:
         con = get_connection()
