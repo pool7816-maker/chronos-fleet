@@ -97,6 +97,17 @@ if selected_tab:
 is_tab1 = (st.session_state["active_tab"] == "📋 매매 입력 & 기록")
 is_tab2 = (st.session_state["active_tab"] == "📓 투자 일지")
 
+# ── 토스트 알림: rerun 이후 다음 사이클에서 표시 ──
+# st.toast()는 st.rerun() 직전에 호출하면 렌더 전에 페이지가 교체되어
+# 표시되지 않으므로, session_state에 저장 후 다음 렌더에서 표시한다.
+def _notify(msg: str, icon: str = "✅") -> None:
+    """다음 rerun 후 화면에 토스트를 표시하도록 예약한다."""
+    st.session_state["_pending_toast"] = {"msg": msg, "icon": icon}
+
+if "_pending_toast" in st.session_state:
+    _t = st.session_state.pop("_pending_toast")
+    st.toast(_t["msg"], icon=_t["icon"])
+
 
 # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 # Tab 1: 매매 입력 & 기록
@@ -228,9 +239,9 @@ if is_tab1:
                         memo=gear_memo
                     )
                     st.session_state.pop("trade_prefill", None)
-                    st.toast(f"✅ 저장 완료 + 기어 업데이트: {action} {final_ticker} {quantity}주 @ ${price_usd}", icon="✅")
+                    _notify(f"✅ 저장 완료 + 기어 업데이트: {action} {final_ticker} {quantity}주 @ ${price_usd}", icon="✅")
                 else:
-                    st.toast(f"✅ 저장 완료: {action} {final_ticker} {quantity}주 @ ${price_usd} ({trade_date})", icon="✅")
+                    _notify(f"✅ 저장 완료: {action} {final_ticker} {quantity}주 @ ${price_usd} ({trade_date})", icon="✅")
                 st.rerun()
 
     st.markdown("---")
@@ -274,7 +285,7 @@ if is_tab1:
                 ))
                 con.commit()
                 con.close()
-                st.toast(f"✅ 현금 기록 완료: {cash_type} {krw_val:,.0f}원", icon="✅")
+                _notify(f"✅ 현금 기록 완료: {cash_type} {krw_val:,.0f}원", icon="✅")
                 st.rerun()
 
     st.markdown("---")
@@ -338,7 +349,7 @@ if is_tab1:
                 
                 con.commit()
                 con.close()
-                st.toast(f"✅ 위성 매매 저장: {sat_action} {sat_ticker} {sat_quantity}주 @ ${sat_price}", icon="✅")
+                _notify(f"✅ 위성 매매 저장: {sat_action} {sat_ticker} {sat_quantity}주 @ ${sat_price}", icon="✅")
                 st.rerun()
 
     st.markdown("---")
@@ -521,7 +532,7 @@ if is_tab1:
 
                         # database.py의 update_trade 함수에 final_memo 전달
                         if update_trade(target_rowid, edit_date, edit_action, edit_ticker, edit_quantity, edit_price, edit_amount, final_memo):
-                            st.toast(f"✅ ID {target_rowid} 수정 완료", icon="✅")
+                            _notify(f"✅ ID {target_rowid} 수정 완료", icon="✅")
                             st.rerun()
                         else:
                             st.error("수정에 실패했습니다.")
@@ -538,7 +549,7 @@ if is_tab1:
                         disabled=not del_chk,
                     ):
                         if delete_trade(target_rowid):
-                            st.toast(f"🗑️ ID {target_rowid} 삭제 완료", icon="⚠️")
+                            _notify(f"🗑️ ID {target_rowid} 삭제 완료", icon="⚠️")
                             st.rerun()
                         else:
                             st.error("삭제에 실패했습니다.")
@@ -880,10 +891,40 @@ elif is_tab2:
             return FORM_LABELS["_periodic"]
         return FORM_LABELS.get(rtype, FORM_LABELS["trade"])
 
-    # v4.4: 탭 순서 변경 — 새 일지 → 정기 리뷰 → 일지 목록
+    # ── 정기 리뷰 현황 (항상 상단 표시) ──────────
+    try:
+        con = get_connection()
+        df_rv = pd.read_sql_query("""
+            SELECT review_type, COUNT(*) as cnt, MAX(date) as last_date
+            FROM trade_journal
+            WHERE review_type IN ('daily','weekly','monthly','quarterly','semi','annual')
+            GROUP BY review_type
+        """, con)
+        con.close()
+        if not df_rv.empty:
+            _warn_days = {"daily": 2, "weekly": 8, "monthly": 35,
+                          "quarterly": 95, "semi": 185, "annual": 370}
+            _today_rv = date.today()
+            with st.expander("📊 정기 리뷰 현황", expanded=False):
+                _cols = st.columns(len(df_rv))
+                for _i, (_, _row) in enumerate(df_rv.iterrows()):
+                    _elapsed = (_today_rv - pd.to_datetime(_row["last_date"]).date()).days
+                    _warn = _warn_days.get(_row["review_type"], 999)
+                    _icon = "⚠️" if _elapsed > _warn else "✅"
+                    with _cols[_i]:
+                        st.metric(
+                            label=f"{_icon} {TYPE_KR.get(_row['review_type'], _row['review_type'])}",
+                            value=f"{_elapsed}일 경과",
+                            delta=f"총 {int(_row['cnt'])}건 | {str(_row['last_date'])[:10]}",
+                            delta_color="off"
+                        )
+    except Exception:
+        pass
+
+    # v4.4: 탭 2개로 통합 — 새 일지 작성(모든 유형) / 일지 목록
     journal_tab = st.radio(
         "보기",
-        ["✍️ 새 일지 작성", "🔍 정기 리뷰 작성", "📋 일지 목록"],
+        ["✍️ 새 일지 작성", "📋 일지 목록"],
         horizontal=True,
         key="t2_mode"
     )
@@ -1015,141 +1056,10 @@ elif is_tab2:
                     con.commit()
                     con.close()
                     st.session_state.pop("journal_prefill_trades", None)
-                    st.toast(f"✅ 일지 저장 완료 ({j_date} / {TYPE_KR.get(j_type, j_type)})", icon="✅")
+                    _notify(f"✅ 일지 저장 완료 ({j_date} / {TYPE_KR.get(j_type, j_type)})", icon="✅")
                     st.rerun()
                 except Exception as e:
                     st.error(f"저장 실패: {e}")
-
-    # ── 정기 리뷰 작성 ────────────────────────
-    elif journal_tab == "🔍 정기 리뷰 작성":
-        st.markdown("**정기 리뷰 현황 및 작성**")
-
-        # 리뷰 현황 게이지
-        try:
-            con = get_connection()
-            df_review = pd.read_sql_query("""
-                SELECT review_type, COUNT(*) as count, MAX(date) as last_date
-                FROM trade_journal
-                WHERE review_type IN ('daily','weekly','monthly','quarterly','semi','annual')
-                GROUP BY review_type
-            """, con)
-            con.close()
-
-            warn_days = {
-                "📅 일간 시장 일지": 2, "📆 주간 리뷰": 8,
-                "🗓️ 월간 리뷰": 35, "📊 분기 리뷰": 95,
-                "📈 반기 리뷰": 185, "🏆 연간 리뷰": 370,
-            }
-            today_d = date.today()
-
-            if not df_review.empty:
-                df_review["type_kr"] = df_review["review_type"].map(lambda x: TYPE_KR.get(x, x))
-                df_review["last_date"] = pd.to_datetime(df_review["last_date"])
-                df_review["경과일"] = df_review["last_date"].apply(
-                    lambda x: (today_d - x.date()).days if pd.notna(x) else 9999
-                )
-                cols_g = st.columns(3)
-                for i, (_, row) in enumerate(df_review.iterrows()):
-                    w = warn_days.get(row["type_kr"], 999)
-                    icon = "⚠️" if row["경과일"] > w else "✅"
-                    with cols_g[i % 3]:
-                        st.metric(
-                            label=f"{icon} {row['type_kr']}",
-                            value=f"{row['경과일']}일 경과",
-                            delta=f"총 {int(row['count'])}건 | 마지막 {str(row['last_date'])[:10]}",
-                            delta_color="off"
-                        )
-            else:
-                st.info("아직 작성된 정기 리뷰가 없습니다.")
-        except Exception as e:
-            st.error(f"현황 로드 실패: {e}")
-
-        st.markdown("---")
-
-        # 정기 리뷰 작성 폼 (유형 선택 → 동적 폼)
-        col_r1, col_r2, col_r3 = st.columns(3)
-        with col_r1:
-            review_type_m = st.selectbox(
-                "리뷰 유형",
-                ["daily", "weekly", "monthly", "quarterly", "semi", "annual"],
-                format_func=lambda x: TYPE_KR.get(x, x),
-                key="t2_review_type"
-            )
-        with col_r2:
-            if review_type_m == "daily":
-                r_date = st.date_input("날짜", value=date.today(), key="r_date")
-            elif review_type_m == "weekly":
-                # 주의 시작일 (월요일) 계산
-                today_d2 = date.today()
-                monday = today_d2 - timedelta(days=today_d2.weekday())
-                r_date = st.date_input("주 시작일 (월요일)", value=monday, key="r_date")
-            else:
-                current_month = date.today().replace(day=1)
-                review_months = [(current_month - timedelta(days=30*i)).strftime("%Y-%m") for i in range(8)]
-                review_month_sel = st.selectbox("기준 월", review_months, key="t2_review_month")
-                r_date = date.fromisoformat(review_month_sel + "-01")
-        with col_r3:
-            r_tags = st.multiselect("KIP 태그", KIP_TAGS, key="t2_mr_tags")
-
-        r_labels = _get_labels(review_type_m)
-
-        type_info_r = {
-            "daily":     "📅 오늘 하루의 시장을 기록하세요. 매일 쌓인 일지가 후에 주·월간 리뷰의 원재료가 됩니다.",
-            "weekly":    "📆 이번 주 흐름을 정리하고 다음 주를 준비하세요.",
-            "monthly":   "🗓️ 이번 달 전략·매매·교훈을 총결산하세요.",
-            "quarterly": "📊 분기 성과를 시스템 관점에서 검토하세요.",
-            "semi":      "📈 반년 흐름을 보고 시스템을 점검·업그레이드하세요.",
-            "annual":    "🏆 한 해를 마무리하고 다음 해 전략을 수립하세요.",
-        }
-        st.info(type_info_r.get(review_type_m, ""))
-
-        with st.form("form_periodic_review"):
-            r_fields = [
-                st.text_area(r_labels[0][0], height=r_labels[0][2], placeholder=r_labels[0][1], key="rf0"),
-                st.text_area(r_labels[1][0], height=r_labels[1][2], placeholder=r_labels[1][1], key="rf1"),
-                st.text_area(r_labels[2][0], height=r_labels[2][2], placeholder=r_labels[2][1], key="rf2"),
-                st.text_area(r_labels[3][0], height=r_labels[3][2], placeholder=r_labels[3][1], key="rf3"),
-                st.text_area(r_labels[4][0], height=r_labels[4][2], placeholder=r_labels[4][1], key="rf4"),
-            ]
-
-            # 현재 레짐 스냅샷 자동 첨부
-            try:
-                con = get_connection()
-                snap_r = con.execute(
-                    "SELECT qqq_mdd, vix, macro_light, vix_weather, label FROM regime_log ORDER BY date DESC LIMIT 1"
-                ).fetchone()
-                con.close()
-                r_market_ctx = json.dumps({
-                    "qqq_mdd": snap_r[0], "vix": snap_r[1],
-                    "macro_light": snap_r[2], "vix_weather": snap_r[3], "label": snap_r[4],
-                }, ensure_ascii=False) if snap_r else "{}"
-            except Exception:
-                r_market_ctx = "{}"
-
-            submitted_r = st.form_submit_button("💾 리뷰 저장", use_container_width=True)
-            if submitted_r:
-                if not any(f.strip() for f in r_fields):
-                    st.error("내용을 최소 하나 이상 입력해주세요.")
-                else:
-                    try:
-                        con = get_connection()
-                        con.execute("""
-                            INSERT INTO trade_journal
-                            (date, ticker, review_type, tags, linked_trades, intent, expected,
-                             market_context, actual_result, error_found, lesson)
-                            VALUES (?, NULL, ?, ?, '[]', ?, ?, ?, ?, ?, ?)
-                        """, (
-                            r_date.isoformat(), review_type_m,
-                            json.dumps(r_tags, ensure_ascii=False),
-                            r_fields[0], r_fields[1], r_market_ctx,
-                            r_fields[2], r_fields[3], r_fields[4],
-                        ))
-                        con.commit()
-                        con.close()
-                        st.toast(f"✅ {TYPE_KR.get(review_type_m)} 저장 완료 ({r_date})", icon="✅")
-                        st.rerun()
-                    except Exception as e:
-                        st.error(f"저장 실패: {e}")
 
     # ── 일지 목록 ──────────────────────────────
     elif journal_tab == "📋 일지 목록":
@@ -1305,7 +1215,7 @@ elif is_tab2:
                                                 e_fields[0], e_fields[1], e_fields[2], e_fields[3], e_fields[4],
                                                 json.dumps(new_linked_ids)
                                             ):
-                                                st.toast(f"✅ ID {target_id} 일지 수정 완료", icon="✅")
+                                                _notify(f"✅ ID {target_id} 일지 수정 완료", icon="✅")
                                                 st.rerun()
                                     with eb2:
                                         if st.form_submit_button("🗑️ 이 일지 영구 삭제", type="primary", use_container_width=True):
@@ -1314,7 +1224,7 @@ elif is_tab2:
                                             else:
                                                 from database import delete_journal
                                                 if delete_journal(target_id):
-                                                    st.toast(f"🗑️ ID {target_id} 일지 삭제 완료", icon="⚠️")
+                                                    _notify(f"🗑️ ID {target_id} 일지 삭제 완료", icon="⚠️")
                                                     st.rerun()
                     else:
                         st.info("작성된 일지가 없습니다.")
