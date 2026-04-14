@@ -364,14 +364,6 @@ def init_new_tables():
             UNIQUE(date, ticker)
         );
 
-        CREATE TABLE IF NOT EXISTS action_log (
-            date             TEXT,
-            suggested_action TEXT,
-            executed         INTEGER DEFAULT 0,
-            reason           TEXT,
-            memo             TEXT
-        );
-
         CREATE TABLE IF NOT EXISTS hysteresis_state (
             date         TEXT,
             indicator    TEXT,
@@ -379,10 +371,55 @@ def init_new_tables():
             triggered_at TEXT,
             UNIQUE(date, indicator)
         );
+
+        CREATE TABLE IF NOT EXISTS broadcast_log (
+            id             INTEGER PRIMARY KEY AUTOINCREMENT,
+            date           TEXT NOT NULL,
+            source         TEXT NOT NULL,
+            title          TEXT,
+            core_claim     TEXT NOT NULL,
+            logic_basis    TEXT,
+            my_stance      TEXT,
+            linked_indicator TEXT,
+            verify_date    TEXT,
+            verify_result  TEXT,
+            tags           TEXT,
+            created_at     TEXT DEFAULT (datetime('now','localtime')),
+            updated_at     TEXT DEFAULT (datetime('now','localtime'))
+        );
+
+        CREATE TABLE IF NOT EXISTS prediction_verdict (
+            id               INTEGER PRIMARY KEY AUTOINCREMENT,
+            period_key       TEXT NOT NULL,
+            source_type      TEXT NOT NULL CHECK(source_type IN ('system','broadcast','journal')),
+            source_id        TEXT NOT NULL,
+            prediction_text  TEXT NOT NULL,
+            predict_date     TEXT,
+            verify_date      TEXT,
+            actual_value     TEXT,
+            verdict          TEXT CHECK(verdict IN ('correct','wrong','pending')) DEFAULT 'pending',
+            created_at       TEXT DEFAULT (datetime('now','localtime'))
+        );
+
+        CREATE TABLE IF NOT EXISTS review_settlement (
+            id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+            period_type         TEXT NOT NULL CHECK(period_type IN ('weekly','monthly','quarterly','yearly')),
+            period_key          TEXT NOT NULL UNIQUE,
+            system_score        TEXT,
+            broadcast_score     TEXT,
+            system_strength     TEXT,
+            system_weakness     TEXT,
+            broadcast_strength  TEXT,
+            broadcast_weakness  TEXT,
+            commander_note      TEXT,
+            created_at          TEXT DEFAULT (datetime('now','localtime')),
+            updated_at          TEXT DEFAULT (datetime('now','localtime'))
+        );
     """)
     con.commit()
     con.close()
     migrate_regime_log()
+    migrate_broadcast_log()
 
 
 def save_hysteresis(date_str: str, hysteresis: dict) -> None:
@@ -509,6 +546,21 @@ def migrate_regime_log():
     con.commit()
     con.close()  
 
+def migrate_broadcast_log() -> None:
+    """broadcast_log 신규 컬럼 대응 — 구버전 DB 안전 적용."""
+    con = get_connection()
+    new_cols = [
+        "linked_indicator TEXT",
+        "updated_at TEXT",
+    ]
+    for col_def in new_cols:
+        try:
+            con.execute(f"ALTER TABLE broadcast_log ADD COLUMN {col_def}")
+        except Exception:
+            pass  # 이미 존재하면 무시 (sqlite ALTER 제약)
+    con.commit()
+    con.close()    
+
 def get_active_tickers() -> list:
     """trades 기반으로 현재 순보유량 > 0인 티커 반환 (CASH 제외)."""
     try:
@@ -619,3 +671,119 @@ def update_journal(row_id: int, date_str: str, ticker: str, review_type: str, ta
     except Exception as e:
         print(f"[database] 일지 수정 실패: {e}")
         return False
+    
+# ── broadcast_log ──────────────────────────────────────────────────────
+
+def save_broadcast(
+    date_str: str,
+    source: str,
+    title: str,
+    core_claim: str,
+    logic_basis: str = "",
+    my_stance: str = "pending",
+    linked_indicator: str = "",
+    verify_date: str = "",
+    tags_json: str = "[]",
+) -> int | None:
+    """방송 예측 기록 저장. 성공 시 새 row id 반환."""
+    if not core_claim.strip():
+        raise ValueError("core_claim은 필수값입니다.")
+    con = get_connection()
+    cur = con.execute("""
+        INSERT INTO broadcast_log
+            (date, source, title, core_claim, logic_basis,
+             my_stance, linked_indicator, verify_date, tags)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    """, (date_str, source, title, core_claim, logic_basis,
+          my_stance, linked_indicator, verify_date, tags_json))
+    new_id = cur.lastrowid
+    con.commit()
+    con.close()
+    return new_id
+
+
+def update_broadcast(row_id: int, **kwargs) -> bool:
+    """방송 기록 부분 수정. kwargs 키는 broadcast_log 컬럼명과 일치해야 함."""
+    allowed = {
+        "date", "source", "title", "core_claim", "logic_basis",
+        "my_stance", "linked_indicator", "verify_date",
+        "verify_result", "tags",
+    }
+    updates = {k: v for k, v in kwargs.items() if k in allowed}
+    if not updates:
+        return False
+    updates["updated_at"] = datetime.now(KST).strftime("%Y-%m-%d %H:%M:%S")
+    set_clause = ", ".join(f"{k} = ?" for k in updates)
+    con = get_connection()
+    con.execute(
+        f"UPDATE broadcast_log SET {set_clause} WHERE id = ?",
+        (*updates.values(), row_id),
+    )
+    con.commit()
+    con.close()
+    return True
+
+
+def delete_broadcast(row_id: int) -> bool:
+    """방송 기록 삭제. 연결된 prediction_verdict는 cascade 없으므로 함께 정리."""
+    con = get_connection()
+    try:
+        con.execute(
+            "DELETE FROM prediction_verdict WHERE source_type='broadcast' AND source_id=?",
+            (str(row_id),),
+        )
+        con.execute("DELETE FROM broadcast_log WHERE id = ?", (row_id,))
+        con.commit()
+        return True
+    except Exception as e:
+        print(f"[database] broadcast 삭제 실패: {e}")
+        return False
+    finally:
+        con.close()
+
+
+# ── review_settlement ──────────────────────────────────────────────────
+
+def upsert_settlement(
+    period_type: str,
+    period_key: str,
+    system_score: dict | None = None,
+    broadcast_score: dict | None = None,
+    **text_fields,
+) -> bool:
+    """
+    결산 저장/업데이트 (UPSERT).
+    text_fields: system_strength, system_weakness,
+                 broadcast_strength, broadcast_weakness, commander_note
+    """
+    import json as _json
+    allowed_text = {
+        "system_strength", "system_weakness",
+        "broadcast_strength", "broadcast_weakness", "commander_note",
+    }
+    safe_text = {k: v for k, v in text_fields.items() if k in allowed_text}
+    now = datetime.now(KST).strftime("%Y-%m-%d %H:%M:%S")
+    con = get_connection()
+    con.execute("""
+        INSERT INTO review_settlement
+            (period_type, period_key, system_score, broadcast_score, updated_at)
+        VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT(period_key) DO UPDATE SET
+            system_score    = COALESCE(excluded.system_score, review_settlement.system_score),
+            broadcast_score = COALESCE(excluded.broadcast_score, review_settlement.broadcast_score),
+            updated_at      = excluded.updated_at
+    """, (
+        period_type, period_key,
+        _json.dumps(system_score, ensure_ascii=False) if system_score else None,
+        _json.dumps(broadcast_score, ensure_ascii=False) if broadcast_score else None,
+        now,
+    ))
+    # 텍스트 필드는 개별 UPDATE로 처리 (COALESCE 패턴 유지)
+    for col, val in safe_text.items():
+        con.execute(
+            f"UPDATE review_settlement SET {col} = ? WHERE period_key = ?",
+            (val, period_key),
+        )
+    con.commit()
+    con.close()
+    return True    

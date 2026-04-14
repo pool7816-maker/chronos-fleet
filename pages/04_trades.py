@@ -29,8 +29,54 @@ import sqlite3
 import pandas as pd
 import json
 from datetime import date, timedelta
-from database import get_connection, save_portfolio_holdings, save_action_log
+from database import (
+    get_connection, save_portfolio_holdings, save_action_log,
+    save_broadcast, update_broadcast, delete_broadcast,
+)
 from config import DB_PATH, PORTFOLIO_TICKERS, TAX_RATE, TAX_DEDUCTION
+
+# ── 방송 아카이브 상수 ─────────────────────────────────────────────────
+BROADCAST_SOURCES = ["슈카", "박종훈", "기타"]
+
+# 방송 주장과 연결 가능한 시스템 지표 목록
+BROADCAST_INDICATORS = [
+    # 선택 안 함
+    "",
+    # 변동성
+    "VIX", "VXN", "MOVE", "SKEW",
+    # 신용 스트레스
+    "HY_SPREAD", "IG_SPREAD", "HY_IG_SPREAD", "STLFSI4",
+    # 경기 사이클
+    "SAHM_RULE", "T10Y2Y", "UMCSENT",
+    # 금리
+    "TNX", "T10YIE", "REAL_RATE",
+    # 달러 / 환율
+    "DXY", "USD/KRW",
+    # 원자재 / 성장 선행
+    "COPPER_GOLD_RATIO", "GOLD", "WTI",
+    # 심리
+    "GRID", "PC_EQUITY", "PC_TOTAL",
+    # 지수
+    "NDX", "INX", "RUT",
+]
+
+VERDICT_LABELS = {
+    "pending": "🔄 보류",
+    "correct": "✅ 맞음",
+    "wrong":   "❌ 틀림",
+}
+
+# 모든 탭에서 공유 — 탭 블록 내부 선언 금지
+KIP_TAGS = [
+    "📌 핵심 인사이트 (KIP)",
+    "⚠️ 실수/오류",
+    "🎯 매매 근거",
+    "🔄 레짐 변화",
+    "💡 시스템 개선",
+    "📊 백테스트 결론",
+    "🌊 시장 관찰",
+    "🧠 심리 기록",
+]
 
 st.title("📅 매매 달력")
 
@@ -77,6 +123,11 @@ def _ensure_journal_table():
 
 _ensure_journal_table()
 
+# 신규 테이블 보장 (broadcast_log, prediction_verdict, review_settlement)
+from database import init_new_tables, migrate_broadcast_log
+init_new_tables()
+migrate_broadcast_log()
+
 # ══════════════════════════════════════════════
 # v4.31 업그레이드: 세션 기반 네비게이션 (에러 없는 강제 이동)
 # ══════════════════════════════════════════════
@@ -85,21 +136,29 @@ if "active_tab" not in st.session_state:
     st.session_state["active_tab"] = "📋 매매 입력 & 기록"
 
 # 상단 네비게이션 바 (에러 방지를 위해 key 속성을 제거한 유연한 방식)
-tabs = ["📋 매매 입력 & 기록", "📓 투자 일지"]
+_TABS = [
+    "📋 매매 입력 & 기록",
+    "📓 투자 일지",
+    "📺 방송 아카이브",
+    "⚖️ 포트폴리오 현황",
+    "📊 리뷰 결산",
+]
+
 selected_tab = st.segmented_control(
-    "이동", 
-    options=tabs, 
+    "이동",
+    options=_TABS,
     default=st.session_state["active_tab"],
     label_visibility="collapsed"
 )
 
-# 사용자 클릭 시 세션 업데이트
 if selected_tab:
     st.session_state["active_tab"] = selected_tab
 
-# 판정 변수 정의 (이게 위에 있어야 아래 if is_tab1: 에서 노란 줄이 안 뜹니다)
-is_tab1 = (st.session_state["active_tab"] == "📋 매매 입력 & 기록")
-is_tab2 = (st.session_state["active_tab"] == "📓 투자 일지")
+is_tab1 = (st.session_state["active_tab"] == _TABS[0])
+is_tab2 = (st.session_state["active_tab"] == _TABS[1])
+is_tab3 = (st.session_state["active_tab"] == _TABS[2])
+is_tab5 = (st.session_state["active_tab"] == _TABS[3])
+is_tab4 = (st.session_state["active_tab"] == _TABS[4])
 
 # ── 토스트 알림: rerun 이후 다음 사이클에서 표시 ──
 # st.toast()는 st.rerun() 직전에 호출하면 렌더 전에 페이지가 교체되어
@@ -290,70 +349,6 @@ if is_tab1:
                 con.commit()
                 con.close()
                 _notify(f"✅ 현금 기록 완료: {cash_type} {krw_val:,.0f}원", icon="✅")
-                st.rerun()
-
-    st.markdown("---")
-
-    # ══════════════════════════════════════════
-    # ③ 위성 계좌 섹션
-    # ══════════════════════════════════════════
-
-    st.subheader("🛸 위성 계좌 (Fun) 매매")
-    st.caption("개별주/코인 등 위성 계좌 매매. Hard Cap 5% 적용. [SATELLITE] 태그로 구분됩니다.")
-
-    with st.form("form_satellite"):
-        col1, col2, col3 = st.columns(3)
-        with col1:
-            sat_date   = st.date_input("날짜", value=date.today(), key="sat_date")
-            sat_ticker = st.text_input("티커 (예: CRWD, ISRG, BTC)", key="sat_ticker")
-        with col2:
-            sat_action   = st.selectbox("매수/매도", ["BUY", "SELL"], key="sat_action")
-            sat_quantity = st.number_input("수량", min_value=0.0, step=0.01, value=0.0, key="sat_qty")
-        with col3:
-            sat_price = st.number_input("체결가 (USD)", min_value=0.0, step=0.01, value=0.0, key="sat_price")
-            sat_fx    = st.number_input("환율", min_value=0.0, step=1.0, value=1500.0, key="sat_fx")
-            sat_memo  = st.text_input("메모", key="sat_memo")
-
-        sat_amount_krw = sat_quantity * sat_price * sat_fx
-        st.markdown(f"**원화 금액: {sat_amount_krw:,.0f}원**")
-
-        submitted_sat = st.form_submit_button("💾 위성 매매 저장")
-        if submitted_sat:
-            if not sat_ticker.strip():
-                st.error("티커를 입력해주세요.")
-            elif sat_quantity <= 0 or sat_price <= 0:
-                st.error("수량과 체결가를 입력해주세요.")
-            else:
-                con = get_connection()
-                
-                # 1. 위성 계좌 본거래 기록
-                sat_clean_ticker = sat_ticker.strip().upper()
-                con.execute("""
-                    INSERT INTO trades (date, ticker, action, quantity, price, amount_krw, memo)
-                    VALUES (?, ?, ?, ?, ?, ?, ?)
-                """, (
-                    sat_date.isoformat(),
-                    sat_clean_ticker,
-                    sat_action,
-                    sat_quantity, sat_price, sat_amount_krw,
-                    f"[SATELLITE] {sat_memo}"
-                ))
-                
-                # 2. [Auto-CASH Sync] 현금 연동 기록 몰래 추가
-                sat_cash_action = "SELL" if sat_action == "BUY" else "BUY"
-                sat_cash_qty_usd = sat_quantity * sat_price
-                sat_auto_cash_memo = f"[자동현금동기화] 위성({sat_clean_ticker}) {sat_action}"
-                
-                con.execute("""
-                    INSERT INTO trades (date, ticker, action, quantity, price, amount_krw, memo)
-                    VALUES (?, 'CASH', ?, ?, 1.0, ?, ?)
-                """, (
-                    sat_date.isoformat(), sat_cash_action, sat_cash_qty_usd, sat_amount_krw, sat_auto_cash_memo
-                ))
-                
-                con.commit()
-                con.close()
-                _notify(f"✅ 위성 매매 저장: {sat_action} {sat_ticker} {sat_quantity}주 @ ${sat_price}", icon="✅")
                 st.rerun()
 
     st.markdown("---")
@@ -615,10 +610,966 @@ if is_tab1:
                 st.info("조회된 매매 기록이 없습니다.")
                 
         except Exception as e:
-            st.error(f"매매 기록 관리 로드 실패: {e}")
+            st.error(f"일지 로드 실패: {e}")
+
+# ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+# Tab 3: 방송 아카이브
+# ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+if is_tab3:
+    st.subheader("📺 방송 아카이브")
+
+    # ── 헬퍼: broadcast_log 조회 ───────────────────────────────────────
+    def _broadcast_load(
+        source_filter: str = "전체",
+        date_from: str = "",
+        date_to: str = "",
+        tag_filter: str = "전체",
+        verdict_filter: str = "전체",
+    ) -> pd.DataFrame:
+        """필터 조건에 맞는 broadcast_log 반환. 오류 시 빈 DataFrame."""
+        try:
+            where, params = [], []
+            if source_filter != "전체":
+                where.append("source = ?"); params.append(source_filter)
+            if date_from:
+                where.append("date >= ?"); params.append(date_from)
+            if date_to:
+                where.append("date <= ?"); params.append(date_to)
+            if verdict_filter != "전체":
+                where.append("verify_result = ?"); params.append(verdict_filter)
+            where_sql = ("WHERE " + " AND ".join(where)) if where else ""
+            con = get_connection()
+            df = pd.read_sql_query(
+                f"""SELECT id, date, source, title, core_claim,
+                           logic_basis, my_stance, linked_indicator,
+                           verify_date, verify_result, tags
+                    FROM broadcast_log {where_sql}
+                    ORDER BY date DESC""",
+                con, params=params or None,
+            )
+            con.close()
+            # 태그 인메모리 필터 (SQLite JSON 미지원 대응)
+            if tag_filter != "전체" and not df.empty:
+                df = df[df["tags"].apply(
+                    lambda t: tag_filter in json.loads(t or "[]")
+                )]
+            return df
+        except Exception as e:
+            st.error(f"방송 기록 조회 실패: {e}")
+            return pd.DataFrame()
+
+    # ── 서브탭 ────────────────────────────────────────────────────────
+    bc_tab1, bc_tab2 = st.tabs(["✍️ 기록 작성", "📋 목록 & 검증"])
+
+    # ════════════════════════════════════════
+    # 서브탭 1: 기록 작성
+    # ════════════════════════════════════════
+    with bc_tab1:
+        with st.form("form_broadcast"):
+            bc_col1, bc_col2 = st.columns(2)
+            with bc_col1:
+                bc_date = st.date_input("방송 날짜", value=date.today())
+            with bc_col2:
+                bc_verify_date = st.date_input(
+                    "검증 예정일",
+                    value=date.today() + timedelta(days=14),
+                )
+                bc_stance = st.selectbox(
+                    "나의 동의 여부",
+                    ["pending", "동의", "부분동의", "반대"],
+                    format_func=lambda x: {
+                        "pending": "— 미정",
+                        "동의": "✅ 동의",
+                        "부분동의": "🔶 부분동의",
+                        "반대": "❌ 반대",
+                    }.get(x, x),
+                )
+
+            bc_title = st.text_input("방송 제목 / 에피소드")
+            bc_claim = st.text_area(
+                "핵심 주장 *",
+                height=200,
+                placeholder="예: 관세 협상 타결 시 QQQ V자 반등 가능\n\n방송 요약 전체를 붙여넣어도 됩니다.",
+            )
+            bc_logic = st.text_area(
+                "근거 지표 / 논리",
+                height=80,
+                placeholder="예: 미중 협상 타임라인, 달러 약세 전환 신호",
+            )
+            bc_indicator = st.selectbox(
+                "연결 시스템 지표 (검증 시 자동 조회)",
+                BROADCAST_INDICATORS,
+                format_func=lambda x: "— 없음" if x == "" else x,
+            )
+
+            bc_submitted = st.form_submit_button("💾 저장", use_container_width=True)
+
+        if bc_submitted:
+            if not bc_claim.strip():
+                st.error("핵심 주장은 필수입니다.")
+            else:
+                try:
+                    save_broadcast(
+                        date_str=bc_date.isoformat(),
+                        source="",
+                        title=bc_title.strip(),
+                        core_claim=bc_claim.strip(),
+                        logic_basis=bc_logic.strip(),
+                        my_stance=bc_stance,
+                        linked_indicator=bc_indicator,
+                        verify_date=bc_verify_date.isoformat(),
+                        tags_json="[]",
+                    )
+                    _notify("✅ 방송 기록 저장 완료")
+                    st.rerun()
+                except Exception as e:
+                    st.error(f"저장 실패: {e}")
+
+    # ════════════════════════════════════════
+    # 서브탭 2: 목록 & 검증
+    # ════════════════════════════════════════
+    with bc_tab2:
+        # ── 필터 바 ───────────────────────────────────────────────────
+        f_col1, f_col2, f_col3, f_col4, f_col5 = st.columns(5)
+        with f_col1:
+            f_source = st.selectbox("출처", ["전체"] + BROADCAST_SOURCES, key="bc_f_src")
+        with f_col2:
+            f_tag = st.selectbox("태그", ["전체"] + KIP_TAGS, key="bc_f_tag")
+        with f_col3:
+            f_verdict = st.selectbox(
+                "검증 결과",
+                ["전체"] + list(VERDICT_LABELS.keys()),
+                format_func=lambda x: "전체" if x == "전체" else VERDICT_LABELS[x],
+                key="bc_f_verdict",
+            )
+        with f_col4:
+            f_date_from = st.date_input("시작일", value=None, key="bc_f_from")
+        with f_col5:
+            f_date_to = st.date_input("종료일", value=None, key="bc_f_to")
+
+        df_bc = _broadcast_load(
+            source_filter=f_source,
+            date_from=f_date_from.isoformat() if f_date_from else "",
+            date_to=f_date_to.isoformat() if f_date_to else "",
+            tag_filter=f_tag,
+            verdict_filter=f_verdict if f_verdict != "전체" else "전체",
+        )
+
+        if df_bc.empty:
+            st.info("조건에 맞는 방송 기록이 없습니다.")
+        else:
+            # ── 요약 메트릭 ───────────────────────────────────────────
+            total = len(df_bc)
+            correct = (df_bc["verify_result"] == "correct").sum()
+            wrong   = (df_bc["verify_result"] == "wrong").sum()
+            pending = (df_bc["verify_result"] == "pending").sum() + df_bc["verify_result"].isna().sum()
+            hit_rate = f"{correct / (correct + wrong) * 100:.0f}%" if (correct + wrong) > 0 else "—"
+
+            m1, m2, m3, m4, m5 = st.columns(5)
+            m1.metric("전체", total)
+            m2.metric("✅ 맞음", correct)
+            m3.metric("❌ 틀림", wrong)
+            m4.metric("🔄 보류", pending)
+            m5.metric("적중률", hit_rate)
+
+            st.markdown("---")
+
+            # ── 목록 테이블 ───────────────────────────────────────────
+            df_bc_show = df_bc[["id","date","title","core_claim","my_stance","verify_date","verify_result"]].copy()
+            df_bc_show["판정"] = df_bc_show["verify_result"].map(
+                lambda x: VERDICT_LABELS.get(x or "pending", "🔄 보류")
+            )
+            df_bc_show["입장"] = df_bc_show["my_stance"].map(lambda x: {
+                "pending":"— 미정","동의":"✅ 동의",
+                "부분동의":"🔶 부분동의","반대":"❌ 반대",
+            }.get(x or "pending", x or "—"))
+            df_bc_show = df_bc_show.rename(columns={
+                "date":"날짜","title":"제목","core_claim":"핵심 주장","verify_date":"검증 예정일",
+            })[["날짜","제목","핵심 주장","입장","검증 예정일","판정"]]
+            st.dataframe(df_bc_show, use_container_width=True, hide_index=True)
+            st.caption(f"총 {len(df_bc_show)}건")
+
+            # ── 🛠️ 상세 보기 및 편집/삭제 ────────────────────────────
+            st.markdown("---")
+            with st.expander("🛠️ 방송 기록 상세 보기 및 편집/삭제", expanded=False):
+                ef_col1, ef_col2, ef_col3 = st.columns(3)
+                with ef_col1:
+                    ef_verdict = st.selectbox(
+                        "판정 필터",
+                        ["전체"] + list(VERDICT_LABELS.keys()),
+                        format_func=lambda x: "전체" if x == "전체" else VERDICT_LABELS[x],
+                        key="bc_ef_verdict",
+                    )
+                with ef_col2:
+                    ef_date_from = st.date_input("시작일", value=None, key="bc_ef_from")
+                with ef_col3:
+                    ef_date_to = st.date_input("종료일", value=None, key="bc_ef_to")
+
+                # 필터 적용
+                df_ef = df_bc.copy()
+                if ef_verdict != "전체":
+                    df_ef = df_ef[df_ef["verify_result"] == ef_verdict]
+                if ef_date_from:
+                    df_ef = df_ef[df_ef["date"] >= ef_date_from.isoformat()]
+                if ef_date_to:
+                    df_ef = df_ef[df_ef["date"] <= ef_date_to.isoformat()]
+
+                if df_ef.empty:
+                    st.info("조건에 맞는 기록이 없습니다.")
+                else:
+                    ef_opts = df_ef.apply(
+                        lambda x: f"[{x['id']}] {x['date']} | {(x['title'] or x['core_claim'])[:40]}",
+                        axis=1,
+                    ).tolist()
+                    ef_target = st.selectbox(
+                        "🎯 편집할 기록 선택",
+                        ["-- 선택하세요 --"] + ef_opts,
+                        key="bc_ef_target",
+                    )
+
+                    if ef_target != "-- 선택하세요 --":
+                        ef_id = int(ef_target.split("]")[0].replace("[", ""))
+                        ef_row = df_ef[df_ef["id"] == ef_id].iloc[0]
+
+                        with st.form(f"bc_edit_form_{ef_id}"):
+                            e_col1, e_col2 = st.columns(2)
+                            with e_col1:
+                                e_title = st.text_input(
+                                    "제목",
+                                    value=ef_row.get("title") or "",
+                                    key=f"bc_et_{ef_id}",
+                                )
+                                e_claim = st.text_area(
+                                    "핵심 주장",
+                                    value=ef_row.get("core_claim") or "",
+                                    height=120,
+                                    key=f"bc_ec_{ef_id}",
+                                )
+                                e_logic = st.text_area(
+                                    "근거",
+                                    value=ef_row.get("logic_basis") or "",
+                                    height=80,
+                                    key=f"bc_el_{ef_id}",
+                                )
+                            with e_col2:
+                                e_stance = st.selectbox(
+                                    "나의 입장",
+                                    ["pending","동의","부분동의","반대"],
+                                    index=["pending","동의","부분동의","반대"].index(
+                                        ef_row.get("my_stance") or "pending"
+                                    ) if (ef_row.get("my_stance") or "pending")
+                                        in ["pending","동의","부분동의","반대"] else 0,
+                                    format_func=lambda x: {
+                                        "pending":"— 미정","동의":"✅ 동의",
+                                        "부분동의":"🔶 부분동의","반대":"❌ 반대",
+                                    }.get(x, x),
+                                    key=f"bc_es_{ef_id}",
+                                )
+                                e_indicator = st.selectbox(
+                                    "검증 지표 (선택)",
+                                    BROADCAST_INDICATORS,
+                                    index=BROADCAST_INDICATORS.index(ef_row["linked_indicator"])
+                                          if ef_row.get("linked_indicator") in BROADCAST_INDICATORS
+                                          else 0,
+                                    format_func=lambda x: "— 없음" if x == "" else x,
+                                    key=f"bc_ei_{ef_id}",
+                                )
+                                e_verify_date = st.date_input(
+                                    "검증 예정일",
+                                    value=pd.to_datetime(ef_row["verify_date"]).date()
+                                          if ef_row.get("verify_date") else date.today(),
+                                    key=f"bc_evd_{ef_id}",
+                                )
+                                e_verdict = st.selectbox(
+                                    "판정",
+                                    list(VERDICT_LABELS.keys()),
+                                    index=list(VERDICT_LABELS.keys()).index(
+                                        ef_row.get("verify_result") or "pending"
+                                    ),
+                                    format_func=lambda x: VERDICT_LABELS[x],
+                                    key=f"bc_evr_{ef_id}",
+                                )
+                                e_del_confirm = st.checkbox(
+                                    "🔴 삭제 확인 (되돌릴 수 없음)",
+                                    key=f"bc_edit_del_{ef_id}",
+                                )
+
+                            eb1, eb2 = st.columns(2)
+                            with eb1:
+                                if st.form_submit_button("💾 수정 저장", use_container_width=True):
+                                    if update_broadcast(
+                                        ef_id,
+                                        title=e_title.strip(),
+                                        core_claim=e_claim.strip(),
+                                        logic_basis=e_logic.strip(),
+                                        my_stance=e_stance,
+                                        linked_indicator=e_indicator,
+                                        verify_date=e_verify_date.isoformat(),
+                                        verify_result=e_verdict,
+                                    ):
+                                        _notify("✅ 방송 기록 수정 완료")
+                                        st.rerun()
+                                    else:
+                                        st.error("저장 실패")
+                            with eb2:
+                                if st.form_submit_button(
+                                    "🗑️ 영구 삭제", use_container_width=True, type="primary"
+                                ):
+                                    if not e_del_confirm:
+                                        st.error("삭제 확인 체크박스를 먼저 체크해주세요.")
+                                    elif delete_broadcast(ef_id):
+                                        _notify("🗑️ 방송 기록 삭제 완료", icon="⚠️")
+                                        st.rerun()
+
+# ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+# Tab 4: 리뷰 결산
+# ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+if is_tab4:
+    st.subheader("📊 리뷰 결산")
+
+    # ══════════════════════════════════════════════════════════════════
+    # 헬퍼 함수
+    # ══════════════════════════════════════════════════════════════════
+
+    def _settle_period_options(period_type: str) -> list[str]:
+        """기간 유형별 선택 가능한 period_key 목록 반환 (DB 기반)."""
+        try:
+            con = get_connection()
+            if period_type == "weekly":
+                cur = con.execute("""
+                    SELECT DISTINCT strftime('%Y-W%W', date) AS pk
+                    FROM trade_journal ORDER BY pk DESC LIMIT 52
+                """)
+            elif period_type == "monthly":
+                cur = con.execute("""
+                    SELECT DISTINCT strftime('%Y-%m', date) AS pk
+                    FROM trade_journal ORDER BY pk DESC LIMIT 24
+                """)
+            elif period_type == "quarterly":
+                cur = con.execute("""
+                    SELECT DISTINCT
+                        strftime('%Y', date) || '-Q' ||
+                        CAST((CAST(strftime('%m', date) AS INTEGER) + 2) / 3 AS TEXT) AS pk
+                    FROM trade_journal ORDER BY pk DESC LIMIT 12
+                """)
+            elif period_type == "yearly":
+                cur = con.execute("""
+                    SELECT DISTINCT strftime('%Y', date) AS pk
+                    FROM trade_journal ORDER BY pk DESC LIMIT 5
+                """)
+            else:
+                return []
+            rows = [r[0] for r in cur.fetchall() if r[0]]
+            con.close()
+            return rows
+        except Exception as e:
+            st.error(f"기간 목록 조회 실패: {e}")
+            return []
+
+    def _load_system_candidates(date_from: str, date_to: str) -> pd.DataFrame:
+        """
+        regime_log + action_log 에서 기간 내 시스템 예측/권고 후보 반환.
+        컬럼: source_id, predict_date, prediction_text, source_table
+        """
+        try:
+            con = get_connection()
+            # regime_log: action_items가 있는 행만
+            df_regime = pd.read_sql_query("""
+                SELECT
+                    date        AS source_id,
+                    date        AS predict_date,
+                    label || ' — ' || COALESCE(action_items, '') AS prediction_text,
+                    'regime_log' AS source_table
+                FROM regime_log
+                WHERE date BETWEEN ? AND ?
+                  AND action_items IS NOT NULL
+                  AND action_items != ''
+                ORDER BY date DESC
+            """, con, params=(date_from, date_to))
+
+            # action_log: suggested_action
+            df_action = pd.read_sql_query("""
+                SELECT
+                    CAST(rowid AS TEXT) AS source_id,
+                    date                AS predict_date,
+                    suggested_action    AS prediction_text,
+                    'action_log'        AS source_table
+                FROM action_log
+                WHERE date BETWEEN ? AND ?
+                ORDER BY date DESC
+            """, con, params=(date_from, date_to))
+
+            con.close()
+            return pd.concat([df_regime, df_action], ignore_index=True)
+        except Exception as e:
+            st.error(f"시스템 후보 조회 실패: {e}")
+            return pd.DataFrame()
+
+    def _load_broadcast_candidates(date_from: str, date_to: str) -> pd.DataFrame:
+        """기간 내 broadcast_log 후보 반환."""
+        try:
+            con = get_connection()
+            df = pd.read_sql_query("""
+                SELECT
+                    CAST(id AS TEXT) AS source_id,
+                    date             AS predict_date,
+                    CASE
+                        WHEN title != '' AND title IS NOT NULL
+                        THEN title || ' — ' || core_claim
+                        ELSE core_claim
+                    END              AS prediction_text,
+                    verify_date,
+                    verify_result
+                FROM broadcast_log
+                WHERE date BETWEEN ? AND ?
+                ORDER BY date DESC
+            """, con, params=(date_from, date_to))
+            con.close()
+            # 빈 결과도 컬럼 보장
+            if df.empty:
+                return pd.DataFrame(columns=[
+                    "source_id", "predict_date", "prediction_text",
+                    "verify_date", "verify_result",
+                ])
+            return df
+        except Exception as e:
+            st.error(f"방송 후보 조회 실패: {e}")
+            return pd.DataFrame(columns=[
+                "source_id", "predict_date", "prediction_text",
+                "verify_date", "verify_result",
+            ])
+
+    def _load_journal_candidates(date_from: str, date_to: str) -> pd.DataFrame:
+        """
+        기간 내 trade_journal(일간 리뷰) 후보 반환.
+        PART5(트리거/액션) 내용만 추출 — body JSON 파싱.
+        """
+        try:
+            con = get_connection()
+            df_raw = pd.read_sql_query("""
+                SELECT
+                    CAST(id AS TEXT) AS source_id,
+                    date             AS predict_date,
+                    body,
+                    review_type
+                FROM trade_journal
+                WHERE date BETWEEN ? AND ?
+                  AND review_type = 'daily'
+                  AND body IS NOT NULL
+                ORDER BY date DESC
+            """, con, params=(date_from, date_to))
+            con.close()
+
+            rows = []
+            for _, r in df_raw.iterrows():
+                try:
+                    parts = json.loads(r["body"] or "[]")
+                    # PART5 = index 4
+                    part5 = parts[4].get("content", "") if len(parts) > 4 else ""
+                    if not part5.strip():
+                        continue
+                    rows.append({
+                        "source_id":       r["source_id"],
+                        "predict_date":    r["predict_date"],
+                        "prediction_text": f"[일지 PART5] {part5[:120]}{'...' if len(part5) > 120 else ''}",
+                    })
+                except Exception:
+                    continue
+            return pd.DataFrame(rows)
+        except Exception as e:
+            st.error(f"일지 후보 조회 실패: {e}")
+            return pd.DataFrame()
+
+    _VERDICT_COLUMNS = [
+        "id", "source_type", "source_id", "prediction_text",
+        "predict_date", "verify_date", "actual_value", "verdict",
+    ]
+
+    def _load_verdicts(period_key: str) -> pd.DataFrame:
+        try:
+            con = get_connection()
+            df = pd.read_sql_query("""
+                SELECT id, source_type, source_id, prediction_text,
+                       predict_date, verify_date, actual_value, verdict
+                FROM prediction_verdict
+                WHERE period_key = ?
+                ORDER BY predict_date ASC
+            """, con, params=(period_key,))
+            con.close()
+            # 빈 결과여도 컬럼 보장
+            if df.empty:
+                return pd.DataFrame(columns=_VERDICT_COLUMNS)
+            return df
+        except Exception:
+            return pd.DataFrame(columns=_VERDICT_COLUMNS)
+
+    def _upsert_verdict(period_key: str, source_type: str, source_id: str,
+                        prediction_text: str, predict_date: str,
+                        verify_date: str, actual_value: str, verdict: str) -> None:
+        """prediction_verdict UPSERT — 동일 (period_key, source_type, source_id) 중복 방지."""
+        con = get_connection()
+        con.execute("""
+            INSERT INTO prediction_verdict
+                (period_key, source_type, source_id, prediction_text,
+                 predict_date, verify_date, actual_value, verdict)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(period_key, source_type, source_id) DO UPDATE SET
+                actual_value = excluded.actual_value,
+                verdict      = excluded.verdict
+        """, (period_key, source_type, source_id, prediction_text,
+              predict_date, verify_date, actual_value, verdict))
+        con.commit()
+        con.close()
+
+    # prediction_verdict UNIQUE 제약 보장 (마이그레이션)
+    try:
+        con_pv = get_connection()
+        con_pv.execute("""
+            CREATE UNIQUE INDEX IF NOT EXISTS uix_verdict_key
+            ON prediction_verdict(period_key, source_type, source_id)
+        """)
+        con_pv.commit()
+        con_pv.close()
+    except Exception:
+        pass
+
+    # ══════════════════════════════════════════════════════════════════
+    # STEP 1: 기간 선택
+    # ══════════════════════════════════════════════════════════════════
+    st.markdown("### 1️⃣ 기간 선택")
+    p_col1, p_col2 = st.columns(2)
+    with p_col1:
+        period_type = st.selectbox(
+            "리뷰 주기",
+            ["weekly", "monthly", "quarterly", "yearly"],
+            format_func=lambda x: {
+                "weekly": "📅 주간", "monthly": "📆 월간",
+                "quarterly": "🗓️ 분기", "yearly": "📅 연간",
+            }[x],
+            key="settle_period_type",
+        )
+    with p_col2:
+        period_options = _settle_period_options(period_type)
+        if not period_options:
+            st.info("일지 데이터가 없습니다. 먼저 일간 일지를 작성해주세요.")
+            st.stop()
+        period_key = st.selectbox(
+            "기간 선택",
+            period_options,
+            key="settle_period_key",
+        )
+
+    # period_key → date_from / date_to 변환
+    try:
+        if period_type == "weekly":
+            # 예: 2026-W15
+            yr, wk = period_key.split("-W")
+            import datetime as _dt
+            _d = _dt.date.fromisocalendar(int(yr), int(wk), 1)
+            date_from = _d.isoformat()
+            date_to   = (_d + timedelta(days=6)).isoformat()
+        elif period_type == "monthly":
+            yr, mo = period_key.split("-")
+            import calendar as _cal
+            last_day = _cal.monthrange(int(yr), int(mo))[1]
+            date_from = f"{yr}-{mo}-01"
+            date_to   = f"{yr}-{mo}-{last_day:02d}"
+        elif period_type == "quarterly":
+            yr, q = period_key.split("-Q")
+            q = int(q)
+            mo_start = (q - 1) * 3 + 1
+            mo_end   = mo_start + 2
+            import calendar as _cal
+            last_day = _cal.monthrange(int(yr), mo_end)[1]
+            date_from = f"{yr}-{mo_start:02d}-01"
+            date_to   = f"{yr}-{mo_end:02d}-{last_day:02d}"
+        elif period_type == "yearly":
+            date_from = f"{period_key}-01-01"
+            date_to   = f"{period_key}-12-31"
+    except Exception as e:
+        st.error(f"기간 파싱 실패: {e}")
+        st.stop()
+
+    st.caption(f"📅 대상 기간: {date_from} ~ {date_to}")
+    st.markdown("---")
+
+    # ══════════════════════════════════════════════════════════════════
+    # STEP 2: 자료 선택기
+    # ══════════════════════════════════════════════════════════════════
+    st.markdown("### 2️⃣ 비교 자료 선택")
+
+    src_col1, src_col2 = st.columns(2)
+
+    with src_col1:
+        st.markdown("**🤖 시스템 자료**")
+        use_regime = st.checkbox("regime_log (레짐 판정 + 권고)", value=True)
+        use_action = st.checkbox("action_log (트리거 권고)")
+
+        # 투자 일지 개별 선택
+        st.markdown("**📓 투자 일지 선택**")
+        df_journal_all = _load_journal_candidates(date_from, date_to)
+        if df_journal_all.empty:
+            st.caption("해당 기간에 일간 일지가 없습니다.")
+            selected_journal_ids: list[str] = []
+        else:
+            journal_opts = {
+                row["source_id"]: f"[{row['predict_date']}] {row['prediction_text'][:50]}..."
+                for _, row in df_journal_all.iterrows()
+            }
+            selected_journal_labels = st.multiselect(
+                "포함할 일지 선택",
+                options=list(journal_opts.values()),
+                default=list(journal_opts.values()),
+                key="settle_journal_sel",
+            )
+            # label → source_id 역변환
+            label_to_id = {v: k for k, v in journal_opts.items()}
+            selected_journal_ids = [
+                label_to_id[lb] for lb in selected_journal_labels
+                if lb in label_to_id
+            ]
+
+    with src_col2:
+        st.markdown("**📺 방송 자료**")
+        df_bc_all = _load_broadcast_candidates(date_from, date_to)
+        if df_bc_all.empty:
+            st.caption("해당 기간에 방송 기록이 없습니다.")
+            selected_bc_ids: list[str] = []
+        else:
+            bc_opts = {
+                row["source_id"]: f"[{row['predict_date']}] {row['prediction_text'][:50]}..."
+                for _, row in df_bc_all.iterrows()
+            }
+            selected_bc_labels = st.multiselect(
+                "포함할 방송 선택",
+                options=list(bc_opts.values()),
+                default=list(bc_opts.values()),
+                key="settle_bc_sel",
+            )
+            label_to_bc_id = {v: k for k, v in bc_opts.items()}
+            selected_bc_ids = [
+                label_to_bc_id[lb] for lb in selected_bc_labels
+                if lb in label_to_bc_id
+            ]
+
+    # ── 후보 데이터 수집 ──────────────────────────────────────────────
+    sys_dfs = []
+    if use_regime or use_action:
+        df_sys_all = _load_system_candidates(date_from, date_to)
+        if not df_sys_all.empty:
+            allowed_tables = []
+            if use_regime: allowed_tables.append("regime_log")
+            if use_action: allowed_tables.append("action_log")
+            sys_dfs.append(df_sys_all[df_sys_all["source_table"].isin(allowed_tables)])
+
+    if selected_journal_ids:
+        df_journal_sel = df_journal_all[
+            df_journal_all["source_id"].isin(selected_journal_ids)
+        ].copy()
+        df_journal_sel["source_table"] = "journal"
+        sys_dfs.append(df_journal_sel)
+
+    df_sys = pd.concat(sys_dfs, ignore_index=True) if sys_dfs else pd.DataFrame()
+
+    # 선택된 방송만 필터링
+    df_bc = df_bc_all[
+        df_bc_all["source_id"].isin(selected_bc_ids)
+    ] if not df_bc_all.empty and selected_bc_ids else pd.DataFrame(
+        columns=["source_id", "predict_date", "prediction_text", "verify_date", "verify_result"]
+    )
+
+    st.markdown("---")
+
+    # ══════════════════════════════════════════════════════════════════
+    # STEP 3: 예측 대결 테이블
+    # ══════════════════════════════════════════════════════════════════
+    st.markdown("### 3️⃣ 예측 대결 테이블")
+    st.caption("각 예측 항목에 판정을 입력하고 저장하세요. 저장된 항목은 스코어카드에 반영됩니다.")
+
+    def _render_verdict_rows(df_candidates: pd.DataFrame, source_type: str, icon: str):
+        """후보 DataFrame을 받아 판정 입력 UI를 렌더링."""
+        if df_candidates.empty:
+            st.info(f"{icon} 해당 기간에 {source_type} 자료가 없습니다.")
+            return
+
+        existing = _load_verdicts(period_key)
+
+        for _, row in df_candidates.iterrows():
+            sid = str(row["source_id"])
+            # 이미 저장된 판정 있으면 불러오기
+            saved = existing[
+                (existing["source_type"] == source_type) &
+                (existing["source_id"] == sid)
+            ]
+            saved_verdict     = saved.iloc[0]["verdict"]      if not saved.empty else "pending"
+            saved_actual      = saved.iloc[0]["actual_value"] if not saved.empty else ""
+            saved_verify_date = saved.iloc[0]["verify_date"]  if not saved.empty else ""
+
+            with st.expander(
+                f"{icon} [{row['predict_date']}] {row['prediction_text'][:60]}{'...' if len(row['prediction_text']) > 60 else ''}",
+                expanded=saved_verdict == "pending",
+            ):
+                with st.form(f"vf_{source_type}_{sid}_{period_key}"):
+                    vf_col1, vf_col2 = st.columns(2)
+                    with vf_col1:
+                        vf_verdict = st.selectbox(
+                            "판정",
+                            list(VERDICT_LABELS.keys()),
+                            index=list(VERDICT_LABELS.keys()).index(saved_verdict),
+                            format_func=lambda x: VERDICT_LABELS[x],
+                            key=f"vf_sel_{source_type}_{sid}",
+                        )
+                        vf_verify_date = st.date_input(
+                            "검증 기준일",
+                            value=pd.to_datetime(saved_verify_date).date()
+                                  if saved_verify_date else date.today(),
+                            key=f"vf_vd_{source_type}_{sid}",
+                        )
+                    with vf_col2:
+                        vf_actual = st.text_input(
+                            "실제 결과값 (숫자 or 텍스트)",
+                            value=saved_actual or "",
+                            placeholder="예: VIX 42.3 / QQQ -11.2%",
+                            key=f"vf_act_{source_type}_{sid}",
+                        )
+
+                        # 연결 지표 자동 조회 (broadcast 경우)
+                        if source_type == "broadcast":
+                            try:
+                                bc_row = df_bc_all[df_bc_all["source_id"] == sid]
+                                indicator = None
+                                if not bc_row.empty:
+                                    con_vi = get_connection()
+                                    cur_vi = con_vi.execute("""
+                                        SELECT b.linked_indicator, b.verify_date
+                                        FROM broadcast_log b WHERE b.id = ?
+                                    """, (int(sid),))
+                                    vi_row = cur_vi.fetchone()
+                                    con_vi.close()
+                                    if vi_row and vi_row[0]:
+                                        con_vi2 = get_connection()
+                                        cur_vi2 = con_vi2.execute("""
+                                            SELECT value FROM market_indicators
+                                            WHERE keyword = ? AND date <= ?
+                                            ORDER BY date DESC LIMIT 1
+                                        """, (vi_row[0], vi_row[1] or date_to))
+                                        actual_vi = cur_vi2.fetchone()
+                                        con_vi2.close()
+                                        if actual_vi:
+                                            st.metric(
+                                                f"{vi_row[0]} 실제값",
+                                                f"{actual_vi[0]:.2f}",
+                                            )
+                            except Exception:
+                                pass  # 지표 조회 실패는 UI 차단 안 함
+
+                    if st.form_submit_button("💾 판정 저장", use_container_width=True):
+                        _upsert_verdict(
+                            period_key=period_key,
+                            source_type=source_type,
+                            source_id=sid,
+                            prediction_text=row["prediction_text"],
+                            predict_date=row["predict_date"],
+                            verify_date=vf_verify_date.isoformat(),
+                            actual_value=vf_actual.strip(),
+                            verdict=vf_verdict,
+                        )
+                        _notify("✅ 판정 저장 완료")
+                        st.rerun()
+
+    tab_sys, tab_bc = st.tabs(["🤖 시스템 예측", "📺 방송 예측"])
+    with tab_sys:
+        _render_verdict_rows(df_sys, source_type="system", icon="🤖")
+    with tab_bc:
+        _render_verdict_rows(df_bc, source_type="broadcast", icon="📺")
+
+    st.markdown("---")
+
+    # ══════════════════════════════════════════════════════════════════
+    # STEP 4: 스코어카드
+    # ══════════════════════════════════════════════════════════════════
+    st.markdown("### 4️⃣ 스코어카드")
+
+    df_verdicts = _load_verdicts(period_key)
+
+    def _calc_score(df: pd.DataFrame, source_type: str) -> dict:
+        """source_type별 적중률 계산."""
+        sub = df[df["source_type"] == source_type]
+        total   = len(sub)
+        correct = (sub["verdict"] == "correct").sum()
+        wrong   = (sub["verdict"] == "wrong").sum()
+        pending = (sub["verdict"] == "pending").sum()
+        hit_rate = (
+            f"{correct / (correct + wrong) * 100:.0f}%"
+            if (correct + wrong) > 0 else "—"
+        )
+        return {
+            "total": int(total), "correct": int(correct),
+            "wrong": int(wrong), "pending": int(pending),
+            "hit_rate": hit_rate,
+        }
+
+    sys_score = _calc_score(df_verdicts, "system")
+    bc_score  = _calc_score(df_verdicts, "broadcast")
+
+    sc_col1, sc_col2 = st.columns(2)
+    for col, label, score, icon in [
+        (sc_col1, "시스템 (크로노스)", sys_score, "🤖"),
+        (sc_col2, "방송",              bc_score,  "📺"),
+    ]:
+        with col:
+            st.markdown(f"**{icon} {label}**")
+            m1, m2, m3, m4 = st.columns(4)
+            m1.metric("전체",   score["total"])
+            m2.metric("✅ 적중", score["correct"])
+            m3.metric("❌ 틀림", score["wrong"])
+            m4.metric("적중률", score["hit_rate"])
+
+    st.markdown("---")
+
+    # ══════════════════════════════════════════════════════════════════
+    # STEP 5: 결산 코멘트 저장
+    # ══════════════════════════════════════════════════════════════════
+    st.markdown("### 5️⃣ 사령관 결산 코멘트")
+
+    # 기존 저장값 불러오기
+    try:
+        con_set = get_connection()
+        saved_settle = pd.read_sql_query(
+            "SELECT * FROM review_settlement WHERE period_key = ?",
+            con_set, params=(period_key,)
+        )
+        con_set.close()
+        s = saved_settle.iloc[0] if not saved_settle.empty else {}
+    except Exception:
+        s = {}
+
+    with st.form("form_settlement"):
+        cm_col1, cm_col2 = st.columns(2)
+        with cm_col1:
+            st.markdown("**🤖 시스템**")
+            sys_strength = st.text_area(
+                "강점",
+                value=s.get("system_strength", "") or "",
+                height=80, key="cm_sys_str",
+            )
+            sys_weakness = st.text_area(
+                "부족한 점",
+                value=s.get("system_weakness", "") or "",
+                height=80, key="cm_sys_weak",
+            )
+        with cm_col2:
+            st.markdown("**📺 방송**")
+            bc_strength = st.text_area(
+                "강점",
+                value=s.get("broadcast_strength", "") or "",
+                height=80, key="cm_bc_str",
+            )
+            bc_weakness = st.text_area(
+                "부족한 점",
+                value=s.get("broadcast_weakness", "") or "",
+                height=80, key="cm_bc_weak",
+            )
+
+        commander_note = st.text_area(
+            "🎖️ 사령관 종합 코멘트",
+            value=s.get("commander_note", "") or "",
+            height=100,
+        )
+
+        if st.form_submit_button("💾 결산 저장", use_container_width=True):
+            from database import upsert_settlement
+            if upsert_settlement(
+                period_type=period_type,
+                period_key=period_key,
+                system_score=sys_score,
+                broadcast_score=bc_score,
+                system_strength=sys_strength,
+                system_weakness=sys_weakness,
+                broadcast_strength=bc_strength,
+                broadcast_weakness=bc_weakness,
+                commander_note=commander_note,
+            ):
+                _notify("✅ 결산 저장 완료")
+                st.rerun()
+            else:
+                st.error("결산 저장 실패")
+
+# ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+# Tab 5: 포트폴리오 현황
+# ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+if is_tab5:
+    st.subheader("⚖️ 포트폴리오 현황")
 
     # ══════════════════════════════════════════
-    # ⑤ 현재 비중 역산 (trades 기반)
+    # ① 위성 계좌 매매 입력
+    # ══════════════════════════════════════════
+
+    st.subheader("🛸 위성 계좌 (Fun) 매매")
+    st.caption("개별주/코인 등 위성 계좌 매매. Hard Cap 5% 적용. [SATELLITE] 태그로 구분됩니다.")
+
+    with st.form("form_satellite"):
+        col1, col2, col3 = st.columns(3)
+        with col1:
+            sat_date   = st.date_input("날짜", value=date.today(), key="sat_date")
+            sat_ticker = st.text_input("티커 (예: CRWD, ISRG, BTC)", key="sat_ticker")
+        with col2:
+            sat_action   = st.selectbox("매수/매도", ["BUY", "SELL"], key="sat_action")
+            sat_quantity = st.number_input("수량", min_value=0.0, step=0.01, value=0.0, key="sat_qty")
+        with col3:
+            sat_price = st.number_input("체결가 (USD)", min_value=0.0, step=0.01, value=0.0, key="sat_price")
+            sat_fx    = st.number_input("환율", min_value=0.0, step=1.0, value=1500.0, key="sat_fx")
+            sat_memo  = st.text_input("메모", key="sat_memo")
+
+        sat_amount_krw = sat_quantity * sat_price * sat_fx
+        st.markdown(f"**원화 금액: {sat_amount_krw:,.0f}원**")
+
+        submitted_sat = st.form_submit_button("💾 위성 매매 저장")
+        if submitted_sat:
+            if not sat_ticker.strip():
+                st.error("티커를 입력해주세요.")
+            elif sat_quantity <= 0 or sat_price <= 0:
+                st.error("수량과 체결가를 입력해주세요.")
+            else:
+                con = get_connection()
+                
+                # 1. 위성 계좌 본거래 기록
+                sat_clean_ticker = sat_ticker.strip().upper()
+                con.execute("""
+                    INSERT INTO trades (date, ticker, action, quantity, price, amount_krw, memo)
+                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                """, (
+                    sat_date.isoformat(),
+                    sat_clean_ticker,
+                    sat_action,
+                    sat_quantity, sat_price, sat_amount_krw,
+                    f"[SATELLITE] {sat_memo}"
+                ))
+                
+                # 2. [Auto-CASH Sync] 현금 연동 기록 몰래 추가
+                sat_cash_action = "SELL" if sat_action == "BUY" else "BUY"
+                sat_cash_qty_usd = sat_quantity * sat_price
+                sat_auto_cash_memo = f"[자동현금동기화] 위성({sat_clean_ticker}) {sat_action}"
+                
+                con.execute("""
+                    INSERT INTO trades (date, ticker, action, quantity, price, amount_krw, memo)
+                    VALUES (?, 'CASH', ?, ?, 1.0, ?, ?)
+                """, (
+                    sat_date.isoformat(), sat_cash_action, sat_cash_qty_usd, sat_amount_krw, sat_auto_cash_memo
+                ))
+                
+                con.commit()
+                con.close()
+                _notify(f"✅ 위성 매매 저장: {sat_action} {sat_ticker} {sat_quantity}주 @ ${sat_price}", icon="✅")
+                st.rerun()
+
+    st.markdown("---")
+
+    # ══════════════════════════════════════════
+    # ② 현재 비중 역산 (trades 기반)
     # ══════════════════════════════════════════
 
     st.subheader("⚖️ 현재 비중 (매매 기록 기반 역산)")
@@ -751,7 +1702,7 @@ if is_tab1:
     st.markdown("---")
 
     # ══════════════════════════════════════════
-    # ⑥ 세금 계산 + TLH 게이지
+    # ③ 세금 계산 + TLH 게이지
     # ══════════════════════════════════════════
 
     st.subheader("💰 세금 계산 + TLH 게이지")
@@ -866,25 +1817,12 @@ if is_tab1:
     except Exception as e:
         st.error(f"세금 계산 실패: {e}")
 
-
 # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 # Tab 2: 투자 일지 (v4.4 — 일간/주간 추가, 유형별 동적 폼)
 # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
 elif is_tab2:
     st.subheader("📓 투자 일지")
-
-    # KIP 태그 정의
-    KIP_TAGS = [
-        "📌 핵심 인사이트 (KIP)",
-        "⚠️ 실수/오류",
-        "🎯 매매 근거",
-        "🔄 레짐 변화",
-        "💡 시스템 개선",
-        "📊 백테스트 결론",
-        "🌊 시장 관찰",
-        "🧠 심리 기록",
-    ]
 
     # v4.4: daily/weekly 추가, trade는 맨 끝으로
     TYPE_KR = {
