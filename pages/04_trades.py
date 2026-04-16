@@ -292,39 +292,45 @@ if is_tab1:
                 type_tag = TRADE_TYPE_MAP.get(trade_type, "")
                 final_memo = f"[{type_tag}] {memo}".strip() if type_tag else memo
                 con = get_connection()
-
-                # 1. 주식 매매 본거래 기록
-                con.execute("""
-                    INSERT INTO trades (date, ticker, action, quantity, price, amount_krw, memo)
-                    VALUES (?, ?, ?, ?, ?, ?, ?)
-                """, (
-                    trade_date.isoformat(), final_ticker, action,
-                    quantity, price_usd, amount_krw, final_memo
-                ))
-
-                # 2. [자동현금동기화] — 기존 현금 잔고 차감
-                cash_action = "SELL" if action == "BUY" else "BUY"
-                cash_qty_usd = quantity * price_usd
-                auto_cash_memo = f"[자동현금동기화] {final_ticker} {action} ({type_tag})"
-                con.execute("""
-                    INSERT INTO trades (date, ticker, action, quantity, price, amount_krw, memo)
-                    VALUES (?, 'CASH', ?, ?, 1.0, ?, ?)
-                """, (
-                    trade_date.isoformat(), cash_action, cash_qty_usd, amount_krw, auto_cash_memo
-                ))
-
-                # 3. 신규 입금 체크 시 → [현금]입금 자동 생성 (BM 트리거)
-                if is_new_deposit and action == "BUY":
+                try:
+                    # 1. 주식 매매 본거래 기록
                     con.execute("""
                         INSERT INTO trades (date, ticker, action, quantity, price, amount_krw, memo)
-                        VALUES (?, 'CASH', 'BUY', ?, 1.0, ?, ?)
+                        VALUES (?, ?, ?, ?, ?, ?, ?)
                     """, (
-                        trade_date.isoformat(), cash_qty_usd, amount_krw,
-                        f"[현금]입금 | 신규투자 자동생성 ({final_ticker} {quantity}주)"
+                        trade_date.isoformat(), final_ticker, action,
+                        quantity, price_usd, amount_krw, final_memo
                     ))
 
-                con.commit()
-                con.close()
+                    # 2. [자동현금동기화] — 기존 현금 잔고 차감
+                    cash_action = "SELL" if action == "BUY" else "BUY"
+                    cash_qty_usd = quantity * price_usd
+                    auto_cash_memo = f"[자동현금동기화] {final_ticker} {action} ({type_tag})"
+                    con.execute("""
+                        INSERT INTO trades (date, ticker, action, quantity, price, amount_krw, memo)
+                        VALUES (?, 'CASH', ?, ?, 1.0, ?, ?)
+                    """, (
+                        trade_date.isoformat(), cash_action, cash_qty_usd, amount_krw, auto_cash_memo
+                    ))
+
+                    # 3. 신규 입금 체크 시 → [현금]입금 자동 생성 (BM 트리거)
+                    if is_new_deposit and action == "BUY":
+                        con.execute("""
+                            INSERT INTO trades (date, ticker, action, quantity, price, amount_krw, memo)
+                            VALUES (?, 'CASH', 'BUY', ?, 1.0, ?, ?)
+                        """, (
+                            trade_date.isoformat(), cash_qty_usd, amount_krw,
+                            f"[현금]입금 | 신규투자 자동생성 ({final_ticker} {quantity}주)"
+                        ))
+
+                    con.commit()
+                except Exception as _e:
+                    con.rollback()
+                    st.error(f"❌ 저장 실패 (롤백됨): {_e}")
+                    con.close()
+                    st.stop()
+                finally:
+                    con.close()
 
                 if prefill:
                     gear_memo = prefill.get("gear_memo", memo)
@@ -1806,6 +1812,15 @@ if is_tab4:
     sys_score = _calc_score(df_verdicts, "system")
     bc_score  = _calc_score(df_verdicts, "broadcast")
 
+    # 스코어 계산 시 자동 저장 (텍스트 필드는 STEP 5에서 별도 저장)
+    from database import upsert_settlement
+    upsert_settlement(
+        period_type=period_type,
+        period_key=period_key,
+        system_score=sys_score,
+        broadcast_score=bc_score,
+    )
+
     sc_col1, sc_col2 = st.columns(2)
     for col, label, score, icon in [
         (sc_col1, "시스템 (크로노스)", sys_score, "🤖"),
@@ -1988,7 +2003,7 @@ if is_tab5:
                         if abs(v) > 5: return "color: #D85A30; font-weight:500"
                         if v > 0:      return "color: #BA7517"
                         if v < 0:      return "color: #1D9E75"
-                    except: pass
+                    except (TypeError, ValueError): pass
                     return ""
 
                 # ── 포트폴리오 테이블 ─────────────────
@@ -2147,7 +2162,7 @@ if is_tab5:
                     v = float(str(val).replace(",","").replace("원","").replace("+",""))
                     if v > 0: return "color: #1D9E75; font-weight:500"
                     if v < 0: return "color: #D85A30; font-weight:500"
-                except: pass
+                except (TypeError, ValueError): pass
                 return ""
 
             df_r["실현손익_표시"] = df_r["실현손익"].map(lambda v: f"{v:+,.0f}원")
@@ -2558,7 +2573,7 @@ elif is_tab2:
                     try:
                         tags = json.loads(tags_json or "[]")
                         return tag_filter in tags
-                    except:
+                    except Exception:
                         return False
                 df_j = df_j[df_j["tags"].apply(_has_tag)]
 
@@ -2586,7 +2601,7 @@ elif is_tab2:
                     try:
                         tags = json.loads(tags_json or "[]")
                         return " ".join(tags) if tags else "-"
-                    except:
+                    except Exception:
                         return "-"
 
                 df_j["tags"]        = df_j["tags"].apply(_format_tags)

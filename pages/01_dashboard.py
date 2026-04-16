@@ -704,7 +704,7 @@ try:
                     v = float(str(val).replace("%", ""))
                     if v > 0:  return "color: #1D9E75; font-weight:500"
                     if v < 0:  return "color: #D85A30; font-weight:500"
-                except: pass
+                except (TypeError, ValueError): pass
                 return ""
 
             def _color_sma(val):

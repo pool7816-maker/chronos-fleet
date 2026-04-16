@@ -5,7 +5,6 @@
 # ══════════════════════════════════════════════════════════════════════
 
 import streamlit as st
-import sqlite3
 import pandas as pd
 import plotly.graph_objects as go
 from datetime import date
@@ -193,15 +192,15 @@ else:
                 if abs(d) > 5: s[ci] = "color: #D85A30; font-weight:600"
                 elif d > 0: s[ci] = "color: #BA7517"
                 elif d < 0: s[ci] = "color: #1D9E75"
-            except: pass
+            except (TypeError, ValueError): pass
             try:
                 r_val = float(row["1M%"].replace("%","").replace("+",""))
                 s[idx.index("1M%")] = "color: #1D9E75; font-weight:500" if r_val >= 0 else "color: #D85A30; font-weight:500"
-            except: pass
+            except (TypeError, ValueError): pass
             try:
                 rv = float(row["리밸런싱(USD)"].replace("$","").replace(",","").replace("+",""))
                 s[idx.index("리밸런싱(USD)")] = "color: #1D9E75" if rv > 0 else ("color: #D85A30" if rv < 0 else "")
-            except: pass
+            except (TypeError, ValueError): pass
             return s
         st.dataframe(df.style.apply(_style_row, axis=1), use_container_width=True, hide_index=True)
 
@@ -571,7 +570,7 @@ try:
                     if v > 0.85: return "background-color: #f8d7da"
                     if v > 0.40: return "background-color: #fff3cd"
                     if v < -0.20: return "background-color: #d4edda"
-                except: pass
+                except (TypeError, ValueError): pass
                 return ""
             styled_corr = corr_df.style.map(_color_corr, subset=["21일", "63일", "252일"]).format("{:.3f}", subset=["21일", "63일", "252일"]).set_properties(**{"text-align": "center"})
             st.dataframe(styled_corr, use_container_width=True, hide_index=True)

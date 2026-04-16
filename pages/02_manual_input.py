@@ -26,7 +26,7 @@ def _latest(keyword):
         row = cur.fetchone()
         con.close()
         return row if row else (None, None)
-    except:
+    except Exception:
         return (None, None)
 
 st.markdown("---")

@@ -7,8 +7,6 @@ import os
 from datetime import datetime
 import pytz
 
-import os
-
 # 구글 드라이브 DB 경로 (동기화용)
 # 드라이브 문자가 컴퓨터마다 다를 수 있으므로 자동 탐색
 def _find_db_path():
@@ -533,8 +531,22 @@ def get_gemini_key() -> str | None:
                 s = json.load(f)
             return s.get("GEMINI_API_KEY") or None
     except Exception:
-        return None       
-    
+        return None
+
+
+def get_fred_key() -> str | None:
+    """secrets.json에서 FRED API 키를 읽어 반환."""
+    try:
+        secrets_path = os.path.join(os.path.dirname(DB_PATH), "secrets.json")
+        if os.path.exists(secrets_path):
+            import json
+            with open(secrets_path, encoding="utf-8") as f:
+                s = json.load(f)
+            return s.get("FRED_API_KEY") or None
+    except Exception:
+        return None
+
+
 def migrate_regime_log():
     """regime_log에 v4.0 신규 컬럼 추가"""
     con = get_connection()
@@ -764,26 +776,32 @@ def upsert_settlement(
     safe_text = {k: v for k, v in text_fields.items() if k in allowed_text}
     now = datetime.now(KST).strftime("%Y-%m-%d %H:%M:%S")
     con = get_connection()
-    con.execute("""
-        INSERT INTO review_settlement
-            (period_type, period_key, system_score, broadcast_score, updated_at)
-        VALUES (?, ?, ?, ?, ?)
-        ON CONFLICT(period_key) DO UPDATE SET
-            system_score    = COALESCE(excluded.system_score, review_settlement.system_score),
-            broadcast_score = COALESCE(excluded.broadcast_score, review_settlement.broadcast_score),
-            updated_at      = excluded.updated_at
-    """, (
-        period_type, period_key,
-        _json.dumps(system_score, ensure_ascii=False) if system_score else None,
-        _json.dumps(broadcast_score, ensure_ascii=False) if broadcast_score else None,
-        now,
-    ))
-    # 텍스트 필드는 개별 UPDATE로 처리 (COALESCE 패턴 유지)
-    for col, val in safe_text.items():
-        con.execute(
-            f"UPDATE review_settlement SET {col} = ? WHERE period_key = ?",
-            (val, period_key),
-        )
-    con.commit()
-    con.close()
-    return True    
+    try:
+        con.execute("""
+            INSERT INTO review_settlement
+                (period_type, period_key, system_score, broadcast_score, updated_at)
+            VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(period_key) DO UPDATE SET
+                system_score    = COALESCE(excluded.system_score, review_settlement.system_score),
+                broadcast_score = COALESCE(excluded.broadcast_score, review_settlement.broadcast_score),
+                updated_at      = excluded.updated_at
+        """, (
+            period_type, period_key,
+            _json.dumps(system_score, ensure_ascii=False) if system_score else None,
+            _json.dumps(broadcast_score, ensure_ascii=False) if broadcast_score else None,
+            now,
+        ))
+        # 텍스트 필드는 개별 UPDATE로 처리 (COALESCE 패턴 유지)
+        for col, val in safe_text.items():
+            con.execute(
+                f"UPDATE review_settlement SET {col} = ? WHERE period_key = ?",
+                (val, period_key),
+            )
+        con.commit()
+        return True
+    except Exception as e:
+        con.rollback()
+        print(f"[database] upsert_settlement 실패: {e}")
+        return False
+    finally:
+        con.close()

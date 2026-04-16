@@ -344,7 +344,7 @@ with tab1:
                             return "color: #1D9E75" if v > 0 else "color: #D85A30"
                         if col in ("MDD", "변동성"):
                             return "color: #D85A30" if v < -20 or v > 20 else ""
-                    except: pass
+                    except (TypeError, ValueError): pass
                     return ""
 
                 st.dataframe(

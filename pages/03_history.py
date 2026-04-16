@@ -439,7 +439,7 @@ with tab3:
                     if v > 0.85:  return "background-color: #f8d7da"
                     if v > 0.40:  return "background-color: #fff3cd"
                     if v < -0.20: return "background-color: #d4edda"
-                except: pass
+                except (TypeError, ValueError): pass
                 return ""
 
             df_latest_corr.columns = ["티커", "21일", "63일", "252일"]

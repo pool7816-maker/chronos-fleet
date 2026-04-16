@@ -10,7 +10,7 @@ from datetime import datetime, timedelta
 import pytz
 import re
 
-FRED_API_KEY = "781ade29cc42321776d8baae93768d2e"
+from database import get_fred_key
 KST = pytz.timezone("Asia/Seoul")
 
 
@@ -29,9 +29,13 @@ FRED_ITEMS = [
 ]
 
 def fred_fetch(series_id, limit=1):
+    api_key = get_fred_key()
+    if not api_key:
+        print(f"  FRED API 키 없음 — secrets.json에 FRED_API_KEY 추가 필요")
+        return None
     url = (
         f"https://api.stlouisfed.org/fred/series/observations"
-        f"?series_id={series_id}&api_key={FRED_API_KEY}"
+        f"?series_id={series_id}&api_key={api_key}"
         f"&file_type=json&sort_order=desc&limit={limit}"
     )
     try:

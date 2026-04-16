@@ -11,7 +11,8 @@
 # ══════════════════════════════════════════════════════════════════════
 
 import requests
-from config import FRED_API_KEY, FRED_INDICATORS
+from config import FRED_INDICATORS
+from database import get_fred_key
 
 
 def fetch_one(series_id: str, limit: int = 1) -> float | None:
@@ -25,10 +26,14 @@ def fetch_one(series_id: str, limit: int = 1) -> float | None:
     Returns:
         float 값 또는 None (수집 실패 시)
     """
+    api_key = get_fred_key()
+    if not api_key:
+        print(f"  [FRED] API 키 없음 — secrets.json에 FRED_API_KEY 추가 필요")
+        return None
     url = (
         f"https://api.stlouisfed.org/fred/series/observations"
         f"?series_id={series_id}"
-        f"&api_key={FRED_API_KEY}"
+        f"&api_key={api_key}"
         f"&file_type=json"
         f"&sort_order=desc"
         f"&limit={limit}"
