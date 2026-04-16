@@ -22,14 +22,16 @@ import pandas as pd
 import streamlit as st
 from datetime import date, timedelta
 
-from database import DB_PATH, get_connection, get_anthropic_key
+from database import DB_PATH, get_connection, get_anthropic_key, get_gemini_key
 
 st.title("🤖 AI 분석 + 정보 장교실")
 
 # ── API 키 확인 ───────────────────────────────
 ANTHROPIC_API_KEY = get_anthropic_key()
-if not ANTHROPIC_API_KEY:
-    st.error("⚠️ Anthropic API 키가 없습니다. secrets.json에 ANTHROPIC_API_KEY를 입력해주세요.")
+GEMINI_API_KEY    = get_gemini_key()
+
+if not ANTHROPIC_API_KEY and not GEMINI_API_KEY:
+    st.error("⚠️ API 키가 없습니다. secrets.json에 ANTHROPIC_API_KEY 또는 GEMINI_API_KEY를 입력해주세요.")
     st.stop()
 
 tab1, tab2 = st.tabs([
@@ -42,46 +44,68 @@ tab1, tab2 = st.tabs([
 # 공통 헬퍼
 # ──────────────────────────────────────────────
 
-def _call_claude(system_prompt: str, user_prompt: str,
-                 model: str = "claude-haiku-4-5-20251001",
-                 max_tokens: int = 2000) -> str:
-    """
-    Claude API 호출.
+_GEMINI_MODELS = {"gemini-flash", "gemini-pro"}
+_GEMINI_ID_MAP = {
+    "gemini-flash": "gemini-3-flash-preview",
+    "gemini-pro":   "gemini-3.1-pro-preview",
+}
 
-    Args:
-        system_prompt : 시스템 프롬프트
-        user_prompt   : 사용자 메시지
-        model         : 사용할 모델
-        max_tokens    : 최대 출력 토큰
-
-    Returns:
-        Claude 응답 텍스트
-    """
-    headers = {
-        "x-api-key":         ANTHROPIC_API_KEY,
-        "anthropic-version": "2023-06-01",
-        "content-type":      "application/json",
-    }
-    payload = {
-        "model":      model,
-        "max_tokens": max_tokens,
-        "system":     system_prompt,
-        "messages":   [{"role": "user", "content": user_prompt}],
-    }
+def _call_ai(system_prompt: str, user_prompt: str,
+             model: str = "claude-haiku-4-5-20251001",
+             max_tokens: int = 2000) -> str:
+    """Claude 또는 Gemini API 통합 호출."""
     try:
-        resp = requests.post(
-            "https://api.anthropic.com/v1/messages",
-            headers=headers,
-            json=payload,
-            timeout=60,
-        )
-        resp.raise_for_status()
-        data = resp.json()
-        return data["content"][0]["text"]
+        if model in _GEMINI_MODELS:
+            # ── Gemini ──────────────────────────────
+            if not GEMINI_API_KEY:
+                return "⚠️ GEMINI_API_KEY가 없습니다. secrets.json을 확인해주세요."
+            gmodel = _GEMINI_ID_MAP[model]
+            url = (
+                f"https://generativelanguage.googleapis.com/v1beta/models/"
+                f"{gmodel}:generateContent?key={GEMINI_API_KEY}"
+            )
+            payload = {
+                "system_instruction": {"parts": [{"text": system_prompt}]},
+                "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
+                "generationConfig": {"maxOutputTokens": max_tokens},
+            }
+            resp = requests.post(url, json=payload, timeout=60)
+            resp.raise_for_status()
+            return resp.json()["candidates"][0]["content"]["parts"][0]["text"]
+        else:
+            # ── Claude ──────────────────────────────
+            if not ANTHROPIC_API_KEY:
+                return "⚠️ ANTHROPIC_API_KEY가 없습니다. secrets.json을 확인해주세요."
+            headers = {
+                "x-api-key":         ANTHROPIC_API_KEY,
+                "anthropic-version": "2023-06-01",
+                "content-type":      "application/json",
+            }
+            payload = {
+                "model":      model,
+                "max_tokens": max_tokens,
+                "system":     system_prompt,
+                "messages":   [{"role": "user", "content": user_prompt}],
+            }
+            resp = requests.post(
+                "https://api.anthropic.com/v1/messages",
+                headers=headers,
+                json=payload,
+                timeout=60,
+            )
+            resp.raise_for_status()
+            return resp.json()["content"][0]["text"]
     except requests.exceptions.Timeout:
         return "⚠️ API 타임아웃. 잠시 후 다시 시도해주세요."
     except Exception as e:
         return f"⚠️ API 오류: {e}"
+
+
+# 하위 호환
+def _call_claude(system_prompt: str, user_prompt: str,
+                 model: str = "claude-haiku-4-5-20251001",
+                 max_tokens: int = 2000) -> str:
+    return _call_ai(system_prompt, user_prompt, model, max_tokens)
 
 
 def _get_latest_regime() -> dict:
@@ -233,13 +257,25 @@ with tab1:
     st.subheader("🧠 시스템 분석")
     st.caption("현재 DB 데이터를 기반으로 Claude가 실시간 분석을 제공합니다.")
 
+    _MODEL_OPTIONS = []
+    _MODEL_LABELS  = {}
+    if ANTHROPIC_API_KEY:
+        _MODEL_OPTIONS += ["claude-haiku-4-5-20251001", "claude-sonnet-4-6"]
+        _MODEL_LABELS.update({
+            "claude-haiku-4-5-20251001": "⚡ Claude Haiku 4.5 (빠름 / 저비용 ★추천)",
+            "claude-sonnet-4-6":         "🧠 Claude Sonnet 4.6 (정밀 / 고품질)",
+        })
+    if GEMINI_API_KEY:
+        _MODEL_OPTIONS += ["gemini-flash", "gemini-pro"]
+        _MODEL_LABELS.update({
+            "gemini-flash": "✨ Gemini 3 Flash (빠름)",
+            "gemini-pro":   "💎 Gemini 3.1 Pro (정확)",
+        })
+
     model_choice = st.selectbox(
         "분석 모델",
-        ["claude-haiku-4-5-20251001", "claude-sonnet-4-6"],
-        format_func=lambda x: {
-            "claude-haiku-4-5-20251001": "Haiku 4.5 (빠름 / 저비용 ★추천)",
-            "claude-sonnet-4-6":         "Sonnet 4.6 (정밀 / 고품질)",
-        }.get(x, x),
+        _MODEL_OPTIONS,
+        format_func=lambda x: _MODEL_LABELS.get(x, x),
         key="ai_model"
     )
 
