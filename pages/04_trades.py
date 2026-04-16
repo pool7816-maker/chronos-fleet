@@ -1193,6 +1193,28 @@ if is_tab4:
         con.commit()
         con.close()
 
+    def _delete_verdicts(ids: list[int]) -> None:
+        """id 목록으로 prediction_verdict 행 삭제."""
+        if not ids:
+            return
+        con = get_connection()
+        con.execute(
+            f"DELETE FROM prediction_verdict WHERE id IN ({','.join('?' * len(ids))})",
+            ids,
+        )
+        con.commit()
+        con.close()
+
+    def _update_verdict_fields(row_id: int, verdict: str, actual_value: str) -> None:
+        """verdict / actual_value 필드만 수정."""
+        con = get_connection()
+        con.execute(
+            "UPDATE prediction_verdict SET verdict=?, actual_value=? WHERE id=?",
+            (verdict, actual_value, row_id),
+        )
+        con.commit()
+        con.close()
+
     # prediction_verdict UNIQUE 제약 보장 (마이그레이션)
     try:
         con_pv = get_connection()
@@ -1585,24 +1607,68 @@ if is_tab4:
                 del st.session_state[_AI_SK]
                 st.rerun()
 
-    # ── 저장된 판정 현황 (읽기전용) ─────────────────────────────────
+    # ── 저장된 판정 현황 (수정/삭제 가능) ──────────────────────────
     st.markdown("---")
     _saved_all = _load_verdicts(period_key)
     if not _saved_all.empty:
         with st.expander(f"📋 저장된 판정 현황 ({len(_saved_all)}건)", expanded=False):
-            _disp = _saved_all.copy()
-            _disp["verdict"] = _disp["verdict"].map(VERDICT_LABELS).fillna(_disp["verdict"])
-            st.dataframe(
-                _disp[["source_type", "predict_date", "verdict", "actual_value", "prediction_text"]].rename(columns={
-                    "source_type":      "유형",
-                    "predict_date":     "예측일",
-                    "verdict":          "판정",
-                    "actual_value":     "실제결과",
-                    "prediction_text":  "예측내용",
-                }),
+            st.caption("판정·실제결과 수정 후 💾 저장, 체크박스 선택 후 🗑️ 삭제")
+
+            _edit_df = _saved_all[["id", "source_type", "predict_date", "verdict", "actual_value", "prediction_text"]].copy()
+            _edit_df.insert(0, "삭제", False)
+
+            _edited_saved = st.data_editor(
+                _edit_df,
+                column_config={
+                    "삭제":             st.column_config.CheckboxColumn("🗑️", width="small"),
+                    "id":               st.column_config.NumberColumn("ID", disabled=True, width="small"),
+                    "source_type":      st.column_config.TextColumn("유형", disabled=True, width="small"),
+                    "predict_date":     st.column_config.TextColumn("예측일", disabled=True, width="small"),
+                    "verdict":          st.column_config.SelectboxColumn(
+                        "판정",
+                        options=list(VERDICT_LABELS.keys()),
+                        required=True,
+                        width="small",
+                    ),
+                    "actual_value":     st.column_config.TextColumn("실제결과", width="medium"),
+                    "prediction_text":  st.column_config.TextColumn("예측내용", disabled=True, width="large"),
+                },
                 use_container_width=True,
                 hide_index=True,
+                key=f"saved_verdict_editor_{period_key}",
             )
+
+            sv_col1, sv_col2 = st.columns(2)
+            with sv_col1:
+                if st.button("💾 수정 저장", use_container_width=True, key="saved_verdict_save"):
+                    _mod_cnt = 0
+                    for _, er in _edited_saved.iterrows():
+                        if er.get("삭제"):
+                            continue
+                        _orig_row = _saved_all[_saved_all["id"] == er["id"]]
+                        if _orig_row.empty:
+                            continue
+                        _orig = _orig_row.iloc[0]
+                        if er["verdict"] != _orig["verdict"] or str(er.get("actual_value","") or "") != str(_orig.get("actual_value","") or ""):
+                            _update_verdict_fields(int(er["id"]), er["verdict"], str(er.get("actual_value","") or ""))
+                            _mod_cnt += 1
+                    if _mod_cnt:
+                        _notify(f"✅ {_mod_cnt}건 수정 완료")
+                        st.rerun()
+                    else:
+                        st.info("변경된 항목이 없습니다.")
+
+            with sv_col2:
+                _to_delete = _edited_saved[_edited_saved["삭제"] == True]
+                if st.button(
+                    f"🗑️ 선택 삭제 ({len(_to_delete)}건)",
+                    disabled=(len(_to_delete) == 0),
+                    use_container_width=True,
+                    key="saved_verdict_delete",
+                ):
+                    _delete_verdicts([int(i) for i in _to_delete["id"].tolist()])
+                    _notify(f"🗑️ {len(_to_delete)}건 삭제 완료")
+                    st.rerun()
 
     st.markdown("---")
 
