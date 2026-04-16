@@ -269,6 +269,16 @@ if is_tab1:
         }
         trade_type = st.selectbox("매매 유형 (필수)", TRADE_TYPE_OPTIONS)
 
+        # 신규투자 선택 시만 표시
+        is_new_deposit = False
+        if trade_type == "신규투자 — 입금한 돈 운용 (INVEST)":
+            is_new_deposit = st.checkbox(
+                "💰 이 매수가 외부 신규 입금 자금입니다 (BM 미러링용 현금입금 자동 생성)",
+                value=True,
+                help="체크 시 별도 현금 입금 기록 없이 BM이 자동으로 같은 금액을 매수합니다. "
+                     "기존 SGOV/현금 재배치라면 체크 해제.",
+            )
+
         submitted = st.form_submit_button("💾 매매 저장")
         if submitted:
             final_ticker = ticker_custom.strip().upper() if ticker_select == "✏️ 직접 입력" else ticker_select
@@ -282,7 +292,7 @@ if is_tab1:
                 type_tag = TRADE_TYPE_MAP.get(trade_type, "")
                 final_memo = f"[{type_tag}] {memo}".strip() if type_tag else memo
                 con = get_connection()
-                
+
                 # 1. 주식 매매 본거래 기록
                 con.execute("""
                     INSERT INTO trades (date, ticker, action, quantity, price, amount_krw, memo)
@@ -291,19 +301,28 @@ if is_tab1:
                     trade_date.isoformat(), final_ticker, action,
                     quantity, price_usd, amount_krw, final_memo
                 ))
-                
-                # 2. [Auto-CASH Sync] 현금 연동 기록 몰래 추가
+
+                # 2. [자동현금동기화] — 기존 현금 잔고 차감
                 cash_action = "SELL" if action == "BUY" else "BUY"
                 cash_qty_usd = quantity * price_usd
                 auto_cash_memo = f"[자동현금동기화] {final_ticker} {action} ({type_tag})"
-                
                 con.execute("""
                     INSERT INTO trades (date, ticker, action, quantity, price, amount_krw, memo)
                     VALUES (?, 'CASH', ?, ?, 1.0, ?, ?)
                 """, (
                     trade_date.isoformat(), cash_action, cash_qty_usd, amount_krw, auto_cash_memo
                 ))
-                
+
+                # 3. 신규 입금 체크 시 → [현금]입금 자동 생성 (BM 트리거)
+                if is_new_deposit and action == "BUY":
+                    con.execute("""
+                        INSERT INTO trades (date, ticker, action, quantity, price, amount_krw, memo)
+                        VALUES (?, 'CASH', 'BUY', ?, 1.0, ?, ?)
+                    """, (
+                        trade_date.isoformat(), cash_qty_usd, amount_krw,
+                        f"[현금]입금 | 신규투자 자동생성 ({final_ticker} {quantity}주)"
+                    ))
+
                 con.commit()
                 con.close()
 
