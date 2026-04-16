@@ -212,6 +212,29 @@ if is_tab1:
     # 직접 입력 옵션 추가
     TICKER_OPTIONS = ALL_TICKERS + ["✏️ 직접 입력"]
 
+    TRADE_TYPE_OPTIONS = [
+        "선택 (필수)",
+        "신규투자 — 입금한 돈 운용 (INVEST)",
+        "비중조절 — 기존 자산 간 이동 (REBAL)",
+        "종목교체 — 역할 동일 종목 변경 (REPLACE)",
+    ]
+    TRADE_TYPE_MAP = {
+        "신규투자 — 입금한 돈 운용 (INVEST)": "INVEST",
+        "비중조절 — 기존 자산 간 이동 (REBAL)": "REBAL",
+        "종목교체 — 역할 동일 종목 변경 (REPLACE)": "REPLACE",
+    }
+    trade_type = st.selectbox("매매 유형 (필수)", TRADE_TYPE_OPTIONS)
+
+    # 신규투자 선택 시만 즉시 표시 (form 밖이므로 선택 즉시 반응)
+    is_new_deposit = False
+    if trade_type == "신규투자 — 입금한 돈 운용 (INVEST)":
+        is_new_deposit = st.checkbox(
+            "💰 이 매수가 외부 신규 입금 자금입니다 (BM 미러링용 현금입금 자동 생성)",
+            value=True,
+            help="체크 시 별도 현금 입금 기록 없이 BM이 자동으로 같은 금액을 매수합니다. "
+                 "기존 SGOV/현금 재배치라면 체크 해제.",
+        )
+
     with st.form("form_trade"):
         col1, col2, col3 = st.columns(3)
 
@@ -255,29 +278,6 @@ if is_tab1:
                 if prefill else ""
             )
         )
-
-        TRADE_TYPE_OPTIONS = [
-            "선택 (필수)",
-            "신규투자 — 입금한 돈 운용 (INVEST)",
-            "비중조절 — 기존 자산 간 이동 (REBAL)",
-            "종목교체 — 역할 동일 종목 변경 (REPLACE)",
-        ]
-        TRADE_TYPE_MAP = {
-            "신규투자 — 입금한 돈 운용 (INVEST)": "INVEST",
-            "비중조절 — 기존 자산 간 이동 (REBAL)": "REBAL",
-            "종목교체 — 역할 동일 종목 변경 (REPLACE)": "REPLACE",
-        }
-        trade_type = st.selectbox("매매 유형 (필수)", TRADE_TYPE_OPTIONS)
-
-        # 신규투자 선택 시만 표시
-        is_new_deposit = False
-        if trade_type == "신규투자 — 입금한 돈 운용 (INVEST)":
-            is_new_deposit = st.checkbox(
-                "💰 이 매수가 외부 신규 입금 자금입니다 (BM 미러링용 현금입금 자동 생성)",
-                value=True,
-                help="체크 시 별도 현금 입금 기록 없이 BM이 자동으로 같은 금액을 매수합니다. "
-                     "기존 SGOV/현금 재배치라면 체크 해제.",
-            )
 
         submitted = st.form_submit_button("💾 매매 저장")
         if submitted:
