@@ -178,6 +178,20 @@ if "_pending_toast" in st.session_state:
 
 if is_tab1:
 
+    # ── 최신 원달러 환율 자동 조회 ──────────────────────────────────────
+    # market_indicators 테이블에서 가장 최근 USD/KRW 값을 읽어 폼 기본값으로 사용
+    _default_fx = 1400.0
+    try:
+        _fx_con = get_connection()
+        _fx_row = _fx_con.execute(
+            "SELECT value FROM market_indicators WHERE keyword='USD/KRW' ORDER BY date DESC LIMIT 1"
+        ).fetchone()
+        if _fx_row and _fx_row[0]:
+            _default_fx = round(float(_fx_row[0]), 0)
+        _fx_con.close()
+    except Exception:
+        pass
+
     # ── 대시보드 연동 배너 ───────────────────
     prefill = st.session_state.get("trade_prefill", {})
     if prefill:
@@ -224,7 +238,7 @@ if is_tab1:
 
         with col3:
             price_usd = st.number_input("체결가 (USD)", min_value=0.0, step=0.01, value=0.0)
-            fx_rate   = st.number_input("환율 (원/달러)", min_value=0.0, step=1.0, value=1500.0)
+            fx_rate   = st.number_input("환율 (원/달러)", min_value=0.0, step=1.0, value=_default_fx)
 
         # 직접 입력 처리
         ticker_custom = ""
@@ -323,7 +337,7 @@ if is_tab1:
             cash_type   = st.selectbox("유형", ["입금(원화→달러)", "출금(달러→원화)", "원화 입금", "원화 출금"])
         with col2:
             cash_amount_krw = st.number_input("원화 금액 (원)", min_value=0, step=10000, value=0)
-            cash_fx         = st.number_input("환율", min_value=0.0, step=1.0, value=1500.0, key="cash_fx")
+            cash_fx         = st.number_input("환율", min_value=0.0, step=1.0, value=_default_fx, key="cash_fx")
         with col3:
             cash_amount_usd = st.number_input("달러 금액 (USD)", min_value=0.0, step=1.0, value=0.0)
             cash_memo       = st.text_input("메모", key="cash_memo")
@@ -349,6 +363,62 @@ if is_tab1:
                 con.commit()
                 con.close()
                 _notify(f"✅ 현금 기록 완료: {cash_type} {krw_val:,.0f}원", icon="✅")
+                st.rerun()
+
+    st.markdown("---")
+
+    # ══════════════════════════════════════════
+    # ③ 위성 계좌 (Fun) 매매
+    # ══════════════════════════════════════════
+
+    st.subheader("🛸 위성 계좌 (Fun) 매매")
+    st.caption("개별주/코인 등 위성 계좌 매매. Hard Cap 5% 적용. [SATELLITE] 태그로 구분됩니다.")
+
+    with st.form("form_satellite"):
+        col1, col2, col3 = st.columns(3)
+        with col1:
+            sat_date   = st.date_input("날짜", value=date.today(), key="sat_date")
+            sat_ticker = st.text_input("티커 (예: CRWD, ISRG, BTC)", key="sat_ticker")
+        with col2:
+            sat_action   = st.selectbox("매수/매도", ["BUY", "SELL"], key="sat_action")
+            sat_quantity = st.number_input("수량", min_value=0.0, step=0.01, value=0.0, key="sat_qty")
+        with col3:
+            sat_price = st.number_input("체결가 (USD)", min_value=0.0, step=0.01, value=0.0, key="sat_price")
+            sat_fx    = st.number_input("환율", min_value=0.0, step=1.0, value=_default_fx, key="sat_fx")
+            sat_memo  = st.text_input("메모", key="sat_memo")
+
+        sat_amount_krw = sat_quantity * sat_price * sat_fx
+        st.markdown(f"**원화 금액: {sat_amount_krw:,.0f}원**")
+
+        submitted_sat = st.form_submit_button("💾 위성 매매 저장")
+        if submitted_sat:
+            if not sat_ticker.strip():
+                st.error("티커를 입력해주세요.")
+            elif sat_quantity <= 0 or sat_price <= 0:
+                st.error("수량과 체결가를 입력해주세요.")
+            else:
+                con = get_connection()
+                sat_clean_ticker = sat_ticker.strip().upper()
+                con.execute("""
+                    INSERT INTO trades (date, ticker, action, quantity, price, amount_krw, memo)
+                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                """, (
+                    sat_date.isoformat(), sat_clean_ticker, sat_action,
+                    sat_quantity, sat_price, sat_amount_krw,
+                    f"[SATELLITE] {sat_memo}"
+                ))
+                sat_cash_action  = "SELL" if sat_action == "BUY" else "BUY"
+                sat_cash_qty_usd = sat_quantity * sat_price
+                con.execute("""
+                    INSERT INTO trades (date, ticker, action, quantity, price, amount_krw, memo)
+                    VALUES (?, 'CASH', ?, ?, 1.0, ?, ?)
+                """, (
+                    sat_date.isoformat(), sat_cash_action, sat_cash_qty_usd, sat_amount_krw,
+                    f"[자동현금동기화] 위성({sat_clean_ticker}) {sat_action}"
+                ))
+                con.commit()
+                con.close()
+                _notify(f"✅ 위성 매매 저장: {sat_action} {sat_ticker} {sat_quantity}주 @ ${sat_price}", icon="✅")
                 st.rerun()
 
     st.markdown("---")
@@ -1505,71 +1575,7 @@ if is_tab5:
     st.subheader("⚖️ 포트폴리오 현황")
 
     # ══════════════════════════════════════════
-    # ① 위성 계좌 매매 입력
-    # ══════════════════════════════════════════
-
-    st.subheader("🛸 위성 계좌 (Fun) 매매")
-    st.caption("개별주/코인 등 위성 계좌 매매. Hard Cap 5% 적용. [SATELLITE] 태그로 구분됩니다.")
-
-    with st.form("form_satellite"):
-        col1, col2, col3 = st.columns(3)
-        with col1:
-            sat_date   = st.date_input("날짜", value=date.today(), key="sat_date")
-            sat_ticker = st.text_input("티커 (예: CRWD, ISRG, BTC)", key="sat_ticker")
-        with col2:
-            sat_action   = st.selectbox("매수/매도", ["BUY", "SELL"], key="sat_action")
-            sat_quantity = st.number_input("수량", min_value=0.0, step=0.01, value=0.0, key="sat_qty")
-        with col3:
-            sat_price = st.number_input("체결가 (USD)", min_value=0.0, step=0.01, value=0.0, key="sat_price")
-            sat_fx    = st.number_input("환율", min_value=0.0, step=1.0, value=1500.0, key="sat_fx")
-            sat_memo  = st.text_input("메모", key="sat_memo")
-
-        sat_amount_krw = sat_quantity * sat_price * sat_fx
-        st.markdown(f"**원화 금액: {sat_amount_krw:,.0f}원**")
-
-        submitted_sat = st.form_submit_button("💾 위성 매매 저장")
-        if submitted_sat:
-            if not sat_ticker.strip():
-                st.error("티커를 입력해주세요.")
-            elif sat_quantity <= 0 or sat_price <= 0:
-                st.error("수량과 체결가를 입력해주세요.")
-            else:
-                con = get_connection()
-                
-                # 1. 위성 계좌 본거래 기록
-                sat_clean_ticker = sat_ticker.strip().upper()
-                con.execute("""
-                    INSERT INTO trades (date, ticker, action, quantity, price, amount_krw, memo)
-                    VALUES (?, ?, ?, ?, ?, ?, ?)
-                """, (
-                    sat_date.isoformat(),
-                    sat_clean_ticker,
-                    sat_action,
-                    sat_quantity, sat_price, sat_amount_krw,
-                    f"[SATELLITE] {sat_memo}"
-                ))
-                
-                # 2. [Auto-CASH Sync] 현금 연동 기록 몰래 추가
-                sat_cash_action = "SELL" if sat_action == "BUY" else "BUY"
-                sat_cash_qty_usd = sat_quantity * sat_price
-                sat_auto_cash_memo = f"[자동현금동기화] 위성({sat_clean_ticker}) {sat_action}"
-                
-                con.execute("""
-                    INSERT INTO trades (date, ticker, action, quantity, price, amount_krw, memo)
-                    VALUES (?, 'CASH', ?, ?, 1.0, ?, ?)
-                """, (
-                    sat_date.isoformat(), sat_cash_action, sat_cash_qty_usd, sat_amount_krw, sat_auto_cash_memo
-                ))
-                
-                con.commit()
-                con.close()
-                _notify(f"✅ 위성 매매 저장: {sat_action} {sat_ticker} {sat_quantity}주 @ ${sat_price}", icon="✅")
-                st.rerun()
-
-    st.markdown("---")
-
-    # ══════════════════════════════════════════
-    # ② 현재 비중 역산 (trades 기반)
+    # ① 현재 비중 역산 (trades 기반)
     # ══════════════════════════════════════════
 
     st.subheader("⚖️ 현재 비중 (매매 기록 기반 역산)")
@@ -1592,6 +1598,23 @@ if is_tab5:
         """)
         prices = {r[0]: r[1] for r in cur2.fetchall()}
         con.close()
+
+        # ── 위성 티커 현재가 동적 조회 ─────────────────────────────────────
+        # portfolio_etf에 없는 위성 종목(CRWD/ISRG/GOOGL 등)은 yfinance로 실시간 조회
+        _sat_needed = [
+            r[0] for r in holdings_raw
+            if r[1] and r[1] > 0 and r[0] not in prices and r[0] != "CASH"
+        ]
+        if _sat_needed:
+            import yfinance as yf
+            with st.spinner(f"위성 현재가 조회 중 ({', '.join(_sat_needed)})..."):
+                for _t in _sat_needed:
+                    try:
+                        _h = yf.Ticker(_t).history(period="2d")
+                        if not _h.empty:
+                            prices[_t] = float(_h["Close"].iloc[-1])
+                    except Exception:
+                        pass
 
         if holdings_raw:
             target_map    = {p["ticker"]: p["weight"] * 100 for p in PORTFOLIO_TICKERS}
