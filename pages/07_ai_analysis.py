@@ -672,7 +672,7 @@ with tab2:
                                    "report_type", "conflict_flag"]].copy()
                 df_disp.columns = ["ID", "날짜", "출처", "유형", "충돌"]
                 df_disp["충돌"] = df_disp["충돌"].map({0: "✅", 1: "⚠️ 충돌"})
-                st.dataframe(df_disp, use_container_width=True, hide_index=True)
+                st.dataframe(df_disp, width='stretch', hide_index=True)
 
                 st.markdown("**상세 보기**")
                 sel_id = st.number_input("ID", min_value=1, step=1, key="intel_sel_id")

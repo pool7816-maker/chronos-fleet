@@ -202,7 +202,7 @@ else:
                 s[idx.index("리밸런싱(USD)")] = "color: #1D9E75" if rv > 0 else ("color: #D85A30" if rv < 0 else "")
             except (TypeError, ValueError): pass
             return s
-        st.dataframe(df.style.apply(_style_row, axis=1), use_container_width=True, hide_index=True)
+        st.dataframe(df.style.apply(_style_row, axis=1), width='stretch', hide_index=True)
 
     for group in PORTFOLIO_GROUPS:
         rows = [r for r in _build_group_rows(group["tickers"]) if r["수량"] != "-"]
@@ -502,7 +502,7 @@ try:
             fig.update_layout(yaxis_title="누적 수익률 지수 (시작=100)", height=380, margin=dict(l=40, r=20, t=20, b=20),
                               plot_bgcolor="rgba(0,0,0,0)", paper_bgcolor="rgba(0,0,0,0)", xaxis=dict(gridcolor="#f0f0f0"),
                               yaxis=dict(gridcolor="#f0f0f0"), legend=dict(orientation="h", y=-0.15), hovermode="x unified")
-            st.plotly_chart(fig, use_container_width=True)
+            st.plotly_chart(fig, width='stretch')
 
 except Exception as e:
     st.error(f"BM 비교 실패: {e}")
@@ -527,7 +527,7 @@ if pct_map:
     fig.add_hline(y=-5, line_dash="dash", line_color="#D85A30", annotation_text=" -5% 밴드")
     fig.update_layout(title="현재 비중 - 목표 비중 (±5% 밴드)", yaxis_title="차이(%)", height=320,
                       margin=dict(l=40, r=20, t=40, b=20), plot_bgcolor="rgba(0,0,0,0)", paper_bgcolor="rgba(0,0,0,0)")
-    st.plotly_chart(fig, use_container_width=True)
+    st.plotly_chart(fig, width='stretch')
 else:
     st.info("비중 데이터가 없습니다. 04_trades에서 매매를 입력해주세요.")
 
@@ -562,7 +562,7 @@ try:
             fig2.add_hline(y=0.40, line_dash="dash", line_color="#BA7517", annotation_text=" 주의(0.40)")
             fig2.update_layout(yaxis_title="상관계수", yaxis_range=[-1.1, 1.1], height=300,
                                margin=dict(l=40, r=20, t=40, b=20), plot_bgcolor="rgba(0,0,0,0)", paper_bgcolor="rgba(0,0,0,0)")
-            st.plotly_chart(fig2, use_container_width=True)
+            st.plotly_chart(fig2, width='stretch')
 
             def _color_corr(val):
                 try:
@@ -573,6 +573,6 @@ try:
                 except (TypeError, ValueError): pass
                 return ""
             styled_corr = corr_df.style.map(_color_corr, subset=["21일", "63일", "252일"]).format("{:.3f}", subset=["21일", "63일", "252일"]).set_properties(**{"text-align": "center"})
-            st.dataframe(styled_corr, use_container_width=True, hide_index=True)
+            st.dataframe(styled_corr, width='stretch', hide_index=True)
 except Exception as e:
     st.error(f"상관계수 로드 실패: {e}")

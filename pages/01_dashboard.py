@@ -727,7 +727,7 @@ try:
                     "props": [("font-size", "13px")]
                 }])
             )
-            st.dataframe(styled, use_container_width=True, hide_index=True)
+            st.dataframe(styled, width='stretch', hide_index=True)
             st.markdown("")
 
 except Exception as e:

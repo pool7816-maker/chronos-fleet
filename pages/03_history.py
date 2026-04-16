@@ -200,7 +200,7 @@ with tab1:
             xaxis=dict(gridcolor="#f0f0f0"),
             yaxis=dict(gridcolor="#f0f0f0"),
         )
-        st.plotly_chart(fig, use_container_width=True)
+        st.plotly_chart(fig, width='stretch')
 
     st.markdown("---")
 
@@ -240,7 +240,7 @@ with tab1:
                 plot_bgcolor="rgba(0,0,0,0)",
                 paper_bgcolor="rgba(0,0,0,0)",
             )
-            st.plotly_chart(fig_mdd, use_container_width=True)
+            st.plotly_chart(fig_mdd, width='stretch')
         else:
             st.caption("QQQ MDD 데이터 없음")
     except Exception as e:
@@ -294,7 +294,7 @@ with tab2:
             paper_bgcolor="rgba(0,0,0,0)",
             legend=dict(x=1.01, y=1),
         )
-        st.plotly_chart(fig_regime, use_container_width=True)
+        st.plotly_chart(fig_regime, width='stretch')
 
         # VIX 오버레이
         st.markdown("**📊 VIX 트렌드 오버레이**")
@@ -318,7 +318,7 @@ with tab2:
                 plot_bgcolor="rgba(0,0,0,0)",
                 paper_bgcolor="rgba(0,0,0,0)",
             )
-            st.plotly_chart(fig_vix, use_container_width=True)
+            st.plotly_chart(fig_vix, width='stretch')
 
         # 레짐 로그 테이블
         st.markdown("**📋 레짐 판정 기록**")
@@ -333,7 +333,7 @@ with tab2:
         df_show["date"] = df_show["date"].dt.strftime("%Y-%m-%d")
         df_show.columns = ["날짜", "레짐", "발동룰", "QQQ MDD", "VIX", "거시신호", "VIX기상", "기어"]
         st.dataframe(df_show.sort_values("날짜", ascending=False),
-                     use_container_width=True, hide_index=True)
+                     width='stretch', hide_index=True)
 
 
 # ══════════════════════════════════════════════
@@ -418,7 +418,7 @@ with tab3:
         xaxis=dict(gridcolor="#f0f0f0"),
         legend=dict(x=1.01, y=1),
     )
-    st.plotly_chart(fig_corr, use_container_width=True)
+    st.plotly_chart(fig_corr, width='stretch')
 
     # 최신 상관계수 요약 테이블
     st.markdown("**📊 최신 상관계수 요약**")
@@ -449,7 +449,7 @@ with tab3:
                 .format("{:.3f}", subset=["21일", "63일", "252일"])
                 .set_properties(**{"text-align": "center"})
             )
-            st.dataframe(styled, use_container_width=True, hide_index=True)
+            st.dataframe(styled, width='stretch', hide_index=True)
         else:
             st.caption("상관계수 데이터 없음")
     except Exception as e:
@@ -519,7 +519,7 @@ with tab4:
         if uploaded:
             try:
                 df_csv = pd.read_csv(uploaded)
-                st.dataframe(df_csv.head(10), use_container_width=True)
+                st.dataframe(df_csv.head(10), width='stretch')
                 st.markdown(f"총 {len(df_csv)}행 감지")
 
                 if st.button("💾 전체 저장", key="t4_save_csv"):
@@ -552,6 +552,6 @@ with tab4:
         con.close()
         if not df_recent.empty:
             df_recent.columns = ["날짜", "키워드", "값", "저장시각"]
-            st.dataframe(df_recent, use_container_width=True, hide_index=True)
+            st.dataframe(df_recent, width='stretch', hide_index=True)
     except Exception as e:
         st.error(f"최근 지표 로드 실패: {e}")

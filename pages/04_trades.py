@@ -536,7 +536,7 @@ if is_tab1:
                 return ""
 
             styled = df.style.map(_color_action, subset=["액션"])
-            st.dataframe(styled, use_container_width=True, hide_index=True)
+            st.dataframe(styled, width='stretch', hide_index=True)
             st.caption(f"총 {len(rows)}건 표시")
         else:
             st.info("해당 조건의 매매 기록이 없습니다.")
@@ -661,7 +661,7 @@ if is_tab1:
                 col_btn1, col_btn2 = st.columns(2)
                 
                 with col_btn1:
-                    if st.button("💾 위 내용으로 덮어쓰기 (수정)", use_container_width=True):
+                    if st.button("💾 위 내용으로 덮어쓰기 (수정)", width='stretch'):
                         # 최종 메모 생성 (유형 태그 결합)
                         final_memo = f"[{edit_type}] {edit_memo_text}".strip()
 
@@ -680,7 +680,7 @@ if is_tab1:
                     if st.button(
                         "🗑️ 영구 삭제",
                         type="primary",
-                        use_container_width=True,
+                        width='stretch',
                         disabled=not del_chk,
                     ):
                         if delete_trade(target_rowid):
@@ -691,7 +691,7 @@ if is_tab1:
                     
                     # --- v4.31 신규: 일지 작성 및 탭 강제 이동 ---
                     st.markdown("---")
-                    if st.button("🚀 이 매매 기록으로 지금 바로 일지 작성하기", use_container_width=True, type="secondary"):
+                    if st.button("🚀 이 매매 기록으로 지금 바로 일지 작성하기", width='stretch', type="secondary"):
                         # 1. 일지 탭으로 넘길 데이터 세팅
                         st.session_state["journal_prefill_trades"] = [target_rowid]
                         
@@ -798,7 +798,7 @@ if is_tab3:
                 format_func=lambda x: "— 없음" if x == "" else x,
             )
 
-            bc_submitted = st.form_submit_button("💾 저장", use_container_width=True)
+            bc_submitted = st.form_submit_button("💾 저장", width='stretch')
 
         if bc_submitted:
             if not bc_claim.strip():
@@ -882,7 +882,7 @@ if is_tab3:
             df_bc_show = df_bc_show.rename(columns={
                 "date":"날짜","title":"제목","core_claim":"핵심 주장","verify_date":"검증 예정일",
             })[["날짜","제목","핵심 주장","입장","검증 예정일","판정"]]
-            st.dataframe(df_bc_show, use_container_width=True, hide_index=True)
+            st.dataframe(df_bc_show, width='stretch', hide_index=True)
             st.caption(f"총 {len(df_bc_show)}건")
 
             # ── 🛠️ 상세 보기 및 편집/삭제 ────────────────────────────
@@ -992,7 +992,7 @@ if is_tab3:
 
                             eb1, eb2 = st.columns(2)
                             with eb1:
-                                if st.form_submit_button("💾 수정 저장", use_container_width=True):
+                                if st.form_submit_button("💾 수정 저장", width='stretch'):
                                     if update_broadcast(
                                         ef_id,
                                         title=e_title.strip(),
@@ -1009,7 +1009,7 @@ if is_tab3:
                                         st.error("저장 실패")
                             with eb2:
                                 if st.form_submit_button(
-                                    "🗑️ 영구 삭제", use_container_width=True, type="primary"
+                                    "🗑️ 영구 삭제", width='stretch', type="primary"
                                 ):
                                     if not e_del_confirm:
                                         st.error("삭제 확인 체크박스를 먼저 체크해주세요.")
@@ -1618,7 +1618,7 @@ if is_tab4:
         _run_ai = st.button(
             "🤖 AI 판정 실행",
             disabled=(_pending_total == 0),
-            use_container_width=True,
+            width='stretch',
             key="ai_batch_run",
         )
 
@@ -1679,14 +1679,14 @@ if is_tab4:
                 "actual_value": st.column_config.TextColumn("실제 결과"),
                 "reason":       st.column_config.TextColumn("판정 근거"),
             },
-            use_container_width=True,
+            width='stretch',
             hide_index=True,
             key="ai_batch_editor",
         )
 
         _save_col, _clear_col = st.columns(2)
         with _save_col:
-            if st.button("✅ 일괄 저장", use_container_width=True, key="ai_batch_save"):
+            if st.button("✅ 일괄 저장", width='stretch', key="ai_batch_save"):
                 _src_map: dict = {}
                 for _, r in df_sys.iterrows():
                     _src_map[("system", str(r["source_id"]))] = r
@@ -1716,7 +1716,7 @@ if is_tab4:
                 st.rerun()
 
         with _clear_col:
-            if st.button("🗑️ 결과 지우기", use_container_width=True, key="ai_batch_clear"):
+            if st.button("🗑️ 결과 지우기", width='stretch', key="ai_batch_clear"):
                 del st.session_state[_AI_SK]
                 st.rerun()
 
@@ -1746,14 +1746,14 @@ if is_tab4:
                     "actual_value":     st.column_config.TextColumn("실제결과", width="medium"),
                     "prediction_text":  st.column_config.TextColumn("예측내용", disabled=True, width="large"),
                 },
-                use_container_width=True,
+                width='stretch',
                 hide_index=True,
                 key=f"saved_verdict_editor_{period_key}",
             )
 
             sv_col1, sv_col2 = st.columns(2)
             with sv_col1:
-                if st.button("💾 수정 저장", use_container_width=True, key="saved_verdict_save"):
+                if st.button("💾 수정 저장", width='stretch', key="saved_verdict_save"):
                     _mod_cnt = 0
                     for _, er in _edited_saved.iterrows():
                         if er.get("삭제"):
@@ -1776,7 +1776,7 @@ if is_tab4:
                 if st.button(
                     f"🗑️ 선택 삭제 ({len(_to_delete)}건)",
                     disabled=(len(_to_delete) == 0),
-                    use_container_width=True,
+                    width='stretch',
                     key="saved_verdict_delete",
                 ):
                     _delete_verdicts([int(i) for i in _to_delete["id"].tolist()])
@@ -1886,7 +1886,7 @@ if is_tab4:
             height=100,
         )
 
-        if st.form_submit_button("💾 결산 저장", use_container_width=True):
+        if st.form_submit_button("💾 결산 저장", width='stretch'):
             from database import upsert_settlement
             if upsert_settlement(
                 period_type=period_type,
@@ -2011,7 +2011,7 @@ if is_tab5:
                     _calc_display(rows_port)
                     df_port = pd.DataFrame(rows_port)
                     styled_port = df_port.style.map(_color_diff_h, subset=["괴리율"])
-                    st.dataframe(styled_port, use_container_width=True, hide_index=True)
+                    st.dataframe(styled_port, width='stretch', hide_index=True)
                     st.caption("💡 '평단(참고)'은 전량 매도 후 재매수 이력이 있으면 부정확할 수 있습니다.")
 
                 # ── 위성 계좌 별도 표시 + Hard Cap 경고 ─
@@ -2031,7 +2031,7 @@ if is_tab5:
                         st.info(f"🛸 위성 합계: {sat_total_pct:.1f}% / Hard Cap 5.0% — 정상")
                     df_sat = pd.DataFrame(rows_satellite)
                     st.dataframe(df_sat.style.map(_color_diff_h, subset=["괴리율"]),
-                                 use_container_width=True, hide_index=True)
+                                 width='stretch', hide_index=True)
 
                 # ── portfolio_holdings 자동 저장 ──────
                 today_str = date.today().isoformat()
@@ -2170,7 +2170,7 @@ if is_tab5:
                 columns={"실현손익_표시": "실현손익"}
             )
             styled = df_show.style.map(_color_gain, subset=["실현손익"])
-            st.dataframe(styled, use_container_width=True, hide_index=True)
+            st.dataframe(styled, width='stretch', hide_index=True)
         else:
             st.info(f"{selected_year}년 실현 손익 내역이 없습니다.")
 
@@ -2477,7 +2477,7 @@ elif is_tab2:
             except Exception:
                 market_ctx = "{}"
 
-            submitted = st.form_submit_button("💾 일지 저장", use_container_width=True)
+            submitted = st.form_submit_button("💾 일지 저장", width='stretch')
 
             if submitted:
                 try:
@@ -2613,7 +2613,7 @@ elif is_tab2:
                 # 작성일 짧게
                 df_show["작성일"] = df_show["작성일"].str[:10]
 
-                st.dataframe(df_show, use_container_width=True, hide_index=True)
+                st.dataframe(df_show, width='stretch', hide_index=True)
                 st.caption(f"총 {len(df_show)}건")
 
                 # --- v4.32 업그레이드: 일지 관리(수정/삭제) Control Panel ---
@@ -2744,7 +2744,7 @@ elif is_tab2:
                                     st.markdown("<br>", unsafe_allow_html=True)
                                     eb1, eb2 = st.columns(2)
                                     with eb1:
-                                        if st.form_submit_button("💾 수정 내용 저장", use_container_width=True):
+                                        if st.form_submit_button("💾 수정 내용 저장", width='stretch'):
                                             from database import update_journal
                                             # body JSON 재생성
                                             e_body_parts = [
@@ -2765,7 +2765,7 @@ elif is_tab2:
                                                 _notify(f"✅ ID {target_id} 일지 수정 완료", icon="✅")
                                                 st.rerun()
                                     with eb2:
-                                        if st.form_submit_button("🗑️ 이 일지 영구 삭제", type="primary", use_container_width=True):
+                                        if st.form_submit_button("🗑️ 이 일지 영구 삭제", type="primary", width='stretch'):
                                             if not e_del_confirm:
                                                 st.error("삭제하려면 위 '삭제 확인' 체크박스를 먼저 체크해주세요.")
                                             else:

@@ -357,7 +357,7 @@ with tab1:
                         "Sortino": "{:.3f}",
                         "Calmar": "{:.3f}",
                     }),
-                    use_container_width=True,
+                    width='stretch',
                     hide_index=True
                 )
 
@@ -400,7 +400,7 @@ with tab1:
                     legend=dict(x=0, y=1),
                     hovermode="x unified",
                 )
-                st.plotly_chart(fig, use_container_width=True)
+                st.plotly_chart(fig, width='stretch')
 
                 # ── MDD 차트 ──────────────────────
                 st.markdown("**📉 MDD 차트**")
@@ -444,7 +444,7 @@ with tab1:
                     legend=dict(x=0, y=0),
                     hovermode="x unified",
                 )
-                st.plotly_chart(fig_mdd, use_container_width=True)
+                st.plotly_chart(fig_mdd, width='stretch')
 
         else:
             st.info("👈 왼쪽에서 비중을 설정하고 **백테스트 실행** 버튼을 눌러주세요.")
@@ -625,7 +625,7 @@ with tab2:
                     xaxis=dict(gridcolor="#f0f0f0"),
                     hovermode="x unified",
                 )
-                st.plotly_chart(fig_sim, use_container_width=True)
+                st.plotly_chart(fig_sim, width='stretch')
 
                 # 성과 요약
                 final_port = port_series.iloc[-1]
@@ -688,7 +688,7 @@ with tab3:
             paper_bgcolor="rgba(0,0,0,0)",
             yaxis=dict(range=[0.7, 0.85], gridcolor="#f0f0f0"),
         )
-        st.plotly_chart(fig_a, use_container_width=True)
+        st.plotly_chart(fig_a, width='stretch')
 
     st.markdown("---")
 
@@ -713,7 +713,7 @@ with tab3:
         ["신호3", "MOVE≥130 + HY≥5%",      "RSSB 10%축소 + EDV Max 20%", "채권위기 방어 ✅"],
     ]
     df_semi = pd.DataFrame(semi_data, columns=["신호", "발동 조건", "행동", "백테스트 검증"])
-    st.dataframe(df_semi, use_container_width=True, hide_index=True)
+    st.dataframe(df_semi, width='stretch', hide_index=True)
 
     st.markdown("---")
 
@@ -753,4 +753,4 @@ with tab3:
     ]
     df_port = pd.DataFrame(portfolio_data,
                            columns=["티커", "목표비중", "밴드", "역할"])
-    st.dataframe(df_port, use_container_width=True, hide_index=True)
+    st.dataframe(df_port, width='stretch', hide_index=True)
