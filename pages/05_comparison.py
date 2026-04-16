@@ -78,14 +78,47 @@ def _load_holdings_and_prices():
                 SUM(CASE WHEN action='SELL' THEN quantity ELSE 0 END) AS cash_usd_balance
             FROM trades WHERE ticker = 'CASH'
         """, con)
+        # 최신 원달러 환율
+        usdkrw_row = con.execute(
+            "SELECT value FROM market_indicators WHERE keyword='USD/KRW' ORDER BY date DESC LIMIT 1"
+        ).fetchone()
+        usdkrw_default = round(float(usdkrw_row[0]), 0) if usdkrw_row and usdkrw_row[0] else 1400.0
         con.close()
+
         cash_usd_db = float(cash_raw.iloc[0]["cash_usd_balance"] or 0) if not cash_raw.empty else 0.0
-        return holdings_raw, etf_data, holdings_pct, cash_usd_db
+
+        # ── 위성 티커 현재가 동적 조회 ─────────────────────────────────────
+        # portfolio_etf 에 없는 종목(CRWD, ISRG, GOOGL, NVDA 등)은 yfinance 실시간 조회
+        price_set = set(etf_data["ticker"].tolist()) if not etf_data.empty else set()
+        sat_tickers = [
+            r["ticker"] for _, r in holdings_raw.iterrows()
+            if r["net_qty"] and r["net_qty"] > 0
+            and r["ticker"] not in price_set
+            and r["ticker"] != "CASH"
+        ]
+        if sat_tickers:
+            import yfinance as yf
+            sat_rows = []
+            for t in sat_tickers:
+                try:
+                    h = yf.Ticker(t).history(period="2d")
+                    if not h.empty:
+                        sat_rows.append({
+                            "ticker": t,
+                            "price": float(h["Close"].iloc[-1]),
+                            "ret_1m": None, "ret_3m": None, "ret_6m": None, "mdd_52w": None,
+                        })
+                except Exception:
+                    pass
+            if sat_rows:
+                etf_data = pd.concat([etf_data, pd.DataFrame(sat_rows)], ignore_index=True)
+
+        return holdings_raw, etf_data, holdings_pct, cash_usd_db, usdkrw_default
     except Exception as e:
         st.error(f"데이터 로드 실패: {e}")
-        return pd.DataFrame(), pd.DataFrame(), pd.DataFrame()
+        return pd.DataFrame(), pd.DataFrame(), pd.DataFrame(), 0.0, 1400.0
 
-holdings_raw, etf_data, holdings_pct, cash_usd_db = _load_holdings_and_prices()
+holdings_raw, etf_data, holdings_pct, cash_usd_db, usdkrw_default = _load_holdings_and_prices()
 
 qty_map     = {r["ticker"]: r["net_qty"] for _, r in holdings_raw.iterrows()} if not holdings_raw.empty else {}
 avgbuy_map  = {r["ticker"]: r["avg_buy_usd"] for _, r in holdings_raw.iterrows()} if not holdings_raw.empty else {}
@@ -223,7 +256,7 @@ with col2:
     krw_cash = st.number_input("원화 현금 (원)", min_value=0, step=100000, key="cash_krw")
 with col3:
     usd_cash  = st.number_input("달러 현금 (USD)", min_value=0.0, step=100.0, value=float(cash_usd_db), key="cash_usd")
-    fx_rate   = st.number_input("환율 (원/달러)", min_value=0.0, step=1.0, value=1500.0, key="cash_fx")
+    fx_rate   = st.number_input("환율 (원/달러)", min_value=0.0, step=1.0, value=usdkrw_default, key="cash_fx")
 
 # 합계 계산 및 출력
 total_cash_krw = krw_cash + (usd_cash + sgov_usd) * fx_rate

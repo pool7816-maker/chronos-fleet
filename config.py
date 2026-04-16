@@ -150,13 +150,13 @@ CORR_GROUP = {
 
 BENCHMARKS = [
     # ① 가장 보편적 기준선 — 모든 전략의 공통어
-    {"name": "SPY_BM",  "tickers": {"SPY": 1.0},   "label_kr": "적립식 S&P500 (SPY 100%)",                "color": "#378ADD"},
+    {"name": "SPY_BM",  "tickers": {"SPY": 1.0},   "label_kr": "S&P500 (SPY 100%)",         "color": "#378ADD"},
     # ② 레버리지 + 자동 리밸런싱 단순 전략 — "방어 자산 다양성이 얼마나 유리한가?" 측정
     #    NTSX: S&P500 90% + 국채선물 60% = 총 150% 익스포져 (WisdomTree, 2018-09 상장)
-    {"name": "NTSX_BM", "tickers": {"NTSX": 1.0},  "label_kr": "적립식 NTSX (90/60 효율 레버리지)",        "color": "#1D9E75"},
+    {"name": "NTSX_BM", "tickers": {"NTSX": 1.0},  "label_kr": "NTSX (90/60 효율 레버리지)", "color": "#1D9E75"},
     # ③ 올웨더 리스크패리티 — 철학 동일, 2022년 -22.8% vs 이 전략 방어력 직접 비교
     #    RPAR: 무레버리지 리스크패리티 (Simplify, 2019-12 상장)
-    {"name": "RPAR_BM", "tickers": {"RPAR": 1.0},  "label_kr": "적립식 RPAR (올웨더 리스크패리티)",        "color": "#BA7517"},
+    {"name": "RPAR_BM", "tickers": {"RPAR": 1.0},  "label_kr": "RPAR (올웨더 리스크패리티)", "color": "#BA7517"},
 ]
 
 # ──────────────────────────────────────────────
