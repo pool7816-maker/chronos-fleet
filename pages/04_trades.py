@@ -1230,11 +1230,96 @@ if is_tab4:
     # ══════════════════════════════════════════════════════════════════
     # AI 일괄 판정 헬퍼
     # ══════════════════════════════════════════════════════════════════
-    def _call_ai_batch(items: list, model_key: str) -> list | None:
+    def _build_period_context(df: str, dt: str) -> str:
+        """기간 내 DB 데이터를 조회해 AI context 문자열로 반환."""
+        _lines = []
+        try:
+            _ctx_con = get_connection()
+
+            # 1. regime_log: 날짜별 VIX, macro, gear, action
+            _reg_rows = _ctx_con.execute("""
+                SELECT date, label, vix, macro_light, gear_state, action_items
+                FROM regime_log WHERE date BETWEEN ? AND ? ORDER BY date
+            """, (df, dt)).fetchall()
+            if _reg_rows:
+                _lines.append("■ 레짐 일지 (날짜|레짐|VIX|매크로|기어|액션):")
+                for _r in _reg_rows:
+                    try:
+                        _act = json.loads(_r[5] or "[]")
+                        _act_str = " / ".join(
+                            f"{a.get('action','')} {a.get('ticker','')} — {a.get('reason','')[:40]}"
+                            for a in _act
+                        )
+                    except Exception:
+                        _act_str = str(_r[5] or "")[:80]
+                    _lines.append(
+                        f"  {_r[0]} | {str(_r[1] or '')[:18]} | VIX {_r[2]} | "
+                        f"macro:{_r[3]} | gear:{_r[4]} | {_act_str}"
+                    )
+
+            # 2. portfolio_etf: QQQ/QLD 가격 + SMA 상태
+            _etf_rows = _ctx_con.execute("""
+                SELECT date, ticker, price, ret_1m, sma20_st, sma60_st
+                FROM portfolio_etf
+                WHERE ticker IN ('QQQ','QLD') AND date BETWEEN ? AND ?
+                ORDER BY date, ticker
+            """, (df, dt)).fetchall()
+            if _etf_rows:
+                _lines.append("■ QQQ/QLD 가격 추이:")
+                _prev_date = None
+                for _r in _etf_rows:
+                    if _r[0] != _prev_date:
+                        _prev_date = _r[0]
+                    _lines.append(
+                        f"  {_r[0]} {_r[1]}: ${_r[2]} (1M수익:{_r[3]}%) "
+                        f"SMA20:{_r[4]} SMA60:{_r[5]}"
+                    )
+
+            # 3. qqq_sma: 연속 상회일수
+            _sma_rows = _ctx_con.execute("""
+                SELECT date, current, diff_pct, consec_days, status
+                FROM qqq_sma WHERE date BETWEEN ? AND ? ORDER BY date
+            """, (df, dt)).fetchall()
+            if _sma_rows:
+                _lines.append("■ QQQ SMA20 연속 상회 추적:")
+                for _r in _sma_rows:
+                    _lines.append(
+                        f"  {_r[0]}: QQQ=${_r[1]} diff={_r[2]}% "
+                        f"연속{_r[3]}일 | {str(_r[4] or '')[:40]}"
+                    )
+
+            # 4. trade_journal: PART5(트리거) + PART8(사령관 리뷰)
+            _jnl_rows = _ctx_con.execute("""
+                SELECT date, body FROM trade_journal
+                WHERE date BETWEEN ? AND ? ORDER BY date
+            """, (df, dt)).fetchall()
+            if _jnl_rows:
+                _lines.append("■ 일지 PART5(트리거) + PART8(사령관 리뷰):")
+                for _date_val, _body_raw in _jnl_rows:
+                    try:
+                        _parts = json.loads(_body_raw or "[]")
+                        for _p in _parts:
+                            if _p.get("part") in ("PART5", "PART8"):
+                                _content = str(_p.get("content", ""))[:300]
+                                _lines.append(
+                                    f"  {_date_val} [{_p['part']}]: {_content}"
+                                )
+                    except Exception:
+                        pass
+
+            _ctx_con.close()
+        except Exception:
+            pass
+
+        return "\n".join(_lines)
+
+    def _call_ai_batch(items: list, model_key: str, context: str = "") -> list | None:
         """Claude 또는 Gemini API에 예측 항목 목록을 전송하고 판정 결과 JSON 배열을 반환."""
         import requests as _req
         import re as _re
         from database import get_anthropic_key as _gak, get_gemini_key as _ggk
+
+        _ctx_block = f"\n\n[기간 실제 데이터]\n{context}" if context else ""
 
         _sys_prompt = f"""당신은 크로노스 함대 투자 시스템의 예측 판정관입니다.
 오늘 날짜: {date.today().isoformat()}
@@ -1246,7 +1331,7 @@ if is_tab4:
 판정 기준:
 - correct: 예측이 실제로 맞았음
 - wrong: 예측이 실제로 틀렸음
-- pending: 아직 검증 시점이 아니거나 판단 불가"""
+- pending: 아직 검증 시점이 아니거나 판단 불가{_ctx_block}"""
 
         _user_content = json.dumps(items, ensure_ascii=False)
 
@@ -1533,9 +1618,12 @@ if is_tab4:
                 "date_to": date_to,
             })
 
+        with st.spinner(f"DB 컨텍스트 수집 중..."):
+            _period_ctx = _build_period_context(date_from, date_to)
+
         with st.spinner(f"AI 판정 중... ({len(_batch_items)}건)"):
             try:
-                _ai_results = _call_ai_batch(_batch_items, _ai_model)
+                _ai_results = _call_ai_batch(_batch_items, _ai_model, _period_ctx)
                 if _ai_results:
                     st.session_state[_AI_SK] = _ai_results
                 else:
