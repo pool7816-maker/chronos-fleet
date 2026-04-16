@@ -1206,6 +1206,57 @@ if is_tab4:
         pass
 
     # ══════════════════════════════════════════════════════════════════
+    # AI 일괄 판정 헬퍼
+    # ══════════════════════════════════════════════════════════════════
+    def _call_ai_batch(items: list, model_key: str) -> list | None:
+        """Claude API에 예측 항목 목록을 전송하고 판정 결과 JSON 배열을 반환."""
+        import requests as _req
+        import re as _re
+        from database import get_anthropic_key as _gak
+
+        _api_key = _gak()
+        if not _api_key:
+            return None
+
+        _MODEL_MAP = {
+            "claude-haiku": "claude-haiku-4-5-20251001",
+            "claude-sonnet": "claude-sonnet-4-6",
+        }
+        _sys_prompt = f"""당신은 크로노스 함대 투자 시스템의 예측 판정관입니다.
+오늘 날짜: {date.today().isoformat()}
+
+아래 예측 항목들을 검토하고, 각각에 대해 판정을 내려주세요.
+반드시 다음 JSON 배열 형식으로만 답변하세요 (다른 설명 불필요):
+[{{"source_type": "원래값", "source_id": "원래값", "verdict": "correct/wrong/pending", "actual_value": "실제결과 요약", "reason": "판정 근거 한 줄"}}]
+
+판정 기준:
+- correct: 예측이 실제로 맞았음
+- wrong: 예측이 실제로 틀렸음
+- pending: 아직 검증 시점이 아니거나 판단 불가"""
+
+        _headers = {
+            "x-api-key": _api_key,
+            "anthropic-version": "2023-06-01",
+            "content-type": "application/json",
+        }
+        _payload = {
+            "model": _MODEL_MAP.get(model_key, "claude-haiku-4-5-20251001"),
+            "max_tokens": 4000,
+            "system": _sys_prompt,
+            "messages": [{"role": "user", "content": json.dumps(items, ensure_ascii=False)}],
+        }
+        _resp = _req.post(
+            "https://api.anthropic.com/v1/messages",
+            headers=_headers,
+            json=_payload,
+            timeout=90,
+        )
+        _resp.raise_for_status()
+        _text = _resp.json()["content"][0]["text"]
+        _text = _re.sub(r"```(?:json)?", "", _text).strip().rstrip("`").strip()
+        return json.loads(_text)
+
+    # ══════════════════════════════════════════════════════════════════
     # STEP 1: 기간 선택
     # ══════════════════════════════════════════════════════════════════
     st.markdown("### 1️⃣ 기간 선택")
@@ -1448,6 +1499,154 @@ if is_tab4:
                         )
                         _notify("✅ 판정 저장 완료")
                         st.rerun()
+
+    # ── AI 일괄 판정 섹션 ────────────────────────────────────────────
+    _AI_SK = f"ai_batch_results_{period_key}"   # session_state 키
+
+    with st.expander("🤖 AI 일괄 판정", expanded=False):
+        # 판정 대기 중인 항목 수집
+        _existing_vd = _load_verdicts(period_key)
+
+        def _is_pending(df_cand: pd.DataFrame, stype: str) -> pd.DataFrame:
+            if df_cand.empty:
+                return pd.DataFrame()
+            pending_rows = []
+            for _, r in df_cand.iterrows():
+                sid = str(r["source_id"])
+                saved = _existing_vd[
+                    (_existing_vd["source_type"] == stype) &
+                    (_existing_vd["source_id"] == sid)
+                ]
+                if saved.empty or saved.iloc[0]["verdict"] == "pending":
+                    pending_rows.append(r)
+            return pd.DataFrame(pending_rows) if pending_rows else pd.DataFrame()
+
+        _pending_sys = _is_pending(df_sys, "system")
+        _pending_bc  = _is_pending(df_bc,  "broadcast")
+        _pending_total = len(_pending_sys) + len(_pending_bc)
+
+        ai_col1, ai_col2, ai_col3 = st.columns([2, 1, 1])
+        with ai_col1:
+            _ai_model = st.selectbox(
+                "AI 모델",
+                ["claude-haiku", "claude-sonnet"],
+                format_func=lambda x: {
+                    "claude-haiku":  "⚡ Claude Haiku (빠름)",
+                    "claude-sonnet": "🧠 Claude Sonnet (정확)",
+                }[x],
+                key="ai_batch_model",
+            )
+        with ai_col2:
+            st.metric("판정 대기", f"{_pending_total}건")
+        with ai_col3:
+            st.write("")
+            st.write("")
+            _run_ai = st.button(
+                "🤖 AI 판정 실행",
+                disabled=(_pending_total == 0),
+                use_container_width=True,
+                key="ai_batch_run",
+            )
+
+        if _run_ai:
+            # 항목 목록 구성
+            _batch_items = []
+            for _, r in _pending_sys.iterrows():
+                _batch_items.append({
+                    "source_type": "system",
+                    "source_id": str(r["source_id"]),
+                    "predict_date": str(r["predict_date"]),
+                    "prediction_text": str(r["prediction_text"]),
+                    "date_from": date_from,
+                    "date_to": date_to,
+                })
+            for _, r in _pending_bc.iterrows():
+                _batch_items.append({
+                    "source_type": "broadcast",
+                    "source_id": str(r["source_id"]),
+                    "predict_date": str(r["predict_date"]),
+                    "prediction_text": str(r["prediction_text"]),
+                    "date_from": date_from,
+                    "date_to": date_to,
+                })
+
+            with st.spinner(f"AI 판정 중... ({len(_batch_items)}건)"):
+                try:
+                    _ai_results = _call_ai_batch(_batch_items, _ai_model)
+                    if _ai_results:
+                        st.session_state[_AI_SK] = _ai_results
+                    else:
+                        st.error("API 키가 없거나 응답이 비어있습니다.")
+                except Exception as _e:
+                    st.error(f"AI 판정 오류: {_e}")
+
+        # 결과 미리보기 + 편집
+        if _AI_SK in st.session_state and st.session_state[_AI_SK]:
+            _res = st.session_state[_AI_SK]
+            st.caption(f"AI 판정 결과 {len(_res)}건 — 수정 후 일괄 저장하세요.")
+
+            _res_df = pd.DataFrame(_res)
+            # 필요한 컬럼 보장
+            for _col in ["source_type", "source_id", "verdict", "actual_value", "reason"]:
+                if _col not in _res_df.columns:
+                    _res_df[_col] = ""
+
+            _edited = st.data_editor(
+                _res_df[["source_type", "source_id", "verdict", "actual_value", "reason"]],
+                column_config={
+                    "source_type":  st.column_config.TextColumn("유형", disabled=True),
+                    "source_id":    st.column_config.TextColumn("ID",   disabled=True),
+                    "verdict":      st.column_config.SelectboxColumn(
+                        "판정",
+                        options=list(VERDICT_LABELS.keys()),
+                        required=True,
+                    ),
+                    "actual_value": st.column_config.TextColumn("실제 결과"),
+                    "reason":       st.column_config.TextColumn("판정 근거"),
+                },
+                use_container_width=True,
+                hide_index=True,
+                key="ai_batch_editor",
+            )
+
+            _save_col, _clear_col = st.columns(2)
+            with _save_col:
+                if st.button("✅ 일괄 저장", use_container_width=True, key="ai_batch_save"):
+                    # source_id → 원본 예측 텍스트 맵 구성
+                    _src_map: dict = {}
+                    for _, r in df_sys.iterrows():
+                        _src_map[("system", str(r["source_id"]))] = r
+                    for _, r in df_bc.iterrows():
+                        _src_map[("broadcast", str(r["source_id"]))] = r
+
+                    _saved_cnt = 0
+                    for _, er in _edited.iterrows():
+                        _key = (str(er["source_type"]), str(er["source_id"]))
+                        _orig = _src_map.get(_key)
+                        if _orig is None:
+                            continue
+                        _upsert_verdict(
+                            period_key=period_key,
+                            source_type=str(er["source_type"]),
+                            source_id=str(er["source_id"]),
+                            prediction_text=str(_orig["prediction_text"]),
+                            predict_date=str(_orig["predict_date"]),
+                            verify_date=date.today().isoformat(),
+                            actual_value=str(er.get("actual_value", "") or ""),
+                            verdict=str(er["verdict"]),
+                        )
+                        _saved_cnt += 1
+
+                    del st.session_state[_AI_SK]
+                    _notify(f"✅ {_saved_cnt}건 일괄 저장 완료")
+                    st.rerun()
+
+            with _clear_col:
+                if st.button("🗑️ 결과 지우기", use_container_width=True, key="ai_batch_clear"):
+                    del st.session_state[_AI_SK]
+                    st.rerun()
+
+    st.markdown("---")
 
     tab_sys, tab_bc = st.tabs(["🤖 시스템 예측", "📺 방송 예측"])
     with tab_sys:
