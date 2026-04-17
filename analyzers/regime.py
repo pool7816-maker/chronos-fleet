@@ -522,7 +522,8 @@ def _build_action_items(priority: int, qqq_mdd: float | None,
                          cutloss: dict, reverse_vix: dict,
                          mdd_alert: bool = False,
                          sma20_days: int = 0,
-                         gear_state: str = "standby") -> list:
+                         gear_state: str = "standby",
+                         extreme_fear: dict | None = None) -> list:
     """
     현재 레짐 판정 결과를 바탕으로 매매 지시서 리스트를 생성.
 
@@ -550,7 +551,7 @@ def _build_action_items(priority: int, qqq_mdd: float | None,
     ─────────────────────────────────────────────────────────────────
     """
     from config import (
-        PORTFOLIO_TICKERS, MDD_LEVELS, QLD_CUTLOSS
+        PORTFOLIO_TICKERS, MDD_LEVELS, QLD_CUTLOSS, MACRO_LIGHT_RULES
     )
 
     items = []
@@ -558,6 +559,15 @@ def _build_action_items(priority: int, qqq_mdd: float | None,
               for p in PORTFOLIO_TICKERS if p["weight"] > 0}
 
     mdd_pct = qqq_mdd * 100 if qqq_mdd is not None else 0
+
+    # ── ★ v4.7: 극단공포 합류 예외 승격 판정 ────────────────────────────
+    # 방법론 §2-D: 선발대(40%)에만 적용. Red/yellow_deep 시 미적용.
+    # Yellow + 극단공포 세 조건 충족 → 선발대만 Green 취급.
+    extreme_fear_active = bool(extreme_fear and extreme_fear.get("active"))
+    scout_as_green = extreme_fear_active and macro_light == "yellow"
+
+    # yellow_deep 선발대 축소 비율 (config MACRO_LIGHT_RULES["yellow_deep"]["scout_pct"])
+    yd_scout_pct = MACRO_LIGHT_RULES.get("yellow_deep", {}).get("scout_pct", 0.20)
 
     # ── 무기 체급 결정 헬퍼 ──────────────────────────────────────────
     # 방법론 §2-D Phase2:
@@ -714,7 +724,30 @@ def _build_action_items(priority: int, qqq_mdd: float | None,
                 ),
                 "weapon": "QQQ",
             })
-        elif macro_light in ("yellow", "yellow_deep"):
+        elif macro_light == "yellow_deep":
+            # ★ v4.7: yellow_deep — 선발대 20% QQQ (기존 40%에서 축소)
+            items.append({
+                "action": "BUY", "ticker": "QQQ",
+                "reason": (
+                    f"2단계 선발대 [Yellow 심화 — HY 5~6%] — "
+                    f"초기 실탄 총액의 {int(yd_scout_pct*100)}%만 QQQ(1배수) 즉시 매수. "
+                    f"나머지 {int((1-yd_scout_pct)*100)}% SGOV 파킹. "
+                    "본대 1차/2차에서 각 40%p씩 회수 투하 예정."
+                ),
+                "weapon": "QQQ",
+            })
+        elif macro_light == "yellow" and scout_as_green:
+            # ★ v4.7: 극단공포 합류 예외 — Yellow → Green 취급, 선발대 40% QQQ
+            items.append({
+                "action": "BUY", "ticker": "QQQ",
+                "reason": (
+                    f"⚡ 2단계 선발대 [극단공포 예외 — Yellow→Green 승격] — "
+                    "F&G≤20 + BB≤-30 + VIX≥30 충족 → 매도금 40% QQQ(1배수) 즉시 매수. "
+                    "본대(60%) 격발 조건은 기존 Yellow 룰 유지."
+                ),
+                "weapon": "QQQ",
+            })
+        elif macro_light == "yellow":
             items.append({
                 "action": "WATCH", "ticker": "SGOV",
                 "reason": (
@@ -828,17 +861,61 @@ def _build_action_items(priority: int, qqq_mdd: float | None,
                 })
 
         elif vix_weather == "counterattack" and macro_light in ("yellow", "yellow_deep"):
-            # Yellow 반격: 선발대 없음, 20일선 안착 후 QQQ
+            # Yellow 반격 — yellow_deep(20%)/극단공포(40% 승격)/일반 yellow(선발대 없음) 분기
             if gear_state == "standby":
-                items.append({
-                    "action": "WATCH", "ticker": "QQQ",
-                    "reason": (
-                        "🟡 반격 대기 [Yellow Light] — "
-                        "선발대 없음. 20일선 3일 안착 + VIX<45 달성 시 SGOV 절반 QQQ(1배수) 투하. "
-                        f"현재 안착 {sma20_days}/3일."
-                    ),
-                    "weapon": None,
-                })
+                if macro_light == "yellow_deep":
+                    # ★ v4.7: yellow_deep — 선발대 20% QQQ
+                    if sma20_days >= 3:
+                        items.append({
+                            "action": "BUY", "ticker": "QQQ",
+                            "reason": (
+                                f"🟡 반격 선발대 [Yellow 심화 — HY 5~6%] — "
+                                f"초기 실탄 총액의 {int(yd_scout_pct*100)}%만 QQQ(1배수) 즉시 VWAP 매수. "
+                                f"나머지 {int((1-yd_scout_pct)*100)}% SGOV 파킹."
+                            ),
+                            "weapon": "QQQ",
+                        })
+                    else:
+                        items.append({
+                            "action": "WATCH", "ticker": "QQQ",
+                            "reason": (
+                                f"🟡 반격 선발대 대기 [Yellow 심화] — "
+                                f"20일선 안착 {sma20_days}/3일 진행 중. "
+                                f"안착 완료 시 초기 실탄 총액의 {int(yd_scout_pct*100)}% QQQ 매수."
+                            ),
+                            "weapon": None,
+                        })
+                elif scout_as_green:
+                    # ★ v4.7: 극단공포 예외 — Yellow→Green 선발대 40% QQQ
+                    if sma20_days >= 3:
+                        items.append({
+                            "action": "BUY", "ticker": "QQQ",
+                            "reason": (
+                                "⚡ 반격 선발대 [극단공포 예외 — Yellow→Green 승격] — "
+                                "F&G≤20 + BB≤-30 + VIX≥30 충족 → SGOV 40% QQQ(1배수) 즉시 VWAP 매수"
+                            ),
+                            "weapon": "QQQ",
+                        })
+                    else:
+                        items.append({
+                            "action": "WATCH", "ticker": "QQQ",
+                            "reason": (
+                                "⚡ 반격 선발대 대기 [극단공포 예외] — "
+                                f"20일선 안착 {sma20_days}/3일. 완료 시 QQQ 40% 매수."
+                            ),
+                            "weapon": None,
+                        })
+                else:
+                    # 일반 Yellow: 선발대 없음, 본대 1차 대기
+                    items.append({
+                        "action": "WATCH", "ticker": "QQQ",
+                        "reason": (
+                            "🟡 반격 대기 [Yellow Light] — "
+                            "선발대 없음. 20일선 3일 안착 + VIX<45 달성 시 SGOV 절반 QQQ(1배수) 투하. "
+                            f"현재 안착 {sma20_days}/3일."
+                        ),
+                        "weapon": None,
+                    })
             elif gear_state == "scout_qqq":
                 if sma20_days >= 3:
                     items.append({
@@ -1047,13 +1124,16 @@ def run_regime() -> dict:
     gear_state = _get_gear_state()
 
     # ── 매매 지시서 ────────────────────────────
+    # macro_light_simple(yellow/green/red)는 단순화 표시용 — 지시서에는
+    # yellow_deep도 구별해야 하므로 원본 macro_light를 전달
     action_items = _build_action_items(
         priority, qqq_mdd, holdings,
-        macro_light_simple, vix_weather,
+        macro_light, vix_weather,
         semi, cutloss, reverse_vix,
         mdd_alert,
         sma20_days,
-        gear_state
+        gear_state,
+        extreme_fear,
     )
     
     # ── 결과 딕셔너리 ──────────────────────────
