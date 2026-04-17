@@ -80,6 +80,7 @@ semi         = regime["semi_signals"]
 cutloss      = regime["cutloss"]
 reverse_vix  = regime["reverse_vix"]
 extreme_fear = regime["extreme_fear"]
+skew_brake   = regime.get("skew_brake", {"active": False, "override": False, "label": "SKEW 감속 데이터 없음"})
 mdd_alert    = regime["mdd_alert"]
 hysteresis   = regime["hysteresis"]
 action_items = regime["action_items"]
@@ -468,10 +469,10 @@ for i, (name, desc, active) in enumerate(semi_rows):
 st.markdown("---")
 
 # ══════════════════════════════════════════════
-# ⑪ 역VIX 트리거 + ⑫ QLD 컷로스 상태
+# ⑪ 역VIX 트리거 + ⑫ QLD 컷로스 + ⑫-2 SKEW 감속 장치
 # ══════════════════════════════════════════════
 
-col_rvix, col_cut = st.columns([1, 1])
+col_rvix, col_cut, col_skew = st.columns([1, 1, 1])
 
 with col_rvix:
     st.subheader("🔥 역VIX 트리거")
@@ -490,6 +491,16 @@ with col_cut:
         st.warning(cl["label"])
     else:
         st.success(cl["label"])
+
+with col_skew:
+    st.subheader("🐢 SKEW 감속")
+    sb = skew_brake
+    if sb.get("active"):
+        st.warning(sb["label"])
+    elif sb.get("override"):
+        st.info(sb["label"])
+    else:
+        st.success(sb["label"])
 
 st.markdown("---")
 

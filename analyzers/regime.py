@@ -38,6 +38,7 @@ from config import (
     SEMI_SIGNALS,
     EXTREME_FEAR,
     GEAR_STATES,
+    SKEW_BRAKE,
 )
 
 
@@ -435,6 +436,81 @@ def _judge_reverse_vix(vix: float | None, pc_equity: float | None) -> dict:
     }
     
 # ──────────────────────────────────────────────
+# ★ v4.7 신규: SKEW 감속 장치 판정 (§2-B)
+# ──────────────────────────────────────────────
+
+def _judge_skew_brake(skew: float | None, qqq_mdd: float | None) -> dict:
+    """
+    SKEW 감속 장치 발동 여부를 판정한다.
+
+    방법론 §2-B:
+      - SKEW ≥ 145 진입 → 해당 월 Medium/Heavy 투입분 50% 축소, 축소분 SGOV 비축
+      - SKEW < 130 복귀 → 정상 복귀, 비축분 다음 투입에 합산
+      - MDD -20% 가속 진입 시 SKEW 감속 즉시 무효화
+
+    자체 히스테리시스 키 'SKEW_BRAKE'를 hysteresis_state 테이블에 저장.
+    (BUFFER_INDICATORS의 SKEW 키와 임계값이 달라 별도 추적)
+
+    Returns:
+        {
+            "active":         bool,
+            "override":       bool,  # MDD -20% 진입으로 강제 해제 여부
+            "reduction_rate": float, # 축소 비율 (0.5 = 50%)
+            "label":          str,
+        }
+    """
+    cfg = SKEW_BRAKE
+    override_mdd = qqq_mdd is not None and qqq_mdd <= MDD_LEVELS["level2"]
+
+    # MDD -20% 가속 진입 시 즉시 무효화
+    if override_mdd:
+        return {
+            "active":         False,
+            "override":       True,
+            "reduction_rate": 0.0,
+            "label":          (
+                f"⚡ SKEW 감속 무효화 — QQQ MDD {qqq_mdd*100:.1f}% "
+                "(2단계 가속 진입 — 전 실탄 투하 우선)"
+            ),
+        }
+
+    if skew is None:
+        return {
+            "active":         False,
+            "override":       False,
+            "reduction_rate": 0.0,
+            "label":          "SKEW 데이터 없음",
+        }
+
+    prev = _get_hysteresis("SKEW_BRAKE")
+
+    # 히스테리시스: ACTIVE 상태면 release(130)까지 유지, INACTIVE면 trigger(145) 돌파 시 진입
+    if prev == "ACTIVE":
+        still_active = skew >= cfg["release"]
+    else:
+        still_active = skew >= cfg["trigger"]
+
+    if still_active:
+        return {
+            "active":         True,
+            "override":       False,
+            "reduction_rate": cfg["reduction_rate"],
+            "label":          (
+                f"🐢 SKEW 감속 발동 — SKEW {skew:.1f} ≥ {cfg['trigger']} "
+                f"→ Medium/Heavy 월 투입분 {int(cfg['reduction_rate']*100)}% 축소, 축소분 SGOV 비축 "
+                f"(해제: SKEW < {cfg['release']})"
+            ),
+        }
+    else:
+        return {
+            "active":         False,
+            "override":       False,
+            "reduction_rate": 0.0,
+            "label":          f"✅ SKEW 정상 — SKEW {skew:.1f} (발동 기준 {cfg['trigger']} 미달)",
+        }
+
+
+# ──────────────────────────────────────────────
 # ★ v4.0 신규: 극단 공포 합류 예외 판정
 # ──────────────────────────────────────────────
 
@@ -523,7 +599,8 @@ def _build_action_items(priority: int, qqq_mdd: float | None,
                          mdd_alert: bool = False,
                          sma20_days: int = 0,
                          gear_state: str = "standby",
-                         extreme_fear: dict | None = None) -> list:
+                         extreme_fear: dict | None = None,
+                         skew_brake: dict | None = None) -> list:
     """
     현재 레짐 판정 결과를 바탕으로 매매 지시서 리스트를 생성.
 
@@ -649,6 +726,14 @@ def _build_action_items(priority: int, qqq_mdd: float | None,
         items.append({
             "action": "WATCH", "ticker": "SEMI",
             "reason": f"⚡ SEMI 신호 발동: {label}",
+            "weapon": "SGOV",
+        })
+
+    # ── ★ v4.7: SKEW 감속 장치 경보 (§2-B) ─────────────────────────────
+    if skew_brake and skew_brake.get("active"):
+        items.append({
+            "action": "WATCH", "ticker": "적립",
+            "reason": skew_brake["label"],
             "weapon": "SGOV",
         })
 
@@ -1072,6 +1157,11 @@ def run_regime() -> dict:
     # ── ★ v4.0: 극단 공포 합류 예외 판정 ───────
     extreme_fear = _judge_extreme_fear(vix, fear_greed)
 
+    # ── ★ v4.7: SKEW 감속 장치 판정 (§2-B) ─────
+    skew_brake = _judge_skew_brake(skew, qqq_mdd)
+    # 자체 히스테리시스 키 저장 (다음 판정 시 연속성 유지)
+    hysteresis["SKEW_BRAKE"] = "ACTIVE" if skew_brake["active"] else "INACTIVE"
+
     # ── 0~4순위 룰 판정 ────────────────────────
     priority    = 4
     label       = "🟢 평시 순항"
@@ -1134,6 +1224,7 @@ def run_regime() -> dict:
         sma20_days,
         gear_state,
         extreme_fear,
+        skew_brake,
     )
     
     # ── 결과 딕셔너리 ──────────────────────────
@@ -1166,6 +1257,7 @@ def run_regime() -> dict:
         "cutloss":           cutloss,            # ★ v4.0
         "reverse_vix":       reverse_vix,        # ★ v4.0
         "extreme_fear":      extreme_fear,       # ★ v4.0
+        "skew_brake":        skew_brake,         # ★ v4.7 (§2-B)
         "mdd_alert":         mdd_alert,          # ★ v4.0 (-15% 경보)
         "action_items":      action_items,
         "hysteresis":        hysteresis,
@@ -1344,6 +1436,7 @@ if __name__ == "__main__":
     print(f"\n[QLD 컷로스] {result['cutloss']['label']}")
     print(f"[역VIX]      {result['reverse_vix']['label']}")
     print(f"[극단공포]   {result['extreme_fear']['label']}")
+    print(f"[SKEW 감속]  {result['skew_brake']['label']}")
     print(f"\n[매매 지시서]")
     for item in result["action_items"]:
         print(f"  [{item['action']}] {item['ticker']} — {item['reason']}")
