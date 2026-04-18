@@ -399,6 +399,17 @@ def init_new_tables():
             created_at       TEXT DEFAULT (datetime('now','localtime'))
         );
 
+        CREATE TABLE IF NOT EXISTS ammo_snapshot (
+            id             INTEGER PRIMARY KEY AUTOINCREMENT,
+            light          TEXT NOT NULL,
+            triggered_date TEXT NOT NULL,
+            released_date  TEXT,
+            snap_krw       REAL,
+            memo           TEXT,
+            created_at     TEXT DEFAULT (datetime('now','localtime')),
+            updated_at     TEXT DEFAULT (datetime('now','localtime'))
+        );
+
         CREATE TABLE IF NOT EXISTS factor_position (
             date        TEXT PRIMARY KEY,
             position    TEXT NOT NULL,
@@ -502,6 +513,105 @@ def save_portfolio_holdings(date_str: str, holdings: list) -> None:
     con.commit()
     con.close()
     
+
+def get_active_ammo_snapshot() -> dict | None:
+    """
+    현재 활성 상태(released_date IS NULL)인 ammo_snapshot을 반환.
+    여러 개 있을 경우 가장 최근(id DESC) 1개.
+    """
+    try:
+        con = get_connection()
+        cur = con.execute("""
+            SELECT id, light, triggered_date, released_date,
+                   snap_krw, memo, created_at, updated_at
+            FROM ammo_snapshot
+            WHERE released_date IS NULL
+            ORDER BY id DESC LIMIT 1
+        """)
+        row = cur.fetchone()
+        con.close()
+        if row:
+            return {
+                "id":             row[0],
+                "light":          row[1],
+                "triggered_date": row[2],
+                "released_date":  row[3],
+                "snap_krw":       row[4],
+                "memo":           row[5] or "",
+                "created_at":     row[6],
+                "updated_at":     row[7],
+            }
+    except Exception as e:
+        print(f"[database] ammo_snapshot 조회 실패: {e}")
+    return None
+
+
+def save_ammo_snapshot(light: str, triggered_date: str, memo: str = "") -> int | None:
+    """
+    신규 ammo_snapshot 저장 (활성 스냅샷 없을 때만).
+    이미 활성 스냅샷이 있으면 None 반환.
+
+    Returns:
+        새 row id 또는 None
+    """
+    active = get_active_ammo_snapshot()
+    if active:
+        return None
+    try:
+        con = get_connection()
+        cur = con.execute("""
+            INSERT INTO ammo_snapshot (light, triggered_date, memo)
+            VALUES (?, ?, ?)
+        """, (light, triggered_date, memo))
+        new_id = cur.lastrowid
+        con.commit()
+        con.close()
+        return new_id
+    except Exception as e:
+        print(f"[database] ammo_snapshot 저장 실패: {e}")
+        return None
+
+
+def release_ammo_snapshot(released_date: str, reason: str = "") -> bool:
+    """
+    현재 활성 스냅샷을 해제 (released_date 기록).
+    활성 스냅샷 없으면 False.
+    """
+    active = get_active_ammo_snapshot()
+    if not active:
+        return False
+    try:
+        con = get_connection()
+        new_memo = (active["memo"] or "") + f" | [해제] {reason}" if reason else active["memo"]
+        con.execute("""
+            UPDATE ammo_snapshot
+            SET released_date = ?, memo = ?, updated_at = datetime('now','localtime')
+            WHERE id = ?
+        """, (released_date, new_memo, active["id"]))
+        con.commit()
+        con.close()
+        return True
+    except Exception as e:
+        print(f"[database] ammo_snapshot 해제 실패: {e}")
+        return False
+
+
+def update_ammo_snapshot_krw(snapshot_id: int, snap_krw: float) -> bool:
+    """사용자 수동 입력 — 초기 실탄 총액(KRW) 갱신."""
+    try:
+        con = get_connection()
+        con.execute("""
+            UPDATE ammo_snapshot
+            SET snap_krw = ?, updated_at = datetime('now','localtime')
+            WHERE id = ?
+        """, (snap_krw, snapshot_id))
+        con.commit()
+        con.close()
+        return True
+    except Exception as e:
+        print(f"[database] ammo_snapshot KRW 갱신 실패: {e}")
+        return False
+
 
 def get_current_factor_position() -> dict:
     """

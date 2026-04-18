@@ -93,6 +93,11 @@ hourglass    = regime.get("hourglass", {
     "target_qld_pct": 15.0, "target_rssy_pct": 15.0,
     "reason": "", "label": "모래시계 데이터 없음",
 })
+ammo_snap    = regime.get("ammo_snapshot", {
+    "active": False, "just_created": False, "just_released": False,
+    "snapshot": None, "days_active": None,
+    "reason": "", "label": "스냅샷 데이터 없음",
+})
 mdd_alert    = regime["mdd_alert"]
 hysteresis   = regime["hysteresis"]
 action_items = regime["action_items"]
@@ -592,6 +597,79 @@ with col_hg_detail:
         pass
     if hg.get("reason"):
         st.caption(hg["reason"])
+
+# ── Yellow 스냅샷 (§2-B) 패널 ──
+st.subheader("📸 Yellow 스냅샷 (§2-B 실탄 기준점)")
+col_as_badge, col_as_detail = st.columns([1, 2])
+with col_as_badge:
+    as_ = ammo_snap
+    if as_.get("just_created"):
+        st.warning(as_["label"])
+    elif as_.get("just_released"):
+        st.success(as_["label"])
+    elif as_.get("active"):
+        # 활성 상태: KRW 미입력이면 warning, 입력됐으면 info
+        snap = as_.get("snapshot") or {}
+        if snap.get("snap_krw"):
+            st.info(as_["label"])
+        else:
+            st.warning(as_["label"])
+    else:
+        st.success(as_["label"])
+with col_as_detail:
+    snap = (ammo_snap.get("snapshot") or {})
+    if ammo_snap.get("active") and snap:
+        snap_krw = snap.get("snap_krw")
+        krw_txt = f"{snap_krw:,.0f}원" if snap_krw else "⚠️ 미입력"
+        st.caption(
+            f"진입: **{snap.get('triggered_date')}** | "
+            f"등급: **{snap.get('light', '').upper()}** | "
+            f"경과: **D+{ammo_snap.get('days_active', 0)}일** | "
+            f"초기 실탄: **{krw_txt}**"
+        )
+        # KRW 수동 입력 폼
+        from database import update_ammo_snapshot_krw
+        with st.form(f"ammo_snap_krw_form_{snap.get('id')}", clear_on_submit=False):
+            colA, colB = st.columns([3, 1])
+            with colA:
+                new_krw = st.number_input(
+                    "초기 실탄 총액 (KRW) — SGOV 통합 풀 + 달러현금",
+                    min_value=0.0,
+                    value=float(snap_krw or 0.0),
+                    step=1_000_000.0,
+                    format="%.0f",
+                    key=f"ammo_snap_krw_{snap.get('id')}",
+                )
+            with colB:
+                st.markdown("<br>", unsafe_allow_html=True)
+                saved = st.form_submit_button("💾 저장", width="stretch")
+            if saved:
+                if update_ammo_snapshot_krw(snap["id"], float(new_krw)):
+                    st.success(f"저장 완료: {new_krw:,.0f}원")
+                    st.rerun()
+                else:
+                    st.error("저장 실패")
+        # 20:40:40 분할 시각화
+        if snap_krw:
+            scout_pct   = 0.20 if snap.get("light") == "yellow_deep" else 0.0
+            main1_pct   = 0.40
+            main2_pct   = 0.40 if snap.get("light") == "yellow_deep" else 0.60
+            # 일반 yellow는 선발대 없음 → 본대1/2만 분할
+            if snap.get("light") == "yellow":
+                st.caption(
+                    f"🎯 분할 계획 (일반 Yellow): "
+                    f"선발대 없음 / 본대1차 {main1_pct*100:.0f}% = {snap_krw*main1_pct:,.0f}원 / "
+                    f"본대2차 {main2_pct*100:.0f}% = {snap_krw*main2_pct:,.0f}원"
+                )
+            else:  # yellow_deep
+                st.caption(
+                    f"🎯 분할 계획 (Yellow 심화): "
+                    f"선발대 {scout_pct*100:.0f}% = {snap_krw*scout_pct:,.0f}원 / "
+                    f"본대1차 {main1_pct*100:.0f}% = {snap_krw*main1_pct:,.0f}원 / "
+                    f"본대2차 {main2_pct*100:.0f}% = {snap_krw*main2_pct:,.0f}원"
+                )
+    else:
+        st.caption(ammo_snap.get("reason", ""))
 
 st.markdown("---")
 

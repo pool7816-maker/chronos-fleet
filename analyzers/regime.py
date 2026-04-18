@@ -26,6 +26,7 @@ from datetime import date
 from database import (
     DB_PATH, save_hysteresis,
     get_current_factor_position, save_factor_position,
+    get_active_ammo_snapshot, save_ammo_snapshot, release_ammo_snapshot,
 )
 from config import (
     MDD_LEVELS,                # ← DB_PATH 제거
@@ -905,6 +906,106 @@ def _judge_hourglass(qqq_mdd: float | None, holdings: dict) -> dict:
 
 
 # ──────────────────────────────────────────────
+# ★ v4.7 신규: Yellow 스냅샷 판정 (§2-B)
+# ──────────────────────────────────────────────
+
+def _judge_ammo_snapshot(macro_light: str, qqq_mdd: float | None,
+                         today: str) -> dict:
+    """
+    Yellow / Yellow 심화 진입 시 초기 실탄 총액 스냅샷 저장/해제 판정.
+
+    방법론 §2-B 구현 규칙:
+      - 신규 발동: yellow 또는 yellow_deep 진입 + 현재 활성 스냅샷 없음
+      - 유지:     활성 스냅샷 있음 + 현재도 yellow/yellow_deep
+      - 해제:     QQQ MDD -10% 위로 복귀 (1단계 해제)
+      - 금액(snap_krw)은 사용자 수동 입력 (대시보드 UI 연동)
+
+    Returns:
+        {
+            "active":        bool,
+            "just_created":  bool,     # 오늘 신규 저장
+            "just_released": bool,     # 오늘 해제
+            "snapshot":      dict | None,  # 활성 스냅샷 (저장/해제 후 상태)
+            "days_active":   int | None,
+            "reason":        str,
+            "label":         str,
+        }
+    """
+    mdd = qqq_mdd if qqq_mdd is not None else 0.0
+    active = get_active_ammo_snapshot()
+
+    base = {
+        "active":        False,
+        "just_created":  False,
+        "just_released": False,
+        "snapshot":      None,
+        "days_active":   None,
+        "reason":        "",
+        "label":         "",
+    }
+
+    # 1) MDD 복귀 해제 (활성 스냅샷 + MDD > -10%)
+    if active and mdd > MDD_LEVELS["level1"]:
+        release_ammo_snapshot(today, f"MDD {mdd*100:.1f}% > -10% 복귀")
+        return {**base,
+            "just_released": True,
+            "snapshot":      None,   # 해제 완료
+            "reason": (
+                f"🔓 스냅샷 해제 — QQQ MDD {mdd*100:.1f}% > -10% 복귀 → "
+                f"{active['light'].upper()} 스냅샷(#{active['id']}) 종료"
+            ),
+            "label": "🔓 스냅샷 해제 — 평시 복귀",
+        }
+
+    # 2) 활성 스냅샷 유지
+    if active:
+        try:
+            from datetime import date as _date
+            days_active = (_date.fromisoformat(today) -
+                           _date.fromisoformat(active["triggered_date"])).days
+        except Exception:
+            days_active = None
+        snap_krw = active.get("snap_krw")
+        krw_txt = f"{snap_krw:,.0f}원" if snap_krw else "금액 미입력 (대시보드에서 입력)"
+        return {**base,
+            "active":      True,
+            "snapshot":    active,
+            "days_active": days_active,
+            "reason": (
+                f"📸 스냅샷 유지 — {active['light'].upper()} 진입 D+{days_active}일 | "
+                f"초기 실탄: {krw_txt} | 20:40:40 분할 강제"
+            ),
+            "label": f"📸 스냅샷 유지 ({active['light'].upper()}) D+{days_active or 0}",
+        }
+
+    # 3) 신규 발동: yellow/yellow_deep + 활성 스냅샷 없음
+    if macro_light in ("yellow", "yellow_deep"):
+        save_ammo_snapshot(
+            macro_light, today,
+            f"{macro_light.upper()} 진입 자동 스냅샷"
+        )
+        new_active = get_active_ammo_snapshot()
+        return {**base,
+            "active":       True,
+            "just_created": True,
+            "snapshot":     new_active,
+            "days_active":  0,
+            "reason": (
+                f"📸 스냅샷 신규 저장 — {macro_light.upper()} 진입 → "
+                "초기 실탄 총액 기준점 고정 (20:40:40 분할 강제). "
+                "대시보드에서 SGOV+달러현금 총 KRW 입력 필요"
+            ),
+            "label": f"📸 스냅샷 신규 저장 — {macro_light.upper()}",
+        }
+
+    # 4) 평시 (green/red)
+    return {**base,
+        "reason": f"평시 ({macro_light.upper()}) — 스냅샷 불필요",
+        "label":  "✅ 스냅샷 없음 — 평시",
+    }
+
+
+# ──────────────────────────────────────────────
 # ★ v4.0 신규: 극단 공포 합류 예외 판정
 # ──────────────────────────────────────────────
 
@@ -1689,6 +1790,9 @@ def run_regime() -> dict:
     hourglass = _judge_hourglass(qqq_mdd, holdings)
     hysteresis["HOURGLASS"] = "ACTIVE" if hourglass["active"] else "INACTIVE"
 
+    # ── ★ v4.7: Yellow 스냅샷 판정 (§2-B) ─────
+    ammo_snap = _judge_ammo_snapshot(macro_light, qqq_mdd, today)
+
     # ── ★ v4.7: 팩터 순환 기동 판정 (§2-H) — priority 결정 후 실행 ──
     factor_rotation = _judge_factor_rotation(priority, today)
     # 스위칭 발동 시 factor_position 테이블 갱신 (switched_at = 오늘)
@@ -1757,6 +1861,7 @@ def run_regime() -> dict:
         "skew_brake":        skew_brake,         # ★ v4.7 (§2-B)
         "factor_rotation":   factor_rotation,    # ★ v4.7 (§2-H)
         "hourglass":         hourglass,          # ★ v4.7 (§4-A)
+        "ammo_snapshot":     ammo_snap,          # ★ v4.7 (§2-B)
         "mdd_alert":         mdd_alert,          # ★ v4.0 (-15% 경보)
         "action_items":      action_items,
         "hysteresis":        hysteresis,
@@ -1940,6 +2045,8 @@ if __name__ == "__main__":
     print(f"             {result['factor_rotation']['reason']}")
     print(f"[모래시계]   {result['hourglass']['label']}")
     print(f"             {result['hourglass']['reason']}")
+    print(f"[Yellow스냅샷] {result['ammo_snapshot']['label']}")
+    print(f"             {result['ammo_snapshot']['reason']}")
     print(f"\n[매매 지시서]")
     for item in result["action_items"]:
         print(f"  [{item['action']}] {item['ticker']} — {item['reason']}")
