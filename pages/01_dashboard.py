@@ -81,6 +81,11 @@ cutloss      = regime["cutloss"]
 reverse_vix  = regime["reverse_vix"]
 extreme_fear = regime["extreme_fear"]
 skew_brake   = regime.get("skew_brake", {"active": False, "override": False, "label": "SKEW 감속 데이터 없음"})
+factor_rot   = regime.get("factor_rotation", {
+    "current_position": "AVUV", "target_position": "HOLD",
+    "switch_needed": False, "gray_zone": False, "war_block": False,
+    "override": False, "hy": None, "reason": "", "label": "팩터 순환 데이터 없음",
+})
 mdd_alert    = regime["mdd_alert"]
 hysteresis   = regime["hysteresis"]
 action_items = regime["action_items"]
@@ -501,6 +506,47 @@ with col_skew:
         st.info(sb["label"])
     else:
         st.success(sb["label"])
+
+# ── 팩터 순환 기동 (§2-H) 패널 ──
+st.subheader("💎 팩터 순환 기동 (AVUV ↔ QUAL)")
+col_fr_badge, col_fr_detail = st.columns([1, 2])
+with col_fr_badge:
+    fr = factor_rot
+    if fr.get("switch_needed"):
+        if fr.get("override"):
+            st.error(fr["label"])
+        else:
+            st.warning(fr["label"])
+    elif fr.get("war_block"):
+        st.info(fr["label"])
+    elif fr.get("gray_zone"):
+        st.info(fr["label"])
+    else:
+        st.success(fr["label"])
+with col_fr_detail:
+    hy_val    = fr.get("hy")
+    hy_txt    = f"{hy_val:.2f}%" if hy_val is not None else "N/A"
+    avuv_3m   = fr.get("avuv_3m")
+    avuv_6m   = fr.get("avuv_6m")
+    spy_3m    = fr.get("spy_3m")
+    spy_6m    = fr.get("spy_6m")
+    rsp_3m    = fr.get("rsp_3m")
+    hold_rem  = fr.get("hold_remaining_days")
+    st.caption(
+        f"현재 포지션: **{fr.get('current_position', 'AVUV')}** "
+        + (f"(목표: **{fr.get('target_position')}**) " if fr.get('switch_needed') else "")
+        + f"| HY {hy_txt} "
+        + (f"| 최소 유지 잔여 {hold_rem}일 " if hold_rem else "")
+    )
+    if all(x is not None for x in [avuv_3m, avuv_6m, spy_3m, spy_6m]):
+        st.caption(
+            f"AVUV 3M {avuv_3m:.2f}% vs SPY {spy_3m:.2f}% / "
+            f"AVUV 6M {avuv_6m:.2f}% vs SPY {spy_6m:.2f}% / "
+            f"RSP 3M {rsp_3m:.2f}%" if rsp_3m is not None else
+            f"AVUV 3M {avuv_3m:.2f}% vs SPY {spy_3m:.2f}% / AVUV 6M {avuv_6m:.2f}% vs SPY {spy_6m:.2f}%"
+        )
+    if fr.get("reason"):
+        st.caption(fr["reason"])
 
 st.markdown("---")
 

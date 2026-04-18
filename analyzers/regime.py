@@ -23,7 +23,10 @@
 import sqlite3
 import json
 from datetime import date
-from database import DB_PATH, save_hysteresis   # ← 이 줄 추가
+from database import (
+    DB_PATH, save_hysteresis,
+    get_current_factor_position, save_factor_position,
+)
 from config import (
     MDD_LEVELS,                # ← DB_PATH 제거
     PORTFOLIO_TICKERS,
@@ -39,6 +42,7 @@ from config import (
     EXTREME_FEAR,
     GEAR_STATES,
     SKEW_BRAKE,
+    FACTOR_ROTATION,
 )
 
 
@@ -511,6 +515,233 @@ def _judge_skew_brake(skew: float | None, qqq_mdd: float | None) -> dict:
 
 
 # ──────────────────────────────────────────────
+# ★ v4.7 신규: 팩터 순환 기동 판정 (§2-H)
+# ──────────────────────────────────────────────
+
+def _get_etf_returns(ticker: str) -> dict:
+    """
+    portfolio_etf 테이블에서 최신 3M/6M 수익률을 반환.
+
+    Returns:
+        {"ret_3m": float|None, "ret_6m": float|None, "date": str|None}
+    """
+    try:
+        con = sqlite3.connect(DB_PATH)
+        cur = con.execute("""
+            SELECT date, ret_3m, ret_6m FROM portfolio_etf
+            WHERE ticker=? ORDER BY date DESC LIMIT 1
+        """, (ticker,))
+        row = cur.fetchone()
+        con.close()
+        if row:
+            return {"date": row[0], "ret_3m": row[1], "ret_6m": row[2]}
+    except Exception as e:
+        print(f"[DB Error] {ticker} 수익률 조회 실패: {e}")
+    return {"date": None, "ret_3m": None, "ret_6m": None}
+
+
+def _days_since(date_str: str | None, today_str: str) -> int | None:
+    """date_str부터 today_str까지 경과 일수. None이면 None."""
+    if not date_str:
+        return None
+    try:
+        from datetime import date as _date
+        d0 = _date.fromisoformat(date_str)
+        d1 = _date.fromisoformat(today_str)
+        return (d1 - d0).days
+    except Exception:
+        return None
+
+
+def _judge_factor_rotation(priority: int, today_str: str) -> dict:
+    """
+    팩터 순환 기동 (AVUV ↔ QUAL) 판정 — 방법론 §2-H.
+
+    규칙:
+      - 우량주 대피 (AVUV→QUAL): HY ≥ 4.5% AND AVUV 3M<SPY AND AVUV 6M<SPY
+      - 소형주 진격 (QUAL→AVUV): HY < 4.0% AND AVUV 3M>SPY AND AVUV 6M>SPY
+                                 AND RSP 3M > SPY 3M (RSP/SPY 비율 상승)
+      - 스위칭 후 최소 2개월(≈60일) 유지 — 역스위칭 방지
+      - 회색지대 (HY 4.0~4.5% 또는 모멘텀 엇갈림): 현 포지션 유지
+      - 전시 (priority 0/1/2, MDD ≤ -10%): 신규 스위칭 중단
+      - Override: HY ≥ 4.5% + 모멘텀 열위 충족 시 월말 기다리지 않고 즉시 QUAL
+
+    Args:
+        priority   : 0~4 (전시 체제 여부 판정용)
+        today_str  : 오늘 날짜 (YYYY-MM-DD)
+
+    Returns:
+        {
+            "current_position":   "AVUV" or "QUAL",
+            "target_position":    "AVUV" / "QUAL" / "HOLD",
+            "switch_needed":      bool,
+            "gray_zone":          bool,
+            "war_block":          bool,          # 전시 잠금 여부
+            "hold_remaining_days": int | None,   # 최소 유지 잔여일
+            "override":           bool,          # 월중 즉시 발동 (HY 4.5% 돌파)
+            "hy":                 float | None,
+            "avuv_3m":            float | None,
+            "avuv_6m":            float | None,
+            "spy_3m":             float | None,
+            "spy_6m":             float | None,
+            "rsp_3m":             float | None,
+            "reason":             str,
+            "label":              str,
+        }
+    """
+    cfg = FACTOR_ROTATION
+    # config v4.6 스키마 변형 호환 — qual_entry/avuv_entry 형식 가정
+    qual_cfg = cfg.get("qual_entry", {})
+    avuv_cfg = cfg.get("avuv_entry", {})
+    hy_retreat = qual_cfg.get("hy_min",  4.5)   # 우량주 대피 임계
+    hy_advance = avuv_cfg.get("hy_max",  4.0)   # 소형주 진격 임계
+    min_hold_m = cfg.get("min_hold_months", 2)
+
+    # 현재 포지션 조회
+    cur = get_current_factor_position()
+    current_pos = cur.get("position", "AVUV")
+    switched_at = cur.get("switched_at")
+
+    # 지표 수집
+    hy       = _get("HY_SPREAD")
+    avuv_r   = _get_etf_returns("AVUV")
+    spy_r    = _get_etf_returns("SPY")
+    rsp_r    = _get_etf_returns("RSP")
+    avuv_3m  = avuv_r["ret_3m"]
+    avuv_6m  = avuv_r["ret_6m"]
+    spy_3m   = spy_r["ret_3m"]
+    spy_6m   = spy_r["ret_6m"]
+    rsp_3m   = rsp_r["ret_3m"]
+
+    # 최소 유지 기간 잔여일 (≈ 30일/월 × 2 = 60일)
+    hold_days = _days_since(switched_at, today_str)
+    min_hold_days = min_hold_m * 30
+    hold_remaining = (
+        max(0, min_hold_days - hold_days) if hold_days is not None else None
+    )
+    hold_locked = hold_remaining is not None and hold_remaining > 0
+
+    result = {
+        "current_position":    current_pos,
+        "target_position":     "HOLD",
+        "switch_needed":       False,
+        "gray_zone":           False,
+        "war_block":           False,
+        "hold_remaining_days": hold_remaining,
+        "override":            False,
+        "hy":                  hy,
+        "avuv_3m":             avuv_3m,
+        "avuv_6m":             avuv_6m,
+        "spy_3m":              spy_3m,
+        "spy_6m":              spy_6m,
+        "rsp_3m":              rsp_3m,
+        "reason":              "",
+        "label":               "",
+    }
+
+    # 전시 체제 (priority 0/1/2) → 신규 스위칭 중단, 현상 유지
+    if priority in (0, 1, 2):
+        result["war_block"] = True
+        result["reason"] = f"전시(priority {priority}) — 신규 스위칭 중단, {current_pos} 현상 유지"
+        result["label"]  = f"⚔️ 전시 잠금 — {current_pos} 유지"
+        return result
+
+    # 데이터 부족
+    if hy is None or avuv_3m is None or avuv_6m is None or spy_3m is None or spy_6m is None:
+        result["reason"] = "데이터 부족 — AVUV/SPY 수익률 또는 HY 스프레드 미확보"
+        result["label"]  = f"⏳ 팩터 순환 데이터 부족 — {current_pos} 유지"
+        return result
+
+    # 모멘텀 판정
+    avuv_under = (avuv_3m < spy_3m) and (avuv_6m < spy_6m)   # 3M AND 6M 모두 열위
+    avuv_over  = (avuv_3m > spy_3m) and (avuv_6m > spy_6m)   # 3M AND 6M 모두 우위
+    # RSP/SPY 3M 상승 = RSP_ret_3m > SPY_ret_3m
+    rsp_rising = rsp_3m is not None and rsp_3m > spy_3m
+
+    # 우량주 대피 조건 (AVUV → QUAL)
+    retreat_cond = (hy >= hy_retreat) and avuv_under
+    # 소형주 진격 조건 (QUAL → AVUV)
+    advance_cond = (hy < hy_advance) and avuv_over and rsp_rising
+    # 회색지대
+    gray_zone = (hy_advance <= hy < hy_retreat) or (not avuv_under and not avuv_over)
+
+    # ─── Override: HY ≥ 4.5% + 모멘텀 열위 동시 충족 시 즉시 QUAL 강제 ───
+    if hy >= hy_retreat and avuv_under:
+        if current_pos == "QUAL":
+            # 이미 QUAL → 유지
+            result["reason"] = (
+                f"🛡️ 우량주 대피 유지 — HY {hy:.2f} ≥ {hy_retreat} "
+                f"+ AVUV 3M/6M 모두 SPY 하회"
+            )
+            result["label"]  = f"🛡️ QUAL 유지 — HY {hy:.2f}%"
+            return result
+        # AVUV 보유 중 → Override 발동 (2개월 유지 룰 무시)
+        result["target_position"] = "QUAL"
+        result["switch_needed"]   = True
+        result["override"]        = True
+        result["reason"] = (
+            f"🚨 Override 발동 — HY {hy:.2f} ≥ {hy_retreat} "
+            f"+ AVUV 모멘텀 열위 (3M:{avuv_3m:.2f}<{spy_3m:.2f}, 6M:{avuv_6m:.2f}<{spy_6m:.2f}) "
+            "→ 월중 즉시 AVUV 전량 매도 → QUAL 10% 스위칭. "
+            "(2개월 유지 룰 기산일 리셋)"
+        )
+        result["label"] = f"🚨 팩터 대피 발동 — AVUV→QUAL (HY {hy:.2f}%)"
+        return result
+
+    # ─── 소형주 진격 (QUAL → AVUV) ───
+    if current_pos == "QUAL" and advance_cond:
+        if hold_locked:
+            result["reason"] = (
+                f"진격 조건 충족하나 최소 유지({min_hold_m}개월) 잔여 {hold_remaining}일 — QUAL 유지"
+            )
+            result["label"] = f"⏳ QUAL 유지 — 진격 조건 충족이나 {hold_remaining}일 잔여"
+            return result
+        result["target_position"] = "AVUV"
+        result["switch_needed"]   = True
+        result["reason"] = (
+            f"🚀 소형주 진격 — HY {hy:.2f} < {hy_advance} "
+            f"+ AVUV 모멘텀 우위 (3M:{avuv_3m:.2f}>{spy_3m:.2f}, 6M:{avuv_6m:.2f}>{spy_6m:.2f}) "
+            f"+ RSP/SPY 3M 상승 (RSP {rsp_3m:.2f}>SPY {spy_3m:.2f}) "
+            "→ QUAL 전량 매도 → AVUV 10% 재진입"
+        )
+        result["label"] = f"🚀 팩터 진격 발동 — QUAL→AVUV (HY {hy:.2f}%)"
+        return result
+
+    # ─── 현 포지션 유지 판정 ───
+    if gray_zone:
+        result["gray_zone"] = True
+        # 구체적 사유
+        if hy_advance <= hy < hy_retreat:
+            gz_reason = f"HY {hy:.2f} 회색지대 ({hy_advance}~{hy_retreat})"
+        else:
+            gz_reason = (
+                f"모멘텀 엇갈림 (AVUV 3M:{avuv_3m:.2f} vs SPY 3M:{spy_3m:.2f}, "
+                f"AVUV 6M:{avuv_6m:.2f} vs SPY 6M:{spy_6m:.2f})"
+            )
+        result["reason"] = f"⚪ 회색지대 — {gz_reason} → {current_pos} 유지"
+        result["label"]  = f"⚪ 회색지대 — {current_pos} 유지"
+        return result
+
+    # 일반 유지 (명확한 스위칭 조건 미달)
+    if current_pos == "AVUV":
+        if advance_cond:
+            result["reason"] = (
+                f"✅ AVUV 포지션 최적 — HY {hy:.2f} + 모멘텀 우위 + RSP 3M 우위"
+            )
+            result["label"] = f"✅ AVUV 포지션 최적 — HY {hy:.2f}%"
+        else:
+            result["reason"] = f"✅ AVUV 유지 — 대피/진격 조건 미발동"
+            result["label"]  = f"✅ AVUV 유지 — HY {hy:.2f}%"
+    else:  # QUAL
+        result["reason"] = (
+            f"🛡️ QUAL 유지 — HY {hy:.2f} (진격 조건 미충족)"
+        )
+        result["label"] = f"🛡️ QUAL 유지 — HY {hy:.2f}%"
+
+    return result
+
+
+# ──────────────────────────────────────────────
 # ★ v4.0 신규: 극단 공포 합류 예외 판정
 # ──────────────────────────────────────────────
 
@@ -600,7 +831,8 @@ def _build_action_items(priority: int, qqq_mdd: float | None,
                          sma20_days: int = 0,
                          gear_state: str = "standby",
                          extreme_fear: dict | None = None,
-                         skew_brake: dict | None = None) -> list:
+                         skew_brake: dict | None = None,
+                         factor_rotation: dict | None = None) -> list:
     """
     현재 레짐 판정 결과를 바탕으로 매매 지시서 리스트를 생성.
 
@@ -735,6 +967,34 @@ def _build_action_items(priority: int, qqq_mdd: float | None,
             "action": "WATCH", "ticker": "적립",
             "reason": skew_brake["label"],
             "weapon": "SGOV",
+        })
+
+    # ── ★ v4.7: 팩터 순환 기동 (§2-H) ──────────────────────────────────
+    if factor_rotation and factor_rotation.get("switch_needed"):
+        cur_pos  = factor_rotation["current_position"]
+        tgt_pos  = factor_rotation["target_position"]
+        reason   = factor_rotation["reason"]
+        # 매도 지시 (현 포지션 전량 매도)
+        items.append({
+            "action": "SELL", "ticker": cur_pos,
+            "target_pct": 0.0,
+            "current_pct": holdings.get(cur_pos, 10.0),
+            "reason": f"팩터 순환 스위칭 — {cur_pos}→{tgt_pos}. " + reason,
+            "weapon": tgt_pos,
+        })
+        # 매수 지시 (신규 포지션 10% 진입)
+        items.append({
+            "action": "BUY", "ticker": tgt_pos,
+            "target_pct": 10.0,
+            "current_pct": holdings.get(tgt_pos, 0.0),
+            "reason": f"팩터 순환 재진입 — {tgt_pos} 10% 매수. " + reason,
+            "weapon": tgt_pos,
+        })
+    elif factor_rotation and factor_rotation.get("gray_zone"):
+        items.append({
+            "action": "WATCH", "ticker": factor_rotation["current_position"],
+            "reason": factor_rotation["label"] + " | " + factor_rotation["reason"],
+            "weapon": None,
         })
 
     # ── priority == 0: 1단계 MDD (-10% ~ -20%) ───────────────────────
@@ -1162,6 +1422,8 @@ def run_regime() -> dict:
     # 자체 히스테리시스 키 저장 (다음 판정 시 연속성 유지)
     hysteresis["SKEW_BRAKE"] = "ACTIVE" if skew_brake["active"] else "INACTIVE"
 
+    # ── ★ v4.7: 팩터 순환 기동 판정 (§2-H) — priority 계산 후 실행 ─
+
     # ── 0~4순위 룰 판정 ────────────────────────
     priority    = 4
     label       = "🟢 평시 순항"
@@ -1213,6 +1475,25 @@ def run_regime() -> dict:
     # action_log에서 최근 기어 상태 조회 (없으면 standby)
     gear_state = _get_gear_state()
 
+    # ── ★ v4.7: 팩터 순환 기동 판정 (§2-H) — priority 결정 후 실행 ──
+    factor_rotation = _judge_factor_rotation(priority, today)
+    # 스위칭 발동 시 factor_position 테이블 갱신 (switched_at = 오늘)
+    if factor_rotation["switch_needed"]:
+        save_factor_position(
+            today,
+            factor_rotation["target_position"],
+            today,                          # 새 switched_at
+            factor_rotation["reason"],
+        )
+    else:
+        # 유지 — 기존 switched_at 보존
+        save_factor_position(
+            today,
+            factor_rotation["current_position"],
+            None,                           # COALESCE로 기존값 유지
+            factor_rotation["reason"],
+        )
+
     # ── 매매 지시서 ────────────────────────────
     # macro_light_simple(yellow/green/red)는 단순화 표시용 — 지시서에는
     # yellow_deep도 구별해야 하므로 원본 macro_light를 전달
@@ -1225,6 +1506,7 @@ def run_regime() -> dict:
         gear_state,
         extreme_fear,
         skew_brake,
+        factor_rotation,
     )
     
     # ── 결과 딕셔너리 ──────────────────────────
@@ -1258,6 +1540,7 @@ def run_regime() -> dict:
         "reverse_vix":       reverse_vix,        # ★ v4.0
         "extreme_fear":      extreme_fear,       # ★ v4.0
         "skew_brake":        skew_brake,         # ★ v4.7 (§2-B)
+        "factor_rotation":   factor_rotation,    # ★ v4.7 (§2-H)
         "mdd_alert":         mdd_alert,          # ★ v4.0 (-15% 경보)
         "action_items":      action_items,
         "hysteresis":        hysteresis,
@@ -1437,6 +1720,8 @@ if __name__ == "__main__":
     print(f"[역VIX]      {result['reverse_vix']['label']}")
     print(f"[극단공포]   {result['extreme_fear']['label']}")
     print(f"[SKEW 감속]  {result['skew_brake']['label']}")
+    print(f"[팩터 순환]  {result['factor_rotation']['label']}")
+    print(f"             {result['factor_rotation']['reason']}")
     print(f"\n[매매 지시서]")
     for item in result["action_items"]:
         print(f"  [{item['action']}] {item['ticker']} — {item['reason']}")

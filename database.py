@@ -399,6 +399,14 @@ def init_new_tables():
             created_at       TEXT DEFAULT (datetime('now','localtime'))
         );
 
+        CREATE TABLE IF NOT EXISTS factor_position (
+            date        TEXT PRIMARY KEY,
+            position    TEXT NOT NULL,
+            switched_at TEXT,
+            reason      TEXT,
+            created_at  TEXT DEFAULT (datetime('now','localtime'))
+        );
+
         CREATE TABLE IF NOT EXISTS review_settlement (
             id                  INTEGER PRIMARY KEY AUTOINCREMENT,
             period_type         TEXT NOT NULL CHECK(period_type IN ('weekly','monthly','quarterly','yearly')),
@@ -494,6 +502,58 @@ def save_portfolio_holdings(date_str: str, holdings: list) -> None:
     con.commit()
     con.close()
     
+
+def get_current_factor_position() -> dict:
+    """
+    factor_position 테이블에서 현재 포지션(AVUV/QUAL)과 최근 스위칭 일자를 반환.
+    레코드가 없으면 기본값(AVUV, switched_at=None).
+    """
+    try:
+        con = get_connection()
+        cur = con.execute(
+            "SELECT position, switched_at, reason, date FROM factor_position "
+            "ORDER BY date DESC LIMIT 1"
+        )
+        row = cur.fetchone()
+        con.close()
+        if row:
+            return {
+                "position":    row[0],
+                "switched_at": row[1],
+                "reason":      row[2] or "",
+                "last_judged": row[3],
+            }
+    except Exception as e:
+        print(f"[database] factor_position 조회 실패: {e}")
+    return {"position": "AVUV", "switched_at": None, "reason": "", "last_judged": None}
+
+
+def save_factor_position(date_str: str, position: str,
+                         switched_at: str | None, reason: str = "") -> None:
+    """
+    팩터 순환 포지션 판정 결과를 factor_position 테이블에 저장(UPSERT).
+
+    Args:
+        date_str    : 판정 일자 (YYYY-MM-DD)
+        position    : 'AVUV' or 'QUAL'
+        switched_at : 최근 스위칭 일자 (유지일 경우 기존값 유지)
+        reason      : 판정 사유
+    """
+    try:
+        con = get_connection()
+        con.execute("""
+            INSERT INTO factor_position (date, position, switched_at, reason)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(date) DO UPDATE SET
+                position    = excluded.position,
+                switched_at = COALESCE(excluded.switched_at, factor_position.switched_at),
+                reason      = excluded.reason
+        """, (date_str, position, switched_at, reason))
+        con.commit()
+        con.close()
+    except Exception as e:
+        print(f"[database] factor_position 저장 실패: {e}")
+
 
 def migrate_portfolio_etf():
     """
