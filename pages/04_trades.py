@@ -2277,6 +2277,10 @@ elif is_tab2:
             ("🛠️ PART 8. 사령관 리뷰",
              "사령관 직접 작성.",
              100),
+            ("📺 PART 9. 외부 시각 아카이브 (방송·유튜브·뉴스)",
+             "오늘 참고한 외부 전문가 시각을 어떻게 수용/거부/보완할지 기록. "
+             "상단 '📺 오늘의 외부 시각' 프리뷰 참고.",
+             100),
         ],
         "weekly": [
             ("🛑 PART 1. 주간 사후 복기 (평점: __/100)",
@@ -2391,6 +2395,48 @@ elif is_tab2:
         """유형에 맞는 폼 라벨 리스트 반환."""
         return FORM_LABELS.get(rtype, FORM_LABELS["trade"])
 
+    def _render_broadcast_archive(target_date: str) -> None:
+        """
+        v4.7 Phase2⑤: 지정 날짜의 broadcast_log 기록을 읽기 전용 expander로 표시.
+        일간 일지(daily) PART 9 '외부 시각 아카이브' 작성 시 참고용.
+        """
+        try:
+            con = get_connection()
+            df_bc = pd.read_sql_query("""
+                SELECT date, title, core_claim, verify_date, verify_result, linked_indicator
+                  FROM broadcast_log
+                 WHERE date = ?
+                 ORDER BY id ASC
+            """, con, params=(target_date,))
+            con.close()
+        except Exception as e:
+            st.caption(f"📺 외부 시각 조회 실패: {e}")
+            return
+
+        _cnt = len(df_bc)
+        with st.expander(f"📺 오늘의 외부 시각 ({target_date}) — {_cnt}건", expanded=(_cnt > 0)):
+            if _cnt == 0:
+                st.caption("🗒️ 해당 날짜에 등록된 broadcast_log 기록이 없습니다. "
+                           "방송/유튜브/뉴스 시청 후 broadcast_log 페이지에서 등록해주세요.")
+                return
+            for _, r in df_bc.iterrows():
+                _t = (r.get("title") or "").strip() or "(제목 없음)"
+                _c = (r.get("core_claim") or "").strip() or "—"
+                _vr = (r.get("verify_result") or "").strip()
+                _vd = (r.get("verify_date") or "").strip()
+                _li = (r.get("linked_indicator") or "").strip()
+                _vr_badge = {
+                    "correct": "✅ 적중", "wrong": "❌ 틀림",
+                    "partial": "🟡 부분", "pending": "⏳ 검증 대기",
+                }.get(_vr, "⏳ 미검증")
+                _meta = []
+                if _li: _meta.append(f"🏷️ {_li}")
+                if _vd: _meta.append(f"📅 검증일 {_vd}")
+                _meta.append(_vr_badge)
+                st.markdown(f"**{_t}**  \n— {_c}  \n<small>{'  |  '.join(_meta)}</small>",
+                            unsafe_allow_html=True)
+                st.divider()
+
     # ── 정기 리뷰 현황 (항상 상단 표시) ──────────
     try:
         con = get_connection()
@@ -2461,6 +2507,10 @@ elif is_tab2:
             "annual":    "🏆 **연간 리뷰** — 한 해 전체를 되돌아보고 다음 해를 계획합니다.",
         }
         st.info(type_info.get(j_type, ""))
+
+        # v4.7 Phase2⑤: daily 일지 작성 시 당일 broadcast_log 프리뷰
+        if j_type == "daily":
+            _render_broadcast_archive(j_date.isoformat())
 
         with st.form("form_journal"):
             # KIP 태그
@@ -2732,6 +2782,10 @@ elif is_tab2:
                                 # 유형을 먼저 읽어 동적 라벨 결정
                                 e_type_current = target_data['review_type']
                                 e_labels = _get_labels(e_type_current)
+
+                                # v4.7 Phase2⑤: daily 일지 편집 시 당일 broadcast_log 프리뷰
+                                if e_type_current == "daily":
+                                    _render_broadcast_archive(str(target_data['date'])[:10])
 
                                 with st.form(f"edit_form_{target_id}"):
                                     st.info(f"📝 ID {target_id}번 | {TYPE_KR.get(e_type_current, e_type_current)}")
