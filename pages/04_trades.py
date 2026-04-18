@@ -1029,32 +1029,61 @@ if is_tab4:
     # ══════════════════════════════════════════════════════════════════
 
     def _settle_period_options(period_type: str) -> list[str]:
-        """기간 유형별 선택 가능한 period_key 목록 반환 (DB 기반)."""
+        """
+        기간 유형별 선택 가능한 period_key 목록 반환.
+        v4.7 Phase2④: trade_journal ∪ broadcast_log 날짜 병합 —
+        방송만 있고 매매가 없는 기간도 결산 가능.
+        """
         try:
             con = get_connection()
             if period_type == "weekly":
                 cur = con.execute("""
-                    SELECT DISTINCT strftime('%Y-W%W', date) AS pk
-                    FROM trade_journal ORDER BY pk DESC LIMIT 52
+                    SELECT DISTINCT pk FROM (
+                        SELECT strftime('%Y-W%W', date) AS pk
+                          FROM trade_journal WHERE date IS NOT NULL
+                        UNION
+                        SELECT strftime('%Y-W%W', date) AS pk
+                          FROM broadcast_log  WHERE date IS NOT NULL
+                    ) WHERE pk IS NOT NULL
+                    ORDER BY pk DESC LIMIT 52
                 """)
             elif period_type == "monthly":
                 cur = con.execute("""
-                    SELECT DISTINCT strftime('%Y-%m', date) AS pk
-                    FROM trade_journal ORDER BY pk DESC LIMIT 24
+                    SELECT DISTINCT pk FROM (
+                        SELECT strftime('%Y-%m', date) AS pk
+                          FROM trade_journal WHERE date IS NOT NULL
+                        UNION
+                        SELECT strftime('%Y-%m', date) AS pk
+                          FROM broadcast_log  WHERE date IS NOT NULL
+                    ) WHERE pk IS NOT NULL
+                    ORDER BY pk DESC LIMIT 24
                 """)
             elif period_type == "quarterly":
                 cur = con.execute("""
-                    SELECT DISTINCT
-                        strftime('%Y', date) || '-Q' ||
-                        CAST((CAST(strftime('%m', date) AS INTEGER) + 2) / 3 AS TEXT) AS pk
-                    FROM trade_journal ORDER BY pk DESC LIMIT 12
+                    SELECT DISTINCT pk FROM (
+                        SELECT strftime('%Y', date) || '-Q' ||
+                               CAST((CAST(strftime('%m', date) AS INTEGER) + 2) / 3 AS TEXT) AS pk
+                          FROM trade_journal WHERE date IS NOT NULL
+                        UNION
+                        SELECT strftime('%Y', date) || '-Q' ||
+                               CAST((CAST(strftime('%m', date) AS INTEGER) + 2) / 3 AS TEXT) AS pk
+                          FROM broadcast_log  WHERE date IS NOT NULL
+                    ) WHERE pk IS NOT NULL
+                    ORDER BY pk DESC LIMIT 12
                 """)
             elif period_type == "yearly":
                 cur = con.execute("""
-                    SELECT DISTINCT strftime('%Y', date) AS pk
-                    FROM trade_journal ORDER BY pk DESC LIMIT 5
+                    SELECT DISTINCT pk FROM (
+                        SELECT strftime('%Y', date) AS pk
+                          FROM trade_journal WHERE date IS NOT NULL
+                        UNION
+                        SELECT strftime('%Y', date) AS pk
+                          FROM broadcast_log  WHERE date IS NOT NULL
+                    ) WHERE pk IS NOT NULL
+                    ORDER BY pk DESC LIMIT 5
                 """)
             else:
+                con.close()
                 return []
             rows = [r[0] for r in cur.fetchall() if r[0]]
             con.close()
@@ -1422,54 +1451,78 @@ if is_tab4:
     with p_col1:
         period_type = st.selectbox(
             "리뷰 주기",
-            ["weekly", "monthly", "quarterly", "yearly"],
+            ["weekly", "monthly", "quarterly", "yearly", "custom"],
             format_func=lambda x: {
                 "weekly": "📅 주간", "monthly": "📆 월간",
                 "quarterly": "🗓️ 분기", "yearly": "📅 연간",
+                "custom":   "🎯 커스텀 범위",
             }[x],
             key="settle_period_type",
         )
     with p_col2:
-        period_options = _settle_period_options(period_type)
-        if not period_options:
-            st.info("일지 데이터가 없습니다. 먼저 일간 일지를 작성해주세요.")
-            st.stop()
-        period_key = st.selectbox(
-            "기간 선택",
-            period_options,
-            key="settle_period_key",
-        )
+        if period_type == "custom":
+            # 커스텀: date_input range — 방송/매매 무관한 임의 범위 선택
+            _today   = date.today()
+            _default = (_today - timedelta(days=7), _today)
+            _range = st.date_input(
+                "기간 범위 (시작일 ~ 종료일)",
+                value=_default,
+                key="settle_custom_range",
+            )
+            if isinstance(_range, (tuple, list)) and len(_range) == 2 \
+                    and _range[0] is not None and _range[1] is not None:
+                _df_d, _dt_d = _range
+                if _df_d > _dt_d:
+                    st.error("종료일이 시작일보다 앞섭니다.")
+                    st.stop()
+                date_from  = _df_d.isoformat()
+                date_to    = _dt_d.isoformat()
+                period_key = f"custom-{date_from}_{date_to}"
+            else:
+                st.warning("시작일과 종료일을 모두 선택하세요.")
+                st.stop()
+        else:
+            period_options = _settle_period_options(period_type)
+            if not period_options:
+                st.info("해당 주기에 일지/방송 데이터가 없습니다. 일간 일지 작성 또는 방송 기록을 먼저 남겨주세요.")
+                st.stop()
+            period_key = st.selectbox(
+                "기간 선택",
+                period_options,
+                key="settle_period_key",
+            )
 
-    # period_key → date_from / date_to 변환
-    try:
-        if period_type == "weekly":
-            # 예: 2026-W15
-            yr, wk = period_key.split("-W")
-            import datetime as _dt
-            _d = _dt.date.fromisocalendar(int(yr), int(wk), 1)
-            date_from = _d.isoformat()
-            date_to   = (_d + timedelta(days=6)).isoformat()
-        elif period_type == "monthly":
-            yr, mo = period_key.split("-")
-            import calendar as _cal
-            last_day = _cal.monthrange(int(yr), int(mo))[1]
-            date_from = f"{yr}-{mo}-01"
-            date_to   = f"{yr}-{mo}-{last_day:02d}"
-        elif period_type == "quarterly":
-            yr, q = period_key.split("-Q")
-            q = int(q)
-            mo_start = (q - 1) * 3 + 1
-            mo_end   = mo_start + 2
-            import calendar as _cal
-            last_day = _cal.monthrange(int(yr), mo_end)[1]
-            date_from = f"{yr}-{mo_start:02d}-01"
-            date_to   = f"{yr}-{mo_end:02d}-{last_day:02d}"
-        elif period_type == "yearly":
-            date_from = f"{period_key}-01-01"
-            date_to   = f"{period_key}-12-31"
-    except Exception as e:
-        st.error(f"기간 파싱 실패: {e}")
-        st.stop()
+    # period_key → date_from / date_to 변환 (custom 은 위에서 이미 설정됨)
+    if period_type != "custom":
+        try:
+            if period_type == "weekly":
+                # 예: 2026-W15
+                yr, wk = period_key.split("-W")
+                import datetime as _dt
+                _d = _dt.date.fromisocalendar(int(yr), int(wk), 1)
+                date_from = _d.isoformat()
+                date_to   = (_d + timedelta(days=6)).isoformat()
+            elif period_type == "monthly":
+                yr, mo = period_key.split("-")
+                import calendar as _cal
+                last_day = _cal.monthrange(int(yr), int(mo))[1]
+                date_from = f"{yr}-{mo}-01"
+                date_to   = f"{yr}-{mo}-{last_day:02d}"
+            elif period_type == "quarterly":
+                yr, q = period_key.split("-Q")
+                q = int(q)
+                mo_start = (q - 1) * 3 + 1
+                mo_end   = mo_start + 2
+                import calendar as _cal
+                last_day = _cal.monthrange(int(yr), mo_end)[1]
+                date_from = f"{yr}-{mo_start:02d}-01"
+                date_to   = f"{yr}-{mo_end:02d}-{last_day:02d}"
+            elif period_type == "yearly":
+                date_from = f"{period_key}-01-01"
+                date_to   = f"{period_key}-12-31"
+        except Exception as e:
+            st.error(f"기간 파싱 실패: {e}")
+            st.stop()
 
     st.caption(f"📅 대상 기간: {date_from} ~ {date_to}")
     st.markdown("---")

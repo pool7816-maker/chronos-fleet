@@ -437,6 +437,7 @@ def init_new_tables():
     con.close()
     migrate_regime_log()
     migrate_broadcast_log()
+    migrate_review_settlement()
 
 
 def save_hysteresis(date_str: str, hysteresis: dict) -> None:
@@ -741,7 +742,60 @@ def migrate_broadcast_log() -> None:
         except Exception:
             pass  # 이미 존재하면 무시 (sqlite ALTER 제약)
     con.commit()
-    con.close()    
+    con.close()
+
+def migrate_review_settlement() -> None:
+    """review_settlement CHECK 제약에 'custom' period_type 추가 (v4.7 Phase2④)."""
+    con = get_connection()
+    try:
+        cur = con.execute("""
+            SELECT sql FROM sqlite_master
+            WHERE type='table' AND name='review_settlement'
+        """)
+        row = cur.fetchone()
+        if not row or not row[0]:
+            con.close()
+            return
+        # 이미 'custom' 포함 → 스킵
+        if "'custom'" in row[0]:
+            con.close()
+            return
+        # 리빌드 (SQLite는 CHECK 제약을 ALTER 불가)
+        con.executescript("""
+            BEGIN;
+            CREATE TABLE review_settlement_new (
+                id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+                period_type         TEXT NOT NULL CHECK(period_type IN ('weekly','monthly','quarterly','yearly','custom')),
+                period_key          TEXT NOT NULL UNIQUE,
+                system_score        TEXT,
+                broadcast_score     TEXT,
+                system_strength     TEXT,
+                system_weakness     TEXT,
+                broadcast_strength  TEXT,
+                broadcast_weakness  TEXT,
+                commander_note      TEXT,
+                created_at          TEXT DEFAULT (datetime('now','localtime')),
+                updated_at          TEXT DEFAULT (datetime('now','localtime'))
+            );
+            INSERT INTO review_settlement_new
+                SELECT id, period_type, period_key, system_score, broadcast_score,
+                       system_strength, system_weakness,
+                       broadcast_strength, broadcast_weakness,
+                       commander_note, created_at, updated_at
+                FROM review_settlement;
+            DROP TABLE review_settlement;
+            ALTER TABLE review_settlement_new RENAME TO review_settlement;
+            COMMIT;
+        """)
+    except Exception as e:
+        try:
+            con.execute("ROLLBACK")
+        except Exception:
+            pass
+        print(f"[database] migrate_review_settlement 실패: {e}")
+    finally:
+        con.close()
+
 
 def get_active_tickers() -> list:
     """trades 기반으로 현재 순보유량 > 0인 티커 반환 (CASH 제외)."""
