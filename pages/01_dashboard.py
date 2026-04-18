@@ -104,6 +104,11 @@ whipsaw      = regime.get("whipsaw", {
     "gear_state": "standby",
     "reason": "", "label": "휩소 필터 데이터 없음",
 })
+move_band    = regime.get("move_band", {
+    "band": "stable", "active": False, "rssb_exclude": False, "release": False,
+    "move": None, "tlt_1m": None, "current_rssb": 20.0, "target_rssb_pct": 20.0,
+    "reason": "", "label": "MOVE 밴드 데이터 없음",
+})
 mdd_alert    = regime["mdd_alert"]
 hysteresis   = regime["hysteresis"]
 action_items = regime["action_items"]
@@ -644,6 +649,47 @@ with col_ws_detail:
         )
     if ws.get("reason"):
         st.caption(ws["reason"])
+
+# ── MOVE 밴드 (§4-1) 패널 ──
+st.subheader("📈 MOVE 밴드 (§4-1 채권 시장 발작)")
+col_mb_badge, col_mb_detail = st.columns([1, 2])
+with col_mb_badge:
+    mb = move_band
+    band = mb.get("band", "stable")
+    if mb.get("release"):
+        st.success(mb["label"])
+    elif band == "extreme":
+        if mb.get("active"):
+            st.error(mb["label"])
+        else:
+            st.warning(mb["label"])
+    elif band == "trigger":
+        st.error(mb["label"])
+    elif band in ("caution", "trigger_hold"):
+        st.warning(mb["label"])
+    else:
+        st.success(mb["label"])
+with col_mb_detail:
+    move_val = mb.get("move")
+    tlt_1m   = mb.get("tlt_1m")
+    cur_rssb = mb.get("current_rssb", 20.0)
+    tgt_rssb = mb.get("target_rssb_pct", 20.0)
+    move_txt = f"{move_val:.1f}" if move_val is not None else "N/A"
+    tlt_txt  = f"{tlt_1m:+.2f}%" if tlt_1m is not None else "N/A"
+    st.caption(
+        f"MOVE: **{move_txt}** (안정<105 / 경계 105~115 / 격발 ≥115+TLT↓ / 극단 ≥140) | "
+        f"TLT 1M: **{tlt_txt}** | "
+        f"RSSB: **{cur_rssb:.1f}%** → 목표 **{tgt_rssb:.0f}%**"
+    )
+    # 밴드 게이지 (0~160 범위 시각화)
+    if move_val is not None:
+        progress_pct = min(1.0, max(0.0, move_val / 160.0))
+        try:
+            st.progress(progress_pct)
+        except Exception:
+            pass
+    if mb.get("reason"):
+        st.caption(mb["reason"])
 
 # ── Yellow 스냅샷 (§2-B) 패널 ──
 st.subheader("📸 Yellow 스냅샷 (§2-B 실탄 기준점)")

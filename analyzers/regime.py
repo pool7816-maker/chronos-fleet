@@ -334,6 +334,214 @@ def _judge_semi_signals(vix: float | None, sahm: float | None,
 
 
 # ──────────────────────────────────────────────
+# ★ v4.7 신규: MOVE 중간 단계 판정 (§4-1)
+# ──────────────────────────────────────────────
+
+def _get_tlt_1m() -> float | None:
+    """
+    market_indicators 테이블의 TLT 가격으로 1M 수익률(%) 계산.
+    최근 22일치 가격 중 최신가와 21일 전 가격의 비율.
+
+    Returns:
+        1M 수익률 (%) 또는 None
+    """
+    try:
+        con = sqlite3.connect(DB_PATH)
+        cur = con.execute(
+            "SELECT value FROM market_indicators WHERE keyword='TLT' "
+            "ORDER BY date DESC LIMIT 22"
+        )
+        rows = [float(r[0]) for r in cur.fetchall() if r[0] is not None]
+        con.close()
+        if len(rows) < 22:
+            return None
+        latest = rows[0]
+        ago_21 = rows[21]
+        if ago_21 == 0:
+            return None
+        return round((latest - ago_21) / ago_21 * 100, 2)
+    except Exception as e:
+        print(f"[DB Error] TLT 1M 계산 실패: {e}")
+        return None
+
+
+def _judge_move_band(move: float | None, tlt_1m: float | None,
+                     holdings: dict) -> dict:
+    """
+    MOVE 중간 단계 판정 — 방법론 §4-1 MOVE Override.
+
+    밴드 구분:
+      - stable   (MOVE < 105): RSSB 정상 운용
+      - caution  (105 ≤ MOVE < 115): RSSB 적립 제외 (매도 없음, 현 비중 유지)
+      - trigger  (MOVE ≥ 115 AND TLT 1M < 0): RSSB 20%→15% 즉시 축소
+      - trigger_hold (MOVE ≥ 115 AND TLT 1M ≥ 0): 디플레 위기 — 미발동 (모니터링)
+      - extreme  (MOVE ≥ 140): SEMI 신호3 연동 (중복 지시 방지, 여기서는 밴드만 표기)
+
+    히스테리시스:
+      - 한 번 caution/trigger 진입 시, MOVE < 100 복귀 전까지 상태 유지
+      - 재복귀 시 RSSB 20% 원상 복구
+
+    자체 히스테리시스 키 'MOVE_BAND' (hysteresis_state 테이블).
+
+    Args:
+        move     : 현재 MOVE 값
+        tlt_1m   : TLT 1M 수익률 (%) — None이면 trigger 판정 불가
+        holdings : 현재 포트폴리오 보유 비중
+
+    Returns:
+        {
+            "band":                 str,  # stable/caution/trigger/trigger_hold/extreme
+            "active":               bool, # RSSB 축소 발동 (trigger만 True)
+            "rssb_exclude":         bool, # RSSB 적립 제외 여부 (caution 이상)
+            "release":              bool, # 이번 판정에서 해제 발생 여부
+            "move":                 float | None,
+            "tlt_1m":               float | None,
+            "current_rssb":         float,
+            "target_rssb_pct":      float,
+            "reason":               str,
+            "label":                str,
+        }
+    """
+    cfg             = MOVE_THRESHOLDS
+    release_th      = cfg["release"]       # 100
+    stable_th       = cfg["stable"]        # 105
+    caution_th      = cfg["caution"]       # 115 (== trigger lower)
+    extreme_th      = cfg["extreme"]       # 140
+    target_trigger  = cfg["rssb_target_on_trigger"]   # 15
+    target_normal   = cfg["rssb_target_normal"]        # 20
+    current_rssb    = holdings.get("RSSB", target_normal)
+
+    base = {
+        "band":             "stable",
+        "active":           False,
+        "rssb_exclude":     False,
+        "release":          False,
+        "move":             move,
+        "tlt_1m":           tlt_1m,
+        "current_rssb":     current_rssb,
+        "target_rssb_pct":  target_normal,
+    }
+
+    prev_state = _get_hysteresis("MOVE_BAND")
+
+    # MOVE 데이터 없음
+    if move is None:
+        return {**base,
+            "reason": "MOVE 데이터 없음 — 판정 보류",
+            "label":  "MOVE 데이터 없음",
+        }
+
+    # 1) 해제 체크 — ACTIVE 상태에서 MOVE < 100 복귀
+    if prev_state == "ACTIVE" and move < release_th:
+        return {**base,
+            "release":         True,
+            "target_rssb_pct": target_normal,
+            "reason": (
+                f"🔓 MOVE 밴드 해제 — MOVE {move:.1f} < {release_th} → "
+                f"RSSB 원상 복구 ({current_rssb:.1f}%→{target_normal:.0f}%) + 적립 정상 재개"
+            ),
+            "label": f"🔓 해제 — MOVE {move:.1f} < {release_th}",
+        }
+
+    # 2) 밴드 분류 (MOVE 값 기준)
+    if move >= extreme_th:
+        # extreme — SEMI 신호3 가 별도 처리. 여기는 밴드 표기만.
+        band = "extreme"
+        active = tlt_1m is not None and tlt_1m < 0  # trigger 겸함
+        target = target_trigger if active else current_rssb
+        if tlt_1m is None:
+            reason = (
+                f"🔴 MOVE 극단 — MOVE {move:.1f} ≥ {extreme_th} "
+                "(SEMI 신호3 연동) | TLT 1M 데이터 없음 — 축소 판정 보류"
+            )
+            label = f"🔴 극단 — MOVE {move:.1f} (SEMI3)"
+        elif tlt_1m < 0:
+            reason = (
+                f"🔴 MOVE 극단 + TLT 1M {tlt_1m:+.2f}% — RSSB {current_rssb:.1f}%→"
+                f"{target_trigger:.0f}% 즉시 축소 (SEMI 신호3 와 병행)"
+            )
+            label = f"🔴 극단 격발 — MOVE {move:.1f} / TLT {tlt_1m:+.1f}%"
+        else:
+            reason = (
+                f"🟠 MOVE 극단 + TLT 1M {tlt_1m:+.2f}% ≥ 0 — "
+                "디플레 위기 성격 → MOVE 축소 미발동 (SEMI 신호3 는 별도)"
+            )
+            label = f"🟠 극단 (미발동) — MOVE {move:.1f} / TLT+{tlt_1m:.1f}%"
+        return {**base,
+            "band":            band,
+            "active":          active,
+            "rssb_exclude":    True,
+            "target_rssb_pct": target,
+            "reason":          reason,
+            "label":           label,
+        }
+
+    if move >= caution_th:  # 115 ≤ MOVE < 140
+        if tlt_1m is None:
+            return {**base,
+                "band":            "trigger_hold",
+                "active":          False,
+                "rssb_exclude":    True,
+                "target_rssb_pct": current_rssb,
+                "reason": (
+                    f"🟠 MOVE {move:.1f} ≥ {caution_th} — TLT 1M 데이터 없음 → "
+                    "trigger 판정 보류. RSSB 적립 제외 유지."
+                ),
+                "label": f"🟠 경계 — MOVE {move:.1f} / TLT N/A",
+            }
+        if tlt_1m < 0:
+            return {**base,
+                "band":            "trigger",
+                "active":          True,
+                "rssb_exclude":    True,
+                "target_rssb_pct": target_trigger,
+                "reason": (
+                    f"🔴 MOVE 격발 — MOVE {move:.1f} ≥ {caution_th} + "
+                    f"TLT 1M {tlt_1m:+.2f}% < 0 → RSSB {current_rssb:.1f}%→"
+                    f"{target_trigger:.0f}% 즉시 축소 "
+                    f"(해제: MOVE < {release_th})"
+                ),
+                "label": f"🔴 격발 — MOVE {move:.1f} / TLT {tlt_1m:+.1f}%",
+            }
+        else:
+            # MOVE ≥ 115 but TLT 1M ≥ 0 → 디플레 위기 — 미발동
+            return {**base,
+                "band":            "trigger_hold",
+                "active":          False,
+                "rssb_exclude":    True,
+                "target_rssb_pct": current_rssb,
+                "reason": (
+                    f"🟠 MOVE {move:.1f} ≥ {caution_th} + TLT 1M {tlt_1m:+.2f}% ≥ 0 — "
+                    "디플레 위기 성격 → 축소 미발동. RSSB 적립 제외만 유지."
+                ),
+                "label": f"🟠 경계 (미발동) — MOVE {move:.1f} / TLT+{tlt_1m:.1f}%",
+            }
+
+    if move >= stable_th:  # 105 ≤ MOVE < 115
+        return {**base,
+            "band":            "caution",
+            "active":          False,
+            "rssb_exclude":    True,
+            "target_rssb_pct": current_rssb,
+            "reason": (
+                f"🟡 MOVE 경계 — MOVE {move:.1f} (105~115) → "
+                "RSSB 적립 제외 (매도 없음). 115 돌파 모니터링."
+            ),
+            "label": f"🟡 경계 — MOVE {move:.1f} (적립 제외)",
+        }
+
+    # MOVE < 105: stable
+    return {**base,
+        "band":            "stable",
+        "active":          False,
+        "rssb_exclude":    False,
+        "target_rssb_pct": target_normal,
+        "reason":          f"✅ MOVE {move:.1f} < {stable_th} — RSSB 정상 운용",
+        "label":           f"✅ 안정 — MOVE {move:.1f}",
+    }
+
+
+# ──────────────────────────────────────────────
 # ★ v4.0 신규: QLD 컷로스 상태 판정 (§2-E)
 # ──────────────────────────────────────────────
 
@@ -1243,7 +1451,8 @@ def _build_action_items(priority: int, qqq_mdd: float | None,
                          skew_brake: dict | None = None,
                          factor_rotation: dict | None = None,
                          hourglass: dict | None = None,
-                         whipsaw: dict | None = None) -> list:
+                         whipsaw: dict | None = None,
+                         move_band: dict | None = None) -> list:
     """
     현재 레짐 판정 결과를 바탕으로 매매 지시서 리스트를 생성.
 
@@ -1379,6 +1588,66 @@ def _build_action_items(priority: int, qqq_mdd: float | None,
             "reason": skew_brake["label"],
             "weapon": "SGOV",
         })
+
+    # ── ★ v4.7: MOVE 중간 단계 (§4-1) ────────────────────────────────
+    # SEMI 신호3 (MOVE≥130 + HY≥5%) 과는 별도 — 중복 지시는 reason 에서 통합 표기.
+    if move_band:
+        mb_band = move_band.get("band")
+        cur_rssb = move_band.get("current_rssb", 20.0)
+        tgt_rssb = move_band.get("target_rssb_pct", 20.0)
+        if mb_band == "trigger" and move_band.get("active"):
+            # RSSB 매도 지시 — 단, 이미 15% 이하면 매도 없이 적립 제외로 대체
+            if cur_rssb > tgt_rssb + 0.5:
+                items.append({
+                    "action": "SELL", "ticker": "RSSB",
+                    "target_pct": tgt_rssb,
+                    "current_pct": round(cur_rssb, 1),
+                    "reason": move_band["reason"],
+                    "weapon": "SGOV",
+                })
+            else:
+                items.append({
+                    "action": "WATCH", "ticker": "RSSB",
+                    "reason": (
+                        f"⚠️ MOVE 격발이나 RSSB {cur_rssb:.1f}% ≤ "
+                        f"{tgt_rssb:.0f}% — 추가 매도 없이 적립 제외로 대체 "
+                        f"(MOVE<100 복귀 시까지 유지)"
+                    ),
+                    "weapon": None,
+                })
+        elif mb_band == "extreme" and move_band.get("active"):
+            # 극단 + TLT<0 — SEMI 신호3 와 중복될 수 있음. 여기는 MOVE 격발 지시만.
+            if cur_rssb > tgt_rssb + 0.5:
+                items.append({
+                    "action": "SELL", "ticker": "RSSB",
+                    "target_pct": tgt_rssb,
+                    "current_pct": round(cur_rssb, 1),
+                    "reason": move_band["reason"] + " | SEMI 신호3 와 병행 확인",
+                    "weapon": "SGOV",
+                })
+        elif mb_band in ("caution", "trigger_hold", "extreme"):
+            # caution / trigger_hold / extreme-미발동 — 적립 제외 WATCH
+            items.append({
+                "action": "WATCH", "ticker": "적립",
+                "reason": move_band["reason"],
+                "weapon": "SGOV",
+            })
+        elif move_band.get("release"):
+            # 해제 — RSSB 원상 복구 매수
+            if cur_rssb < tgt_rssb - 0.5:
+                items.append({
+                    "action": "BUY", "ticker": "RSSB",
+                    "target_pct": tgt_rssb,
+                    "current_pct": round(cur_rssb, 1),
+                    "reason": move_band["reason"],
+                    "weapon": "RSSB",
+                })
+            else:
+                items.append({
+                    "action": "WATCH", "ticker": "RSSB",
+                    "reason": move_band["reason"],
+                    "weapon": None,
+                })
 
     # ── ★ v4.7: 모래시계 규칙 (§4-A) ────────────────────────────────────
     if hourglass:
@@ -1983,6 +2252,14 @@ def run_regime() -> dict:
     whipsaw = _judge_whipsaw_filter(vix, sma20_days, gear_state, qqq_mdd)
     hysteresis["WHIPSAW_FILTER"] = "ACTIVE" if whipsaw["active"] else "INACTIVE"
 
+    # ── ★ v4.7: MOVE 중간 단계 판정 (§4-1) ─────
+    tlt_1m    = _get_tlt_1m()
+    move_band = _judge_move_band(move, tlt_1m, holdings)
+    # 히스테리시스: caution/trigger/trigger_hold/extreme 상태를 ACTIVE로 기록
+    # (release/stable만 INACTIVE)
+    move_active = move_band["band"] not in ("stable",) and not move_band.get("release")
+    hysteresis["MOVE_BAND"] = "ACTIVE" if move_active else "INACTIVE"
+
     # ── ★ v4.7: Yellow 스냅샷 판정 (§2-B) ─────
     ammo_snap = _judge_ammo_snapshot(macro_light, qqq_mdd, today)
 
@@ -2020,6 +2297,7 @@ def run_regime() -> dict:
         factor_rotation,
         hourglass,
         whipsaw,
+        move_band,
     )
     
     # ── 결과 딕셔너리 ──────────────────────────
@@ -2056,6 +2334,7 @@ def run_regime() -> dict:
         "factor_rotation":   factor_rotation,    # ★ v4.7 (§2-H)
         "hourglass":         hourglass,          # ★ v4.7 (§4-A)
         "whipsaw":           whipsaw,            # ★ v4.7 (§3-B)
+        "move_band":         move_band,          # ★ v4.7 (§4-1)
         "ammo_snapshot":     ammo_snap,          # ★ v4.7 (§2-B)
         "mdd_alert":         mdd_alert,          # ★ v4.0 (-15% 경보)
         "action_items":      action_items,
@@ -2242,6 +2521,8 @@ if __name__ == "__main__":
     print(f"             {result['hourglass']['reason']}")
     print(f"[휩소필터]   {result['whipsaw']['label']}")
     print(f"             {result['whipsaw']['reason']}")
+    print(f"[MOVE밴드]   {result['move_band']['label']}")
+    print(f"             {result['move_band']['reason']}")
     print(f"[Yellow스냅샷] {result['ammo_snapshot']['label']}")
     print(f"             {result['ammo_snapshot']['reason']}")
     print(f"\n[매매 지시서]")

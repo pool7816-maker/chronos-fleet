@@ -407,10 +407,15 @@ VIX_WEATHER = {
 # ──────────────────────────────────────────────
 
 MOVE_THRESHOLDS = {
+    # §4-1 MOVE Override — 채권 시장 발작 제어
+    "release":  100,   # 이하 복귀 시: 전체 해제 → RSSB 20% 원상 복구
     "stable":   105,   # 미만: 안정. RSSB 정상 운용
-    "caution":  115,   # 미만: 경계. RSSB 적립 제외, 현 비중 유지
-    "trigger":  115,   # 이상 + TLT 1M 마이너스: RSSB 20%→15% 즉시 축소
+    "caution":  115,   # 105~115: 경계. RSSB 적립 제외 (매도 없음)
+    "trigger":  115,   # 이상 + TLT 1M<0: RSSB 20%→15% 즉시 축소
     "extreme":  140,   # 이상: 극단. SEMI 신호3 연동
+    # RSSB 축소 목표 비중
+    "rssb_target_on_trigger": 15.0,    # trigger 시 목표 비중 (%)
+    "rssb_target_normal":     20.0,    # 해제 후 원상 비중 (%)
 }
 
 # ──────────────────────────────────────────────
