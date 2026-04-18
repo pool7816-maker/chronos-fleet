@@ -86,6 +86,13 @@ factor_rot   = regime.get("factor_rotation", {
     "switch_needed": False, "gray_zone": False, "war_block": False,
     "override": False, "hy": None, "reason": "", "label": "팩터 순환 데이터 없음",
 })
+hourglass    = regime.get("hourglass", {
+    "active": False, "emergency_release": False, "release": False,
+    "consec_below_days": 0, "required_days": 126,
+    "current_qld": 20.0, "current_rssy": 10.0,
+    "target_qld_pct": 15.0, "target_rssy_pct": 15.0,
+    "reason": "", "label": "모래시계 데이터 없음",
+})
 mdd_alert    = regime["mdd_alert"]
 hysteresis   = regime["hysteresis"]
 action_items = regime["action_items"]
@@ -547,6 +554,44 @@ with col_fr_detail:
         )
     if fr.get("reason"):
         st.caption(fr["reason"])
+
+# ── 모래시계 규칙 (§4-A) 패널 ──
+st.subheader("⏳ 모래시계 규칙 (§4-A)")
+col_hg_badge, col_hg_detail = st.columns([1, 2])
+with col_hg_badge:
+    hg = hourglass
+    if hg.get("emergency_release"):
+        st.error(hg["label"])
+    elif hg.get("release"):
+        st.success(hg["label"])
+    elif hg.get("active"):
+        st.warning(hg["label"])
+    else:
+        # 관찰 단계 (일부 조건 충족) vs 완전 미발동
+        if hg.get("consec_below_days", 0) > 0:
+            st.info(hg["label"])
+        else:
+            st.success(hg["label"])
+with col_hg_detail:
+    consec = hg.get("consec_below_days", 0)
+    req    = hg.get("required_days", 126)
+    cur_qld  = hg.get("current_qld", 0)
+    cur_rssy = hg.get("current_rssy", 0)
+    tgt_qld  = hg.get("target_qld_pct", 15)
+    tgt_rssy = hg.get("target_rssy_pct", 15)
+    # 진행률 바
+    progress_pct = min(1.0, consec / req) if req > 0 else 0.0
+    st.caption(
+        f"SMA200 하향 연속: **{consec}** / {req}일 (6개월 경과 시 발동) | "
+        f"QLD {cur_qld:.1f}% (목표 {tgt_qld:.0f}%) / "
+        f"RSSY {cur_rssy:.1f}% (목표 {tgt_rssy:.0f}%)"
+    )
+    try:
+        st.progress(progress_pct)
+    except Exception:
+        pass
+    if hg.get("reason"):
+        st.caption(hg["reason"])
 
 st.markdown("---")
 

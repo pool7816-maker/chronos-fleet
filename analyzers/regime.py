@@ -43,6 +43,7 @@ from config import (
     GEAR_STATES,
     SKEW_BRAKE,
     FACTOR_ROTATION,
+    HOURGLASS,
 )
 
 
@@ -742,6 +743,168 @@ def _judge_factor_rotation(priority: int, today_str: str) -> dict:
 
 
 # ──────────────────────────────────────────────
+# ★ v4.7 신규: 모래시계 규칙 판정 (§4-A)
+# ──────────────────────────────────────────────
+
+def _qqq_sma200_consec_below_days() -> int:
+    """
+    portfolio_etf QQQ 레코드를 최신부터 역순으로 훑어
+    sma200_st에 '붕괴'가 포함된 연속일 수를 반환.
+
+    (거래일 기준 연속. 주말·공휴일 누락 감안)
+    """
+    try:
+        con = sqlite3.connect(DB_PATH)
+        cur = con.execute("""
+            SELECT date, sma200_st FROM portfolio_etf
+            WHERE ticker='QQQ' ORDER BY date DESC
+        """)
+        rows = cur.fetchall()
+        con.close()
+        count = 0
+        for _d, sma200_st in rows:
+            if "붕괴" in (sma200_st or ""):
+                count += 1
+            else:
+                break
+        return count
+    except Exception as e:
+        print(f"[DB Error] QQQ SMA200 연속일 조회 실패: {e}")
+        return 0
+
+
+def _judge_hourglass(qqq_mdd: float | None, holdings: dict) -> dict:
+    """
+    모래시계 규칙 판정 — 방법론 §4-A.
+
+    발동 조건 (AND):
+      ① QQQ MDD ≤ -20% (2단계 이상)
+      ② QQQ 200일선 하향 6개월(≈126 거래일) 연속 경과
+      ③ 현재 QLD 비중 > 15% (15% 미만이면 미적용)
+
+    내부 행동: QLD 5%p 감축 (20→15%) + RSSY 15%로 증액
+
+    해제: QQQ 주간 종가 200일선 상향 돌파 안착
+         → RSSY 5% 원복 매도 + SGOV 전량 QLD 융단 폭격 + 평시 복귀
+
+    긴급 해제: MDD ≤ -30% (3단계) 진입 시 즉시 해제
+
+    히스테리시스 키 'HOURGLASS' 사용 (ACTIVE/INACTIVE).
+
+    Returns:
+        {
+            "active":             bool,
+            "emergency_release":  bool,   # MDD ≤ -30% 강제 해제
+            "release":            bool,   # SMA200 상향 돌파 해제
+            "consec_below_days":  int,
+            "required_days":      int,    # 발동 기준 거래일
+            "current_qld":        float,
+            "current_rssy":       float,
+            "target_qld_pct":     float,  # 내부 행동 목표 QLD
+            "target_rssy_pct":    float,  # 내부 행동 목표 RSSY
+            "reason":             str,
+            "label":              str,
+        }
+    """
+    cfg         = HOURGLASS
+    qld_pct     = holdings.get("QLD",  20.0)
+    rssy_pct    = holdings.get("RSSY", 10.0)
+    reduce_pp   = cfg["action_internal"]["qld_reduce"]    * 100   # 5%p
+    rssy_target = cfg["action_internal"].get("rssy_increase", 0.15) * 100  # 15%
+    min_apply   = cfg["action_internal"]["qld_min_apply"] * 100   # 15%
+    months      = cfg["trigger"]["sma200_months"]
+    required_days = months * 21   # 월 약 21 거래일 ≈ 126일
+    emergency_mdd = cfg.get("emergency_release_mdd", -0.30)
+
+    consec_below = _qqq_sma200_consec_below_days()
+    target_qld_pct = max(min_apply, qld_pct - reduce_pp)
+
+    base = {
+        "active":            False,
+        "emergency_release": False,
+        "release":           False,
+        "consec_below_days": consec_below,
+        "required_days":     required_days,
+        "current_qld":       qld_pct,
+        "current_rssy":      rssy_pct,
+        "target_qld_pct":    target_qld_pct,
+        "target_rssy_pct":   rssy_target,
+    }
+
+    # 긴급 해제: MDD ≤ -30%
+    if qqq_mdd is not None and qqq_mdd <= emergency_mdd:
+        return {**base,
+            "emergency_release": True,
+            "reason": (
+                f"⚡ 모래시계 긴급 해제 — MDD {qqq_mdd*100:.1f}% ≤ "
+                f"{emergency_mdd*100:.0f}% (3단계 풀베팅 우선 — 모래시계 제약 즉시 해제)"
+            ),
+            "label": f"⚡ 긴급 해제 — MDD 3단계 ({qqq_mdd*100:.1f}%)",
+        }
+
+    prev_state = _get_hysteresis("HOURGLASS")
+    trigger_mdd = qqq_mdd is not None and qqq_mdd <= cfg["trigger"]["mdd_min"]
+    trigger_sma = consec_below >= required_days
+    qld_eligible = qld_pct > min_apply
+
+    # 이미 발동 중인 경우 — 해제 조건 or 유지
+    if prev_state == "ACTIVE":
+        # 해제: 현재 200일선 위로 복귀 (consec_below == 0)
+        if consec_below == 0:
+            return {**base,
+                "release": True,
+                "reason": (
+                    "🔓 모래시계 해제 — QQQ 200일선 상향 돌파 안착 → "
+                    "RSSY 5% 원복 매도 + SGOV 전량 QLD 융단 폭격 + 평시 복귀"
+                ),
+                "label": "🔓 모래시계 해제 — 평시 복귀",
+            }
+        # 유지
+        return {**base,
+            "active": True,
+            "reason": (
+                f"⏳ 모래시계 발동 유지 — SMA200 하향 연속 {consec_below}일 "
+                f"(QLD {qld_pct:.1f}% → 목표 {target_qld_pct:.0f}% / "
+                f"RSSY {rssy_pct:.1f}% → 목표 {rssy_target:.0f}%)"
+            ),
+            "label": f"⏳ 모래시계 발동 중 — QLD {qld_pct:.1f}% / RSSY {rssy_pct:.1f}%",
+        }
+
+    # INACTIVE 상태 → 신규 발동 체크
+    if trigger_mdd and trigger_sma and qld_eligible:
+        return {**base,
+            "active": True,
+            "reason": (
+                f"⏳ 모래시계 신규 발동 — MDD {qqq_mdd*100:.1f}% + "
+                f"SMA200 하향 {consec_below}일 (≥{required_days}일) → "
+                f"QLD {qld_pct:.1f}→{target_qld_pct:.0f}% 감축 (-{reduce_pp:.0f}%p) + "
+                f"RSSY {rssy_pct:.1f}→{rssy_target:.0f}% 증액"
+            ),
+            "label": (
+                f"⏳ 모래시계 신규 발동 — QLD→{target_qld_pct:.0f}% / "
+                f"RSSY→{rssy_target:.0f}%"
+            ),
+        }
+
+    # 미발동 — 세부 사유
+    mdd_txt = f"{qqq_mdd*100:.1f}%" if qqq_mdd is not None else "N/A"
+    if not qld_eligible:
+        reason = f"QLD 현재 {qld_pct:.1f}% ≤ 15% — 모래시계 미적용 (감축 여지 없음)"
+        label  = f"✅ 미적용 — QLD {qld_pct:.1f}% ≤ 15%"
+    elif not trigger_mdd:
+        reason = f"MDD {mdd_txt} > -20% — 발동 기준 미달"
+        label  = f"✅ 평시 — MDD {mdd_txt}"
+    else:  # trigger_sma 미달
+        reason = (
+            f"MDD {mdd_txt} 발동 조건 충족 + SMA200 하향 {consec_below}/{required_days}일 "
+            "(6개월 경과 시 발동)"
+        )
+        label = f"⏱️ 관찰 — SMA200 하향 {consec_below}/{required_days}일"
+
+    return {**base, "reason": reason, "label": label}
+
+
+# ──────────────────────────────────────────────
 # ★ v4.0 신규: 극단 공포 합류 예외 판정
 # ──────────────────────────────────────────────
 
@@ -832,7 +995,8 @@ def _build_action_items(priority: int, qqq_mdd: float | None,
                          gear_state: str = "standby",
                          extreme_fear: dict | None = None,
                          skew_brake: dict | None = None,
-                         factor_rotation: dict | None = None) -> list:
+                         factor_rotation: dict | None = None,
+                         hourglass: dict | None = None) -> list:
     """
     현재 레짐 판정 결과를 바탕으로 매매 지시서 리스트를 생성.
 
@@ -968,6 +1132,52 @@ def _build_action_items(priority: int, qqq_mdd: float | None,
             "reason": skew_brake["label"],
             "weapon": "SGOV",
         })
+
+    # ── ★ v4.7: 모래시계 규칙 (§4-A) ────────────────────────────────────
+    if hourglass:
+        if hourglass.get("active"):
+            cur_qld    = hourglass["current_qld"]
+            cur_rssy   = hourglass["current_rssy"]
+            tgt_qld    = hourglass["target_qld_pct"]
+            tgt_rssy   = hourglass["target_rssy_pct"]
+            # 오차 0.5%p 허용 — 이미 목표에 도달한 경우 재지시 방지
+            if cur_qld > tgt_qld + 0.5:
+                items.append({
+                    "action": "SELL", "ticker": "QLD",
+                    "target_pct": tgt_qld,
+                    "current_pct": cur_qld,
+                    "reason": hourglass["reason"],
+                    "weapon": "RSSY",
+                })
+            if cur_rssy < tgt_rssy - 0.5:
+                items.append({
+                    "action": "BUY", "ticker": "RSSY",
+                    "target_pct": tgt_rssy,
+                    "current_pct": cur_rssy,
+                    "reason": f"모래시계 내부행동 — RSSY {cur_rssy:.1f}→{tgt_rssy:.0f}%",
+                    "weapon": "RSSY",
+                })
+        elif hourglass.get("release"):
+            items.append({
+                "action": "SELL", "ticker": "RSSY",
+                "target_pct": 10.0,
+                "current_pct": hourglass.get("current_rssy", 15.0),
+                "reason": hourglass["reason"],
+                "weapon": "QLD",
+            })
+            items.append({
+                "action": "BUY", "ticker": "QLD",
+                "target_pct": 20.0,
+                "current_pct": hourglass.get("current_qld", 15.0),
+                "reason": "모래시계 해제 — SGOV 전량 QLD 융단 폭격 (평시 복귀)",
+                "weapon": "QLD",
+            })
+        elif hourglass.get("emergency_release"):
+            items.append({
+                "action": "WATCH", "ticker": "QLD",
+                "reason": hourglass["reason"],
+                "weapon": "QLD",
+            })
 
     # ── ★ v4.7: 팩터 순환 기동 (§2-H) ──────────────────────────────────
     if factor_rotation and factor_rotation.get("switch_needed"):
@@ -1475,6 +1685,10 @@ def run_regime() -> dict:
     # action_log에서 최근 기어 상태 조회 (없으면 standby)
     gear_state = _get_gear_state()
 
+    # ── ★ v4.7: 모래시계 규칙 판정 (§4-A) ─────
+    hourglass = _judge_hourglass(qqq_mdd, holdings)
+    hysteresis["HOURGLASS"] = "ACTIVE" if hourglass["active"] else "INACTIVE"
+
     # ── ★ v4.7: 팩터 순환 기동 판정 (§2-H) — priority 결정 후 실행 ──
     factor_rotation = _judge_factor_rotation(priority, today)
     # 스위칭 발동 시 factor_position 테이블 갱신 (switched_at = 오늘)
@@ -1507,6 +1721,7 @@ def run_regime() -> dict:
         extreme_fear,
         skew_brake,
         factor_rotation,
+        hourglass,
     )
     
     # ── 결과 딕셔너리 ──────────────────────────
@@ -1541,6 +1756,7 @@ def run_regime() -> dict:
         "extreme_fear":      extreme_fear,       # ★ v4.0
         "skew_brake":        skew_brake,         # ★ v4.7 (§2-B)
         "factor_rotation":   factor_rotation,    # ★ v4.7 (§2-H)
+        "hourglass":         hourglass,          # ★ v4.7 (§4-A)
         "mdd_alert":         mdd_alert,          # ★ v4.0 (-15% 경보)
         "action_items":      action_items,
         "hysteresis":        hysteresis,
@@ -1722,6 +1938,8 @@ if __name__ == "__main__":
     print(f"[SKEW 감속]  {result['skew_brake']['label']}")
     print(f"[팩터 순환]  {result['factor_rotation']['label']}")
     print(f"             {result['factor_rotation']['reason']}")
+    print(f"[모래시계]   {result['hourglass']['label']}")
+    print(f"             {result['hourglass']['reason']}")
     print(f"\n[매매 지시서]")
     for item in result["action_items"]:
         print(f"  [{item['action']}] {item['ticker']} — {item['reason']}")
