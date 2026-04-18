@@ -45,6 +45,7 @@ from config import (
     SKEW_BRAKE,
     FACTOR_ROTATION,
     HOURGLASS,
+    WHIPSAW_FILTER,
 )
 
 
@@ -906,6 +907,150 @@ def _judge_hourglass(qqq_mdd: float | None, holdings: dict) -> dict:
 
 
 # ──────────────────────────────────────────────
+# ★ v4.7 신규: 휩소(Whipsaw) 방지 필터 (§3-B)
+# ──────────────────────────────────────────────
+
+def _judge_whipsaw_filter(vix: float | None, sma20_days: int,
+                          gear_state: str, qqq_mdd: float | None) -> dict:
+    """
+    휩소(데드캣 바운스) 감지 → 다음 적립 SGOV 파킹 필터.
+
+    방법론 §3-B:
+      발동 조건 (AND):
+        1. 직전 gear_state ∈ {scout_qqq, main_qqq, main_qld} — 본대 투하 이력 존재
+        2. VIX ≥ 35 재진입 (VIX_WEATHER["caution"] 돌파)
+      해제 조건 (AND):
+        1. VIX < 35 복귀
+        2. QQQ 20일선 안착 ≥ 3일
+      효과:
+        - 기존 QLD/QQQ 포지션은 Hold (강제 매도 없음)
+        - 다음 적립 집행 → SGOV 파킹 분기 (월중 발생도 즉시 적용)
+      무효화:
+        - MDD ≤ -30% (3단계 풀베팅) 진입 시 플래그 강제 해제
+
+    자체 히스테리시스 키 'WHIPSAW_FILTER'를 hysteresis_state 테이블에 저장.
+
+    Args:
+        vix        : 현재 VIX 값
+        sma20_days : QQQ 20일선 안착 연속 일수
+        gear_state : "standby" / "scout_qqq" / "main_qqq" / "main_qld"
+        qqq_mdd    : QQQ MDD (-0.XX 형식)
+
+    Returns:
+        {
+            "active":         bool,
+            "just_triggered": bool,  # 이번 판정에서 신규 발동 여부
+            "just_released":  bool,  # 이번 판정에서 신규 해제 여부
+            "override":       bool,  # MDD -30%로 강제 해제 여부
+            "vix":            float | None,
+            "sma20_days":     int,
+            "gear_state":     str,
+            "reason":         str,
+            "label":          str,
+        }
+    """
+    cfg           = WHIPSAW_FILTER
+    vix_reentry   = cfg["trigger"]["vix_reentry"]
+    gear_required = cfg["trigger"]["gear_required"]
+    vix_release   = cfg["release"]["vix_max"]
+    sma_release   = cfg["release"]["sma20_days"]
+
+    base = {
+        "active":         False,
+        "just_triggered": False,
+        "just_released":  False,
+        "override":       False,
+        "vix":            vix,
+        "sma20_days":     sma20_days,
+        "gear_state":     gear_state,
+    }
+
+    prev_state = _get_hysteresis("WHIPSAW_FILTER")
+
+    # MDD ≤ -30% → 3단계 풀베팅 우선 → 휩소 필터 강제 해제
+    if qqq_mdd is not None and qqq_mdd <= MDD_LEVELS["level3"]:
+        if prev_state == "ACTIVE":
+            return {**base,
+                "just_released": True,
+                "override":      True,
+                "reason": (
+                    f"⚡ 휩소 필터 강제 해제 — QQQ MDD {qqq_mdd*100:.1f}% ≤ -30% "
+                    "(3단계 풀베팅 우선 — 휩소 제약 즉시 해제)"
+                ),
+                "label": f"⚡ 강제 해제 — MDD 3단계 ({qqq_mdd*100:.1f}%)",
+            }
+        return {**base,
+            "override": True,
+            "reason":   f"3단계 풀베팅 진입 — 휩소 필터 미적용 (MDD {qqq_mdd*100:.1f}%)",
+            "label":    f"⚡ 미적용 — MDD 3단계 ({qqq_mdd*100:.1f}%)",
+        }
+
+    # VIX 데이터 없음
+    if vix is None:
+        return {**base,
+            "reason": "VIX 데이터 없음 — 휩소 필터 판정 보류",
+            "label":  "VIX 데이터 없음",
+        }
+
+    # 이미 발동 중 — 해제 조건 확인
+    if prev_state == "ACTIVE":
+        if vix < vix_release and sma20_days >= sma_release:
+            return {**base,
+                "just_released": True,
+                "reason": (
+                    f"🔓 휩소 필터 해제 — VIX {vix:.1f} < {vix_release} + "
+                    f"QQQ 20일선 안착 {sma20_days}일 (≥{sma_release}일) → 평시 적립 복귀"
+                ),
+                "label": "🔓 휩소 필터 해제 — 평시 적립 복귀",
+            }
+        # 유지
+        return {**base,
+            "active": True,
+            "reason": (
+                f"🛑 휩소 필터 유지 — VIX {vix:.1f} "
+                f"(해제 기준 <{vix_release}) / 20일선 안착 {sma20_days}일 "
+                f"(해제 기준 ≥{sma_release}일) → 적립금 SGOV 파킹 유지"
+            ),
+            "label": f"🛑 휩소 필터 발동 중 — VIX {vix:.1f} / 20일선 {sma20_days}일",
+        }
+
+    # INACTIVE → 신규 발동 체크
+    gear_ok   = gear_state in gear_required
+    vix_storm = vix >= vix_reentry
+
+    if gear_ok and vix_storm:
+        return {**base,
+            "active":         True,
+            "just_triggered": True,
+            "reason": (
+                f"🛑 휩소 필터 신규 발동 — 기어 '{gear_state}' (본대 투하 이력) + "
+                f"VIX {vix:.1f} ≥ {vix_reentry} 재진입 → "
+                "다음 적립 집행부터 SGOV 파킹 "
+                "(기존 QLD/QQQ 포지션은 Hold)"
+            ),
+            "label": f"🛑 휩소 필터 신규 발동 — VIX {vix:.1f} / 기어 {gear_state}",
+        }
+
+    # 미발동 사유
+    if not gear_ok:
+        return {**base,
+            "reason": (
+                f"기어 '{gear_state}' — 본대 투하 이력 없음. "
+                f"발동 조건 미충족 (필요: {', '.join(gear_required)})"
+            ),
+            "label": f"✅ 휩소 미발동 — 기어 {gear_state}",
+        }
+    else:
+        return {**base,
+            "reason": (
+                f"VIX {vix:.1f} < {vix_reentry} — 태풍 재진입 없음. "
+                f"기어 '{gear_state}' (본대 이력 있음, VIX 감시 중)"
+            ),
+            "label": f"✅ 휩소 미발동 — VIX {vix:.1f}",
+        }
+
+
+# ──────────────────────────────────────────────
 # ★ v4.7 신규: Yellow 스냅샷 판정 (§2-B)
 # ──────────────────────────────────────────────
 
@@ -1097,7 +1242,8 @@ def _build_action_items(priority: int, qqq_mdd: float | None,
                          extreme_fear: dict | None = None,
                          skew_brake: dict | None = None,
                          factor_rotation: dict | None = None,
-                         hourglass: dict | None = None) -> list:
+                         hourglass: dict | None = None,
+                         whipsaw: dict | None = None) -> list:
     """
     현재 레짐 판정 결과를 바탕으로 매매 지시서 리스트를 생성.
 
@@ -1623,6 +1769,49 @@ def _build_action_items(priority: int, qqq_mdd: float | None,
                     "weapon": ticker,
                 })
 
+    # ── ★ v4.7: 휩소 방지 필터 (§3-B) 후처리 ───────────────────────────
+    # 발동 중: QLD/QQQ BUY 지시를 SGOV 파킹 WATCH로 전환. 기존 포지션은 Hold.
+    # MDD ≤ -30% (priority==2) 긴급 3단계 풀베팅은 휩소 필터 override로 면제.
+    if whipsaw and whipsaw.get("active") and priority != 2:
+        filtered = []
+        diverted_count = 0
+        for it in items:
+            is_buy_qld_qqq = (
+                it.get("action") == "BUY"
+                and it.get("ticker") in ("QLD", "QQQ")
+            )
+            if is_buy_qld_qqq:
+                diverted_count += 1
+                # 원 지시를 SGOV 파킹 WATCH로 치환 (기존 포지션은 Hold)
+                filtered.append({
+                    "action": "WATCH", "ticker": "적립",
+                    "reason": (
+                        f"🛑 휩소 필터 발동 — 원 지시 [BUY {it.get('ticker')}] 보류, "
+                        "적립금 SGOV 파킹. 기존 QLD/QQQ 포지션은 Hold. "
+                        f"(원 사유: {it.get('reason', '')[:60]}...)"
+                    ),
+                    "weapon": "SGOV",
+                })
+            else:
+                filtered.append(it)
+        # 맨 앞에 휩소 상태 알림 삽입
+        filtered.insert(0, {
+            "action": "WATCH", "ticker": "휩소",
+            "reason": whipsaw["reason"] + (
+                f" | 적립 지시 {diverted_count}건 → SGOV 파킹 전환"
+                if diverted_count else ""
+            ),
+            "weapon": "SGOV",
+        })
+        items = filtered
+    elif whipsaw and whipsaw.get("just_released"):
+        # 해제 직후 — 알림만 표시 (실제 매매 지시는 정상 복귀 흐름 그대로)
+        items.insert(0, {
+            "action": "WATCH", "ticker": "휩소",
+            "reason": whipsaw["reason"],
+            "weapon": None,
+        })
+
     if not items:
         items.append({
             "action": "HOLD", "ticker": "ALL",
@@ -1790,6 +1979,10 @@ def run_regime() -> dict:
     hourglass = _judge_hourglass(qqq_mdd, holdings)
     hysteresis["HOURGLASS"] = "ACTIVE" if hourglass["active"] else "INACTIVE"
 
+    # ── ★ v4.7: 휩소 방지 필터 판정 (§3-B) ─────
+    whipsaw = _judge_whipsaw_filter(vix, sma20_days, gear_state, qqq_mdd)
+    hysteresis["WHIPSAW_FILTER"] = "ACTIVE" if whipsaw["active"] else "INACTIVE"
+
     # ── ★ v4.7: Yellow 스냅샷 판정 (§2-B) ─────
     ammo_snap = _judge_ammo_snapshot(macro_light, qqq_mdd, today)
 
@@ -1826,6 +2019,7 @@ def run_regime() -> dict:
         skew_brake,
         factor_rotation,
         hourglass,
+        whipsaw,
     )
     
     # ── 결과 딕셔너리 ──────────────────────────
@@ -1861,6 +2055,7 @@ def run_regime() -> dict:
         "skew_brake":        skew_brake,         # ★ v4.7 (§2-B)
         "factor_rotation":   factor_rotation,    # ★ v4.7 (§2-H)
         "hourglass":         hourglass,          # ★ v4.7 (§4-A)
+        "whipsaw":           whipsaw,            # ★ v4.7 (§3-B)
         "ammo_snapshot":     ammo_snap,          # ★ v4.7 (§2-B)
         "mdd_alert":         mdd_alert,          # ★ v4.0 (-15% 경보)
         "action_items":      action_items,
@@ -2045,6 +2240,8 @@ if __name__ == "__main__":
     print(f"             {result['factor_rotation']['reason']}")
     print(f"[모래시계]   {result['hourglass']['label']}")
     print(f"             {result['hourglass']['reason']}")
+    print(f"[휩소필터]   {result['whipsaw']['label']}")
+    print(f"             {result['whipsaw']['reason']}")
     print(f"[Yellow스냅샷] {result['ammo_snapshot']['label']}")
     print(f"             {result['ammo_snapshot']['reason']}")
     print(f"\n[매매 지시서]")

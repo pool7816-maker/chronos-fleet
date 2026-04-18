@@ -98,6 +98,12 @@ ammo_snap    = regime.get("ammo_snapshot", {
     "snapshot": None, "days_active": None,
     "reason": "", "label": "스냅샷 데이터 없음",
 })
+whipsaw      = regime.get("whipsaw", {
+    "active": False, "just_triggered": False, "just_released": False,
+    "override": False, "vix": None, "sma20_days": 0,
+    "gear_state": "standby",
+    "reason": "", "label": "휩소 필터 데이터 없음",
+})
 mdd_alert    = regime["mdd_alert"]
 hysteresis   = regime["hysteresis"]
 action_items = regime["action_items"]
@@ -597,6 +603,47 @@ with col_hg_detail:
         pass
     if hg.get("reason"):
         st.caption(hg["reason"])
+
+# ── 휩소 방지 필터 (§3-B) 패널 ──
+st.subheader("🛑 휩소 방지 필터 (§3-B)")
+col_ws_badge, col_ws_detail = st.columns([1, 2])
+with col_ws_badge:
+    ws = whipsaw
+    if ws.get("override"):
+        st.error(ws["label"])
+    elif ws.get("just_triggered"):
+        st.error(ws["label"])
+    elif ws.get("just_released"):
+        st.success(ws["label"])
+    elif ws.get("active"):
+        st.warning(ws["label"])
+    else:
+        st.success(ws["label"])
+with col_ws_detail:
+    vix_val   = ws.get("vix")
+    sma_days  = ws.get("sma20_days", 0)
+    gear_val  = ws.get("gear_state", "standby")
+    vix_txt   = f"{vix_val:.1f}" if vix_val is not None else "N/A"
+    st.caption(
+        f"VIX: **{vix_txt}** (발동 ≥35 / 해제 <35) | "
+        f"QQQ 20일선 안착: **{sma_days}일** (해제 ≥3일) | "
+        f"기어: **{gear_val}**"
+    )
+    # 진행률: 해제까지의 달성 정도 (발동 중일 때만 표시)
+    if ws.get("active"):
+        vix_ok  = (vix_val is not None and vix_val < 35)
+        sma_ok  = (sma_days >= 3)
+        progress_pct = (int(vix_ok) + int(sma_ok)) / 2.0
+        try:
+            st.progress(progress_pct)
+        except Exception:
+            pass
+        st.caption(
+            f"해제 조건: VIX<35 {'✅' if vix_ok else '❌'} / "
+            f"20일선 ≥3일 {'✅' if sma_ok else '❌'}"
+        )
+    if ws.get("reason"):
+        st.caption(ws["reason"])
 
 # ── Yellow 스냅샷 (§2-B) 패널 ──
 st.subheader("📸 Yellow 스냅샷 (§2-B 실탄 기준점)")

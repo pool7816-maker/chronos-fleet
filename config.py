@@ -599,6 +599,31 @@ HOURGLASS = {
 }
 
 # ──────────────────────────────────────────────
+# 휩소(Whipsaw) 방지 필터 (§3-B)
+# QLD 매수 후 데드캣 바운스 발생 → VIX 태풍 룰 재적용
+# ──────────────────────────────────────────────
+
+WHIPSAW_FILTER = {
+    "trigger": {
+        # 발동 조건 (AND):
+        # 1. 직전 gear_state가 main_qqq 또는 main_qld (QLD/QQQ 본대 투하 완료)
+        # 2. VIX가 caution(35) 이하로 내려갔다가 다시 caution(35) 돌파 재진입
+        "vix_reentry":  35,   # VIX ≥ 35 재진입 (VIX_WEATHER["caution"])
+        "gear_required": ["scout_qqq", "main_qqq", "main_qld"],  # 직전 본대 투하 이력 필요
+    },
+    "release": {
+        # 해제 조건 (AND):
+        # 1. VIX < 35 복귀
+        # 2. QQQ 20일선 안착 (≥ QQQ_CONSEC_REQUIRED = 3일)
+        "vix_max":     35,
+        "sma20_days":  3,
+    },
+    # 발동 시 효과:
+    # - 기존 QLD/QQQ 포지션은 Hold (강제 매도 없음)
+    # - 다음 적립 집행 → SGOV 파킹으로 전환 (월중 발생도 즉시 적용)
+}
+
+# ──────────────────────────────────────────────
 # 기어 상태 정의 (§2-D 2단 기어 변속)
 # regime.py의 gear_state 필드에 저장
 # ──────────────────────────────────────────────
