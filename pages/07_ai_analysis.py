@@ -109,7 +109,21 @@ def _call_claude(system_prompt: str, user_prompt: str,
 
 
 def _get_latest_regime() -> dict:
-    """regime_log에서 최신 판정 결과 반환."""
+    """
+    최신 레짐 판정 결과 반환.
+    v4.7 Phase6-①: run_regime() 라이브 호출로 v4.7 신규 판정 전부 포함
+    (TLH, 연말 세금 추수, 위기 알파, 모래시계, 휩소, SKEW 감속, MOVE 밴드,
+     팩터 순환, 스냅샷 등 완전한 dict). DB-first 캐시(Phase3①)로 빠름.
+    호출 실패 시 regime_log 폴백.
+    """
+    # ── 1차: run_regime() 라이브 호출 (v4.7 신규 판정 전부 포함) ───
+    try:
+        from analyzers.regime import run_regime
+        return run_regime()
+    except Exception as e:
+        print(f"[Warning] run_regime() 실패, regime_log 폴백: {e}")
+
+    # ── 2차: regime_log 폴백 (레거시) ──────────────────────────────
     try:
         con = get_connection()
         row = con.execute("""
@@ -225,6 +239,80 @@ def _build_situation_context() -> str:
         if r:
             ctx += f"\n- {ticker}: 1M {r.get('ret_1m', 0):.1f}% / MDD {r.get('mdd_52w', 0):.1f}%"
 
+    # ── v4.7 신규 판정 섹션 (Phase 6-①) ──────────────────────────
+    ctx += "\n\n[v4.7 보조 판정]"
+
+    # SKEW 감속 장치 (§2-B)
+    sb = regime.get("skew_brake") or {}
+    if sb:
+        ctx += (f"\n- SKEW 감속: {sb.get('label', 'N/A')}"
+                + (f" (override: 극단공포 {sb.get('override')})" if sb.get('override') else ""))
+
+    # 모래시계 규칙 (§4-A)
+    hg = regime.get("hourglass") or {}
+    if hg:
+        consec = hg.get("consec_below_days", 0)
+        req    = hg.get("required_days", 126)
+        ctx += f"\n- 모래시계(§4-A): {hg.get('label', 'N/A')} (SMA200↓ 연속 {consec}/{req}일)"
+
+    # 휩소 방지 필터 (§3-B)
+    ws = regime.get("whipsaw") or {}
+    if ws:
+        ctx += f"\n- 휩소 필터(§3-B): {ws.get('label', 'N/A')}"
+
+    # MOVE 밴드 (§4-1)
+    mb = regime.get("move_band") or {}
+    if mb:
+        ctx += f"\n- MOVE 밴드(§4-1): {mb.get('label', 'N/A')} (밴드: {mb.get('band')})"
+
+    # 팩터 순환 (§2-H)
+    fr = regime.get("factor_rotation") or {}
+    if fr:
+        ctx += (f"\n- 팩터 순환(§2-H): {fr.get('label', 'N/A')} "
+                f"(현재: {fr.get('current_position')}"
+                + (f" → 목표: {fr.get('target_position')}" if fr.get('switch_needed') else "")
+                + ")")
+
+    # 상시 TLH (§2-F) — Phase4①
+    tlh = regime.get("tlh") or {}
+    if tlh:
+        cand = tlh.get("candidates") or []
+        if cand:
+            ctx += f"\n- 상시 TLH(§2-F): {tlh.get('label', 'N/A')}"
+            for c in cand[:3]:
+                ctx += (f"\n    · {c.get('ticker')} 손실 {c.get('loss_pct', 0):+.2f}% "
+                        f"({(c.get('loss_krw', 0) or 0)/10000:+,.0f}만원)")
+        elif tlh.get("suppressed_by_war"):
+            ctx += f"\n- 상시 TLH(§2-F): {tlh.get('label', 'N/A')}"
+        else:
+            ctx += f"\n- 상시 TLH(§2-F): {tlh.get('label', 'N/A')}"
+
+    # 연말 세금 추수 (§2-C #5) — Phase4⑤
+    ye = regime.get("year_end_tlh") or {}
+    if ye and ye.get("active"):
+        realized = ye.get("realized") or {}
+        ctx += (f"\n- 연말 세금 추수(§2-C #5): {ye.get('label', 'N/A')}"
+                f" | 실현손익 {(realized.get('realized_krw', 0) or 0)/10000:+,.0f}만원 / "
+                f"공제 잔여 {(realized.get('remaining_deduction', 0) or 0)/10000:,.0f}만원"
+                + (f" / 예상 절감세 {(ye.get('estimated_tax_saving', 0) or 0)/10000:,.0f}만원"
+                   if ye.get('estimated_tax_saving') else ""))
+
+    # 위기 알파 (§2-D -15% 경보) — Phase5①
+    ca = regime.get("crisis_alpha") or {}
+    if ca:
+        ctx += f"\n- 위기 알파(§2-D): {ca.get('stage_label', 'N/A')}"
+        for a in ca.get("assets", []):
+            r1m = a.get("ret_1m")
+            r3m = a.get("ret_3m")
+            r1m_s = f"{r1m:+.2f}%" if r1m is not None else "N/A"
+            r3m_s = f"{r3m:+.2f}%" if r3m is not None else "N/A"
+            ctx += f"\n    · {a.get('ticker')}: 1M {r1m_s} / 3M {r3m_s} → {a.get('readiness_icon')} {a.get('readiness')}"
+
+    # 스냅샷 (§2-B Yellow 진입)
+    snap = regime.get("ammo_snapshot") or {}
+    if snap and snap.get("active"):
+        ctx += f"\n- Yellow 스냅샷(§2-B): {snap.get('label', 'N/A')}"
+
     action_items = regime.get("action_items", [])
     if action_items:
         ctx += "\n\n[시스템 매매 지시서]"
@@ -234,8 +322,9 @@ def _build_situation_context() -> str:
     return ctx
 
 
-# ── 공통 시스템 프롬프트 ──────────────────────
+# ── 공통 시스템 프롬프트 (v4.7 전면 업데이트) ──────────────────────
 SYSTEM_PROMPT = """당신은 크로노스 함대 투자 시스템의 AI 분석 참모입니다.
+방법론 기준: v4.7 (handover_v4_6 + Phase 2~5 자동화 완료).
 
 핵심 원칙:
 1. Fact(시스템 지표)와 Narrative(외부 인사이트)를 철저히 분리하라
@@ -244,9 +333,32 @@ SYSTEM_PROMPT = """당신은 크로노스 함대 투자 시스템의 AI 분석 �
 4. 한국어로 명확하고 간결하게 답변하라
 5. 불필요한 서론 없이 바로 핵심부터 말하라
 
-포트폴리오 v5.0: QLD 20% / RSSB 20% / EDV 10% / CTA 10% / KMLM 10% / RSSY 10% / GDE 10% / AVUV 10%
-딥바이: 1단계(-10%) → 경보(-15%) → 2단계(-20%) → 3단계(-30%)
-Annex D 신호등: Green(샴<0.25 AND HY<3.5%) / Yellow(샴0.25~0.5 OR HY3.5~5%) / Red(샴≥0.5 OR HY≥6%)"""
+[포트폴리오 v5.0 목표 비중]
+QLD 20% / RSSB 20% / EDV 10% / CTA 10% / KMLM 10% / RSSY 10% / GDE 10% / AVUV 10%
+
+[딥바이 단계 — 방법론 §2-D]
+1단계(-10%) → 경보(-15%, v4.0 신설 모니터링) → 2단계(-20%) → 3단계(-30%)
+ · 매도 원칙: "매도는 즉시, 매수는 확인 후 (Sell Immediately, Buy on Confirmation)"
+ · 위기 알파 보존(§2-D): -10% 시점엔 방어 자산(KMLM/CTA/EDV) 매도 자제
+ · 위기 알파 수확(§2-D): -20% 시점이 방어 자산 최고가 매도 적기 (백테스트 결론)
+
+[Annex D 거시 신호등]
+Green(샴<0.25 AND HY<3.5%) / Yellow(샴0.25~0.5 OR HY3.5~5%)
+Yellow 심화(샴≥0.35 OR HY≥5%) / Red(샴≥0.5 OR HY≥6%)
+
+[v4.7 보조 판정 — 입력 컨텍스트에서 받으면 반드시 고려]
+ · §2-B SKEW 감속: SKEW>155 & QQQ MDD≥-3% → 적립 절반 감속
+ · §2-C #5 연말 세금 추수: 매년 12/20경 평가손실 매도→재매수 (공제 250만원 기준)
+ · §2-F 상시 TLH: 평가 손실 > max(포트×0.5%, 250만원) 시 매도-재매수 (전시 중단)
+ · §2-H 팩터 순환: AVUV↔RSP 자동 스위칭 (HY/모멘텀 기반)
+ · §3-B 휩소 필터: VIX≥35 & SMA20 <3일 → 매수 보류
+ · §4-A 모래시계: SMA200 연속 126일↓ → QLD/RSSY 축소
+ · §4-1 MOVE 밴드: MOVE≥115 & TLT 1M↓ → RSSB 축소 격발
+
+[응답 톤]
+- 결론 먼저 → 근거 → 행동 권고 순서
+- 불확실성은 솔직하게 표시 (예: "지표 충돌 중 — 관망 권고")
+- 시스템 판정과 상충 시 반드시 시스템 판정 우선 (AI는 보조일 뿐)"""
 
 
 # ══════════════════════════════════════════════
