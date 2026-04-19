@@ -114,6 +114,12 @@ tlh          = regime.get("tlh", {
     "candidates": [], "threshold_krw": 2_500_000, "portfolio_krw": 0.0,
     "reason": "", "label": "TLH 데이터 없음",
 })
+year_end_tlh = regime.get("year_end_tlh", {
+    "active": False, "phase": "pre",
+    "days_to_recommended": None, "days_to_final": None,
+    "realized": None, "candidate_count": 0, "estimated_tax_saving": 0.0,
+    "reason": "", "label": "연말 세금 추수 데이터 없음",
+})
 mdd_alert    = regime["mdd_alert"]
 hysteresis   = regime["hysteresis"]
 action_items = regime["action_items"]
@@ -736,6 +742,59 @@ with col_tlh_detail:
         )
     if tlh.get("reason"):
         st.caption(tlh["reason"])
+
+# ── 연말 세금 추수 알림 (§2-C #5) 패널 — 12월 진입 시만 노출 ──
+if year_end_tlh.get("active") or year_end_tlh.get("phase") == "pre" and \
+        year_end_tlh.get("days_to_recommended") is not None and \
+        year_end_tlh.get("days_to_recommended") <= 60:
+    st.subheader("📅 연말 세금 추수 알림 (§2-C #5)")
+    col_ye_badge, col_ye_detail = st.columns([1, 2])
+    phase = year_end_tlh.get("phase", "pre")
+    with col_ye_badge:
+        if phase == "closed":
+            st.success(year_end_tlh["label"])
+        elif phase == "final":
+            st.error(year_end_tlh["label"])
+        elif phase == "recommended":
+            st.warning(year_end_tlh["label"])
+        else:  # pre
+            st.info(year_end_tlh["label"])
+    with col_ye_detail:
+        realized = year_end_tlh.get("realized") or {}
+        realized_krw = realized.get("realized_krw", 0) or 0
+        remaining_deduction = realized.get("remaining_deduction", 0) or 0
+        tax_krw = realized.get("tax_krw", 0) or 0
+        cand_cnt = year_end_tlh.get("candidate_count", 0)
+        saving = year_end_tlh.get("estimated_tax_saving", 0) or 0
+
+        # 메트릭 3개 (실현손익 / 공제 잔여 / 예상 절감세)
+        col_a, col_b, col_c = st.columns(3)
+        with col_a:
+            color = "🟢" if realized_krw >= 0 else "🔴"
+            st.metric("올해 실현손익", f"{color} {realized_krw/10000:+,.0f}만원")
+        with col_b:
+            st.metric("250만 공제 잔여", f"{remaining_deduction/10000:,.0f}만원")
+        with col_c:
+            st.metric("TLH 예상 절감세",
+                      f"{saving/10000:,.0f}만원",
+                      delta=f"후보 {cand_cnt}종" if cand_cnt else None)
+
+        # D-day 진행률 바 (12/1 → 12/31 30일)
+        days_final = year_end_tlh.get("days_to_final")
+        if days_final is not None and phase != "closed":
+            progress_pct = max(0.0, min(1.0, (30 - days_final) / 30.0))
+            try:
+                st.progress(progress_pct)
+            except Exception:
+                pass
+            st.caption(f"12/31 마감까지 D-{days_final}일 | 권장일(12/20) D-{year_end_tlh.get('days_to_recommended', 0)}일")
+
+        if year_end_tlh.get("reason"):
+            st.caption(year_end_tlh["reason"])
+
+        # 현재 세금 발생 예정
+        if tax_krw > 0:
+            st.caption(f"⚠️ 현재 과세 구간 진입 — 예상 세금 **{tax_krw/10000:,.0f}만원** (22%)")
 
 # ── Yellow 스냅샷 (§2-B) 패널 ──
 st.subheader("📸 Yellow 스냅샷 (§2-B 실탄 기준점)")

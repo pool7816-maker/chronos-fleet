@@ -1561,6 +1561,240 @@ def _judge_tlh_opportunity(qqq_mdd: float | None) -> dict:
 
 
 # ──────────────────────────────────────────────
+# ★ v4.7 Phase4-⑤ 신규: FIFO 실현손익 공용 헬퍼
+# ──────────────────────────────────────────────
+
+def _calc_realized_gains(year: int) -> dict:
+    """
+    해당 연도의 FIFO 방식 실현손익(KRW)을 집계.
+    04_trades.py '세금 계산 + TLH 게이지' 로직을 공용 헬퍼로 추출.
+
+    Args:
+        year : 대상 과세연도 (한국 해외주식 양도세 1/1 리셋)
+
+    Returns:
+        {
+            "year":                int,
+            "realized_krw":        float,   # 연간 실현손익 합계 (KRW, 음수 가능)
+            "taxable_krw":         float,   # max(realized - 250만, 0)
+            "tax_krw":             float,   # taxable × 22%
+            "remaining_deduction": float,   # 250만원 공제 잔여
+            "row_count":           int,     # 실현 건수
+        }
+    """
+    from config import TAX_RATE, TAX_DEDUCTION
+
+    base = {
+        "year":                year,
+        "realized_krw":        0.0,
+        "taxable_krw":         0.0,
+        "tax_krw":             0.0,
+        "remaining_deduction": float(TAX_DEDUCTION),
+        "row_count":           0,
+    }
+    try:
+        with sqlite3.connect(DB_PATH) as con:
+            cur = con.execute("""
+                SELECT ticker, action, quantity, price, amount_krw, date
+                  FROM trades ORDER BY date ASC
+            """)
+            all_trades = cur.fetchall()
+    except Exception as e:
+        print(f"[Warning] trades 조회 실패 ({year}): {e}")
+        return base
+
+    buy_queue = {}
+    realized_total = 0.0
+    row_count = 0
+
+    for ticker, action, qty, _price_usd, amount_krw, t_date in all_trades:
+        if ticker == "CASH":
+            continue
+        if not qty or qty <= 0:
+            continue
+        price_per = (amount_krw / qty) if amount_krw else 0.0
+        try:
+            trade_year = int(str(t_date)[:4])
+        except Exception:
+            continue
+
+        if action == "BUY":
+            buy_queue.setdefault(ticker, []).append((qty, price_per))
+
+        elif action == "SELL":
+            if not buy_queue.get(ticker):
+                continue
+            sell_total = amount_krw or 0.0
+            cost_total = 0.0
+            remaining  = qty
+            while remaining > 0 and buy_queue.get(ticker):
+                b_qty, b_price = buy_queue[ticker][0]
+                use = min(remaining, b_qty)
+                cost_total += use * b_price
+                remaining  -= use
+                if use == b_qty:
+                    buy_queue[ticker].pop(0)
+                else:
+                    buy_queue[ticker][0] = (b_qty - use, b_price)
+            gain = sell_total - cost_total
+            if trade_year == year:
+                realized_total += gain
+                row_count += 1
+
+    taxable = max(0.0, realized_total - TAX_DEDUCTION)
+    tax_amt = taxable * TAX_RATE
+    remaining_deduction = max(0.0, TAX_DEDUCTION - max(0.0, realized_total))
+
+    return {
+        "year":                year,
+        "realized_krw":        round(realized_total, 0),
+        "taxable_krw":         round(taxable, 0),
+        "tax_krw":             round(tax_amt, 0),
+        "remaining_deduction": round(remaining_deduction, 0),
+        "row_count":           row_count,
+    }
+
+
+# ──────────────────────────────────────────────
+# ★ v4.7 Phase4-⑤ 신규: 연말 리밸런싱·세금 추수 알림 §2-C #5
+# ──────────────────────────────────────────────
+
+def _judge_year_end_tlh(qqq_mdd: float | None,
+                        tlh_result: dict | None = None) -> dict:
+    """
+    연말 세금 추수 알림 — 방법론 §2-C #5.
+    "매년 12월 20일경 평가손실 종목 매도 후 즉시 재매수"
+
+    활성화: 매년 12월 (YEAR_END_TLH.alert_month)
+    권장일: 12월 20일 (recommended_day)
+    마감일: 12월 31일 (final_day, 한국 해외주식 양도세 과세연도 리셋)
+
+    Args:
+        qqq_mdd    : QQQ MDD (ratio; 전시 시 상시 TLH는 중단이지만
+                     연말 알림은 공제 소진율 체크/카운트다운 용도로 계속 표시)
+        tlh_result : _judge_tlh_opportunity()의 결과 (후보 연동)
+
+    Returns:
+        {
+            "active":               bool,       # 12월 진입 후 True
+            "phase":                str,        # pre/recommended/final/closed
+            "days_to_recommended":  int,        # 12월 20일까지 남은 일수
+            "days_to_final":        int,        # 12월 31일까지 남은 일수
+            "realized":             dict,       # _calc_realized_gains() 결과
+            "candidate_count":      int,
+            "estimated_tax_saving": float,      # 예상 절감 세금 (KRW)
+            "label":                str,
+            "reason":                str,
+        }
+    """
+    from config import YEAR_END_TLH, TAX_RATE, TAX_DEDUCTION
+    from datetime import date as _d
+
+    today = _d.today()
+    year  = today.year
+
+    base = {
+        "active":               False,
+        "phase":                "pre",
+        "days_to_recommended":  None,
+        "days_to_final":        None,
+        "realized":             None,
+        "candidate_count":      0,
+        "estimated_tax_saving": 0.0,
+        "label":                "📅 연말 세금 추수 알림 대기 (12월 진입 시 활성)",
+        "reason":               "",
+    }
+
+    # ── 12월 진입 전: 비활성 ───────────────────────────────────────
+    if today.month < YEAR_END_TLH["alert_month"]:
+        # 다음 12월 진입까지 카운트다운만 표시 (대시보드 숨김 권장)
+        try:
+            days_to_dec = (_d(year, YEAR_END_TLH["alert_month"], 1) - today).days
+        except Exception:
+            days_to_dec = None
+        return {**base,
+            "days_to_recommended": days_to_dec,
+            "reason": f"12월 진입까지 D-{days_to_dec}일" if days_to_dec else "",
+        }
+
+    # ── 12월 진입 이후: 활성 ───────────────────────────────────────
+    try:
+        rec_date   = _d(year, YEAR_END_TLH["alert_month"], YEAR_END_TLH["recommended_day"])
+        final_date = _d(year, YEAR_END_TLH["alert_month"], YEAR_END_TLH["final_day"])
+    except Exception:
+        return base
+
+    days_to_rec   = (rec_date - today).days
+    days_to_final = (final_date - today).days
+
+    if days_to_final < 0:
+        phase = "closed"
+    elif days_to_final <= 3:
+        phase = "final"
+    elif days_to_rec <= 0:
+        phase = "recommended"
+    else:
+        phase = "pre"
+
+    # 실현손익 집계
+    realized = _calc_realized_gains(year)
+    remaining_deduction = realized.get("remaining_deduction", float(TAX_DEDUCTION))
+    already_realized    = realized.get("realized_krw", 0.0)
+
+    # TLH 후보 연동 → 예상 절감 세금 계산
+    candidates = (tlh_result or {}).get("candidates") or []
+    total_unrealized_loss_krw = sum(abs(c.get("loss_krw", 0) or 0) for c in candidates)
+
+    if already_realized >= TAX_DEDUCTION:
+        # 이미 공제 초과 실현 → TLH 전체가 세금 절감에 기여
+        offsettable = total_unrealized_loss_krw
+    else:
+        # 공제 잔여분만큼은 절감 의미 없음 (공제로 커버)
+        # TLH 실현 손실이 "과세 구간"까지 넘기는 부분만 절감 기여
+        # 보수적으로: TLH가 과세 이익 상쇄한 만큼만 절감
+        taxable_now = max(0.0, already_realized - TAX_DEDUCTION)
+        offsettable = min(total_unrealized_loss_krw, taxable_now)
+
+    estimated_tax_saving = offsettable * TAX_RATE
+
+    # ── 라벨/사유 생성 ─────────────────────────────────────────────
+    if phase == "closed":
+        label  = f"✅ {year}년 과세연도 마감 — 다음 사이클 대기"
+        reason = f"{year+1}년 1월 1일 공제 한도 리셋"
+    elif phase == "final":
+        label  = f"🚨 연말 세금 추수 마감 임박 — D-{max(0, days_to_final)}일 (12/31)"
+        if candidates:
+            reason = (f"실현손익 {already_realized/10000:+,.0f}만원 / 공제 잔여 "
+                      f"{remaining_deduction/10000:,.0f}만원 | TLH 후보 {len(candidates)}종 "
+                      f"→ 예상 절감세 약 {estimated_tax_saving/10000:,.0f}만원")
+        else:
+            reason = (f"실현손익 {already_realized/10000:+,.0f}만원 / 공제 잔여 "
+                      f"{remaining_deduction/10000:,.0f}만원 | TLH 후보 없음")
+    elif phase == "recommended":
+        label  = f"📅 연말 세금 추수 권장일 도달 — D-{max(0, days_to_final)}일 (12/31)"
+        reason = (f"실현손익 {already_realized/10000:+,.0f}만원 / 공제 잔여 "
+                  f"{remaining_deduction/10000:,.0f}만원 "
+                  f"| §2-C #5: 12/20 이후 평가손실 종목 매도→재매수")
+    else:  # pre (12월 1~19일)
+        label  = f"📅 연말 세금 추수 준비 — 권장일까지 D-{days_to_rec}일 (12/20)"
+        reason = (f"실현손익 {already_realized/10000:+,.0f}만원 / 공제 잔여 "
+                  f"{remaining_deduction/10000:,.0f}만원 | "
+                  f"12/20 경 TLH 일괄 실행 예정")
+
+    return {
+        "active":               phase != "closed",
+        "phase":                phase,
+        "days_to_recommended":  max(0, days_to_rec),
+        "days_to_final":        max(0, days_to_final) if phase != "closed" else 0,
+        "realized":             realized,
+        "candidate_count":      len(candidates),
+        "estimated_tax_saving": round(estimated_tax_saving, 0),
+        "label":                label,
+        "reason":               reason,
+    }
+
+
+# ──────────────────────────────────────────────
 # QQQ MDD 계산
 # ──────────────────────────────────────────────
 
@@ -2449,6 +2683,10 @@ def run_regime() -> dict:
     tlh = _judge_tlh_opportunity(qqq_mdd)
     hysteresis["TLH"] = "ACTIVE" if tlh["active"] else "INACTIVE"
 
+    # ── ★ v4.7 Phase4-⑤: 연말 리밸런싱·세금 추수 알림 (§2-C #5) ─────
+    year_end_tlh = _judge_year_end_tlh(qqq_mdd, tlh)
+    hysteresis["YEAR_END_TLH"] = "ACTIVE" if year_end_tlh["active"] else "INACTIVE"
+
     # ── ★ v4.7: MOVE 중간 단계 판정 (§4-1) ─────
     tlt_1m    = _get_tlt_1m()
     move_band = _judge_move_band(move, tlt_1m, holdings)
@@ -2532,6 +2770,7 @@ def run_regime() -> dict:
         "hourglass":         hourglass,          # ★ v4.7 (§4-A)
         "whipsaw":           whipsaw,            # ★ v4.7 (§3-B)
         "tlh":               tlh,                # ★ v4.7 Phase4-① (§2-F)
+        "year_end_tlh":      year_end_tlh,       # ★ v4.7 Phase4-⑤ (§2-C #5)
         "move_band":         move_band,          # ★ v4.7 (§4-1)
         "ammo_snapshot":     ammo_snap,          # ★ v4.7 (§2-B)
         "mdd_alert":         mdd_alert,          # ★ v4.0 (-15% 경보)
