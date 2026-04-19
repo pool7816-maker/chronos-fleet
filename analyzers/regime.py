@@ -1404,11 +1404,43 @@ def _judge_extreme_fear(vix: float | None, fear_greed: float | None) -> dict:
 
 def _calc_qqq_mdd() -> float | None:
     """
-    Yahoo Finance에서 QQQ 1년치 데이터를 직접 가져와 52주 MDD를 계산.
+    QQQ 52주 MDD 조회 — DB-first 캐시 전략 (v4.7 Phase3①).
+
+    1차: portfolio_etf.mdd_52w (collect_all.py 파이프라인이 저장한 최신값)
+         - DB 저장값은 % 단위 (예: -15.3 = -15.3%) 이므로 /100 → ratio 변환
+         - 최근 7일 이내 값만 신선한 것으로 간주
+    2차: yfinance 직접 호출 (DB 값 없음 또는 7일 초과 스테일)
 
     Returns:
         MDD 비율 (예: -0.15 = -15%) 또는 None
     """
+    # ── 1차: portfolio_etf 에서 최신 QQQ mdd_52w 조회 ──────────────
+    try:
+        with sqlite3.connect(DB_PATH) as con:
+            cur = con.execute("""
+                SELECT date, mdd_52w FROM portfolio_etf
+                 WHERE ticker = 'QQQ' AND mdd_52w IS NOT NULL
+                 ORDER BY date DESC LIMIT 1
+            """)
+            row = cur.fetchone()
+        if row is not None:
+            db_date, db_mdd_pct = row[0], float(row[1])
+            # 스테일 체크: DB 값이 7일 이내인지 확인
+            try:
+                from datetime import datetime, date as _d
+                db_dt = datetime.strptime(db_date, "%Y-%m-%d").date()
+                age_days = (_d.today() - db_dt).days
+            except Exception:
+                age_days = 0  # 파싱 실패 시 캐시 신선한 것으로 간주
+            if age_days <= 7:
+                # portfolio_etf.mdd_52w 는 % 단위이므로 /100 → ratio
+                return round(db_mdd_pct / 100.0, 4)
+            else:
+                print(f"[Info] portfolio_etf QQQ mdd_52w 스테일 ({db_date}, {age_days}일 경과) — yfinance 폴백")
+    except Exception as e:
+        print(f"[Warning] portfolio_etf 조회 실패: {e}")
+
+    # ── 2차: yfinance 직접 호출 (캐시 없음/스테일) ─────────────────
     try:
         import yfinance as yf
         hist = yf.Ticker("QQQ").history(period="1y")
@@ -1419,9 +1451,8 @@ def _calc_qqq_mdd() -> float | None:
         current = float(closes.iloc[-1])
         return round((current - peak) / peak, 4)
     except Exception as e:
-        print(f"[Warning] yfinance 호출 실패: {e}. DB 백업 데이터를 사용합니다.")
-        backup_mdd = _get("QQQ_MDD")
-        return backup_mdd if backup_mdd is not None else None
+        print(f"[Warning] yfinance 호출 실패: {e}")
+        return None
 
 
 # ──────────────────────────────────────────────

@@ -139,122 +139,154 @@ def init_db():
 
 
 def save_indicators(date_str, fred_data, yahoo_data, fg_data):
+    # (v4.7 Phase3③) 트랜잭션 보호 — try/commit/except/rollback/finally close
     conn = get_connection()
-    c = conn.cursor()
-    rows = []
+    try:
+        c = conn.cursor()
+        rows = []
 
-    # FRED
-    for keyword, value in fred_data.items():
-        if value is not None:
-            rows.append((date_str, keyword, value))
+        # FRED
+        for keyword, value in fred_data.items():
+            if value is not None:
+                rows.append((date_str, keyword, value))
 
-    # Yahoo 시장 지표
-    for keyword, val in yahoo_data.items():
-        if isinstance(val, dict):
-            if val.get("price") is not None:
-                rows.append((date_str, keyword, val["price"]))
-        elif val is not None:
-            rows.append((date_str, keyword, val))
+        # Yahoo 시장 지표
+        for keyword, val in yahoo_data.items():
+            if isinstance(val, dict):
+                if val.get("price") is not None:
+                    rows.append((date_str, keyword, val["price"]))
+            elif val is not None:
+                rows.append((date_str, keyword, val))
 
-    # Fear & Greed
-    if fg_data.get("GRID") is not None:
-        rows.append((date_str, "GRID", fg_data["GRID"]))
+        # Fear & Greed
+        if fg_data.get("GRID") is not None:
+            rows.append((date_str, "GRID", fg_data["GRID"]))
 
-    c.executemany("""
-        INSERT OR REPLACE INTO market_indicators (date, keyword, value)
-        VALUES (?, ?, ?)
-    """, rows)
+        c.executemany("""
+            INSERT OR REPLACE INTO market_indicators (date, keyword, value)
+            VALUES (?, ?, ?)
+        """, rows)
 
-    conn.commit()
-    conn.close()
-    print(f"✅ 시장 지표 저장: {date_str} ({len(rows)}개)")
+        conn.commit()
+        print(f"✅ 시장 지표 저장: {date_str} ({len(rows)}개)")
+    except Exception as e:
+        try: conn.rollback()
+        except Exception: pass
+        print(f"❌ 시장 지표 저장 실패: {e}")
+    finally:
+        conn.close()
 
 
 def save_portfolio(date_str, portfolio_data):
+    # (v4.7 Phase3③) 트랜잭션 보호 — 일부 ticker 삽입 실패 시 전체 롤백
     conn = get_connection()
-    c = conn.cursor()
+    try:
+        c = conn.cursor()
 
-    for ticker, d in portfolio_data.items():
-        if not d:
-            continue
-        c.execute("""
-            INSERT OR REPLACE INTO portfolio_etf
-                (date, ticker, price, ret_1m, ret_3m, ret_6m,
-                 sma20, sma20_st, sma60, sma60_st,
-                 sma120, sma120_st, sma200, sma200_st,
-                 corr_21d, corr_63d, corr_252d, mdd_52w)
-            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
-        """, (
-            date_str, ticker,
-            d.get("price"),
-            d.get("ret_1M"), d.get("ret_3M"), d.get("ret_6M"),
-            d.get("sma20"),  d.get("sma20_status"),
-            d.get("sma60"),  d.get("sma60_status"),
-            d.get("sma120"), d.get("sma120_status"),
-            d.get("sma200"), d.get("sma200_status"),
-            d.get("corr_21d"), d.get("corr_63d"), d.get("corr_252d"),
-            d.get("mdd_52w"),
-        ))
+        for ticker, d in portfolio_data.items():
+            if not d:
+                continue
+            c.execute("""
+                INSERT OR REPLACE INTO portfolio_etf
+                    (date, ticker, price, ret_1m, ret_3m, ret_6m,
+                     sma20, sma20_st, sma60, sma60_st,
+                     sma120, sma120_st, sma200, sma200_st,
+                     corr_21d, corr_63d, corr_252d, mdd_52w)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+            """, (
+                date_str, ticker,
+                d.get("price"),
+                d.get("ret_1M"), d.get("ret_3M"), d.get("ret_6M"),
+                d.get("sma20"),  d.get("sma20_status"),
+                d.get("sma60"),  d.get("sma60_status"),
+                d.get("sma120"), d.get("sma120_status"),
+                d.get("sma200"), d.get("sma200_status"),
+                d.get("corr_21d"), d.get("corr_63d"), d.get("corr_252d"),
+                d.get("mdd_52w"),
+            ))
 
-    conn.commit()
-    conn.close()
-    print(f"✅ 포트폴리오 저장: {date_str} ({len(portfolio_data)}개)")
+        conn.commit()
+        print(f"✅ 포트폴리오 저장: {date_str} ({len(portfolio_data)}개)")
+    except Exception as e:
+        try: conn.rollback()
+        except Exception: pass
+        print(f"❌ 포트폴리오 저장 실패: {e}")
+    finally:
+        conn.close()
 
 
 def save_put_call(date_str, pc_data):
     if not pc_data:
         return
+    # (v4.7 Phase3③) 트랜잭션 보호
     conn = get_connection()
-    c = conn.cursor()
-    c.execute("""
-        INSERT OR REPLACE INTO put_call_history
-            (date, pc_total, pc_equity, pc_index, skew)
-        VALUES (?, ?, ?, ?, ?)
-    """, (
-        date_str,
-        pc_data.get("PC_TOTAL"),
-        pc_data.get("PC_EQUITY"),
-        pc_data.get("PC_INDEX"),
-        pc_data.get("SKEW"),
-    ))
-    conn.commit()
-    conn.close()
-    print(f"✅ 풋콜 저장: {date_str}")
+    try:
+        conn.execute("""
+            INSERT OR REPLACE INTO put_call_history
+                (date, pc_total, pc_equity, pc_index, skew)
+            VALUES (?, ?, ?, ?, ?)
+        """, (
+            date_str,
+            pc_data.get("PC_TOTAL"),
+            pc_data.get("PC_EQUITY"),
+            pc_data.get("PC_INDEX"),
+            pc_data.get("SKEW"),
+        ))
+        conn.commit()
+        print(f"✅ 풋콜 저장: {date_str}")
+    except Exception as e:
+        try: conn.rollback()
+        except Exception: pass
+        print(f"❌ 풋콜 저장 실패: {e}")
+    finally:
+        conn.close()
 
 
 def save_qqq_sma(date_str, sma_data):
     if not sma_data:
         return
+    # (v4.7 Phase3③) 트랜잭션 보호
     conn = get_connection()
-    c = conn.cursor()
-    c.execute("""
-        INSERT OR REPLACE INTO qqq_sma
-            (date, current, sma20, diff_pct, consec_days, status)
-        VALUES (?, ?, ?, ?, ?, ?)
-    """, (
-        date_str,
-        sma_data.get("current"),
-        sma_data.get("sma20"),
-        sma_data.get("diff_pct"),
-        sma_data.get("consec"),
-        sma_data.get("status"),
-    ))
-    conn.commit()
-    conn.close()
-    print(f"✅ QQQ SMA 저장: {date_str}")
+    try:
+        conn.execute("""
+            INSERT OR REPLACE INTO qqq_sma
+                (date, current, sma20, diff_pct, consec_days, status)
+            VALUES (?, ?, ?, ?, ?, ?)
+        """, (
+            date_str,
+            sma_data.get("current"),
+            sma_data.get("sma20"),
+            sma_data.get("diff_pct"),
+            sma_data.get("consec"),
+            sma_data.get("status"),
+        ))
+        conn.commit()
+        print(f"✅ QQQ SMA 저장: {date_str}")
+    except Exception as e:
+        try: conn.rollback()
+        except Exception: pass
+        print(f"❌ QQQ SMA 저장 실패: {e}")
+    finally:
+        conn.close()
 
 
 def save_manual(date_str, keyword, value, memo=""):
     """수동 입력 지표 저장 (Bull-Bear, ISM, FMS)"""
+    # (v4.7 Phase3③) 트랜잭션 보호
     conn = get_connection()
-    c = conn.cursor()
-    c.execute("""
-        INSERT OR REPLACE INTO manual_indicators (date, keyword, value, memo)
-        VALUES (?, ?, ?, ?)
-    """, (date_str, keyword, value, memo))
-    conn.commit()
-    conn.close()
-    print(f"✅ 수동 입력 저장: {keyword} = {value} ({date_str})")
+    try:
+        conn.execute("""
+            INSERT OR REPLACE INTO manual_indicators (date, keyword, value, memo)
+            VALUES (?, ?, ?, ?)
+        """, (date_str, keyword, value, memo))
+        conn.commit()
+        print(f"✅ 수동 입력 저장: {keyword} = {value} ({date_str})")
+    except Exception as e:
+        try: conn.rollback()
+        except Exception: pass
+        print(f"❌ 수동 입력 저장 실패: {e}")
+    finally:
+        conn.close()
 
 
 def load_latest(table="market_indicators"):
@@ -362,6 +394,16 @@ def init_new_tables():
             UNIQUE(date, ticker)
         );
 
+        -- (v4.7 Phase3④) action_log 스키마 가드
+        -- 기존에는 런타임 보장이 없어 fresh 설치 시 save_action_log 가 실패할 수 있었음
+        CREATE TABLE IF NOT EXISTS action_log (
+            date             TEXT,
+            suggested_action TEXT,
+            executed         INTEGER DEFAULT 0,
+            reason           TEXT,
+            memo             TEXT
+        );
+
         CREATE TABLE IF NOT EXISTS hysteresis_state (
             date         TEXT,
             indicator    TEXT,
@@ -448,27 +490,34 @@ def save_hysteresis(date_str: str, hysteresis: dict) -> None:
         date_str   : 날짜 문자열 (YYYY-MM-DD)
         hysteresis : {"VIX": "ACTIVE", "MOVE": "INACTIVE", ...}
     """
+    # (v4.7 Phase3③) 트랜잭션 보호 — 히스테리시스 다중 키 삽입 중 실패 시 전체 롤백
     con = get_connection()
-    for indicator, state in hysteresis.items():
-        # ACTIVE로 새로 전환된 경우 triggered_at 기록
-        cur = con.execute(
-            "SELECT state FROM hysteresis_state WHERE indicator=? ORDER BY date DESC LIMIT 1",
-            (indicator,)
-        )
-        prev = cur.fetchone()
-        triggered_at = None
-        if state == "ACTIVE" and (prev is None or prev[0] != "ACTIVE"):
-            triggered_at = date_str
+    try:
+        for indicator, state in hysteresis.items():
+            # ACTIVE로 새로 전환된 경우 triggered_at 기록
+            cur = con.execute(
+                "SELECT state FROM hysteresis_state WHERE indicator=? ORDER BY date DESC LIMIT 1",
+                (indicator,)
+            )
+            prev = cur.fetchone()
+            triggered_at = None
+            if state == "ACTIVE" and (prev is None or prev[0] != "ACTIVE"):
+                triggered_at = date_str
 
-        con.execute("""
-            INSERT INTO hysteresis_state (date, indicator, state, triggered_at)
-            VALUES (?, ?, ?, ?)
-            ON CONFLICT(date, indicator) DO UPDATE SET
-                state=excluded.state,
-                triggered_at=COALESCE(excluded.triggered_at, hysteresis_state.triggered_at)
-        """, (date_str, indicator, state, triggered_at))
-    con.commit()
-    con.close()
+            con.execute("""
+                INSERT INTO hysteresis_state (date, indicator, state, triggered_at)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(date, indicator) DO UPDATE SET
+                    state=excluded.state,
+                    triggered_at=COALESCE(excluded.triggered_at, hysteresis_state.triggered_at)
+            """, (date_str, indicator, state, triggered_at))
+        con.commit()
+    except Exception as e:
+        try: con.rollback()
+        except Exception: pass
+        print(f"[database] hysteresis 저장 실패: {e}")
+    finally:
+        con.close()
 
 
 def save_action_log(date_str: str, suggested_action: str,
@@ -483,13 +532,20 @@ def save_action_log(date_str: str, suggested_action: str,
         reason           : 미실행 사유
         memo             : 메모
     """
+    # (v4.7 Phase3③) 트랜잭션 보호
     con = get_connection()
-    con.execute("""
-        INSERT INTO action_log (date, suggested_action, executed, reason, memo)
-        VALUES (?, ?, ?, ?, ?)
-    """, (date_str, suggested_action, executed, reason, memo))
-    con.commit()
-    con.close()
+    try:
+        con.execute("""
+            INSERT INTO action_log (date, suggested_action, executed, reason, memo)
+            VALUES (?, ?, ?, ?, ?)
+        """, (date_str, suggested_action, executed, reason, memo))
+        con.commit()
+    except Exception as e:
+        try: con.rollback()
+        except Exception: pass
+        print(f"[database] action_log 저장 실패: {e}")
+    finally:
+        con.close()
 
 
 def save_portfolio_holdings(date_str: str, holdings: list) -> None:
@@ -500,19 +556,26 @@ def save_portfolio_holdings(date_str: str, holdings: list) -> None:
         date_str : 날짜 문자열
         holdings : [{"ticker": "QLD", "weight_pct": 20.0, "amount_krw": 0, "memo": ""}, ...]
     """
+    # (v4.7 Phase3③) 트랜잭션 보호 — 다중 holdings 삽입 중 실패 시 전체 롤백
     con = get_connection()
-    for h in holdings:
-        con.execute("""
-            INSERT INTO portfolio_holdings (date, ticker, weight_pct, amount_krw, memo)
-            VALUES (?, ?, ?, ?, ?)
-            ON CONFLICT(date, ticker) DO UPDATE SET
-                weight_pct=excluded.weight_pct,
-                amount_krw=excluded.amount_krw,
-                memo=excluded.memo
-        """, (date_str, h["ticker"], h["weight_pct"],
-              h.get("amount_krw", 0), h.get("memo", "")))
-    con.commit()
-    con.close()
+    try:
+        for h in holdings:
+            con.execute("""
+                INSERT INTO portfolio_holdings (date, ticker, weight_pct, amount_krw, memo)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(date, ticker) DO UPDATE SET
+                    weight_pct=excluded.weight_pct,
+                    amount_krw=excluded.amount_krw,
+                    memo=excluded.memo
+            """, (date_str, h["ticker"], h["weight_pct"],
+                  h.get("amount_krw", 0), h.get("memo", "")))
+        con.commit()
+    except Exception as e:
+        try: con.rollback()
+        except Exception: pass
+        print(f"[database] portfolio_holdings 저장 실패: {e}")
+    finally:
+        con.close()
     
 
 def get_active_ammo_snapshot() -> dict | None:
@@ -558,19 +621,23 @@ def save_ammo_snapshot(light: str, triggered_date: str, memo: str = "") -> int |
     active = get_active_ammo_snapshot()
     if active:
         return None
+    # (v4.7 Phase3③) 트랜잭션 보호 — rollback/finally close 추가
+    con = get_connection()
     try:
-        con = get_connection()
         cur = con.execute("""
             INSERT INTO ammo_snapshot (light, triggered_date, memo)
             VALUES (?, ?, ?)
         """, (light, triggered_date, memo))
         new_id = cur.lastrowid
         con.commit()
-        con.close()
         return new_id
     except Exception as e:
+        try: con.rollback()
+        except Exception: pass
         print(f"[database] ammo_snapshot 저장 실패: {e}")
         return None
+    finally:
+        con.close()
 
 
 def release_ammo_snapshot(released_date: str, reason: str = "") -> bool:
@@ -581,8 +648,9 @@ def release_ammo_snapshot(released_date: str, reason: str = "") -> bool:
     active = get_active_ammo_snapshot()
     if not active:
         return False
+    # (v4.7 Phase3③) 트랜잭션 보호 — rollback/finally close 추가
+    con = get_connection()
     try:
-        con = get_connection()
         new_memo = (active["memo"] or "") + f" | [해제] {reason}" if reason else active["memo"]
         con.execute("""
             UPDATE ammo_snapshot
@@ -590,28 +658,35 @@ def release_ammo_snapshot(released_date: str, reason: str = "") -> bool:
             WHERE id = ?
         """, (released_date, new_memo, active["id"]))
         con.commit()
-        con.close()
         return True
     except Exception as e:
+        try: con.rollback()
+        except Exception: pass
         print(f"[database] ammo_snapshot 해제 실패: {e}")
         return False
+    finally:
+        con.close()
 
 
 def update_ammo_snapshot_krw(snapshot_id: int, snap_krw: float) -> bool:
     """사용자 수동 입력 — 초기 실탄 총액(KRW) 갱신."""
+    # (v4.7 Phase3③) 트랜잭션 보호 — rollback/finally close 추가
+    con = get_connection()
     try:
-        con = get_connection()
         con.execute("""
             UPDATE ammo_snapshot
             SET snap_krw = ?, updated_at = datetime('now','localtime')
             WHERE id = ?
         """, (snap_krw, snapshot_id))
         con.commit()
-        con.close()
         return True
     except Exception as e:
+        try: con.rollback()
+        except Exception: pass
         print(f"[database] ammo_snapshot KRW 갱신 실패: {e}")
         return False
+    finally:
+        con.close()
 
 
 def get_current_factor_position() -> dict:
@@ -650,8 +725,9 @@ def save_factor_position(date_str: str, position: str,
         switched_at : 최근 스위칭 일자 (유지일 경우 기존값 유지)
         reason      : 판정 사유
     """
+    # (v4.7 Phase3③) 트랜잭션 보호 — rollback/finally close 추가
+    con = get_connection()
     try:
-        con = get_connection()
         con.execute("""
             INSERT INTO factor_position (date, position, switched_at, reason)
             VALUES (?, ?, ?, ?)
@@ -661,9 +737,12 @@ def save_factor_position(date_str: str, position: str,
                 reason      = excluded.reason
         """, (date_str, position, switched_at, reason))
         con.commit()
-        con.close()
     except Exception as e:
+        try: con.rollback()
+        except Exception: pass
         print(f"[database] factor_position 저장 실패: {e}")
+    finally:
+        con.close()
 
 
 def migrate_portfolio_etf():
@@ -848,7 +927,7 @@ def delete_trade(row_id: int):
 def update_trade(row_id: int, date_str: str, action: str, ticker: str, quantity: float, price: float, amount_krw: float, memo: str):
     """v4.31: 매매 기록 수정 기능 (메모 포함)"""
     try:
-        from database import get_connection
+        # (v4.7 Phase3②) 자기 모듈 import 제거 — get_connection 은 동일 파일에서 정의됨
         con = get_connection()
         con.execute("""
             UPDATE trades 
@@ -860,10 +939,10 @@ def update_trade(row_id: int, date_str: str, action: str, ticker: str, quantity:
         return True
     except Exception as e:
         print(f"[database] 매매 기록 수정 실패: {e}")
-        return False    
-    
-import sqlite3
-from database import DB_PATH
+        return False
+
+# (v4.7 Phase3②) 중복 import (sqlite3) 및 자기 모듈 self-import (from database import DB_PATH) 제거
+# — sqlite3 는 파일 최상단(line 5) 에서 이미 import, DB_PATH 는 line 29 에서 이미 정의됨
 
 def upgrade_journal_table():
     """v4.31: 투자 일지 테이블에 매매 연동 컬럼 추가"""
@@ -879,7 +958,7 @@ def upgrade_journal_table():
 def delete_journal(row_id: int):
     """v4.31: 투자 일지 삭제"""
     try:
-        from database import get_connection
+        # (v4.7 Phase3②) 자기 모듈 import 제거
         con = get_connection()
         con.execute("DELETE FROM trade_journal WHERE id = ?", (row_id,))
         con.commit()
@@ -892,7 +971,7 @@ def delete_journal(row_id: int):
 def update_journal(row_id: int, date_str: str, ticker: str, review_type: str, tags_json: str, intent: str, expected: str, actual_result: str, error_found: str, lesson: str, linked_trades_json: str, body_json: str = None):
     """v4.4: 투자 일지 수정 (body JSON 포함)"""
     try:
-        from database import get_connection
+        # (v4.7 Phase3②) 자기 모듈 import 제거
         con = get_connection()
         con.execute("""
             UPDATE trade_journal
