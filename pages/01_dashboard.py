@@ -120,6 +120,10 @@ year_end_tlh = regime.get("year_end_tlh", {
     "realized": None, "candidate_count": 0, "estimated_tax_saving": 0.0,
     "reason": "", "label": "연말 세금 추수 데이터 없음",
 })
+crisis_alpha = regime.get("crisis_alpha", {
+    "active": False, "stage": "peace", "stage_label": "평시",
+    "assets": [], "label": "위기 알파 데이터 없음", "reason": "",
+})
 mdd_alert    = regime["mdd_alert"]
 hysteresis   = regime["hysteresis"]
 action_items = regime["action_items"]
@@ -742,6 +746,40 @@ with col_tlh_detail:
         )
     if tlh.get("reason"):
         st.caption(tlh["reason"])
+
+# ── 위기 알파 현황 (§2-D -15% 경보 지원) 패널 ──
+st.subheader("🛡️ 위기 알파 현황 (§2-D 방어 자산 감시)")
+col_ca_badge, col_ca_detail = st.columns([1, 2])
+with col_ca_badge:
+    stage = crisis_alpha.get("stage", "peace")
+    if stage == "polar":
+        st.success(crisis_alpha["label"])   # 수확 완료 권장
+    elif stage == "storm":
+        st.error(crisis_alpha["label"])     # 매도 격발
+    elif stage == "alert1_5":
+        st.warning(crisis_alpha["label"])   # 매도 준비
+    elif stage == "alert1":
+        st.info(crisis_alpha["label"])      # 보존
+    else:  # peace
+        st.success(crisis_alpha["label"])
+with col_ca_detail:
+    assets = crisis_alpha.get("assets") or []
+    if assets:
+        import pandas as _pd
+        ca_df = _pd.DataFrame([
+            {
+                "티커":      a.get("ticker"),
+                "1M(%)":     f"{a.get('ret_1m'):+.2f}" if a.get("ret_1m") is not None else "N/A",
+                "3M(%)":     f"{a.get('ret_3m'):+.2f}" if a.get("ret_3m") is not None else "N/A",
+                "수익권":    "✅" if a.get("in_profit") else "❌",
+                "강한 알파": "🔥" if a.get("strong_alpha") else "·",
+                "매도 준비": f"{a.get('readiness_icon')} {a.get('readiness')}",
+            }
+            for a in assets
+        ])
+        st.dataframe(ca_df, hide_index=True, width="stretch")
+    if crisis_alpha.get("reason"):
+        st.caption(crisis_alpha["reason"])
 
 # ── 연말 세금 추수 알림 (§2-C #5) 패널 — 12월 진입 시만 노출 ──
 if year_end_tlh.get("active") or year_end_tlh.get("phase") == "pre" and \

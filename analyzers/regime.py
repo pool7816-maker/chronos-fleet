@@ -1795,6 +1795,138 @@ def _judge_year_end_tlh(qqq_mdd: float | None,
 
 
 # ──────────────────────────────────────────────
+# ★ v4.7 Phase5-① 신규: 위기 알파 모니터링 (§2-D 경보 단계)
+# ──────────────────────────────────────────────
+
+def _judge_crisis_alpha(qqq_mdd: float | None) -> dict:
+    """
+    방어 자산(KMLM/CTA/EDV)의 위기 알파 발현 여부 모니터링.
+    방법론 §2-D 경보(-15%) 단계에서 "KMLM·CTA·EDV의 1M/3M 수익률 확인"
+    및 §2-D 2단계(-20%) "방어 자산 위기 알파 수확 — 최고가 매도" 타이밍 지원.
+
+    Args:
+        qqq_mdd : QQQ MDD (ratio) — 매도 준비 단계 결정
+
+    Returns:
+        {
+            "active":    bool,                        # MDD ≤ -10%에서 True
+            "stage":     str,                         # peace/alert1/alert1_5/storm/polar
+            "stage_label": str,
+            "assets":    [
+                {
+                    "ticker": str, "ret_1m": float, "ret_3m": float,
+                    "in_profit": bool,                # 1M 수익권 여부
+                    "strong_alpha": bool,             # 3M ≥ 5% 강한 알파
+                    "readiness": str,                 # 매도 준비 상태
+                    "readiness_icon": str,
+                },
+                ...
+            ],
+            "label":  str,
+            "reason": str,
+        }
+    """
+    from config import CRISIS_ALPHA, MDD_LEVELS
+
+    tickers   = CRISIS_ALPHA["tickers"]
+    thr_1m    = CRISIS_ALPHA["alpha_threshold_1m"]
+    thr_3m    = CRISIS_ALPHA["alpha_threshold_3m"]
+
+    # ── 단계 결정 ─────────────────────────────────────────────────
+    if qqq_mdd is None:
+        stage, stage_label = "peace", "🟢 평시 — MDD 데이터 없음"
+    elif qqq_mdd > MDD_LEVELS["level1"]:
+        stage, stage_label = "peace", "🟢 평시 — 매도 금지"
+    elif qqq_mdd > MDD_LEVELS["level_alert"]:
+        stage, stage_label = "alert1", "🟡 1단계 경계 — 위기 알파 보존"
+    elif qqq_mdd > MDD_LEVELS["level2"]:
+        stage, stage_label = "alert1_5", "🟠 1.5단계 경보 — 매도 준비"
+    elif qqq_mdd > MDD_LEVELS["level3"]:
+        stage, stage_label = "storm", "🔥 2단계 태풍 — 위기 알파 수확 적기"
+    else:
+        stage, stage_label = "polar", "☠️ 3단계 폭풍 — 수확 완료 권장"
+
+    # ── 최신 portfolio_etf 에서 각 자산 1M/3M 수익률 조회 ──────────
+    assets = []
+    try:
+        with sqlite3.connect(DB_PATH) as con:
+            qmark = ",".join("?" * len(tickers))
+            cur = con.execute(f"""
+                SELECT ticker, ret_1m, ret_3m FROM portfolio_etf
+                 WHERE ticker IN ({qmark})
+                   AND date = (SELECT MAX(date) FROM portfolio_etf
+                                WHERE ticker = portfolio_etf.ticker)
+            """, tickers)
+            rows = {r[0]: (r[1], r[2]) for r in cur.fetchall()}
+    except Exception as e:
+        print(f"[Warning] crisis_alpha 조회 실패: {e}")
+        rows = {}
+
+    for t in tickers:
+        r1m, r3m = rows.get(t, (None, None))
+        in_profit    = (r1m is not None and r1m > thr_1m)
+        strong_alpha = (r3m is not None and r3m >= thr_3m)
+
+        # 매도 준비 판정 (stage × in_profit 교차)
+        if not in_profit:
+            readiness      = "수익권 아님 — 타깃 제외"
+            readiness_icon = "❌"
+        elif stage == "peace":
+            readiness      = "평시 유지"
+            readiness_icon = "🟢"
+        elif stage == "alert1":
+            # -10% 시점: 방어 자산 매도 자제 (위기 알파 보존)
+            readiness      = "-15% 이후 수확 대기"
+            readiness_icon = "⏳"
+        elif stage == "alert1_5":
+            readiness      = "매도 준비 — 2단계 임박"
+            readiness_icon = "⚠️"
+        elif stage == "storm":
+            # -20% 시점: 방어 자산 최고가 매도
+            readiness      = "🔥 매도 격발 — 최고가 수확"
+            readiness_icon = "🔥"
+        else:  # polar
+            readiness      = "수확 완료 권장 — 잔량 최소"
+            readiness_icon = "✅"
+
+        assets.append({
+            "ticker":         t,
+            "ret_1m":         r1m,
+            "ret_3m":         r3m,
+            "in_profit":      in_profit,
+            "strong_alpha":   strong_alpha,
+            "readiness":      readiness,
+            "readiness_icon": readiness_icon,
+        })
+
+    # ── 요약 ───────────────────────────────────────────────────────
+    n_profit = sum(1 for a in assets if a["in_profit"])
+    n_strong = sum(1 for a in assets if a["strong_alpha"])
+
+    if stage in ("storm", "polar"):
+        label = f"🛡️ 위기 알파 현황 — {stage_label} ({n_profit}/{len(tickers)}종 수익권)"
+        reason = f"방어 자산 매도 격발 구간 — {n_strong}종 강한 알파(3M≥{thr_3m:.0f}%) 발현"
+    elif stage == "alert1_5":
+        label = f"🛡️ 위기 알파 현황 — {stage_label} ({n_profit}/{len(tickers)}종 수익권)"
+        reason = f"2단계 격발 임박 — {n_strong}종 강한 알파 대기"
+    elif stage == "alert1":
+        label = f"🛡️ 위기 알파 현황 — {stage_label} ({n_profit}/{len(tickers)}종 수익권)"
+        reason = f"위기 알파 보존 — 수익권 방어 자산 매도 자제"
+    else:
+        label = f"🛡️ 위기 알파 현황 — {stage_label} ({n_profit}/{len(tickers)}종 수익권)"
+        reason = "평시 유지 — 방어 자산 매도 룰 비활성"
+
+    return {
+        "active":       stage != "peace",
+        "stage":        stage,
+        "stage_label":  stage_label,
+        "assets":       assets,
+        "label":        label,
+        "reason":       reason,
+    }
+
+
+# ──────────────────────────────────────────────
 # QQQ MDD 계산
 # ──────────────────────────────────────────────
 
@@ -2687,6 +2819,10 @@ def run_regime() -> dict:
     year_end_tlh = _judge_year_end_tlh(qqq_mdd, tlh)
     hysteresis["YEAR_END_TLH"] = "ACTIVE" if year_end_tlh["active"] else "INACTIVE"
 
+    # ── ★ v4.7 Phase5-①: 위기 알파 모니터링 (§2-D -15% 경보) ─────
+    crisis_alpha = _judge_crisis_alpha(qqq_mdd)
+    hysteresis["CRISIS_ALPHA"] = "ACTIVE" if crisis_alpha["active"] else "INACTIVE"
+
     # ── ★ v4.7: MOVE 중간 단계 판정 (§4-1) ─────
     tlt_1m    = _get_tlt_1m()
     move_band = _judge_move_band(move, tlt_1m, holdings)
@@ -2771,6 +2907,7 @@ def run_regime() -> dict:
         "whipsaw":           whipsaw,            # ★ v4.7 (§3-B)
         "tlh":               tlh,                # ★ v4.7 Phase4-① (§2-F)
         "year_end_tlh":      year_end_tlh,       # ★ v4.7 Phase4-⑤ (§2-C #5)
+        "crisis_alpha":      crisis_alpha,       # ★ v4.7 Phase5-① (§2-D)
         "move_band":         move_band,          # ★ v4.7 (§4-1)
         "ammo_snapshot":     ammo_snap,          # ★ v4.7 (§2-B)
         "mdd_alert":         mdd_alert,          # ★ v4.0 (-15% 경보)
