@@ -109,6 +109,11 @@ move_band    = regime.get("move_band", {
     "move": None, "tlt_1m": None, "current_rssb": 20.0, "target_rssb_pct": 20.0,
     "reason": "", "label": "MOVE 밴드 데이터 없음",
 })
+tlh          = regime.get("tlh", {
+    "active": False, "suppressed_by_war": False,
+    "candidates": [], "threshold_krw": 2_500_000, "portfolio_krw": 0.0,
+    "reason": "", "label": "TLH 데이터 없음",
+})
 mdd_alert    = regime["mdd_alert"]
 hysteresis   = regime["hysteresis"]
 action_items = regime["action_items"]
@@ -690,6 +695,47 @@ with col_mb_detail:
             pass
     if mb.get("reason"):
         st.caption(mb["reason"])
+
+# ── 상시 세금 추수 (§2-F TLH) 패널 ──
+st.subheader("💰 상시 세금 추수 (§2-F Opportunistic TLH)")
+col_tlh_badge, col_tlh_detail = st.columns([1, 2])
+with col_tlh_badge:
+    if tlh.get("suppressed_by_war"):
+        st.error(tlh["label"])
+    elif tlh.get("active"):
+        st.warning(tlh["label"])
+    else:
+        st.success(tlh["label"])
+with col_tlh_detail:
+    thr_krw = tlh.get("threshold_krw", 0) or 0
+    port_krw = tlh.get("portfolio_krw", 0) or 0
+    st.caption(
+        f"판정 임계: **{thr_krw/10000:,.0f}만원** "
+        f"(= max 포트 × 0.5%, 250만원) | "
+        f"포트 총액: **{port_krw/10000:,.0f}만원**"
+    )
+    candidates = tlh.get("candidates") or []
+    if candidates:
+        import pandas as _pd
+        tlh_df = _pd.DataFrame([
+            {
+                "티커":     c.get("ticker"),
+                "수량":     c.get("qty"),
+                "평단($)":  c.get("avg_buy"),
+                "현재가($)": c.get("price"),
+                "손실율(%)": c.get("loss_pct"),
+                "손실액($)": c.get("loss_usd"),
+                "손실액(만원)": round((c.get("loss_krw") or 0) / 10000, 0),
+            }
+            for c in candidates
+        ])
+        st.dataframe(tlh_df, hide_index=True, width="stretch")
+        st.caption(
+            "💡 매도-재매수로 실현 손실 확정 → 연말 양도세 상쇄 (공제 250만원 + α). "
+            "wash-sale 방지 위해 30일 후 재매수 권장."
+        )
+    if tlh.get("reason"):
+        st.caption(tlh["reason"])
 
 # ── Yellow 스냅샷 (§2-B) 패널 ──
 st.subheader("📸 Yellow 스냅샷 (§2-B 실탄 기준점)")

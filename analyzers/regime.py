@@ -46,6 +46,7 @@ from config import (
     FACTOR_ROTATION,
     HOURGLASS,
     WHIPSAW_FILTER,
+    TLH_CONFIG,                # ★ v4.7 Phase4-① 상시 세금 추수 (§2-F)
 )
 
 
@@ -1399,6 +1400,167 @@ def _judge_extreme_fear(vix: float | None, fear_greed: float | None) -> dict:
 
 
 # ──────────────────────────────────────────────
+# ★ v4.7 Phase4-① 신규: 상시 세금 추수 (Opportunistic TLH) §2-F
+# ──────────────────────────────────────────────
+
+def _judge_tlh_opportunity(qqq_mdd: float | None) -> dict:
+    """
+    상시 세금 추수(TLH) 판정 — 방법론 §2-F.
+
+    트리거: 티커별 평가 손실 > max(포트 총액 × 0.5%, 250만원)
+    전시 중단: QQQ MDD ≤ -10% → 전 룰 suppress (전시 매도는 딥바이 실탄 전용)
+
+    Args:
+        qqq_mdd : QQQ MDD (-0.XX 형식)
+
+    Returns:
+        {
+            "active":             bool,                   # 매도-재매수 집행 필요 1건 이상
+            "suppressed_by_war":  bool,                   # 전시 중단 여부
+            "candidates":         [                       # 집행 후보 리스트
+                {
+                    "ticker": str, "qty": float,
+                    "avg_buy": float, "price": float,
+                    "loss_usd": float, "loss_krw": float,
+                    "loss_pct": float,                     # 평단 대비 손실률 (%)
+                },
+                ...
+            ],
+            "threshold_krw":  float,                      # 판정 임계값 (원)
+            "portfolio_krw":  float,                      # 현재 포트 총액 (원)
+            "label":          str,                        # UI 표시 라벨
+            "reason":         str,                        # 상세 사유
+        }
+    """
+    cfg = TLH_CONFIG
+    base = {
+        "active":             False,
+        "suppressed_by_war":  False,
+        "candidates":         [],
+        "threshold_krw":      cfg["threshold_krw_floor"],
+        "portfolio_krw":      0.0,
+        "label":              "✅ TLH 후보 없음",
+        "reason":             "",
+    }
+
+    # ── 전시 체크 — MDD ≤ -10% 이면 즉시 중단 ───────────────────
+    if qqq_mdd is not None and qqq_mdd <= cfg["war_mdd"]:
+        return {**base,
+            "suppressed_by_war": True,
+            "label":  f"⚡ TLH 전시 중단 — QQQ MDD {qqq_mdd*100:.1f}% ≤ {cfg['war_mdd']*100:.0f}%",
+            "reason": "전시 매도는 딥바이 실탄 확보 용도로만 허용 (§2-F)",
+        }
+
+    # ── 데이터 로드: 보유 평단(trades) + 현재가(portfolio_etf) + 환율 ─────
+    try:
+        with sqlite3.connect(DB_PATH) as con:
+            # 티커별 보유 수량 및 평단 (매수 가중 평균, CASH 제외)
+            cur = con.execute("""
+                SELECT ticker,
+                       SUM(CASE WHEN action='BUY'  THEN quantity ELSE 0 END) -
+                       SUM(CASE WHEN action='SELL' THEN quantity ELSE 0 END) AS net_qty,
+                       SUM(CASE WHEN action='BUY'  THEN quantity * price ELSE 0 END) /
+                       NULLIF(SUM(CASE WHEN action='BUY' THEN quantity ELSE 0 END), 0) AS avg_buy_usd
+                  FROM trades
+                 WHERE ticker != 'CASH'
+              GROUP BY ticker
+            """)
+            holdings = cur.fetchall()
+
+            # 최신 portfolio_etf 가격
+            cur = con.execute("""
+                SELECT ticker, price FROM portfolio_etf
+                 WHERE date = (SELECT MAX(date) FROM portfolio_etf)
+            """)
+            prices = {r[0]: float(r[1]) for r in cur.fetchall() if r[1] is not None}
+
+            # 최신 USD/KRW
+            cur = con.execute(
+                "SELECT value FROM market_indicators "
+                "WHERE keyword='USD/KRW' ORDER BY date DESC LIMIT 1"
+            )
+            row = cur.fetchone()
+            usdkrw = float(row[0]) if row and row[0] else 1400.0
+    except Exception as e:
+        return {**base,
+            "label":  f"⚠️ TLH 조회 실패 — DB 오류",
+            "reason": f"trades/portfolio_etf/market_indicators 조회 실패: {e}",
+        }
+
+    # ── 포트 총액 계산 (KRW) ─────────────────────────────────────
+    total_usd = 0.0
+    positions = []
+    exclude = set(cfg["exclude_tickers"])
+    for ticker, net_qty, avg_buy_usd in holdings:
+        if not net_qty or net_qty <= 0:
+            continue
+        if ticker in exclude:
+            continue
+        if avg_buy_usd is None:
+            continue
+        current = prices.get(ticker, float(avg_buy_usd))
+        if current is None or current <= 0:
+            current = float(avg_buy_usd)
+        market_val_usd = float(net_qty) * current
+        total_usd += market_val_usd
+        positions.append({
+            "ticker":  ticker,
+            "qty":     float(net_qty),
+            "avg_buy": float(avg_buy_usd),
+            "price":   current,
+        })
+
+    portfolio_krw = total_usd * usdkrw
+    # 임계값: max(포트 총액 × 0.5%, 250만원)
+    threshold_krw = max(portfolio_krw * cfg["threshold_pct"], cfg["threshold_krw_floor"])
+
+    # ── 티커별 평가 손실 계산 및 후보 식별 ───────────────────────
+    candidates = []
+    for p in positions:
+        loss_usd = p["qty"] * (p["price"] - p["avg_buy"])
+        loss_krw = loss_usd * usdkrw
+        if loss_krw <= -threshold_krw:  # 손실이 임계 이상
+            loss_pct = (p["price"] / p["avg_buy"] - 1) * 100 if p["avg_buy"] > 0 else 0.0
+            candidates.append({
+                **p,
+                "loss_usd": round(loss_usd, 2),
+                "loss_krw": round(loss_krw, 0),
+                "loss_pct": round(loss_pct, 2),
+            })
+
+    # 손실 큰 순서로 정렬
+    candidates.sort(key=lambda c: c["loss_krw"])
+
+    if candidates:
+        total_loss_krw = sum(c["loss_krw"] for c in candidates)
+        label = (
+            f"💰 TLH 후보 {len(candidates)}종 — 총 손실 "
+            f"{total_loss_krw/10000:+,.0f}만원 "
+            f"(임계 {threshold_krw/10000:.0f}만원)"
+        )
+        reason = (
+            f"매도-재매수로 실현 손실 {total_loss_krw/10000:+,.0f}만원 확정 → "
+            f"연말 양도세 상쇄 (공제 한도 250만원 + α)"
+        )
+        return {
+            "active":             True,
+            "suppressed_by_war":  False,
+            "candidates":         candidates,
+            "threshold_krw":      round(threshold_krw, 0),
+            "portfolio_krw":      round(portfolio_krw, 0),
+            "label":              label,
+            "reason":             reason,
+        }
+
+    return {**base,
+        "threshold_krw":  round(threshold_krw, 0),
+        "portfolio_krw":  round(portfolio_krw, 0),
+        "label":          "✅ TLH 후보 없음 — 전 자산 평단 이상",
+        "reason":         f"임계 {threshold_krw/10000:.0f}만원 초과 손실 종목 없음",
+    }
+
+
+# ──────────────────────────────────────────────
 # QQQ MDD 계산
 # ──────────────────────────────────────────────
 
@@ -2283,6 +2445,10 @@ def run_regime() -> dict:
     whipsaw = _judge_whipsaw_filter(vix, sma20_days, gear_state, qqq_mdd)
     hysteresis["WHIPSAW_FILTER"] = "ACTIVE" if whipsaw["active"] else "INACTIVE"
 
+    # ── ★ v4.7 Phase4-①: 상시 세금 추수 판정 (§2-F) ─────
+    tlh = _judge_tlh_opportunity(qqq_mdd)
+    hysteresis["TLH"] = "ACTIVE" if tlh["active"] else "INACTIVE"
+
     # ── ★ v4.7: MOVE 중간 단계 판정 (§4-1) ─────
     tlt_1m    = _get_tlt_1m()
     move_band = _judge_move_band(move, tlt_1m, holdings)
@@ -2365,6 +2531,7 @@ def run_regime() -> dict:
         "factor_rotation":   factor_rotation,    # ★ v4.7 (§2-H)
         "hourglass":         hourglass,          # ★ v4.7 (§4-A)
         "whipsaw":           whipsaw,            # ★ v4.7 (§3-B)
+        "tlh":               tlh,                # ★ v4.7 Phase4-① (§2-F)
         "move_band":         move_band,          # ★ v4.7 (§4-1)
         "ammo_snapshot":     ammo_snap,          # ★ v4.7 (§2-B)
         "mdd_alert":         mdd_alert,          # ★ v4.0 (-15% 경보)
