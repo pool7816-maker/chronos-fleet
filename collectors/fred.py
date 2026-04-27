@@ -10,9 +10,22 @@
 #   val = fetch_one("STLFSI4") # 단일 지표 수집
 # ══════════════════════════════════════════════════════════════════════
 
+import time
 import requests
 from config import FRED_INDICATORS
 from database import get_fred_key
+
+
+def _get_with_retry(url: str, retries: int = 3, delay: int = 3) -> requests.Response:
+    """500 서버 오류 시 최대 retries회 재시도"""
+    for attempt in range(retries):
+        resp = requests.get(url, timeout=10)
+        if resp.status_code < 500:
+            return resp
+        if attempt < retries - 1:
+            print(f"  [FRED] 서버 오류 재시도 {attempt + 1}/{retries - 1}회...")
+            time.sleep(delay)
+    return resp
 
 
 def fetch_one(series_id: str, limit: int = 1) -> float | None:
@@ -39,8 +52,8 @@ def fetch_one(series_id: str, limit: int = 1) -> float | None:
         f"&limit={limit}"
     )
     try:
-        resp = requests.get(url, timeout=10)
-        resp.raise_for_status()  # HTTP 에러 시 예외 발생
+        resp = _get_with_retry(url)
+        resp.raise_for_status()
         data = resp.json()
 
         # '.' 또는 빈 값은 미발표 데이터이므로 필터링
@@ -56,6 +69,9 @@ def fetch_one(series_id: str, limit: int = 1) -> float | None:
 
     except requests.exceptions.Timeout:
         print(f"  [FRED] 타임아웃: {series_id}")
+        return None
+    except requests.exceptions.HTTPError as e:
+        print(f"  [FRED] HTTP 오류 ({series_id}): {e}")
         return None
     except requests.exceptions.RequestException as e:
         print(f"  [FRED] 네트워크 오류 ({series_id}): {e}")
