@@ -28,7 +28,7 @@ from datetime import date
 from collect_all import collect_all
 from analyzers.regime import run_regime
 from database import load_latest, save_action_log, DB_PATH
-from config import PORTFOLIO_TICKERS, MDD_LEVELS, GEAR_STATES
+from config import PORTFOLIO_TICKERS, MDD_LEVELS, GEAR_STATES, SENTIMENT_THRESHOLDS
 
 def _get_skew_from_pc():
     """SKEW는 put_call_history 테이블에서 조회"""
@@ -906,6 +906,165 @@ with col_as_detail:
                 )
     else:
         st.caption(ammo_snap.get("reason", ""))
+
+st.markdown("---")
+
+# ══════════════════════════════════════════════
+# ⑫-A 임금-인플레 모니터링 (v4.7-Phase7①)
+#      ATL_WAGE 자동 수집 — 8-Phase ④⑤ 인플레 국면 확증 보조
+# ══════════════════════════════════════════════
+
+_indicators_macro = {row[0]: row[1] for row in load_latest("market_indicators")}
+atl_wage = _indicators_macro.get("ATLANTA_WAGE")
+wage_thr = SENTIMENT_THRESHOLDS.get("ATLANTA_WAGE", {}).get("inflation_spiral", 4.5)
+
+st.subheader("📈 임금-인플레 모니터링 (§Phase7 ATL_WAGE)")
+col_wage_badge, col_wage_detail = st.columns([1, 2])
+with col_wage_badge:
+    if atl_wage is None:
+        st.warning("⚪ 데이터 없음 — FRED 수집 대기")
+    elif atl_wage >= wage_thr:
+        st.error(f"🔴 인플레-임금 나선 경고 ({atl_wage:.1f}% ≥ {wage_thr}%)")
+    elif atl_wage >= wage_thr - 0.5:
+        st.warning(f"🟡 임계 근접 ({atl_wage:.1f}%)")
+    else:
+        st.success(f"🟢 평시 ({atl_wage:.1f}%)")
+with col_wage_detail:
+    if atl_wage is not None:
+        gap = wage_thr - atl_wage
+        gap_txt = f"여유 -{gap:.1f}%p" if gap > 0 else f"초과 +{abs(gap):.1f}%p"
+        st.caption(
+            f"Atlanta Fed Wage Growth Tracker — 3M MA Unweighted Median Hourly Wage Growth"
+        )
+        st.caption(
+            f"임계: **{wage_thr}%** (인플레-임금 나선) | 현재 **{atl_wage:.1f}%** ({gap_txt})"
+        )
+        st.caption(
+            "※ 매매 격발 X — 8-Phase ④인플레 초입 / ⑤인플레 심화 진입 확증 보조"
+        )
+    else:
+        st.caption("FRED 시리즈 FRBATLWGT3MMAUMHWGO 매월 1회 수집")
+
+# ══════════════════════════════════════════════
+# ⑫-B 제조업 선행 트라이앵글 (v4.7-Phase7②)
+#      NY Fed Empire State / Philly Fed / CFNAI — ISM 발표 1~2주 전 추세
+# ══════════════════════════════════════════════
+
+ny_empire   = _indicators_macro.get("NY_FED_EMPIRE")
+philly_mfg  = _indicators_macro.get("PHILLY_FED_MFG")
+cfnai       = _indicators_macro.get("CFNAI")
+
+ny_thr     = SENTIMENT_THRESHOLDS.get("NY_FED_EMPIRE", {})
+philly_thr = SENTIMENT_THRESHOLDS.get("PHILLY_FED_MFG", {})
+cfnai_thr  = SENTIMENT_THRESHOLDS.get("CFNAI", {})
+
+def _diffusion_state(val, thr):
+    """Diffusion Index 상태 (NY Fed / Philly Fed 공용) — 0 기준"""
+    if val is None:
+        return ("⚪", "데이터 없음", "normal")
+    if val <= thr.get("shock", -10.0):
+        return ("🔴", "급락 충격", "danger")
+    if val < thr.get("contraction", 0.0):
+        return ("🟠", "수축", "caution")
+    if val >= thr.get("expansion", 10.0):
+        return ("🟢", "강한 확장", "normal")
+    return ("🟡", "완만한 확장", "caution")
+
+def _cfnai_state(val, thr):
+    if val is None:
+        return ("⚪", "데이터 없음", "normal")
+    if val <= thr.get("recession", -0.7):
+        return ("🔴", "침체 신호", "danger")
+    if val < thr.get("below_avg", 0.0):
+        return ("🟡", "평균 이하 성장", "caution")
+    if val >= thr.get("above_avg", 0.3):
+        return ("🟢", "확장 가속", "normal")
+    return ("🟢", "평균 이상 성장", "normal")
+
+ny_icon,     ny_text,     ny_state     = _diffusion_state(ny_empire,  ny_thr)
+philly_icon, philly_text, philly_state = _diffusion_state(philly_mfg, philly_thr)
+cfnai_icon,  cfnai_text,  cfnai_state  = _cfnai_state(cfnai, cfnai_thr)
+
+# 통합 판정: 3개 신호 합산 (positive 점수)
+def _signal_score(val, base_thr):
+    if val is None:
+        return None
+    if val < base_thr.get("contraction", 0.0):
+        return -1
+    if val >= base_thr.get("expansion", 10.0):
+        return +1
+    return 0
+
+scores = []
+if ny_empire is not None:
+    scores.append(_signal_score(ny_empire, ny_thr))
+if philly_mfg is not None:
+    scores.append(_signal_score(philly_mfg, philly_thr))
+if cfnai is not None:
+    cf_s = (
+        +1 if cfnai >= cfnai_thr.get("above_avg", 0.3)
+        else (-1 if cfnai < cfnai_thr.get("below_avg", 0.0) else 0)
+    )
+    scores.append(cf_s)
+
+if not scores or any(s is None for s in scores):
+    composite_label = "⚪ 데이터 부족"
+    composite_badge = "warning"
+else:
+    total = sum(scores)
+    if total >= 2:
+        composite_label = f"🟢 제조업 확장 우세 (+{total}/3)"
+        composite_badge = "success"
+    elif total <= -2:
+        composite_label = f"🔴 제조업 둔화 우세 ({total}/3)"
+        composite_badge = "error"
+    elif total == 1:
+        composite_label = "🟡 완만한 확장 (+1/3)"
+        composite_badge = "info"
+    elif total == -1:
+        composite_label = "🟡 완만한 둔화 (-1/3)"
+        composite_badge = "warning"
+    else:
+        composite_label = "⚪ 혼조 (0/3)"
+        composite_badge = "info"
+
+st.subheader("🏭 제조업 선행 트라이앵글 (§Phase7 ISM 선행)")
+col_mfg_badge, col_mfg_detail = st.columns([1, 2])
+with col_mfg_badge:
+    {
+        "success": st.success,
+        "warning": st.warning,
+        "error":   st.error,
+        "info":    st.info,
+    }.get(composite_badge, st.info)(composite_label)
+with col_mfg_detail:
+    rows = []
+    if ny_empire is not None:
+        rows.append(
+            f"- **NY Fed Empire State**: {ny_icon} {ny_empire:+.1f} ({ny_text}) "
+            f"— 매월 15일경"
+        )
+    else:
+        rows.append("- **NY Fed Empire State**: ⚪ 데이터 없음")
+    if philly_mfg is not None:
+        rows.append(
+            f"- **Philly Fed 제조**: {philly_icon} {philly_mfg:+.1f} ({philly_text}) "
+            f"— 매월 셋째 목요일"
+        )
+    else:
+        rows.append("- **Philly Fed 제조**: ⚪ 데이터 없음")
+    if cfnai is not None:
+        rows.append(
+            f"- **CFNAI**: {cfnai_icon} {cfnai:+.2f} ({cfnai_text}) "
+            f"— 매월 약 25일"
+        )
+    else:
+        rows.append("- **CFNAI**: ⚪ 데이터 없음")
+    st.markdown("\n".join(rows))
+    st.caption(
+        "※ 매매 격발 X — ISM 공식치 발표 1~2주 전 추세 사전 포착용. "
+        "8-Phase ⑥스태그 초입 진입 사전 경계 + ISM 정합 검증 보조."
+    )
 
 st.markdown("---")
 
