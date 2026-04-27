@@ -64,6 +64,14 @@ FRED_INDICATORS = [
     # FRBATLWGT3MMAUMHWGO = Atlanta Fed Wage Growth Tracker, 3M MA, Unweighted Median Hourly Wage Growth, Overall
     # 인플레-임금 나선 감지(MANUAL_RADAR_THRESHOLDS["ATLANTA_WAGE"].inflation_spiral=4.5) 자동 판정용
     {"keyword": "ATLANTA_WAGE", "series": "FRBATLWGT3MMAUMHWGO", "limit": 1, "label_kr": "애틀란타 임금 추적기"},
+    # ── v4.7 Phase 7② 제조업 선행 트라이앵글 (월간) ──
+    # ISM 공식치는 수동 입력 유지. 본 3종은 ISM 발표 1~2주 전 추세 사전 포착용 (Diffusion Index, 기준 0)
+    # NY Fed Empire State: 매월 15일경 발표
+    # Philly Fed Mfg:      매월 셋째 목요일 발표
+    # CFNAI:               매월 약 25일 발표 (평균 성장 0 기준, -0.7 침체)
+    {"keyword": "NY_FED_EMPIRE",  "series": "GACDISA066MSFRBNY",  "limit": 1, "label_kr": "NY Fed Empire State 제조업"},
+    {"keyword": "PHILLY_FED_MFG", "series": "GACDFSA066MSFRBPHI", "limit": 1, "label_kr": "Philly Fed 제조업"},
+    {"keyword": "CFNAI",          "series": "CFNAI",              "limit": 1, "label_kr": "Chicago Fed 국가활동지수"},
 ]
 
 # ──────────────────────────────────────────────
@@ -758,6 +766,23 @@ SENTIMENT_THRESHOLDS = {
     "ISM_SERVICES": {
         "expansion":   50.0,
         "contraction": 47.0,
+    },
+    # ── v4.7 Phase7② 제조업 선행 트라이앵글 (FRED 자동 수집) ──
+    # ISM 발표 전 1~2주에 추세 사전 포착. Diffusion Index — 0 기준 (>0 확장)
+    "NY_FED_EMPIRE": {
+        "contraction":  0.0,    # 미만: 수축 (ISM <50 선행 후보)
+        "shock":      -10.0,    # 이하: 급락 충격 (8-Phase ⑥ 진입 후보)
+        "expansion":  +10.0,    # 이상: 강한 확장 (8-Phase ① 후보)
+    },
+    "PHILLY_FED_MFG": {
+        "contraction":  0.0,
+        "shock":      -10.0,
+        "expansion":  +10.0,
+    },
+    "CFNAI": {
+        "recession":  -0.70,    # 이하: 침체 확정 신호 (3M MA 기준 통상 사용치)
+        "below_avg":   0.00,    # 미만: 평균 이하 성장
+        "above_avg":  +0.30,    # 이상: 평균 이상 성장 (확장 가속)
     },
     "CREDIT_CARD_DELINQUENCY": {
         "caution": 3.5,   # 이상: 소비 둔화 경계 (분기)
