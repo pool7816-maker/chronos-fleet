@@ -110,7 +110,9 @@ def _load_holdings_and_prices():
                 except Exception:
                     pass
             if sat_rows:
-                etf_data = pd.concat([etf_data, pd.DataFrame(sat_rows)], ignore_index=True)
+                sat_df = pd.DataFrame(sat_rows)
+                sat_df = sat_df.dropna(axis=1, how='all')  # 전부 None인 컬럼 제거
+                etf_data = pd.concat([etf_data, sat_df], ignore_index=True)
 
         return holdings_raw, etf_data, holdings_pct, cash_usd_db, usdkrw_default
     except Exception as e:
