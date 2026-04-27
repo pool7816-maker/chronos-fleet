@@ -60,6 +60,10 @@ FRED_INDICATORS = [
     {"keyword": "TEDRATE",   "series": "TEDRATE",        "limit": 1, "label_kr": "TED 스프레드"},
     {"keyword": "USSLIND",   "series": "USSLIND",        "limit": 1, "label_kr": "경기선행지수(CB LEI)"},
     {"keyword": "M2SL",      "series": "M2SL",           "limit": 1, "label_kr": "M2 통화량"},
+    # ── v4.7 Phase 7① 임금 인플레 (월간) ────────
+    # FRBATLWGT3MMAUMHWGO = Atlanta Fed Wage Growth Tracker, 3M MA, Unweighted Median Hourly Wage Growth, Overall
+    # 인플레-임금 나선 감지(MANUAL_RADAR_THRESHOLDS["ATLANTA_WAGE"].inflation_spiral=4.5) 자동 판정용
+    {"keyword": "ATLANTA_WAGE", "series": "FRBATLWGT3MMAUMHWGO", "limit": 1, "label_kr": "애틀란타 임금 추적기"},
 ]
 
 # ──────────────────────────────────────────────
