@@ -1,22 +1,27 @@
 # ══════════════════════════════════════════════════════════════════════
 # pages/02_manual_input.py
 #
-# 크로노스 함대 — 수동 입력 허브
-# Bull-Bear Spread, ISM, BofA FMS 수동 입력 + 포트폴리오 현재 비중 입력
+# 크로노스 함대 — 수동 입력 허브 (v4.7 Phase7④)
+# Bull-Bear Spread, ISM 제조/서비스, BofA FMS 수동 입력
+# + 자동 수집 지표 4종 (ATLANTA_WAGE / NY_FED_EMPIRE / PHILLY_FED_MFG / CFNAI) 상태 표시
+# + 각 수동 폼에 다음 발표일 D-day + 마지막 입력 D+ + 수집 지연 경고
 #
 # 사용법:
 #   streamlit run app.py 후 사이드바에서 접근
 # ══════════════════════════════════════════════════════════════════════
 
 import streamlit as st
-from datetime import date, timedelta
-from database import save_manual, save_portfolio_holdings, get_connection
+from datetime import date, datetime, timedelta
+from database import save_manual, get_connection, load_latest
+from config import SENTIMENT_THRESHOLDS
 
-st.title("✏️ 수동 입력 허브")
-st.caption("자동 수집이 안 되는 지표와 포트폴리오 현재 비중을 입력합니다.")
 
-# ── 최근 입력값 조회 헬퍼 ─────────────────────
+# ══════════════════════════════════════════════════════════════════════
+# 헬퍼 함수
+# ══════════════════════════════════════════════════════════════════════
+
 def _latest(keyword):
+    """manual_indicators 테이블에서 keyword의 최신값/날짜 반환"""
     try:
         con = get_connection()
         cur = con.execute(
@@ -29,16 +34,253 @@ def _latest(keyword):
     except Exception:
         return (None, None)
 
+
+def _market_latest(keyword):
+    """market_indicators 테이블에서 keyword의 최신값/날짜 반환 (자동 수집)"""
+    try:
+        con = get_connection()
+        cur = con.execute(
+            "SELECT value, date FROM market_indicators WHERE keyword=? ORDER BY date DESC LIMIT 1",
+            (keyword,)
+        )
+        row = cur.fetchone()
+        con.close()
+        return row if row else (None, None)
+    except Exception:
+        return (None, None)
+
+
+def _days_since(date_str):
+    """date_str(YYYY-MM-DD) 부터 오늘까지 며칠 경과"""
+    if not date_str:
+        return None
+    try:
+        d = datetime.strptime(date_str, "%Y-%m-%d").date()
+        return (date.today() - d).days
+    except Exception:
+        return None
+
+
+def _days_until(target_date):
+    """target_date(date 객체)까지 며칠 남았는지"""
+    if not target_date:
+        return None
+    return (target_date - date.today()).days
+
+
+def _next_weekday(today, target_weekday):
+    """today 기준 다음 target_weekday(0=월~6=일) 날짜
+    오늘이 target_weekday 이면 7일 뒤 반환"""
+    days_ahead = (target_weekday - today.weekday()) % 7
+    if days_ahead == 0:
+        days_ahead = 7
+    return today + timedelta(days=days_ahead)
+
+
+def _nth_weekday_of_month(year, month, weekday, n):
+    """year-month의 n번째 weekday(0=월~6=일) 날짜 반환
+    예: 2026년 4월의 둘째 화요일 = _nth_weekday_of_month(2026, 4, 1, 2)"""
+    d = date(year, month, 1)
+    days_to_first = (weekday - d.weekday()) % 7
+    first = d + timedelta(days=days_to_first)
+    nth = first + timedelta(weeks=n - 1)
+    if nth.month != month:
+        return None  # 그 달에 n번째 weekday 없음
+    return nth
+
+
+def _nth_business_day_of_month(year, month, n):
+    """year-month의 n번째 영업일 (월~금) 반환
+    한국 휴일 무시 — ISM은 미국 영업일이라 큰 차이 없음"""
+    d = date(year, month, 1)
+    count = 0
+    while True:
+        if d.weekday() < 5:  # 월~금
+            count += 1
+            if count == n:
+                return d
+        d += timedelta(days=1)
+        if d.month != month:
+            return None
+
+
+def _next_release_bull_bear(today=None):
+    """AAII Bull-Bear 다음 발표일 — 매주 목요일"""
+    today = today or date.today()
+    return _next_weekday(today, 3)  # 3 = 목요일
+
+
+def _next_release_ism_mfg(today=None):
+    """ISM 제조업 PMI 다음 발표일 — 매월 첫째 영업일
+    이번 달 첫째 영업일이 지났으면 다음 달 첫째 영업일"""
+    today = today or date.today()
+    this_month_first = _nth_business_day_of_month(today.year, today.month, 1)
+    if this_month_first and this_month_first >= today:
+        return this_month_first
+    nm = today.month + 1
+    ny = today.year + (1 if nm == 13 else 0)
+    nm = 1 if nm == 13 else nm
+    return _nth_business_day_of_month(ny, nm, 1)
+
+
+def _next_release_ism_svc(today=None):
+    """ISM 서비스업 PMI 다음 발표일 — 매월 셋째 영업일"""
+    today = today or date.today()
+    this_month = _nth_business_day_of_month(today.year, today.month, 3)
+    if this_month and this_month >= today:
+        return this_month
+    nm = today.month + 1
+    ny = today.year + (1 if nm == 13 else 0)
+    nm = 1 if nm == 13 else nm
+    return _nth_business_day_of_month(ny, nm, 3)
+
+
+def _next_release_bofa_fms(today=None):
+    """BofA FMS 다음 발표일 — 매월 둘째 화요일"""
+    today = today or date.today()
+    this_month = _nth_weekday_of_month(today.year, today.month, 1, 2)  # 화=1, 둘째
+    if this_month and this_month >= today:
+        return this_month
+    nm = today.month + 1
+    ny = today.year + (1 if nm == 13 else 0)
+    nm = 1 if nm == 13 else nm
+    return _nth_weekday_of_month(ny, nm, 1, 2)
+
+
+def _render_dday_caption(last_input_date, next_release_date, cycle_days, label):
+    """수동 입력 폼 위에 D-day 정보 + 지연 경고 표시"""
+    days_since = _days_since(last_input_date) if last_input_date else None
+    days_until = _days_until(next_release_date) if next_release_date else None
+
+    # 1) D-day 정보 (다음 발표 + 마지막 입력)
+    parts = []
+    if next_release_date:
+        if days_until is not None:
+            if days_until == 0:
+                parts.append(f"📅 다음 발표: **오늘** ({next_release_date})")
+            elif days_until > 0:
+                parts.append(f"📅 다음 발표: {next_release_date} (D-{days_until})")
+            else:
+                parts.append(f"📅 직전 발표: {next_release_date} (D+{abs(days_until)} 경과)")
+    if last_input_date and days_since is not None:
+        parts.append(f"마지막 입력: {last_input_date} (D+{days_since})")
+    else:
+        parts.append("마지막 입력: ⚪ 기록 없음")
+
+    st.caption("  |  ".join(parts))
+
+    # 2) 발표 주기 + 7일 초과 시 노란 배너 (수집 지연 의심)
+    if days_since is not None and days_since > cycle_days + 7:
+        st.warning(
+            f"⚠️ {label} 마지막 입력 D+{days_since} — "
+            f"발표 주기({cycle_days}일) + 7일 초과. 입력 누락 의심."
+        )
+
+
+# ══════════════════════════════════════════════════════════════════════
+# 페이지 헤더
+# ══════════════════════════════════════════════════════════════════════
+
+st.title("✏️ 수동 입력 허브")
+st.caption("자동 수집이 안 되는 지표만 수동 입력. 자동 수집 지표는 상단 패널 참조.")
+
 st.markdown("---")
 
-# ══════════════════════════════════════════════
-# ① AAII Bull-Bear Spread (주간)
-# ══════════════════════════════════════════════
+
+# ══════════════════════════════════════════════════════════════════════
+# 🤖 자동 수집 지표 4종 상태 패널 (v4.7 Phase7④ 신설)
+# ══════════════════════════════════════════════════════════════════════
+
+st.subheader("🤖 자동 수집 지표 현황")
+st.caption("FRED API 매일 09:00 KST `collect_all.py` 실행 시 자동 갱신")
+
+auto_keys = [
+    ("ATLANTA_WAGE",   "임금 추적기",            "%",   "monthly"),
+    ("NY_FED_EMPIRE",  "NY Fed Empire State", "",    "monthly"),
+    ("PHILLY_FED_MFG", "Philly Fed 제조",     "",    "monthly"),
+    ("CFNAI",          "Chicago Fed 활동",    "",    "monthly"),
+]
+
+auto_cols = st.columns(4)
+for col, (kw, label_kr, unit, freq) in zip(auto_cols, auto_keys):
+    val, dt = _market_latest(kw)
+    days = _days_since(dt) if dt else None
+
+    # 임계 판정
+    thr = SENTIMENT_THRESHOLDS.get(kw, {})
+    state_emoji = "⚪"
+    state_text = "데이터 없음"
+    if val is not None:
+        if kw == "ATLANTA_WAGE":
+            spiral = thr.get("inflation_spiral", 4.5)
+            if val >= spiral:
+                state_emoji, state_text = "🔴", f"인플레-임금 나선 (≥{spiral}%)"
+            elif val >= spiral - 0.5:
+                state_emoji, state_text = "🟡", "임계 근접"
+            else:
+                state_emoji, state_text = "🟢", "평시"
+        elif kw in ("NY_FED_EMPIRE", "PHILLY_FED_MFG"):
+            shock = thr.get("shock", -10)
+            contraction = thr.get("contraction", 0)
+            expansion = thr.get("expansion", 10)
+            if val <= shock:
+                state_emoji, state_text = "🔴", "급락 충격"
+            elif val < contraction:
+                state_emoji, state_text = "🟠", "수축"
+            elif val >= expansion:
+                state_emoji, state_text = "🟢", "강한 확장"
+            else:
+                state_emoji, state_text = "🟡", "완만한 확장"
+        elif kw == "CFNAI":
+            recession = thr.get("recession", -0.7)
+            below_avg = thr.get("below_avg", 0)
+            above_avg = thr.get("above_avg", 0.3)
+            if val <= recession:
+                state_emoji, state_text = "🔴", "침체 신호"
+            elif val < below_avg:
+                state_emoji, state_text = "🟡", "평균 이하"
+            elif val >= above_avg:
+                state_emoji, state_text = "🟢", "확장 가속"
+            else:
+                state_emoji, state_text = "🟢", "평균 이상"
+
+    # 표시
+    with col:
+        if val is None:
+            st.metric(label=f"{label_kr}", value="N/A", delta=None)
+            st.caption("⚪ 수집 실패 — collect_all 점검 필요")
+        else:
+            disp_val = f"{val:+.1f}" if kw in ("NY_FED_EMPIRE", "PHILLY_FED_MFG") else (
+                f"{val:+.2f}" if kw == "CFNAI" else f"{val:.1f}{unit}"
+            )
+            st.metric(label=f"{label_kr}", value=disp_val)
+            st.caption(f"{state_emoji} {state_text}")
+            if dt and days is not None:
+                # 자동 수집은 매일 collect_all에서 같은 값 갱신.
+                # 마지막 수집 날짜가 7일 이상 지났으면 collect_all 멈춘 것
+                if days > 7:
+                    st.caption(f"⚠️ 최종 수집 D+{days} (collect_all 점검 필요)")
+                else:
+                    st.caption(f"📅 {dt} (D+{days})")
+
+st.markdown("---")
+
+
+# ══════════════════════════════════════════════════════════════════════
+# ① AAII Bull-Bear Spread (주간) — 매주 목요일 발표
+# ══════════════════════════════════════════════════════════════════════
 
 st.subheader("📊 AAII Bull-Bear Spread (주간)")
-st.caption("매주 목요일 발표 | aaii.com/sentiment-survey")
+st.caption("매주 목요일 발표 | aaii.com/sentiment-survey | 수동 영구 유지")
 
 prev_val, prev_date = _latest("Bull-Bear Spread")
+_render_dday_caption(
+    last_input_date=prev_date,
+    next_release_date=_next_release_bull_bear(),
+    cycle_days=7,
+    label="Bull-Bear Spread",
+)
+
 if prev_val is not None:
     st.info(f"최근 입력값: **{prev_val:.1f}%** ({prev_date})")
 
@@ -61,14 +303,22 @@ with st.form("form_bull_bear"):
 
 st.markdown("---")
 
-# ══════════════════════════════════════════════
-# ② ISM 제조업 PMI (월간)
-# ══════════════════════════════════════════════
+
+# ══════════════════════════════════════════════════════════════════════
+# ② ISM 제조업 PMI (월간) — 매월 첫째 영업일 발표
+# ══════════════════════════════════════════════════════════════════════
 
 st.subheader("🏭 ISM 제조업 PMI (월간)")
-st.caption("매월 첫째 영업일 발표 | ismworld.org")
+st.caption("매월 첫째 영업일 발표 | ismworld.org | 수동 영구 유지")
 
 prev_ism_m, prev_ism_m_date = _latest("ISM_MANUFACTURING")
+_render_dday_caption(
+    last_input_date=prev_ism_m_date,
+    next_release_date=_next_release_ism_mfg(),
+    cycle_days=30,
+    label="ISM 제조업",
+)
+
 if prev_ism_m is not None:
     st.info(f"최근 입력값: **{prev_ism_m:.1f}** ({prev_ism_m_date})")
 
@@ -96,14 +346,22 @@ with st.form("form_ism_mfg"):
 
 st.markdown("---")
 
-# ══════════════════════════════════════════════
-# ③ ISM 서비스업 PMI (월간)
-# ══════════════════════════════════════════════
+
+# ══════════════════════════════════════════════════════════════════════
+# ③ ISM 서비스업 PMI (월간) — 매월 셋째 영업일 발표
+# ══════════════════════════════════════════════════════════════════════
 
 st.subheader("🏢 ISM 서비스업 PMI (월간)")
-st.caption("매월 셋째 영업일 발표 | ismworld.org")
+st.caption("매월 셋째 영업일 발표 | ismworld.org | 수동 영구 유지")
 
 prev_ism_s, prev_ism_s_date = _latest("ISM_SERVICES")
+_render_dday_caption(
+    last_input_date=prev_ism_s_date,
+    next_release_date=_next_release_ism_svc(),
+    cycle_days=30,
+    label="ISM 서비스업",
+)
+
 if prev_ism_s is not None:
     st.info(f"최근 입력값: **{prev_ism_s:.1f}** ({prev_ism_s_date})")
 
@@ -126,14 +384,22 @@ with st.form("form_ism_svc"):
 
 st.markdown("---")
 
-# ══════════════════════════════════════════════
-# ④ BofA FMS Cash Level (월간)
-# ══════════════════════════════════════════════
+
+# ══════════════════════════════════════════════════════════════════════
+# ④ BofA FMS Cash Level (월간) — 매월 둘째 화요일 발표
+# ══════════════════════════════════════════════════════════════════════
 
 st.subheader("💵 BofA FMS 현금 비중 (월간)")
-st.caption("매월 중순 발표 | BofA Global Research")
+st.caption("매월 둘째 화요일 발표 | BofA Global Research | 자동화 불가 — 수동 영구 유지")
 
 prev_fms, prev_fms_date = _latest("BofA_FMS_CASH")
+_render_dday_caption(
+    last_input_date=prev_fms_date,
+    next_release_date=_next_release_bofa_fms(),
+    cycle_days=30,
+    label="BofA FMS",
+)
+
 if prev_fms is not None:
     st.info(f"최근 입력값: **{prev_fms:.1f}%** ({prev_fms_date})")
 
@@ -162,4 +428,3 @@ with st.form("form_fms"):
         st.success(f"저장 완료: BofA FMS Cash = {fms_val:.1f}% ({fms_date})")
 
 st.markdown("---")
-
