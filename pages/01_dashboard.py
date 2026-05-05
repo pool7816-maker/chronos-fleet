@@ -29,6 +29,7 @@ from collect_all import collect_all
 from analyzers.regime import run_regime
 from analyzers.period_analytics import (
     get_iso_week, get_weekly_summary, get_8week_indicator_series, get_week_range,
+    get_monthly_summary, get_12month_indicator_series,
 )
 from database import load_latest, save_action_log, DB_PATH
 from config import PORTFOLIO_TICKERS, MDD_LEVELS, GEAR_STATES, SENTIMENT_THRESHOLDS
@@ -1535,8 +1536,213 @@ with tab_week:
         )
 
 with tab_month:
-    st.info("🗓️ 월간 탭 — Phase 8-③ 구현 예정")
-    st.caption("이번 달 평균 vs 직전 달 / 주차 4~5개 통합 / 8-Phase 진입 빈도 (예정)")
+    # ══════════════════════════════════════════════════════════════════
+    # (v4.8 Phase8③) 월간 탭 — 시계열 집계 + 직전 월 비교 + 12개월 추세
+    # ══════════════════════════════════════════════════════════════════
+    today_m = date.today()
+    cur_y, cur_m = today_m.year, today_m.month
+
+    st.subheader(f"🗓️ 이번 달: {cur_y}-{cur_m:02d}")
+
+    try:
+        monthly = get_monthly_summary(cur_y, cur_m, prev_compare=True)
+    except Exception as e:
+        st.error(f"월간 집계 로드 실패: {e}")
+        monthly = None
+
+    if monthly is None or monthly.get("n_days_indicators", 0) == 0:
+        st.warning("⚠️ 이번 달 데이터 없음. collect_all 실행 또는 시간 경과를 기다려주세요.")
+    else:
+        prev_m = monthly.get("prev") or {}
+        delta_m = monthly.get("delta_indicators") or {}
+        ind_m = monthly.get("indicators") or {}
+        regime_m = monthly.get("regime") or {}
+        n_days_m = regime_m.get("n_days", 0)
+
+        st.caption(
+            f"📅 기간: **{monthly['first']} ~ {monthly['last']}**  |  "
+            f"포함 ISO 주차: **{', '.join(monthly['iso_week_labels'])}**  |  "
+            f"누적 일수: **{monthly['n_days_indicators']}일**"
+        )
+
+        st.markdown("---")
+
+        # ── ① 핵심 지표 9종 (이번 달 평균 vs 직전 달) ──
+        st.markdown("### 📊 핵심 지표 (이번 달 평균 vs 직전 달)")
+
+        def _metric_m(col, label, kw, fmt="{:.2f}", unit=""):
+            this = ind_m.get(kw, {})
+            this_avg = this.get("avg")
+            d = delta_m.get(kw, {})
+            d_abs = d.get("abs")
+            with col:
+                if this_avg is None:
+                    st.metric(label=label, value="N/A")
+                else:
+                    val_str = fmt.format(this_avg) + unit
+                    delta_str = (
+                        f"{d_abs:+.2f}" if d_abs is not None else "—"
+                    )
+                    delta_color = "off" if d_abs is None else (
+                        "inverse" if kw in ("VIX", "MOVE", "HY_SPREAD", "SAHM_RULE")
+                        else "normal"
+                    )
+                    st.metric(label=label, value=val_str, delta=delta_str,
+                              delta_color=delta_color)
+
+        cols_m_a = st.columns(5)
+        _metric_m(cols_m_a[0], "VIX",          "VIX")
+        _metric_m(cols_m_a[1], "MOVE",         "MOVE")
+        _metric_m(cols_m_a[2], "HY 스프레드",   "HY_SPREAD", "{:.2f}", "%")
+        _metric_m(cols_m_a[3], "샴룰",          "SAHM_RULE")
+        _metric_m(cols_m_a[4], "Fear&Greed",   "GRID", "{:.0f}")
+
+        cols_m_b = st.columns(4)
+        _metric_m(cols_m_b[0], "10Y 금리",     "TNX",    "{:.2f}", "%")
+        _metric_m(cols_m_b[1], "10Y BEI",      "T10YIE", "{:.2f}", "%")
+        _metric_m(cols_m_b[2], "ATL_WAGE",     "ATLANTA_WAGE", "{:.1f}", "%")
+        _metric_m(cols_m_b[3], "CFNAI",        "CFNAI",  "{:+.2f}")
+
+        st.caption(
+            f"※ delta는 직전 달({prev_m.get('label', 'N/A')}) 평균 대비"
+        )
+
+        st.markdown("---")
+
+        # ── ② 레짐 분포 4열 (이번 달 영업일 누적) ──
+        st.markdown("### 🚦 이번 달 레짐 분포")
+        label_freq_m = regime_m.get("label_freq") or {}
+        macro_freq_m = regime_m.get("macro_light_freq") or {}
+        weather_freq_m = regime_m.get("vix_weather_freq") or {}
+        gear_freq_m = regime_m.get("gear_state_freq") or {}
+
+        col_lr_m, col_mr_m, col_wr_m, col_gr_m = st.columns(4)
+        with col_lr_m:
+            st.markdown("**DEFCON 라벨**")
+            if not label_freq_m:
+                st.caption("데이터 없음")
+            else:
+                for lbl, cnt in sorted(label_freq_m.items(), key=lambda x: -x[1]):
+                    pct = cnt / n_days_m * 100 if n_days_m else 0
+                    st.caption(f"{lbl}: **{cnt}일** ({pct:.0f}%)")
+        with col_mr_m:
+            st.markdown("**거시 신호등**")
+            if not macro_freq_m:
+                st.caption("데이터 없음")
+            else:
+                emoji_map = {"green": "🟢 Green", "yellow": "🟡 Yellow",
+                             "yellow_deep": "🟡 심화", "red": "🔴 Red"}
+                for k, v in sorted(macro_freq_m.items(), key=lambda x: -x[1]):
+                    st.caption(f"{emoji_map.get(k, k)}: **{v}일**")
+        with col_wr_m:
+            st.markdown("**VIX 기상도**")
+            if not weather_freq_m:
+                st.caption("데이터 없음")
+            else:
+                emoji_map = {"cruise": "🟢 순항", "caution": "🟡 경계",
+                             "storm": "🔴 태풍", "counterattack": "🔵 반격"}
+                for k, v in sorted(weather_freq_m.items(), key=lambda x: -x[1]):
+                    st.caption(f"{emoji_map.get(k, k)}: **{v}일**")
+        with col_gr_m:
+            st.markdown("**기어 상태**")
+            if not gear_freq_m:
+                st.caption("데이터 없음")
+            else:
+                for k, v in sorted(gear_freq_m.items(), key=lambda x: -x[1]):
+                    st.caption(f"{k}: **{v}일**")
+
+        st.markdown("---")
+
+        # ── ③ 격발 + 변동성 요약 ──
+        st.markdown("### ⚡ 이번 달 격발 + 변동성 요약")
+        col_em1, col_em2, col_em3, col_em4 = st.columns(4)
+        with col_em1:
+            st.metric("💢 격발 이행", f"{monthly['action_count']}건")
+        with col_em2:
+            v_avg_m = regime_m.get("vix_avg")
+            v_max_m = regime_m.get("vix_max")
+            st.metric(
+                "VIX 월간 (avg / max)",
+                f"{v_avg_m:.1f} / {v_max_m:.1f}" if v_avg_m is not None else "N/A",
+            )
+        with col_em3:
+            mdd_min_m = regime_m.get("mdd_min")
+            st.metric(
+                "QQQ MDD 최저",
+                f"{mdd_min_m*100:+.1f}%" if mdd_min_m is not None else "N/A",
+            )
+        with col_em4:
+            st.metric("regime_log 누적", f"{n_days_m}일")
+
+        st.markdown("---")
+
+        # ── ④ 12개월 시계열 차트 ──
+        st.markdown("### 📈 12개월 시계열 추세")
+        try:
+            chart_keys_m = ["VIX", "MOVE", "HY_SPREAD"]
+            series_m = get_12month_indicator_series(cur_y, cur_m, chart_keys_m)
+
+            import pandas as _pd
+            df_m = _pd.DataFrame(series_m).set_index("month")
+            df_m = df_m[chart_keys_m]
+
+            valid_cols_m = [c for c in chart_keys_m if df_m[c].notna().sum() > 0]
+            if valid_cols_m:
+                vix_move_cols_m = [c for c in ["VIX", "MOVE"] if c in valid_cols_m]
+                if vix_move_cols_m:
+                    st.markdown("**VIX / MOVE (월간 평균)**")
+                    st.line_chart(df_m[vix_move_cols_m], height=260)
+                if "HY_SPREAD" in valid_cols_m:
+                    st.markdown("**HY 스프레드 (월간 평균)**")
+                    st.line_chart(df_m[["HY_SPREAD"]], height=220)
+            else:
+                st.caption("⚪ 시계열 데이터 부족 (월간 12개월 누적 필요)")
+
+            st.caption(
+                f"※ 가장 오래된: {series_m[0]['month']} ({series_m[0]['first']}) → "
+                f"최신: {series_m[-1]['month']} ({series_m[-1]['first']})"
+            )
+        except Exception as e:
+            st.error(f"12개월 시계열 차트 오류: {e}")
+
+        st.markdown("---")
+
+        # ── ⑤ 포트폴리오 ETF 월간 수익률 ──
+        st.markdown("### 💼 포트폴리오 ETF 월간 수익률")
+        port_m = monthly.get("portfolio") or {}
+        if not port_m:
+            st.caption("⚪ 이번 달 portfolio_etf 데이터 없음")
+        else:
+            import pandas as _pd
+            target_tickers_m = ["QLD", "RSSB", "EDV", "RSSY", "KMLM",
+                                 "CTA", "GDE", "AVUV", "QQQ", "SPY"]
+            rows_m = []
+            for tk in target_tickers_m:
+                d = port_m.get(tk)
+                if not d:
+                    continue
+                ret = d.get("return_pct")
+                rows_m.append({
+                    "티커": tk,
+                    "월 시작": f"${d['start_price']:.2f}" if d.get("start_price") else "—",
+                    "월 종료": f"${d['end_price']:.2f}" if d.get("end_price") else "—",
+                    "월간 %": f"{ret:+.2f}%" if ret is not None else "—",
+                    "MDD avg": f"{d['mdd_avg']*100:.1f}%" if d.get("mdd_avg") else "—",
+                    "거래일": d.get("n_days", 0),
+                })
+            if rows_m:
+                df_port_m = _pd.DataFrame(rows_m)
+                st.dataframe(df_port_m, hide_index=True, width="stretch")
+            else:
+                st.caption("⚪ 표시할 ETF 없음")
+
+        st.markdown("---")
+
+        # ── ⑥ 안내 ──
+        st.info(
+            "🛰️ **4분면 좌표 + 12개월 궤적**은 Phase 8-⑤ 작업 시 본 탭 상단에 추가됩니다. "
+            "**8-Phase 전이 분석 + 사령관 행동 패턴 통계**는 Phase 9-⑤ (월간 문서) 자동화 후 본 탭과 연동됩니다."
+        )
 
 with tab_quarter:
     st.info("📆 분기 탭 — Phase 8-④ 구현 예정 (2026-Q3 종료 후)")
