@@ -705,6 +705,242 @@ def get_monthly_summary(
 
 
 # ──────────────────────────────────────────────────────────────────────
+# 분기/연간 — Phase 8-④ (경량 진척도 위주, Phase 9-⑥⑦에서 본격 확장)
+# ──────────────────────────────────────────────────────────────────────
+
+def get_quarter_range(year: int, quarter: int) -> tuple[date, date]:
+    """year-Q (1~4) 의 (시작일, 종료일)"""
+    start_month = (quarter - 1) * 3 + 1
+    end_month = start_month + 2
+    first = date(year, start_month, 1)
+    if end_month == 12:
+        next_first = date(year + 1, 1, 1)
+    else:
+        next_first = date(year, end_month + 1, 1)
+    last = next_first - timedelta(days=1)
+    return (first, last)
+
+
+def get_current_quarter(d: date) -> tuple[int, int]:
+    """date → (year, quarter)"""
+    return (d.year, (d.month - 1) // 3 + 1)
+
+
+def get_prev_quarter(year: int, quarter: int) -> tuple[int, int]:
+    if quarter == 1:
+        return (year - 1, 4)
+    return (year, quarter - 1)
+
+
+def get_year_range(year: int) -> tuple[date, date]:
+    return (date(year, 1, 1), date(year, 12, 31))
+
+
+def get_period_progress(start: date, end: date, today: Optional[date] = None) -> dict:
+    """기간 진척도 (오늘 기준 %)
+    Returns: {"days_total", "days_elapsed", "days_remaining", "progress_pct"}"""
+    today = today or date.today()
+    total = (end - start).days + 1
+    if today < start:
+        elapsed = 0
+    elif today > end:
+        elapsed = total
+    else:
+        elapsed = (today - start).days + 1
+    return {
+        "days_total": total,
+        "days_elapsed": elapsed,
+        "days_remaining": max(0, total - elapsed),
+        "progress_pct": (elapsed / total * 100) if total else 0,
+    }
+
+
+def get_quarter_summary(year: int, quarter: int) -> dict:
+    """분기 통합 — Phase 9-⑥에서 본격 확장 예정.
+    현재는 진척도 + 누적 데이터 일수 + 포함 월 리스트 + 부분 지표 평균."""
+    first, last = get_quarter_range(year, quarter)
+    progress = get_period_progress(first, last)
+
+    # 포함 월 리스트
+    months = []
+    cur_y, cur_m = year, (quarter - 1) * 3 + 1
+    for _ in range(3):
+        months.append((cur_y, cur_m))
+        cur_m += 1
+        if cur_m == 13:
+            cur_m = 1
+            cur_y += 1
+
+    main_keywords = ["VIX", "MOVE", "HY_SPREAD", "SAHM_RULE", "GRID",
+                     "TNX", "T10YIE", "ATLANTA_WAGE", "CFNAI"]
+
+    # 분기 전체 평균 (현재까지 누적분만)
+    con = get_connection()
+    indicators = {}
+    n_days_total = 0
+    try:
+        placeholders = ",".join(["?"] * len(main_keywords))
+        rows = con.execute(
+            f"""
+            SELECT keyword, AVG(value), MIN(value), MAX(value), COUNT(*)
+            FROM market_indicators
+            WHERE date >= ? AND date <= ? AND keyword IN ({placeholders})
+            GROUP BY keyword
+            """,
+            [first.isoformat(), last.isoformat()] + main_keywords,
+        ).fetchall()
+        indicators = {
+            r[0]: {"avg": r[1], "min": r[2], "max": r[3], "n": r[4]}
+            for r in rows
+        }
+        n_days_total = max((d["n"] for d in indicators.values()), default=0)
+    except Exception as e:
+        print(f"[period_analytics] get_quarter_summary indicators 오류: {e}")
+    finally:
+        con.close()
+
+    # 레짐 라벨 카운트 (분기 전체)
+    regime = get_quarterly_regime_distribution(year, quarter)
+
+    return {
+        "year": year,
+        "quarter": quarter,
+        "label": f"{year}-Q{quarter}",
+        "first": first.isoformat(),
+        "last": last.isoformat(),
+        "months": [f"{y}-{m:02d}" for y, m in months],
+        "progress": progress,
+        "indicators": indicators,
+        "n_days_indicators": n_days_total,
+        "regime": regime,
+    }
+
+
+def get_quarterly_regime_distribution(year: int, quarter: int) -> dict:
+    """분기 레짐 라벨 빈도"""
+    first, last = get_quarter_range(year, quarter)
+    con = get_connection()
+    try:
+        rows = con.execute("""
+            SELECT label, macro_light, vix_weather, gear_state, vix, qqq_mdd
+            FROM regime_log
+            WHERE date >= ? AND date <= ?
+        """, (first.isoformat(), last.isoformat())).fetchall()
+        if not rows:
+            return {"label_freq": {}, "n_days": 0}
+
+        label_freq = {}
+        macro_freq = {}
+        weather_freq = {}
+        gear_freq = {}
+        vix_vals = []
+        mdd_vals = []
+        for label, macro, weather, gear, vix, mdd in rows:
+            label_freq[label] = label_freq.get(label, 0) + 1
+            if macro:
+                macro_freq[macro] = macro_freq.get(macro, 0) + 1
+            if weather:
+                weather_freq[weather] = weather_freq.get(weather, 0) + 1
+            if gear:
+                gear_freq[gear] = gear_freq.get(gear, 0) + 1
+            if vix is not None:
+                vix_vals.append(vix)
+            if mdd is not None:
+                mdd_vals.append(mdd)
+
+        return {
+            "label_freq": label_freq,
+            "macro_light_freq": macro_freq,
+            "vix_weather_freq": weather_freq,
+            "gear_state_freq": gear_freq,
+            "vix_avg": sum(vix_vals) / len(vix_vals) if vix_vals else None,
+            "vix_max": max(vix_vals) if vix_vals else None,
+            "mdd_min": min(mdd_vals) if mdd_vals else None,
+            "n_days": len(rows),
+        }
+    except Exception:
+        return {"label_freq": {}, "n_days": 0}
+    finally:
+        con.close()
+
+
+def get_year_summary(year: int) -> dict:
+    """연간 통합 — Phase 9-⑦에서 본격 확장 예정.
+    현재는 YTD 진척도 + 4분기 진행 상태 + 누적 일수."""
+    first, last = get_year_range(year)
+    progress = get_period_progress(first, last)
+
+    # 4분기 각 진척도
+    quarters = []
+    today = date.today()
+    for q in range(1, 5):
+        q_first, q_last = get_quarter_range(year, q)
+        q_prog = get_period_progress(q_first, q_last, today)
+        # 분기별 누적 데이터 일수 (간단)
+        con = get_connection()
+        try:
+            row = con.execute("""
+                SELECT COUNT(DISTINCT date) FROM market_indicators
+                WHERE date >= ? AND date <= ?
+            """, (q_first.isoformat(), q_last.isoformat())).fetchone()
+            q_n_days = row[0] if row else 0
+        except Exception:
+            q_n_days = 0
+        finally:
+            con.close()
+
+        quarters.append({
+            "quarter": q,
+            "label": f"{year}-Q{q}",
+            "first": q_first.isoformat(),
+            "last": q_last.isoformat(),
+            "progress_pct": q_prog["progress_pct"],
+            "n_days_data": q_n_days,
+            "status": (
+                "complete" if q_prog["progress_pct"] >= 100 else
+                ("active" if q_prog["progress_pct"] > 0 else "future")
+            ),
+        })
+
+    # 연간 누적 데이터
+    con = get_connection()
+    try:
+        ytd_row = con.execute("""
+            SELECT COUNT(DISTINCT date) FROM market_indicators
+            WHERE date >= ? AND date <= ?
+        """, (first.isoformat(), last.isoformat())).fetchone()
+        ytd_days = ytd_row[0] if ytd_row else 0
+
+        regime_row = con.execute("""
+            SELECT COUNT(*) FROM regime_log
+            WHERE date >= ? AND date <= ?
+        """, (first.isoformat(), last.isoformat())).fetchone()
+        regime_days = regime_row[0] if regime_row else 0
+
+        action_row = con.execute("""
+            SELECT COUNT(*) FROM action_log
+            WHERE date >= ? AND date <= ? AND executed = 1
+        """, (first.isoformat(), last.isoformat())).fetchone()
+        action_count = action_row[0] if action_row else 0
+    except Exception:
+        ytd_days = regime_days = action_count = 0
+    finally:
+        con.close()
+
+    return {
+        "year": year,
+        "label": str(year),
+        "first": first.isoformat(),
+        "last": last.isoformat(),
+        "progress": progress,
+        "quarters": quarters,
+        "ytd_data_days": ytd_days,
+        "ytd_regime_days": regime_days,
+        "ytd_action_count": action_count,
+    }
+
+
+# ──────────────────────────────────────────────────────────────────────
 # 단독 실행 테스트 (스모크)
 # ──────────────────────────────────────────────────────────────────────
 

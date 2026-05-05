@@ -30,6 +30,7 @@ from analyzers.regime import run_regime
 from analyzers.period_analytics import (
     get_iso_week, get_weekly_summary, get_8week_indicator_series, get_week_range,
     get_monthly_summary, get_12month_indicator_series,
+    get_current_quarter, get_quarter_summary, get_year_summary,
 )
 from database import load_latest, save_action_log, DB_PATH
 from config import PORTFOLIO_TICKERS, MDD_LEVELS, GEAR_STATES, SENTIMENT_THRESHOLDS
@@ -1745,9 +1746,195 @@ with tab_month:
         )
 
 with tab_quarter:
-    st.info("📆 분기 탭 — Phase 8-④ 구현 예정 (2026-Q3 종료 후)")
-    st.caption("3개 월 통합 / 백테스트 §22 결론 대조 / 분기 회고 (예정)")
+    # ══════════════════════════════════════════════════════════════════
+    # (v4.8 Phase8④) 분기 탭 — 진척도 + 부분 집계 + Phase 9-⑥ 안내
+    # ══════════════════════════════════════════════════════════════════
+    today_q = date.today()
+    cur_qy, cur_qq = get_current_quarter(today_q)
+
+    st.subheader(f"📆 이번 분기: {cur_qy}-Q{cur_qq}")
+
+    try:
+        qsum = get_quarter_summary(cur_qy, cur_qq)
+    except Exception as e:
+        st.error(f"분기 집계 로드 실패: {e}")
+        qsum = None
+
+    if qsum is None:
+        st.warning("⚠️ 분기 데이터 로드 실패")
+    else:
+        prog_q = qsum["progress"]
+        st.caption(
+            f"📅 기간: **{qsum['first']} ~ {qsum['last']}**  |  "
+            f"포함 월: **{', '.join(qsum['months'])}**"
+        )
+
+        # ── ① 분기 진척도 + 누적 데이터 카드 ──
+        st.markdown("### ⏱️ 분기 진척도")
+        col_p1, col_p2, col_p3, col_p4 = st.columns(4)
+        with col_p1:
+            st.metric(
+                "진행률",
+                f"{prog_q['progress_pct']:.1f}%",
+                f"{prog_q['days_elapsed']}/{prog_q['days_total']}일",
+                delta_color="off",
+            )
+        with col_p2:
+            st.metric("남은 일수", f"{prog_q['days_remaining']}일")
+        with col_p3:
+            st.metric("데이터 누적", f"{qsum['n_days_indicators']}일")
+        with col_p4:
+            st.metric("regime_log 누적", f"{qsum['regime']['n_days']}일")
+
+        st.progress(min(prog_q["progress_pct"] / 100, 1.0))
+
+        st.markdown("---")
+
+        # ── ② 분기 누적 지표 평균 (현재까지) ──
+        st.markdown("### 📊 분기 누적 평균 (현재까지)")
+        ind_q = qsum.get("indicators") or {}
+        if not ind_q:
+            st.caption("⚪ 분기 데이터 없음")
+        else:
+            cols_q = st.columns(5)
+            display_keys = [
+                ("VIX", "VIX", "{:.2f}", ""),
+                ("MOVE", "MOVE", "{:.2f}", ""),
+                ("HY 스프레드", "HY_SPREAD", "{:.2f}", "%"),
+                ("Fear&Greed", "GRID", "{:.0f}", ""),
+                ("ATL_WAGE", "ATLANTA_WAGE", "{:.1f}", "%"),
+            ]
+            for col, (label, kw, fmt, unit) in zip(cols_q, display_keys):
+                val = ind_q.get(kw, {}).get("avg")
+                with col:
+                    if val is None:
+                        st.metric(label, "N/A")
+                    else:
+                        st.metric(label, fmt.format(val) + unit)
+
+        st.markdown("---")
+
+        # ── ③ 분기 레짐 분포 ──
+        st.markdown("### 🚦 분기 레짐 분포 (누적)")
+        reg_q = qsum.get("regime", {})
+        label_freq_q = reg_q.get("label_freq") or {}
+        macro_freq_q = reg_q.get("macro_light_freq") or {}
+        n_q = reg_q.get("n_days", 0)
+
+        col_qr1, col_qr2 = st.columns(2)
+        with col_qr1:
+            st.markdown("**DEFCON 라벨**")
+            if not label_freq_q:
+                st.caption("데이터 없음")
+            else:
+                for lbl, cnt in sorted(label_freq_q.items(), key=lambda x: -x[1]):
+                    pct = cnt / n_q * 100 if n_q else 0
+                    st.caption(f"{lbl}: **{cnt}일** ({pct:.0f}%)")
+        with col_qr2:
+            st.markdown("**거시 신호등**")
+            if not macro_freq_q:
+                st.caption("데이터 없음")
+            else:
+                emoji_map = {"green": "🟢 Green", "yellow": "🟡 Yellow",
+                             "yellow_deep": "🟡 심화", "red": "🔴 Red"}
+                for k, v in sorted(macro_freq_q.items(), key=lambda x: -x[1]):
+                    pct = v / n_q * 100 if n_q else 0
+                    st.caption(f"{emoji_map.get(k, k)}: **{v}일** ({pct:.0f}%)")
+
+        st.markdown("---")
+
+        # ── ④ Phase 9 안내 ──
+        st.info(
+            "🛰️ **분기 본격 분석은 Phase 9-⑥에서 자동화됩니다.**\n\n"
+            "- 3개 월간 문서 → 분기 문서 통합\n"
+            "- §22 백테스트 결론 대조 (시스템 자가 학습)\n"
+            "- 4분면 12주 궤적 + 분기 평균 좌표\n"
+            "- AI 분기 리뷰 자동 생성\n\n"
+            f"**첫 완전 분기 데이터: 2026-Q3 (2026-10 종료)**.\n"
+            f"현재 2026-Q2는 진행 중 ({prog_q['progress_pct']:.0f}%) — "
+            "Phase 9-⑥ 가동 시점부터 본 탭에 자동 분기 문서 표시됩니다."
+        )
 
 with tab_year:
-    st.info("📊 연간 탭 — Phase 8-④ 구현 예정 (2027-01-02 자동 생성)")
-    st.caption("4개 분기 통합 / 8-Phase 전이 분석 / 사령관 행동 패턴 (예정)")
+    # ══════════════════════════════════════════════════════════════════
+    # (v4.8 Phase8④) 연간 탭 — YTD 진척 + 4분기 진행 + Phase 9-⑦ 안내
+    # ══════════════════════════════════════════════════════════════════
+    today_y = date.today()
+    cur_year = today_y.year
+
+    st.subheader(f"📊 이번 연도: {cur_year} (YTD)")
+
+    try:
+        ysum = get_year_summary(cur_year)
+    except Exception as e:
+        st.error(f"연간 집계 로드 실패: {e}")
+        ysum = None
+
+    if ysum is None:
+        st.warning("⚠️ 연간 데이터 로드 실패")
+    else:
+        prog_y = ysum["progress"]
+
+        st.caption(f"📅 기간: **{ysum['first']} ~ {ysum['last']}**")
+
+        # ── ① YTD 진척도 ──
+        st.markdown("### ⏱️ YTD 진척도")
+        col_y1, col_y2, col_y3, col_y4 = st.columns(4)
+        with col_y1:
+            st.metric(
+                "YTD 진행률",
+                f"{prog_y['progress_pct']:.1f}%",
+                f"{prog_y['days_elapsed']}/{prog_y['days_total']}일",
+                delta_color="off",
+            )
+        with col_y2:
+            st.metric("데이터 누적", f"{ysum['ytd_data_days']}일")
+        with col_y3:
+            st.metric("regime_log 누적", f"{ysum['ytd_regime_days']}일")
+        with col_y4:
+            st.metric("YTD 격발 이행", f"{ysum['ytd_action_count']}건")
+
+        st.progress(min(prog_y["progress_pct"] / 100, 1.0))
+
+        st.markdown("---")
+
+        # ── ② 4분기 진행 상태 ──
+        st.markdown("### 📆 4분기 진행 상태")
+        cols_q = st.columns(4)
+        for col, q_data in zip(cols_q, ysum["quarters"]):
+            with col:
+                status_emoji = {
+                    "complete": "✅ 완료",
+                    "active":   "🔵 진행중",
+                    "future":   "⚪ 예정",
+                }.get(q_data["status"], "")
+                st.markdown(f"**{q_data['label']}** — {status_emoji}")
+                st.caption(
+                    f"{q_data['first'][5:]} ~ {q_data['last'][5:]}"
+                )
+                st.progress(min(q_data["progress_pct"] / 100, 1.0))
+                st.caption(
+                    f"📊 데이터: {q_data['n_days_data']}일  /  "
+                    f"진행 {q_data['progress_pct']:.0f}%"
+                )
+
+        st.markdown("---")
+
+        # ── ③ Phase 9 + 8-Phase 안내 ──
+        st.info(
+            "🛰️ **연간 본격 분석은 Phase 9-⑦에서 자동화됩니다.**\n\n"
+            "- 4개 분기 문서 → 연간 문서 통합\n"
+            "- 8-Phase 전이 분석 (연간 진입/이탈 빈도)\n"
+            "- 사령관 행동 편향 패턴 통계 — **2년 누적 후(2028) 진정한 의미**\n"
+            "- 4분면 52주 궤적 + 연간 평균 좌표\n"
+            "- AI 연간 리뷰 자동 생성\n\n"
+            f"**첫 완전 연도: 2026 (2027-01-02 자동 생성)**\n"
+            f"현재 YTD {prog_y['progress_pct']:.0f}% — 데이터 누적이 짧아 "
+            "분기/연간 비교는 2027년부터 의미 있어집니다."
+        )
+
+        st.caption(
+            "※ 인수인계 §1 중기 목표 (2027~2028): \"매매 일지와 AI 리뷰가 "
+            "2년간 축적되어 사령관 본인의 행동 편향 패턴이 데이터로 드러나기 시작\" "
+            "— 이 탭이 그 도구."
+        )
