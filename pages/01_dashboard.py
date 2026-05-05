@@ -129,1181 +129,1221 @@ hysteresis   = regime["hysteresis"]
 action_items = regime["action_items"]
 today_str    = date.today().isoformat()
 
-# ══════════════════════════════════════════════
-# ① DEFCON 상태판
-# ══════════════════════════════════════════════
+# ══════════════════════════════════════════════════════════════════
+# (v4.8 Phase8①) 5탭 구조 — 시간대 분석 골격
+#   - 현재 탭: 기존 본문 그대로
+#   - 주간/월간/분기/연간 탭: Phase 8-②③④ 에서 구체화 예정
+# ══════════════════════════════════════════════════════════════════
+tab_now, tab_week, tab_month, tab_quarter, tab_year = st.tabs([
+    "🔴 현재 전황판",
+    "📅 주간 (Phase 8-②)",
+    "🗓️ 월간 (Phase 8-③)",
+    "📆 분기 (Phase 8-④)",
+    "📊 연간 (Phase 8-④)",
+])
 
-color_map = {
-    0: ("#fff3cd", "#856404"),
-    1: ("#f8d7da", "#721c24"),
-    2: ("#f8d7da", "#721c24"),
-    3: ("#ffe5cc", "#7d4200"),
-    4: ("#d4edda", "#155724"),
-}
-bg, fg = color_map.get(priority, ("#ffffff", "#000000"))
+with tab_now:
+    # ══════════════════════════════════════════════
+    # ① DEFCON 상태판
+    # ══════════════════════════════════════════════
 
-macro_emoji = {"green": "🟢 Green", "yellow": "🟡 Yellow",
-               "yellow_deep": "🟡 Yellow 심화", "red": "🔴 Red"}
+    color_map = {
+        0: ("#fff3cd", "#856404"),
+        1: ("#f8d7da", "#721c24"),
+        2: ("#f8d7da", "#721c24"),
+        3: ("#ffe5cc", "#7d4200"),
+        4: ("#d4edda", "#155724"),
+    }
+    bg, fg = color_map.get(priority, ("#ffffff", "#000000"))
 
-st.markdown(f"""
-<div style="background:{bg}; color:{fg}; padding:20px; border-radius:12px; margin-bottom:8px;">
-    <h2 style="margin:0">{label}</h2>
-    <p style="margin:6px 0 0; font-size:15px">{active_rule}</p>
-    <p style="margin:4px 0 0; font-size:13px; opacity:0.8">
-        QQQ MDD: <b>{f"{qqq_mdd*100:.1f}%" if qqq_mdd else "N/A"}</b> &nbsp;|&nbsp;
-        VIX: <b>{f"{vix:.2f}" if vix else "N/A"}</b> &nbsp;|&nbsp;
-        거시 신호등: <b>{macro_emoji.get(macro_light, macro_light)}</b>
-    </p>
-</div>
-""", unsafe_allow_html=True)
+    macro_emoji = {"green": "🟢 Green", "yellow": "🟡 Yellow",
+                   "yellow_deep": "🟡 Yellow 심화", "red": "🔴 Red"}
 
-# ══════════════════════════════════════════════
-# ② VIX 기상도 배너 (v4.0 신설)
-# ══════════════════════════════════════════════
+    st.markdown(f"""
+    <div style="background:{bg}; color:{fg}; padding:20px; border-radius:12px; margin-bottom:8px;">
+        <h2 style="margin:0">{label}</h2>
+        <p style="margin:6px 0 0; font-size:15px">{active_rule}</p>
+        <p style="margin:4px 0 0; font-size:13px; opacity:0.8">
+            QQQ MDD: <b>{f"{qqq_mdd*100:.1f}%" if qqq_mdd else "N/A"}</b> &nbsp;|&nbsp;
+            VIX: <b>{f"{vix:.2f}" if vix else "N/A"}</b> &nbsp;|&nbsp;
+            거시 신호등: <b>{macro_emoji.get(macro_light, macro_light)}</b>
+        </p>
+    </div>
+    """, unsafe_allow_html=True)
 
-weather_cfg = {
-    "cruise":        ("🟢", "순항", "#d4edda", "#155724",
-                      "평시 적립 정상 가동 — 승자독식 보급"),
-    "caution":       ("🟡", "경계", "#fff3cd", "#856404",
-                      "듀얼 모멘텀 자본 통제 — 1위 자산 50% / SGOV 50%"),
-    "storm":         ("🔴", "태풍", "#f8d7da", "#721c24",
-                      "신규 매수 원칙적 중지 — 딥바이 격발 조건 대기"),
-    "counterattack": ("🔵", "반격", "#cce5ff", "#004085",
-                      "QQQ 이평선 돌파 + VIX 하락 — SGOV 분할 스위칭"),
-}
-w_icon, w_label, w_bg, w_fg, w_desc = weather_cfg.get(
-    vix_weather, ("⚪", "불명", "#f8f9fa", "#333", "")
-)
+    # ══════════════════════════════════════════════
+    # ② VIX 기상도 배너 (v4.0 신설)
+    # ══════════════════════════════════════════════
 
-st.markdown(f"""
-<div style="background:{w_bg}; color:{w_fg}; padding:14px 20px;
-            border-radius:10px; margin-bottom:8px; font-size:14px;">
-    <b>{w_icon} VIX 기상도: {w_label}</b>
-    (VIX {f"{vix:.2f}" if vix else "N/A"}) — {w_desc}
-</div>
-""", unsafe_allow_html=True)
+    weather_cfg = {
+        "cruise":        ("🟢", "순항", "#d4edda", "#155724",
+                          "평시 적립 정상 가동 — 승자독식 보급"),
+        "caution":       ("🟡", "경계", "#fff3cd", "#856404",
+                          "듀얼 모멘텀 자본 통제 — 1위 자산 50% / SGOV 50%"),
+        "storm":         ("🔴", "태풍", "#f8d7da", "#721c24",
+                          "신규 매수 원칙적 중지 — 딥바이 격발 조건 대기"),
+        "counterattack": ("🔵", "반격", "#cce5ff", "#004085",
+                          "QQQ 이평선 돌파 + VIX 하락 — SGOV 분할 스위칭"),
+    }
+    w_icon, w_label, w_bg, w_fg, w_desc = weather_cfg.get(
+        vix_weather, ("⚪", "불명", "#f8f9fa", "#333", "")
+    )
 
-# ══════════════════════════════════════════════
-# ③ 기어 상태 (v4.0 신설)
-# ══════════════════════════════════════════════
+    st.markdown(f"""
+    <div style="background:{w_bg}; color:{w_fg}; padding:14px 20px;
+                border-radius:10px; margin-bottom:8px; font-size:14px;">
+        <b>{w_icon} VIX 기상도: {w_label}</b>
+        (VIX {f"{vix:.2f}" if vix else "N/A"}) — {w_desc}
+    </div>
+    """, unsafe_allow_html=True)
 
-gear_desc = GEAR_STATES.get(gear_state, "⚙️ 알 수 없음")
+    # ══════════════════════════════════════════════
+    # ③ 기어 상태 (v4.0 신설)
+    # ══════════════════════════════════════════════
 
-st.markdown(f"""
-<div style="background:#f0f2f6; padding:12px 20px; border-radius:10px;
-            margin-bottom:8px; font-size:13px;">
-    <b>⚙️ 현재 기어 상태:</b> {gear_desc}
-</div>
-""", unsafe_allow_html=True)
+    gear_desc = GEAR_STATES.get(gear_state, "⚙️ 알 수 없음")
 
-st.markdown("---")
+    st.markdown(f"""
+    <div style="background:#f0f2f6; padding:12px 20px; border-radius:10px;
+                margin-bottom:8px; font-size:13px;">
+        <b>⚙️ 현재 기어 상태:</b> {gear_desc}
+    </div>
+    """, unsafe_allow_html=True)
 
-# ══════════════════════════════════════════════
-# ④ 격발 단계 현황판 + ⑤ 딥바이 게이지
-# ══════════════════════════════════════════════
+    st.markdown("---")
 
-col_trigger, col_gauge = st.columns([1, 1])
+    # ══════════════════════════════════════════════
+    # ④ 격발 단계 현황판 + ⑤ 딥바이 게이지
+    # ══════════════════════════════════════════════
 
-with col_trigger:
-    st.subheader("📍 격발 단계 현황판")
+    col_trigger, col_gauge = st.columns([1, 1])
 
-    mdd_pct = qqq_mdd * 100 if qqq_mdd is not None else 0
+    with col_trigger:
+        st.subheader("📍 격발 단계 현황판")
 
-    # SMA 안착 상태
-    sma_status = regime.get("qqq_sma20_status", "데이터 없음")
-    consec     = regime.get("qqq_sma20_days", 0)
+        mdd_pct = qqq_mdd * 100 if qqq_mdd is not None else 0
 
-    def _stage_row(icon, name, detail, done):
-        check = "✅" if done else "⏳"
-        return f"{check} **{icon} {name}** — {detail}"
+        # SMA 안착 상태
+        sma_status = regime.get("qqq_sma20_status", "데이터 없음")
+        consec     = regime.get("qqq_sma20_days", 0)
 
-    # 1단계
-    stage1_done = qqq_mdd is not None and qqq_mdd <= MDD_LEVELS["level1"]
-    st.markdown(_stage_row("🟡", "1단계 (-10%)",
-                            f"QQQ MDD {mdd_pct:.1f}%", stage1_done))
+        def _stage_row(icon, name, detail, done):
+            check = "✅" if done else "⏳"
+            return f"{check} **{icon} {name}** — {detail}"
 
-    # -15% 경보
-    alert_done = qqq_mdd is not None and qqq_mdd <= MDD_LEVELS["level_alert"]
-    st.markdown(_stage_row("🟠", "경보 (-15%)",
-                            "위기 알파 모니터링 전용", alert_done))
+        # 1단계
+        stage1_done = qqq_mdd is not None and qqq_mdd <= MDD_LEVELS["level1"]
+        st.markdown(_stage_row("🟡", "1단계 (-10%)",
+                                f"QQQ MDD {mdd_pct:.1f}%", stage1_done))
 
-    # 1차 격발 조건 (20일선 3일 안착)
-    sma20_done = consec >= 3
-    st.markdown(_stage_row("🔵", "1차 격발 장전 (20일선 3일 안착)",
-                            f"현재 {consec}/3일 — {sma_status}", sma20_done))
+        # -15% 경보
+        alert_done = qqq_mdd is not None and qqq_mdd <= MDD_LEVELS["level_alert"]
+        st.markdown(_stage_row("🟠", "경보 (-15%)",
+                                "위기 알파 모니터링 전용", alert_done))
 
-    # 2차 격발 조건 (60일선 돌파 안정 + VIX < 30)
+        # 1차 격발 조건 (20일선 3일 안착)
+        sma20_done = consec >= 3
+        st.markdown(_stage_row("🔵", "1차 격발 장전 (20일선 3일 안착)",
+                                f"현재 {consec}/3일 — {sma_status}", sma20_done))
+
+        # 2차 격발 조건 (60일선 돌파 안정 + VIX < 30)
+        sma60_status = regime.get("qqq_sma60_status", "데이터 없음")
+        vix_val = regime.get("vix", 99.0)
+        vix_ok = vix_val < 30
+        sma60_done = ("추세 유지" in sma60_status) and vix_ok
+    
+        # VIX 상태 문구 생성
+        vix_icon = "✅" if vix_ok else "❌"
+        vix_display = f"{vix_icon} VIX {vix_val:.1f}(<30)"
+    
+        st.markdown(_stage_row("🟣", "2차 격발 장전 (60일선 안정 + VIX < 30)",
+                                f"상태: {sma60_status} | {vix_display}", sma60_done))
+
+
+        # 2단계
+        stage2_done = qqq_mdd is not None and qqq_mdd <= MDD_LEVELS["level2"]
+        st.markdown(_stage_row("🔴", "2단계 (-20%)",
+                                "방어자산 수확 + 본대", stage2_done))
+
+        # 3단계
+        stage3_done = qqq_mdd is not None and qqq_mdd <= MDD_LEVELS["level3"]
+        st.markdown(_stage_row("☠️", "3단계 (-30%)",
+                                "SGOV 전량 투하", stage3_done))
+
+        # 극단 공포
+        ef = extreme_fear
+        fg_val = regime.get("fear_greed")
+        ef_conds = " / ".join([
+            f"F&G:{f'{fg_val:.0f}' if fg_val else 'N/A'} {'✅' if ef['conditions'].get('F&G≤20') else '❌(≤20 필요)'}",
+            f"BB:{'✅' if ef['conditions'].get('BB≤-30%') else '❌(≤-30% 필요)'}",
+            f"VIX:{'✅' if ef['conditions'].get('VIX≥30') else f'❌({vix:.1f}, ≥30 필요)'}",
+        ])
+        st.markdown(f"{'✅' if ef['active'] else '⏳'} **⚡ 극단공포 합류 예외** — {ef_conds}")
+
+    with col_gauge:
+        st.subheader("📊 딥바이 게이지")
+
+        if qqq_mdd is not None:
+            levels = [
+                ("1단계", MDD_LEVELS["level1"],    "#ffc107"),
+                ("경보",  MDD_LEVELS["level_alert"],"#fd7e14"),
+                ("2단계", MDD_LEVELS["level2"],    "#dc3545"),
+                ("3단계", MDD_LEVELS["level3"],    "#6f1020"),
+            ]
+            for lv_name, lv_val, lv_color in levels:
+                remain = qqq_mdd - lv_val   # 양수면 아직 미달
+                filled = min(1.0, max(0.0, 1 - remain / abs(lv_val)))
+
+                if qqq_mdd <= lv_val:
+                    bar_label = f"✅ {lv_name} ({lv_val*100:.0f}%) 돌파"
+                    filled = 1.0
+                else:
+                    bar_label = f"⏳ {lv_name} ({lv_val*100:.0f}%) — {remain*100:.1f}%p 남음"
+
+                st.markdown(f"<small>{bar_label}</small>", unsafe_allow_html=True)
+                st.progress(filled)
+        else:
+            st.info("QQQ MDD 데이터 없음")
+
+    st.markdown("---")
+
+    # ══════════════════════════════════════════════
+    # ⑥ 위기 알파 현황 (v4.0 신설)
+    # ══════════════════════════════════════════════
+
+    st.subheader("🛡️ 위기 알파 현황")
+    st.caption("방어 자산의 1M/3M 수익률 — -15% 이후 매도 타이밍 판단용")
+
+    DEFENSE_ASSETS = ["KMLM", "CTA", "EDV", "RSSY"]
+
+    try:
+        con = sqlite3.connect(DB_PATH)
+        cur = con.execute(f"""
+            SELECT ticker, ret_1m, ret_3m, mdd_52w
+            FROM portfolio_etf
+            WHERE ticker IN ({','.join('?'*len(DEFENSE_ASSETS))})
+            AND date = (SELECT MAX(date) FROM portfolio_etf)
+        """, DEFENSE_ASSETS)
+        alpha_rows = {r[0]: r for r in cur.fetchall()}
+        con.close()
+
+        cols_alpha = st.columns(len(DEFENSE_ASSETS))
+        for i, ticker in enumerate(DEFENSE_ASSETS):
+            with cols_alpha[i]:
+                if ticker in alpha_rows:
+                    _, r1m, r3m, mdd = alpha_rows[ticker]
+                    r1m_f = r1m if r1m is not None else 0
+                    r3m_f = r3m if r3m is not None else 0
+                    color1 = "#1D9E75" if r1m_f > 0 else "#D85A30"
+                    color3 = "#1D9E75" if r3m_f > 0 else "#D85A30"
+                    ready = "✅ 수확 가능" if r1m_f > 0 else "❌ 수익권 아님"
+                    st.markdown(f"""
+                    <div style="background:#f8f9fa; padding:12px; border-radius:8px; text-align:center;">
+                        <div style="font-size:13px; font-weight:600">{ticker}</div>
+                        <div style="color:{color1}; font-size:13px">1M {r1m_f:+.1f}%</div>
+                        <div style="color:{color3}; font-size:12px">3M {r3m_f:+.1f}%</div>
+                        <div style="font-size:11px; margin-top:4px">{ready}</div>
+                    </div>
+                    """, unsafe_allow_html=True)
+                else:
+                    st.markdown(f"**{ticker}**: 데이터 없음")
+    except Exception as e:
+        st.error(f"위기 알파 로드 실패: {e}")
+
+    st.markdown("---")
+
+    # ══════════════════════════════════════════════
+    # ⑦ 딥바이 탄약 현황 + ⑧ 히스테리시스 요약
+    # ══════════════════════════════════════════════
+
+    col_ammo, col_hyst = st.columns([1, 1])
+
+    with col_ammo:
+        st.subheader("💣 딥바이 탄약")
+        try:
+            con = sqlite3.connect(DB_PATH)
+            cur = con.execute("""
+                SELECT ticker, weight_pct FROM portfolio_holdings
+                WHERE date = (SELECT MAX(date) FROM portfolio_holdings)
+                AND ticker IN ('EDV','SGOV','KMLM','CTA')
+            """)
+            ammo = {r[0]: r[1] for r in cur.fetchall()}
+
+            # SGOV 통합 풀 = SGOV 수량 + 달러 현금(CASH) 잔고
+            cur2 = con.execute("""
+                SELECT ticker,
+                    SUM(CASE WHEN action='BUY' THEN quantity ELSE -quantity END) AS net_qty
+                FROM trades WHERE ticker IN ('SGOV','CASH')
+                GROUP BY ticker
+            """)
+            cash_rows = {r[0]: float(r[1] or 0) for r in cur2.fetchall()}
+            con.close()
+
+            sgov_qty  = cash_rows.get("SGOV", 0)
+            cash_usd  = cash_rows.get("CASH", 0)
+            sgov_price = 100.43  # 근사값, portfolio_etf에서 갱신 가능
+            total_pool_usd = sgov_qty * sgov_price + cash_usd
+
+            ammo_cfg = {
+                "EDV":  {"target": 10, "max": 14, "role": "딥바이 탄약"},
+                "SGOV": {"target": 0,  "max": 100,"role": "파킹 실탄"},
+                "KMLM": {"target": 10, "max": 20, "role": "추세 탄약"},
+                "CTA":  {"target": 10, "max": 14, "role": "추세 탄약"},
+            }
+            for ticker, cfg in ammo_cfg.items():
+                pct = ammo.get(ticker, 0)
+                st.markdown(
+                    f"**{ticker}** ({cfg['role']}): "
+                    f"`{pct:.1f}%` / 목표 {cfg['target']}% / Max {cfg['max']}%"
+                )
+            # SGOV 통합 풀 합계 표시
+            st.markdown(
+                f"💵 **SGOV 통합 풀**: SGOV ${sgov_qty * sgov_price:,.0f} "
+                f"+ 달러현금 ${cash_usd:,.0f} = **${total_pool_usd:,.0f}**"
+            )
+        except Exception as e:
+            st.error(f"탄약 로드 실패: {e}")
+
+    with col_hyst:
+        st.subheader("⚠️ 히스테리시스 경보")
+        active_list   = [k for k, v in hysteresis.items() if v == "ACTIVE"]
+        inactive_list = [k for k, v in hysteresis.items() if v == "INACTIVE"]
+
+        # 현재 수치 매핑 (regime + indicators 통합)
+        # indicators가 아직 정의 안 됐을 수 있으므로 DB 직접 조회
+        _extra = {row[0]: row[1] for row in load_latest("market_indicators")}
+
+        value_map = {
+            "VIX":               regime.get("vix"),
+            "MOVE":              regime.get("move"),
+            "SKEW":              regime.get("skew") or _extra.get("SKEW"),
+            "HY_SPREAD":         regime.get("hy_spread"),
+            "SAHM_RULE":         regime.get("sahm"),
+            "COPPER_GOLD_RATIO": _extra.get("COPPER_GOLD_RATIO"),
+            "UMCSENT":           _extra.get("UMCSENT"),
+            "TNX":               regime.get("tnx"),
+            "T5YIE":             _extra.get("T5YIE"),
+            "USDKRW_ZSCORE":     regime.get("usdkrw_zscore"),
+            "PC_EQUITY":         regime.get("pc_equity"),
+            "STLFSI4":           _extra.get("STLFSI4"),
+            "ICSA":              _extra.get("ICSA"),
+        }
+
+        def _fmt_hyst(k):
+            v = value_map.get(k)
+            if v is None:
+                return k
+            try:
+                return f"{k}({float(v):.2f})"
+            except Exception:
+                return k
+
+        if active_list:
+            active_str = " · ".join(_fmt_hyst(k) for k in active_list)
+            st.markdown(f"🔴 **ACTIVE ({len(active_list)}개):** {active_str}")
+        else:
+            st.markdown("🟢 **ACTIVE: 없음**")
+
+        if inactive_list:
+            inactive_str = " · ".join(_fmt_hyst(k) for k in inactive_list)
+            st.markdown(
+                f"<small>🟢 정상: {inactive_str}</small>",
+                unsafe_allow_html=True
+            )
+
+    st.markdown("---")
+
+    # ══════════════════════════════════════════════
+    # ⑨ 다음 행동까지 남은 조건
+    # ══════════════════════════════════════════════
+
+    st.subheader("🎯 다음 행동까지 남은 조건")
+
+    conditions = []
+
+    # 1차 격발 (20일선 안착)
+    sma20_ok = consec >= 3
+    conditions.append(
+        f"{'✅' if sma20_ok else '❌'} [1차 장전] 20일선 3일 안착 "
+        f"(현재 {consec}/3일)"
+    )
+
+    # 2차 격발 (60일선 돌파 + VIX < 30)
     sma60_status = regime.get("qqq_sma60_status", "데이터 없음")
     vix_val = regime.get("vix", 99.0)
     vix_ok = vix_val < 30
-    sma60_done = ("추세 유지" in sma60_status) and vix_ok
-    
-    # VIX 상태 문구 생성
-    vix_icon = "✅" if vix_ok else "❌"
-    vix_display = f"{vix_icon} VIX {vix_val:.1f}(<30)"
-    
-    st.markdown(_stage_row("🟣", "2차 격발 장전 (60일선 안정 + VIX < 30)",
-                            f"상태: {sma60_status} | {vix_display}", sma60_done))
+    sma60_ok = ("추세 유지" in sma60_status) and vix_ok
 
+    conditions.append(
+        f"{'✅' if sma60_ok else '❌'} [2차 장전] 60일선 안정 + VIX < 30 "
+        f"(상태: {sma60_status} | VIX: {vix_val:.1f})"
+    )
 
-    # 2단계
-    stage2_done = qqq_mdd is not None and qqq_mdd <= MDD_LEVELS["level2"]
-    st.markdown(_stage_row("🔴", "2단계 (-20%)",
-                            "방어자산 수확 + 본대", stage2_done))
+    # VIX caution 이하
+    vix_ok = vix is not None and vix < 25
+    conditions.append(
+        f"{'✅' if vix_ok else '❌'} VIX 순항 기준(25) 이하 "
+        f"(현재 {f'{vix:.1f}' if vix else 'N/A'})"
+    )
 
-    # 3단계
-    stage3_done = qqq_mdd is not None and qqq_mdd <= MDD_LEVELS["level3"]
-    st.markdown(_stage_row("☠️", "3단계 (-30%)",
-                            "SGOV 전량 투하", stage3_done))
+    # 거시 green
+    macro_ok = macro_light in ("green",)
+    conditions.append(
+        f"{'✅' if macro_ok else '❌'} 거시 신호등 Green "
+        f"(현재 {macro_light.upper()})"
+    )
 
-    # 극단 공포
-    ef = extreme_fear
-    fg_val = regime.get("fear_greed")
-    ef_conds = " / ".join([
-        f"F&G:{f'{fg_val:.0f}' if fg_val else 'N/A'} {'✅' if ef['conditions'].get('F&G≤20') else '❌(≤20 필요)'}",
-        f"BB:{'✅' if ef['conditions'].get('BB≤-30%') else '❌(≤-30% 필요)'}",
-        f"VIX:{'✅' if ef['conditions'].get('VIX≥30') else f'❌({vix:.1f}, ≥30 필요)'}",
-    ])
-    st.markdown(f"{'✅' if ef['active'] else '⏳'} **⚡ 극단공포 합류 예외** — {ef_conds}")
+    for c in conditions:
+        st.markdown(f"└ {c}")
 
-with col_gauge:
-    st.subheader("📊 딥바이 게이지")
+    st.markdown("---")
 
-    if qqq_mdd is not None:
-        levels = [
-            ("1단계", MDD_LEVELS["level1"],    "#ffc107"),
-            ("경보",  MDD_LEVELS["level_alert"],"#fd7e14"),
-            ("2단계", MDD_LEVELS["level2"],    "#dc3545"),
-            ("3단계", MDD_LEVELS["level3"],    "#6f1020"),
-        ]
-        for lv_name, lv_val, lv_color in levels:
-            remain = qqq_mdd - lv_val   # 양수면 아직 미달
-            filled = min(1.0, max(0.0, 1 - remain / abs(lv_val)))
+    # ══════════════════════════════════════════════
+    # ⑩ SEMI 신호 현황 (v4.0 신설)
+    # ══════════════════════════════════════════════
 
-            if qqq_mdd <= lv_val:
-                bar_label = f"✅ {lv_name} ({lv_val*100:.0f}%) 돌파"
-                filled = 1.0
+    st.subheader("⚡ 준 숏 SEMI 신호")
+
+    semi_rows = [
+        ("신호1", "VIX>40 + QQQ 60일선↓ → KMLM Max20%", semi["signal1"]),
+        ("신호2", "샴룰≥0.5 → GDE+KMLM Max25%",          semi["signal2"]),
+        ("신호3", "MOVE≥130 + HY≥5% → RSSB축소+EDV Max20%", semi["signal3"]),
+    ]
+
+    semi_cols = st.columns(3)
+    for i, (name, desc, active) in enumerate(semi_rows):
+        with semi_cols[i]:
+            bg_s = "#f8d7da" if active else "#d4edda"
+            icon_s = "🔴 발동" if active else "🟢 미발동"
+            st.markdown(f"""
+            <div style="background:{bg_s}; padding:10px; border-radius:8px; text-align:center;">
+                <div style="font-size:12px; font-weight:600">{name}</div>
+                <div style="font-size:11px; margin:4px 0">{desc}</div>
+                <div style="font-size:13px">{icon_s}</div>
+            </div>
+            """, unsafe_allow_html=True)
+
+    st.markdown("---")
+
+    # ══════════════════════════════════════════════
+    # ⑪ 역VIX 트리거 + ⑫ QLD 컷로스 + ⑫-2 SKEW 감속 장치
+    # ══════════════════════════════════════════════
+
+    col_rvix, col_cut, col_skew = st.columns([1, 1, 1])
+
+    with col_rvix:
+        st.subheader("🔥 역VIX 트리거")
+        rv = reverse_vix
+        if rv["active"]:
+            st.error(rv["label"])
+        else:
+            st.success(rv["label"])
+
+    with col_cut:
+        st.subheader("✂️ QLD 컷로스")
+        cl = cutloss
+        if cl["status"] == "cutloss_2":
+            st.error(cl["label"])
+        elif cl["status"] == "cutloss_1":
+            st.warning(cl["label"])
+        else:
+            st.success(cl["label"])
+
+    with col_skew:
+        st.subheader("🐢 SKEW 감속")
+        sb = skew_brake
+        if sb.get("active"):
+            st.warning(sb["label"])
+        elif sb.get("override"):
+            st.info(sb["label"])
+        else:
+            st.success(sb["label"])
+
+    # ── 팩터 순환 기동 (§2-H) 패널 ──
+    st.subheader("💎 팩터 순환 기동 (AVUV ↔ QUAL)")
+    col_fr_badge, col_fr_detail = st.columns([1, 2])
+    with col_fr_badge:
+        fr = factor_rot
+        if fr.get("switch_needed"):
+            if fr.get("override"):
+                st.error(fr["label"])
             else:
-                bar_label = f"⏳ {lv_name} ({lv_val*100:.0f}%) — {remain*100:.1f}%p 남음"
-
-            st.markdown(f"<small>{bar_label}</small>", unsafe_allow_html=True)
-            st.progress(filled)
-    else:
-        st.info("QQQ MDD 데이터 없음")
-
-st.markdown("---")
-
-# ══════════════════════════════════════════════
-# ⑥ 위기 알파 현황 (v4.0 신설)
-# ══════════════════════════════════════════════
-
-st.subheader("🛡️ 위기 알파 현황")
-st.caption("방어 자산의 1M/3M 수익률 — -15% 이후 매도 타이밍 판단용")
-
-DEFENSE_ASSETS = ["KMLM", "CTA", "EDV", "RSSY"]
-
-try:
-    con = sqlite3.connect(DB_PATH)
-    cur = con.execute(f"""
-        SELECT ticker, ret_1m, ret_3m, mdd_52w
-        FROM portfolio_etf
-        WHERE ticker IN ({','.join('?'*len(DEFENSE_ASSETS))})
-        AND date = (SELECT MAX(date) FROM portfolio_etf)
-    """, DEFENSE_ASSETS)
-    alpha_rows = {r[0]: r for r in cur.fetchall()}
-    con.close()
-
-    cols_alpha = st.columns(len(DEFENSE_ASSETS))
-    for i, ticker in enumerate(DEFENSE_ASSETS):
-        with cols_alpha[i]:
-            if ticker in alpha_rows:
-                _, r1m, r3m, mdd = alpha_rows[ticker]
-                r1m_f = r1m if r1m is not None else 0
-                r3m_f = r3m if r3m is not None else 0
-                color1 = "#1D9E75" if r1m_f > 0 else "#D85A30"
-                color3 = "#1D9E75" if r3m_f > 0 else "#D85A30"
-                ready = "✅ 수확 가능" if r1m_f > 0 else "❌ 수익권 아님"
-                st.markdown(f"""
-                <div style="background:#f8f9fa; padding:12px; border-radius:8px; text-align:center;">
-                    <div style="font-size:13px; font-weight:600">{ticker}</div>
-                    <div style="color:{color1}; font-size:13px">1M {r1m_f:+.1f}%</div>
-                    <div style="color:{color3}; font-size:12px">3M {r3m_f:+.1f}%</div>
-                    <div style="font-size:11px; margin-top:4px">{ready}</div>
-                </div>
-                """, unsafe_allow_html=True)
-            else:
-                st.markdown(f"**{ticker}**: 데이터 없음")
-except Exception as e:
-    st.error(f"위기 알파 로드 실패: {e}")
-
-st.markdown("---")
-
-# ══════════════════════════════════════════════
-# ⑦ 딥바이 탄약 현황 + ⑧ 히스테리시스 요약
-# ══════════════════════════════════════════════
-
-col_ammo, col_hyst = st.columns([1, 1])
-
-with col_ammo:
-    st.subheader("💣 딥바이 탄약")
-    try:
-        con = sqlite3.connect(DB_PATH)
-        cur = con.execute("""
-            SELECT ticker, weight_pct FROM portfolio_holdings
-            WHERE date = (SELECT MAX(date) FROM portfolio_holdings)
-            AND ticker IN ('EDV','SGOV','KMLM','CTA')
-        """)
-        ammo = {r[0]: r[1] for r in cur.fetchall()}
-
-        # SGOV 통합 풀 = SGOV 수량 + 달러 현금(CASH) 잔고
-        cur2 = con.execute("""
-            SELECT ticker,
-                SUM(CASE WHEN action='BUY' THEN quantity ELSE -quantity END) AS net_qty
-            FROM trades WHERE ticker IN ('SGOV','CASH')
-            GROUP BY ticker
-        """)
-        cash_rows = {r[0]: float(r[1] or 0) for r in cur2.fetchall()}
-        con.close()
-
-        sgov_qty  = cash_rows.get("SGOV", 0)
-        cash_usd  = cash_rows.get("CASH", 0)
-        sgov_price = 100.43  # 근사값, portfolio_etf에서 갱신 가능
-        total_pool_usd = sgov_qty * sgov_price + cash_usd
-
-        ammo_cfg = {
-            "EDV":  {"target": 10, "max": 14, "role": "딥바이 탄약"},
-            "SGOV": {"target": 0,  "max": 100,"role": "파킹 실탄"},
-            "KMLM": {"target": 10, "max": 20, "role": "추세 탄약"},
-            "CTA":  {"target": 10, "max": 14, "role": "추세 탄약"},
-        }
-        for ticker, cfg in ammo_cfg.items():
-            pct = ammo.get(ticker, 0)
-            st.markdown(
-                f"**{ticker}** ({cfg['role']}): "
-                f"`{pct:.1f}%` / 목표 {cfg['target']}% / Max {cfg['max']}%"
+                st.warning(fr["label"])
+        elif fr.get("war_block"):
+            st.info(fr["label"])
+        elif fr.get("gray_zone"):
+            st.info(fr["label"])
+        else:
+            st.success(fr["label"])
+    with col_fr_detail:
+        hy_val    = fr.get("hy")
+        hy_txt    = f"{hy_val:.2f}%" if hy_val is not None else "N/A"
+        avuv_3m   = fr.get("avuv_3m")
+        avuv_6m   = fr.get("avuv_6m")
+        spy_3m    = fr.get("spy_3m")
+        spy_6m    = fr.get("spy_6m")
+        rsp_3m    = fr.get("rsp_3m")
+        hold_rem  = fr.get("hold_remaining_days")
+        st.caption(
+            f"현재 포지션: **{fr.get('current_position', 'AVUV')}** "
+            + (f"(목표: **{fr.get('target_position')}**) " if fr.get('switch_needed') else "")
+            + f"| HY {hy_txt} "
+            + (f"| 최소 유지 잔여 {hold_rem}일 " if hold_rem else "")
+        )
+        if all(x is not None for x in [avuv_3m, avuv_6m, spy_3m, spy_6m]):
+            st.caption(
+                f"AVUV 3M {avuv_3m:.2f}% vs SPY {spy_3m:.2f}% / "
+                f"AVUV 6M {avuv_6m:.2f}% vs SPY {spy_6m:.2f}% / "
+                f"RSP 3M {rsp_3m:.2f}%" if rsp_3m is not None else
+                f"AVUV 3M {avuv_3m:.2f}% vs SPY {spy_3m:.2f}% / AVUV 6M {avuv_6m:.2f}% vs SPY {spy_6m:.2f}%"
             )
-        # SGOV 통합 풀 합계 표시
-        st.markdown(
-            f"💵 **SGOV 통합 풀**: SGOV ${sgov_qty * sgov_price:,.0f} "
-            f"+ 달러현금 ${cash_usd:,.0f} = **${total_pool_usd:,.0f}**"
-        )
-    except Exception as e:
-        st.error(f"탄약 로드 실패: {e}")
+        if fr.get("reason"):
+            st.caption(fr["reason"])
 
-with col_hyst:
-    st.subheader("⚠️ 히스테리시스 경보")
-    active_list   = [k for k, v in hysteresis.items() if v == "ACTIVE"]
-    inactive_list = [k for k, v in hysteresis.items() if v == "INACTIVE"]
-
-    # 현재 수치 매핑 (regime + indicators 통합)
-    # indicators가 아직 정의 안 됐을 수 있으므로 DB 직접 조회
-    _extra = {row[0]: row[1] for row in load_latest("market_indicators")}
-
-    value_map = {
-        "VIX":               regime.get("vix"),
-        "MOVE":              regime.get("move"),
-        "SKEW":              regime.get("skew") or _extra.get("SKEW"),
-        "HY_SPREAD":         regime.get("hy_spread"),
-        "SAHM_RULE":         regime.get("sahm"),
-        "COPPER_GOLD_RATIO": _extra.get("COPPER_GOLD_RATIO"),
-        "UMCSENT":           _extra.get("UMCSENT"),
-        "TNX":               regime.get("tnx"),
-        "T5YIE":             _extra.get("T5YIE"),
-        "USDKRW_ZSCORE":     regime.get("usdkrw_zscore"),
-        "PC_EQUITY":         regime.get("pc_equity"),
-        "STLFSI4":           _extra.get("STLFSI4"),
-        "ICSA":              _extra.get("ICSA"),
-    }
-
-    def _fmt_hyst(k):
-        v = value_map.get(k)
-        if v is None:
-            return k
-        try:
-            return f"{k}({float(v):.2f})"
-        except Exception:
-            return k
-
-    if active_list:
-        active_str = " · ".join(_fmt_hyst(k) for k in active_list)
-        st.markdown(f"🔴 **ACTIVE ({len(active_list)}개):** {active_str}")
-    else:
-        st.markdown("🟢 **ACTIVE: 없음**")
-
-    if inactive_list:
-        inactive_str = " · ".join(_fmt_hyst(k) for k in inactive_list)
-        st.markdown(
-            f"<small>🟢 정상: {inactive_str}</small>",
-            unsafe_allow_html=True
-        )
-
-st.markdown("---")
-
-# ══════════════════════════════════════════════
-# ⑨ 다음 행동까지 남은 조건
-# ══════════════════════════════════════════════
-
-st.subheader("🎯 다음 행동까지 남은 조건")
-
-conditions = []
-
-# 1차 격발 (20일선 안착)
-sma20_ok = consec >= 3
-conditions.append(
-    f"{'✅' if sma20_ok else '❌'} [1차 장전] 20일선 3일 안착 "
-    f"(현재 {consec}/3일)"
-)
-
-# 2차 격발 (60일선 돌파 + VIX < 30)
-sma60_status = regime.get("qqq_sma60_status", "데이터 없음")
-vix_val = regime.get("vix", 99.0)
-vix_ok = vix_val < 30
-sma60_ok = ("추세 유지" in sma60_status) and vix_ok
-
-conditions.append(
-    f"{'✅' if sma60_ok else '❌'} [2차 장전] 60일선 안정 + VIX < 30 "
-    f"(상태: {sma60_status} | VIX: {vix_val:.1f})"
-)
-
-# VIX caution 이하
-vix_ok = vix is not None and vix < 25
-conditions.append(
-    f"{'✅' if vix_ok else '❌'} VIX 순항 기준(25) 이하 "
-    f"(현재 {f'{vix:.1f}' if vix else 'N/A'})"
-)
-
-# 거시 green
-macro_ok = macro_light in ("green",)
-conditions.append(
-    f"{'✅' if macro_ok else '❌'} 거시 신호등 Green "
-    f"(현재 {macro_light.upper()})"
-)
-
-for c in conditions:
-    st.markdown(f"└ {c}")
-
-st.markdown("---")
-
-# ══════════════════════════════════════════════
-# ⑩ SEMI 신호 현황 (v4.0 신설)
-# ══════════════════════════════════════════════
-
-st.subheader("⚡ 준 숏 SEMI 신호")
-
-semi_rows = [
-    ("신호1", "VIX>40 + QQQ 60일선↓ → KMLM Max20%", semi["signal1"]),
-    ("신호2", "샴룰≥0.5 → GDE+KMLM Max25%",          semi["signal2"]),
-    ("신호3", "MOVE≥130 + HY≥5% → RSSB축소+EDV Max20%", semi["signal3"]),
-]
-
-semi_cols = st.columns(3)
-for i, (name, desc, active) in enumerate(semi_rows):
-    with semi_cols[i]:
-        bg_s = "#f8d7da" if active else "#d4edda"
-        icon_s = "🔴 발동" if active else "🟢 미발동"
-        st.markdown(f"""
-        <div style="background:{bg_s}; padding:10px; border-radius:8px; text-align:center;">
-            <div style="font-size:12px; font-weight:600">{name}</div>
-            <div style="font-size:11px; margin:4px 0">{desc}</div>
-            <div style="font-size:13px">{icon_s}</div>
-        </div>
-        """, unsafe_allow_html=True)
-
-st.markdown("---")
-
-# ══════════════════════════════════════════════
-# ⑪ 역VIX 트리거 + ⑫ QLD 컷로스 + ⑫-2 SKEW 감속 장치
-# ══════════════════════════════════════════════
-
-col_rvix, col_cut, col_skew = st.columns([1, 1, 1])
-
-with col_rvix:
-    st.subheader("🔥 역VIX 트리거")
-    rv = reverse_vix
-    if rv["active"]:
-        st.error(rv["label"])
-    else:
-        st.success(rv["label"])
-
-with col_cut:
-    st.subheader("✂️ QLD 컷로스")
-    cl = cutloss
-    if cl["status"] == "cutloss_2":
-        st.error(cl["label"])
-    elif cl["status"] == "cutloss_1":
-        st.warning(cl["label"])
-    else:
-        st.success(cl["label"])
-
-with col_skew:
-    st.subheader("🐢 SKEW 감속")
-    sb = skew_brake
-    if sb.get("active"):
-        st.warning(sb["label"])
-    elif sb.get("override"):
-        st.info(sb["label"])
-    else:
-        st.success(sb["label"])
-
-# ── 팩터 순환 기동 (§2-H) 패널 ──
-st.subheader("💎 팩터 순환 기동 (AVUV ↔ QUAL)")
-col_fr_badge, col_fr_detail = st.columns([1, 2])
-with col_fr_badge:
-    fr = factor_rot
-    if fr.get("switch_needed"):
-        if fr.get("override"):
-            st.error(fr["label"])
-        else:
-            st.warning(fr["label"])
-    elif fr.get("war_block"):
-        st.info(fr["label"])
-    elif fr.get("gray_zone"):
-        st.info(fr["label"])
-    else:
-        st.success(fr["label"])
-with col_fr_detail:
-    hy_val    = fr.get("hy")
-    hy_txt    = f"{hy_val:.2f}%" if hy_val is not None else "N/A"
-    avuv_3m   = fr.get("avuv_3m")
-    avuv_6m   = fr.get("avuv_6m")
-    spy_3m    = fr.get("spy_3m")
-    spy_6m    = fr.get("spy_6m")
-    rsp_3m    = fr.get("rsp_3m")
-    hold_rem  = fr.get("hold_remaining_days")
-    st.caption(
-        f"현재 포지션: **{fr.get('current_position', 'AVUV')}** "
-        + (f"(목표: **{fr.get('target_position')}**) " if fr.get('switch_needed') else "")
-        + f"| HY {hy_txt} "
-        + (f"| 최소 유지 잔여 {hold_rem}일 " if hold_rem else "")
-    )
-    if all(x is not None for x in [avuv_3m, avuv_6m, spy_3m, spy_6m]):
-        st.caption(
-            f"AVUV 3M {avuv_3m:.2f}% vs SPY {spy_3m:.2f}% / "
-            f"AVUV 6M {avuv_6m:.2f}% vs SPY {spy_6m:.2f}% / "
-            f"RSP 3M {rsp_3m:.2f}%" if rsp_3m is not None else
-            f"AVUV 3M {avuv_3m:.2f}% vs SPY {spy_3m:.2f}% / AVUV 6M {avuv_6m:.2f}% vs SPY {spy_6m:.2f}%"
-        )
-    if fr.get("reason"):
-        st.caption(fr["reason"])
-
-# ── 모래시계 규칙 (§4-A) 패널 ──
-st.subheader("⏳ 모래시계 규칙 (§4-A)")
-col_hg_badge, col_hg_detail = st.columns([1, 2])
-with col_hg_badge:
-    hg = hourglass
-    if hg.get("emergency_release"):
-        st.error(hg["label"])
-    elif hg.get("release"):
-        st.success(hg["label"])
-    elif hg.get("active"):
-        st.warning(hg["label"])
-    else:
-        # 관찰 단계 (일부 조건 충족) vs 완전 미발동
-        if hg.get("consec_below_days", 0) > 0:
-            st.info(hg["label"])
-        else:
+    # ── 모래시계 규칙 (§4-A) 패널 ──
+    st.subheader("⏳ 모래시계 규칙 (§4-A)")
+    col_hg_badge, col_hg_detail = st.columns([1, 2])
+    with col_hg_badge:
+        hg = hourglass
+        if hg.get("emergency_release"):
+            st.error(hg["label"])
+        elif hg.get("release"):
             st.success(hg["label"])
-with col_hg_detail:
-    consec = hg.get("consec_below_days", 0)
-    req    = hg.get("required_days", 126)
-    cur_qld  = hg.get("current_qld", 0)
-    cur_rssy = hg.get("current_rssy", 0)
-    tgt_qld  = hg.get("target_qld_pct", 15)
-    tgt_rssy = hg.get("target_rssy_pct", 15)
-    # 진행률 바
-    progress_pct = min(1.0, consec / req) if req > 0 else 0.0
-    st.caption(
-        f"SMA200 하향 연속: **{consec}** / {req}일 (6개월 경과 시 발동) | "
-        f"QLD {cur_qld:.1f}% (목표 {tgt_qld:.0f}%) / "
-        f"RSSY {cur_rssy:.1f}% (목표 {tgt_rssy:.0f}%)"
-    )
-    try:
-        st.progress(progress_pct)
-    except Exception:
-        pass
-    if hg.get("reason"):
-        st.caption(hg["reason"])
-
-# ── 휩소 방지 필터 (§3-B) 패널 ──
-st.subheader("🛑 휩소 방지 필터 (§3-B)")
-col_ws_badge, col_ws_detail = st.columns([1, 2])
-with col_ws_badge:
-    ws = whipsaw
-    if ws.get("override"):
-        st.error(ws["label"])
-    elif ws.get("just_triggered"):
-        st.error(ws["label"])
-    elif ws.get("just_released"):
-        st.success(ws["label"])
-    elif ws.get("active"):
-        st.warning(ws["label"])
-    else:
-        st.success(ws["label"])
-with col_ws_detail:
-    vix_val   = ws.get("vix")
-    sma_days  = ws.get("sma20_days", 0)
-    gear_val  = ws.get("gear_state", "standby")
-    vix_txt   = f"{vix_val:.1f}" if vix_val is not None else "N/A"
-    st.caption(
-        f"VIX: **{vix_txt}** (발동 ≥35 / 해제 <35) | "
-        f"QQQ 20일선 안착: **{sma_days}일** (해제 ≥3일) | "
-        f"기어: **{gear_val}**"
-    )
-    # 진행률: 해제까지의 달성 정도 (발동 중일 때만 표시)
-    if ws.get("active"):
-        vix_ok  = (vix_val is not None and vix_val < 35)
-        sma_ok  = (sma_days >= 3)
-        progress_pct = (int(vix_ok) + int(sma_ok)) / 2.0
-        try:
-            st.progress(progress_pct)
-        except Exception:
-            pass
-        st.caption(
-            f"해제 조건: VIX<35 {'✅' if vix_ok else '❌'} / "
-            f"20일선 ≥3일 {'✅' if sma_ok else '❌'}"
-        )
-    if ws.get("reason"):
-        st.caption(ws["reason"])
-
-# ── MOVE 밴드 (§4-1) 패널 ──
-st.subheader("📈 MOVE 밴드 (§4-1 채권 시장 발작)")
-col_mb_badge, col_mb_detail = st.columns([1, 2])
-with col_mb_badge:
-    mb = move_band
-    band = mb.get("band", "stable")
-    if mb.get("release"):
-        st.success(mb["label"])
-    elif band == "extreme":
-        if mb.get("active"):
-            st.error(mb["label"])
+        elif hg.get("active"):
+            st.warning(hg["label"])
         else:
-            st.warning(mb["label"])
-    elif band == "trigger":
-        st.error(mb["label"])
-    elif band in ("caution", "trigger_hold"):
-        st.warning(mb["label"])
-    else:
-        st.success(mb["label"])
-with col_mb_detail:
-    move_val = mb.get("move")
-    tlt_1m   = mb.get("tlt_1m")
-    cur_rssb = mb.get("current_rssb", 20.0)
-    tgt_rssb = mb.get("target_rssb_pct", 20.0)
-    move_txt = f"{move_val:.1f}" if move_val is not None else "N/A"
-    tlt_txt  = f"{tlt_1m:+.2f}%" if tlt_1m is not None else "N/A"
-    st.caption(
-        f"MOVE: **{move_txt}** (안정<105 / 경계 105~115 / 격발 ≥115+TLT↓ / 극단 ≥140) | "
-        f"TLT 1M: **{tlt_txt}** | "
-        f"RSSB: **{cur_rssb:.1f}%** → 목표 **{tgt_rssb:.0f}%**"
-    )
-    # 밴드 게이지 (0~160 범위 시각화)
-    if move_val is not None:
-        progress_pct = min(1.0, max(0.0, move_val / 160.0))
+            # 관찰 단계 (일부 조건 충족) vs 완전 미발동
+            if hg.get("consec_below_days", 0) > 0:
+                st.info(hg["label"])
+            else:
+                st.success(hg["label"])
+    with col_hg_detail:
+        consec = hg.get("consec_below_days", 0)
+        req    = hg.get("required_days", 126)
+        cur_qld  = hg.get("current_qld", 0)
+        cur_rssy = hg.get("current_rssy", 0)
+        tgt_qld  = hg.get("target_qld_pct", 15)
+        tgt_rssy = hg.get("target_rssy_pct", 15)
+        # 진행률 바
+        progress_pct = min(1.0, consec / req) if req > 0 else 0.0
+        st.caption(
+            f"SMA200 하향 연속: **{consec}** / {req}일 (6개월 경과 시 발동) | "
+            f"QLD {cur_qld:.1f}% (목표 {tgt_qld:.0f}%) / "
+            f"RSSY {cur_rssy:.1f}% (목표 {tgt_rssy:.0f}%)"
+        )
         try:
             st.progress(progress_pct)
         except Exception:
             pass
-    if mb.get("reason"):
-        st.caption(mb["reason"])
+        if hg.get("reason"):
+            st.caption(hg["reason"])
 
-# ── 상시 세금 추수 (§2-F TLH) 패널 ──
-st.subheader("💰 상시 세금 추수 (§2-F Opportunistic TLH)")
-col_tlh_badge, col_tlh_detail = st.columns([1, 2])
-with col_tlh_badge:
-    if tlh.get("suppressed_by_war"):
-        st.error(tlh["label"])
-    elif tlh.get("active"):
-        st.warning(tlh["label"])
-    else:
-        st.success(tlh["label"])
-with col_tlh_detail:
-    thr_krw = tlh.get("threshold_krw", 0) or 0
-    port_krw = tlh.get("portfolio_krw", 0) or 0
-    st.caption(
-        f"판정 임계: **{thr_krw/10000:,.0f}만원** "
-        f"(= max 포트 × 0.5%, 250만원) | "
-        f"포트 총액: **{port_krw/10000:,.0f}만원**"
-    )
-    candidates = tlh.get("candidates") or []
-    if candidates:
-        import pandas as _pd
-        tlh_df = _pd.DataFrame([
-            {
-                "티커":     c.get("ticker"),
-                "수량":     c.get("qty"),
-                "평단($)":  c.get("avg_buy"),
-                "현재가($)": c.get("price"),
-                "손실율(%)": c.get("loss_pct"),
-                "손실액($)": c.get("loss_usd"),
-                "손실액(만원)": round((c.get("loss_krw") or 0) / 10000, 0),
-            }
-            for c in candidates
-        ])
-        st.dataframe(tlh_df, hide_index=True, width="stretch")
+    # ── 휩소 방지 필터 (§3-B) 패널 ──
+    st.subheader("🛑 휩소 방지 필터 (§3-B)")
+    col_ws_badge, col_ws_detail = st.columns([1, 2])
+    with col_ws_badge:
+        ws = whipsaw
+        if ws.get("override"):
+            st.error(ws["label"])
+        elif ws.get("just_triggered"):
+            st.error(ws["label"])
+        elif ws.get("just_released"):
+            st.success(ws["label"])
+        elif ws.get("active"):
+            st.warning(ws["label"])
+        else:
+            st.success(ws["label"])
+    with col_ws_detail:
+        vix_val   = ws.get("vix")
+        sma_days  = ws.get("sma20_days", 0)
+        gear_val  = ws.get("gear_state", "standby")
+        vix_txt   = f"{vix_val:.1f}" if vix_val is not None else "N/A"
         st.caption(
-            "💡 매도-재매수로 실현 손실 확정 → 연말 양도세 상쇄 (공제 250만원 + α). "
-            "wash-sale 방지 위해 30일 후 재매수 권장."
+            f"VIX: **{vix_txt}** (발동 ≥35 / 해제 <35) | "
+            f"QQQ 20일선 안착: **{sma_days}일** (해제 ≥3일) | "
+            f"기어: **{gear_val}**"
         )
-    if tlh.get("reason"):
-        st.caption(tlh["reason"])
-
-# ── 위기 알파 현황 (§2-D -15% 경보 지원) 패널 ──
-st.subheader("🛡️ 위기 알파 현황 (§2-D 방어 자산 감시)")
-col_ca_badge, col_ca_detail = st.columns([1, 2])
-with col_ca_badge:
-    stage = crisis_alpha.get("stage", "peace")
-    if stage == "polar":
-        st.success(crisis_alpha["label"])   # 수확 완료 권장
-    elif stage == "storm":
-        st.error(crisis_alpha["label"])     # 매도 격발
-    elif stage == "alert1_5":
-        st.warning(crisis_alpha["label"])   # 매도 준비
-    elif stage == "alert1":
-        st.info(crisis_alpha["label"])      # 보존
-    else:  # peace
-        st.success(crisis_alpha["label"])
-with col_ca_detail:
-    assets = crisis_alpha.get("assets") or []
-    if assets:
-        import pandas as _pd
-        ca_df = _pd.DataFrame([
-            {
-                "티커":      a.get("ticker"),
-                "1M(%)":     f"{a.get('ret_1m'):+.2f}" if a.get("ret_1m") is not None else "N/A",
-                "3M(%)":     f"{a.get('ret_3m'):+.2f}" if a.get("ret_3m") is not None else "N/A",
-                "수익권":    "✅" if a.get("in_profit") else "❌",
-                "강한 알파": "🔥" if a.get("strong_alpha") else "·",
-                "매도 준비": f"{a.get('readiness_icon')} {a.get('readiness')}",
-            }
-            for a in assets
-        ])
-        st.dataframe(ca_df, hide_index=True, width="stretch")
-    if crisis_alpha.get("reason"):
-        st.caption(crisis_alpha["reason"])
-
-# ── 연말 세금 추수 알림 (§2-C #5) 패널 — 12월 진입 시만 노출 ──
-if year_end_tlh.get("active") or year_end_tlh.get("phase") == "pre" and \
-        year_end_tlh.get("days_to_recommended") is not None and \
-        year_end_tlh.get("days_to_recommended") <= 60:
-    st.subheader("📅 연말 세금 추수 알림 (§2-C #5)")
-    col_ye_badge, col_ye_detail = st.columns([1, 2])
-    phase = year_end_tlh.get("phase", "pre")
-    with col_ye_badge:
-        if phase == "closed":
-            st.success(year_end_tlh["label"])
-        elif phase == "final":
-            st.error(year_end_tlh["label"])
-        elif phase == "recommended":
-            st.warning(year_end_tlh["label"])
-        else:  # pre
-            st.info(year_end_tlh["label"])
-    with col_ye_detail:
-        realized = year_end_tlh.get("realized") or {}
-        realized_krw = realized.get("realized_krw", 0) or 0
-        remaining_deduction = realized.get("remaining_deduction", 0) or 0
-        tax_krw = realized.get("tax_krw", 0) or 0
-        cand_cnt = year_end_tlh.get("candidate_count", 0)
-        saving = year_end_tlh.get("estimated_tax_saving", 0) or 0
-
-        # 메트릭 3개 (실현손익 / 공제 잔여 / 예상 절감세)
-        col_a, col_b, col_c = st.columns(3)
-        with col_a:
-            color = "🟢" if realized_krw >= 0 else "🔴"
-            st.metric("올해 실현손익", f"{color} {realized_krw/10000:+,.0f}만원")
-        with col_b:
-            st.metric("250만 공제 잔여", f"{remaining_deduction/10000:,.0f}만원")
-        with col_c:
-            st.metric("TLH 예상 절감세",
-                      f"{saving/10000:,.0f}만원",
-                      delta=f"후보 {cand_cnt}종" if cand_cnt else None)
-
-        # D-day 진행률 바 (12/1 → 12/31 30일)
-        days_final = year_end_tlh.get("days_to_final")
-        if days_final is not None and phase != "closed":
-            progress_pct = max(0.0, min(1.0, (30 - days_final) / 30.0))
+        # 진행률: 해제까지의 달성 정도 (발동 중일 때만 표시)
+        if ws.get("active"):
+            vix_ok  = (vix_val is not None and vix_val < 35)
+            sma_ok  = (sma_days >= 3)
+            progress_pct = (int(vix_ok) + int(sma_ok)) / 2.0
             try:
                 st.progress(progress_pct)
             except Exception:
                 pass
-            st.caption(f"12/31 마감까지 D-{days_final}일 | 권장일(12/20) D-{year_end_tlh.get('days_to_recommended', 0)}일")
+            st.caption(
+                f"해제 조건: VIX<35 {'✅' if vix_ok else '❌'} / "
+                f"20일선 ≥3일 {'✅' if sma_ok else '❌'}"
+            )
+        if ws.get("reason"):
+            st.caption(ws["reason"])
 
-        if year_end_tlh.get("reason"):
-            st.caption(year_end_tlh["reason"])
-
-        # 현재 세금 발생 예정
-        if tax_krw > 0:
-            st.caption(f"⚠️ 현재 과세 구간 진입 — 예상 세금 **{tax_krw/10000:,.0f}만원** (22%)")
-
-# ── Yellow 스냅샷 (§2-B) 패널 ──
-st.subheader("📸 Yellow 스냅샷 (§2-B 실탄 기준점)")
-col_as_badge, col_as_detail = st.columns([1, 2])
-with col_as_badge:
-    as_ = ammo_snap
-    if as_.get("just_created"):
-        st.warning(as_["label"])
-    elif as_.get("just_released"):
-        st.success(as_["label"])
-    elif as_.get("active"):
-        # 활성 상태: KRW 미입력이면 warning, 입력됐으면 info
-        snap = as_.get("snapshot") or {}
-        if snap.get("snap_krw"):
-            st.info(as_["label"])
+    # ── MOVE 밴드 (§4-1) 패널 ──
+    st.subheader("📈 MOVE 밴드 (§4-1 채권 시장 발작)")
+    col_mb_badge, col_mb_detail = st.columns([1, 2])
+    with col_mb_badge:
+        mb = move_band
+        band = mb.get("band", "stable")
+        if mb.get("release"):
+            st.success(mb["label"])
+        elif band == "extreme":
+            if mb.get("active"):
+                st.error(mb["label"])
+            else:
+                st.warning(mb["label"])
+        elif band == "trigger":
+            st.error(mb["label"])
+        elif band in ("caution", "trigger_hold"):
+            st.warning(mb["label"])
         else:
+            st.success(mb["label"])
+    with col_mb_detail:
+        move_val = mb.get("move")
+        tlt_1m   = mb.get("tlt_1m")
+        cur_rssb = mb.get("current_rssb", 20.0)
+        tgt_rssb = mb.get("target_rssb_pct", 20.0)
+        move_txt = f"{move_val:.1f}" if move_val is not None else "N/A"
+        tlt_txt  = f"{tlt_1m:+.2f}%" if tlt_1m is not None else "N/A"
+        st.caption(
+            f"MOVE: **{move_txt}** (안정<105 / 경계 105~115 / 격발 ≥115+TLT↓ / 극단 ≥140) | "
+            f"TLT 1M: **{tlt_txt}** | "
+            f"RSSB: **{cur_rssb:.1f}%** → 목표 **{tgt_rssb:.0f}%**"
+        )
+        # 밴드 게이지 (0~160 범위 시각화)
+        if move_val is not None:
+            progress_pct = min(1.0, max(0.0, move_val / 160.0))
+            try:
+                st.progress(progress_pct)
+            except Exception:
+                pass
+        if mb.get("reason"):
+            st.caption(mb["reason"])
+
+    # ── 상시 세금 추수 (§2-F TLH) 패널 ──
+    st.subheader("💰 상시 세금 추수 (§2-F Opportunistic TLH)")
+    col_tlh_badge, col_tlh_detail = st.columns([1, 2])
+    with col_tlh_badge:
+        if tlh.get("suppressed_by_war"):
+            st.error(tlh["label"])
+        elif tlh.get("active"):
+            st.warning(tlh["label"])
+        else:
+            st.success(tlh["label"])
+    with col_tlh_detail:
+        thr_krw = tlh.get("threshold_krw", 0) or 0
+        port_krw = tlh.get("portfolio_krw", 0) or 0
+        st.caption(
+            f"판정 임계: **{thr_krw/10000:,.0f}만원** "
+            f"(= max 포트 × 0.5%, 250만원) | "
+            f"포트 총액: **{port_krw/10000:,.0f}만원**"
+        )
+        candidates = tlh.get("candidates") or []
+        if candidates:
+            import pandas as _pd
+            tlh_df = _pd.DataFrame([
+                {
+                    "티커":     c.get("ticker"),
+                    "수량":     c.get("qty"),
+                    "평단($)":  c.get("avg_buy"),
+                    "현재가($)": c.get("price"),
+                    "손실율(%)": c.get("loss_pct"),
+                    "손실액($)": c.get("loss_usd"),
+                    "손실액(만원)": round((c.get("loss_krw") or 0) / 10000, 0),
+                }
+                for c in candidates
+            ])
+            st.dataframe(tlh_df, hide_index=True, width="stretch")
+            st.caption(
+                "💡 매도-재매수로 실현 손실 확정 → 연말 양도세 상쇄 (공제 250만원 + α). "
+                "wash-sale 방지 위해 30일 후 재매수 권장."
+            )
+        if tlh.get("reason"):
+            st.caption(tlh["reason"])
+
+    # ── 위기 알파 현황 (§2-D -15% 경보 지원) 패널 ──
+    st.subheader("🛡️ 위기 알파 현황 (§2-D 방어 자산 감시)")
+    col_ca_badge, col_ca_detail = st.columns([1, 2])
+    with col_ca_badge:
+        stage = crisis_alpha.get("stage", "peace")
+        if stage == "polar":
+            st.success(crisis_alpha["label"])   # 수확 완료 권장
+        elif stage == "storm":
+            st.error(crisis_alpha["label"])     # 매도 격발
+        elif stage == "alert1_5":
+            st.warning(crisis_alpha["label"])   # 매도 준비
+        elif stage == "alert1":
+            st.info(crisis_alpha["label"])      # 보존
+        else:  # peace
+            st.success(crisis_alpha["label"])
+    with col_ca_detail:
+        assets = crisis_alpha.get("assets") or []
+        if assets:
+            import pandas as _pd
+            ca_df = _pd.DataFrame([
+                {
+                    "티커":      a.get("ticker"),
+                    "1M(%)":     f"{a.get('ret_1m'):+.2f}" if a.get("ret_1m") is not None else "N/A",
+                    "3M(%)":     f"{a.get('ret_3m'):+.2f}" if a.get("ret_3m") is not None else "N/A",
+                    "수익권":    "✅" if a.get("in_profit") else "❌",
+                    "강한 알파": "🔥" if a.get("strong_alpha") else "·",
+                    "매도 준비": f"{a.get('readiness_icon')} {a.get('readiness')}",
+                }
+                for a in assets
+            ])
+            st.dataframe(ca_df, hide_index=True, width="stretch")
+        if crisis_alpha.get("reason"):
+            st.caption(crisis_alpha["reason"])
+
+    # ── 연말 세금 추수 알림 (§2-C #5) 패널 — 12월 진입 시만 노출 ──
+    if year_end_tlh.get("active") or year_end_tlh.get("phase") == "pre" and \
+            year_end_tlh.get("days_to_recommended") is not None and \
+            year_end_tlh.get("days_to_recommended") <= 60:
+        st.subheader("📅 연말 세금 추수 알림 (§2-C #5)")
+        col_ye_badge, col_ye_detail = st.columns([1, 2])
+        phase = year_end_tlh.get("phase", "pre")
+        with col_ye_badge:
+            if phase == "closed":
+                st.success(year_end_tlh["label"])
+            elif phase == "final":
+                st.error(year_end_tlh["label"])
+            elif phase == "recommended":
+                st.warning(year_end_tlh["label"])
+            else:  # pre
+                st.info(year_end_tlh["label"])
+        with col_ye_detail:
+            realized = year_end_tlh.get("realized") or {}
+            realized_krw = realized.get("realized_krw", 0) or 0
+            remaining_deduction = realized.get("remaining_deduction", 0) or 0
+            tax_krw = realized.get("tax_krw", 0) or 0
+            cand_cnt = year_end_tlh.get("candidate_count", 0)
+            saving = year_end_tlh.get("estimated_tax_saving", 0) or 0
+
+            # 메트릭 3개 (실현손익 / 공제 잔여 / 예상 절감세)
+            col_a, col_b, col_c = st.columns(3)
+            with col_a:
+                color = "🟢" if realized_krw >= 0 else "🔴"
+                st.metric("올해 실현손익", f"{color} {realized_krw/10000:+,.0f}만원")
+            with col_b:
+                st.metric("250만 공제 잔여", f"{remaining_deduction/10000:,.0f}만원")
+            with col_c:
+                st.metric("TLH 예상 절감세",
+                          f"{saving/10000:,.0f}만원",
+                          delta=f"후보 {cand_cnt}종" if cand_cnt else None)
+
+            # D-day 진행률 바 (12/1 → 12/31 30일)
+            days_final = year_end_tlh.get("days_to_final")
+            if days_final is not None and phase != "closed":
+                progress_pct = max(0.0, min(1.0, (30 - days_final) / 30.0))
+                try:
+                    st.progress(progress_pct)
+                except Exception:
+                    pass
+                st.caption(f"12/31 마감까지 D-{days_final}일 | 권장일(12/20) D-{year_end_tlh.get('days_to_recommended', 0)}일")
+
+            if year_end_tlh.get("reason"):
+                st.caption(year_end_tlh["reason"])
+
+            # 현재 세금 발생 예정
+            if tax_krw > 0:
+                st.caption(f"⚠️ 현재 과세 구간 진입 — 예상 세금 **{tax_krw/10000:,.0f}만원** (22%)")
+
+    # ── Yellow 스냅샷 (§2-B) 패널 ──
+    st.subheader("📸 Yellow 스냅샷 (§2-B 실탄 기준점)")
+    col_as_badge, col_as_detail = st.columns([1, 2])
+    with col_as_badge:
+        as_ = ammo_snap
+        if as_.get("just_created"):
             st.warning(as_["label"])
-    else:
-        st.success(as_["label"])
-with col_as_detail:
-    snap = (ammo_snap.get("snapshot") or {})
-    if ammo_snap.get("active") and snap:
-        snap_krw = snap.get("snap_krw")
-        krw_txt = f"{snap_krw:,.0f}원" if snap_krw else "⚠️ 미입력"
-        st.caption(
-            f"진입: **{snap.get('triggered_date')}** | "
-            f"등급: **{snap.get('light', '').upper()}** | "
-            f"경과: **D+{ammo_snap.get('days_active', 0)}일** | "
-            f"초기 실탄: **{krw_txt}**"
+        elif as_.get("just_released"):
+            st.success(as_["label"])
+        elif as_.get("active"):
+            # 활성 상태: KRW 미입력이면 warning, 입력됐으면 info
+            snap = as_.get("snapshot") or {}
+            if snap.get("snap_krw"):
+                st.info(as_["label"])
+            else:
+                st.warning(as_["label"])
+        else:
+            st.success(as_["label"])
+    with col_as_detail:
+        snap = (ammo_snap.get("snapshot") or {})
+        if ammo_snap.get("active") and snap:
+            snap_krw = snap.get("snap_krw")
+            krw_txt = f"{snap_krw:,.0f}원" if snap_krw else "⚠️ 미입력"
+            st.caption(
+                f"진입: **{snap.get('triggered_date')}** | "
+                f"등급: **{snap.get('light', '').upper()}** | "
+                f"경과: **D+{ammo_snap.get('days_active', 0)}일** | "
+                f"초기 실탄: **{krw_txt}**"
+            )
+            # KRW 수동 입력 폼
+            from database import update_ammo_snapshot_krw
+            with st.form(f"ammo_snap_krw_form_{snap.get('id')}", clear_on_submit=False):
+                colA, colB = st.columns([3, 1])
+                with colA:
+                    new_krw = st.number_input(
+                        "초기 실탄 총액 (KRW) — SGOV 통합 풀 + 달러현금",
+                        min_value=0.0,
+                        value=float(snap_krw or 0.0),
+                        step=1_000_000.0,
+                        format="%.0f",
+                        key=f"ammo_snap_krw_{snap.get('id')}",
+                    )
+                with colB:
+                    st.markdown("<br>", unsafe_allow_html=True)
+                    saved = st.form_submit_button("💾 저장", width="stretch")
+                if saved:
+                    if update_ammo_snapshot_krw(snap["id"], float(new_krw)):
+                        st.success(f"저장 완료: {new_krw:,.0f}원")
+                        st.rerun()
+                    else:
+                        st.error("저장 실패")
+            # 20:40:40 분할 시각화
+            if snap_krw:
+                scout_pct   = 0.20 if snap.get("light") == "yellow_deep" else 0.0
+                main1_pct   = 0.40
+                main2_pct   = 0.40 if snap.get("light") == "yellow_deep" else 0.60
+                # 일반 yellow는 선발대 없음 → 본대1/2만 분할
+                if snap.get("light") == "yellow":
+                    st.caption(
+                        f"🎯 분할 계획 (일반 Yellow): "
+                        f"선발대 없음 / 본대1차 {main1_pct*100:.0f}% = {snap_krw*main1_pct:,.0f}원 / "
+                        f"본대2차 {main2_pct*100:.0f}% = {snap_krw*main2_pct:,.0f}원"
+                    )
+                else:  # yellow_deep
+                    st.caption(
+                        f"🎯 분할 계획 (Yellow 심화): "
+                        f"선발대 {scout_pct*100:.0f}% = {snap_krw*scout_pct:,.0f}원 / "
+                        f"본대1차 {main1_pct*100:.0f}% = {snap_krw*main1_pct:,.0f}원 / "
+                        f"본대2차 {main2_pct*100:.0f}% = {snap_krw*main2_pct:,.0f}원"
+                    )
+        else:
+            st.caption(ammo_snap.get("reason", ""))
+
+    st.markdown("---")
+
+    # ══════════════════════════════════════════════
+    # ⑫-A 임금-인플레 모니터링 (v4.7-Phase7①)
+    #      ATL_WAGE 자동 수집 — 8-Phase ④⑤ 인플레 국면 확증 보조
+    # ══════════════════════════════════════════════
+
+    _indicators_macro = {row[0]: row[1] for row in load_latest("market_indicators")}
+    atl_wage = _indicators_macro.get("ATLANTA_WAGE")
+    wage_thr = SENTIMENT_THRESHOLDS.get("ATLANTA_WAGE", {}).get("inflation_spiral", 4.5)
+
+    st.subheader("📈 임금-인플레 모니터링 (§Phase7 ATL_WAGE)")
+    col_wage_badge, col_wage_detail = st.columns([1, 2])
+    with col_wage_badge:
+        if atl_wage is None:
+            st.warning("⚪ 데이터 없음 — FRED 수집 대기")
+        elif atl_wage >= wage_thr:
+            st.error(f"🔴 인플레-임금 나선 경고 ({atl_wage:.1f}% ≥ {wage_thr}%)")
+        elif atl_wage >= wage_thr - 0.5:
+            st.warning(f"🟡 임계 근접 ({atl_wage:.1f}%)")
+        else:
+            st.success(f"🟢 평시 ({atl_wage:.1f}%)")
+    with col_wage_detail:
+        if atl_wage is not None:
+            gap = wage_thr - atl_wage
+            gap_txt = f"여유 -{gap:.1f}%p" if gap > 0 else f"초과 +{abs(gap):.1f}%p"
+            st.caption(
+                f"Atlanta Fed Wage Growth Tracker — 3M MA Unweighted Median Hourly Wage Growth"
+            )
+            st.caption(
+                f"임계: **{wage_thr}%** (인플레-임금 나선) | 현재 **{atl_wage:.1f}%** ({gap_txt})"
+            )
+            st.caption(
+                "※ 매매 격발 X — 8-Phase ④인플레 초입 / ⑤인플레 심화 진입 확증 보조"
+            )
+        else:
+            st.caption("FRED 시리즈 FRBATLWGT3MMAUMHWGO 매월 1회 수집")
+
+    # ══════════════════════════════════════════════
+    # ⑫-B 제조업 선행 트라이앵글 (v4.7-Phase7②)
+    #      NY Fed Empire State / Philly Fed / CFNAI — ISM 발표 1~2주 전 추세
+    # ══════════════════════════════════════════════
+
+    ny_empire   = _indicators_macro.get("NY_FED_EMPIRE")
+    philly_mfg  = _indicators_macro.get("PHILLY_FED_MFG")
+    cfnai       = _indicators_macro.get("CFNAI")
+
+    ny_thr     = SENTIMENT_THRESHOLDS.get("NY_FED_EMPIRE", {})
+    philly_thr = SENTIMENT_THRESHOLDS.get("PHILLY_FED_MFG", {})
+    cfnai_thr  = SENTIMENT_THRESHOLDS.get("CFNAI", {})
+
+    def _diffusion_state(val, thr):
+        """Diffusion Index 상태 (NY Fed / Philly Fed 공용) — 0 기준"""
+        if val is None:
+            return ("⚪", "데이터 없음", "normal")
+        if val <= thr.get("shock", -10.0):
+            return ("🔴", "급락 충격", "danger")
+        if val < thr.get("contraction", 0.0):
+            return ("🟠", "수축", "caution")
+        if val >= thr.get("expansion", 10.0):
+            return ("🟢", "강한 확장", "normal")
+        return ("🟡", "완만한 확장", "caution")
+
+    def _cfnai_state(val, thr):
+        if val is None:
+            return ("⚪", "데이터 없음", "normal")
+        if val <= thr.get("recession", -0.7):
+            return ("🔴", "침체 신호", "danger")
+        if val < thr.get("below_avg", 0.0):
+            return ("🟡", "평균 이하 성장", "caution")
+        if val >= thr.get("above_avg", 0.3):
+            return ("🟢", "확장 가속", "normal")
+        return ("🟢", "평균 이상 성장", "normal")
+
+    ny_icon,     ny_text,     ny_state     = _diffusion_state(ny_empire,  ny_thr)
+    philly_icon, philly_text, philly_state = _diffusion_state(philly_mfg, philly_thr)
+    cfnai_icon,  cfnai_text,  cfnai_state  = _cfnai_state(cfnai, cfnai_thr)
+
+    # 통합 판정: 3개 신호 합산 (positive 점수)
+    def _signal_score(val, base_thr):
+        if val is None:
+            return None
+        if val < base_thr.get("contraction", 0.0):
+            return -1
+        if val >= base_thr.get("expansion", 10.0):
+            return +1
+        return 0
+
+    scores = []
+    if ny_empire is not None:
+        scores.append(_signal_score(ny_empire, ny_thr))
+    if philly_mfg is not None:
+        scores.append(_signal_score(philly_mfg, philly_thr))
+    if cfnai is not None:
+        cf_s = (
+            +1 if cfnai >= cfnai_thr.get("above_avg", 0.3)
+            else (-1 if cfnai < cfnai_thr.get("below_avg", 0.0) else 0)
         )
-        # KRW 수동 입력 폼
-        from database import update_ammo_snapshot_krw
-        with st.form(f"ammo_snap_krw_form_{snap.get('id')}", clear_on_submit=False):
-            colA, colB = st.columns([3, 1])
-            with colA:
-                new_krw = st.number_input(
-                    "초기 실탄 총액 (KRW) — SGOV 통합 풀 + 달러현금",
-                    min_value=0.0,
-                    value=float(snap_krw or 0.0),
-                    step=1_000_000.0,
-                    format="%.0f",
-                    key=f"ammo_snap_krw_{snap.get('id')}",
-                )
-            with colB:
-                st.markdown("<br>", unsafe_allow_html=True)
-                saved = st.form_submit_button("💾 저장", width="stretch")
-            if saved:
-                if update_ammo_snapshot_krw(snap["id"], float(new_krw)):
-                    st.success(f"저장 완료: {new_krw:,.0f}원")
-                    st.rerun()
-                else:
-                    st.error("저장 실패")
-        # 20:40:40 분할 시각화
-        if snap_krw:
-            scout_pct   = 0.20 if snap.get("light") == "yellow_deep" else 0.0
-            main1_pct   = 0.40
-            main2_pct   = 0.40 if snap.get("light") == "yellow_deep" else 0.60
-            # 일반 yellow는 선발대 없음 → 본대1/2만 분할
-            if snap.get("light") == "yellow":
-                st.caption(
-                    f"🎯 분할 계획 (일반 Yellow): "
-                    f"선발대 없음 / 본대1차 {main1_pct*100:.0f}% = {snap_krw*main1_pct:,.0f}원 / "
-                    f"본대2차 {main2_pct*100:.0f}% = {snap_krw*main2_pct:,.0f}원"
-                )
-            else:  # yellow_deep
-                st.caption(
-                    f"🎯 분할 계획 (Yellow 심화): "
-                    f"선발대 {scout_pct*100:.0f}% = {snap_krw*scout_pct:,.0f}원 / "
-                    f"본대1차 {main1_pct*100:.0f}% = {snap_krw*main1_pct:,.0f}원 / "
-                    f"본대2차 {main2_pct*100:.0f}% = {snap_krw*main2_pct:,.0f}원"
-                )
-    else:
-        st.caption(ammo_snap.get("reason", ""))
+        scores.append(cf_s)
 
-st.markdown("---")
-
-# ══════════════════════════════════════════════
-# ⑫-A 임금-인플레 모니터링 (v4.7-Phase7①)
-#      ATL_WAGE 자동 수집 — 8-Phase ④⑤ 인플레 국면 확증 보조
-# ══════════════════════════════════════════════
-
-_indicators_macro = {row[0]: row[1] for row in load_latest("market_indicators")}
-atl_wage = _indicators_macro.get("ATLANTA_WAGE")
-wage_thr = SENTIMENT_THRESHOLDS.get("ATLANTA_WAGE", {}).get("inflation_spiral", 4.5)
-
-st.subheader("📈 임금-인플레 모니터링 (§Phase7 ATL_WAGE)")
-col_wage_badge, col_wage_detail = st.columns([1, 2])
-with col_wage_badge:
-    if atl_wage is None:
-        st.warning("⚪ 데이터 없음 — FRED 수집 대기")
-    elif atl_wage >= wage_thr:
-        st.error(f"🔴 인플레-임금 나선 경고 ({atl_wage:.1f}% ≥ {wage_thr}%)")
-    elif atl_wage >= wage_thr - 0.5:
-        st.warning(f"🟡 임계 근접 ({atl_wage:.1f}%)")
-    else:
-        st.success(f"🟢 평시 ({atl_wage:.1f}%)")
-with col_wage_detail:
-    if atl_wage is not None:
-        gap = wage_thr - atl_wage
-        gap_txt = f"여유 -{gap:.1f}%p" if gap > 0 else f"초과 +{abs(gap):.1f}%p"
-        st.caption(
-            f"Atlanta Fed Wage Growth Tracker — 3M MA Unweighted Median Hourly Wage Growth"
-        )
-        st.caption(
-            f"임계: **{wage_thr}%** (인플레-임금 나선) | 현재 **{atl_wage:.1f}%** ({gap_txt})"
-        )
-        st.caption(
-            "※ 매매 격발 X — 8-Phase ④인플레 초입 / ⑤인플레 심화 진입 확증 보조"
-        )
-    else:
-        st.caption("FRED 시리즈 FRBATLWGT3MMAUMHWGO 매월 1회 수집")
-
-# ══════════════════════════════════════════════
-# ⑫-B 제조업 선행 트라이앵글 (v4.7-Phase7②)
-#      NY Fed Empire State / Philly Fed / CFNAI — ISM 발표 1~2주 전 추세
-# ══════════════════════════════════════════════
-
-ny_empire   = _indicators_macro.get("NY_FED_EMPIRE")
-philly_mfg  = _indicators_macro.get("PHILLY_FED_MFG")
-cfnai       = _indicators_macro.get("CFNAI")
-
-ny_thr     = SENTIMENT_THRESHOLDS.get("NY_FED_EMPIRE", {})
-philly_thr = SENTIMENT_THRESHOLDS.get("PHILLY_FED_MFG", {})
-cfnai_thr  = SENTIMENT_THRESHOLDS.get("CFNAI", {})
-
-def _diffusion_state(val, thr):
-    """Diffusion Index 상태 (NY Fed / Philly Fed 공용) — 0 기준"""
-    if val is None:
-        return ("⚪", "데이터 없음", "normal")
-    if val <= thr.get("shock", -10.0):
-        return ("🔴", "급락 충격", "danger")
-    if val < thr.get("contraction", 0.0):
-        return ("🟠", "수축", "caution")
-    if val >= thr.get("expansion", 10.0):
-        return ("🟢", "강한 확장", "normal")
-    return ("🟡", "완만한 확장", "caution")
-
-def _cfnai_state(val, thr):
-    if val is None:
-        return ("⚪", "데이터 없음", "normal")
-    if val <= thr.get("recession", -0.7):
-        return ("🔴", "침체 신호", "danger")
-    if val < thr.get("below_avg", 0.0):
-        return ("🟡", "평균 이하 성장", "caution")
-    if val >= thr.get("above_avg", 0.3):
-        return ("🟢", "확장 가속", "normal")
-    return ("🟢", "평균 이상 성장", "normal")
-
-ny_icon,     ny_text,     ny_state     = _diffusion_state(ny_empire,  ny_thr)
-philly_icon, philly_text, philly_state = _diffusion_state(philly_mfg, philly_thr)
-cfnai_icon,  cfnai_text,  cfnai_state  = _cfnai_state(cfnai, cfnai_thr)
-
-# 통합 판정: 3개 신호 합산 (positive 점수)
-def _signal_score(val, base_thr):
-    if val is None:
-        return None
-    if val < base_thr.get("contraction", 0.0):
-        return -1
-    if val >= base_thr.get("expansion", 10.0):
-        return +1
-    return 0
-
-scores = []
-if ny_empire is not None:
-    scores.append(_signal_score(ny_empire, ny_thr))
-if philly_mfg is not None:
-    scores.append(_signal_score(philly_mfg, philly_thr))
-if cfnai is not None:
-    cf_s = (
-        +1 if cfnai >= cfnai_thr.get("above_avg", 0.3)
-        else (-1 if cfnai < cfnai_thr.get("below_avg", 0.0) else 0)
-    )
-    scores.append(cf_s)
-
-if not scores or any(s is None for s in scores):
-    composite_label = "⚪ 데이터 부족"
-    composite_badge = "warning"
-else:
-    total = sum(scores)
-    if total >= 2:
-        composite_label = f"🟢 제조업 확장 우세 (+{total}/3)"
-        composite_badge = "success"
-    elif total <= -2:
-        composite_label = f"🔴 제조업 둔화 우세 ({total}/3)"
-        composite_badge = "error"
-    elif total == 1:
-        composite_label = "🟡 완만한 확장 (+1/3)"
-        composite_badge = "info"
-    elif total == -1:
-        composite_label = "🟡 완만한 둔화 (-1/3)"
+    if not scores or any(s is None for s in scores):
+        composite_label = "⚪ 데이터 부족"
         composite_badge = "warning"
     else:
-        composite_label = "⚪ 혼조 (0/3)"
-        composite_badge = "info"
-
-st.subheader("🏭 제조업 선행 트라이앵글 (§Phase7 ISM 선행)")
-col_mfg_badge, col_mfg_detail = st.columns([1, 2])
-with col_mfg_badge:
-    {
-        "success": st.success,
-        "warning": st.warning,
-        "error":   st.error,
-        "info":    st.info,
-    }.get(composite_badge, st.info)(composite_label)
-with col_mfg_detail:
-    rows = []
-    if ny_empire is not None:
-        rows.append(
-            f"- **NY Fed Empire State**: {ny_icon} {ny_empire:+.1f} ({ny_text}) "
-            f"— 매월 15일경"
-        )
-    else:
-        rows.append("- **NY Fed Empire State**: ⚪ 데이터 없음")
-    if philly_mfg is not None:
-        rows.append(
-            f"- **Philly Fed 제조**: {philly_icon} {philly_mfg:+.1f} ({philly_text}) "
-            f"— 매월 셋째 목요일"
-        )
-    else:
-        rows.append("- **Philly Fed 제조**: ⚪ 데이터 없음")
-    if cfnai is not None:
-        rows.append(
-            f"- **CFNAI**: {cfnai_icon} {cfnai:+.2f} ({cfnai_text}) "
-            f"— 매월 약 25일"
-        )
-    else:
-        rows.append("- **CFNAI**: ⚪ 데이터 없음")
-    st.markdown("\n".join(rows))
-    st.caption(
-        "※ 매매 격발 X — ISM 공식치 발표 1~2주 전 추세 사전 포착용. "
-        "8-Phase ⑥스태그 초입 진입 사전 경계 + ISM 정합 검증 보조."
-    )
-
-st.markdown("---")
-
-# ══════════════════════════════════════════════
-# ⑬ 매매 지시서 + 이행 체크박스 → 04_trades 연동
-# ══════════════════════════════════════════════
-
-st.subheader("📋 매매 지시서")
-
-for i, item in enumerate(action_items):
-    action  = item.get("action", "")
-    ticker  = item.get("ticker", "")
-    reason  = item.get("reason", "")
-    t_pct   = item.get("target_pct")
-    c_pct   = item.get("current_pct")
-    weapon  = item.get("weapon", "")
-
-    icon = {"BUY": "🟢", "SELL": "🔴", "WATCH": "🟡", "HOLD": "⚪"}.get(action, "")
-    label_str = f"{icon} **[{action}] {ticker}**"
-    if c_pct is not None and t_pct is not None:
-        label_str += f"  {c_pct:.1f}% → {t_pct:.1f}%"
-    if weapon:
-        label_str += f"  (무기: {weapon})"
-
-    col1, col2 = st.columns([7, 1])
-    with col1:
-        st.markdown(f"{label_str}  \n{reason}")
-    with col2:
-        # BUY/SELL은 매매 달력 연동, WATCH/HOLD는 확인 체크만
-        if action in ("BUY", "SELL") and ticker not in ("ALL", "수익권자산", "방어자산", "SEMI"):
-            key = f"action_check_{i}"
-            if key not in st.session_state:
-                st.session_state[key] = False
-            checked = st.checkbox("준비", key=key)
-            if checked:
-                # gear 키워드 포함해서 session_state에 예약만 해둠
-                gear_keyword = ""
-                if "선발대" in reason:
-                    gear_keyword = " [scout]"
-                elif "본대 1차" in reason:
-                    gear_keyword = " [main_qqq]"
-                elif "본대 2차" in reason:
-                    gear_keyword = " [main_qld]"
-                # 매매 달력 pre-fill 세팅
-                st.session_state["trade_prefill"] = {
-                    "ticker":       ticker,
-                    "action":       action,
-                    "regime_label": label,
-                    "vix":          f"{vix:.2f}" if vix else "N/A",
-                    "qqq_mdd":      f"{qqq_mdd*100:.1f}%" if qqq_mdd else "N/A",
-                    "gear_memo":    reason + gear_keyword,  # ← 달력에서 저장할 memo
-                }
-                st.warning("📝 매매 달력에서 실제 매수/매도를 기록해야 완료됩니다")
-                st.page_link("pages/04_trades.py", label="📅 매매 달력으로 이동 →")
+        total = sum(scores)
+        if total >= 2:
+            composite_label = f"🟢 제조업 확장 우세 (+{total}/3)"
+            composite_badge = "success"
+        elif total <= -2:
+            composite_label = f"🔴 제조업 둔화 우세 ({total}/3)"
+            composite_badge = "error"
+        elif total == 1:
+            composite_label = "🟡 완만한 확장 (+1/3)"
+            composite_badge = "info"
+        elif total == -1:
+            composite_label = "🟡 완만한 둔화 (-1/3)"
+            composite_badge = "warning"
         else:
-            # WATCH/HOLD는 단순 확인 체크
-            key = f"action_check_{i}"
-            if key not in st.session_state:
-                st.session_state[key] = False
-            checked = st.checkbox("확인", key=key)
-            if checked and not st.session_state.get(f"action_logged_{i}"):
-                save_action_log(today_str, f"{action} {ticker}", executed=1, memo=reason)
-                st.session_state[f"action_logged_{i}"] = True
-                st.success("✅ 확인 완료")
+            composite_label = "⚪ 혼조 (0/3)"
+            composite_badge = "info"
 
-st.markdown("---")
-
-# ══════════════════════════════════════════════
-# ⑭ 시장 지표 카드
-# ══════════════════════════════════════════════
-
-st.subheader("📊 시장 지표")
-
-indicators = {row[0]: row[1] for row in load_latest("market_indicators")}
-
-def _card(label, value, state="normal", sub=None):
-    colors = {"normal": "#d4edda", "caution": "#fff3cd", "danger": "#f8d7da"}
-    bg_c = colors.get(state, "#f8f9fa")
-    if isinstance(value, float):
-        val_str = f"{value:.2f}"
-    elif value is None:
-        val_str = "N/A"
-    else:
-        val_str = str(value)
-    sub_html = f'<div style="font-size:11px;color:#888;margin-top:2px">{sub}</div>' if sub else ""
-    return f"""
-    <div style="background:{bg_c}; padding:14px; border-radius:10px; text-align:center;">
-        <div style="font-size:11px; color:#555">{label}</div>
-        <div style="font-size:20px; font-weight:600">{val_str}</div>
-        {sub_html}
-    </div>"""
-
-def _state(keyword):
-    return "danger" if hysteresis.get(keyword) == "ACTIVE" else "normal"
-
-card_data = [
-    ("VIX",          indicators.get("VIX"),       _state("VIX"),        f"MA5: {indicators.get('VIX_MA5', 'N/A')}"),
-    ("MOVE",         indicators.get("MOVE"),       _state("MOVE"),       None),
-    ("HY 스프레드",   indicators.get("HY_SPREAD"),  _state("HY_SPREAD"),  None),
-    ("샴룰",          indicators.get("SAHM_RULE"),  _state("SAHM_RULE"),  None),
-    ("Fear & Greed", indicators.get("GRID"),       "normal",              None),
-    ("SKEW",         indicators.get("SKEW") or _get_skew_from_pc(), _state("SKEW"), None),
-    ("10Y 금리",      indicators.get("TNX"),        _state("TNX"),        None),
-    ("실질금리",      indicators.get("REAL_RATE"),  "normal",             None),
-]
-
-# 2행 4열
-row1 = card_data[:4]
-row2 = card_data[4:]
-
-cols1 = st.columns(4)
-for col, (lbl, val, state, sub) in zip(cols1, row1):
-    with col:
-        st.markdown(_card(lbl, val, state, sub), unsafe_allow_html=True)
-
-st.markdown("<div style='margin-top:8px'></div>", unsafe_allow_html=True)
-
-cols2 = st.columns(4)
-for col, (lbl, val, state, sub) in zip(cols2, row2):
-    with col:
-        st.markdown(_card(lbl, val, state, sub), unsafe_allow_html=True)
-
-st.markdown("---")
-
-# ══════════════════════════════════════════════
-# ⑮ QQQ SMA 격발 판정 배너
-# ══════════════════════════════════════════════
-
-st.subheader("🎯 QQQ SMA 격발 판정")
-sma20_st = regime.get("qqq_sma20_status", "데이터 없음")
-sma60_st = regime.get("qqq_sma60_status", "데이터 없음")
-
-col_s1, col_s2 = st.columns(2)
-with col_s1:
-    sma20_days_val = regime.get("qqq_sma20_days", 0)
-    if sma20_days_val >= 3:
-        st.success(f"20일선: ✅ 3일 안착 완료 ({sma20_days_val}/3일) — 격발 조건 충족")
-    elif sma20_days_val > 0:
-        st.warning(f"20일선: ⏳ 안착 진행 중 ({sma20_days_val}/3일)")
-    else:
-        st.error(f"20일선: ❌ 20일선 하향 (0/3일)")
-with col_s2:
-    if sma60_st and "추세 유지" in sma60_st:
-        st.success(f"60일선: {sma60_st}")
-    elif sma60_st and "붕괴" in sma60_st:
-        st.error(f"60일선: {sma60_st}")
-    else:
-        st.info(f"60일선: {sma60_st or '데이터 없음'}")
-
-st.markdown("---")
-
-# ══════════════════════════════════════════════
-# ⑯ 포트폴리오 ETF 테이블 (그룹별)
-# ══════════════════════════════════════════════
-
-st.subheader("📈 포트폴리오 ETF 현황")
-
-ETF_GROUPS = [
-    {"label": "🚀 성장 엔진",           "tickers": ["QLD"]},
-    {"label": "📦 리턴 스태킹",          "tickers": ["RSSB", "GDE"]},
-    {"label": "🛡️ 방어 / 탄약",         "tickers": ["EDV", "SGOV"]},
-    {"label": "🔄 대체 / 추세 / 캐리",   "tickers": ["KMLM", "CTA", "RSSY"]},
-    {"label": "💎 팩터",                 "tickers": ["AVUV"]},
-    {"label": "📊 모니터링",             "tickers": ["QQQ", "SPY", "RSP", "RSST", "QUAL"]},
-]
-
-try:
-    con = sqlite3.connect(DB_PATH)
-    cur = con.execute("""
-        SELECT ticker, price, ret_1m, ret_3m, ret_6m,
-               sma20_st, sma60_st, mdd_52w, corr_63d
-        FROM portfolio_etf
-        WHERE date = (SELECT MAX(date) FROM portfolio_etf)
-    """)
-    rows = cur.fetchall()
-    con.close()
-
-    if rows:
-        target_map = {p["ticker"]: p["weight"] * 100 for p in PORTFOLIO_TICKERS}
-        etf_map    = {r[0]: r for r in rows}
-        COLS = ["티커", "현재가", "1M", "3M", "6M", "52W MDD", "SMA20", "SMA60", "63일상관", "목표비중"]
-
-        for group in ETF_GROUPS:
-            group_rows = []
-            for ticker in group["tickers"]:
-                if ticker not in etf_map:
-                    continue
-                r = etf_map[ticker]
-                group_rows.append({
-                    "티커":     r[0],
-                    "현재가":   f"${r[1]:.2f}" if r[1] else "N/A",
-                    "1M":      f"{r[2]:.1f}%" if r[2] is not None else "N/A",
-                    "3M":      f"{r[3]:.1f}%" if r[3] is not None else "N/A",
-                    "6M":      f"{r[4]:.1f}%" if r[4] is not None else "N/A",
-                    "52W MDD": f"{r[7]:.1f}%" if r[7] is not None else "N/A",
-                    "SMA20":   r[5] or "N/A",
-                    "SMA60":   r[6] or "N/A",
-                    "63일상관": f"{r[8]:.3f}" if r[8] is not None else "N/A",
-                    "목표비중": f"{target_map.get(r[0], 0):.0f}%",
-                })
-
-            if not group_rows:
-                continue
-
-            st.markdown(f"**{group['label']}**")
-            df = pd.DataFrame(group_rows, columns=COLS)
-
-            def _color_ret(val):
-                if "%" not in str(val):
-                    return ""
-                try:
-                    v = float(str(val).replace("%", ""))
-                    if v > 0:  return "color: #1D9E75; font-weight:500"
-                    if v < 0:  return "color: #D85A30; font-weight:500"
-                except (TypeError, ValueError): pass
-                return ""
-
-            def _color_sma(val):
-                if "추세 유지" in str(val): return "color: #1D9E75"
-                if "붕괴"     in str(val): return "color: #D85A30"
-                return ""
-
-            styled = (
-                df.style
-                .map(_color_ret, subset=["1M", "3M", "6M", "52W MDD"])
-                .map(_color_sma, subset=["SMA20", "SMA60"])
-                .set_properties(**{"text-align": "center"})
-                .set_table_styles([{
-                    "selector": "th",
-                    "props": [("background-color", "#f0f2f6"),
-                              ("text-align", "center"),
-                              ("font-size", "12px")]
-                }, {
-                    "selector": "td",
-                    "props": [("font-size", "13px")]
-                }])
+    st.subheader("🏭 제조업 선행 트라이앵글 (§Phase7 ISM 선행)")
+    col_mfg_badge, col_mfg_detail = st.columns([1, 2])
+    with col_mfg_badge:
+        {
+            "success": st.success,
+            "warning": st.warning,
+            "error":   st.error,
+            "info":    st.info,
+        }.get(composite_badge, st.info)(composite_label)
+    with col_mfg_detail:
+        rows = []
+        if ny_empire is not None:
+            rows.append(
+                f"- **NY Fed Empire State**: {ny_icon} {ny_empire:+.1f} ({ny_text}) "
+                f"— 매월 15일경"
             )
-            st.dataframe(styled, width='stretch', hide_index=True)
-            st.markdown("")
+        else:
+            rows.append("- **NY Fed Empire State**: ⚪ 데이터 없음")
+        if philly_mfg is not None:
+            rows.append(
+                f"- **Philly Fed 제조**: {philly_icon} {philly_mfg:+.1f} ({philly_text}) "
+                f"— 매월 셋째 목요일"
+            )
+        else:
+            rows.append("- **Philly Fed 제조**: ⚪ 데이터 없음")
+        if cfnai is not None:
+            rows.append(
+                f"- **CFNAI**: {cfnai_icon} {cfnai:+.2f} ({cfnai_text}) "
+                f"— 매월 약 25일"
+            )
+        else:
+            rows.append("- **CFNAI**: ⚪ 데이터 없음")
+        st.markdown("\n".join(rows))
+        st.caption(
+            "※ 매매 격발 X — ISM 공식치 발표 1~2주 전 추세 사전 포착용. "
+            "8-Phase ⑥스태그 초입 진입 사전 경계 + ISM 정합 검증 보조."
+        )
 
-except Exception as e:
-    st.error(f"ETF 데이터 로드 실패: {e}")
+    st.markdown("---")
+
+    # ══════════════════════════════════════════════
+    # ⑬ 매매 지시서 + 이행 체크박스 → 04_trades 연동
+    # ══════════════════════════════════════════════
+
+    st.subheader("📋 매매 지시서")
+
+    for i, item in enumerate(action_items):
+        action  = item.get("action", "")
+        ticker  = item.get("ticker", "")
+        reason  = item.get("reason", "")
+        t_pct   = item.get("target_pct")
+        c_pct   = item.get("current_pct")
+        weapon  = item.get("weapon", "")
+
+        icon = {"BUY": "🟢", "SELL": "🔴", "WATCH": "🟡", "HOLD": "⚪"}.get(action, "")
+        label_str = f"{icon} **[{action}] {ticker}**"
+        if c_pct is not None and t_pct is not None:
+            label_str += f"  {c_pct:.1f}% → {t_pct:.1f}%"
+        if weapon:
+            label_str += f"  (무기: {weapon})"
+
+        col1, col2 = st.columns([7, 1])
+        with col1:
+            st.markdown(f"{label_str}  \n{reason}")
+        with col2:
+            # BUY/SELL은 매매 달력 연동, WATCH/HOLD는 확인 체크만
+            if action in ("BUY", "SELL") and ticker not in ("ALL", "수익권자산", "방어자산", "SEMI"):
+                key = f"action_check_{i}"
+                if key not in st.session_state:
+                    st.session_state[key] = False
+                checked = st.checkbox("준비", key=key)
+                if checked:
+                    # gear 키워드 포함해서 session_state에 예약만 해둠
+                    gear_keyword = ""
+                    if "선발대" in reason:
+                        gear_keyword = " [scout]"
+                    elif "본대 1차" in reason:
+                        gear_keyword = " [main_qqq]"
+                    elif "본대 2차" in reason:
+                        gear_keyword = " [main_qld]"
+                    # 매매 달력 pre-fill 세팅
+                    st.session_state["trade_prefill"] = {
+                        "ticker":       ticker,
+                        "action":       action,
+                        "regime_label": label,
+                        "vix":          f"{vix:.2f}" if vix else "N/A",
+                        "qqq_mdd":      f"{qqq_mdd*100:.1f}%" if qqq_mdd else "N/A",
+                        "gear_memo":    reason + gear_keyword,  # ← 달력에서 저장할 memo
+                    }
+                    st.warning("📝 매매 달력에서 실제 매수/매도를 기록해야 완료됩니다")
+                    st.page_link("pages/04_trades.py", label="📅 매매 달력으로 이동 →")
+            else:
+                # WATCH/HOLD는 단순 확인 체크
+                key = f"action_check_{i}"
+                if key not in st.session_state:
+                    st.session_state[key] = False
+                checked = st.checkbox("확인", key=key)
+                if checked and not st.session_state.get(f"action_logged_{i}"):
+                    save_action_log(today_str, f"{action} {ticker}", executed=1, memo=reason)
+                    st.session_state[f"action_logged_{i}"] = True
+                    st.success("✅ 확인 완료")
+
+    st.markdown("---")
+
+    # ══════════════════════════════════════════════
+    # ⑭ 시장 지표 카드
+    # ══════════════════════════════════════════════
+
+    st.subheader("📊 시장 지표")
+
+    indicators = {row[0]: row[1] for row in load_latest("market_indicators")}
+
+    def _card(label, value, state="normal", sub=None):
+        colors = {"normal": "#d4edda", "caution": "#fff3cd", "danger": "#f8d7da"}
+        bg_c = colors.get(state, "#f8f9fa")
+        if isinstance(value, float):
+            val_str = f"{value:.2f}"
+        elif value is None:
+            val_str = "N/A"
+        else:
+            val_str = str(value)
+        sub_html = f'<div style="font-size:11px;color:#888;margin-top:2px">{sub}</div>' if sub else ""
+        return f"""
+        <div style="background:{bg_c}; padding:14px; border-radius:10px; text-align:center;">
+            <div style="font-size:11px; color:#555">{label}</div>
+            <div style="font-size:20px; font-weight:600">{val_str}</div>
+            {sub_html}
+        </div>"""
+
+    def _state(keyword):
+        return "danger" if hysteresis.get(keyword) == "ACTIVE" else "normal"
+
+    card_data = [
+        ("VIX",          indicators.get("VIX"),       _state("VIX"),        f"MA5: {indicators.get('VIX_MA5', 'N/A')}"),
+        ("MOVE",         indicators.get("MOVE"),       _state("MOVE"),       None),
+        ("HY 스프레드",   indicators.get("HY_SPREAD"),  _state("HY_SPREAD"),  None),
+        ("샴룰",          indicators.get("SAHM_RULE"),  _state("SAHM_RULE"),  None),
+        ("Fear & Greed", indicators.get("GRID"),       "normal",              None),
+        ("SKEW",         indicators.get("SKEW") or _get_skew_from_pc(), _state("SKEW"), None),
+        ("10Y 금리",      indicators.get("TNX"),        _state("TNX"),        None),
+        ("실질금리",      indicators.get("REAL_RATE"),  "normal",             None),
+    ]
+
+    # 2행 4열
+    row1 = card_data[:4]
+    row2 = card_data[4:]
+
+    cols1 = st.columns(4)
+    for col, (lbl, val, state, sub) in zip(cols1, row1):
+        with col:
+            st.markdown(_card(lbl, val, state, sub), unsafe_allow_html=True)
+
+    st.markdown("<div style='margin-top:8px'></div>", unsafe_allow_html=True)
+
+    cols2 = st.columns(4)
+    for col, (lbl, val, state, sub) in zip(cols2, row2):
+        with col:
+            st.markdown(_card(lbl, val, state, sub), unsafe_allow_html=True)
+
+    st.markdown("---")
+
+    # ══════════════════════════════════════════════
+    # ⑮ QQQ SMA 격발 판정 배너
+    # ══════════════════════════════════════════════
+
+    st.subheader("🎯 QQQ SMA 격발 판정")
+    sma20_st = regime.get("qqq_sma20_status", "데이터 없음")
+    sma60_st = regime.get("qqq_sma60_status", "데이터 없음")
+
+    col_s1, col_s2 = st.columns(2)
+    with col_s1:
+        sma20_days_val = regime.get("qqq_sma20_days", 0)
+        if sma20_days_val >= 3:
+            st.success(f"20일선: ✅ 3일 안착 완료 ({sma20_days_val}/3일) — 격발 조건 충족")
+        elif sma20_days_val > 0:
+            st.warning(f"20일선: ⏳ 안착 진행 중 ({sma20_days_val}/3일)")
+        else:
+            st.error(f"20일선: ❌ 20일선 하향 (0/3일)")
+    with col_s2:
+        if sma60_st and "추세 유지" in sma60_st:
+            st.success(f"60일선: {sma60_st}")
+        elif sma60_st and "붕괴" in sma60_st:
+            st.error(f"60일선: {sma60_st}")
+        else:
+            st.info(f"60일선: {sma60_st or '데이터 없음'}")
+
+    st.markdown("---")
+
+    # ══════════════════════════════════════════════
+    # ⑯ 포트폴리오 ETF 테이블 (그룹별)
+    # ══════════════════════════════════════════════
+
+    st.subheader("📈 포트폴리오 ETF 현황")
+
+    ETF_GROUPS = [
+        {"label": "🚀 성장 엔진",           "tickers": ["QLD"]},
+        {"label": "📦 리턴 스태킹",          "tickers": ["RSSB", "GDE"]},
+        {"label": "🛡️ 방어 / 탄약",         "tickers": ["EDV", "SGOV"]},
+        {"label": "🔄 대체 / 추세 / 캐리",   "tickers": ["KMLM", "CTA", "RSSY"]},
+        {"label": "💎 팩터",                 "tickers": ["AVUV"]},
+        {"label": "📊 모니터링",             "tickers": ["QQQ", "SPY", "RSP", "RSST", "QUAL"]},
+    ]
+
+    try:
+        con = sqlite3.connect(DB_PATH)
+        cur = con.execute("""
+            SELECT ticker, price, ret_1m, ret_3m, ret_6m,
+                   sma20_st, sma60_st, mdd_52w, corr_63d
+            FROM portfolio_etf
+            WHERE date = (SELECT MAX(date) FROM portfolio_etf)
+        """)
+        rows = cur.fetchall()
+        con.close()
+
+        if rows:
+            target_map = {p["ticker"]: p["weight"] * 100 for p in PORTFOLIO_TICKERS}
+            etf_map    = {r[0]: r for r in rows}
+            COLS = ["티커", "현재가", "1M", "3M", "6M", "52W MDD", "SMA20", "SMA60", "63일상관", "목표비중"]
+
+            for group in ETF_GROUPS:
+                group_rows = []
+                for ticker in group["tickers"]:
+                    if ticker not in etf_map:
+                        continue
+                    r = etf_map[ticker]
+                    group_rows.append({
+                        "티커":     r[0],
+                        "현재가":   f"${r[1]:.2f}" if r[1] else "N/A",
+                        "1M":      f"{r[2]:.1f}%" if r[2] is not None else "N/A",
+                        "3M":      f"{r[3]:.1f}%" if r[3] is not None else "N/A",
+                        "6M":      f"{r[4]:.1f}%" if r[4] is not None else "N/A",
+                        "52W MDD": f"{r[7]:.1f}%" if r[7] is not None else "N/A",
+                        "SMA20":   r[5] or "N/A",
+                        "SMA60":   r[6] or "N/A",
+                        "63일상관": f"{r[8]:.3f}" if r[8] is not None else "N/A",
+                        "목표비중": f"{target_map.get(r[0], 0):.0f}%",
+                    })
+
+                if not group_rows:
+                    continue
+
+                st.markdown(f"**{group['label']}**")
+                df = pd.DataFrame(group_rows, columns=COLS)
+
+                def _color_ret(val):
+                    if "%" not in str(val):
+                        return ""
+                    try:
+                        v = float(str(val).replace("%", ""))
+                        if v > 0:  return "color: #1D9E75; font-weight:500"
+                        if v < 0:  return "color: #D85A30; font-weight:500"
+                    except (TypeError, ValueError): pass
+                    return ""
+
+                def _color_sma(val):
+                    if "추세 유지" in str(val): return "color: #1D9E75"
+                    if "붕괴"     in str(val): return "color: #D85A30"
+                    return ""
+
+                styled = (
+                    df.style
+                    .map(_color_ret, subset=["1M", "3M", "6M", "52W MDD"])
+                    .map(_color_sma, subset=["SMA20", "SMA60"])
+                    .set_properties(**{"text-align": "center"})
+                    .set_table_styles([{
+                        "selector": "th",
+                        "props": [("background-color", "#f0f2f6"),
+                                  ("text-align", "center"),
+                                  ("font-size", "12px")]
+                    }, {
+                        "selector": "td",
+                        "props": [("font-size", "13px")]
+                    }])
+                )
+                st.dataframe(styled, width='stretch', hide_index=True)
+                st.markdown("")
+
+    except Exception as e:
+        st.error(f"ETF 데이터 로드 실패: {e}")
+
+# ══════════════════════════════════════════════════════════════════
+# (v4.8 Phase8①) 미래 시간대 탭 — placeholder
+# ══════════════════════════════════════════════════════════════════
+
+with tab_week:
+    st.info("📅 주간 탭 — Phase 8-② 구현 예정 (1~2주 후)")
+    st.caption("이번 주 평균 vs 직전 주 비교 / 8주 시계열 / 4분면 좌표 (예정)")
+    st.markdown("""
+    **예정 컨텐츠**
+    - 이번 주 (W17): 4분면 좌표 / 평균 지표 / regime_log 빈도 / 격발 횟수
+    - 직전 주 (W16) 비교: 좌표 변화량 + 추세 속도 (Velocity)
+    - 8주 시계열 차트
+    """)
+
+with tab_month:
+    st.info("🗓️ 월간 탭 — Phase 8-③ 구현 예정")
+    st.caption("이번 달 평균 vs 직전 달 / 주차 4~5개 통합 / 8-Phase 진입 빈도 (예정)")
+
+with tab_quarter:
+    st.info("📆 분기 탭 — Phase 8-④ 구현 예정 (2026-Q3 종료 후)")
+    st.caption("3개 월 통합 / 백테스트 §22 결론 대조 / 분기 회고 (예정)")
+
+with tab_year:
+    st.info("📊 연간 탭 — Phase 8-④ 구현 예정 (2027-01-02 자동 생성)")
+    st.caption("4개 분기 통합 / 8-Phase 전이 분석 / 사령관 행동 패턴 (예정)")
