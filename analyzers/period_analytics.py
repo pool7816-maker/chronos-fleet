@@ -1,0 +1,433 @@
+# ══════════════════════════════════════════════════════════════════════
+# analyzers/period_analytics.py
+#
+# 크로노스 함대 — 시간대별 시계열 집계 분석 모듈 (v4.8 Phase 8-②)
+#
+# 목적: market_indicators / regime_log / portfolio_etf / action_log 등
+#       누적 DB 데이터를 주간/월간/분기/연간 단위로 집계하여 4분면 시각화·
+#       회고 평가의 기반 데이터로 제공.
+#
+# 사용법:
+#   from analyzers.period_analytics import (
+#       get_iso_week, get_week_range,
+#       get_weekly_indicator_avg, get_weekly_regime_distribution,
+#       get_weekly_portfolio_return, get_8week_indicator_series,
+#       get_weekly_summary,
+#   )
+#
+# Phase 8 흐름:
+#   8-② 주간 탭 (현재) — 본 모듈 + 01_dashboard with tab_week:
+#   8-③ 월간 탭        — get_monthly_* 함수 추가
+#   8-⑤ 4분면          — compute_growth_score / compute_inflation_score 추가
+# ══════════════════════════════════════════════════════════════════════
+
+from datetime import date, datetime, timedelta
+from typing import Optional
+from database import get_connection
+
+
+# ──────────────────────────────────────────────────────────────────────
+# ISO 주차 헬퍼
+# ──────────────────────────────────────────────────────────────────────
+
+def get_iso_week(d: date) -> tuple[int, int]:
+    """date 객체 → (ISO year, ISO week)
+    ※ 12월 말일이 익년 W01 일 수도 있음 (ISO 표준)"""
+    iso = d.isocalendar()
+    return (iso[0], iso[1])
+
+
+def get_week_range(year: int, week: int) -> tuple[date, date]:
+    """ISO (year, week) → (월요일, 일요일) 날짜 범위"""
+    # ISO week 1: 1월 4일이 포함된 주
+    jan4 = date(year, 1, 4)
+    jan4_iso = jan4.isocalendar()
+    # 1월 4일이 속한 주의 월요일
+    week1_monday = jan4 - timedelta(days=jan4_iso[2] - 1)
+    target_monday = week1_monday + timedelta(weeks=week - 1)
+    target_sunday = target_monday + timedelta(days=6)
+    return (target_monday, target_sunday)
+
+
+def get_prev_week(year: int, week: int) -> tuple[int, int]:
+    """직전 ISO 주차 반환"""
+    monday, _ = get_week_range(year, week)
+    prev_monday = monday - timedelta(days=7)
+    return get_iso_week(prev_monday)
+
+
+# ──────────────────────────────────────────────────────────────────────
+# 주간 지표 집계
+# ──────────────────────────────────────────────────────────────────────
+
+def get_weekly_indicator_avg(
+    year: int,
+    week: int,
+    keywords: Optional[list[str]] = None,
+) -> dict:
+    """
+    market_indicators 테이블에서 해당 ISO 주의 키워드별 평균/최소/최대 반환.
+
+    Args:
+        year, week : ISO 주차
+        keywords   : 조회할 키워드 리스트 (None이면 전체)
+
+    Returns:
+        {keyword: {"avg": float, "min": float, "max": float, "n": int}}
+    """
+    monday, sunday = get_week_range(year, week)
+    start_str = monday.isoformat()
+    end_str = sunday.isoformat()
+
+    con = get_connection()
+    try:
+        if keywords:
+            placeholders = ",".join(["?"] * len(keywords))
+            sql = f"""
+                SELECT keyword, AVG(value), MIN(value), MAX(value), COUNT(*)
+                FROM market_indicators
+                WHERE date >= ? AND date <= ? AND keyword IN ({placeholders})
+                GROUP BY keyword
+            """
+            params = [start_str, end_str] + list(keywords)
+        else:
+            sql = """
+                SELECT keyword, AVG(value), MIN(value), MAX(value), COUNT(*)
+                FROM market_indicators
+                WHERE date >= ? AND date <= ?
+                GROUP BY keyword
+            """
+            params = [start_str, end_str]
+        rows = con.execute(sql, params).fetchall()
+        return {
+            row[0]: {"avg": row[1], "min": row[2], "max": row[3], "n": row[4]}
+            for row in rows
+        }
+    except Exception as e:
+        print(f"[period_analytics] get_weekly_indicator_avg 오류: {e}")
+        return {}
+    finally:
+        con.close()
+
+
+def get_weekly_regime_distribution(year: int, week: int) -> dict:
+    """
+    regime_log에서 해당 ISO 주의 라벨 빈도, VIX 평균, MDD 평균 등 집계.
+
+    Returns:
+        {
+            "label_freq": {"🟢 평시 순항": 5, ...},
+            "vix_avg": float, "vix_min": float, "vix_max": float,
+            "mdd_avg": float, "mdd_min": float,
+            "macro_light_freq": {"green": 5, ...},
+            "n_days": int
+        }
+    """
+    monday, sunday = get_week_range(year, week)
+    start_str = monday.isoformat()
+    end_str = sunday.isoformat()
+
+    con = get_connection()
+    try:
+        rows = con.execute("""
+            SELECT date, label, vix, qqq_mdd, macro_light, vix_weather, gear_state
+            FROM regime_log
+            WHERE date >= ? AND date <= ?
+            ORDER BY date
+        """, (start_str, end_str)).fetchall()
+
+        if not rows:
+            return {
+                "label_freq": {}, "vix_avg": None, "vix_min": None, "vix_max": None,
+                "mdd_avg": None, "mdd_min": None, "macro_light_freq": {},
+                "vix_weather_freq": {}, "gear_state_freq": {}, "n_days": 0,
+            }
+
+        label_freq = {}
+        macro_freq = {}
+        weather_freq = {}
+        gear_freq = {}
+        vix_vals = []
+        mdd_vals = []
+        for r in rows:
+            _, label, vix, mdd, macro, weather, gear = r
+            label_freq[label] = label_freq.get(label, 0) + 1
+            if macro:
+                macro_freq[macro] = macro_freq.get(macro, 0) + 1
+            if weather:
+                weather_freq[weather] = weather_freq.get(weather, 0) + 1
+            if gear:
+                gear_freq[gear] = gear_freq.get(gear, 0) + 1
+            if vix is not None:
+                vix_vals.append(vix)
+            if mdd is not None:
+                mdd_vals.append(mdd)
+
+        return {
+            "label_freq": label_freq,
+            "vix_avg": sum(vix_vals) / len(vix_vals) if vix_vals else None,
+            "vix_min": min(vix_vals) if vix_vals else None,
+            "vix_max": max(vix_vals) if vix_vals else None,
+            "mdd_avg": sum(mdd_vals) / len(mdd_vals) if mdd_vals else None,
+            "mdd_min": min(mdd_vals) if mdd_vals else None,
+            "macro_light_freq": macro_freq,
+            "vix_weather_freq": weather_freq,
+            "gear_state_freq": gear_freq,
+            "n_days": len(rows),
+        }
+    except Exception as e:
+        print(f"[period_analytics] get_weekly_regime_distribution 오류: {e}")
+        return {"label_freq": {}, "n_days": 0}
+    finally:
+        con.close()
+
+
+def get_weekly_portfolio_return(
+    year: int,
+    week: int,
+    tickers: Optional[list[str]] = None,
+) -> dict:
+    """
+    portfolio_etf 테이블에서 해당 ISO 주의 티커별 시작가/종료가/수익률.
+
+    Returns:
+        {ticker: {"start_price": float, "end_price": float,
+                  "return_pct": float, "mdd_avg": float}}
+    """
+    monday, sunday = get_week_range(year, week)
+    start_str = monday.isoformat()
+    end_str = sunday.isoformat()
+
+    con = get_connection()
+    try:
+        if tickers:
+            placeholders = ",".join(["?"] * len(tickers))
+            sql = f"""
+                SELECT ticker, date, price, mdd_52w
+                FROM portfolio_etf
+                WHERE date >= ? AND date <= ? AND ticker IN ({placeholders})
+                ORDER BY ticker, date
+            """
+            params = [start_str, end_str] + list(tickers)
+        else:
+            sql = """
+                SELECT ticker, date, price, mdd_52w
+                FROM portfolio_etf
+                WHERE date >= ? AND date <= ?
+                ORDER BY ticker, date
+            """
+            params = [start_str, end_str]
+        rows = con.execute(sql, params).fetchall()
+
+        result: dict = {}
+        for ticker, dt, price, mdd in rows:
+            entry = result.setdefault(ticker, {"prices": [], "mdds": []})
+            if price is not None:
+                entry["prices"].append((dt, price))
+            if mdd is not None:
+                entry["mdds"].append(mdd)
+
+        out = {}
+        for ticker, ent in result.items():
+            prices = ent["prices"]
+            mdds = ent["mdds"]
+            if not prices:
+                continue
+            prices.sort()
+            start_p = prices[0][1]
+            end_p = prices[-1][1]
+            ret = (end_p / start_p - 1) * 100 if start_p else None
+            out[ticker] = {
+                "start_price": start_p,
+                "end_price": end_p,
+                "return_pct": ret,
+                "mdd_avg": sum(mdds) / len(mdds) if mdds else None,
+                "n_days": len(prices),
+            }
+        return out
+    except Exception as e:
+        print(f"[period_analytics] get_weekly_portfolio_return 오류: {e}")
+        return {}
+    finally:
+        con.close()
+
+
+def get_weekly_action_count(year: int, week: int) -> int:
+    """action_log에서 해당 ISO 주의 이행 건수 (executed=1)"""
+    monday, sunday = get_week_range(year, week)
+    con = get_connection()
+    try:
+        row = con.execute("""
+            SELECT COUNT(*) FROM action_log
+            WHERE date >= ? AND date <= ? AND executed = 1
+        """, (monday.isoformat(), sunday.isoformat())).fetchone()
+        return row[0] if row else 0
+    except Exception:
+        return 0
+    finally:
+        con.close()
+
+
+# ──────────────────────────────────────────────────────────────────────
+# 8주 시계열
+# ──────────────────────────────────────────────────────────────────────
+
+def get_8week_indicator_series(
+    end_year: int,
+    end_week: int,
+    keywords: list[str],
+) -> list[dict]:
+    """
+    end_year-end_week 까지 직전 8주의 키워드별 평균 시계열.
+
+    Returns:
+        [
+          {"week": "2026-W10", "monday": "2026-03-02",
+           "VIX": 18.5, "HY_SPREAD": 2.9, ...},
+          ...
+          (총 8주, 최신이 마지막)
+        ]
+    """
+    out = []
+    cur_y, cur_w = end_year, end_week
+    weeks = []
+    for _ in range(8):
+        weeks.append((cur_y, cur_w))
+        cur_y, cur_w = get_prev_week(cur_y, cur_w)
+    weeks.reverse()  # 오래된 → 최신
+
+    for y, w in weeks:
+        avg_data = get_weekly_indicator_avg(y, w, keywords)
+        monday, _ = get_week_range(y, w)
+        row = {"week": f"{y}-W{w:02d}", "monday": monday.isoformat()}
+        for kw in keywords:
+            d = avg_data.get(kw)
+            row[kw] = d["avg"] if d else None
+        out.append(row)
+    return out
+
+
+# ──────────────────────────────────────────────────────────────────────
+# 통합 요약 (주간 탭 메인 진입점)
+# ──────────────────────────────────────────────────────────────────────
+
+def get_weekly_summary(
+    year: int,
+    week: int,
+    prev_compare: bool = True,
+) -> dict:
+    """
+    주간 탭의 모든 정보를 한 번에 수집하여 반환.
+
+    Args:
+        year, week    : ISO 주차
+        prev_compare  : True 시 직전 주 비교 데이터 포함
+
+    Returns:
+        {
+            "year": int, "week": int,
+            "monday": "YYYY-MM-DD", "sunday": "YYYY-MM-DD",
+            "indicators": {keyword: {avg, min, max, n}},
+            "regime": {label_freq, vix_avg, ...},
+            "portfolio": {ticker: {start, end, return_pct}},
+            "action_count": int,
+            "n_days_indicators": int,
+            "prev": {...} 또는 None,  # prev_compare=True 시
+            "delta_indicators": {keyword: {abs_delta, pct_delta}},
+        }
+    """
+    monday, sunday = get_week_range(year, week)
+
+    # 주요 지표만 빠르게 (8주 차트와 통일)
+    main_keywords = [
+        "VIX", "MOVE", "HY_SPREAD", "SAHM_RULE",
+        "TNX", "T10YIE", "DFII10", "T5YIE",
+        "GRID",  # Fear & Greed
+        "ATLANTA_WAGE", "NY_FED_EMPIRE", "PHILLY_FED_MFG", "CFNAI",
+    ]
+
+    indicators = get_weekly_indicator_avg(year, week, main_keywords)
+    regime = get_weekly_regime_distribution(year, week)
+    portfolio = get_weekly_portfolio_return(year, week)
+    action_count = get_weekly_action_count(year, week)
+
+    summary = {
+        "year": year,
+        "week": week,
+        "label": f"{year}-W{week:02d}",
+        "monday": monday.isoformat(),
+        "sunday": sunday.isoformat(),
+        "indicators": indicators,
+        "regime": regime,
+        "portfolio": portfolio,
+        "action_count": action_count,
+        "n_days_indicators": max(
+            (d.get("n", 0) for d in indicators.values()), default=0
+        ),
+    }
+
+    if prev_compare:
+        py, pw = get_prev_week(year, week)
+        prev_indicators = get_weekly_indicator_avg(py, pw, main_keywords)
+        prev_regime = get_weekly_regime_distribution(py, pw)
+
+        summary["prev"] = {
+            "year": py, "week": pw,
+            "label": f"{py}-W{pw:02d}",
+            "indicators": prev_indicators,
+            "regime": prev_regime,
+        }
+
+        # delta 계산
+        delta = {}
+        for kw, this in indicators.items():
+            prev = prev_indicators.get(kw)
+            if not prev or this["avg"] is None or prev["avg"] is None:
+                continue
+            abs_d = this["avg"] - prev["avg"]
+            pct_d = abs_d / prev["avg"] * 100 if prev["avg"] else None
+            delta[kw] = {"abs": abs_d, "pct": pct_d}
+        summary["delta_indicators"] = delta
+
+    return summary
+
+
+# ──────────────────────────────────────────────────────────────────────
+# 단독 실행 테스트 (스모크)
+# ──────────────────────────────────────────────────────────────────────
+
+if __name__ == "__main__":
+    today = date.today()
+    y, w = get_iso_week(today)
+    print(f"오늘 = {today} → ISO {y}-W{w:02d}")
+    monday, sunday = get_week_range(y, w)
+    print(f"주간 범위: {monday} ~ {sunday}")
+
+    print("\n=== 이번 주 지표 평균 (VIX/HY/SAHM) ===")
+    avg = get_weekly_indicator_avg(y, w, ["VIX", "HY_SPREAD", "SAHM_RULE"])
+    for kw, d in avg.items():
+        print(f"  {kw}: avg={d['avg']:.2f} (n={d['n']}, min={d['min']:.2f}, max={d['max']:.2f})")
+
+    print("\n=== 이번 주 레짐 분포 ===")
+    reg = get_weekly_regime_distribution(y, w)
+    print(f"  n_days = {reg['n_days']}")
+    print(f"  label_freq: {reg['label_freq']}")
+    print(f"  VIX avg = {reg['vix_avg']}")
+
+    print("\n=== 8주 VIX 시계열 ===")
+    series = get_8week_indicator_series(y, w, ["VIX", "HY_SPREAD"])
+    for row in series:
+        v = f"{row['VIX']:.2f}" if row['VIX'] is not None else "N/A"
+        h = f"{row['HY_SPREAD']:.2f}" if row['HY_SPREAD'] is not None else "N/A"
+        print(f"  {row['week']} ({row['monday']}): VIX={v}, HY={h}")
+
+    print("\n=== 통합 주간 요약 ===")
+    s = get_weekly_summary(y, w)
+    print(f"  주: {s['label']} ({s['monday']} ~ {s['sunday']})")
+    print(f"  지표 n_days: {s['n_days_indicators']}")
+    print(f"  레짐 n_days: {s['regime']['n_days']}")
+    print(f"  격발: {s['action_count']}건")
+    if "delta_indicators" in s:
+        print(f"  delta vs 직전주({s['prev']['label']}):")
+        for kw, d in s["delta_indicators"].items():
+            print(f"    {kw}: {d['abs']:+.2f} ({d['pct']:+.1f}%)")

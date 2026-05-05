@@ -27,6 +27,9 @@ from datetime import date
 
 from collect_all import collect_all
 from analyzers.regime import run_regime
+from analyzers.period_analytics import (
+    get_iso_week, get_weekly_summary, get_8week_indicator_series, get_week_range,
+)
 from database import load_latest, save_action_log, DB_PATH
 from config import PORTFOLIO_TICKERS, MDD_LEVELS, GEAR_STATES, SENTIMENT_THRESHOLDS
 
@@ -1327,14 +1330,209 @@ with tab_now:
 # ══════════════════════════════════════════════════════════════════
 
 with tab_week:
-    st.info("📅 주간 탭 — Phase 8-② 구현 예정 (1~2주 후)")
-    st.caption("이번 주 평균 vs 직전 주 비교 / 8주 시계열 / 4분면 좌표 (예정)")
-    st.markdown("""
-    **예정 컨텐츠**
-    - 이번 주 (W17): 4분면 좌표 / 평균 지표 / regime_log 빈도 / 격발 횟수
-    - 직전 주 (W16) 비교: 좌표 변화량 + 추세 속도 (Velocity)
-    - 8주 시계열 차트
-    """)
+    # ══════════════════════════════════════════════════════════════════
+    # (v4.8 Phase8②) 주간 탭 — 시계열 집계 + 전주 비교 + 8주 추세
+    # 4분면 좌표 시각화는 Phase 8-⑤에서 추가
+    # ══════════════════════════════════════════════════════════════════
+    today = date.today()
+    iso_y, iso_w = get_iso_week(today)
+    monday, sunday = get_week_range(iso_y, iso_w)
+
+    st.subheader(f"📅 이번 주: {iso_y}-W{iso_w:02d}  ({monday} ~ {sunday})")
+
+    try:
+        weekly = get_weekly_summary(iso_y, iso_w, prev_compare=True)
+    except Exception as e:
+        st.error(f"주간 집계 로드 실패: {e}")
+        weekly = None
+
+    if weekly is None or weekly.get("n_days_indicators", 0) == 0:
+        st.warning("⚠️ 이번 주 데이터 없음. collect_all 실행 또는 시간 경과를 기다려주세요.")
+    else:
+        prev = weekly.get("prev") or {}
+        delta = weekly.get("delta_indicators") or {}
+        ind = weekly.get("indicators") or {}
+
+        # ── ① 핵심 지표 5종 평균 + 직전 주 delta ──
+        st.markdown("### 📊 핵심 지표 (이번 주 평균 vs 직전 주)")
+
+        def _metric_card(col, label, kw, fmt="{:.2f}", unit=""):
+            this = ind.get(kw, {})
+            this_avg = this.get("avg")
+            d = delta.get(kw, {})
+            d_abs = d.get("abs")
+            with col:
+                if this_avg is None:
+                    st.metric(label=label, value="N/A")
+                else:
+                    val_str = fmt.format(this_avg) + unit
+                    delta_str = (
+                        f"{d_abs:+.2f}" if d_abs is not None else "—"
+                    )
+                    delta_color = "off" if d_abs is None else (
+                        "inverse" if kw in ("VIX", "MOVE", "HY_SPREAD", "SAHM_RULE")
+                        else "normal"
+                    )
+                    st.metric(label=label, value=val_str, delta=delta_str,
+                              delta_color=delta_color)
+
+        cols_a = st.columns(5)
+        _metric_card(cols_a[0], "VIX",          "VIX")
+        _metric_card(cols_a[1], "MOVE",         "MOVE")
+        _metric_card(cols_a[2], "HY 스프레드",   "HY_SPREAD", "{:.2f}", "%")
+        _metric_card(cols_a[3], "샴룰",          "SAHM_RULE")
+        _metric_card(cols_a[4], "Fear&Greed",   "GRID", "{:.0f}")
+
+        cols_b = st.columns(4)
+        _metric_card(cols_b[0], "10Y 금리",      "TNX",    "{:.2f}", "%")
+        _metric_card(cols_b[1], "10Y BEI",       "T10YIE", "{:.2f}", "%")
+        _metric_card(cols_b[2], "ATL_WAGE",      "ATLANTA_WAGE", "{:.1f}", "%")
+        _metric_card(cols_b[3], "CFNAI",         "CFNAI",  "{:+.2f}")
+
+        st.caption(
+            f"※ delta는 직전 주({prev.get('label', 'N/A')}) 평균 대비. "
+            f"이번 주 데이터: {weekly['n_days_indicators']}일 누적"
+        )
+
+        st.markdown("---")
+
+        # ── ② 레짐 라벨 분포 (이번 주 5거래일) ──
+        st.markdown("### 🚦 이번 주 레짐 분포")
+        regime_summary = weekly.get("regime", {})
+        label_freq = regime_summary.get("label_freq") or {}
+        macro_freq = regime_summary.get("macro_light_freq") or {}
+        weather_freq = regime_summary.get("vix_weather_freq") or {}
+        gear_freq = regime_summary.get("gear_state_freq") or {}
+        n_days = regime_summary.get("n_days", 0)
+
+        col_lr, col_mr, col_wr, col_gr = st.columns(4)
+        with col_lr:
+            st.markdown("**DEFCON 라벨**")
+            if not label_freq:
+                st.caption("데이터 없음")
+            else:
+                for lbl, cnt in sorted(label_freq.items(), key=lambda x: -x[1]):
+                    pct = cnt / n_days * 100 if n_days else 0
+                    st.caption(f"{lbl}: **{cnt}일** ({pct:.0f}%)")
+        with col_mr:
+            st.markdown("**거시 신호등**")
+            if not macro_freq:
+                st.caption("데이터 없음")
+            else:
+                emoji_map = {"green": "🟢 Green", "yellow": "🟡 Yellow",
+                             "yellow_deep": "🟡 심화", "red": "🔴 Red"}
+                for k, v in sorted(macro_freq.items(), key=lambda x: -x[1]):
+                    st.caption(f"{emoji_map.get(k, k)}: **{v}일**")
+        with col_wr:
+            st.markdown("**VIX 기상도**")
+            if not weather_freq:
+                st.caption("데이터 없음")
+            else:
+                emoji_map = {"cruise": "🟢 순항", "caution": "🟡 경계",
+                             "storm": "🔴 태풍", "counterattack": "🔵 반격"}
+                for k, v in sorted(weather_freq.items(), key=lambda x: -x[1]):
+                    st.caption(f"{emoji_map.get(k, k)}: **{v}일**")
+        with col_gr:
+            st.markdown("**기어 상태**")
+            if not gear_freq:
+                st.caption("데이터 없음")
+            else:
+                for k, v in sorted(gear_freq.items(), key=lambda x: -x[1]):
+                    st.caption(f"{k}: **{v}일**")
+
+        st.markdown("---")
+
+        # ── ③ 격발 횟수 + 시장 변동성 요약 ──
+        st.markdown("### ⚡ 이번 주 격발 + 변동성 요약")
+        col_e1, col_e2, col_e3, col_e4 = st.columns(4)
+        with col_e1:
+            st.metric("💢 격발 이행", f"{weekly['action_count']}건")
+        with col_e2:
+            v_avg = regime_summary.get("vix_avg")
+            v_max = regime_summary.get("vix_max")
+            st.metric(
+                "VIX 주간 (avg / max)",
+                f"{v_avg:.1f} / {v_max:.1f}" if v_avg is not None else "N/A",
+            )
+        with col_e3:
+            mdd_min = regime_summary.get("mdd_min")
+            st.metric(
+                "QQQ MDD 최저",
+                f"{mdd_min*100:+.1f}%" if mdd_min is not None else "N/A",
+            )
+        with col_e4:
+            st.metric("regime_log 누적", f"{n_days}일")
+
+        st.markdown("---")
+
+        # ── ④ 8주 시계열 차트 ──
+        st.markdown("### 📈 8주 시계열 추세")
+        try:
+            chart_keys = ["VIX", "MOVE", "HY_SPREAD"]
+            series = get_8week_indicator_series(iso_y, iso_w, chart_keys)
+
+            import pandas as _pd
+            df = _pd.DataFrame(series).set_index("week")
+            df = df[chart_keys]
+
+            valid_cols = [c for c in chart_keys if df[c].notna().sum() > 0]
+            if valid_cols:
+                # VIX, MOVE는 큰 값 / HY는 작은 값 — 별도 차트 나누기
+                vix_move_cols = [c for c in ["VIX", "MOVE"] if c in valid_cols]
+                if vix_move_cols:
+                    st.markdown("**VIX / MOVE (변동성)**")
+                    st.line_chart(df[vix_move_cols], height=240)
+                if "HY_SPREAD" in valid_cols:
+                    st.markdown("**HY 스프레드 (신용 환경)**")
+                    st.line_chart(df[["HY_SPREAD"]], height=200)
+            else:
+                st.caption("⚪ 시계열 데이터 부족")
+
+            st.caption(
+                f"※ 가장 오래된: {series[0]['week']} ({series[0]['monday']}) → "
+                f"최신: {series[-1]['week']} ({series[-1]['monday']})"
+            )
+        except Exception as e:
+            st.error(f"8주 시계열 차트 오류: {e}")
+
+        st.markdown("---")
+
+        # ── ⑤ 포트폴리오 ETF 주간 수익률 ──
+        st.markdown("### 💼 포트폴리오 ETF 주간 수익률")
+        port = weekly.get("portfolio") or {}
+        if not port:
+            st.caption("⚪ 이번 주 portfolio_etf 데이터 없음")
+        else:
+            import pandas as _pd
+            target_tickers = ["QLD", "RSSB", "EDV", "RSSY", "KMLM",
+                              "CTA", "GDE", "AVUV", "QQQ", "SPY"]
+            rows = []
+            for tk in target_tickers:
+                d = port.get(tk)
+                if not d:
+                    continue
+                ret = d.get("return_pct")
+                rows.append({
+                    "티커": tk,
+                    "주 시작": f"${d['start_price']:.2f}" if d.get("start_price") else "—",
+                    "주 종료": f"${d['end_price']:.2f}" if d.get("end_price") else "—",
+                    "주간 %": f"{ret:+.2f}%" if ret is not None else "—",
+                    "MDD avg": f"{d['mdd_avg']*100:.1f}%" if d.get("mdd_avg") else "—",
+                    "거래일": d.get("n_days", 0),
+                })
+            if rows:
+                df_port = _pd.DataFrame(rows)
+                st.dataframe(df_port, hide_index=True, width="stretch")
+            else:
+                st.caption("⚪ 표시할 ETF 없음")
+
+        st.markdown("---")
+
+        # ── ⑥ Phase 8-⑤ 안내 ──
+        st.info(
+            "🛰️ **4분면 좌표 (성장×인플레)** + **궤적 시각화**는 "
+            "Phase 8-⑤ (4분면 판단 시스템) 작업 시 본 탭 상단에 추가됩니다."
+        )
 
 with tab_month:
     st.info("🗓️ 월간 탭 — Phase 8-③ 구현 예정")
