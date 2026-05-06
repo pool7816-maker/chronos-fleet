@@ -941,6 +941,375 @@ def get_year_summary(year: int) -> dict:
 
 
 # ──────────────────────────────────────────────────────────────────────
+# 4분면 판단 시스템 — Phase 8-⑤
+#
+# 모델: All Weather 2축 (성장 × 인플레) + 다층 시각화 + 8-Phase 매핑
+# 가중치 초안: 백테스트 §22 + Claude/Gemini 합의 (3개월 검증 → 6개월 보강)
+# ──────────────────────────────────────────────────────────────────────
+
+# 각 지표별 점수 매핑 룰 — 단순 임계값 분기 (-1.0 ~ +1.0)
+# Phase 9 진입 시 12개월 z-score 정규화로 보강 예정
+INDICATOR_SCORE_RULES = {
+    # ── 성장 축 ─────────────────────────────────
+    "CFNAI": {
+        "axis": "growth", "weight": 0.25, "inverse": False,
+        "thresholds": [-0.7, 0.0, 0.3],   # 침체 / 평균이하 / 평균 / 가속
+        "scores":     [-1.0, -0.4, +0.3, +1.0],
+    },
+    "NY_FED_EMPIRE": {
+        "axis": "growth", "weight": 0.15, "inverse": False,
+        "thresholds": [-10.0, 0.0, 10.0],
+        "scores":     [-1.0, -0.3, +0.3, +1.0],
+    },
+    "PHILLY_FED_MFG": {
+        "axis": "growth", "weight": 0.15, "inverse": False,
+        "thresholds": [-10.0, 0.0, 10.0],
+        "scores":     [-1.0, -0.3, +0.3, +1.0],
+    },
+    "USSLIND": {
+        "axis": "growth", "weight": 0.15, "inverse": False,
+        "thresholds": [-1.0, 0.5, 1.5],   # CB LEI 일반 범위
+        "scores":     [-1.0, -0.3, +0.3, +1.0],
+    },
+    "ICSA": {
+        "axis": "growth", "weight": 0.20, "inverse": True,  # 실업급여 ↑ = 성장 ↓
+        "thresholds": [220_000, 270_000, 320_000],
+        "scores":     [+1.0, +0.3, -0.3, -1.0],   # inverse 적용된 결과
+    },
+
+    # ── 인플레 축 ────────────────────────────────
+    "T5YIE": {
+        "axis": "inflation", "weight": 0.25, "inverse": False,
+        "thresholds": [1.5, 2.0, 2.7],
+        "scores":     [-1.0, -0.3, +0.3, +1.0],
+    },
+    "T10YIE": {
+        "axis": "inflation", "weight": 0.20, "inverse": False,
+        "thresholds": [1.5, 2.0, 2.7],
+        "scores":     [-1.0, -0.3, +0.3, +1.0],
+    },
+    "PPIACO": {
+        "axis": "inflation", "weight": 0.20, "inverse": False,
+        # 절대값 기반 (Phase 9에서 YoY 변환 예정)
+        "thresholds": [240, 260, 280],
+        "scores":     [-1.0, -0.3, +0.3, +1.0],
+    },
+    "WTI": {
+        "axis": "inflation", "weight": 0.15, "inverse": False,
+        "thresholds": [60, 80, 100],
+        "scores":     [-1.0, -0.3, +0.3, +1.0],
+    },
+    "DFII10": {
+        "axis": "inflation", "weight": 0.10, "inverse": True,  # 실질금리 ↑ = 디스인플레
+        "thresholds": [0.5, 1.5, 2.5],
+        "scores":     [+1.0, +0.3, -0.3, -1.0],
+    },
+
+    # ── 양축 동시 (임금) ─────────────────────────
+    "ATLANTA_WAGE": {
+        "axis": "both",
+        "weight_growth": 0.10, "weight_inflation": 0.10, "inverse": False,
+        # 4.5%+ 인플레-임금 나선 / 3.0% 미만 임금 둔화 = 성장 약화
+        "thresholds": [3.0, 4.0, 4.5],
+        # 성장축: 임금↑ = 성장↑ (적정 범위까지)
+        "scores_growth":    [-0.5, +0.2, +0.5, 0.0],   # 4.5%+ 과열은 중립
+        # 인플레축: 임금↑ = 인플레↑
+        "scores_inflation": [-0.3, 0.0, +0.5, +1.0],
+    },
+}
+
+
+def _score_value(value, thresholds, scores):
+    """값을 임계 구간 점수로 매핑.
+    thresholds=[t1, t2, t3] / scores=[s0, s1, s2, s3]
+    value < t1: s0 / t1<=value<t2: s1 / t2<=value<t3: s2 / value>=t3: s3"""
+    if value is None:
+        return None
+    if value < thresholds[0]:
+        return scores[0]
+    if value < thresholds[1]:
+        return scores[1]
+    if value < thresholds[2]:
+        return scores[2]
+    return scores[3]
+
+
+def _get_latest_value(keyword: str, target_date: Optional[str] = None) -> Optional[float]:
+    """market_indicators에서 keyword의 최신값 (target_date 이전 가장 최근)"""
+    con = get_connection()
+    try:
+        if target_date:
+            row = con.execute("""
+                SELECT value FROM market_indicators
+                WHERE keyword=? AND date <= ?
+                ORDER BY date DESC LIMIT 1
+            """, (keyword, target_date)).fetchone()
+        else:
+            row = con.execute("""
+                SELECT value FROM market_indicators
+                WHERE keyword=?
+                ORDER BY date DESC LIMIT 1
+            """, (keyword,)).fetchone()
+        return row[0] if row else None
+    except Exception:
+        return None
+    finally:
+        con.close()
+
+
+def _get_avg_value(keyword: str, start_date: str, end_date: str) -> Optional[float]:
+    """market_indicators에서 keyword의 기간 평균"""
+    con = get_connection()
+    try:
+        row = con.execute("""
+            SELECT AVG(value) FROM market_indicators
+            WHERE keyword=? AND date >= ? AND date <= ?
+        """, (keyword, start_date, end_date)).fetchone()
+        return row[0] if row else None
+    except Exception:
+        return None
+    finally:
+        con.close()
+
+
+def compute_growth_score(
+    target_date: Optional[str] = None,
+    period_avg: Optional[tuple[str, str]] = None,
+) -> dict:
+    """
+    성장 점수 계산.
+    - target_date 단일 시점 (latest <= target_date)
+    - period_avg=(start, end) 기간 평균 — 주간/월간/분기/연간 전용
+
+    Returns: {"score": float -3~+3, "components": [{kw, value, score, weight}, ...]}
+    """
+    components = []
+    weighted_sum = 0.0
+    total_weight = 0.0
+
+    for kw, rule in INDICATOR_SCORE_RULES.items():
+        axis = rule.get("axis")
+        if axis not in ("growth", "both"):
+            continue
+
+        weight = rule.get("weight") if axis == "growth" else rule.get("weight_growth")
+        if not weight:
+            continue
+
+        if period_avg:
+            value = _get_avg_value(kw, period_avg[0], period_avg[1])
+        else:
+            value = _get_latest_value(kw, target_date)
+
+        if value is None:
+            continue
+
+        if axis == "both":
+            score = _score_value(value, rule["thresholds"], rule["scores_growth"])
+        else:
+            score = _score_value(value, rule["thresholds"], rule["scores"])
+
+        if score is None:
+            continue
+
+        weighted_sum += score * weight
+        total_weight += weight
+        components.append({
+            "keyword": kw, "value": value, "score": score, "weight": weight,
+        })
+
+    if total_weight == 0:
+        return {"score": None, "components": components, "n_used": 0}
+
+    # -1~+1 스케일 → -3~+3 으로 확장
+    score_norm = weighted_sum / total_weight * 3.0
+    return {
+        "score": score_norm,
+        "components": components,
+        "n_used": len(components),
+    }
+
+
+def compute_inflation_score(
+    target_date: Optional[str] = None,
+    period_avg: Optional[tuple[str, str]] = None,
+) -> dict:
+    """인플레 점수 계산 — compute_growth_score와 동일 패턴"""
+    components = []
+    weighted_sum = 0.0
+    total_weight = 0.0
+
+    for kw, rule in INDICATOR_SCORE_RULES.items():
+        axis = rule.get("axis")
+        if axis not in ("inflation", "both"):
+            continue
+
+        weight = rule.get("weight") if axis == "inflation" else rule.get("weight_inflation")
+        if not weight:
+            continue
+
+        if period_avg:
+            value = _get_avg_value(kw, period_avg[0], period_avg[1])
+        else:
+            value = _get_latest_value(kw, target_date)
+
+        if value is None:
+            continue
+
+        if axis == "both":
+            score = _score_value(value, rule["thresholds"], rule["scores_inflation"])
+        else:
+            score = _score_value(value, rule["thresholds"], rule["scores"])
+
+        if score is None:
+            continue
+
+        weighted_sum += score * weight
+        total_weight += weight
+        components.append({
+            "keyword": kw, "value": value, "score": score, "weight": weight,
+        })
+
+    if total_weight == 0:
+        return {"score": None, "components": components, "n_used": 0}
+
+    score_norm = weighted_sum / total_weight * 3.0
+    return {
+        "score": score_norm,
+        "components": components,
+        "n_used": len(components),
+    }
+
+
+def map_to_quadrant(growth: Optional[float], inflation: Optional[float]) -> Optional[str]:
+    """성장 + 인플레 점수 → Q1/Q2/Q3/Q4"""
+    if growth is None or inflation is None:
+        return None
+    if growth > 0 and inflation > 0:
+        return "Q1"   # 인플레 호황
+    if growth > 0 and inflation <= 0:
+        return "Q2"   # Goldilocks
+    if growth <= 0 and inflation <= 0:
+        return "Q3"   # 침체
+    return "Q4"        # 스태그
+
+
+# 4분면 → 8-Phase 후보 (인수인계 §24.4 매핑)
+QUADRANT_TO_PHASE = {
+    "Q1": ["③ 과열 경계", "④ 인플레 초입", "⑥ 스태그 초입"],
+    "Q2": ["① 초기 회복", "② 순항 확장 (Goldilocks)"],
+    "Q3": ["⑧ 침체 확정"],
+    "Q4": ["⑤ 인플레 심화", "⑦ 스태그 심화"],
+}
+
+QUADRANT_LABEL = {
+    "Q1": "Q1 — 인플레 호황 (Reflation)",
+    "Q2": "Q2 — 디스인플레 호황 (Goldilocks)",
+    "Q3": "Q3 — 디플레/침체",
+    "Q4": "Q4 — 스태그플레이션",
+}
+
+
+def map_quadrant_to_phase(quadrant: str, vix: Optional[float] = None,
+                            hy: Optional[float] = None) -> dict:
+    """4분면 + VIX/HY로 가장 가능성 높은 8-Phase 후보 좁히기"""
+    candidates = QUADRANT_TO_PHASE.get(quadrant, [])
+    primary = candidates[0] if candidates else None
+
+    # VIX/HY 기반 보정 (단순 휴리스틱)
+    if quadrant == "Q1" and hy is not None:
+        # HY 안정이면 ③ 과열 / HY 상승이면 ④⑥
+        if hy < 3.5:
+            primary = "③ 과열 경계"
+        elif hy < 4.5:
+            primary = "④ 인플레 초입"
+        else:
+            primary = "⑥ 스태그 초입"
+    elif quadrant == "Q2":
+        # VIX 낮으면 ② 순항, 높으면 ① 회복 (이전 위기 직후)
+        if vix is not None and vix < 18:
+            primary = "② 순항 확장 (Goldilocks)"
+        else:
+            primary = "① 초기 회복"
+    elif quadrant == "Q4" and hy is not None:
+        if hy >= 4.5:
+            primary = "⑦ 스태그 심화"
+        else:
+            primary = "⑤ 인플레 심화"
+
+    return {"primary": primary, "candidates": candidates}
+
+
+def get_quadrant_snapshot(
+    target_date: Optional[str] = None,
+    period_avg: Optional[tuple[str, str]] = None,
+    period_label: str = "현재",
+) -> dict:
+    """4분면 좌표 + 8-Phase + 시각화에 필요한 모든 데이터 통합"""
+    g = compute_growth_score(target_date, period_avg)
+    i = compute_inflation_score(target_date, period_avg)
+
+    growth = g["score"]
+    inflation = i["score"]
+    quadrant = map_to_quadrant(growth, inflation) if growth is not None and inflation is not None else None
+
+    # VIX/MOVE/HY (시각화 부속 정보)
+    if period_avg:
+        vix = _get_avg_value("VIX", *period_avg)
+        move = _get_avg_value("MOVE", *period_avg)
+        hy = _get_avg_value("HY_SPREAD", *period_avg)
+    else:
+        vix = _get_latest_value("VIX", target_date)
+        move = _get_latest_value("MOVE", target_date)
+        hy = _get_latest_value("HY_SPREAD", target_date)
+
+    # VIX 기상도 분류
+    vix_weather = None
+    if vix is not None:
+        if vix < 18:    vix_weather = "cruise"
+        elif vix < 25:  vix_weather = "caution"
+        elif vix < 35:  vix_weather = "danger"
+        else:           vix_weather = "storm"
+
+    # 변동성 강도 (VIX × MOVE 정규화 — 0.5 ~ 3.0 범위)
+    vol_strength = None
+    if vix is not None and move is not None:
+        # 평시 VIX 18 / MOVE 80 기준
+        vol_strength = ((vix / 18.0) ** 0.5 + (move / 80.0) ** 0.5) / 2
+
+    # 신용 환경 (HY 기준)
+    credit_state = None
+    if hy is not None:
+        if hy < 3.5:    credit_state = "green"
+        elif hy < 4.5:  credit_state = "yellow"
+        elif hy < 6.0:  credit_state = "yellow_deep"
+        else:           credit_state = "red"
+
+    # 8-Phase 매핑
+    phase_info = map_quadrant_to_phase(quadrant, vix, hy) if quadrant else {"primary": None, "candidates": []}
+
+    return {
+        "label": period_label,
+        "growth": growth,
+        "inflation": inflation,
+        "quadrant": quadrant,
+        "quadrant_label": QUADRANT_LABEL.get(quadrant, "데이터 부족") if quadrant else "데이터 부족",
+        "phase_primary": phase_info["primary"],
+        "phase_candidates": phase_info["candidates"],
+        "vix": vix,
+        "move": move,
+        "hy": hy,
+        "vix_weather": vix_weather,
+        "vol_strength": vol_strength,
+        "credit_state": credit_state,
+        "components_growth": g["components"],
+        "components_inflation": i["components"],
+        "n_growth": g["n_used"],
+        "n_inflation": i["n_used"],
+    }
+
+
+# ──────────────────────────────────────────────────────────────────────
 # 단독 실행 테스트 (스모크)
 # ──────────────────────────────────────────────────────────────────────
 

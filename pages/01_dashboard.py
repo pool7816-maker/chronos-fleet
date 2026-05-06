@@ -31,6 +31,8 @@ from analyzers.period_analytics import (
     get_iso_week, get_weekly_summary, get_8week_indicator_series, get_week_range,
     get_monthly_summary, get_12month_indicator_series,
     get_current_quarter, get_quarter_summary, get_year_summary,
+    get_quadrant_snapshot, QUADRANT_LABEL,
+    get_month_range, get_quarter_range, get_year_range,
 )
 from database import load_latest, save_action_log, DB_PATH
 from config import PORTFOLIO_TICKERS, MDD_LEVELS, GEAR_STATES, SENTIMENT_THRESHOLDS
@@ -47,6 +49,198 @@ def _get_skew_from_pc():
         return float(row[0]) if row and row[0] else None
     except Exception:
         return None
+
+
+# ════════════════════════════════════════════════════════════════════
+# (v4.8 Phase8⑤) 4분면 시각화 + 통합 패널 — 5탭 공용
+# ════════════════════════════════════════════════════════════════════
+
+def _render_quadrant_chart(growth, inflation, vix_weather, vol_strength,
+                            credit_state, label):
+    """plotly 4분면 산점도 — 5차원 정보 압축 시각화 (인터랙티브)"""
+    import plotly.graph_objects as go
+
+    # 점 색상 (VIX 기상도)
+    color_map = {
+        "cruise":        "#28a745",
+        "caution":       "#ffc107",
+        "danger":        "#fd7e14",
+        "storm":         "#dc3545",
+        "counterattack": "#0d6efd",
+    }
+    color = color_map.get(vix_weather, "#6c757d")
+
+    # 점 크기 (변동성 강도, 0.5~3.0 → 25~80)
+    size = max(25, min(80, (vol_strength or 1.0) * 30)) if vol_strength else 30
+
+    # 테두리 (신용 환경)
+    edge_map = {
+        "green":       "#155724",
+        "yellow":      "#856404",
+        "yellow_deep": "#d97706",
+        "red":         "#721c24",
+    }
+    edge_color = edge_map.get(credit_state, "#000000")
+    edge_width = 4 if credit_state in ("yellow_deep", "red") else 2.5
+
+    fig = go.Figure()
+
+    # 4분면 분할선
+    fig.add_hline(y=0, line=dict(color="gray", dash="dash", width=1), opacity=0.6)
+    fig.add_vline(x=0, line=dict(color="gray", dash="dash", width=1), opacity=0.6)
+
+    # 4분면 라벨 (텍스트 어노테이션)
+    quad_labels = [
+        ( 2.2,  2.2, "Q1: 인플레 호황<br>(③④⑥)"),
+        ( 2.2, -2.2, "Q2: Goldilocks<br>(①②)"),
+        (-2.2, -2.2, "Q3: 침체<br>(⑧)"),
+        (-2.2,  2.2, "Q4: 스태그<br>(⑤⑦)"),
+    ]
+    for x, y, text in quad_labels:
+        fig.add_annotation(
+            x=x, y=y, text=text, showarrow=False,
+            font=dict(size=11, color="rgba(80,80,80,0.45)"),
+            align="center",
+        )
+
+    # 좌표 점
+    if growth is not None and inflation is not None:
+        fig.add_trace(go.Scatter(
+            x=[growth], y=[inflation],
+            mode='markers+text',
+            marker=dict(
+                size=size, color=color,
+                line=dict(color=edge_color, width=edge_width),
+                opacity=0.85,
+            ),
+            text=[f"{label}<br>({growth:+.2f}, {inflation:+.2f})"],
+            textposition="top right",
+            textfont=dict(size=11, color="black"),
+            hovertemplate=(
+                f"<b>{label}</b><br>"
+                f"성장 점수: {growth:+.2f}<br>"
+                f"인플레 점수: {inflation:+.2f}<extra></extra>"
+            ),
+            showlegend=False,
+        ))
+
+    fig.update_layout(
+        title=dict(text=f"4분면 매크로 좌표 — {label}",
+                   font=dict(size=14)),
+        xaxis=dict(
+            title="← 성장 둔화      성장 점수      성장 가속 →",
+            range=[-3, 3], zeroline=False,
+            gridcolor="rgba(0,0,0,0.08)",
+        ),
+        yaxis=dict(
+            title="← 디스인플레     인플레 점수    인플레 가속 →",
+            range=[-3, 3], zeroline=False, scaleanchor="x", scaleratio=1,
+            gridcolor="rgba(0,0,0,0.08)",
+        ),
+        plot_bgcolor="white",
+        height=520,
+        margin=dict(l=60, r=30, t=50, b=50),
+    )
+
+    return fig
+
+
+def render_quadrant_panel(target_date=None, period_avg=None, period_label="현재"):
+    """4분면 좌표 + 8-Phase 매핑 + 컴포넌트 통합 패널 (모든 탭 공용)"""
+    snap = get_quadrant_snapshot(
+        target_date=target_date,
+        period_avg=period_avg,
+        period_label=period_label,
+    )
+
+    # 데이터 부족 안내
+    if snap["growth"] is None or snap["inflation"] is None:
+        st.warning(
+            f"⚠️ {period_label} 4분면 좌표 계산 불가 — "
+            f"성장 지표 {snap['n_growth']}개 / 인플레 {snap['n_inflation']}개 사용 가능"
+        )
+        return
+
+    col_chart, col_info = st.columns([1, 1])
+
+    with col_chart:
+        try:
+            fig = _render_quadrant_chart(
+                snap["growth"], snap["inflation"],
+                snap["vix_weather"], snap["vol_strength"],
+                snap["credit_state"], snap["label"],
+            )
+            st.plotly_chart(fig, width="stretch")
+        except Exception as e:
+            st.error(f"차트 렌더링 실패: {e}")
+            st.caption(f"좌표: ({snap['growth']:+.2f}, {snap['inflation']:+.2f}) → {snap['quadrant']}")
+
+    with col_info:
+        # 좌표 + 분면 + Phase
+        st.markdown(f"### 📍 {snap['quadrant_label']}")
+        col_g, col_i = st.columns(2)
+        with col_g:
+            st.metric("성장 점수", f"{snap['growth']:+.2f}",
+                      help="범위: -3 ~ +3 (12개 매크로 지표 가중 평균)")
+        with col_i:
+            st.metric("인플레 점수", f"{snap['inflation']:+.2f}")
+
+        if snap["phase_primary"]:
+            st.markdown(f"**8-Phase 추정**: {snap['phase_primary']}")
+            other = [p for p in snap["phase_candidates"]
+                     if p != snap["phase_primary"]]
+            if other:
+                st.caption(f"  (후보: {', '.join(other)})")
+
+        st.markdown("---")
+
+        # 5차원 시각 정보 범례
+        weather_label = {
+            "cruise": "🟢 순항 (VIX < 18)",
+            "caution": "🟡 경계 (18~25)",
+            "danger": "🟠 위험 (25~35)",
+            "storm": "🔴 태풍 (≥35)",
+            "counterattack": "🔵 반격",
+        }.get(snap["vix_weather"], "⚪ 미정")
+        credit_label = {
+            "green": "🟢 안정 (HY < 3.5%)",
+            "yellow": "🟡 경계 (3.5~4.5%)",
+            "yellow_deep": "🟡 심화 (4.5~6.0%)",
+            "red": "🔴 경색 (≥6.0%)",
+        }.get(snap["credit_state"], "⚪ 미정")
+
+        st.caption(f"**점 색상** (VIX 기상도): {weather_label}")
+        st.caption(f"**점 크기** (변동성): {snap['vol_strength']:.2f} "
+                   f"(VIX={snap['vix']:.1f} / MOVE={snap['move']:.1f})"
+                   if snap["vol_strength"] else "**점 크기**: 데이터 부족")
+        st.caption(f"**점 테두리** (신용 환경): {credit_label}"
+                   f"  HY={snap['hy']:.2f}%" if snap["hy"] is not None else credit_label)
+
+        st.caption(
+            f"※ 사용 지표: 성장 {snap['n_growth']}개 / 인플레 {snap['n_inflation']}개"
+        )
+
+    # 컴포넌트 상세 (expander)
+    with st.expander(f"🔬 {period_label} 컴포넌트 상세 (각 지표 점수 기여도)"):
+        col_cg, col_ci = st.columns(2)
+        with col_cg:
+            st.markdown("**성장 축**")
+            for c in snap["components_growth"]:
+                bar = "▰" * int(abs(c["score"]) * 5) or "·"
+                sign = "+" if c["score"] >= 0 else "-"
+                st.caption(
+                    f"{c['keyword']:>16s} | val={c['value']:>9.2f} | "
+                    f"score={c['score']:+.2f} {sign}{bar} (w={c['weight']})"
+                )
+        with col_ci:
+            st.markdown("**인플레 축**")
+            for c in snap["components_inflation"]:
+                bar = "▰" * int(abs(c["score"]) * 5) or "·"
+                sign = "+" if c["score"] >= 0 else "-"
+                st.caption(
+                    f"{c['keyword']:>16s} | val={c['value']:>9.2f} | "
+                    f"score={c['score']:+.2f} {sign}{bar} (w={c['weight']})"
+                )
 
 # ── 30분 자동 갱신 ───────────────────────────
 st_autorefresh(interval=30 * 60 * 1000, key="dashboard_refresh")
@@ -148,6 +342,16 @@ tab_now, tab_week, tab_month, tab_quarter, tab_year = st.tabs([
 ])
 
 with tab_now:
+    # ══════════════════════════════════════════════
+    # (v4.8 Phase8⑤) 4분면 좌표 — 현재 시점
+    # ══════════════════════════════════════════════
+    st.markdown("### 🛰️ 4분면 매크로 좌표 (현재 시점)")
+    try:
+        render_quadrant_panel(period_label="현재 (Latest)")
+    except Exception as _qe:
+        st.error(f"4분면 패널 오류: {_qe}")
+    st.markdown("---")
+
     # ══════════════════════════════════════════════
     # ① DEFCON 상태판
     # ══════════════════════════════════════════════
@@ -1342,6 +1546,17 @@ with tab_week:
 
     st.subheader(f"📅 이번 주: {iso_y}-W{iso_w:02d}  ({monday} ~ {sunday})")
 
+    # ── (v4.8 Phase8⑤) 주간 평균 4분면 좌표 ──
+    st.markdown("### 🛰️ 4분면 매크로 좌표 (이번 주 평균)")
+    try:
+        render_quadrant_panel(
+            period_avg=(monday.isoformat(), sunday.isoformat()),
+            period_label=f"{iso_y}-W{iso_w:02d}",
+        )
+    except Exception as _qe:
+        st.error(f"4분면 패널 오류: {_qe}")
+    st.markdown("---")
+
     try:
         weekly = get_weekly_summary(iso_y, iso_w, prev_compare=True)
     except Exception as e:
@@ -1544,6 +1759,18 @@ with tab_month:
     cur_y, cur_m = today_m.year, today_m.month
 
     st.subheader(f"🗓️ 이번 달: {cur_y}-{cur_m:02d}")
+
+    # ── (v4.8 Phase8⑤) 월간 평균 4분면 좌표 ──
+    st.markdown("### 🛰️ 4분면 매크로 좌표 (이번 달 평균)")
+    try:
+        _m_first, _m_last = get_month_range(cur_y, cur_m)
+        render_quadrant_panel(
+            period_avg=(_m_first.isoformat(), _m_last.isoformat()),
+            period_label=f"{cur_y}-{cur_m:02d}",
+        )
+    except Exception as _qe:
+        st.error(f"4분면 패널 오류: {_qe}")
+    st.markdown("---")
 
     try:
         monthly = get_monthly_summary(cur_y, cur_m, prev_compare=True)
@@ -1754,6 +1981,18 @@ with tab_quarter:
 
     st.subheader(f"📆 이번 분기: {cur_qy}-Q{cur_qq}")
 
+    # ── (v4.8 Phase8⑤) 분기 평균 4분면 좌표 ──
+    st.markdown("### 🛰️ 4분면 매크로 좌표 (분기 누적 평균)")
+    try:
+        _q_first, _q_last = get_quarter_range(cur_qy, cur_qq)
+        render_quadrant_panel(
+            period_avg=(_q_first.isoformat(), _q_last.isoformat()),
+            period_label=f"{cur_qy}-Q{cur_qq}",
+        )
+    except Exception as _qe:
+        st.error(f"4분면 패널 오류: {_qe}")
+    st.markdown("---")
+
     try:
         qsum = get_quarter_summary(cur_qy, cur_qq)
     except Exception as e:
@@ -1863,6 +2102,18 @@ with tab_year:
     cur_year = today_y.year
 
     st.subheader(f"📊 이번 연도: {cur_year} (YTD)")
+
+    # ── (v4.8 Phase8⑤) 연간 평균 4분면 좌표 ──
+    st.markdown("### 🛰️ 4분면 매크로 좌표 (YTD 평균)")
+    try:
+        _y_first, _y_last = get_year_range(cur_year)
+        render_quadrant_panel(
+            period_avg=(_y_first.isoformat(), _y_last.isoformat()),
+            period_label=f"{cur_year} YTD",
+        )
+    except Exception as _qe:
+        st.error(f"4분면 패널 오류: {_qe}")
+    st.markdown("---")
 
     try:
         ysum = get_year_summary(cur_year)
