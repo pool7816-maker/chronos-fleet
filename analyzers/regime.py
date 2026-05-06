@@ -3195,6 +3195,55 @@ def run_regime() -> dict:
 
 
 # ──────────────────────────────────────────────
+# ★ v4.8 Phase 8-⑦ — 회고 판정 (regime_log + period_snapshot 시점 조회)
+# ──────────────────────────────────────────────
+
+def get_regime_at(date_str: str | None = None,
+                   include_quadrant: bool = True) -> dict | None:
+    """
+    임의 시점의 regime 판정 결과를 회고적으로 조회.
+
+    핵심 원칙:
+        - 새 판정 X (이미 매일 collect_all에서 자동 저장된 결과 활용)
+        - regime_log + period_snapshot 두 테이블에서 dict 복원
+        - run_regime()과 동등한 인터페이스 (action_items / hysteresis 등 그대로)
+
+    Args:
+        date_str         : 'YYYY-MM-DD' 또는 None(오늘 = run_regime 라이브)
+        include_quadrant : True면 4분면 좌표(period_snapshot)도 합치기
+
+    Returns:
+        dict (run_regime과 동일 구조 + 'quadrant_snapshot' 키 추가)
+        또는 None (해당 날짜에 데이터 없음)
+
+    Phase 9-④ 주간 회고 평가:
+        for d in week_dates:
+            r = get_regime_at(d)
+            label_freq[r['label']] += 1
+            ...
+    """
+    from datetime import date as _date
+    from database import load_regime_at, get_period_snapshot_at
+
+    target = date_str or _date.today().isoformat()
+
+    # 1. regime_log 조회
+    regime = load_regime_at(target)
+    if regime is None:
+        # 오늘이고 아직 저장 안 됐다면 라이브 호출 fallback
+        if date_str is None or date_str == _date.today().isoformat():
+            return run_regime()
+        return None
+
+    # 2. period_snapshot 합치기 (선택)
+    if include_quadrant:
+        snap = get_period_snapshot_at(target)
+        regime["quadrant_snapshot"] = snap   # None일 수 있음 (그날 좌표 미저장)
+
+    return regime
+
+
+# ──────────────────────────────────────────────
 # ★ v4.0: gear_state 조회
 # ──────────────────────────────────────────────
 

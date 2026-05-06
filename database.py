@@ -923,6 +923,114 @@ def get_latest_period_snapshot() -> dict | None:
     return rows[0] if rows else None
 
 
+def get_period_snapshot_at(date_str: str) -> dict | None:
+    """
+    Phase 8-⑦ 회고 모드 — 특정 날짜의 4분면 스냅샷 조회.
+
+    Args:
+        date_str : 'YYYY-MM-DD'
+
+    Returns:
+        load_period_snapshots와 동일 dict 또는 None (해당 날짜 없음)
+    """
+    rows = load_period_snapshots(start_date=date_str, end_date=date_str)
+    return rows[0] if rows else None
+
+
+def load_regime_at(date_str: str) -> dict | None:
+    """
+    Phase 8-⑦ 회고 모드 — 특정 날짜의 regime_log 결과 dict 형태로 복원.
+
+    실시간 run_regime() 호출과 동등한 dict 구조를 반환하여
+    "그날 시스템이 어떤 판정을 했는가"를 회고적으로 조회.
+
+    Args:
+        date_str : 'YYYY-MM-DD'
+
+    Returns:
+        {date, priority, label, active_rule, qqq_mdd, vix, vix_weather,
+         move, hy_spread, sahm, action_items, gear_state, ...} 또는 None
+    """
+    import json as _json
+    con = get_connection()
+    try:
+        row = con.execute("""
+            SELECT date, priority, label, active_rule,
+                   qqq_mdd, vix, vix_ma5, vix_weather,
+                   move, hy_spread, ig_spread, sahm, real_rate,
+                   t10y2y, tnx, skew, pc_equity,
+                   fear_greed, usdkrw_zscore,
+                   qqq_sma20_status, qqq_sma60_status,
+                   macro_light, gear_state, action_items
+            FROM regime_log
+            WHERE date=? LIMIT 1
+        """, (date_str,)).fetchone()
+        con.close()
+    except Exception as e:
+        print(f"[database] load_regime_at 오류: {e}")
+        try: con.close()
+        except Exception: pass
+        return None
+
+    if not row:
+        return None
+
+    try:
+        ai = _json.loads(row[23]) if row[23] else []
+    except Exception:
+        ai = []
+
+    return {
+        "date":             row[0],
+        "priority":         row[1],
+        "label":            row[2],
+        "active_rule":      row[3],
+        "qqq_mdd":          row[4],
+        "vix":              row[5],
+        "vix_ma5":          row[6],
+        "vix_weather":      row[7],
+        "move":             row[8],
+        "hy_spread":        row[9],
+        "ig_spread":        row[10],
+        "sahm":             row[11],
+        "real_rate":        row[12],
+        "t10y2y":           row[13],
+        "tnx":              row[14],
+        "skew":             row[15],
+        "pc_equity":        row[16],
+        "fear_greed":       row[17],
+        "usdkrw_zscore":    row[18],
+        "qqq_sma20_status": row[19],
+        "qqq_sma60_status": row[20],
+        "macro_light":      row[21],
+        "gear_state":       row[22],
+        "action_items":     ai,
+        "_replay":          True,    # 회고 모드 표식
+    }
+
+
+def list_regime_dates(start_date: str | None = None,
+                       end_date: str | None = None) -> list[str]:
+    """regime_log에 저장된 날짜 리스트 (회고 datepicker 옵션 채움용)"""
+    con = get_connection()
+    try:
+        if start_date and end_date:
+            rows = con.execute(
+                "SELECT date FROM regime_log WHERE date >= ? AND date <= ? "
+                "ORDER BY date DESC",
+                (start_date, end_date),
+            ).fetchall()
+        else:
+            rows = con.execute(
+                "SELECT date FROM regime_log ORDER BY date DESC"
+            ).fetchall()
+        return [r[0] for r in rows]
+    except Exception:
+        return []
+    finally:
+        con.close()
+
+
 def migrate_portfolio_etf():
     """
     portfolio_etf 테이블에 mdd_52w 컬럼을 추가한다.
