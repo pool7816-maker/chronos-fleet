@@ -308,6 +308,10 @@ move_band    = regime.get("move_band", {
     "move": None, "tlt_1m": None, "current_rssb": 20.0, "target_rssb_pct": 20.0,
     "reason": "", "label": "MOVE 밴드 데이터 없음",
 })
+inflation_special = regime.get("inflation_special", {
+    "stage": "off", "label": "§INFLATION 데이터 없음", "reason": "",
+    "kmlm_max": 0.14, "gde_max": 0.14, "inputs": {},
+})
 tlh          = regime.get("tlh", {
     "active": False, "suppressed_by_war": False,
     "candidates": [], "threshold_krw": 2_500_000, "portfolio_krw": 0.0,
@@ -928,6 +932,41 @@ with tab_now:
                 pass
         if mb.get("reason"):
             st.caption(mb["reason"])
+
+    # ── (v4.8 옵션 B-④) 인플레 특수 기동 (§INFLATION_SPECIAL) 패널 ──
+    st.subheader("🔥 인플레 특수 기동 (§INFLATION_SPECIAL)")
+    col_is_badge, col_is_detail = st.columns([1, 2])
+    with col_is_badge:
+        is_stage = inflation_special.get("stage", "off")
+        if is_stage == "active":
+            st.error(inflation_special["label"])
+        elif is_stage == "pre_alert":
+            st.warning(inflation_special["label"])
+        else:
+            st.success(inflation_special["label"])
+    with col_is_detail:
+        ins = inflation_special.get("inputs") or {}
+        kmlm_max = inflation_special.get("kmlm_max", 0.14) * 100
+        gde_max = inflation_special.get("gde_max", 0.14) * 100
+        # 트리거 입력 표시 (없으면 N/A)
+        def _fmt_pct(v): return f"{v*100:+.1f}%" if v is not None else "N/A"
+        def _fmt_yld(v): return f"{v:.2f}%" if v is not None else "N/A"
+        st.caption(
+            f"T10YIE: **{_fmt_yld(ins.get('t10yie'))}** (트리거 >2.5%)  |  "
+            f"WTI 1M: **{_fmt_pct(ins.get('wti_1m'))}** (트리거 >+15%)"
+        )
+        st.caption(
+            f"SPY 1M: {_fmt_pct(ins.get('spy_1m'))}  |  "
+            f"TLT 1M: {_fmt_pct(ins.get('tlt_1m'))}  |  "
+            f"GLD 1M: {_fmt_pct(ins.get('gld_1m'))}  |  "
+            f"KMLM 1M: {_fmt_pct(ins.get('kmlm_1m'))}"
+        )
+        st.caption(
+            f"**KMLM Max: {kmlm_max:.0f}%  |  GDE Max: {gde_max:.0f}%** "
+            f"(평시 14% / 6-a 17% / 6-b 20%)"
+        )
+        if inflation_special.get("reason"):
+            st.caption(f"📝 {inflation_special['reason']}")
 
     # ── 상시 세금 추수 (§2-F TLH) 패널 ──
     st.subheader("💰 상시 세금 추수 (§2-F Opportunistic TLH)")

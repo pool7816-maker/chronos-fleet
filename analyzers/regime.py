@@ -3054,6 +3054,54 @@ def run_regime() -> dict:
     # ── ★ v4.7: Yellow 스냅샷 판정 (§2-B) ─────
     ammo_snap = _judge_ammo_snapshot(macro_light, qqq_mdd, today)
 
+    # ── ★ v4.8 옵션 B-③: 인플레 특수 기동 자동 판정 (§INFLATION_SPECIAL) ──
+    # 데이터 조달:
+    #   T10YIE / WTI_1M / GLD_1M: market_indicators 직접 조회
+    #   SPY_1M / KMLM_1M: portfolio_etf.ret_1m (% → /100 decimal 변환)
+    #   TLT_1M: _get_tlt_1m() % → /100 decimal 변환
+    def _fetch_decimal(keyword: str) -> float | None:
+        try:
+            con = sqlite3.connect(DB_PATH)
+            r = con.execute(
+                "SELECT value FROM market_indicators WHERE keyword=? "
+                "ORDER BY date DESC LIMIT 1", (keyword,)
+            ).fetchone()
+            con.close()
+            return float(r[0]) if r and r[0] is not None else None
+        except Exception:
+            return None
+
+    def _fetch_etf_ret_1m_decimal(ticker: str) -> float | None:
+        """portfolio_etf.ret_1m (% 단위) → decimal 변환"""
+        try:
+            con = sqlite3.connect(DB_PATH)
+            r = con.execute(
+                "SELECT ret_1m FROM portfolio_etf WHERE ticker=? "
+                "AND ret_1m IS NOT NULL ORDER BY date DESC LIMIT 1",
+                (ticker,),
+            ).fetchone()
+            con.close()
+            if r and r[0] is not None:
+                return float(r[0]) / 100.0   # % → decimal
+            return None
+        except Exception:
+            return None
+
+    _t10yie  = _fetch_decimal("T10YIE")
+    _wti_1m  = _fetch_decimal("WTI_1M")        # 이미 decimal
+    _gld_1m  = _fetch_decimal("GLD_1M")        # 이미 decimal
+    _spy_1m  = _fetch_etf_ret_1m_decimal("SPY")
+    _kmlm_1m = _fetch_etf_ret_1m_decimal("KMLM")
+    _tlt_1m_pct = _get_tlt_1m()                 # % 단위 반환
+    _tlt_1m  = (_tlt_1m_pct / 100.0) if _tlt_1m_pct is not None else None
+
+    inflation_special = _judge_inflation_special(
+        _t10yie, _wti_1m, _spy_1m, _tlt_1m, _gld_1m, _kmlm_1m,
+    )
+    hysteresis["INFLATION_SPECIAL"] = (
+        "ACTIVE" if inflation_special["stage"] != "off" else "INACTIVE"
+    )
+
     # ── ★ v4.7: 팩터 순환 기동 판정 (§2-H) — priority 결정 후 실행 ──
     factor_rotation = _judge_factor_rotation(priority, today)
     # 스위칭 발동 시 factor_position 테이블 갱신 (switched_at = 오늘)
@@ -3089,6 +3137,7 @@ def run_regime() -> dict:
         hourglass,
         whipsaw,
         move_band,
+        inflation_special,   # v4.8 옵션 B-④
     )
     
     # ── 결과 딕셔너리 ──────────────────────────
@@ -3130,6 +3179,7 @@ def run_regime() -> dict:
         "crisis_alpha":      crisis_alpha,       # ★ v4.7 Phase5-① (§2-D)
         "move_band":         move_band,          # ★ v4.7 (§4-1)
         "ammo_snapshot":     ammo_snap,          # ★ v4.7 (§2-B)
+        "inflation_special": inflation_special,  # ★ v4.8 옵션 B (§INFLATION 6-a/6-b)
         "mdd_alert":         mdd_alert,          # ★ v4.0 (-15% 경보)
         "action_items":      action_items,
         "hysteresis":        hysteresis,
