@@ -1996,7 +1996,60 @@ def _calc_qqq_mdd() -> float | None:
 #   v4.1  2026-04-10  [BUG FIX] 본대 1차 격발 시 Green Light → QLD 체급 미적용 버그 수정
 #                     [BUG FIX] priority==0 WATCH 지시에 거시 신호등 연동 설명 추가
 #                     [BUG FIX] priority==3 standby 분기에서 선발대/본대 무기 혼동 버그 수정
+#   v4.8  2026-05-06  [OPTION B-②] 평시 분기 자산별 정적 Max + 동적 룰 정밀화
+#                     [BUG FIX] QLD §2-C #1 Let Run 룰 무시 문제 해결
 # ══════════════════════════════════════════════════════════════════════
+
+
+# ──────────────────────────────────────────────────────────────────────
+# v4.8 옵션 B-② — 자산별 동적 밴드 헬퍼 (평시 매매 지시용)
+# ──────────────────────────────────────────────────────────────────────
+
+def _get_asset_band(
+    ticker: str,
+    asset_cfg: dict,
+    inflation_state: str = "off",
+    hourglass_active: bool = False,
+) -> tuple[float, float, str]:
+    """
+    티커 + 동적 룰 → (min_pct, max_pct, max_label)
+
+    Args:
+        ticker: 자산 티커
+        asset_cfg: PORTFOLIO_TICKERS 단일 항목
+        inflation_state: "off" / "pre_alert" (6-a) / "active" (6-b)
+        hourglass_active: §HOURGLASS 모래시계 활성 여부
+
+    Returns:
+        (min_pct, max_pct, max_label)
+        - min_pct, max_pct: 0.0 ~ 1.0 (decimal)
+        - max_label: 어떤 룰이 max를 결정했는지 한 줄 설명
+    """
+    min_pct = asset_cfg.get("min", 0.07)
+    max_pct = asset_cfg.get("max", 0.14)
+    max_label = "정상"
+
+    # 1. §HOURGLASS 모래시계 활성 (QLD 15% / RSSY 15%)
+    if hourglass_active:
+        hg_max = asset_cfg.get("max_hourglass")
+        if hg_max is not None:
+            max_pct = hg_max
+            max_label = "§HOURGLASS 모래시계 활성"
+
+    # 2. §INFLATION_SPECIAL — KMLM/GDE 동적 확장
+    if ticker in ("KMLM", "GDE"):
+        if inflation_state == "active":
+            full = asset_cfg.get("max_inflation_full")
+            if full is not None:
+                max_pct = full
+                max_label = "§INFLATION 6-b 본 발동"
+        elif inflation_state == "pre_alert":
+            pre = asset_cfg.get("max_inflation_pre")
+            if pre is not None:
+                max_pct = pre
+                max_label = "§INFLATION 6-a 사전 경보"
+
+    return min_pct, max_pct, max_label
 
 
 def _build_action_items(priority: int, qqq_mdd: float | None,
@@ -2011,7 +2064,8 @@ def _build_action_items(priority: int, qqq_mdd: float | None,
                          factor_rotation: dict | None = None,
                          hourglass: dict | None = None,
                          whipsaw: dict | None = None,
-                         move_band: dict | None = None) -> list:
+                         move_band: dict | None = None,
+                         inflation_special: dict | None = None) -> list:
     """
     현재 레짐 판정 결과를 바탕으로 매매 지시서 리스트를 생성.
 
@@ -2576,24 +2630,78 @@ def _build_action_items(priority: int, qqq_mdd: float | None,
                 "weapon": "QQQ",
             })
 
-    # ── priority == 4: 평시 밴드 리밸런싱 ────────────────────────────
+    # ── priority == 4: 평시 밴드 리밸런싱 (v4.8 옵션 B-② 정밀화) ─────────
+    # 변경점:
+    #   ① 자산별 정적 Max/Min 사용 (PORTFOLIO_TICKERS의 min/max 필드)
+    #   ② QLD 특수 처리: §2-C #1 Let Run + §2-E 컷로스 (40%까지 매도 X)
+    #   ③ §HOURGLASS / §INFLATION_SPECIAL 동적 max 반영 (_get_asset_band)
     else:
+        # 동적 룰 상태
+        hg_active = bool(hourglass and hourglass.get("active"))
+        infl_state = (inflation_special or {}).get("stage", "off")
+
         for ticker, t_pct in target.items():
             c_pct = holdings.get(ticker, t_pct)
-            band  = 5.0
-            diff  = c_pct - t_pct
-            if diff > band:
+            asset_cfg = next(
+                (a for a in PORTFOLIO_TICKERS if a["ticker"] == ticker),
+                None,
+            )
+            if not asset_cfg:
+                continue
+
+            min_dec, max_dec, max_label = _get_asset_band(
+                ticker, asset_cfg, infl_state, hg_active
+            )
+            min_pct = min_dec * 100
+            max_pct = max_dec * 100
+
+            # ★ QLD 특수 처리 (§2-C #1 Let Run + §2-E 컷로스) ─────────────
+            if ticker == "QLD":
+                cls = (cutloss or {}).get("status", "ok")
+                if cls == "cutloss_2":
+                    items.append({
+                        "action": "SELL", "ticker": "QLD",
+                        "target_pct": 20.0, "current_pct": round(c_pct, 1),
+                        "reason": "§2-E QLD 컷로스 2차 — QQQ 120일선 붕괴 → 20% 축소",
+                        "weapon": "SGOV",
+                    })
+                elif cls == "cutloss_1":
+                    items.append({
+                        "action": "SELL", "ticker": "QLD",
+                        "target_pct": 30.0, "current_pct": round(c_pct, 1),
+                        "reason": "§2-E QLD 컷로스 1차 — QQQ 60일선 붕괴 → 30% 축소",
+                        "weapon": "SGOV",
+                    })
+                elif c_pct > max_pct:
+                    items.append({
+                        "action": "SELL", "ticker": "QLD",
+                        "target_pct": max_pct, "current_pct": round(c_pct, 1),
+                        "reason": f"§2-E QLD Hard Cap {max_pct:.0f}% 초과 ({max_label}) → 상한 복귀",
+                        "weapon": "SGOV",
+                    })
+                elif c_pct < min_pct:
+                    items.append({
+                        "action": "BUY", "ticker": "QLD",
+                        "target_pct": t_pct, "current_pct": round(c_pct, 1),
+                        "reason": f"§2-C #1 QLD Min {min_pct:.0f}% 미달 → 목표 비중 복귀",
+                        "weapon": "QLD",
+                    })
+                # 그 외 평시: Let Run — 매매 지시 미생성 (방법론 §2-C #1)
+                continue
+
+            # 다른 자산: 자산별 max/min 기반 ────────────────────────────
+            if c_pct > max_pct:
                 items.append({
                     "action": "SELL", "ticker": ticker,
-                    "target_pct": t_pct, "current_pct": round(c_pct, 1),
-                    "reason": f"밴드 이탈 (+{diff:.1f}%) → 목표 비중 복귀",
+                    "target_pct": max_pct, "current_pct": round(c_pct, 1),
+                    "reason": f"{ticker} Max {max_pct:.0f}% 초과 ({max_label}) → 상한 복귀",
                     "weapon": "SGOV",
                 })
-            elif diff < -band:
+            elif c_pct < min_pct:
                 items.append({
                     "action": "BUY", "ticker": ticker,
                     "target_pct": t_pct, "current_pct": round(c_pct, 1),
-                    "reason": f"밴드 이탈 ({diff:.1f}%) → 목표 비중 복귀",
+                    "reason": f"{ticker} Min {min_pct:.0f}% 미달 → 목표 비중 복귀",
                     "weapon": ticker,
                 })
 
