@@ -102,14 +102,30 @@ MARKET_TICKERS = [
 # ──────────────────────────────────────────────
 
 PORTFOLIO_TICKERS = [
-    {"ticker": "QLD",  "weight": 0.20, "label_kr": "나스닥 2x 레버리지"},
-    {"ticker": "RSSB", "weight": 0.20, "label_kr": "주식+채권 스태킹"},
-    {"ticker": "EDV",  "weight": 0.10, "label_kr": "초장기 국채"},
-    {"ticker": "RSSY", "weight": 0.10, "label_kr": "캐리"},
-    {"ticker": "KMLM", "weight": 0.10, "label_kr": "추세추종"},
-    {"ticker": "CTA",  "weight": 0.10, "label_kr": "추세추종+캐리"},
-    {"ticker": "GDE",  "weight": 0.10, "label_kr": "주식+금"},
-    {"ticker": "AVUV", "weight": 0.10, "label_kr": "소형가치주"},
+    # ── v4.8 옵션 B-① 자산별 정적 밴드 + 동적 룰 ────────────────
+    # min/max: 평시 정상 밴드 (인수인계 §1 핵심 포트폴리오 표)
+    # survival: §0 절대 헌법 #1 절대 생존 5% (RSSB만 10%)
+    # max_inflation_pre: §INFLATION_SPECIAL 6-a 사전 경보 (T10YIE>2.5% AND WTI 1M>+15%)
+    # max_inflation_full: §INFLATION_SPECIAL 6-b 본 발동 (SPY+TLT 1M↓ AND GLD/KMLM 1M+)
+    # max_hourglass: §HOURGLASS 모래시계 활성 시 RSSY 15% / QLD 15%
+    {"ticker": "QLD",  "weight": 0.20, "min": 0.15, "max": 0.40,
+     "max_hourglass": 0.15, "survival": 0.05, "label_kr": "나스닥 2x 레버리지"},
+    {"ticker": "RSSB", "weight": 0.20, "min": 0.16, "max": 0.25,
+     "survival": 0.10, "label_kr": "주식+채권 스태킹"},
+    {"ticker": "EDV",  "weight": 0.10, "min": 0.07, "max": 0.14,
+     "survival": 0.05, "label_kr": "초장기 국채"},
+    {"ticker": "RSSY", "weight": 0.10, "min": 0.07, "max": 0.14,
+     "max_hourglass": 0.15, "survival": 0.05, "label_kr": "캐리"},
+    {"ticker": "KMLM", "weight": 0.10, "min": 0.07, "max": 0.14,
+     "max_inflation_pre": 0.17, "max_inflation_full": 0.20,
+     "survival": 0.05, "label_kr": "추세추종"},
+    {"ticker": "CTA",  "weight": 0.10, "min": 0.07, "max": 0.14,
+     "survival": 0.05, "label_kr": "추세추종+캐리"},
+    {"ticker": "GDE",  "weight": 0.10, "min": 0.07, "max": 0.14,
+     "max_inflation_pre": 0.17, "max_inflation_full": 0.20,
+     "survival": 0.05, "label_kr": "주식+금"},
+    {"ticker": "AVUV", "weight": 0.10, "min": 0.07, "max": 0.14,
+     "survival": 0.05, "label_kr": "소형가치주"},
     # 모니터링 전용 (비중 0)
     {"ticker": "QQQ",  "weight": 0.00, "label_kr": "나스닥 100"},
     {"ticker": "QQQM",  "weight": 0.00, "label_kr": "나스닥 1배수 (QQQ 대체용)"},    
