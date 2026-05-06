@@ -474,6 +474,27 @@ def init_new_tables():
             created_at          TEXT DEFAULT (datetime('now','localtime')),
             updated_at          TEXT DEFAULT (datetime('now','localtime'))
         );
+
+        CREATE TABLE IF NOT EXISTS period_snapshot (
+            -- v4.8 Phase 8-⑥ 4분면 좌표 일별 누적 스냅샷
+            -- Phase 8-⑧ 12주 궤적 시각화 데이터 원천
+            id              INTEGER PRIMARY KEY AUTOINCREMENT,
+            date            TEXT NOT NULL UNIQUE,
+            quadrant        TEXT,        -- Q1/Q2/Q3/Q4
+            growth_score    REAL,        -- -3.0 ~ +3.0
+            inflation_score REAL,        -- -3.0 ~ +3.0
+            vix_weather     TEXT,        -- cruise/caution/danger/storm/counterattack
+            vol_strength    REAL,        -- 변동성 강도 (점 크기)
+            credit_state    TEXT,        -- green/yellow/yellow_deep/red (Annex D)
+            phase_primary   TEXT,        -- 8-Phase 1차 추정
+            vix             REAL,
+            move            REAL,
+            hy              REAL,
+            indicators_used TEXT,        -- JSON: {"growth": [{kw, value, score, weight}], "inflation": [...]}
+            n_growth        INTEGER,
+            n_inflation     INTEGER,
+            created_at      TEXT DEFAULT (datetime('now','localtime'))
+        );
     """)
     con.commit()
     con.close()
@@ -743,6 +764,163 @@ def save_factor_position(date_str: str, position: str,
         print(f"[database] factor_position 저장 실패: {e}")
     finally:
         con.close()
+
+
+# ──────────────────────────────────────────────
+# v4.8 Phase 8-⑥ — period_snapshot CRUD
+# ──────────────────────────────────────────────
+
+def save_period_snapshot(date_str: str, snap: dict) -> bool:
+    """
+    4분면 좌표 일별 스냅샷을 period_snapshot 테이블에 저장 (UPSERT).
+
+    Args:
+        date_str : 스냅샷 날짜 (YYYY-MM-DD)
+        snap     : get_quadrant_snapshot() 반환 dict 또는 동등 구조
+                   {growth, inflation, quadrant, vix_weather, vol_strength,
+                    credit_state, vix, move, hy, phase_primary,
+                    components_growth, components_inflation, n_growth, n_inflation}
+
+    Returns:
+        True / False (실패)
+    """
+    import json as _json
+    growth = snap.get("growth")
+    inflation = snap.get("inflation")
+    if growth is None or inflation is None:
+        # 좌표 미산출 → 저장 보류
+        return False
+
+    indicators_used = {
+        "growth":    snap.get("components_growth", []),
+        "inflation": snap.get("components_inflation", []),
+    }
+
+    con = get_connection()
+    try:
+        con.execute("""
+            INSERT INTO period_snapshot
+              (date, quadrant, growth_score, inflation_score,
+               vix_weather, vol_strength, credit_state, phase_primary,
+               vix, move, hy, indicators_used, n_growth, n_inflation)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(date) DO UPDATE SET
+              quadrant        = excluded.quadrant,
+              growth_score    = excluded.growth_score,
+              inflation_score = excluded.inflation_score,
+              vix_weather     = excluded.vix_weather,
+              vol_strength    = excluded.vol_strength,
+              credit_state    = excluded.credit_state,
+              phase_primary   = excluded.phase_primary,
+              vix             = excluded.vix,
+              move            = excluded.move,
+              hy              = excluded.hy,
+              indicators_used = excluded.indicators_used,
+              n_growth        = excluded.n_growth,
+              n_inflation     = excluded.n_inflation
+        """, (
+            date_str,
+            snap.get("quadrant"),
+            growth, inflation,
+            snap.get("vix_weather"),
+            snap.get("vol_strength"),
+            snap.get("credit_state"),
+            snap.get("phase_primary"),
+            snap.get("vix"),
+            snap.get("move"),
+            snap.get("hy"),
+            _json.dumps(indicators_used, ensure_ascii=False),
+            snap.get("n_growth"),
+            snap.get("n_inflation"),
+        ))
+        con.commit()
+        return True
+    except Exception as e:
+        try: con.rollback()
+        except Exception: pass
+        print(f"[database] period_snapshot 저장 실패: {e}")
+        return False
+    finally:
+        con.close()
+
+
+def load_period_snapshots(start_date: str | None = None,
+                           end_date: str | None = None,
+                           limit: int | None = None) -> list[dict]:
+    """
+    period_snapshot 시계열 조회.
+
+    Args:
+        start_date : 시작일 (포함)
+        end_date   : 종료일 (포함)
+        limit      : 최근 N건 (start/end_date None일 때만)
+
+    Returns:
+        [{date, quadrant, growth_score, inflation_score, ...}, ...] 시간 오름차순
+    """
+    import json as _json
+    con = get_connection()
+    try:
+        if start_date and end_date:
+            rows = con.execute("""
+                SELECT date, quadrant, growth_score, inflation_score,
+                       vix_weather, vol_strength, credit_state, phase_primary,
+                       vix, move, hy, indicators_used, n_growth, n_inflation
+                FROM period_snapshot
+                WHERE date >= ? AND date <= ?
+                ORDER BY date ASC
+            """, (start_date, end_date)).fetchall()
+        elif limit:
+            rows = con.execute(f"""
+                SELECT date, quadrant, growth_score, inflation_score,
+                       vix_weather, vol_strength, credit_state, phase_primary,
+                       vix, move, hy, indicators_used, n_growth, n_inflation
+                FROM period_snapshot
+                ORDER BY date DESC LIMIT ?
+            """, (limit,)).fetchall()
+            rows = list(reversed(rows))   # 시간 오름차순
+        else:
+            rows = con.execute("""
+                SELECT date, quadrant, growth_score, inflation_score,
+                       vix_weather, vol_strength, credit_state, phase_primary,
+                       vix, move, hy, indicators_used, n_growth, n_inflation
+                FROM period_snapshot ORDER BY date ASC
+            """).fetchall()
+
+        out = []
+        for r in rows:
+            try:
+                ind = _json.loads(r[11]) if r[11] else {}
+            except Exception:
+                ind = {}
+            out.append({
+                "date":            r[0],
+                "quadrant":        r[1],
+                "growth_score":    r[2],
+                "inflation_score": r[3],
+                "vix_weather":     r[4],
+                "vol_strength":    r[5],
+                "credit_state":    r[6],
+                "phase_primary":   r[7],
+                "vix":             r[8],
+                "move":            r[9],
+                "hy":              r[10],
+                "indicators":      ind,
+                "n_growth":        r[12],
+                "n_inflation":     r[13],
+            })
+        return out
+    except Exception as e:
+        print(f"[database] period_snapshot 조회 실패: {e}")
+        return []
+    finally:
+        con.close()
+
+
+def get_latest_period_snapshot() -> dict | None:
+    """가장 최근 1건"""
+    rows = load_period_snapshots(limit=1)
+    return rows[0] if rows else None
 
 
 def migrate_portfolio_etf():

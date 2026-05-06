@@ -1310,6 +1310,60 @@ def get_quadrant_snapshot(
 
 
 # ──────────────────────────────────────────────────────────────────────
+# Phase 8-⑥ — 일별 스냅샷 자동 생성 (collect_all 통합용)
+# ──────────────────────────────────────────────────────────────────────
+
+def generate_daily_snapshot(target_date: Optional[str] = None,
+                             verbose: bool = True) -> dict:
+    """
+    target_date(없으면 오늘) 시점의 4분면 좌표를 계산하여
+    period_snapshot 테이블에 UPSERT 저장.
+
+    Phase 8-⑧ 12주 궤적 시각화의 데이터 원천.
+    collect_all.py 매일 09:00 KST 실행 시 호출.
+
+    Args:
+        target_date : 'YYYY-MM-DD' 또는 None(오늘)
+        verbose     : True면 진행 메시지 출력
+
+    Returns:
+        {"saved": bool, "date": str, "growth": float, "inflation": float,
+         "quadrant": str, "phase_primary": str}
+    """
+    from database import save_period_snapshot
+
+    today = target_date or date.today().isoformat()
+
+    if verbose:
+        print(f"\n[period_snapshot] {today} 4분면 좌표 자동 스냅샷")
+
+    # latest 좌표 (target_date 이전 가장 최근 데이터 기준)
+    snap = get_quadrant_snapshot(target_date=today, period_label=today)
+
+    if snap.get("growth") is None or snap.get("inflation") is None:
+        if verbose:
+            print(f"  ⚠️ 좌표 미산출 — 성장 {snap['n_growth']}/인플레 {snap['n_inflation']}개")
+        return {"saved": False, "date": today, "growth": None,
+                "inflation": None, "quadrant": None, "phase_primary": None}
+
+    ok = save_period_snapshot(today, snap)
+    if verbose and ok:
+        print(f"  ✅ 저장: ({snap['growth']:+.2f}, {snap['inflation']:+.2f}) "
+              f"→ {snap['quadrant']} / {snap['phase_primary']}")
+    elif verbose:
+        print(f"  ❌ 저장 실패")
+
+    return {
+        "saved":         ok,
+        "date":          today,
+        "growth":        snap["growth"],
+        "inflation":     snap["inflation"],
+        "quadrant":      snap["quadrant"],
+        "phase_primary": snap["phase_primary"],
+    }
+
+
+# ──────────────────────────────────────────────────────────────────────
 # 단독 실행 테스트 (스모크)
 # ──────────────────────────────────────────────────────────────────────
 

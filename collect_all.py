@@ -157,6 +157,13 @@ def collect_all(save_to_db: bool = True) -> dict:
         save_put_call(today, cboe_data)
         save_qqq_sma(today, sma_data)
         print("[DB 저장 완료]")
+
+        # ── v4.8 Phase 8-⑥ 4분면 좌표 일별 스냅샷 자동 저장 ──
+        try:
+            from analyzers.period_analytics import generate_daily_snapshot
+            generate_daily_snapshot(today, verbose=True)
+        except Exception as _e:
+            print(f"  ⚠️ period_snapshot 저장 중 예외 발생: {_e}")
     else:
         print("\n[--dry 모드: DB 저장 생략]")
 
