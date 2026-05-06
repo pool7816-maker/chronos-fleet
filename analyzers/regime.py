@@ -2002,6 +2002,118 @@ def _calc_qqq_mdd() -> float | None:
 
 
 # ──────────────────────────────────────────────────────────────────────
+# v4.8 옵션 B-③ — 인플레 특수 기동 자동 판정 (§INFLATION_SPECIAL)
+#
+# 6-a 사전 경보: T10YIE > 2.5% AND WTI 1M > +15% → KMLM/GDE 14→17%
+# 6-b 본 발동:   SPY+TLT 1M 동반 하락 AND (GLD or KMLM) 1M 양수
+#                → KMLM/GDE 14→20%
+# 해제: T10YIE ≤ 2.3 OR WTI 1M ≤ +5% (히스테리시스는 후속 Phase에서)
+# ──────────────────────────────────────────────────────────────────────
+
+def _calc_1m_change_from_market(keyword: str, db_path: str) -> float | None:
+    """market_indicators에서 keyword 가격 시계열로 1M 변화율 계산.
+    Returns: decimal (-0.145 = -14.5%) 또는 None"""
+    try:
+        con = sqlite3.connect(db_path)
+        rows = con.execute(
+            "SELECT value FROM market_indicators WHERE keyword=? "
+            "AND value IS NOT NULL ORDER BY date DESC LIMIT 22",
+            (keyword,),
+        ).fetchall()
+        con.close()
+        if len(rows) < 22:
+            return None
+        cur, prev = rows[0][0], rows[21][0]
+        if prev is None or prev == 0:
+            return None
+        return (cur / prev) - 1
+    except Exception:
+        return None
+
+
+def _judge_inflation_special(
+    t10yie: float | None,
+    wti_1m: float | None,
+    spy_1m: float | None,
+    tlt_1m: float | None,
+    gld_1m: float | None,
+    kmlm_1m: float | None,
+) -> dict:
+    """§INFLATION_SPECIAL 6-a 사전 경보 / 6-b 본 발동 자동 판정.
+
+    All 1M 인자는 decimal (-0.15 = -15%) 가정.
+    Returns:
+        {
+            "stage": "off" | "pre_alert" | "active",
+            "label": str,
+            "reason": str,
+            "kmlm_max": 0.14 | 0.17 | 0.20,
+            "gde_max":  0.14 | 0.17 | 0.20,
+            "inputs": {...}  # 디버깅용
+        }
+    """
+    from config import INFLATION_SPECIAL as cfg
+
+    inputs = {
+        "t10yie": t10yie, "wti_1m": wti_1m, "spy_1m": spy_1m,
+        "tlt_1m": tlt_1m, "gld_1m": gld_1m, "kmlm_1m": kmlm_1m,
+    }
+
+    # ── 6-b 본 발동 우선 체크 (스태그/인플레 동시 발현) ────────────
+    # 조건: SPY+TLT 1M 동반 하락 AND (GLD or KMLM) 1M 양수
+    if (spy_1m is not None and tlt_1m is not None
+            and spy_1m < 0 and tlt_1m < 0):
+        gld_pos  = gld_1m is not None and gld_1m > 0
+        kmlm_pos = kmlm_1m is not None and kmlm_1m > 0
+        if gld_pos or kmlm_pos:
+            trigger_assets = []
+            if gld_pos:  trigger_assets.append(f"GLD {gld_1m*100:+.1f}%")
+            if kmlm_pos: trigger_assets.append(f"KMLM {kmlm_1m*100:+.1f}%")
+            return {
+                "stage": "active",
+                "label": "🔥 §INFLATION 6-b 본 발동",
+                "reason": (
+                    f"SPY/TLT 1M 동반 하락 (SPY {spy_1m*100:+.1f}%, "
+                    f"TLT {tlt_1m*100:+.1f}%) + "
+                    f"방어 자산 양수 ({', '.join(trigger_assets)}) "
+                    f"→ KMLM/GDE 상한 20% 일시 확장"
+                ),
+                "kmlm_max": cfg["full_expand"],
+                "gde_max":  cfg["full_expand"],
+                "inputs":   inputs,
+            }
+
+    # ── 6-a 사전 경보 ─────────────────────────────────────────────
+    # 조건: T10YIE > 2.5% AND WTI 1M > +15%
+    if (t10yie is not None and wti_1m is not None
+            and t10yie > cfg["t10yie_trigger"]
+            and wti_1m > cfg["wti_1m_trigger"]):
+        return {
+            "stage": "pre_alert",
+            "label": "⚠️ §INFLATION 6-a 사전 경보",
+            "reason": (
+                f"T10YIE {t10yie:.2f}% > {cfg['t10yie_trigger']:.1f}% "
+                f"AND WTI 1M {wti_1m*100:+.1f}% > "
+                f"{cfg['wti_1m_trigger']*100:+.0f}% "
+                f"→ KMLM/GDE 상한 17% 사전 확장 준비"
+            ),
+            "kmlm_max": cfg["pre_expand"],
+            "gde_max":  cfg["pre_expand"],
+            "inputs":   inputs,
+        }
+
+    # ── 평시 ──────────────────────────────────────────────────────
+    return {
+        "stage":    "off",
+        "label":    "✅ §INFLATION 평시",
+        "reason":   "T10YIE/WTI/SPY/TLT 모두 평시 구간",
+        "kmlm_max": 0.14,
+        "gde_max":  0.14,
+        "inputs":   inputs,
+    }
+
+
+# ──────────────────────────────────────────────────────────────────────
 # v4.8 옵션 B-② — 자산별 동적 밴드 헬퍼 (평시 매매 지시용)
 # ──────────────────────────────────────────────────────────────────────
 
