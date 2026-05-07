@@ -355,19 +355,21 @@ def _render_period_document_panel(period_type: str, period_key: str,
     """
     from database import (
         load_period_document, update_commander_note,
+        list_period_documents,
     )
     from analyzers.snapshot_engine import (
         build_weekly_document, build_monthly_document,
         build_quarterly_document, build_yearly_document,
     )
 
-    st.markdown(f"### 📓 누적 회고 — {period_label}")
-
-    doc = load_period_document(period_type, period_key)
-
-    head_a, head_b = st.columns([6, 1])
-    with head_b:
-        if st.button("🔄 재생성", key=f"regen_{period_type}_{period_key}"):
+    # ── 제목 + 재생성 버튼 (한 줄 동일 행 배치) ──
+    title_col, btn_col = st.columns([5, 1])
+    with title_col:
+        st.markdown(f"### 📓 누적 회고 — {period_label}")
+    with btn_col:
+        # st.markdown("&nbsp;", unsafe_allow_html=True)  # 버튼 위 공간
+        if st.button("🔄 재생성", key=f"regen_{period_type}_{period_key}",
+                      use_container_width=True):
             try:
                 if period_type == "weekly":
                     y, w = period_key.split("-W")
@@ -385,8 +387,10 @@ def _render_period_document_panel(period_type: str, period_key: str,
             except Exception as _re:
                 st.error(f"재생성 오류: {_re}")
 
+    doc = load_period_document(period_type, period_key)
+
     if not doc:
-        st.info("이 기간 누적 문서가 아직 없습니다. **재생성** 버튼으로 만드세요.")
+        st.info("이 기간 누적 문서가 아직 없습니다. **🔄 재생성** 버튼으로 만드세요.")
         return
 
     # ── 자가 평가 메트릭 ──
@@ -409,9 +413,8 @@ def _render_period_document_panel(period_type: str, period_key: str,
             st.metric("스냅샷 일수", se.get("snapshot_count") or 0)
 
     # ── 자동 요약 markdown ──
-    with head_a:
-        with st.expander("📜 자동 생성 요약", expanded=True):
-            st.markdown(doc.get("summary") or "_요약 없음_")
+    with st.expander("📜 자동 생성 요약", expanded=True):
+        st.markdown(doc.get("summary") or "_요약 없음_")
 
     # ── 핵심 이벤트 ──
     ke = doc.get("key_events") or []
@@ -423,11 +426,13 @@ def _render_period_document_panel(period_type: str, period_key: str,
                 em = type_emoji.get(e.get("type", ""), "•")
                 st.markdown(f"- {em} `{e['date']}` **[{e['type']}]** {e['event']}")
 
-    # ── 사령관 메모 ──
+    # ── 사령관 메모 (현재 기간) ──
     with st.expander("✍️ 사령관 메모 (수기 회고/평가)", expanded=False):
         existing = doc.get("commander_note") or ""
+        if existing:
+            st.caption(f"💾 저장된 메모 ({len(existing)}자)")
         new_note = st.text_area(
-            "내용",
+            "내용 (편집 후 저장 버튼 눌러주세요)",
             value=existing,
             key=f"note_{period_type}_{period_key}",
             height=120,
@@ -436,8 +441,45 @@ def _render_period_document_panel(period_type: str, period_key: str,
         if st.button("💾 메모 저장", key=f"save_note_{period_type}_{period_key}"):
             if update_commander_note(period_type, period_key, new_note):
                 st.success("메모 저장 완료")
+                st.rerun()
             else:
                 st.error("저장 실패")
+
+    # ── (v2026.05.01 Phase 9-⑧) 과거 메모 히스토리 뷰어 ──
+    # 같은 period_type 의 직전 N건 중 commander_note 가 있는 것만 표시
+    try:
+        all_docs = list_period_documents(period_type, limit=24)
+        history = [d for d in all_docs
+                   if d.get("period_key") != period_key
+                   and (d.get("commander_note") or "").strip()]
+        if history:
+            with st.expander(
+                f"📚 과거 사령관 메모 ({len(history)}건)", expanded=False
+            ):
+                for h in history[:12]:    # 최근 12개만
+                    st.markdown(
+                        f"##### `{h['period_key']}` "
+                        f"({h.get('start_date')} ~ {h.get('end_date')})"
+                    )
+                    st.caption(
+                        f"분면 {h.get('quadrant_dominant') or '—'} | "
+                        f"거품 {h.get('bubble_tier_dominant') or '—'} | "
+                        f"갱신 {h.get('updated_at') or '—'}"
+                    )
+                    # 메모 본문 (코드 블록으로 보존성 확보)
+                    note_txt = (h.get("commander_note") or "").strip()
+                    if len(note_txt) > 600:
+                        st.markdown(note_txt[:600] + "…")
+                        st.caption(f"… 외 {len(note_txt)-600}자")
+                    else:
+                        st.markdown(note_txt)
+                    st.markdown("---")
+        else:
+            st.caption(
+                f"📚 과거 사령관 메모: 아직 작성된 다른 {period_type} 메모 없음"
+            )
+    except Exception as _he:
+        st.caption(f"⚠️ 과거 메모 조회 실패: {_he}")
 
     st.caption(
         f"마지막 갱신: {doc.get('updated_at', '—')} "
