@@ -31,6 +31,31 @@ from typing import Optional
 from database import get_connection
 
 
+# ── 단계 B 설정 (GAS 코드와 정확 일치) ──────────────────────────
+BUBBLE_WEIGHTS_B = {
+    "buffett":       0.30,    # NCBEILQ027S/GDP × 100
+    "concentration": 0.25,    # NDX/SPY 비율
+    "erp":           0.25,    # SP500_EARNINGS_YIELD - TNX (sign 후 음수면 거품)
+    "rotation":      0.20,    # RSP/SPY 3M 변화율
+}
+BUBBLE_SIGN_B = {
+    "buffett":       +1,      # z 양수 → 거품
+    "concentration": +1,      # z 양수 → 빅테크 집중 = 거품
+    "erp":           -1,      # z 음수 → ERP 추세 대비 낮음 = 거품
+    "rotation":      +1,      # z 양수 → 회전 변화율 추세 대비 높음 (?)
+}
+ROLLING_WINDOW_MONTHS = 60
+MIN_HISTORY_MONTHS    = 24
+
+# 단계 B Z-score 임계 (방법론 v2026.05.01 본문)
+ZSCORE_TIERS_B = [
+    (0.39,         "정상",     0.40, "🟢"),
+    (0.65,         "주의",     0.38, "🟡"),
+    (1.26,         "위험",     0.35, "🟡"),
+    (float("inf"), "거품정점", 0.30, "🔴"),
+]
+
+
 # ── 단계 A 절대값 임계 (보조 지표 표 기반) ─────────────────────
 ABSOLUTE_THRESHOLDS = {
     "BUFFETT_INDICATOR": {
@@ -108,11 +133,15 @@ def _get_latest_value(keyword: str) -> Optional[float]:
         con.close()
 
 
-def _check_5y_data_available(min_months: int = 60) -> bool:
-    """5년(60개월) 이상 데이터 누적 여부 확인. 단계 A→B 전환 트리거."""
+def _check_5y_data_available(min_months: int = MIN_HISTORY_MONTHS) -> bool:
+    """단계 B 가동 가능 여부 — GAS와 동일 임계 24개월.
+
+    24개월 미만이면 단계 A 폴백 유지.
+    24~60개월: 가용 윈도우만큼 (window = min(60, 가용))
+    60+개월: 5Y 롤링.
+    """
     con = get_connection()
     try:
-        # 가장 짧은 시계열 기준 (BUFFETT_INDICATOR가 가장 늦게 도입)
         r = con.execute(
             "SELECT COUNT(DISTINCT strftime('%Y-%m', date)) "
             "FROM market_indicators "
@@ -123,6 +152,91 @@ def _check_5y_data_available(min_months: int = 60) -> bool:
         return False
     finally:
         con.close()
+
+
+def _get_monthly_history(keyword: str, max_months: int = 70) -> list[float]:
+    """월말(또는 최신) 기준 월간 시계열 반환 (오래된 → 최신 순서).
+
+    같은 월에 여러 행이 있으면 가장 최신 날짜의 값 사용.
+    """
+    con = get_connection()
+    try:
+        rows = con.execute("""
+            SELECT date, value
+            FROM market_indicators
+            WHERE keyword=? AND value IS NOT NULL
+            ORDER BY date ASC
+        """, (keyword,)).fetchall()
+    except Exception:
+        return []
+    finally:
+        con.close()
+
+    # 월별 그룹 — 같은 YYYY-MM은 가장 최신 날짜 값으로 덮어쓰기
+    monthly = {}
+    for date_str, val in rows:
+        ym = date_str[:7]   # 'YYYY-MM'
+        monthly[ym] = float(val)
+
+    # 시간 오름차순 + 마지막 max_months
+    sorted_keys = sorted(monthly.keys())
+    series = [monthly[k] for k in sorted_keys]
+    if len(series) > max_months:
+        series = series[-max_months:]
+    return series
+
+
+def _linear_detrend(values: list[float]) -> list[float]:
+    """선형 회귀 잔차 (디트렌드).
+    GAS linearDetrend()와 동일 로직."""
+    n = len(values)
+    if n < MIN_HISTORY_MONTHS:
+        return list(values)
+    sum_x = sum_y = sum_xy = sum_x2 = 0.0
+    for i, v in enumerate(values):
+        sum_x  += i
+        sum_y  += v
+        sum_xy += i * v
+        sum_x2 += i * i
+    denom = n * sum_x2 - sum_x * sum_x
+    if denom == 0:
+        return list(values)
+    slope     = (n * sum_xy - sum_x * sum_y) / denom
+    intercept = (sum_y - slope * sum_x) / n
+    return [v - (slope * i + intercept) for i, v in enumerate(values)]
+
+
+def _rolling_zscore(values: list[float], window: int = ROLLING_WINDOW_MONTHS) -> Optional[float]:
+    """직전 window 개의 평균/표준편차로 마지막 값의 z-score.
+    GAS rollingZScore()와 동일 — 모표준편차(분모 N) 사용."""
+    n = len(values)
+    if n < MIN_HISTORY_MONTHS:
+        return None
+    w = min(window, n)
+    recent = values[-w:]
+    mean = sum(recent) / len(recent)
+    var = sum((v - mean) ** 2 for v in recent) / len(recent)
+    std = var ** 0.5
+    if std == 0:
+        return 0.0
+    return (values[-1] - mean) / std
+
+
+def _compute_indicator_z(keyword: str, sign: int) -> tuple[Optional[float], Optional[float]]:
+    """
+    keyword 시계열 → 디트렌드 → 5Y 롤링 z → sign 적용.
+
+    Returns:
+        (z_signed, latest_value) — 둘 다 None 가능
+    """
+    history = _get_monthly_history(keyword, max_months=ROLLING_WINDOW_MONTHS + 10)
+    if len(history) < MIN_HISTORY_MONTHS:
+        return None, (history[-1] if history else None)
+    detrended = _linear_detrend(history)
+    z_raw = _rolling_zscore(detrended, ROLLING_WINDOW_MONTHS)
+    if z_raw is None:
+        return None, history[-1]
+    return z_raw * sign, history[-1]
 
 
 def compute_bubble_score_stage_a() -> dict:
@@ -201,30 +315,102 @@ def compute_bubble_score_stage_a() -> dict:
 
 def compute_bubble_score_stage_b() -> dict:
     """
-    단계 B — 5Y 롤링 디트렌드 Z-score (TODO: 5Y 데이터 누적 후 본격 가동).
-    현재는 placeholder — 5Y 미만 시 단계 A로 폴백.
+    단계 B — 디트렌드 + 5Y(60개월) 롤링 Z-score Composite.
+
+    GAS fetchBubbleIndicators() 동일 공식:
+        1. 4지표(buffett/concentration/erp/rotation) 월간 시계열 추출
+        2. 각 지표 선형 회귀 디트렌드 → 잔차
+        3. 롤링 60개월 평균/표준편차 → 마지막 값 z-score
+        4. sign 적용 (buffett+1/concentration+1/erp-1/rotation+1)
+        5. 가중 합산 (30/25/25/20)
+        6. 누락 지표 비례 재조정
+
+    Returns: 단계 A와 동일 dict 구조 + composite (Z-score 단위)
     """
+    # 키워드 매핑
+    indicator_map = [
+        ("buffett",       "BUFFETT_INDICATOR"),
+        ("concentration", "NDX_SPY_RATIO"),
+        ("erp",           "ERP"),
+        ("rotation",      "RSP_SPY_3M_CHANGE"),
+    ]
+
+    components = []
+    weighted_sum = 0.0
+    total_valid_weight = 0.0
+
+    for name, keyword in indicator_map:
+        sign = BUBBLE_SIGN_B[name]
+        weight = BUBBLE_WEIGHTS_B[name]
+        z_signed, latest = _compute_indicator_z(keyword, sign)
+        if z_signed is None:
+            continue
+        weighted_sum += z_signed * weight
+        total_valid_weight += weight
+        components.append({
+            "keyword": keyword, "name": name,
+            "value": latest, "score": round(z_signed, 4),
+            "weight": weight, "sign": sign,
+        })
+
+    if total_valid_weight == 0:
+        return {
+            "stage":      "B",
+            "composite":  None,
+            "tier":       "데이터 부족",
+            "tier_emoji": "⚪",
+            "qld_max":    0.40,
+            "components": components,
+            "n_used":     0,
+            "label":      "⚪ 단계 B 대기 — 4지표 모두 디트렌드/롤링 z 산출 불가",
+            "reason":     f"누적 데이터 < {MIN_HISTORY_MONTHS}개월",
+        }
+
+    # 누락 지표 비례 재조정 (GAS와 동일 — totalValidWeight < 1.0 시 정규화)
+    if total_valid_weight < 1.0:
+        composite = weighted_sum / total_valid_weight
+    else:
+        composite = weighted_sum
+
+    composite = round(composite, 4)
+
+    # ZSCORE_TIERS_B 매핑
+    for thr, tier, qld_max, emoji in ZSCORE_TIERS_B:
+        if composite < thr:
+            return {
+                "stage":      "B",
+                "composite":  composite,
+                "tier":       tier,
+                "tier_emoji": emoji,
+                "qld_max":    qld_max,
+                "components": components,
+                "n_used":     len(components),
+                "label":      (f"{emoji} 거품 단계 B: {tier} "
+                               f"(Composite Z={composite:+.3f}) → QLD {qld_max*100:.0f}%"),
+                "reason":     (f"단계 B 5Y 롤링 디트렌드 Z-score 가중 합산 "
+                               f"— 사용 {len(components)}/4 지표 "
+                               f"(가중치 합계 {total_valid_weight:.2f})"),
+            }
     return {
-        "stage":      "B_pending",
-        "composite":  None,
-        "tier":       "단계 B 대기",
-        "tier_emoji": "⚪",
-        "qld_max":    0.40,
-        "components": [],
-        "n_used":     0,
-        "label":      "⚪ 단계 B (5Y 롤링 Z) — 데이터 누적 대기 (60개월 필요)",
-        "reason":     "5Y 데이터 누적 후 자동 활성화 예정",
+        "stage": "B", "composite": composite, "tier": "거품정점",
+        "tier_emoji": "🔴", "qld_max": 0.30, "components": components,
+        "n_used": len(components),
+        "label": f"🔴 거품정점 (Composite Z={composite:+.3f}) → QLD 30%",
+        "reason": "단계 B — 모든 지표 디트렌드 후 강한 거품 시그널",
     }
 
 
 def judge_bubble_layer1() -> dict:
     """
     §2-E Layer 1 거품 상한 자동 판정.
-    데이터 누적 상태에 따라 단계 A 또는 B 결과 반환.
 
-    Returns: dict (compute_bubble_score_stage_* 동일 구조)
+    분기:
+        - BUFFETT 누적 ≥ 24개월: 단계 B (5Y 롤링 디트렌드 Z-score)
+                                  · 24~60개월 — 가용 윈도우만 사용
+                                  · 60+개월 — 5Y 윈도우 사용
+        - 24개월 미만: 단계 A (절대값 임계 분기 폴백)
     """
-    if _check_5y_data_available(min_months=60):
+    if _check_5y_data_available(min_months=MIN_HISTORY_MONTHS):
         return compute_bubble_score_stage_b()
     return compute_bubble_score_stage_a()
 

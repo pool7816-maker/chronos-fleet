@@ -169,6 +169,24 @@ def collect_all(save_to_db: bool = True) -> dict:
         rsp_spy = round(rsp_p / spy_p, 4)
         yahoo_data["RSP_SPY_RATIO"] = {"price": rsp_spy, "daily": None}
 
+        # RSP_SPY_3M_CHANGE — 3개월(약 65거래일) 전 RSP/SPY 비율 대비 변화율 (%)
+        # GAS 거품 시스템과 동일 입력 — bubble Z-score "rotation" 컴포넌트
+        try:
+            from database import get_connection as _gc
+            _con = _gc()
+            _row = _con.execute(
+                "SELECT value FROM market_indicators WHERE keyword='RSP_SPY_RATIO' "
+                "AND date <= date('now', '-3 months') ORDER BY date DESC LIMIT 1"
+            ).fetchone()
+            _con.close()
+            if _row and _row[0]:
+                rsp_spy_3m_ago = float(_row[0])
+                rsp_spy_3m_change = round((rsp_spy / rsp_spy_3m_ago - 1) * 100, 2)
+                yahoo_data["RSP_SPY_3M_CHANGE"] = {"price": rsp_spy_3m_change, "daily": None}
+                print(f"  RSP/SPY 3M 변화율: {rsp_spy_3m_change:+.2f}% (3M ago {rsp_spy_3m_ago:.4f} → 현재 {rsp_spy:.4f})")
+        except Exception as _e3m:
+            print(f"  [RSP_SPY_3M_CHANGE] 계산 실패: {_e3m}")
+
     # ── 6. QQQ SMA 판정 ──────────────────────────
     from analyzers.sma import check_qqq_sma
     sma_data = check_qqq_sma()
