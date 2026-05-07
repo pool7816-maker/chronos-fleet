@@ -478,6 +478,7 @@ def init_new_tables():
         CREATE TABLE IF NOT EXISTS period_snapshot (
             -- v4.8 Phase 8-⑥ 4분면 좌표 일별 누적 스냅샷
             -- Phase 8-⑧ 12주 궤적 시각화 데이터 원천
+            -- v2026.05.01 옵션 D bubble_z 캐시 컬럼 추가
             id              INTEGER PRIMARY KEY AUTOINCREMENT,
             date            TEXT NOT NULL UNIQUE,
             quadrant        TEXT,        -- Q1/Q2/Q3/Q4
@@ -493,11 +494,17 @@ def init_new_tables():
             indicators_used TEXT,        -- JSON: {"growth": [{kw, value, score, weight}], "inflation": [...]}
             n_growth        INTEGER,
             n_inflation     INTEGER,
+            -- v2026.05.01 옵션 D 거품 Composite Z-score 일별 캐시
+            bubble_z        REAL,        -- 단계 B 결과 (4지표 가중 합산)
+            bubble_tier     TEXT,        -- 정상/주의/위험/거품정점
+            bubble_qld_max  REAL,        -- 거품 단계별 QLD 상한 (decimal)
             created_at      TEXT DEFAULT (datetime('now','localtime'))
         );
     """)
     con.commit()
     con.close()
+    # 기존 테이블에 신규 컬럼 추가 (마이그레이션)
+    migrate_period_snapshot_bubble()
     migrate_regime_log()
     migrate_broadcast_log()
     migrate_review_settlement()
@@ -767,6 +774,32 @@ def save_factor_position(date_str: str, position: str,
 
 
 # ──────────────────────────────────────────────
+# v2026.05.01 옵션 D — period_snapshot 마이그레이션 (bubble_z 컬럼)
+# ──────────────────────────────────────────────
+
+def migrate_period_snapshot_bubble():
+    """
+    기존 period_snapshot 테이블에 bubble_z / bubble_tier / bubble_qld_max 컬럼 추가.
+    이미 존재하면 무시.
+    """
+    con = get_connection()
+    try:
+        for col, sql in [
+            ("bubble_z",       "ALTER TABLE period_snapshot ADD COLUMN bubble_z REAL"),
+            ("bubble_tier",    "ALTER TABLE period_snapshot ADD COLUMN bubble_tier TEXT"),
+            ("bubble_qld_max", "ALTER TABLE period_snapshot ADD COLUMN bubble_qld_max REAL"),
+        ]:
+            try:
+                con.execute(sql)
+                print(f"  컬럼 추가: period_snapshot.{col}")
+            except Exception:
+                pass
+        con.commit()
+    finally:
+        con.close()
+
+
+# ──────────────────────────────────────────────
 # v4.8 Phase 8-⑥ — period_snapshot CRUD
 # ──────────────────────────────────────────────
 
@@ -796,14 +829,21 @@ def save_period_snapshot(date_str: str, snap: dict) -> bool:
         "inflation": snap.get("components_inflation", []),
     }
 
+    # v2026.05.01: 거품 Layer 1 결과 추출 (snap에 bubble_layer1 키가 있으면)
+    bub = snap.get("bubble_layer1") or {}
+    bubble_z       = bub.get("composite") if isinstance(bub, dict) else None
+    bubble_tier    = bub.get("tier")      if isinstance(bub, dict) else None
+    bubble_qld_max = bub.get("qld_max")   if isinstance(bub, dict) else None
+
     con = get_connection()
     try:
         con.execute("""
             INSERT INTO period_snapshot
               (date, quadrant, growth_score, inflation_score,
                vix_weather, vol_strength, credit_state, phase_primary,
-               vix, move, hy, indicators_used, n_growth, n_inflation)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+               vix, move, hy, indicators_used, n_growth, n_inflation,
+               bubble_z, bubble_tier, bubble_qld_max)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(date) DO UPDATE SET
               quadrant        = excluded.quadrant,
               growth_score    = excluded.growth_score,
@@ -817,7 +857,10 @@ def save_period_snapshot(date_str: str, snap: dict) -> bool:
               hy              = excluded.hy,
               indicators_used = excluded.indicators_used,
               n_growth        = excluded.n_growth,
-              n_inflation     = excluded.n_inflation
+              n_inflation     = excluded.n_inflation,
+              bubble_z        = excluded.bubble_z,
+              bubble_tier     = excluded.bubble_tier,
+              bubble_qld_max  = excluded.bubble_qld_max
         """, (
             date_str,
             snap.get("quadrant"),
@@ -832,6 +875,7 @@ def save_period_snapshot(date_str: str, snap: dict) -> bool:
             _json.dumps(indicators_used, ensure_ascii=False),
             snap.get("n_growth"),
             snap.get("n_inflation"),
+            bubble_z, bubble_tier, bubble_qld_max,
         ))
         con.commit()
         return True
@@ -848,44 +892,31 @@ def load_period_snapshots(start_date: str | None = None,
                            end_date: str | None = None,
                            limit: int | None = None) -> list[dict]:
     """
-    period_snapshot 시계열 조회.
-
-    Args:
-        start_date : 시작일 (포함)
-        end_date   : 종료일 (포함)
-        limit      : 최근 N건 (start/end_date None일 때만)
-
-    Returns:
-        [{date, quadrant, growth_score, inflation_score, ...}, ...] 시간 오름차순
+    period_snapshot 시계열 조회 (v2026.05.01 bubble_z 포함).
     """
     import json as _json
+    SQL_SELECT = """
+        SELECT date, quadrant, growth_score, inflation_score,
+               vix_weather, vol_strength, credit_state, phase_primary,
+               vix, move, hy, indicators_used, n_growth, n_inflation,
+               bubble_z, bubble_tier, bubble_qld_max
+        FROM period_snapshot
+    """
     con = get_connection()
     try:
         if start_date and end_date:
-            rows = con.execute("""
-                SELECT date, quadrant, growth_score, inflation_score,
-                       vix_weather, vol_strength, credit_state, phase_primary,
-                       vix, move, hy, indicators_used, n_growth, n_inflation
-                FROM period_snapshot
-                WHERE date >= ? AND date <= ?
-                ORDER BY date ASC
-            """, (start_date, end_date)).fetchall()
+            rows = con.execute(
+                SQL_SELECT + " WHERE date >= ? AND date <= ? ORDER BY date ASC",
+                (start_date, end_date),
+            ).fetchall()
         elif limit:
-            rows = con.execute(f"""
-                SELECT date, quadrant, growth_score, inflation_score,
-                       vix_weather, vol_strength, credit_state, phase_primary,
-                       vix, move, hy, indicators_used, n_growth, n_inflation
-                FROM period_snapshot
-                ORDER BY date DESC LIMIT ?
-            """, (limit,)).fetchall()
-            rows = list(reversed(rows))   # 시간 오름차순
+            rows = con.execute(
+                SQL_SELECT + " ORDER BY date DESC LIMIT ?",
+                (limit,),
+            ).fetchall()
+            rows = list(reversed(rows))
         else:
-            rows = con.execute("""
-                SELECT date, quadrant, growth_score, inflation_score,
-                       vix_weather, vol_strength, credit_state, phase_primary,
-                       vix, move, hy, indicators_used, n_growth, n_inflation
-                FROM period_snapshot ORDER BY date ASC
-            """).fetchall()
+            rows = con.execute(SQL_SELECT + " ORDER BY date ASC").fetchall()
 
         out = []
         for r in rows:
@@ -908,6 +939,9 @@ def load_period_snapshots(start_date: str | None = None,
                 "indicators":      ind,
                 "n_growth":        r[12],
                 "n_inflation":     r[13],
+                "bubble_z":        r[14],
+                "bubble_tier":     r[15],
+                "bubble_qld_max":  r[16],
             })
         return out
     except Exception as e:
@@ -915,6 +949,34 @@ def load_period_snapshots(start_date: str | None = None,
         return []
     finally:
         con.close()
+
+
+def get_monthly_bubble_z(months_back: int = 12) -> list[dict]:
+    """매월 1일에 가까운 (정식) bubble_z 시계열 반환.
+    각 월의 첫 행(=가장 이른 날짜) 기준으로 정식 시점 정의."""
+    con = get_connection()
+    try:
+        rows = con.execute("""
+            SELECT date, bubble_z, bubble_tier, bubble_qld_max
+            FROM period_snapshot
+            WHERE bubble_z IS NOT NULL
+            ORDER BY date ASC
+        """).fetchall()
+    except Exception:
+        rows = []
+    finally:
+        con.close()
+
+    monthly = {}
+    for d, bz, bt, bq in rows:
+        ym = d[:7]
+        # 매월 첫 행만 — "정식 갱신 시점"
+        if ym not in monthly:
+            monthly[ym] = {"date": d, "bubble_z": bz, "tier": bt, "qld_max": bq}
+    sorted_keys = sorted(monthly.keys())
+    if len(sorted_keys) > months_back:
+        sorted_keys = sorted_keys[-months_back:]
+    return [{"month": k, **monthly[k]} for k in sorted_keys]
 
 
 def get_latest_period_snapshot() -> dict | None:

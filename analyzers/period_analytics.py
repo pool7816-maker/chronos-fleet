@@ -1551,10 +1551,24 @@ def generate_daily_snapshot(target_date: Optional[str] = None,
         return {"saved": False, "date": today, "growth": None,
                 "inflation": None, "quadrant": None, "phase_primary": None}
 
+    # (v2026.05.01) 거품 Layer 1 결과 함께 캐시 저장
+    try:
+        from analyzers.bubble_zscore import judge_bubble_layer1
+        snap["bubble_layer1"] = judge_bubble_layer1()
+    except Exception as _be:
+        snap["bubble_layer1"] = None
+        if verbose:
+            print(f"  ⚠️ 거품 판정 실패: {_be}")
+
     ok = save_period_snapshot(today, snap)
     if verbose and ok:
+        bub = snap.get("bubble_layer1") or {}
+        bubble_z = bub.get("composite") if isinstance(bub, dict) else None
+        bubble_tier = bub.get("tier") if isinstance(bub, dict) else None
+        bz_str = (f" / 거품 {bubble_tier} Z={bubble_z:+.3f}"
+                  if bubble_z is not None else "")
         print(f"  ✅ 저장: ({snap['growth']:+.2f}, {snap['inflation']:+.2f}) "
-              f"→ {snap['quadrant']} / {snap['phase_primary']}")
+              f"→ {snap['quadrant']} / {snap['phase_primary']}{bz_str}")
     elif verbose:
         print(f"  ❌ 저장 실패")
 

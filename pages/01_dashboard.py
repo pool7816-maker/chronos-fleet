@@ -1080,13 +1080,61 @@ with tab_now:
         if inflation_special.get("reason"):
             st.caption(f"📝 {inflation_special['reason']}")
 
-    # ── (v2026.05.01 옵션 C) §2-E Layer 1 거품 Composite Z-score 패널 ──
+    # ── (v2026.05.01 옵션 C/D) §2-E Layer 1 거품 Composite Z-score 패널 ──
+    # 정식(월간 1일 시점) vs 일별 정보성 분리
     st.subheader("🫧 거품 Composite Z-score (§2-E Layer 1)")
-    col_b_badge, col_b_detail = st.columns([1, 2])
-    with col_b_badge:
-        b_tier = bubble_layer1.get("tier", "")
+
+    # 매월 1일 시점 정식 결과 조회
+    try:
+        from database import get_monthly_bubble_z
+        monthly_history = get_monthly_bubble_z(months_back=6)
+    except Exception:
+        monthly_history = []
+
+    col_b_stable, col_b_daily = st.columns(2)
+    with col_b_stable:
+        st.markdown("**📌 정식 (이번 달 1일)**")
+        if monthly_history:
+            stable = monthly_history[-1]
+            stable_z   = stable.get("bubble_z")
+            stable_t   = stable.get("tier") or "—"
+            stable_q   = (stable.get("qld_max") or 0.40) * 100
+            stable_dt  = stable.get("date", "")
+            emoji_map = {"정상": "🟢", "주의": "🟡", "위험": "🟡", "거품정점": "🔴"}
+            emoji_s = emoji_map.get(stable_t, "⚪")
+            st.metric(
+                label=f"{stable_dt} 정식",
+                value=f"{emoji_s} {stable_t}",
+                delta=(f"Z = {stable_z:+.3f} / QLD {stable_q:.0f}%"
+                       if stable_z is not None else "—"),
+                delta_color="off",
+            )
+            if len(monthly_history) >= 2:
+                prev = monthly_history[-2]
+                d_z = ((stable_z or 0) - (prev.get("bubble_z") or 0))
+                st.caption(f"전월 ({prev['month']}) {prev.get('bubble_z'):+.3f} → "
+                           f"이번달 {stable_z:+.3f}  변화 {d_z:+.3f}")
+        else:
+            st.caption("⚪ 정식 시계열 없음 (매월 1일 갱신)")
+
+    with col_b_daily:
+        st.markdown("**📈 일별 정보성 (오늘)**")
+        b_tier = bubble_layer1.get("tier", "—")
         emoji = bubble_layer1.get("tier_emoji", "⚪")
         b_qld_max = (bubble_layer1.get("qld_max") or 0.40) * 100
+        b_z = bubble_layer1.get("composite")
+        st.metric(
+            label="오늘 추정",
+            value=f"{emoji} {b_tier}",
+            delta=(f"Z = {b_z:+.3f} / QLD {b_qld_max:.0f}%"
+                   if b_z is not None else "—"),
+            delta_color="off",
+        )
+        st.caption("⚠️ 일별값은 매매 격발 X (정식 매월 1일 갱신값 사용)")
+
+    # 정식 + 일별 모두 같은 정보로 결정 시 색상 배지
+    col_b_badge, col_b_detail = st.columns([1, 2])
+    with col_b_badge:
         title = f"{emoji} {b_tier} → QLD {b_qld_max:.0f}%"
         if b_tier == "거품정점":
             st.error(title)

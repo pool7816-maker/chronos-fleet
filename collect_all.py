@@ -169,21 +169,30 @@ def collect_all(save_to_db: bool = True) -> dict:
         rsp_spy = round(rsp_p / spy_p, 4)
         yahoo_data["RSP_SPY_RATIO"] = {"price": rsp_spy, "daily": None}
 
-        # RSP_SPY_3M_CHANGE — 3개월(약 65거래일) 전 RSP/SPY 비율 대비 변화율 (%)
-        # GAS 거품 시스템과 동일 입력 — bubble Z-score "rotation" 컴포넌트
+        # RSP_SPY_3M_CHANGE — 정확한 3개월 전 월말 vs 현재 월 RSP/SPY 비율 변화율 (%)
+        # (v2026.05.01 결재) _get_monthly_history() 활용 — SQL 임의 날짜 검색 X
+        # 월간 시계열에서 3개월 전 행과 비교 → 시점 정합 보장
         try:
-            from database import get_connection as _gc
-            _con = _gc()
-            _row = _con.execute(
-                "SELECT value FROM market_indicators WHERE keyword='RSP_SPY_RATIO' "
-                "AND date <= date('now', '-3 months') ORDER BY date DESC LIMIT 1"
-            ).fetchone()
-            _con.close()
-            if _row and _row[0]:
-                rsp_spy_3m_ago = float(_row[0])
-                rsp_spy_3m_change = round((rsp_spy / rsp_spy_3m_ago - 1) * 100, 2)
-                yahoo_data["RSP_SPY_3M_CHANGE"] = {"price": rsp_spy_3m_change, "daily": None}
-                print(f"  RSP/SPY 3M 변화율: {rsp_spy_3m_change:+.2f}% (3M ago {rsp_spy_3m_ago:.4f} → 현재 {rsp_spy:.4f})")
+            from analyzers.period_analytics import _get_indicator_z  # noqa: F401
+            from analyzers.bubble_zscore import _get_monthly_history
+            history = _get_monthly_history("RSP_SPY_RATIO", max_months=6)
+            # history는 시간 오름차순. 마지막은 _get_monthly_history()가 같은 월 가장 최신값으로 처리
+            # 현재 월 갱신 전이면 마지막 = 직전 월. 갱신 후엔 현재 월.
+            # rsp_spy 신규값을 마지막에 추가해 월간 시계열 구성
+            extended = list(history)
+            if not extended or extended[-1] != rsp_spy:
+                extended.append(rsp_spy)
+            if len(extended) >= 4:
+                cur_v = extended[-1]
+                ago_v = extended[-4]
+                if ago_v > 0:
+                    rsp_spy_3m_change = round((cur_v / ago_v - 1) * 100, 2)
+                    yahoo_data["RSP_SPY_3M_CHANGE"] = {"price": rsp_spy_3m_change, "daily": None}
+                    print(f"  RSP/SPY 3M 변화율 (월간 시계열): "
+                          f"{rsp_spy_3m_change:+.2f}% "
+                          f"(3M ago {ago_v:.4f} → 현재 {cur_v:.4f})")
+            else:
+                print(f"  RSP/SPY 3M 변화율: 월간 시계열 부족 ({len(extended)}/4)")
         except Exception as _e3m:
             print(f"  [RSP_SPY_3M_CHANGE] 계산 실패: {_e3m}")
 
