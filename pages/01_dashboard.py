@@ -452,65 +452,119 @@ def _render_period_document_panel(period_type: str, period_key: str,
                 st.error("저장 실패")
 
     # ── (v2026.05.01 Phase 9-⑧) 과거 메모 히스토리 + 회고적 편집 ──
+    # 운영 누적 시 확장 — 검색 필터 + "전체 보기" 토글 + 메모 표식
     try:
-        all_docs = list_period_documents(period_type, limit=24)
-        history = [d for d in all_docs
-                   if d.get("period_key") != period_key
-                   and (d.get("commander_note") or "").strip()]
+        # 운영 5년+ 누적 대비 limit 200 (주간만 ~260 예상)
+        all_docs = list_period_documents(period_type, limit=200)
+        others = [d for d in all_docs if d.get("period_key") != period_key]
+        history = [d for d in others
+                   if (d.get("commander_note") or "").strip()]
 
-        # ① 과거 메모 보기 (이미 작성된 것)
+        DEFAULT_RECENT_N = 8       # 기본 최근 N개 표시
+
+        # ① 과거 메모 보기 (이미 작성된 것) — 검색 + 더 보기
         if history:
-            with st.expander(
-                f"📚 과거 사령관 메모 ({len(history)}건)", expanded=False
-            ):
-                for h in history[:12]:    # 최근 12개만
-                    st.markdown(
-                        f"##### `{h['period_key']}` "
-                        f"({h.get('start_date')} ~ {h.get('end_date')})"
+            label = (
+                f"📚 과거 사령관 메모 (전체 {len(history)}건"
+                + (f" / 최근 {DEFAULT_RECENT_N}개 기본"
+                   if len(history) > DEFAULT_RECENT_N else "")
+                + ")"
+            )
+            with st.expander(label, expanded=False):
+                # 검색 필터
+                if len(history) > DEFAULT_RECENT_N:
+                    search = st.text_input(
+                        "🔍 기간 검색 (예: W17, 2026-04, 2025)",
+                        key=f"hist_search_{period_type}_{period_key}",
+                        placeholder=(
+                            "공란 = 최근 8개 자동 표시 / "
+                            "텍스트 입력 시 매칭 모두 표시"
+                        ),
                     )
-                    st.caption(
-                        f"분면 {h.get('quadrant_dominant') or '—'} | "
-                        f"거품 {h.get('bubble_tier_dominant') or '—'} | "
-                        f"갱신 {h.get('updated_at') or '—'}"
-                    )
-                    note_txt = (h.get("commander_note") or "").strip()
-                    if len(note_txt) > 600:
-                        st.markdown(note_txt[:600] + "…")
-                        st.caption(f"… 외 {len(note_txt)-600}자")
+                    if search and search.strip():
+                        s_lower = search.strip().lower()
+                        filtered = [h for h in history
+                                    if s_lower in h["period_key"].lower()]
+                        st.caption(f"매칭: {len(filtered)}건")
                     else:
-                        st.markdown(note_txt)
-                    st.markdown("---")
+                        filtered = history[:DEFAULT_RECENT_N]
+                else:
+                    filtered = history
+
+                if not filtered:
+                    st.caption("매칭 결과 없음")
+                else:
+                    for h in filtered:
+                        st.markdown(
+                            f"##### `{h['period_key']}` "
+                            f"({h.get('start_date')} ~ {h.get('end_date')})"
+                        )
+                        st.caption(
+                            f"분면 {h.get('quadrant_dominant') or '—'} | "
+                            f"거품 {h.get('bubble_tier_dominant') or '—'} | "
+                            f"갱신 {h.get('updated_at') or '—'}"
+                        )
+                        note_txt = (h.get("commander_note") or "").strip()
+                        if len(note_txt) > 600:
+                            st.markdown(note_txt[:600] + "…")
+                            st.caption(f"… 외 {len(note_txt)-600}자")
+                        else:
+                            st.markdown(note_txt)
+                        st.markdown("---")
         else:
             st.caption(
                 f"📚 과거 사령관 메모: 아직 작성된 다른 {period_type} 메모 없음"
             )
 
-        # ② 지난 기간 회고적 편집 (드롭다운으로 선택 → 작성 → 저장)
-        # 과거 메모 viewer 검증용 + 늦은 회고 작성 기능
-        past_options = [d["period_key"] for d in all_docs
-                        if d.get("period_key") != period_key]
-        if past_options:
+        # ② 지난 기간 회고적 편집 — 검색 + 메모 표식 + "전체 보기" 토글
+        if others:
             with st.expander(
-                f"📝 지난 {period_type} 메모 작성/편집 (회고적)",
+                f"📝 지난 {period_type} 메모 작성/편집 "
+                f"(회고적, 전체 {len(others)}건)",
                 expanded=False,
             ):
-                sel_key = st.selectbox(
-                    f"기간 선택 ({len(past_options)}개)",
-                    past_options,
+                # 표시 후보 결정
+                if len(others) > DEFAULT_RECENT_N:
+                    show_all = st.checkbox(
+                        f"전체 {len(others)}개 표시 "
+                        f"(기본은 최근 {DEFAULT_RECENT_N}개)",
+                        value=False,
+                        key=f"hist_show_all_{period_type}_{period_key}",
+                    )
+                    cands = others if show_all else others[:DEFAULT_RECENT_N]
+                else:
+                    cands = others
+
+                # 메모 보유 시 📝 표식 추가
+                key_map = {}        # label → period_key
+                labels = []
+                for c in cands:
+                    has_memo = bool((c.get("commander_note") or "").strip())
+                    lab = (
+                        f"{c['period_key']}"
+                        f"{'  📝' if has_memo else ''}"
+                        f"  ({c.get('start_date', '?')} ~ {c.get('end_date', '?')})"
+                    )
+                    labels.append(lab)
+                    key_map[lab] = c['period_key']
+
+                sel_label = st.selectbox(
+                    f"기간 선택 ({len(cands)}개)",
+                    labels,
                     key=f"hist_sel_{period_type}_{period_key}",
                 )
-                if sel_key:
+                if sel_label:
+                    sel_key = key_map[sel_label]
                     sel_doc = next(
                         (d for d in all_docs if d["period_key"] == sel_key),
                         None,
                     )
                     if sel_doc:
                         st.caption(
-                            f"기간: {sel_doc.get('start_date')} ~ "
-                            f"{sel_doc.get('end_date')} | "
                             f"분면 {sel_doc.get('quadrant_dominant') or '—'} | "
                             f"거품 {sel_doc.get('bubble_tier_dominant') or '—'} | "
-                            f"스냅샷 {sel_doc.get('snapshot_count', 0)}일"
+                            f"스냅샷 {sel_doc.get('snapshot_count', 0)}일 | "
+                            f"갱신 {sel_doc.get('updated_at') or '—'}"
                         )
                         existing_h = sel_doc.get("commander_note") or ""
                         new_h = st.text_area(
@@ -529,7 +583,7 @@ def _render_period_document_panel(period_type: str, period_key: str,
                             ):
                                 st.success(
                                     f"✅ {sel_key} 메모 저장. "
-                                    "현재 기간 페이지에서 '📚 과거 메모'에 노출됩니다."
+                                    "📚 과거 메모에 노출됩니다."
                                 )
                                 st.rerun()
                             else:

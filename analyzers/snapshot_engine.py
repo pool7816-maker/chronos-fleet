@@ -558,6 +558,99 @@ def rebuild_recent(today: Optional[date] = None,
 
 
 # ──────────────────────────────────────────────────────────────────────
+# 일괄 백필 — 운영 초기 1회 실행 / 또는 수동 전체 재생성
+# ──────────────────────────────────────────────────────────────────────
+
+def backfill_all_documents(verbose: bool = True) -> dict:
+    """
+    period_snapshot 의 전체 가용 기간에 대해 weekly/monthly/quarterly/yearly
+    문서를 생성. 운영 초기 1회 실행 권장.
+
+    period_snapshot 의 가장 오래된 날짜 ~ 오늘까지 순회하면서:
+      - 해당 ISO 주차 / 해당 월 / 해당 분기 / 해당 연도 unique key 모음
+      - 각 key 에 대해 build_*_document(save=True) 호출
+
+    이미 존재하면 UPSERT 로 갱신 (commander_note 보존).
+
+    Args:
+        verbose : 진행 메시지 출력
+
+    Returns:
+        {"weekly":  N, "monthly":  N, "quarterly": N, "yearly": N}
+    """
+    snaps = load_period_snapshots()    # 전체
+    if not snaps:
+        return {"weekly": 0, "monthly": 0, "quarterly": 0, "yearly": 0}
+
+    # 가용 일자 집합으로부터 unique 키 추출
+    week_keys: set[tuple[int, int]] = set()
+    month_keys: set[tuple[int, int]] = set()
+    quarter_keys: set[tuple[int, int]] = set()
+    year_keys: set[int] = set()
+
+    for s in snaps:
+        d_str = s["date"]
+        try:
+            d = date.fromisoformat(d_str)
+        except Exception:
+            continue
+        iy, iw = get_iso_week(d)
+        week_keys.add((iy, iw))
+        month_keys.add((d.year, d.month))
+        q = (d.month - 1) // 3 + 1
+        quarter_keys.add((d.year, q))
+        year_keys.add(d.year)
+
+    counts = {"weekly": 0, "monthly": 0, "quarterly": 0, "yearly": 0}
+    if verbose:
+        print(f"[backfill_all] 총 unique 키 — weekly={len(week_keys)} / "
+              f"monthly={len(month_keys)} / quarterly={len(quarter_keys)} / "
+              f"yearly={len(year_keys)}")
+
+    for y, w in sorted(week_keys):
+        try:
+            doc = build_weekly_document(y, w)
+            counts["weekly"] += 1
+            if verbose:
+                print(f"  [weekly] {doc['_period_key']} snaps={doc.get('snapshot_count')}")
+        except Exception as e:
+            if verbose:
+                print(f"  [weekly] {y}-W{w:02d} 오류: {e}")
+
+    for y, m in sorted(month_keys):
+        try:
+            doc = build_monthly_document(y, m)
+            counts["monthly"] += 1
+            if verbose:
+                print(f"  [monthly] {doc['_period_key']} snaps={doc.get('snapshot_count')}")
+        except Exception as e:
+            if verbose:
+                print(f"  [monthly] {y}-{m:02d} 오류: {e}")
+
+    for y, q in sorted(quarter_keys):
+        try:
+            doc = build_quarterly_document(y, q)
+            counts["quarterly"] += 1
+            if verbose:
+                print(f"  [quarterly] {doc['_period_key']} snaps={doc.get('snapshot_count')}")
+        except Exception as e:
+            if verbose:
+                print(f"  [quarterly] {y}-Q{q} 오류: {e}")
+
+    for y in sorted(year_keys):
+        try:
+            doc = build_yearly_document(y)
+            counts["yearly"] += 1
+            if verbose:
+                print(f"  [yearly] {doc['_period_key']} snaps={doc.get('snapshot_count')}")
+        except Exception as e:
+            if verbose:
+                print(f"  [yearly] {y} 오류: {e}")
+
+    return counts
+
+
+# ──────────────────────────────────────────────────────────────────────
 # 단독 실행 — 스모크 테스트
 # ──────────────────────────────────────────────────────────────────────
 
