@@ -130,11 +130,51 @@ def _detect_missing_business_days(max_lookback: int = 14) -> list[str]:
     return missing
 
 
+def _backfill_yahoo_for_dates(missing_dates: list[str]) -> dict:
+    """
+    (v2026.05.01 Phase 9-③) Yahoo 시계열 회고 fetch.
+
+    yfinance.Ticker.history()로 약 30일치 종가를 한 번에 받아
+    missing_dates 에 해당하는 날짜의 가격만 추출.
+
+    Args:
+        missing_dates : ['YYYY-MM-DD', ...]
+
+    Returns:
+        {date_str: {keyword: price, ...}, ...}
+        예: {'2026-05-05': {'VIX': 17.2, 'MOVE': 73.5, 'TNX': 4.32, ...}}
+    """
+    from collectors.yahoo import fetch_history as _yahoo_history
+    from config import MARKET_TICKERS
+
+    if not missing_dates:
+        return {}
+
+    # 30일이면 14영업일 + 주말 + 공휴일 충분히 커버
+    period = "1mo" if len(missing_dates) <= 14 else "2mo"
+
+    yahoo_by_date: dict = {}     # {date: {kw: price}}
+    print(f"  [Yahoo 회고] {len(MARKET_TICKERS)}종 시장 지표 시계열 로드 중...")
+    for item in MARKET_TICKERS:
+        kw, ticker = item["keyword"], item["ticker"]
+        series = _yahoo_history(ticker, period=period)
+        if series is None or series.empty:
+            continue
+        # 인덱스 정규화 (date 만)
+        for ts, val in series.items():
+            d_str = ts.strftime("%Y-%m-%d")
+            if d_str in missing_dates and val is not None:
+                yahoo_by_date.setdefault(d_str, {})[kw] = round(float(val), 4)
+    return yahoo_by_date
+
+
 def _backfill_missing_days(missing_dates: list[str]) -> int:
     """
     누락 영업일에 FRED + Yahoo 시계열 회고 fetch + 저장.
-    portfolio_etf, period_snapshot은 회고 X (단순화).
+    이후 period_snapshot 도 재생성.
     PC 켜질 때 자동 호출.
+
+    (v2026.05.01 Phase 9-③) Yahoo + period_snapshot 회고 포함.
 
     Returns:
         성공 백필 일수
@@ -149,7 +189,7 @@ def _backfill_missing_days(missing_dates: list[str]) -> int:
     print(f"\n[자동 회고 백필] 누락 영업일 {len(missing_dates)}일 감지: "
           f"{missing_dates[0]} ~ {missing_dates[-1]}")
 
-    # FRED 시계열 회고 — 일별 매핑
+    # ── ① FRED 시계열 회고 ──
     days = max(len(missing_dates) + 5, 15)
     fred_by_date: dict = {}      # {date: {kw: val}}
     for item in FRED_INDICATORS:
@@ -159,19 +199,43 @@ def _backfill_missing_days(missing_dates: list[str]) -> int:
             if d in missing_dates:
                 fred_by_date.setdefault(d, {})[kw] = v
 
+    # ── ② Yahoo 시계열 회고 (Phase 9-③ 신규) ──
+    yahoo_by_date = _backfill_yahoo_for_dates(missing_dates)
+
+    # ── ③ 일별 통합 저장 (FRED + Yahoo 합산) ──
+    # save_indicators(date, fred_data, yahoo_data, fg_data)
+    # yahoo_data 형태: {keyword: {"price": value}} 또는 {keyword: value}
     saved = 0
     for d in missing_dates:
-        data = fred_by_date.get(d, {})
-        if not data:
+        fred_d = fred_by_date.get(d, {})
+        yh_d_raw = yahoo_by_date.get(d, {})
+        yh_d = {kw: {"price": v, "daily": None} for kw, v in yh_d_raw.items()}
+        if not fred_d and not yh_d:
             continue
         try:
-            _save(d, data, {}, {})
+            _save(d, fred_d, yh_d, {})
             saved += 1
         except Exception as e:
-            print(f"  ❌ {d}: {e}")
+            print(f"  ❌ {d} 저장 실패: {e}")
 
-    print(f"  ✅ 자동 백필 완료: {saved}/{len(missing_dates)}일 (FRED 시계열만)")
-    print(f"  ⚠️ Yahoo/portfolio_etf/period_snapshot 회고는 미지원 — 오늘 시점만 갱신")
+    print(f"  ✅ 시장 지표 백필: {saved}/{len(missing_dates)}일 "
+          f"(FRED {len(fred_by_date)}일 / Yahoo {len(yahoo_by_date)}일)")
+
+    # ── ④ period_snapshot 회고 재생성 (Phase 9-③) ──
+    if saved > 0:
+        try:
+            from analyzers.period_analytics import backfill_period_snapshots
+            res = backfill_period_snapshots(
+                start_date=missing_dates[0],
+                end_date=missing_dates[-1],
+                verbose=False,
+            )
+            print(f"  ✅ period_snapshot 회고: filled={res['filled']} "
+                  f"skipped={res['skipped']} errors={res['errors']}")
+        except Exception as _e:
+            print(f"  ⚠️ period_snapshot 회고 실패: {_e}")
+
+    print(f"  ℹ️ portfolio_etf/regime_log 회고는 미지원 (오늘 시점만 갱신)")
     return saved
 
 
@@ -332,6 +396,20 @@ def collect_all(save_to_db: bool = True) -> dict:
             ensure_first_of_month_snapshot(verbose=True)
         except Exception as _e:
             print(f"  ⚠️ period_snapshot 저장 중 예외 발생: {_e}")
+
+        # ── v2026.05.01 Phase 9-③ 누적 문서 자동 재생성 ──
+        # period_document(주/월/분기/연간) 자동 갱신
+        try:
+            from analyzers.snapshot_engine import rebuild_recent
+            print(f"\n[Phase 9-③ 누적 문서 재생성]")
+            out = rebuild_recent(weeks=2, months=2, quarters=1, yearly=True,
+                                  verbose=True)
+            total = sum(len(v) for v in out.values())
+            print(f"  ✅ 누적 문서 재생성 완료: 총 {total}건 "
+                  f"(W{len(out['weekly'])}/M{len(out['monthly'])}"
+                  f"/Q{len(out['quarterly'])}/Y{len(out['yearly'])})")
+        except Exception as _e:
+            print(f"  ⚠️ 누적 문서 재생성 실패: {_e}")
     else:
         print("\n[--dry 모드: DB 저장 생략]")
 
