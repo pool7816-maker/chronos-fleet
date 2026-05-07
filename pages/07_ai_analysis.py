@@ -313,6 +313,70 @@ def _build_situation_context() -> str:
     if snap and snap.get("active"):
         ctx += f"\n- Yellow 스냅샷(§2-B): {snap.get('label', 'N/A')}"
 
+    # ── (v4.8 옵션 B-④) 인플레 특수 기동 (§INFLATION_SPECIAL) ──
+    isp = regime.get("inflation_special") or {}
+    if isp:
+        ctx += (f"\n- 인플레 특수(§INFLATION): {isp.get('label', 'N/A')} "
+                f"| KMLM/GDE Max {(isp.get('kmlm_max') or 0)*100:.0f}%/"
+                f"{(isp.get('gde_max') or 0)*100:.0f}%")
+        if isp.get("stage") != "off":
+            ctx += f"\n    · {isp.get('reason', '')}"
+
+    # ── (v4.8 Phase 8-⑤⑧) 4분면 매크로 좌표 + 12주 궤적 + Velocity ──
+    try:
+        from analyzers.period_analytics import (
+            get_quadrant_snapshot, get_trajectory,
+            compute_velocity, detect_boundary_proximity,
+        )
+        q_snap = get_quadrant_snapshot(period_label="현재")
+        if q_snap.get("growth") is not None and q_snap.get("inflation") is not None:
+            ctx += (
+                f"\n\n[4분면 매크로 좌표 — Phase 8]"
+                f"\n- 현재 좌표: ({q_snap['growth']:+.2f}, {q_snap['inflation']:+.2f}) "
+                f"→ {q_snap.get('quadrant_label', 'N/A')}"
+                f"\n- 8-Phase 추정: {q_snap.get('phase_primary', 'N/A')}"
+            )
+            if q_snap.get("phase_candidates"):
+                ctx += f" (후보: {', '.join(q_snap['phase_candidates'])})"
+            ctx += (
+                f"\n- 5차원 시각: VIX 기상도 {q_snap.get('vix_weather', 'N/A')} "
+                f"/ 변동성 강도 {q_snap.get('vol_strength', 0):.2f} "
+                f"/ 신용 환경 {q_snap.get('credit_state', 'N/A')}"
+            )
+
+            # 12주 궤적 + Velocity
+            traj = get_trajectory(weeks=12)
+            if traj and len(traj) >= 2:
+                vel = compute_velocity(traj)
+                start = traj[0]
+                end = traj[-1]
+                ctx += (
+                    f"\n- {len(traj)}일 궤적: {start['date']} "
+                    f"({start['growth_score']:+.2f}, {start['inflation_score']:+.2f}) "
+                    f"{start['quadrant']} → {end['date']} "
+                    f"({end['growth_score']:+.2f}, {end['inflation_score']:+.2f}) "
+                    f"{end['quadrant']}"
+                )
+                if vel.get("avg_distance") is not None:
+                    state_kr = {
+                        "consolidation": "🟢 정체",
+                        "normal":        "🟡 정상 이동",
+                        "rapid":         "🔴 급변",
+                    }.get(vel["state"], vel["state"])
+                    ctx += (
+                        f"\n- 추세 속도: {state_kr} "
+                        f"(avg {vel['avg_distance']:.2f} / 직전 {vel['last_distance']:.2f}) "
+                        f"| 최근 방향: {vel['direction']}"
+                    )
+
+            # 분면 경계 임박
+            bp = detect_boundary_proximity(q_snap["growth"], q_snap["inflation"])
+            if bp.get("near"):
+                ctx += f"\n- ⚠️ {bp['message']}"
+    except Exception:
+        # 4분면 모듈 미가동 시 무시 (기존 컨텍스트는 그대로)
+        pass
+
     action_items = regime.get("action_items", [])
     if action_items:
         ctx += "\n\n[시스템 매매 지시서]"
@@ -322,9 +386,9 @@ def _build_situation_context() -> str:
     return ctx
 
 
-# ── 공통 시스템 프롬프트 (v4.7 전면 업데이트) ──────────────────────
+# ── 공통 시스템 프롬프트 (v4.8 갱신 — Phase 8 + 옵션 B 반영) ──────────
 SYSTEM_PROMPT = """당신은 크로노스 함대 투자 시스템의 AI 분석 참모입니다.
-방법론 기준: v4.7 (handover_v4_6 + Phase 2~5 자동화 완료).
+방법론 기준: v4.8 (handover_v4_8 + Phase 8 시간대 시각화 + 4분면 시스템 + 옵션 B 자산별 정밀 밴드).
 
 핵심 원칙:
 1. Fact(시스템 지표)와 Narrative(외부 인사이트)를 철저히 분리하라
@@ -354,6 +418,24 @@ Yellow 심화(샴≥0.35 OR HY≥5%) / Red(샴≥0.5 OR HY≥6%)
  · §3-B 휩소 필터: VIX≥35 & SMA20 <3일 → 매수 보류
  · §4-A 모래시계: SMA200 연속 126일↓ → QLD/RSSY 축소
  · §4-1 MOVE 밴드: MOVE≥115 & TLT 1M↓ → RSSB 축소 격발
+
+[v4.8 추가 보조 판정 — 입력 컨텍스트에서 받으면 반드시 고려]
+ · §INFLATION_SPECIAL: 6-a (T10YIE>2.5% & WTI 1M>+15%) / 6-b (SPY+TLT 1M↓ & GLD/KMLM 1M+)
+   → KMLM/GDE Max 14% → 17%/20% 동적 확장
+ · 옵션 B 자산별 정적 Max: QLD 40% (Let Run 평시 매도 X) / RSSB 25% / EDV·CTA·KMLM·RSSY·GDE·AVUV 14%
+ · QLD 컷로스(§2-E): QQQ 60일선↓ → 30% / 120일선↓ → 20% (Let Run 외 평시 유일한 QLD 매도)
+
+[Phase 8 매크로 좌표 시스템 — 입력 컨텍스트에서 받으면 분석에 활용]
+ · All Weather 2축 모델: X=성장 점수 / Y=인플레 점수 (둘 다 -3~+3)
+ · 4분면 매핑:
+   Q1 (성장+ 인플레+) → 8-Phase ③④⑥ (인플레 호황 / 인플레 초입 / 스태그 초입)
+   Q2 (성장+ 인플레-) → ①② (Goldilocks)
+   Q3 (성장- 인플레-) → ⑧ (디플레/침체)
+   Q4 (성장- 인플레+) → ⑤⑦ (인플레 심화 / 스태그 심화)
+ · 5차원 시각: 좌표 + VIX 기상도 + 변동성 + 신용 환경 + 12주 궤적
+ · 추세 속도(Velocity): consolidation/normal/rapid + 8방위 방향
+ · 분면 경계 임박 시 ⚠️ 신호 (좌표 절대값 < 0.3) — 분면 전환 가능성 코멘트 포함
+ · ⚠️ VIX 기상도 "태풍/반격" 시 4분면 좌표 무관하게 딥바이 프로토콜 최우선 (MDD 룰 §1순위)
 
 [응답 톤]
 - 결론 먼저 → 근거 → 행동 권고 순서
