@@ -33,6 +33,8 @@ from analyzers.period_analytics import (
     get_current_quarter, get_quarter_summary, get_year_summary,
     get_quadrant_snapshot, QUADRANT_LABEL,
     get_month_range, get_quarter_range, get_year_range,
+    get_trajectory, compute_velocity, detect_boundary_proximity,
+    backfill_period_snapshots,
 )
 from database import load_latest, save_action_log, DB_PATH
 from config import PORTFOLIO_TICKERS, MDD_LEVELS, GEAR_STATES, SENTIMENT_THRESHOLDS
@@ -56,8 +58,12 @@ def _get_skew_from_pc():
 # ════════════════════════════════════════════════════════════════════
 
 def _render_quadrant_chart(growth, inflation, vix_weather, vol_strength,
-                            credit_state, label):
-    """plotly 4분면 산점도 — 5차원 정보 압축 시각화 (인터랙티브)"""
+                            credit_state, label, trajectory=None):
+    """plotly 4분면 산점도 — 5차원 정보 압축 + 12주 궤적 (Phase 8-⑧)
+
+    Args:
+        trajectory: list[dict] 또는 None — 시간 오름차순 좌표 시계열
+    """
     import plotly.graph_objects as go
 
     # 점 색상 (VIX 기상도)
@@ -103,7 +109,59 @@ def _render_quadrant_chart(growth, inflation, vix_weather, vol_strength,
             align="center",
         )
 
-    # 좌표 점
+    # ── (Phase 8-⑧) 12주 궤적 — 시간 가중 색상/크기 ──
+    if trajectory and len(trajectory) >= 2:
+        xs, ys, hovers, sizes, opacities = [], [], [], [], []
+        n = len(trajectory)
+        for i, s in enumerate(trajectory):
+            g = s.get("growth_score")
+            i_score = s.get("inflation_score")
+            if g is None or i_score is None:
+                continue
+            xs.append(g)
+            ys.append(i_score)
+            # 가중치: 시간 비례 (오래된 0.25 → 최신 0.85)
+            w = 0.25 + 0.6 * (i / max(n-1, 1))
+            sizes.append(6 + w * 10)
+            opacities.append(w)
+            hovers.append(
+                f"<b>{s.get('date', '')}</b><br>"
+                f"성장: {g:+.2f}<br>인플레: {i_score:+.2f}<br>"
+                f"{s.get('quadrant', '')}<extra></extra>"
+            )
+
+        if xs:
+            # 라인 (연결선)
+            fig.add_trace(go.Scatter(
+                x=xs, y=ys, mode='lines',
+                line=dict(color="rgba(70,70,70,0.35)", width=1.5),
+                hoverinfo="skip",
+                showlegend=False,
+            ))
+            # 마커 (시간 가중 크기/투명도)
+            fig.add_trace(go.Scatter(
+                x=xs, y=ys, mode='markers',
+                marker=dict(
+                    size=sizes,
+                    color="rgba(70,70,70,0.6)",
+                    line=dict(color="rgba(255,255,255,0.7)", width=0.5),
+                    opacity=opacities,
+                ),
+                hovertemplate=hovers,
+                name="궤적",
+                showlegend=False,
+            ))
+            # 시작점 표식
+            fig.add_annotation(
+                x=xs[0], y=ys[0],
+                text=f"시작<br>{trajectory[0].get('date', '')[5:]}",
+                showarrow=True, arrowhead=2, arrowsize=1, arrowwidth=1,
+                arrowcolor="rgba(70,70,70,0.5)",
+                ax=-30, ay=-30,
+                font=dict(size=9, color="rgba(70,70,70,0.7)"),
+            )
+
+    # 좌표 점 (현재, 큰 점)
     if growth is not None and inflation is not None:
         fig.add_trace(go.Scatter(
             x=[growth], y=[inflation],
@@ -145,8 +203,9 @@ def _render_quadrant_chart(growth, inflation, vix_weather, vol_strength,
     return fig
 
 
-def render_quadrant_panel(target_date=None, period_avg=None, period_label="현재"):
-    """4분면 좌표 + 8-Phase 매핑 + 컴포넌트 통합 패널 (모든 탭 공용)"""
+def render_quadrant_panel(target_date=None, period_avg=None, period_label="현재",
+                            with_trajectory=True, trajectory_weeks=12):
+    """4분면 좌표 + 8-Phase 매핑 + 12주 궤적 통합 패널 (Phase 8-⑤⑧)"""
     snap = get_quadrant_snapshot(
         target_date=target_date,
         period_avg=period_avg,
@@ -161,6 +220,20 @@ def render_quadrant_panel(target_date=None, period_avg=None, period_label="현�
         )
         return
 
+    # ── (Phase 8-⑧) 궤적 + Velocity + Boundary 사전 계산 ──
+    trajectory = None
+    velocity = None
+    boundary = None
+    if with_trajectory:
+        try:
+            trajectory = get_trajectory(weeks=trajectory_weeks)
+            if trajectory and len(trajectory) >= 2:
+                velocity = compute_velocity(trajectory)
+            boundary = detect_boundary_proximity(snap["growth"], snap["inflation"])
+        except Exception as _te:
+            trajectory = None
+            velocity = None
+
     col_chart, col_info = st.columns([1, 1])
 
     with col_chart:
@@ -169,6 +242,7 @@ def render_quadrant_panel(target_date=None, period_avg=None, period_label="현�
                 snap["growth"], snap["inflation"],
                 snap["vix_weather"], snap["vol_strength"],
                 snap["credit_state"], snap["label"],
+                trajectory=trajectory,
             )
             st.plotly_chart(fig, width="stretch")
         except Exception as e:
@@ -220,6 +294,26 @@ def render_quadrant_panel(target_date=None, period_avg=None, period_label="현�
             f"※ 사용 지표: 성장 {snap['n_growth']}개 / 인플레 {snap['n_inflation']}개"
         )
 
+        # ── (Phase 8-⑧) 궤적 추세 속도 + 경계 임박 알림 ──
+        if velocity and velocity.get("avg_distance") is not None:
+            st.markdown("---")
+            state_emoji = {
+                "consolidation": "🟢 정체",
+                "normal":        "🟡 정상 이동",
+                "rapid":         "🔴 급변",
+                "insufficient":  "⚪ 데이터 부족",
+            }.get(velocity["state"], velocity["state"])
+            avg_d = velocity["avg_distance"]
+            last_d = velocity["last_distance"]
+            n_traj = len(trajectory) if trajectory else 0
+            st.caption(
+                f"**📐 추세 속도** ({n_traj}일 궤적): {state_emoji}  |  "
+                f"평균 {avg_d:.2f}  /  직전 {last_d:.2f}"
+            )
+            st.caption(f"**최근 이동 방향**: {velocity['direction']}")
+        if boundary and boundary.get("near"):
+            st.warning(boundary["message"])
+
     # 컴포넌트 상세 (expander)
     with st.expander(f"🔬 {period_label} 컴포넌트 상세 (각 지표 점수 기여도)"):
         col_cg, col_ci = st.columns(2)
@@ -252,6 +346,19 @@ if "dashboard_initialized" not in st.session_state:
     with st.spinner("초기 데이터 수집 중..."):
         collect_all()
     st.session_state.dashboard_initialized = True
+
+# ── (v4.8 Phase 8-⑧) 첫 로드 시 period_snapshot 누락 자동 backfill ──
+if "snapshot_backfilled" not in st.session_state:
+    try:
+        result = backfill_period_snapshots(verbose=False)
+        if result.get("filled", 0) > 0:
+            st.toast(
+                f"📸 4분면 스냅샷 {result['filled']}건 소급 채움 — Phase 8-⑧ 궤적 가용",
+                icon="🛰️",
+            )
+    except Exception:
+        pass
+    st.session_state.snapshot_backfilled = True
 
 # ── 수동 업데이트 버튼 ────────────────────────
 if st.button("🔄 지금 업데이트"):

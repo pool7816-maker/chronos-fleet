@@ -1310,6 +1310,211 @@ def get_quadrant_snapshot(
 
 
 # ──────────────────────────────────────────────────────────────────────
+# Phase 8-⑧ — 12주 궤적 + 추세 속도 + 분면 경계 임박 알림
+# ──────────────────────────────────────────────────────────────────────
+
+def backfill_period_snapshots(start_date: str | None = None,
+                                end_date: str | None = None,
+                                verbose: bool = False) -> dict:
+    """
+    period_snapshot 누락 일자를 회고 채우기.
+
+    Phase 8-⑥ 가동 전(2026-05-06 이전) 데이터는 누적되지 않음.
+    이 함수가 regime_log 가용 날짜를 순회하여 그 시점 좌표를
+    소급 계산 → period_snapshot 저장.
+
+    Args:
+        start_date / end_date : 'YYYY-MM-DD' 또는 None(regime_log 전체)
+
+    Returns:
+        {"filled": int, "skipped": int, "errors": int, "dates": list}
+    """
+    from database import (
+        list_regime_dates, load_period_snapshots,
+        save_period_snapshot,
+    )
+
+    # 가용 regime_log 날짜
+    all_dates = list_regime_dates(start_date, end_date)
+    if not all_dates:
+        return {"filled": 0, "skipped": 0, "errors": 0, "dates": []}
+
+    # 이미 스냅샷 있는 날짜 (skip)
+    existing_rows = load_period_snapshots(
+        start_date=all_dates[-1] if start_date is None else start_date,
+        end_date=all_dates[0] if end_date is None else end_date,
+    )
+    existing_dates = {r["date"] for r in existing_rows}
+
+    filled = 0
+    skipped = 0
+    errors = 0
+    filled_dates = []
+    for d in sorted(all_dates):     # 오래된 → 최신
+        if d in existing_dates:
+            skipped += 1
+            continue
+        try:
+            snap = get_quadrant_snapshot(target_date=d, period_label=d)
+            if snap.get("growth") is None or snap.get("inflation") is None:
+                errors += 1
+                if verbose:
+                    print(f"  [backfill] {d}: 좌표 미산출 (skip)")
+                continue
+            if save_period_snapshot(d, snap):
+                filled += 1
+                filled_dates.append(d)
+                if verbose:
+                    print(f"  [backfill] {d}: ({snap['growth']:+.2f}, "
+                          f"{snap['inflation']:+.2f}) {snap['quadrant']}")
+            else:
+                errors += 1
+        except Exception as e:
+            errors += 1
+            if verbose:
+                print(f"  [backfill] {d}: 오류 {e}")
+
+    return {"filled": filled, "skipped": skipped, "errors": errors,
+            "dates": filled_dates}
+
+
+def compute_velocity(snapshots: list[dict]) -> dict:
+    """
+    4분면 좌표 시계열에서 추세 속도(Velocity) 계산.
+
+    Args:
+        snapshots : [{"date", "growth_score", "inflation_score"}, ...] 시간 오름차순
+
+    Returns:
+        {
+            "avg_distance":  float | None,   # 단계 간 평균 이동 거리
+            "last_distance": float | None,   # 직전 → 최신 이동 거리
+            "state":         "insufficient" | "consolidation" | "normal" | "rapid",
+            "direction":     str,            # 동/북/남동/... 8방위
+        }
+    """
+    import math
+
+    if not snapshots or len(snapshots) < 2:
+        return {"avg_distance": None, "last_distance": None,
+                "state": "insufficient", "direction": "—"}
+
+    deltas = []
+    for i in range(1, len(snapshots)):
+        prev = snapshots[i-1]
+        cur = snapshots[i]
+        pg, pi = prev.get("growth_score"), prev.get("inflation_score")
+        cg, ci = cur.get("growth_score"), cur.get("inflation_score")
+        if None in (pg, pi, cg, ci):
+            continue
+        dx = cg - pg
+        dy = ci - pi
+        deltas.append((dx, dy, math.hypot(dx, dy)))
+
+    if not deltas:
+        return {"avg_distance": None, "last_distance": None,
+                "state": "insufficient", "direction": "—"}
+
+    avg = sum(d[2] for d in deltas) / len(deltas)
+    last = deltas[-1][2]
+
+    # 분류 (인수인계 §24 기준)
+    if avg < 0.3:
+        state = "consolidation"
+    elif avg < 1.0:
+        state = "normal"
+    else:
+        state = "rapid"
+
+    # 최근 이동 방향 (마지막 단계 기준)
+    last_dx, last_dy, _ = deltas[-1]
+    direction = _classify_direction(last_dx, last_dy)
+
+    return {
+        "avg_distance":  avg,
+        "last_distance": last,
+        "state":         state,
+        "direction":     direction,
+    }
+
+
+def _classify_direction(dx: float, dy: float) -> str:
+    """8방위 분류"""
+    import math
+    if dx == 0 and dy == 0:
+        return "정지"
+    angle = math.degrees(math.atan2(dy, dx))
+    # angle: 동=0 / 북=90 / 서=±180 / 남=-90
+    if -22.5 <= angle < 22.5:
+        return "동 (성장 가속)"
+    if 22.5 <= angle < 67.5:
+        return "북동 (성장+인플레↑)"
+    if 67.5 <= angle < 112.5:
+        return "북 (인플레 가속)"
+    if 112.5 <= angle < 157.5:
+        return "북서 (성장↓ + 인플레↑)"
+    if angle >= 157.5 or angle < -157.5:
+        return "서 (성장 둔화)"
+    if -157.5 <= angle < -112.5:
+        return "남서 (성장↓ + 디스인플레)"
+    if -112.5 <= angle < -67.5:
+        return "남 (디스인플레)"
+    if -67.5 <= angle < -22.5:
+        return "남동 (성장↑ + 디스인플레)"
+    return "—"
+
+
+def detect_boundary_proximity(growth: float, inflation: float,
+                                threshold: float = 0.3) -> dict:
+    """
+    분면 경계 임박 감지 (좌표 절댓값이 임계 이하).
+
+    Returns:
+        {
+            "near": bool,
+            "axis": "growth" | "inflation" | "both" | None,
+            "message": str,
+        }
+    """
+    if growth is None or inflation is None:
+        return {"near": False, "axis": None, "message": "데이터 부족"}
+
+    near_g = abs(growth) < threshold
+    near_i = abs(inflation) < threshold
+
+    if not near_g and not near_i:
+        return {"near": False, "axis": None,
+                "message": f"분면 중심 안정 (G={growth:+.2f}, I={inflation:+.2f})"}
+
+    if near_g and near_i:
+        return {"near": True, "axis": "both",
+                "message": f"⚠️ 분면 교차점 임박 (G={growth:+.2f}, I={inflation:+.2f})"}
+
+    if near_g:
+        direction = "북↔남" if inflation > 0 else "남↔북"
+        return {"near": True, "axis": "growth",
+                "message": f"⚠️ 성장축 경계 임박 (G={growth:+.2f}) — 분면 전환 가능"}
+
+    return {"near": True, "axis": "inflation",
+            "message": f"⚠️ 인플레축 경계 임박 (I={inflation:+.2f}) — 분면 전환 가능"}
+
+
+def get_trajectory(weeks: int = 12) -> list[dict]:
+    """
+    최근 weeks 주의 4분면 좌표 시계열을 일별로 반환.
+
+    Returns:
+        [{"date", "growth_score", "inflation_score", "quadrant",
+          "vix_weather", "vol_strength", "credit_state"}, ...]
+        시간 오름차순 (오래된 → 최신)
+    """
+    from database import load_period_snapshots
+    today = date.today()
+    start = (today - timedelta(weeks=weeks)).isoformat()
+    return load_period_snapshots(start_date=start, end_date=today.isoformat())
+
+
+# ──────────────────────────────────────────────────────────────────────
 # Phase 8-⑥ — 일별 스냅샷 자동 생성 (collect_all 통합용)
 # ──────────────────────────────────────────────────────────────────────
 
