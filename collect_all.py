@@ -83,6 +83,98 @@ def _export_csv(today: str) -> None:
         print(f"  [CSV 내보내기 실패] {e}")
 
 
+def _detect_missing_business_days(max_lookback: int = 14) -> list[str]:
+    """
+    market_indicators 테이블의 마지막 데이터 일자 ~ 어제까지 누락된 영업일 감지.
+    PC 비가동 갭 자동 백필용.
+
+    Args:
+        max_lookback : 최대 검사 일수 (영업일 14일 = 약 3주)
+
+    Returns:
+        누락 영업일 ['YYYY-MM-DD', ...] (오래된 → 최신)
+    """
+    from database import get_connection as _gc
+    from datetime import datetime as _dt, date as _d, timedelta as _td
+
+    con = _gc()
+    try:
+        # market_indicators 가장 최근 영업일 (FRED 시리즈 기준 — VIX는 매일)
+        row = con.execute(
+            "SELECT MAX(date) FROM market_indicators "
+            "WHERE keyword='VIX' AND value IS NOT NULL"
+        ).fetchone()
+        last_str = row[0] if row and row[0] else None
+    except Exception:
+        last_str = None
+    finally:
+        con.close()
+
+    if not last_str:
+        return []
+
+    try:
+        last = _dt.strptime(last_str, "%Y-%m-%d").date()
+    except Exception:
+        return []
+
+    today = _d.today()
+    missing = []
+    cur = last + _td(days=1)
+    days_checked = 0
+    while cur < today and days_checked < max_lookback:
+        if cur.weekday() < 5:   # 월~금만 영업일
+            missing.append(cur.isoformat())
+        cur += _td(days=1)
+        days_checked += 1
+    return missing
+
+
+def _backfill_missing_days(missing_dates: list[str]) -> int:
+    """
+    누락 영업일에 FRED + Yahoo 시계열 회고 fetch + 저장.
+    portfolio_etf, period_snapshot은 회고 X (단순화).
+    PC 켜질 때 자동 호출.
+
+    Returns:
+        성공 백필 일수
+    """
+    if not missing_dates:
+        return 0
+
+    from collectors.fred import fetch_history as _fred_history
+    from config import FRED_INDICATORS
+    from database import save_indicators as _save
+
+    print(f"\n[자동 회고 백필] 누락 영업일 {len(missing_dates)}일 감지: "
+          f"{missing_dates[0]} ~ {missing_dates[-1]}")
+
+    # FRED 시계열 회고 — 일별 매핑
+    days = max(len(missing_dates) + 5, 15)
+    fred_by_date: dict = {}      # {date: {kw: val}}
+    for item in FRED_INDICATORS:
+        kw, sid = item["keyword"], item["series"]
+        history = _fred_history(sid, days=days)
+        for d, v in history.items():
+            if d in missing_dates:
+                fred_by_date.setdefault(d, {})[kw] = v
+
+    saved = 0
+    for d in missing_dates:
+        data = fred_by_date.get(d, {})
+        if not data:
+            continue
+        try:
+            _save(d, data, {}, {})
+            saved += 1
+        except Exception as e:
+            print(f"  ❌ {d}: {e}")
+
+    print(f"  ✅ 자동 백필 완료: {saved}/{len(missing_dates)}일 (FRED 시계열만)")
+    print(f"  ⚠️ Yahoo/portfolio_etf/period_snapshot 회고는 미지원 — 오늘 시점만 갱신")
+    return saved
+
+
 def collect_all(save_to_db: bool = True) -> dict:
     """
     전체 지표를 수집하고 DB에 저장합니다.
@@ -95,6 +187,15 @@ def collect_all(save_to_db: bool = True) -> dict:
     """
     kst   = pytz.timezone(TIMEZONE)
     today = datetime.now(kst).strftime("%Y-%m-%d")
+
+    # ── 0-A. (v2026.05.01) PC 비가동 갭 자동 백필 ──
+    if save_to_db:
+        try:
+            missing = _detect_missing_business_days()
+            if missing:
+                _backfill_missing_days(missing)
+        except Exception as _gap_e:
+            print(f"  [auto-backfill] 예외: {_gap_e}")
 
     # ── 0. 수집 대상 티커 동적 결정 ──────────────────────────────
     from config import PORTFOLIO_TICKERS
@@ -223,8 +324,12 @@ def collect_all(save_to_db: bool = True) -> dict:
 
         # ── v4.8 Phase 8-⑥ 4분면 좌표 일별 스냅샷 자동 저장 ──
         try:
-            from analyzers.period_analytics import generate_daily_snapshot
+            from analyzers.period_analytics import (
+                generate_daily_snapshot, ensure_first_of_month_snapshot,
+            )
             generate_daily_snapshot(today, verbose=True)
+            # (v2026.05.01) 매월 1일 누락 보강 — PC 1일 비가동 시 회고 생성
+            ensure_first_of_month_snapshot(verbose=True)
         except Exception as _e:
             print(f"  ⚠️ period_snapshot 저장 중 예외 발생: {_e}")
     else:

@@ -81,6 +81,49 @@ def fetch_one(series_id: str, limit: int = 1) -> float | None:
         return None
 
 
+def fetch_history(series_id: str, days: int = 10) -> dict:
+    """
+    FRED 시계열 N일치 회고 fetch (일자별 dict 반환).
+    PC 비가동 후 누락 영업일 백필용.
+
+    Args:
+        series_id : FRED 시리즈 ID (예: "BAMLH0A0HYM2")
+        days      : 가져올 일수 (영업일 + 발표 지연 고려)
+
+    Returns:
+        {"YYYY-MM-DD": value, ...} 일자별 dict (날짜 오름차순)
+        실패 시 빈 dict
+    """
+    api_key = get_fred_key()
+    if not api_key:
+        return {}
+    url = (
+        f"https://api.stlouisfed.org/fred/series/observations"
+        f"?series_id={series_id}"
+        f"&api_key={api_key}"
+        f"&file_type=json"
+        f"&sort_order=desc"
+        f"&limit={days}"
+    )
+    try:
+        resp = _get_with_retry(url)
+        resp.raise_for_status()
+        data = resp.json()
+        out = {}
+        for o in data.get("observations", []):
+            v = o.get("value")
+            if v in (".", "", None):
+                continue
+            try:
+                out[o["date"]] = round(float(v), 4)
+            except (ValueError, TypeError):
+                continue
+        return out
+    except Exception as e:
+        print(f"  [FRED history] {series_id} 오류: {e}")
+        return {}
+
+
 def fetch_all() -> dict:
     """
     config.py의 FRED_INDICATORS 목록 전체를 수집합니다.

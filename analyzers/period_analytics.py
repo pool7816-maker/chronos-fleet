@@ -1518,6 +1518,64 @@ def get_trajectory(weeks: int = 12) -> list[dict]:
 # Phase 8-⑥ — 일별 스냅샷 자동 생성 (collect_all 통합용)
 # ──────────────────────────────────────────────────────────────────────
 
+def ensure_first_of_month_snapshot(verbose: bool = True) -> dict:
+    """
+    매월 1일 period_snapshot이 누락된 경우 회고 생성.
+    PC가 1일에 꺼져 있어 정식 BUBBLE_Z 갱신 누락된 케이스 보강.
+
+    Returns:
+        {"created": bool, "date": str, "growth": float, ...}
+    """
+    from database import get_connection, save_period_snapshot
+
+    today = date.today()
+    if today.day == 1:
+        return {"created": False, "reason": "today is 1st — generate_daily_snapshot이 처리"}
+
+    first_of_month = today.replace(day=1).isoformat()
+
+    # 이미 1일 row가 있는지 확인
+    con = get_connection()
+    try:
+        row = con.execute(
+            "SELECT date FROM period_snapshot WHERE date=?",
+            (first_of_month,),
+        ).fetchone()
+    except Exception:
+        row = None
+    finally:
+        con.close()
+
+    if row:
+        return {"created": False, "reason": f"{first_of_month} 이미 존재"}
+
+    # 1일 시점 4분면 좌표 회고 계산
+    snap = get_quadrant_snapshot(target_date=first_of_month,
+                                  period_label=first_of_month)
+    if snap.get("growth") is None or snap.get("inflation") is None:
+        return {"created": False, "reason": "데이터 부족 — 회고 좌표 미산출"}
+
+    # bubble Layer 1 회고 (현재 시점 결과 그대로 — 1일 시점 가용 시계열로 재계산)
+    try:
+        from analyzers.bubble_zscore import judge_bubble_layer1
+        snap["bubble_layer1"] = judge_bubble_layer1()
+    except Exception:
+        snap["bubble_layer1"] = None
+
+    if save_period_snapshot(first_of_month, snap):
+        if verbose:
+            print(f"\n[매월 1일 보강] {first_of_month} period_snapshot 회고 생성 완료")
+            bub = snap.get("bubble_layer1") or {}
+            bz = bub.get("composite") if isinstance(bub, dict) else None
+            print(f"  좌표: ({snap['growth']:+.2f}, {snap['inflation']:+.2f}) "
+                  f"→ {snap['quadrant']}"
+                  + (f" / bubble_z={bz:+.3f}" if bz is not None else ""))
+        return {"created": True, "date": first_of_month,
+                "growth": snap["growth"], "inflation": snap["inflation"],
+                "quadrant": snap["quadrant"]}
+    return {"created": False, "reason": "save 실패"}
+
+
 def generate_daily_snapshot(target_date: Optional[str] = None,
                              verbose: bool = True) -> dict:
     """
