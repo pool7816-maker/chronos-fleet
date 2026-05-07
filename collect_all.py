@@ -173,7 +173,6 @@ def collect_all(save_to_db: bool = True) -> dict:
         # (v2026.05.01 결재) _get_monthly_history() 활용 — SQL 임의 날짜 검색 X
         # 월간 시계열에서 3개월 전 행과 비교 → 시점 정합 보장
         try:
-            from analyzers.period_analytics import _get_indicator_z  # noqa: F401
             from analyzers.bubble_zscore import _get_monthly_history
             history = _get_monthly_history("RSP_SPY_RATIO", max_months=6)
             # history는 시간 오름차순. 마지막은 _get_monthly_history()가 같은 월 가장 최신값으로 처리
