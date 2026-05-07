@@ -336,6 +336,117 @@ def render_quadrant_panel(target_date=None, period_avg=None, period_label="현�
                     f"score={c['score']:+.2f} {sign}{bar} (w={c['weight']})"
                 )
 
+# ════════════════════════════════════════════════════════════════════
+# (v2026.05.01 Phase 9-⑧) 누적 회고 문서 패널
+# period_document 카드 — 주/월/분기/연간 탭 공통 사용
+# ════════════════════════════════════════════════════════════════════
+
+def _render_period_document_panel(period_type: str, period_key: str,
+                                    period_label: str):
+    """
+    Phase 9-⑧ — period_document 카드 렌더링.
+
+    표시 내용:
+      - 자동 생성 한글 markdown 요약
+      - self_evaluation 3종 메트릭 (결정 품질/거품 경보/변동성 체제)
+      - key_events 리스트 (분면/거품/레짐 전환 + VIX 스톰)
+      - commander_note 사령관 메모 편집/저장
+      - 재생성 버튼 (스냅샷 변동 시 즉시 갱신)
+    """
+    from database import (
+        load_period_document, update_commander_note,
+    )
+    from analyzers.snapshot_engine import (
+        build_weekly_document, build_monthly_document,
+        build_quarterly_document, build_yearly_document,
+    )
+
+    st.markdown(f"### 📓 누적 회고 — {period_label}")
+
+    doc = load_period_document(period_type, period_key)
+
+    head_a, head_b = st.columns([6, 1])
+    with head_b:
+        if st.button("🔄 재생성", key=f"regen_{period_type}_{period_key}"):
+            try:
+                if period_type == "weekly":
+                    y, w = period_key.split("-W")
+                    build_weekly_document(int(y), int(w))
+                elif period_type == "monthly":
+                    y, m = period_key.split("-")
+                    build_monthly_document(int(y), int(m))
+                elif period_type == "quarterly":
+                    y, q = period_key.split("-Q")
+                    build_quarterly_document(int(y), int(q))
+                elif period_type == "yearly":
+                    build_yearly_document(int(period_key))
+                st.success("재생성 완료. 페이지 새로고침으로 반영")
+                st.rerun()
+            except Exception as _re:
+                st.error(f"재생성 오류: {_re}")
+
+    if not doc:
+        st.info("이 기간 누적 문서가 아직 없습니다. **재생성** 버튼으로 만드세요.")
+        return
+
+    # ── 자가 평가 메트릭 ──
+    se = doc.get("self_evaluation") or {}
+    if se and not se.get("insufficient"):
+        c1, c2, c3, c4 = st.columns(4)
+        with c1:
+            st.metric("결정 품질", se.get("decision_quality") or "—")
+        with c2:
+            st.metric("거품 경보", se.get("bubble_alert") or "—",
+                       delta=(f"Z {se['bubble_z_max']:+.2f}"
+                              if se.get("bubble_z_max") is not None else None),
+                       delta_color="off")
+        with c3:
+            st.metric("변동성 체제", se.get("vol_regime") or "—",
+                       delta=(f"VIX {se['vix_avg']:.1f}"
+                              if se.get("vix_avg") is not None else None),
+                       delta_color="off")
+        with c4:
+            st.metric("스냅샷 일수", se.get("snapshot_count") or 0)
+
+    # ── 자동 요약 markdown ──
+    with head_a:
+        with st.expander("📜 자동 생성 요약", expanded=True):
+            st.markdown(doc.get("summary") or "_요약 없음_")
+
+    # ── 핵심 이벤트 ──
+    ke = doc.get("key_events") or []
+    if ke:
+        with st.expander(f"🎯 핵심 이벤트 ({len(ke)}건)", expanded=False):
+            type_emoji = {"quadrant": "🧭", "bubble": "🫧",
+                          "regime": "🚦", "vol": "⛈️"}
+            for e in ke:
+                em = type_emoji.get(e.get("type", ""), "•")
+                st.markdown(f"- {em} `{e['date']}` **[{e['type']}]** {e['event']}")
+
+    # ── 사령관 메모 ──
+    with st.expander("✍️ 사령관 메모 (수기 회고/평가)", expanded=False):
+        existing = doc.get("commander_note") or ""
+        new_note = st.text_area(
+            "내용",
+            value=existing,
+            key=f"note_{period_type}_{period_key}",
+            height=120,
+            placeholder="이번 기간의 의사결정 회고/실수/배운 점/다음 기간 우선순위 등",
+        )
+        if st.button("💾 메모 저장", key=f"save_note_{period_type}_{period_key}"):
+            if update_commander_note(period_type, period_key, new_note):
+                st.success("메모 저장 완료")
+            else:
+                st.error("저장 실패")
+
+    st.caption(
+        f"마지막 갱신: {doc.get('updated_at', '—')} "
+        f"| 스냅샷 {doc.get('snapshot_count', 0)}일 "
+        f"| 분면 {doc.get('quadrant_dominant') or '—'} "
+        f"(전환 {doc.get('quadrant_changes', 0)}회)"
+    )
+
+
 # ── 30분 자동 갱신 ───────────────────────────
 st_autorefresh(interval=30 * 60 * 1000, key="dashboard_refresh")
 
@@ -2003,11 +2114,16 @@ with tab_week:
 
         st.markdown("---")
 
-        # ── ⑥ Phase 8-⑤ 안내 ──
-        st.info(
-            "🛰️ **4분면 좌표 (성장×인플레)** + **궤적 시각화**는 "
-            "Phase 8-⑤ (4분면 판단 시스템) 작업 시 본 탭 상단에 추가됩니다."
-        )
+        # ── ⑥ (v2026.05.01 Phase 9-⑧) 누적 회고 문서 ──
+        st.markdown("---")
+        try:
+            _render_period_document_panel(
+                period_type="weekly",
+                period_key=f"{iso_y}-W{iso_w:02d}",
+                period_label=f"{iso_y}-W{iso_w:02d}  ({monday} ~ {sunday})",
+            )
+        except Exception as _pde:
+            st.error(f"누적 회고 패널 오류: {_pde}")
 
 with tab_month:
     # ══════════════════════════════════════════════════════════════════
@@ -2224,11 +2340,16 @@ with tab_month:
 
         st.markdown("---")
 
-        # ── ⑥ 안내 ──
-        st.info(
-            "🛰️ **4분면 좌표 + 12개월 궤적**은 Phase 8-⑤ 작업 시 본 탭 상단에 추가됩니다. "
-            "**8-Phase 전이 분석 + 사령관 행동 패턴 통계**는 Phase 9-⑤ (월간 문서) 자동화 후 본 탭과 연동됩니다."
-        )
+        # ── ⑥ (v2026.05.01 Phase 9-⑧) 누적 회고 문서 ──
+        st.markdown("---")
+        try:
+            _render_period_document_panel(
+                period_type="monthly",
+                period_key=f"{cur_y}-{cur_m:02d}",
+                period_label=f"{cur_y}-{cur_m:02d}",
+            )
+        except Exception as _pde:
+            st.error(f"누적 회고 패널 오류: {_pde}")
 
 with tab_quarter:
     # ══════════════════════════════════════════════════════════════════
@@ -2340,16 +2461,19 @@ with tab_quarter:
 
         st.markdown("---")
 
-        # ── ④ Phase 9 안내 ──
-        st.info(
-            "🛰️ **분기 본격 분석은 Phase 9-⑥에서 자동화됩니다.**\n\n"
-            "- 3개 월간 문서 → 분기 문서 통합\n"
-            "- §22 백테스트 결론 대조 (시스템 자가 학습)\n"
-            "- 4분면 12주 궤적 + 분기 평균 좌표\n"
-            "- AI 분기 리뷰 자동 생성\n\n"
-            f"**첫 완전 분기 데이터: 2026-Q3 (2026-10 종료)**.\n"
-            f"현재 2026-Q2는 진행 중 ({prog_q['progress_pct']:.0f}%) — "
-            "Phase 9-⑥ 가동 시점부터 본 탭에 자동 분기 문서 표시됩니다."
+        # ── ④ (v2026.05.01 Phase 9-⑧) 누적 회고 문서 ──
+        st.markdown("---")
+        try:
+            _render_period_document_panel(
+                period_type="quarterly",
+                period_key=f"{cur_qy}-Q{cur_qq}",
+                period_label=f"{cur_qy}-Q{cur_qq} (진행 {prog_q['progress_pct']:.0f}%)",
+            )
+        except Exception as _pde:
+            st.error(f"누적 회고 패널 오류: {_pde}")
+        st.caption(
+            "ℹ️ **첫 완전 분기 데이터: 2026-Q3 (2026-10 종료)**. "
+            "Phase 9-⑥ 보강 작업 시 §22 백테 교차/평가 알고리즘 강화 예정."
         )
 
 with tab_year:
@@ -2429,17 +2553,19 @@ with tab_year:
 
         st.markdown("---")
 
-        # ── ③ Phase 9 + 8-Phase 안내 ──
-        st.info(
-            "🛰️ **연간 본격 분석은 Phase 9-⑦에서 자동화됩니다.**\n\n"
-            "- 4개 분기 문서 → 연간 문서 통합\n"
-            "- 8-Phase 전이 분석 (연간 진입/이탈 빈도)\n"
-            "- 사령관 행동 편향 패턴 통계 — **2년 누적 후(2028) 진정한 의미**\n"
-            "- 4분면 52주 궤적 + 연간 평균 좌표\n"
-            "- AI 연간 리뷰 자동 생성\n\n"
-            f"**첫 완전 연도: 2026 (2027-01-02 자동 생성)**\n"
-            f"현재 YTD {prog_y['progress_pct']:.0f}% — 데이터 누적이 짧아 "
-            "분기/연간 비교는 2027년부터 의미 있어집니다."
+        # ── ③ (v2026.05.01 Phase 9-⑧) 누적 회고 문서 ──
+        st.markdown("---")
+        try:
+            _render_period_document_panel(
+                period_type="yearly",
+                period_key=f"{cur_year}",
+                period_label=f"{cur_year} (YTD {prog_y['progress_pct']:.0f}%)",
+            )
+        except Exception as _pde:
+            st.error(f"누적 회고 패널 오류: {_pde}")
+        st.caption(
+            "ℹ️ **첫 완전 연도: 2026 (2027-01-02 자동 갱신)**. "
+            "Phase 9-⑦ 보강 시 8-Phase 전이/사령관 행동 편향 통계 추가 예정."
         )
 
         st.caption(
