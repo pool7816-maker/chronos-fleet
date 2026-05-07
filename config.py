@@ -138,7 +138,8 @@ PORTFOLIO_TICKERS = [
     {"ticker": "SPY",  "weight": 0.00, "label_kr": "S&P500"},
     {"ticker": "RSP",  "weight": 0.00, "label_kr": "동일가중 S&P500"},
     {"ticker": "SGOV", "weight": 0.00, "label_kr": "단기채 (파킹)"},
-    {"ticker": "RSST", "weight": 0.00, "label_kr": "주식+추세추종 (구 보유)"},
+    # RSST: 2026-05-05 SELL 162주 → CTA 교체 완료. PORTFOLIO_TICKERS에서 제거.
+    # 과거 portfolio_etf 누적 데이터는 보존됨. trades에 매도 기록 그대로.
     {"ticker": "QUAL", "weight": 0.00, "label_kr": "대형우량주"},
 ]
 
