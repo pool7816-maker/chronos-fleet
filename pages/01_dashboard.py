@@ -419,6 +419,11 @@ inflation_special = regime.get("inflation_special", {
     "stage": "off", "label": "§INFLATION 데이터 없음", "reason": "",
     "kmlm_max": 0.14, "gde_max": 0.14, "inputs": {},
 })
+bubble_layer1 = regime.get("bubble_layer1", {
+    "stage": "—", "tier": "데이터 없음", "tier_emoji": "⚪",
+    "qld_max": 0.40, "composite": None, "components": [],
+    "n_used": 0, "label": "§2-E Layer 1 데이터 없음", "reason": "",
+})
 tlh          = regime.get("tlh", {
     "active": False, "suppressed_by_war": False,
     "candidates": [], "threshold_krw": 2_500_000, "portfolio_krw": 0.0,
@@ -1074,6 +1079,65 @@ with tab_now:
         )
         if inflation_special.get("reason"):
             st.caption(f"📝 {inflation_special['reason']}")
+
+    # ── (v2026.05.01 옵션 C) §2-E Layer 1 거품 Composite Z-score 패널 ──
+    st.subheader("🫧 거품 Composite Z-score (§2-E Layer 1)")
+    col_b_badge, col_b_detail = st.columns([1, 2])
+    with col_b_badge:
+        b_tier = bubble_layer1.get("tier", "")
+        emoji = bubble_layer1.get("tier_emoji", "⚪")
+        b_qld_max = (bubble_layer1.get("qld_max") or 0.40) * 100
+        title = f"{emoji} {b_tier} → QLD {b_qld_max:.0f}%"
+        if b_tier == "거품정점":
+            st.error(title)
+        elif b_tier == "위험":
+            st.warning(title)
+        elif b_tier == "주의":
+            st.info(title)
+        elif b_tier == "정상":
+            st.success(title)
+        else:
+            st.caption(title)
+    with col_b_detail:
+        comp = bubble_layer1.get("composite")
+        stage = bubble_layer1.get("stage", "")
+        n_used = bubble_layer1.get("n_used", 0)
+        st.caption(
+            f"**단계 {stage}** (4지표 사용 {n_used}/4)  |  "
+            f"composite = **{comp:+.3f}**" if comp is not None else f"**단계 {stage}** — 데이터 부족"
+        )
+        st.caption(
+            "임계: 정상<0 / 주의 0~0.30 / 위험 0.30~0.60 / 거품정점 ≥0.60 (단계 A proxy)"
+        )
+
+        # 컴포넌트 4개
+        comps = bubble_layer1.get("components") or []
+        if comps:
+            comp_lines = []
+            label_map = {
+                "BUFFETT_INDICATOR": "버핏 지수 (시총/GDP)",
+                "NDX_SPY_RATIO":     "NDX/SPY (시장 집중도)",
+                "ERP":               "ERP (EY - 10Y)",
+                "RSP_SPY_RATIO":     "RSP/SPY (Small/Large)",
+            }
+            unit_map = {
+                "BUFFETT_INDICATOR": "%",
+                "NDX_SPY_RATIO":     "",
+                "ERP":               "%",
+                "RSP_SPY_RATIO":     "",
+            }
+            for c in comps:
+                kw = c["keyword"]
+                lbl = label_map.get(kw, kw)
+                u = unit_map.get(kw, "")
+                bar = "▰" * int(abs(c["score"]) * 5) or "·"
+                comp_lines.append(
+                    f"  • {lbl}: **{c['value']:.2f}{u}** → score {c['score']:+.2f} {bar} (w={c['weight']*100:.0f}%)"
+                )
+            st.markdown("\n".join(comp_lines))
+
+        if bubble_layer1.get("reason"):
+            st.caption(f"📝 {bubble_layer1['reason']}")
 
     # ── 상시 세금 추수 (§2-F TLH) 패널 ──
     st.subheader("💰 상시 세금 추수 (§2-F Opportunistic TLH)")

@@ -132,6 +132,43 @@ def collect_all(save_to_db: bool = True) -> dict:
     # ── 5. Fear & Greed 수집 ─────────────────────
     fg_data = fg_fetch_all()
 
+    # ── 5-B. (v2026.05.01 옵션 C) multpl S&P 500 Earnings Yield 크롤링 ──
+    try:
+        from collectors.multpl import fetch_all as multpl_fetch_all
+        multpl_data = multpl_fetch_all()
+        ey = multpl_data.get("SP500_EARNINGS_YIELD")
+        if ey is not None:
+            yahoo_data["SP500_EARNINGS_YIELD"] = {"price": ey, "daily": None}
+            # ERP = Earnings Yield(%) - TNX(%)
+            if tnx is not None:
+                erp = round(ey - tnx, 4)
+                yahoo_data["ERP"] = {"price": erp, "daily": None}
+                print(f"  ERP (= EY {ey}% - TNX {tnx}%): {erp}%")
+    except Exception as _e:
+        print(f"  [multpl] 수집 중 예외: {_e}")
+
+    # ── 5-C. (v2026.05.01 옵션 C) Buffett Indicator + 시장 비율 derived ──
+    # Buffett Indicator = NCBEILQ027S(million $) / 1000 / GDP(billion $) * 100 (%)
+    nfc_eq = fred_data.get("NCBEILQ027S")
+    gdp    = fred_data.get("GDP")
+    if nfc_eq and gdp:
+        buffett = round(nfc_eq / 1000 / gdp * 100, 2)
+        fred_data["BUFFETT_INDICATOR"] = buffett
+        print(f"  Buffett Indicator ({nfc_eq:,.0f}M / {gdp:,.0f}B × 100): {buffett}%")
+
+    # NDX/SPY 비율 (시장 집중도) — Yahoo NDX/SPY 가격에서 derived
+    ndx_p = yahoo_data.get("NDX", {}).get("price")
+    spy_p = portfolio_data.get("SPY", {}).get("price") if isinstance(portfolio_data.get("SPY"), dict) else None
+    if ndx_p and spy_p:
+        ndx_spy = round(ndx_p / spy_p, 4)
+        yahoo_data["NDX_SPY_RATIO"] = {"price": ndx_spy, "daily": None}
+
+    # RSP/SPY 비율 (Small/Large 회전) — portfolio_etf RSP/SPY 가격에서 derived
+    rsp_p = portfolio_data.get("RSP", {}).get("price") if isinstance(portfolio_data.get("RSP"), dict) else None
+    if rsp_p and spy_p:
+        rsp_spy = round(rsp_p / spy_p, 4)
+        yahoo_data["RSP_SPY_RATIO"] = {"price": rsp_spy, "daily": None}
+
     # ── 6. QQQ SMA 판정 ──────────────────────────
     from analyzers.sma import check_qqq_sma
     sma_data = check_qqq_sma()

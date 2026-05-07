@@ -2122,6 +2122,7 @@ def _get_asset_band(
     asset_cfg: dict,
     inflation_state: str = "off",
     hourglass_active: bool = False,
+    bubble_qld_max: float | None = None,
 ) -> tuple[float, float, str]:
     """
     티커 + 동적 룰 → (min_pct, max_pct, max_label)
@@ -2131,11 +2132,13 @@ def _get_asset_band(
         asset_cfg: PORTFOLIO_TICKERS 단일 항목
         inflation_state: "off" / "pre_alert" (6-a) / "active" (6-b)
         hourglass_active: §HOURGLASS 모래시계 활성 여부
+        bubble_qld_max: §2-E Layer 1 거품 상한 (decimal, QLD 전용) 또는 None
 
     Returns:
         (min_pct, max_pct, max_label)
-        - min_pct, max_pct: 0.0 ~ 1.0 (decimal)
-        - max_label: 어떤 룰이 max를 결정했는지 한 줄 설명
+
+    QLD 이중 상한 (v2026.05.01 옵션 C):
+        max = min(Layer 1 거품 상한, Layer 2 컷로스/모래시계 상한)
     """
     min_pct = asset_cfg.get("min", 0.07)
     max_pct = asset_cfg.get("max", 0.14)
@@ -2161,6 +2164,11 @@ def _get_asset_band(
                 max_pct = pre
                 max_label = "§INFLATION 6-a 사전 경보"
 
+    # 3. (v2026.05.01 옵션 C) §2-E Layer 1 거품 상한 — QLD 전용
+    if ticker == "QLD" and bubble_qld_max is not None and bubble_qld_max < max_pct:
+        max_pct = bubble_qld_max
+        max_label = "§2-E Layer 1 거품 사전 조정"
+
     return min_pct, max_pct, max_label
 
 
@@ -2177,7 +2185,8 @@ def _build_action_items(priority: int, qqq_mdd: float | None,
                          hourglass: dict | None = None,
                          whipsaw: dict | None = None,
                          move_band: dict | None = None,
-                         inflation_special: dict | None = None) -> list:
+                         inflation_special: dict | None = None,
+                         bubble_layer1: dict | None = None) -> list:
     """
     현재 레짐 판정 결과를 바탕으로 매매 지시서 리스트를 생성.
 
@@ -2742,15 +2751,18 @@ def _build_action_items(priority: int, qqq_mdd: float | None,
                 "weapon": "QQQ",
             })
 
-    # ── priority == 4: 평시 밴드 리밸런싱 (v4.8 옵션 B-② 정밀화) ─────────
+    # ── priority == 4: 평시 밴드 리밸런싱 (v4.8 옵션 B-② + v2026.05.01 옵션 C) ─────
     # 변경점:
-    #   ① 자산별 정적 Max/Min 사용 (PORTFOLIO_TICKERS의 min/max 필드)
-    #   ② QLD 특수 처리: §2-C #1 Let Run + §2-E 컷로스 (40%까지 매도 X)
-    #   ③ §HOURGLASS / §INFLATION_SPECIAL 동적 max 반영 (_get_asset_band)
+    #   ① 자산별 정적 Max/Min (PORTFOLIO_TICKERS의 min/max)
+    #   ② QLD 특수: §2-C #1 Let Run + §2-E Layer 1(거품) + Layer 2(컷로스)
+    #   ③ §HOURGLASS / §INFLATION_SPECIAL 동적 max 반영
+    #   ④ QLD 초과분 → SPY 이동 (§2-E v2026.05.01 — 시장 노출 유지)
     else:
         # 동적 룰 상태
         hg_active = bool(hourglass and hourglass.get("active"))
         infl_state = (inflation_special or {}).get("stage", "off")
+        # (옵션 C) Layer 1 거품 상한
+        bubble_max = (bubble_layer1 or {}).get("qld_max")
 
         for ticker, t_pct in target.items():
             c_pct = holdings.get(ticker, t_pct)
@@ -2762,34 +2774,35 @@ def _build_action_items(priority: int, qqq_mdd: float | None,
                 continue
 
             min_dec, max_dec, max_label = _get_asset_band(
-                ticker, asset_cfg, infl_state, hg_active
+                ticker, asset_cfg, infl_state, hg_active,
+                bubble_qld_max=bubble_max,
             )
             min_pct = min_dec * 100
             max_pct = max_dec * 100
 
-            # ★ QLD 특수 처리 (§2-C #1 Let Run + §2-E 컷로스) ─────────────
+            # ★ QLD 특수 처리 (§2-C #1 Let Run + §2-E 이중 상한) ─────────
             if ticker == "QLD":
                 cls = (cutloss or {}).get("status", "ok")
                 if cls == "cutloss_2":
                     items.append({
                         "action": "SELL", "ticker": "QLD",
                         "target_pct": 20.0, "current_pct": round(c_pct, 1),
-                        "reason": "§2-E QLD 컷로스 2차 — QQQ 120일선 붕괴 → 20% 축소",
-                        "weapon": "SGOV",
+                        "reason": "§2-E Layer 2 컷로스 2차 — QQQ 120일선 붕괴 → 20%",
+                        "weapon": "SPY",      # v2026.05.01: 시장 노출 유지
                     })
                 elif cls == "cutloss_1":
                     items.append({
                         "action": "SELL", "ticker": "QLD",
                         "target_pct": 30.0, "current_pct": round(c_pct, 1),
-                        "reason": "§2-E QLD 컷로스 1차 — QQQ 60일선 붕괴 → 30% 축소",
-                        "weapon": "SGOV",
+                        "reason": "§2-E Layer 2 컷로스 1차 — QQQ 60일선 붕괴 → 30%",
+                        "weapon": "SPY",
                     })
                 elif c_pct > max_pct:
                     items.append({
                         "action": "SELL", "ticker": "QLD",
                         "target_pct": max_pct, "current_pct": round(c_pct, 1),
-                        "reason": f"§2-E QLD Hard Cap {max_pct:.0f}% 초과 ({max_label}) → 상한 복귀",
-                        "weapon": "SGOV",
+                        "reason": f"§2-E QLD Hard Cap {max_pct:.0f}% 초과 ({max_label}) → 상한 복귀, SPY 이동",
+                        "weapon": "SPY",      # v2026.05.01: 거품/컷로스 매도분 SPY로 이동 (시장 노출 유지)
                     })
                 elif c_pct < min_pct:
                     items.append({
@@ -2798,7 +2811,20 @@ def _build_action_items(priority: int, qqq_mdd: float | None,
                         "reason": f"§2-C #1 QLD Min {min_pct:.0f}% 미달 → 목표 비중 복귀",
                         "weapon": "QLD",
                     })
-                # 그 외 평시: Let Run — 매매 지시 미생성 (방법론 §2-C #1)
+                else:
+                    # 그 외 평시: Let Run — 매매 지시 미생성
+                    # 단, Layer 1 거품 활성 (max < 40%) 시 정보성 알림 — 추가 매수 자제
+                    if bubble_max is not None and bubble_max < 0.40:
+                        items.append({
+                            "action": "WATCH", "ticker": "QLD",
+                            "target_pct": max_pct, "current_pct": round(c_pct, 1),
+                            "reason": (
+                                f"§2-E Layer 1 거품 사전 조정 발동 — QLD Hard Cap "
+                                f"{max_pct:.0f}% 적용 (현재 {c_pct:.1f}% 보유). "
+                                f"Hard Cap 도달 시 추가 매수 자제, 적립금 SPY 이동 권장"
+                            ),
+                            "weapon": None,
+                        })
                 continue
 
             # 다른 자산: 자산별 max/min 기반 ────────────────────────────
@@ -3102,6 +3128,21 @@ def run_regime() -> dict:
         "ACTIVE" if inflation_special["stage"] != "off" else "INACTIVE"
     )
 
+    # ── ★ v2026.05.01 옵션 C: §2-E Layer 1 거품 Composite Z-score 자동 판정 ──
+    try:
+        from analyzers.bubble_zscore import judge_bubble_layer1
+        bubble_layer1 = judge_bubble_layer1()
+    except Exception as _be:
+        bubble_layer1 = {
+            "stage": "error", "composite": None, "tier": "오류",
+            "tier_emoji": "⚪", "qld_max": 0.40, "components": [],
+            "n_used": 0, "label": f"⚪ 거품 판정 오류: {_be}",
+            "reason": "예외 발생 — QLD 40% 안전 폴백",
+        }
+    hysteresis["BUBBLE_LAYER1"] = (
+        "ACTIVE" if (bubble_layer1.get("qld_max") or 0.40) < 0.40 else "INACTIVE"
+    )
+
     # ── ★ v4.7: 팩터 순환 기동 판정 (§2-H) — priority 결정 후 실행 ──
     factor_rotation = _judge_factor_rotation(priority, today)
     # 스위칭 발동 시 factor_position 테이블 갱신 (switched_at = 오늘)
@@ -3138,6 +3179,7 @@ def run_regime() -> dict:
         whipsaw,
         move_band,
         inflation_special,   # v4.8 옵션 B-④
+        bubble_layer1,       # v2026.05.01 옵션 C-②
     )
     
     # ── 결과 딕셔너리 ──────────────────────────
@@ -3180,6 +3222,7 @@ def run_regime() -> dict:
         "move_band":         move_band,          # ★ v4.7 (§4-1)
         "ammo_snapshot":     ammo_snap,          # ★ v4.7 (§2-B)
         "inflation_special": inflation_special,  # ★ v4.8 옵션 B (§INFLATION 6-a/6-b)
+        "bubble_layer1":     bubble_layer1,      # ★ v2026.05.01 옵션 C (§2-E Layer 1 거품 Z)
         "mdd_alert":         mdd_alert,          # ★ v4.0 (-15% 경보)
         "action_items":      action_items,
         "hysteresis":        hysteresis,

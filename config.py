@@ -72,6 +72,12 @@ FRED_INDICATORS = [
     {"keyword": "NY_FED_EMPIRE",  "series": "GACDISA066MSFRBNY",  "limit": 1, "label_kr": "NY Fed Empire State 제조업"},
     {"keyword": "PHILLY_FED_MFG", "series": "GACDFSA066MSFRBPHI", "limit": 1, "label_kr": "Philly Fed 제조업"},
     {"keyword": "CFNAI",          "series": "CFNAI",              "limit": 1, "label_kr": "Chicago Fed 국가활동지수"},
+    # ── v2026.05.01 옵션 C 거품 Composite Z-score 원천 (분기 데이터) ──
+    # NCBEILQ027S = Nonfinancial Corporate Equities (백만 달러)
+    # GDP         = 미국 GDP (10억 달러)
+    # Buffett Indicator = NCBEILQ027S / 1000 / GDP (derived, %)
+    {"keyword": "NCBEILQ027S", "series": "NCBEILQ027S", "limit": 1, "label_kr": "Nonfin 기업 시가총액"},
+    {"keyword": "GDP",         "series": "GDP",         "limit": 1, "label_kr": "미국 GDP"},
 ]
 
 # ──────────────────────────────────────────────
