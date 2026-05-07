@@ -475,6 +475,63 @@ def init_new_tables():
             updated_at          TEXT DEFAULT (datetime('now','localtime'))
         );
 
+        CREATE TABLE IF NOT EXISTS period_document (
+            -- v2026.05.01 Phase 9-① 계층적 누적 문서
+            -- period_snapshot(일별 원천) → period_document(주/월/분기/연간 누적 회고)
+            id                   INTEGER PRIMARY KEY AUTOINCREMENT,
+            period_type          TEXT NOT NULL CHECK(period_type IN ('daily','weekly','monthly','quarterly','yearly')),
+            period_key           TEXT NOT NULL,    -- 'YYYY-MM-DD' / 'YYYY-Wnn' / 'YYYY-MM' / 'YYYY-Qn' / 'YYYY'
+            start_date           TEXT NOT NULL,
+            end_date             TEXT NOT NULL,
+
+            -- 4분면 좌표 집계
+            quadrant_dominant    TEXT,             -- 기간 중 최다 분면
+            quadrant_distribution TEXT,            -- JSON: {"Q1": 12, "Q2": 3, ...}
+            growth_avg           REAL,
+            growth_start         REAL,             -- 기간 시작일 좌표
+            growth_end           REAL,             -- 기간 끝일 좌표
+            growth_change        REAL,             -- end - start
+            inflation_avg        REAL,
+            inflation_start      REAL,
+            inflation_end        REAL,
+            inflation_change     REAL,
+            quadrant_changes     INTEGER,          -- 분면 전환 횟수
+
+            -- 거품 (Layer 1)
+            bubble_z_avg         REAL,
+            bubble_z_max         REAL,
+            bubble_z_end         REAL,
+            bubble_tier_dominant TEXT,             -- 정상/주의/위험/거품정점
+            bubble_qld_max_end   REAL,             -- 기간 끝 QLD 상한 (의사결정용)
+
+            -- 변동성/신용
+            vix_avg              REAL,
+            vix_max              REAL,
+            move_avg             REAL,
+            move_max             REAL,
+            hy_avg               REAL,
+            hy_max               REAL,
+            credit_state_dominant TEXT,            -- green/yellow/yellow_deep/red
+            vix_weather_dominant TEXT,             -- cruise/caution/danger/storm/counterattack
+
+            -- 레짐
+            regime_changes       INTEGER,          -- regime_log 기준 레짐 라벨 전환 횟수
+            phase_dominant       TEXT,             -- 기간 중 최다 8-Phase
+
+            -- 자가 평가/메모
+            self_evaluation      TEXT,             -- JSON: {accuracy, decision_quality, key_patterns}
+            key_events           TEXT,             -- JSON: [{date, event, impact}]
+            summary              TEXT,             -- 자동 생성 요약 (markdown)
+            commander_note       TEXT,             -- 사용자 수동 메모
+
+            -- 메타
+            snapshot_count       INTEGER,           -- 집계된 일별 스냅샷 수
+            generated_at         TEXT,              -- 자동 생성 일시
+            created_at           TEXT DEFAULT (datetime('now','localtime')),
+            updated_at           TEXT DEFAULT (datetime('now','localtime')),
+            UNIQUE(period_type, period_key)
+        );
+
         CREATE TABLE IF NOT EXISTS period_snapshot (
             -- v4.8 Phase 8-⑥ 4분면 좌표 일별 누적 스냅샷
             -- Phase 8-⑧ 12주 궤적 시각화 데이터 원천
@@ -1453,6 +1510,230 @@ def upsert_settlement(
     except Exception as e:
         con.rollback()
         print(f"[database] upsert_settlement 실패: {e}")
+        return False
+    finally:
+        con.close()
+
+
+# ──────────────────────────────────────────────
+# v2026.05.01 Phase 9-① — period_document CRUD
+# ──────────────────────────────────────────────
+# 계층적 누적 문서: period_snapshot(일별 원천) → period_document(주/월/분기/연간 회고)
+# JSON 컬럼: quadrant_distribution, self_evaluation, key_events
+# ──────────────────────────────────────────────
+
+# 자동 생성 시 채워질 수치/JSON 필드 (수동 commander_note 와 분리)
+_DOC_AUTO_FIELDS = (
+    "start_date", "end_date",
+    "quadrant_dominant", "quadrant_distribution",
+    "growth_avg", "growth_start", "growth_end", "growth_change",
+    "inflation_avg", "inflation_start", "inflation_end", "inflation_change",
+    "quadrant_changes",
+    "bubble_z_avg", "bubble_z_max", "bubble_z_end",
+    "bubble_tier_dominant", "bubble_qld_max_end",
+    "vix_avg", "vix_max", "move_avg", "move_max", "hy_avg", "hy_max",
+    "credit_state_dominant", "vix_weather_dominant",
+    "regime_changes", "phase_dominant",
+    "self_evaluation", "key_events", "summary",
+    "snapshot_count", "generated_at",
+)
+
+
+def save_period_document(period_type: str,
+                          period_key: str,
+                          doc: dict,
+                          touch_commander_note: bool = False) -> bool:
+    """
+    Phase 9-① period_document UPSERT.
+
+    `doc` 의 키 중 _DOC_AUTO_FIELDS 에 해당하는 항목만 저장 (자동 생성 영역).
+    commander_note 는 touch_commander_note=True 일 때만 갱신 (수동 메모 보존).
+
+    Args:
+        period_type : 'daily' | 'weekly' | 'monthly' | 'quarterly' | 'yearly'
+        period_key  : 'YYYY-MM-DD' / 'YYYY-Wnn' / 'YYYY-MM' / 'YYYY-Qn' / 'YYYY'
+        doc         : snapshot_engine 결과 dict
+        touch_commander_note : True 이면 doc["commander_note"] 갱신/덮어쓰기
+
+    Returns:
+        True / False
+    """
+    import json as _json
+
+    if period_type not in ("daily", "weekly", "monthly", "quarterly", "yearly"):
+        print(f"[database] period_document: 잘못된 period_type={period_type}")
+        return False
+
+    # JSON 직렬화 필요 컬럼
+    def _ser(v):
+        if v is None: return None
+        if isinstance(v, (dict, list)):
+            return _json.dumps(v, ensure_ascii=False)
+        return v
+
+    # generated_at 자동 채움
+    now = datetime.now(KST).strftime("%Y-%m-%d %H:%M:%S")
+    if "generated_at" not in doc:
+        doc["generated_at"] = now
+
+    # INSERT 컬럼 / 값 구성
+    cols = ["period_type", "period_key"] + list(_DOC_AUTO_FIELDS)
+    if touch_commander_note:
+        cols.append("commander_note")
+
+    vals = [period_type, period_key]
+    for f in _DOC_AUTO_FIELDS:
+        v = doc.get(f)
+        if f in ("quadrant_distribution", "self_evaluation", "key_events"):
+            v = _ser(v)
+        vals.append(v)
+    if touch_commander_note:
+        vals.append(doc.get("commander_note"))
+
+    placeholders = ",".join(["?"] * len(cols))
+    col_list = ",".join(cols)
+
+    # ON CONFLICT UPDATE 절 (commander_note 보존 패턴)
+    update_cols = [c for c in cols if c not in ("period_type", "period_key")]
+    update_set = ",\n              ".join(
+        f"{c} = excluded.{c}" for c in update_cols
+    )
+
+    sql = f"""
+        INSERT INTO period_document ({col_list})
+        VALUES ({placeholders})
+        ON CONFLICT(period_type, period_key) DO UPDATE SET
+              {update_set},
+              updated_at = datetime('now','localtime')
+    """
+
+    con = get_connection()
+    try:
+        con.execute(sql, vals)
+        con.commit()
+        return True
+    except Exception as e:
+        try: con.rollback()
+        except Exception: pass
+        print(f"[database] period_document 저장 실패: {e}")
+        return False
+    finally:
+        con.close()
+
+
+def update_commander_note(period_type: str,
+                           period_key: str,
+                           note: str) -> bool:
+    """commander_note 만 단독 갱신 (자동 생성 필드 보존)."""
+    con = get_connection()
+    try:
+        con.execute("""
+            UPDATE period_document
+               SET commander_note = ?,
+                   updated_at = datetime('now','localtime')
+             WHERE period_type = ? AND period_key = ?
+        """, (note, period_type, period_key))
+        con.commit()
+        return True
+    except Exception as e:
+        try: con.rollback()
+        except Exception: pass
+        print(f"[database] commander_note 갱신 실패: {e}")
+        return False
+    finally:
+        con.close()
+
+
+def _row_to_document(r: tuple, columns: list[str]) -> dict:
+    """row → dict (JSON 컬럼 자동 파싱)"""
+    import json as _json
+    JSON_COLS = {"quadrant_distribution", "self_evaluation", "key_events"}
+    out = {}
+    for i, col in enumerate(columns):
+        v = r[i]
+        if col in JSON_COLS and v:
+            try:
+                out[col] = _json.loads(v)
+            except Exception:
+                out[col] = v
+        else:
+            out[col] = v
+    return out
+
+
+_DOC_SELECT_COLS = [
+    "period_type", "period_key", "start_date", "end_date",
+    "quadrant_dominant", "quadrant_distribution",
+    "growth_avg", "growth_start", "growth_end", "growth_change",
+    "inflation_avg", "inflation_start", "inflation_end", "inflation_change",
+    "quadrant_changes",
+    "bubble_z_avg", "bubble_z_max", "bubble_z_end",
+    "bubble_tier_dominant", "bubble_qld_max_end",
+    "vix_avg", "vix_max", "move_avg", "move_max", "hy_avg", "hy_max",
+    "credit_state_dominant", "vix_weather_dominant",
+    "regime_changes", "phase_dominant",
+    "self_evaluation", "key_events", "summary", "commander_note",
+    "snapshot_count", "generated_at", "created_at", "updated_at",
+]
+
+
+def load_period_document(period_type: str, period_key: str) -> dict | None:
+    """단건 조회"""
+    con = get_connection()
+    try:
+        col_list = ",".join(_DOC_SELECT_COLS)
+        row = con.execute(f"""
+            SELECT {col_list} FROM period_document
+             WHERE period_type = ? AND period_key = ?
+        """, (period_type, period_key)).fetchone()
+        return _row_to_document(row, _DOC_SELECT_COLS) if row else None
+    except Exception as e:
+        print(f"[database] period_document 조회 실패: {e}")
+        return None
+    finally:
+        con.close()
+
+
+def list_period_documents(period_type: str | None = None,
+                           limit: int | None = 24) -> list[dict]:
+    """
+    리스트 조회 (UI 셀렉터/타임라인용).
+    최신순(updated_at DESC)으로 반환.
+    """
+    con = get_connection()
+    try:
+        col_list = ",".join(_DOC_SELECT_COLS)
+        if period_type:
+            sql = f"SELECT {col_list} FROM period_document WHERE period_type = ? ORDER BY end_date DESC"
+            params = (period_type,)
+        else:
+            sql = f"SELECT {col_list} FROM period_document ORDER BY end_date DESC"
+            params = ()
+        if limit:
+            sql += f" LIMIT {int(limit)}"
+        rows = con.execute(sql, params).fetchall()
+        return [_row_to_document(r, _DOC_SELECT_COLS) for r in rows]
+    except Exception as e:
+        print(f"[database] period_document 리스트 조회 실패: {e}")
+        return []
+    finally:
+        con.close()
+
+
+def delete_period_document(period_type: str, period_key: str) -> bool:
+    """단건 삭제 (재생성 강제용)"""
+    con = get_connection()
+    try:
+        con.execute(
+            "DELETE FROM period_document WHERE period_type = ? AND period_key = ?",
+            (period_type, period_key),
+        )
+        con.commit()
+        return True
+    except Exception as e:
+        try: con.rollback()
+        except Exception: pass
+        print(f"[database] period_document 삭제 실패: {e}")
         return False
     finally:
         con.close()

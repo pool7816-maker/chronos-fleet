@@ -1,0 +1,567 @@
+# ══════════════════════════════════════════════════════════════════════
+# analyzers/snapshot_engine.py
+#
+# 크로노스 함대 — Phase 9-② 누적 문서 생성 엔진
+#
+# 목적:
+#   period_snapshot(일별 4분면 + 거품 캐시) + regime_log(레짐 라벨 시계열)
+#   → period_document(주/월/분기/연간 누적 회고 문서) UPSERT
+#
+# 흐름:
+#   1) build_*_document(year, week/month/quarter) — 기간 식별
+#   2) compute_period_aggregate(start_date, end_date) — 핵심 집계
+#   3) _build_summary_markdown(doc) — 자동 요약
+#   4) database.save_period_document(period_type, period_key, doc)
+#
+# 사용:
+#   from analyzers.snapshot_engine import (
+#       build_weekly_document, build_monthly_document,
+#       build_quarterly_document, build_yearly_document,
+#       rebuild_recent,
+#   )
+# ══════════════════════════════════════════════════════════════════════
+
+from __future__ import annotations
+from datetime import date, datetime, timedelta
+from typing import Optional
+
+from database import (
+    load_period_snapshots, save_period_document,
+    get_connection,
+)
+from analyzers.period_analytics import (
+    get_iso_week, get_week_range,
+    get_month_range, get_quarter_range, get_year_range,
+)
+
+
+# ──────────────────────────────────────────────────────────────────────
+# 핵심 헬퍼
+# ──────────────────────────────────────────────────────────────────────
+
+def _safe_avg(vals: list[float]) -> Optional[float]:
+    vals = [v for v in vals if v is not None]
+    if not vals:
+        return None
+    return round(sum(vals) / len(vals), 4)
+
+
+def _safe_max(vals: list[float]) -> Optional[float]:
+    vals = [v for v in vals if v is not None]
+    return round(max(vals), 4) if vals else None
+
+
+def _dominant(seq: list[str | None]) -> tuple[Optional[str], dict]:
+    """최다 빈도 + 분포 dict 반환 (None 제외)"""
+    freq: dict[str, int] = {}
+    for v in seq:
+        if v is None or v == "":
+            continue
+        freq[v] = freq.get(v, 0) + 1
+    if not freq:
+        return None, {}
+    dominant = max(freq.items(), key=lambda kv: kv[1])[0]
+    return dominant, freq
+
+
+def _count_transitions(seq: list[str | None]) -> int:
+    """연속 시계열에서 라벨 변경 횟수 (None 무시, 인접 동일값 제외)"""
+    last = None
+    cnt = 0
+    for v in seq:
+        if v is None or v == "":
+            continue
+        if last is not None and v != last:
+            cnt += 1
+        last = v
+    return cnt
+
+
+def _load_regime_labels(start_date: str, end_date: str) -> list[tuple[str, str]]:
+    """regime_log 에서 (date, label) 시계열 (오름차순)"""
+    con = get_connection()
+    try:
+        rows = con.execute("""
+            SELECT date, label FROM regime_log
+            WHERE date >= ? AND date <= ?
+            ORDER BY date ASC
+        """, (start_date, end_date)).fetchall()
+        return [(r[0], r[1]) for r in rows]
+    except Exception:
+        return []
+    finally:
+        con.close()
+
+
+# ──────────────────────────────────────────────────────────────────────
+# 핵심 집계
+# ──────────────────────────────────────────────────────────────────────
+
+def compute_period_aggregate(start_date: str,
+                              end_date: str) -> dict:
+    """
+    [start_date, end_date] 구간 period_snapshot 행을 집계하여
+    period_document 의 자동 필드 dict 를 만든다.
+
+    결측 시 None 값 채움 (DB UPSERT 가 처리).
+    """
+    snaps = load_period_snapshots(start_date=start_date, end_date=end_date)
+
+    # 좌표 시계열
+    growth_seq    = [s["growth_score"]    for s in snaps]
+    inflation_seq = [s["inflation_score"] for s in snaps]
+    quadrant_seq  = [s["quadrant"]        for s in snaps]
+    bubble_z_seq  = [s["bubble_z"]        for s in snaps]
+    bubble_t_seq  = [s["bubble_tier"]     for s in snaps]
+    bubble_q_seq  = [s["bubble_qld_max"]  for s in snaps]
+    vix_seq       = [s["vix"]             for s in snaps]
+    move_seq      = [s["move"]            for s in snaps]
+    hy_seq        = [s["hy"]              for s in snaps]
+    credit_seq    = [s["credit_state"]    for s in snaps]
+    weather_seq   = [s["vix_weather"]     for s in snaps]
+    phase_seq     = [s["phase_primary"]   for s in snaps]
+
+    # 분면 dominant + 분포
+    quadrant_dominant, quadrant_dist = _dominant(quadrant_seq)
+    quadrant_changes = _count_transitions(quadrant_seq)
+
+    # 좌표 시작/끝
+    def _first_non_none(seq):
+        for v in seq:
+            if v is not None:
+                return v
+        return None
+
+    def _last_non_none(seq):
+        for v in reversed(seq):
+            if v is not None:
+                return v
+        return None
+
+    growth_start    = _first_non_none(growth_seq)
+    growth_end      = _last_non_none(growth_seq)
+    inflation_start = _first_non_none(inflation_seq)
+    inflation_end   = _last_non_none(inflation_seq)
+
+    growth_change = (
+        round(growth_end - growth_start, 4)
+        if (growth_start is not None and growth_end is not None) else None
+    )
+    inflation_change = (
+        round(inflation_end - inflation_start, 4)
+        if (inflation_start is not None and inflation_end is not None) else None
+    )
+
+    # 거품
+    bubble_z_avg = _safe_avg(bubble_z_seq)
+    bubble_z_max = _safe_max(bubble_z_seq)
+    bubble_z_end = _last_non_none(bubble_z_seq)
+    bubble_tier_dominant, _ = _dominant(bubble_t_seq)
+    bubble_qld_max_end = _last_non_none(bubble_q_seq)
+
+    # 변동성/신용
+    vix_avg = _safe_avg(vix_seq)
+    vix_max = _safe_max(vix_seq)
+    move_avg = _safe_avg(move_seq)
+    move_max = _safe_max(move_seq)
+    hy_avg = _safe_avg(hy_seq)
+    hy_max = _safe_max(hy_seq)
+    credit_dominant, _ = _dominant(credit_seq)
+    weather_dominant, _ = _dominant(weather_seq)
+    phase_dominant, _ = _dominant(phase_seq)
+
+    # 레짐 전환 횟수 (regime_log)
+    regime_rows = _load_regime_labels(start_date, end_date)
+    regime_label_seq = [r[1] for r in regime_rows]
+    regime_changes = _count_transitions(regime_label_seq)
+
+    # 결과 dict
+    doc = {
+        "start_date": start_date,
+        "end_date":   end_date,
+
+        "quadrant_dominant":     quadrant_dominant,
+        "quadrant_distribution": quadrant_dist,
+        "growth_avg":     _safe_avg(growth_seq),
+        "growth_start":   growth_start,
+        "growth_end":     growth_end,
+        "growth_change":  growth_change,
+        "inflation_avg":     _safe_avg(inflation_seq),
+        "inflation_start":   inflation_start,
+        "inflation_end":     inflation_end,
+        "inflation_change":  inflation_change,
+        "quadrant_changes":  quadrant_changes,
+
+        "bubble_z_avg":         bubble_z_avg,
+        "bubble_z_max":         bubble_z_max,
+        "bubble_z_end":         bubble_z_end,
+        "bubble_tier_dominant": bubble_tier_dominant,
+        "bubble_qld_max_end":   bubble_qld_max_end,
+
+        "vix_avg": vix_avg,   "vix_max":  vix_max,
+        "move_avg": move_avg, "move_max": move_max,
+        "hy_avg":  hy_avg,    "hy_max":   hy_max,
+        "credit_state_dominant": credit_dominant,
+        "vix_weather_dominant":  weather_dominant,
+
+        "regime_changes":  regime_changes,
+        "phase_dominant":  phase_dominant,
+
+        "snapshot_count": len(snaps),
+    }
+
+    # 자가평가 + key_events + 요약 추가
+    doc["self_evaluation"] = _build_self_evaluation(snaps, regime_rows)
+    doc["key_events"]      = _detect_key_events(snaps, regime_rows)
+    doc["summary"]         = _build_summary_markdown(doc)
+    return doc
+
+
+# ──────────────────────────────────────────────────────────────────────
+# 자가 평가 / 핵심 이벤트
+# ──────────────────────────────────────────────────────────────────────
+
+def _build_self_evaluation(snaps: list[dict],
+                            regime_rows: list[tuple[str, str]]) -> dict:
+    """
+    회고 자가 평가 dict 생성.
+
+    decision_quality:
+      - quadrant 빈번 전환(>=3회) → "혼조"
+      - 주요 좌표 일관(전환 0-1회) → "안정"
+      - 그 외 "보통"
+    bubble_alert:
+      - bubble_z 최대 >= 0.65 → "위험 진입"
+      - >= 0.39 → "주의"
+      - 그 외 "정상"
+    vol_regime:
+      - VIX 평균 >= 25 → "스톰"
+      - 20~25 → "위험"
+      - 17~20 → "주의"
+      - <17 → "순항"
+    """
+    n = len(snaps)
+    if n == 0:
+        return {"insufficient": True}
+
+    quadrant_seq = [s["quadrant"] for s in snaps]
+    qcnt = _count_transitions(quadrant_seq)
+    decision_quality = (
+        "안정" if qcnt <= 1 else
+        "혼조" if qcnt >= 3 else
+        "보통"
+    )
+
+    bz = [s["bubble_z"] for s in snaps if s["bubble_z"] is not None]
+    bz_max = max(bz) if bz else None
+    if bz_max is None:
+        bubble_alert = "데이터 없음"
+    elif bz_max >= 1.26:
+        bubble_alert = "거품정점 진입"
+    elif bz_max >= 0.65:
+        bubble_alert = "위험 진입"
+    elif bz_max >= 0.39:
+        bubble_alert = "주의"
+    else:
+        bubble_alert = "정상"
+
+    vx = [s["vix"] for s in snaps if s["vix"] is not None]
+    vx_avg = sum(vx) / len(vx) if vx else None
+    if vx_avg is None:
+        vol_regime = "데이터 없음"
+    elif vx_avg >= 25:
+        vol_regime = "스톰"
+    elif vx_avg >= 20:
+        vol_regime = "위험"
+    elif vx_avg >= 17:
+        vol_regime = "주의"
+    else:
+        vol_regime = "순항"
+
+    # 레짐 라벨 빈도
+    label_freq: dict[str, int] = {}
+    for _, lab in regime_rows:
+        if lab:
+            label_freq[lab] = label_freq.get(lab, 0) + 1
+
+    return {
+        "decision_quality":  decision_quality,
+        "quadrant_changes":  qcnt,
+        "bubble_alert":      bubble_alert,
+        "bubble_z_max":      round(bz_max, 4) if bz_max is not None else None,
+        "vol_regime":        vol_regime,
+        "vix_avg":           round(vx_avg, 2) if vx_avg is not None else None,
+        "regime_label_freq": label_freq,
+        "snapshot_count":    n,
+    }
+
+
+def _detect_key_events(snaps: list[dict],
+                        regime_rows: list[tuple[str, str]]) -> list[dict]:
+    """
+    핵심 이벤트 탐지:
+      ① 분면 전환 → "분면 Q1→Q2"
+      ② 거품 tier 전환 (정상→주의 등)
+      ③ 레짐 라벨 전환
+      ④ VIX > 25 일자
+    각 이벤트는 {date, type, event} 형태.
+    """
+    events: list[dict] = []
+
+    # ① 분면 전환
+    last_q = None
+    for s in snaps:
+        q = s["quadrant"]
+        if q is None:
+            continue
+        if last_q is not None and q != last_q:
+            events.append({"date": s["date"], "type": "quadrant",
+                           "event": f"분면 {last_q}→{q}"})
+        last_q = q
+
+    # ② 거품 tier 전환
+    last_t = None
+    for s in snaps:
+        t = s["bubble_tier"]
+        if t is None or t == "":
+            continue
+        if last_t is not None and t != last_t:
+            events.append({"date": s["date"], "type": "bubble",
+                           "event": f"거품 {last_t}→{t}"})
+        last_t = t
+
+    # ③ 레짐 라벨 전환
+    last_l = None
+    for d, lab in regime_rows:
+        if lab is None or lab == "":
+            continue
+        if last_l is not None and lab != last_l:
+            events.append({"date": d, "type": "regime",
+                           "event": f"레짐 {last_l}→{lab}"})
+        last_l = lab
+
+    # ④ VIX > 25 (스톰 진입)
+    for s in snaps:
+        v = s["vix"]
+        if v is not None and v >= 25:
+            events.append({"date": s["date"], "type": "vol",
+                           "event": f"VIX 스톰 {v:.1f}"})
+
+    # 날짜 오름차순 정렬
+    events.sort(key=lambda e: (e["date"], e["type"]))
+    return events
+
+
+# ──────────────────────────────────────────────────────────────────────
+# 자동 요약 markdown
+# ──────────────────────────────────────────────────────────────────────
+
+def _fmt_pm(v: Optional[float], fmt: str = "+.2f") -> str:
+    if v is None:
+        return "—"
+    return format(v, fmt)
+
+
+def _fmt(v: Optional[float], fmt: str = ".2f") -> str:
+    if v is None:
+        return "—"
+    return format(v, fmt)
+
+
+def _build_summary_markdown(doc: dict) -> str:
+    """period_document 기본 요약 markdown 생성."""
+    lines: list[str] = []
+    lines.append(f"## 기간 회고 ({doc['start_date']} ~ {doc['end_date']})")
+    lines.append("")
+    lines.append(f"- 분면 dominant: **{doc.get('quadrant_dominant') or '—'}** "
+                 f"(전환 {doc.get('quadrant_changes', 0)}회)")
+    lines.append(f"- 좌표 평균: 성장 {_fmt_pm(doc.get('growth_avg'))} / "
+                 f"인플레 {_fmt_pm(doc.get('inflation_avg'))}")
+    if doc.get('growth_change') is not None or doc.get('inflation_change') is not None:
+        lines.append(f"- 좌표 변화: 성장 {_fmt_pm(doc.get('growth_change'))} / "
+                     f"인플레 {_fmt_pm(doc.get('inflation_change'))}")
+    lines.append("")
+    lines.append("### 거품 Layer 1")
+    lines.append(f"- 평균/최대 Z: {_fmt_pm(doc.get('bubble_z_avg'), '+.3f')} / "
+                 f"{_fmt_pm(doc.get('bubble_z_max'), '+.3f')}")
+    lines.append(f"- Tier dominant: {doc.get('bubble_tier_dominant') or '—'} "
+                 f"(QLD 상한 {(_fmt(doc.get('bubble_qld_max_end') and doc['bubble_qld_max_end']*100, '.0f') + '%') if doc.get('bubble_qld_max_end') else '—'})")
+    lines.append("")
+    lines.append("### 변동성/신용")
+    lines.append(f"- VIX 평균/최대: {_fmt(doc.get('vix_avg'))} / {_fmt(doc.get('vix_max'))} "
+                 f"({doc.get('vix_weather_dominant') or '—'})")
+    lines.append(f"- MOVE 평균/최대: {_fmt(doc.get('move_avg'))} / {_fmt(doc.get('move_max'))}")
+    lines.append(f"- HY 평균/최대: {_fmt(doc.get('hy_avg'))} / {_fmt(doc.get('hy_max'))} "
+                 f"(신용 {doc.get('credit_state_dominant') or '—'})")
+    lines.append("")
+    lines.append("### 레짐")
+    lines.append(f"- 라벨 전환: {doc.get('regime_changes', 0)}회")
+    lines.append(f"- Phase dominant: {doc.get('phase_dominant') or '—'}")
+
+    se = doc.get("self_evaluation") or {}
+    if se and not se.get("insufficient"):
+        lines.append("")
+        lines.append("### 자가 평가")
+        lines.append(f"- 결정 품질: **{se.get('decision_quality')}**")
+        lines.append(f"- 거품 경보: {se.get('bubble_alert')}")
+        lines.append(f"- 변동성 체제: {se.get('vol_regime')}")
+
+    ke = doc.get("key_events") or []
+    if ke:
+        lines.append("")
+        lines.append(f"### 핵심 이벤트 ({len(ke)}건)")
+        for e in ke[:10]:  # 최대 10개만 요약에 포함
+            lines.append(f"- `{e['date']}` [{e['type']}] {e['event']}")
+        if len(ke) > 10:
+            lines.append(f"- … 외 {len(ke)-10}건")
+
+    return "\n".join(lines)
+
+
+# ──────────────────────────────────────────────────────────────────────
+# 빌더 함수 — 주/월/분기/연간
+# ──────────────────────────────────────────────────────────────────────
+
+def build_weekly_document(year: int, week: int,
+                            save: bool = True) -> dict:
+    """ISO (year, week) 주간 문서 생성."""
+    monday, sunday = get_week_range(year, week)
+    period_key = f"{year}-W{week:02d}"
+    doc = compute_period_aggregate(monday.isoformat(), sunday.isoformat())
+    if save:
+        save_period_document("weekly", period_key, doc)
+    doc["_period_type"] = "weekly"
+    doc["_period_key"] = period_key
+    return doc
+
+
+def build_monthly_document(year: int, month: int,
+                            save: bool = True) -> dict:
+    """월간 문서 생성."""
+    first, last = get_month_range(year, month)
+    period_key = f"{year}-{month:02d}"
+    doc = compute_period_aggregate(first.isoformat(), last.isoformat())
+    if save:
+        save_period_document("monthly", period_key, doc)
+    doc["_period_type"] = "monthly"
+    doc["_period_key"] = period_key
+    return doc
+
+
+def build_quarterly_document(year: int, quarter: int,
+                              save: bool = True) -> dict:
+    """분기 문서 생성."""
+    first, last = get_quarter_range(year, quarter)
+    period_key = f"{year}-Q{quarter}"
+    doc = compute_period_aggregate(first.isoformat(), last.isoformat())
+    if save:
+        save_period_document("quarterly", period_key, doc)
+    doc["_period_type"] = "quarterly"
+    doc["_period_key"] = period_key
+    return doc
+
+
+def build_yearly_document(year: int, save: bool = True) -> dict:
+    """연간 문서 생성."""
+    first, last = get_year_range(year)
+    period_key = f"{year}"
+    doc = compute_period_aggregate(first.isoformat(), last.isoformat())
+    if save:
+        save_period_document("yearly", period_key, doc)
+    doc["_period_type"] = "yearly"
+    doc["_period_key"] = period_key
+    return doc
+
+
+# ──────────────────────────────────────────────────────────────────────
+# 일괄 재생성 (스케줄러/수동 호출용)
+# ──────────────────────────────────────────────────────────────────────
+
+def rebuild_recent(today: Optional[date] = None,
+                    weeks: int = 4,
+                    months: int = 3,
+                    quarters: int = 1,
+                    yearly: bool = True,
+                    verbose: bool = True) -> dict:
+    """
+    오늘 기준 직전 N주/N개월/N분기/올해 문서를 모두 재생성.
+    collect_all 끝단 또는 수동 트리거에서 호출.
+
+    Returns:
+        {"weekly": [keys], "monthly": [keys], "quarterly": [keys], "yearly": [keys]}
+    """
+    today = today or date.today()
+    out = {"weekly": [], "monthly": [], "quarterly": [], "yearly": []}
+
+    # 주간 — 직전 N주
+    for i in range(weeks):
+        target = today - timedelta(weeks=i)
+        y, w = get_iso_week(target)
+        try:
+            doc = build_weekly_document(y, w)
+            key = doc["_period_key"]
+            out["weekly"].append(key)
+            if verbose:
+                print(f"  [weekly] {key} snaps={doc.get('snapshot_count')}")
+        except Exception as e:
+            if verbose:
+                print(f"  [weekly] {y}-W{w:02d} 오류: {e}")
+
+    # 월간 — 직전 N개월
+    cur_y, cur_m = today.year, today.month
+    for i in range(months):
+        m = cur_m - i
+        y = cur_y
+        while m <= 0:
+            m += 12
+            y -= 1
+        try:
+            doc = build_monthly_document(y, m)
+            key = doc["_period_key"]
+            out["monthly"].append(key)
+            if verbose:
+                print(f"  [monthly] {key} snaps={doc.get('snapshot_count')}")
+        except Exception as e:
+            if verbose:
+                print(f"  [monthly] {y}-{m:02d} 오류: {e}")
+
+    # 분기 — 직전 N분기
+    cur_q = (today.month - 1) // 3 + 1
+    for i in range(quarters):
+        q = cur_q - i
+        y = today.year
+        while q <= 0:
+            q += 4
+            y -= 1
+        try:
+            doc = build_quarterly_document(y, q)
+            key = doc["_period_key"]
+            out["quarterly"].append(key)
+            if verbose:
+                print(f"  [quarterly] {key} snaps={doc.get('snapshot_count')}")
+        except Exception as e:
+            if verbose:
+                print(f"  [quarterly] {y}-Q{q} 오류: {e}")
+
+    # 연간 — 올해
+    if yearly:
+        try:
+            doc = build_yearly_document(today.year)
+            out["yearly"].append(doc["_period_key"])
+            if verbose:
+                print(f"  [yearly] {today.year} snaps={doc.get('snapshot_count')}")
+        except Exception as e:
+            if verbose:
+                print(f"  [yearly] {today.year} 오류: {e}")
+
+    return out
+
+
+# ──────────────────────────────────────────────────────────────────────
+# 단독 실행 — 스모크 테스트
+# ──────────────────────────────────────────────────────────────────────
+
+if __name__ == "__main__":
+    print("[snapshot_engine] rebuild_recent 스모크 테스트 (verbose)")
+    out = rebuild_recent(weeks=2, months=2, quarters=1, yearly=True)
+    print("\n[result]", out)
