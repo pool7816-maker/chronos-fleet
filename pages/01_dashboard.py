@@ -363,13 +363,19 @@ def _render_period_document_panel(period_type: str, period_key: str,
     )
 
     # ── 제목 + 재생성 버튼 (한 줄 동일 행 배치) ──
-    title_col, btn_col = st.columns([5, 1])
+    # type="primary" + 더 넓은 우측 컬럼 + HTML spacer 로 수직 정렬 + 시인성 강화
+    title_col, btn_col = st.columns([4, 2])
     with title_col:
         st.markdown(f"### 📓 누적 회고 — {period_label}")
     with btn_col:
-        # st.markdown("&nbsp;", unsafe_allow_html=True)  # 버튼 위 공간
+        # markdown title 과 버튼 baseline 정렬용 spacer
+        st.markdown(
+            "<div style='margin-top: 0.6em;'></div>",
+            unsafe_allow_html=True,
+        )
         if st.button("🔄 재생성", key=f"regen_{period_type}_{period_key}",
-                      use_container_width=True):
+                      type="primary", use_container_width=True,
+                      help="이 기간 문서를 최신 일별 스냅샷으로 재계산"):
             try:
                 if period_type == "weekly":
                     y, w = period_key.split("-W")
@@ -445,13 +451,14 @@ def _render_period_document_panel(period_type: str, period_key: str,
             else:
                 st.error("저장 실패")
 
-    # ── (v2026.05.01 Phase 9-⑧) 과거 메모 히스토리 뷰어 ──
-    # 같은 period_type 의 직전 N건 중 commander_note 가 있는 것만 표시
+    # ── (v2026.05.01 Phase 9-⑧) 과거 메모 히스토리 + 회고적 편집 ──
     try:
         all_docs = list_period_documents(period_type, limit=24)
         history = [d for d in all_docs
                    if d.get("period_key") != period_key
                    and (d.get("commander_note") or "").strip()]
+
+        # ① 과거 메모 보기 (이미 작성된 것)
         if history:
             with st.expander(
                 f"📚 과거 사령관 메모 ({len(history)}건)", expanded=False
@@ -466,7 +473,6 @@ def _render_period_document_panel(period_type: str, period_key: str,
                         f"거품 {h.get('bubble_tier_dominant') or '—'} | "
                         f"갱신 {h.get('updated_at') or '—'}"
                     )
-                    # 메모 본문 (코드 블록으로 보존성 확보)
                     note_txt = (h.get("commander_note") or "").strip()
                     if len(note_txt) > 600:
                         st.markdown(note_txt[:600] + "…")
@@ -478,8 +484,59 @@ def _render_period_document_panel(period_type: str, period_key: str,
             st.caption(
                 f"📚 과거 사령관 메모: 아직 작성된 다른 {period_type} 메모 없음"
             )
+
+        # ② 지난 기간 회고적 편집 (드롭다운으로 선택 → 작성 → 저장)
+        # 과거 메모 viewer 검증용 + 늦은 회고 작성 기능
+        past_options = [d["period_key"] for d in all_docs
+                        if d.get("period_key") != period_key]
+        if past_options:
+            with st.expander(
+                f"📝 지난 {period_type} 메모 작성/편집 (회고적)",
+                expanded=False,
+            ):
+                sel_key = st.selectbox(
+                    f"기간 선택 ({len(past_options)}개)",
+                    past_options,
+                    key=f"hist_sel_{period_type}_{period_key}",
+                )
+                if sel_key:
+                    sel_doc = next(
+                        (d for d in all_docs if d["period_key"] == sel_key),
+                        None,
+                    )
+                    if sel_doc:
+                        st.caption(
+                            f"기간: {sel_doc.get('start_date')} ~ "
+                            f"{sel_doc.get('end_date')} | "
+                            f"분면 {sel_doc.get('quadrant_dominant') or '—'} | "
+                            f"거품 {sel_doc.get('bubble_tier_dominant') or '—'} | "
+                            f"스냅샷 {sel_doc.get('snapshot_count', 0)}일"
+                        )
+                        existing_h = sel_doc.get("commander_note") or ""
+                        new_h = st.text_area(
+                            f"{sel_key} 메모 내용",
+                            value=existing_h,
+                            key=f"hist_note_{period_type}_{sel_key}",
+                            height=120,
+                            placeholder=f"{sel_key} 회고/평가/배운 점 등",
+                        )
+                        if st.button(
+                            f"💾 {sel_key} 메모 저장",
+                            key=f"hist_save_{period_type}_{sel_key}",
+                        ):
+                            if update_commander_note(
+                                period_type, sel_key, new_h
+                            ):
+                                st.success(
+                                    f"✅ {sel_key} 메모 저장. "
+                                    "현재 기간 페이지에서 '📚 과거 메모'에 노출됩니다."
+                                )
+                                st.rerun()
+                            else:
+                                st.error("저장 실패")
+
     except Exception as _he:
-        st.caption(f"⚠️ 과거 메모 조회 실패: {_he}")
+        st.caption(f"⚠️ 과거 메모 조회/편집 실패: {_he}")
 
     st.caption(
         f"마지막 갱신: {doc.get('updated_at', '—')} "
