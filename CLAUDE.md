@@ -2,13 +2,14 @@
 
 ## 프로젝트 개요
 - Python/Streamlit 1.55 기반 투자 포트폴리오 관리 시스템
-- 방법론: `G:\내 드라이브\GitHub for Desktop\chronos_handover_v4_6.md`
+- 방법론: `G:\내 드라이브\GitHub for Desktop\chronos_handover_v2026.05.08.md`
 - DB (공용): `G:\내 드라이브\chronos-fleet-db\chronos.db`
 
 ## 실행 환경
 - Python venv: `D:\chronos-fleet\venv\Scripts\`
 - 앱 실행: `cd D:\chronos-fleet && venv\Scripts\activate && streamlit run app.py`
 - py_compile 검증: `D:/chronos-fleet/venv/Scripts/python.exe -X utf8 -m py_compile <file>`
+- 매일 자동 수집: Windows 작업 스케줄러 `ChronosFleet_Collect` (09:00 + 15:00 KST + AtLogOn + StartWhenAvailable)
 
 ## 표준 업데이트 워크플로우 ⭐
 
@@ -16,7 +17,7 @@
 
 ### 단계
 1. **작업 브랜치 (worktree) 에서 구현**
-   - 커밋 메시지: `feat(v4.X-PhaseY①): 한글 설명`
+   - 커밋 메시지: `feat(v2026.05.X-PhaseY①): 한글 설명`
    - 푸터: `Co-Authored-By: Claude Opus 4.7 <noreply@anthropic.com>`
    - 검증: py_compile + 스모크 테스트 (DB/scenario) 후 커밋
 
@@ -45,27 +46,57 @@
 - ❌ worktree 삭제 전 머지 확인 누락
 
 ### 최근 히스토리 참고
-- `0635d34` (Phase 2 이전 마지막 master)
-- `fcad18a` Phase 2-⑤ 외부 시각 아카이브 — 2026-04-19 master 반영 완료
+- `1a2fa7f` Phase 11 — 투자일지/리뷰결산 신규 페이지 + 매매달력 정리 (2026-05-08)
+- `fd4fe7f` Phase 9-④⑤⑥⑦ — 시간 단위별 회고 평가 알고리즘 (2026-05-08)
+- `71f378d` Phase 10 — 함대 상태 일별 누적 + period_document 통합 (2026-05-08)
 
 ## 커밋 메시지 관례 (Korean)
 ```
-feat(v4.7-Phase2⑤): 일간 일지 PART 9 외부 시각 아카이브 broadcast_log 연동
+feat(v2026.05.08-Phase11): 투자일지/리뷰결산 신규 페이지 + 매매달력 정리
 
-- FORM_LABELS["daily"] 에 PART 9 "📺 외부 시각 아카이브" 추가
-- _render_broadcast_archive(date): 당일 broadcast_log read-only expander
-- 레거시 호환: pad 로직으로 자동 처리
+- pages/08_review_journal.py 신규 (📓 투자일지 + 📊 리뷰결산 두 탭)
+- analyzers/market_review_reader.py — G드라이브 멀티 PC reader
+- 04_trades 5탭 → 2탭 단순화 (-1990줄)
+- DROP TABLE: trade_journal/broadcast_log/review_settlement/prediction_verdict
 
 Co-Authored-By: Claude Opus 4.7 <noreply@anthropic.com>
 ```
 
 ## 주요 파일
-- `config.py` — 임계값·룰 상수 (MOVE_THRESHOLDS, WHIPSAW_FILTER, SKEW_BRAKE 등)
-- `database.py` — SQLite 스키마·CRUD (DB_PATH, init_new_tables, migrate_*)
+- `config.py` — 임계값·룰 상수 (MOVE_THRESHOLDS, WHIPSAW_FILTER, SKEW_BRAKE, INFLATION_SPECIAL, BUBBLE_LAYER1)
+- `database.py` — SQLite 스키마·CRUD (DB_PATH, init_new_tables, migrate_*, save_period_document, save_portfolio_daily_state)
 - `analyzers/regime.py` — 레짐 판정·action_items 생성 (analyze, _judge_*, _build_action_items)
-- `pages/01_dashboard.py` — 메인 전황판 UI
-- `pages/04_trades.py` — 매매/일지/결산 탭
+- `analyzers/period_analytics.py` — 4분면 좌표 + period_snapshot 일별 (Phase 8)
+- `analyzers/bubble_zscore.py` — §2-E Layer 1 거품 Composite Z-score (옵션 D)
+- `analyzers/snapshot_engine.py` — Phase 9 누적 문서 엔진 (compute_period_aggregate, build_*_document, rebuild_recent)
+- `analyzers/portfolio_state.py` — Phase 10-B 함대 일별 자동 스냅샷 (auto_snapshot_portfolio_state)
+- `analyzers/market_review_reader.py` — Phase 11 G드라이브 멀티 PC reader
+- `pages/01_dashboard.py` — 메인 전황판 UI (5탭 + 4분면 + 누적 회고)
+- `pages/04_trades.py` — 매매달력 (2탭: 매매 입력 + 포트폴리오 현황 + 함대 시계열)
+- `pages/07_ai_analysis.py` — AI 분석 + 정보장교실 (fleet_state 자동 컨텍스트)
+- `pages/08_review_journal.py` — Phase 11 신규 (투자일지 + 리뷰결산)
+- `collect_all.py` — 매일 09/15 KST 자동 수집 + period_snapshot + portfolio_daily_state + period_document UPSERT
 
-## DB 테이블
-- `regime_log`, `action_log`, `trade_journal`, `broadcast_log`, `review_settlement`
-- `hysteresis_state`, `ammo_snapshot`, `factor_position`, `portfolio_etf`, `market_indicators`
+## DB 테이블 (활성)
+- `regime_log`, `action_log`, `hysteresis_state`, `ammo_snapshot`, `factor_position`
+- `market_indicators`, `portfolio_etf`, `qqq_sma`, `put_call_history`
+- `manual_indicators`, `portfolio_holdings`, `trades`
+- **`period_snapshot`** (일별 4분면 + 거품), **`period_document`** (주/월/분기/연간 누적 회고)
+- **`portfolio_daily_state`** (일별 함대 자동 스냅샷)
+- `external_intelligence` (미사용)
+
+## DROP된 테이블 (Phase 11)
+- ❌ `trade_journal` — G드라이브 시장 분석 폴더로 대체
+- ❌ `broadcast_log` — 사용자 미사용 의도
+- ❌ `review_settlement` — period_document.commander_note 로 대체
+- ❌ `prediction_verdict` — broadcast_log 종속
+
+## 페이지 구조 (사이드바 순서)
+1. `dashboard` — 5탭 (현재/주간/월간/분기/연간 + 4분면 + 누적 회고)
+2. `manual input` — 수동 입력 허브
+3. `history` — 과거 기록
+4. `trades` — 매매달력 2탭 (매매 입력 + 포트폴리오 현황 + 함대 시계열)
+5. `comparison` — 포트폴리오 vs BM
+6. `backtest` — 백테스트
+7. `ai analysis` — AI 분석 (Claude/Gemini 4모델 + fleet_state 자동 컨텍스트)
+8. **`review journal`** — Phase 11 신규 (📓 투자일지 + 📊 리뷰결산)
