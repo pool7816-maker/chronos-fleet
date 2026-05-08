@@ -412,34 +412,9 @@ def init_new_tables():
             UNIQUE(date, indicator)
         );
 
-        CREATE TABLE IF NOT EXISTS broadcast_log (
-            id             INTEGER PRIMARY KEY AUTOINCREMENT,
-            date           TEXT NOT NULL,
-            source         TEXT NOT NULL,
-            title          TEXT,
-            core_claim     TEXT NOT NULL,
-            logic_basis    TEXT,
-            my_stance      TEXT,
-            linked_indicator TEXT,
-            verify_date    TEXT,
-            verify_result  TEXT,
-            tags           TEXT,
-            created_at     TEXT DEFAULT (datetime('now','localtime')),
-            updated_at     TEXT DEFAULT (datetime('now','localtime'))
-        );
-
-        CREATE TABLE IF NOT EXISTS prediction_verdict (
-            id               INTEGER PRIMARY KEY AUTOINCREMENT,
-            period_key       TEXT NOT NULL,
-            source_type      TEXT NOT NULL CHECK(source_type IN ('system','broadcast','journal')),
-            source_id        TEXT NOT NULL,
-            prediction_text  TEXT NOT NULL,
-            predict_date     TEXT,
-            verify_date      TEXT,
-            actual_value     TEXT,
-            verdict          TEXT CHECK(verdict IN ('correct','wrong','pending')) DEFAULT 'pending',
-            created_at       TEXT DEFAULT (datetime('now','localtime'))
-        );
+        -- Phase 11: broadcast_log + prediction_verdict 제거
+        --   → 방송 아카이브 미사용 (사용자 의도)
+        --   → 예측 검증은 period_document.self_evaluation 에 통합
 
         CREATE TABLE IF NOT EXISTS ammo_snapshot (
             id             INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -460,20 +435,8 @@ def init_new_tables():
             created_at  TEXT DEFAULT (datetime('now','localtime'))
         );
 
-        CREATE TABLE IF NOT EXISTS review_settlement (
-            id                  INTEGER PRIMARY KEY AUTOINCREMENT,
-            period_type         TEXT NOT NULL CHECK(period_type IN ('weekly','monthly','quarterly','yearly')),
-            period_key          TEXT NOT NULL UNIQUE,
-            system_score        TEXT,
-            broadcast_score     TEXT,
-            system_strength     TEXT,
-            system_weakness     TEXT,
-            broadcast_strength  TEXT,
-            broadcast_weakness  TEXT,
-            commander_note      TEXT,
-            created_at          TEXT DEFAULT (datetime('now','localtime')),
-            updated_at          TEXT DEFAULT (datetime('now','localtime'))
-        );
+        -- Phase 11: review_settlement 제거
+        --   → period_document.commander_note + AI 통합 회고로 대체
 
         CREATE TABLE IF NOT EXISTS portfolio_daily_state (
             -- v2026.05.01 Phase 10-B 일별 함대 상태 자동 스냅샷
@@ -589,9 +552,42 @@ def init_new_tables():
     # 기존 테이블에 신규 컬럼 추가 (마이그레이션)
     migrate_period_snapshot_bubble()
     migrate_regime_log()
-    migrate_broadcast_log()
-    migrate_review_settlement()
     migrate_period_document_fleet_state()
+    # Phase 11: deprecated 테이블 일괄 DROP (실제 운영 1회 후 사실상 no-op)
+    migrate_drop_deprecated_tables()
+
+
+# ──────────────────────────────────────────────
+# v2026.05.01 Phase 11 — deprecated 테이블 일괄 DROP
+# ──────────────────────────────────────────────
+
+def migrate_drop_deprecated_tables():
+    """
+    투자일지/방송아카이브/리뷰결산 → pages/08_review_journal.py 로 이전.
+    DB 안의 다음 테이블은 더 이상 사용 안 함:
+      - trade_journal (G드라이브 시장 분석 폴더로 대체)
+      - broadcast_log (사용자 의도: 방송 아카이브 미사용)
+      - review_settlement (period_document.commander_note 로 대체)
+      - prediction_verdict (broadcast_log 종속 미사용)
+
+    DROP IF EXISTS — 이미 없으면 무시.
+    """
+    deprecated = [
+        "trade_journal",
+        "broadcast_log",
+        "review_settlement",
+        "prediction_verdict",
+    ]
+    con = get_connection()
+    try:
+        for tbl in deprecated:
+            try:
+                con.execute(f"DROP TABLE IF EXISTS {tbl}")
+            except Exception as e:
+                print(f"[Phase11] {tbl} DROP 오류: {e}")
+        con.commit()
+    finally:
+        con.close()
 
 
 # ──────────────────────────────────────────────

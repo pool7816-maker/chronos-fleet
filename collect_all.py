@@ -66,11 +66,11 @@ def _export_csv(today: str) -> None:
     export_dir = os.path.join(os.path.dirname(DB_PATH), "export")
     os.makedirs(export_dir, exist_ok=True)
 
+    # Phase 11: trade_journal 테이블 제거 — CSV export 도 제외
     tables = [
         ("market_indicators", f"market_indicators_{today}.csv"),
         ("regime_log",        f"regime_log_{today}.csv"),
         ("trades",            f"trades_{today}.csv"),
-        ("trade_journal",     f"trade_journal_{today}.csv"),
     ]
     try:
         con = get_connection()

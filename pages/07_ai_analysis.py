@@ -623,21 +623,13 @@ with tab1:
 5. 다음 달 주요 모니터링"""
                 response = _call_claude(SYSTEM_PROMPT, user_msg, model_choice, max_tokens=2500)
             st.markdown(response)
-
-            if st.button("💾 투자 일지 저장", key="btn_save_review"):
-                try:
-                    con = get_connection()
-                    con.execute("""
-                        INSERT INTO trade_journal
-                        (date, review_type, intent, actual_result, lesson)
-                        VALUES (?, 'monthly', ?, ?, '(AI 자동 생성)')
-                    """, (date.today().isoformat(),
-                          f"{review_month} 월간 자동 리뷰", response[:1000]))
-                    con.commit()
-                    con.close()
-                    st.success("✅ 투자 일지에 저장됐습니다!")
-                except Exception as e:
-                    st.error(f"저장 실패: {e}")
+            # Phase 11: trade_journal 테이블 제거 — 투자 일지 저장은
+            # pages/08_review_journal.py 의 commander_note (period_document)
+            # 또는 G드라이브 시장 분석 폴더로 통합됨.
+            st.caption(
+                "💡 회고 결산은 **📓 투자일지 & 리뷰결산** 페이지의 "
+                "월간 결산 사령관 메모에 저장하세요."
+            )
 
     # ── ④ 딥바이 시뮬 ─────────────────────────
     with st.expander("④ 딥바이 시뮬 분석"):
