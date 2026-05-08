@@ -397,6 +397,14 @@ def collect_all(save_to_db: bool = True) -> dict:
         except Exception as _e:
             print(f"  ⚠️ period_snapshot 저장 중 예외 발생: {_e}")
 
+        # ── v2026.05.01 Phase 10-B 함대 상태 자동 스냅샷 ──
+        # trades 역산 + portfolio_etf 가격 → portfolio_daily_state 일별 INSERT
+        try:
+            from analyzers.portfolio_state import auto_snapshot_portfolio_state
+            auto_snapshot_portfolio_state(today, verbose=True)
+        except Exception as _e:
+            print(f"  ⚠️ 함대 상태 스냅샷 실패: {_e}")
+
         # ── v2026.05.01 Phase 9-③ 누적 문서 자동 재생성 ──
         # period_document(주/월/분기/연간) 자동 갱신
         try:

@@ -475,6 +475,31 @@ def init_new_tables():
             updated_at          TEXT DEFAULT (datetime('now','localtime'))
         );
 
+        CREATE TABLE IF NOT EXISTS portfolio_daily_state (
+            -- v2026.05.01 Phase 10-B 일별 함대 상태 자동 스냅샷
+            -- 거래 없는 날도 매일 8자산 자동 INSERT (collect_all 09:00 KST)
+            -- trades 역산 + portfolio_etf 가격 + config 목표 비중 합산
+            id                INTEGER PRIMARY KEY AUTOINCREMENT,
+            date              TEXT NOT NULL,
+            ticker            TEXT NOT NULL,
+            shares            REAL,                  -- 보유수량 (trades BUY-SELL 누적)
+            avg_cost_usd      REAL,                  -- 평단가 USD (BUY 평균, REPLACE 이력 시 부정확)
+            current_price     REAL,                  -- 종가 USD (portfolio_etf 또는 yfinance)
+            market_value_usd  REAL,                  -- 평가금액 USD (shares * current_price)
+            weight_pct        REAL,                  -- 현재 비중 % (시장가 기준)
+            target_weight_pct REAL,                  -- 목표 비중 % (config PORTFOLIO_TICKERS.weight)
+            drift_pct         REAL,                  -- weight - target (괴리율)
+            pnl_pct           REAL,                  -- (price - avg_cost) / avg_cost * 100
+            pnl_usd           REAL,                  -- shares * (price - avg_cost)
+            daily_ret_pct     REAL,                  -- 가격 일변화율 (전일 대비)
+            peak_price_252d   REAL,                  -- 252일 고점가
+            mdd_from_peak     REAL,                  -- (price - peak) / peak * 100
+            is_satellite      INTEGER DEFAULT 0,     -- 0=포트폴리오 / 1=위성
+            source            TEXT DEFAULT 'auto',   -- 'auto' / 'manual'
+            created_at        TEXT DEFAULT (datetime('now','localtime')),
+            UNIQUE(date, ticker)
+        );
+
         CREATE TABLE IF NOT EXISTS period_document (
             -- v2026.05.01 Phase 9-① 계층적 누적 문서
             -- period_snapshot(일별 원천) → period_document(주/월/분기/연간 누적 회고)
@@ -521,6 +546,7 @@ def init_new_tables():
             -- 자가 평가/메모
             self_evaluation      TEXT,             -- JSON: {accuracy, decision_quality, key_patterns}
             key_events           TEXT,             -- JSON: [{date, event, impact}]
+            fleet_state          TEXT,             -- JSON: 함대 상태 집계 (Phase 10-C)
             summary              TEXT,             -- 자동 생성 요약 (markdown)
             commander_note       TEXT,             -- 사용자 수동 메모
 
@@ -565,6 +591,25 @@ def init_new_tables():
     migrate_regime_log()
     migrate_broadcast_log()
     migrate_review_settlement()
+    migrate_period_document_fleet_state()
+
+
+# ──────────────────────────────────────────────
+# v2026.05.01 Phase 10-C — period_document.fleet_state 마이그레이션
+# ──────────────────────────────────────────────
+
+def migrate_period_document_fleet_state():
+    """기존 period_document 테이블에 fleet_state 컬럼 추가."""
+    con = get_connection()
+    try:
+        try:
+            con.execute("ALTER TABLE period_document ADD COLUMN fleet_state TEXT")
+            con.commit()
+            print("  컬럼 추가: period_document.fleet_state")
+        except Exception:
+            pass
+    finally:
+        con.close()
 
 
 def save_hysteresis(date_str: str, hysteresis: dict) -> None:
@@ -1516,6 +1561,130 @@ def upsert_settlement(
 
 
 # ──────────────────────────────────────────────
+# v2026.05.01 Phase 10-B — portfolio_daily_state CRUD
+# ──────────────────────────────────────────────
+
+def save_portfolio_daily_state(date_str: str, rows: list[dict]) -> int:
+    """
+    portfolio_daily_state 테이블 일괄 UPSERT.
+
+    Args:
+        date_str : 'YYYY-MM-DD'
+        rows     : [{ticker, shares, avg_cost_usd, current_price, market_value_usd,
+                     weight_pct, target_weight_pct, drift_pct, pnl_pct, pnl_usd,
+                     daily_ret_pct, peak_price_252d, mdd_from_peak, is_satellite,
+                     source}, ...]
+
+    Returns:
+        저장된 행 수
+    """
+    if not rows:
+        return 0
+    con = get_connection()
+    try:
+        for r in rows:
+            con.execute("""
+                INSERT INTO portfolio_daily_state (
+                    date, ticker, shares, avg_cost_usd, current_price,
+                    market_value_usd, weight_pct, target_weight_pct, drift_pct,
+                    pnl_pct, pnl_usd, daily_ret_pct, peak_price_252d, mdd_from_peak,
+                    is_satellite, source
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(date, ticker) DO UPDATE SET
+                    shares             = excluded.shares,
+                    avg_cost_usd       = excluded.avg_cost_usd,
+                    current_price      = excluded.current_price,
+                    market_value_usd   = excluded.market_value_usd,
+                    weight_pct         = excluded.weight_pct,
+                    target_weight_pct  = excluded.target_weight_pct,
+                    drift_pct          = excluded.drift_pct,
+                    pnl_pct            = excluded.pnl_pct,
+                    pnl_usd            = excluded.pnl_usd,
+                    daily_ret_pct      = excluded.daily_ret_pct,
+                    peak_price_252d    = excluded.peak_price_252d,
+                    mdd_from_peak      = excluded.mdd_from_peak,
+                    is_satellite      = excluded.is_satellite,
+                    source             = excluded.source
+            """, (
+                date_str, r["ticker"], r.get("shares"), r.get("avg_cost_usd"),
+                r.get("current_price"), r.get("market_value_usd"),
+                r.get("weight_pct"), r.get("target_weight_pct"), r.get("drift_pct"),
+                r.get("pnl_pct"), r.get("pnl_usd"), r.get("daily_ret_pct"),
+                r.get("peak_price_252d"), r.get("mdd_from_peak"),
+                r.get("is_satellite", 0), r.get("source", "auto"),
+            ))
+        con.commit()
+        return len(rows)
+    except Exception as e:
+        try: con.rollback()
+        except Exception: pass
+        print(f"[database] portfolio_daily_state 저장 실패: {e}")
+        return 0
+    finally:
+        con.close()
+
+
+_PDS_COLS = [
+    "date", "ticker", "shares", "avg_cost_usd", "current_price",
+    "market_value_usd", "weight_pct", "target_weight_pct", "drift_pct",
+    "pnl_pct", "pnl_usd", "daily_ret_pct", "peak_price_252d", "mdd_from_peak",
+    "is_satellite", "source", "created_at",
+]
+
+
+def load_portfolio_daily_state(start_date: str | None = None,
+                                 end_date: str | None = None,
+                                 ticker: str | None = None) -> list[dict]:
+    """portfolio_daily_state 시계열 조회 (날짜 오름차순)."""
+    con = get_connection()
+    try:
+        cols = ",".join(_PDS_COLS)
+        sql = f"SELECT {cols} FROM portfolio_daily_state"
+        conds, params = [], []
+        if start_date:
+            conds.append("date >= ?"); params.append(start_date)
+        if end_date:
+            conds.append("date <= ?"); params.append(end_date)
+        if ticker:
+            conds.append("ticker = ?"); params.append(ticker)
+        if conds:
+            sql += " WHERE " + " AND ".join(conds)
+        sql += " ORDER BY date ASC, ticker ASC"
+        rows = con.execute(sql, params).fetchall()
+        return [dict(zip(_PDS_COLS, r)) for r in rows]
+    except Exception as e:
+        print(f"[database] portfolio_daily_state 조회 실패: {e}")
+        return []
+    finally:
+        con.close()
+
+
+def get_latest_portfolio_state(date_str: str | None = None) -> list[dict]:
+    """특정 날짜(없으면 최신) portfolio_daily_state 한 날짜 분 모든 ticker."""
+    con = get_connection()
+    try:
+        cols = ",".join(_PDS_COLS)
+        if date_str:
+            target_d = date_str
+        else:
+            r = con.execute("SELECT MAX(date) FROM portfolio_daily_state").fetchone()
+            target_d = r[0] if r and r[0] else None
+        if not target_d:
+            return []
+        rows = con.execute(
+            f"SELECT {cols} FROM portfolio_daily_state WHERE date = ? "
+            "ORDER BY weight_pct DESC",
+            (target_d,),
+        ).fetchall()
+        return [dict(zip(_PDS_COLS, r)) for r in rows]
+    except Exception as e:
+        print(f"[database] get_latest_portfolio_state 실패: {e}")
+        return []
+    finally:
+        con.close()
+
+
+# ──────────────────────────────────────────────
 # v2026.05.01 Phase 9-① — period_document CRUD
 # ──────────────────────────────────────────────
 # 계층적 누적 문서: period_snapshot(일별 원천) → period_document(주/월/분기/연간 회고)
@@ -1534,7 +1703,7 @@ _DOC_AUTO_FIELDS = (
     "vix_avg", "vix_max", "move_avg", "move_max", "hy_avg", "hy_max",
     "credit_state_dominant", "vix_weather_dominant",
     "regime_changes", "phase_dominant",
-    "self_evaluation", "key_events", "summary",
+    "self_evaluation", "key_events", "fleet_state", "summary",
     "snapshot_count", "generated_at",
 )
 
@@ -1584,7 +1753,8 @@ def save_period_document(period_type: str,
     vals = [period_type, period_key]
     for f in _DOC_AUTO_FIELDS:
         v = doc.get(f)
-        if f in ("quadrant_distribution", "self_evaluation", "key_events"):
+        if f in ("quadrant_distribution", "self_evaluation", "key_events",
+                 "fleet_state"):
             v = _ser(v)
         vals.append(v)
     if touch_commander_note:
@@ -1647,7 +1817,8 @@ def update_commander_note(period_type: str,
 def _row_to_document(r: tuple, columns: list[str]) -> dict:
     """row → dict (JSON 컬럼 자동 파싱)"""
     import json as _json
-    JSON_COLS = {"quadrant_distribution", "self_evaluation", "key_events"}
+    JSON_COLS = {"quadrant_distribution", "self_evaluation", "key_events",
+                 "fleet_state"}
     out = {}
     for i, col in enumerate(columns):
         v = r[i]
@@ -1672,7 +1843,8 @@ _DOC_SELECT_COLS = [
     "vix_avg", "vix_max", "move_avg", "move_max", "hy_avg", "hy_max",
     "credit_state_dominant", "vix_weather_dominant",
     "regime_changes", "phase_dominant",
-    "self_evaluation", "key_events", "summary", "commander_note",
+    "self_evaluation", "key_events", "fleet_state",
+    "summary", "commander_note",
     "snapshot_count", "generated_at", "created_at", "updated_at",
 ]
 

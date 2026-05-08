@@ -1576,6 +1576,43 @@ def ensure_first_of_month_snapshot(verbose: bool = True) -> dict:
     return {"created": False, "reason": "save 실패"}
 
 
+def sync_bubble_z_to_market_indicators(verbose: bool = True) -> int:
+    """
+    (v2026.05.01-Phase10A) period_snapshot.bubble_z 를 market_indicators 에 일괄 동기.
+    1회 실행 권장 — 그 이후로는 generate_daily_snapshot 가 자동 동기.
+
+    Returns:
+        동기화된 행 수
+    """
+    from database import get_connection as _gc
+    con = _gc()
+    try:
+        rows = con.execute("""
+            SELECT date, bubble_z FROM period_snapshot
+            WHERE bubble_z IS NOT NULL ORDER BY date ASC
+        """).fetchall()
+        n = 0
+        for d, bz in rows:
+            con.execute(
+                "INSERT OR REPLACE INTO market_indicators (date, keyword, value) "
+                "VALUES (?, 'BUBBLE_Z', ?)",
+                (d, bz),
+            )
+            n += 1
+        con.commit()
+        if verbose:
+            print(f"[Phase10A] BUBBLE_Z market_indicators 동기화: {n}건")
+        return n
+    except Exception as e:
+        try: con.rollback()
+        except Exception: pass
+        if verbose:
+            print(f"[Phase10A] 동기화 실패: {e}")
+        return 0
+    finally:
+        con.close()
+
+
 def generate_daily_snapshot(target_date: Optional[str] = None,
                              verbose: bool = True) -> dict:
     """
@@ -1617,6 +1654,27 @@ def generate_daily_snapshot(target_date: Optional[str] = None,
         snap["bubble_layer1"] = None
         if verbose:
             print(f"  ⚠️ 거품 판정 실패: {_be}")
+
+    # (v2026.05.01-Phase10A) BUBBLE_Z 를 market_indicators 동기 저장
+    # 일관된 시계열 조회 가능 (다른 keyword 와 동일 인터페이스)
+    try:
+        bub = snap.get("bubble_layer1") or {}
+        bz = bub.get("composite") if isinstance(bub, dict) else None
+        if bz is not None:
+            from database import get_connection as _gc
+            _con = _gc()
+            try:
+                _con.execute(
+                    "INSERT OR REPLACE INTO market_indicators (date, keyword, value) "
+                    "VALUES (?, 'BUBBLE_Z', ?)",
+                    (today, bz),
+                )
+                _con.commit()
+            finally:
+                _con.close()
+    except Exception as _bzs:
+        if verbose:
+            print(f"  ⚠️ BUBBLE_Z market_indicators 동기화 실패: {_bzs}")
 
     ok = save_period_snapshot(today, snap)
     if verbose and ok:

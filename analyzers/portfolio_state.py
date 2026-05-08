@@ -1,0 +1,240 @@
+# ══════════════════════════════════════════════════════════════════════
+# analyzers/portfolio_state.py
+#
+# 크로노스 함대 — Phase 10-B 일별 함대 상태 자동 스냅샷
+#
+# 목적:
+#   매일 09:00 KST collect_all 실행 시점에 trades 테이블 기반으로
+#   현재 보유 포트폴리오 상태를 portfolio_daily_state 테이블에 일괄 INSERT.
+#   거래가 없는 날도 매일 가격 변동에 따른 평가금액/MDD 자동 추적.
+#
+# 데이터 흐름:
+#   1) trades GROUP BY ticker → net_qty + avg_buy (USD)
+#   2) portfolio_etf 또는 yfinance 에서 current_price (USD)
+#   3) config.PORTFOLIO_TICKERS.weight → target_weight
+#   4) portfolio_etf 252일 시계열 → peak_price + MDD
+#   5) 일변화율 → 전일 portfolio_etf.price 대비 ret
+#   6) save_portfolio_daily_state UPSERT
+#
+# 사용:
+#   from analyzers.portfolio_state import auto_snapshot_portfolio_state
+#   auto_snapshot_portfolio_state(today)
+# ══════════════════════════════════════════════════════════════════════
+
+from __future__ import annotations
+from datetime import date, timedelta
+from typing import Optional
+
+from database import (
+    get_connection, save_portfolio_daily_state,
+)
+from config import PORTFOLIO_TICKERS
+
+
+def _get_trades_aggregated(con, as_of_date: str | None = None) -> list[tuple]:
+    """
+    trades 테이블에서 ticker 별 (net_qty, avg_buy_price) 집계.
+    as_of_date 가 주어지면 그 이전 거래만 (회고 모드).
+
+    Returns:
+        [(ticker, net_qty, avg_buy_price), ...]
+    """
+    if as_of_date:
+        cur = con.execute("""
+            SELECT ticker,
+                   SUM(CASE WHEN action='BUY'  THEN quantity ELSE 0 END) -
+                   SUM(CASE WHEN action='SELL' THEN quantity ELSE 0 END) AS net_qty,
+                   AVG(CASE WHEN action='BUY'  THEN price ELSE NULL END) AS avg_buy
+            FROM trades WHERE date <= ?
+            GROUP BY ticker
+        """, (as_of_date,))
+    else:
+        cur = con.execute("""
+            SELECT ticker,
+                   SUM(CASE WHEN action='BUY'  THEN quantity ELSE 0 END) -
+                   SUM(CASE WHEN action='SELL' THEN quantity ELSE 0 END) AS net_qty,
+                   AVG(CASE WHEN action='BUY'  THEN price ELSE NULL END) AS avg_buy
+            FROM trades GROUP BY ticker
+        """)
+    return cur.fetchall()
+
+
+def _get_current_prices(con, target_date: str) -> dict[str, float]:
+    """portfolio_etf 에서 target_date 종가 dict."""
+    rows = con.execute(
+        "SELECT ticker, price FROM portfolio_etf WHERE date = ?",
+        (target_date,),
+    ).fetchall()
+    prices = {r[0]: r[1] for r in rows if r[1] is not None}
+
+    # target_date 데이터 없으면 가장 최근 사용
+    if not prices:
+        rows = con.execute(
+            "SELECT ticker, price FROM portfolio_etf "
+            "WHERE date = (SELECT MAX(date) FROM portfolio_etf)"
+        ).fetchall()
+        prices = {r[0]: r[1] for r in rows if r[1] is not None}
+    return prices
+
+
+def _get_yfinance_price(ticker: str) -> Optional[float]:
+    """portfolio_etf 에 없는 위성 ticker 현재가 (yfinance)."""
+    try:
+        import yfinance as yf
+        hist = yf.Ticker(ticker).history(period="2d")
+        if not hist.empty:
+            return float(hist["Close"].iloc[-1])
+    except Exception:
+        pass
+    return None
+
+
+def _get_prev_price(con, ticker: str, target_date: str) -> Optional[float]:
+    """target_date 직전 영업일 portfolio_etf.price (일변화율 계산용)."""
+    r = con.execute(
+        "SELECT price FROM portfolio_etf WHERE ticker = ? AND date < ? "
+        "ORDER BY date DESC LIMIT 1",
+        (ticker, target_date),
+    ).fetchone()
+    return r[0] if r and r[0] else None
+
+
+def _get_peak_252d(con, ticker: str, target_date: str) -> Optional[float]:
+    """target_date 기준 직전 252영업일 고점가."""
+    r = con.execute("""
+        SELECT MAX(price) FROM portfolio_etf
+        WHERE ticker = ? AND date <= ? AND date >= date(?, '-365 days')
+    """, (ticker, target_date, target_date)).fetchone()
+    return r[0] if r and r[0] else None
+
+
+def auto_snapshot_portfolio_state(target_date: str | None = None,
+                                    verbose: bool = True) -> dict:
+    """
+    오늘(또는 target_date) 함대 상태 자동 스냅샷 → portfolio_daily_state UPSERT.
+
+    Returns:
+        {"saved": int, "tickers": list[str], "total_value_usd": float,
+         "n_satellite": int}
+    """
+    target_date = target_date or date.today().isoformat()
+
+    if verbose:
+        print(f"\n[Phase10B] {target_date} portfolio_daily_state 자동 스냅샷")
+
+    con = get_connection()
+    try:
+        # ── 1) trades 집계 ──
+        trades_agg = _get_trades_aggregated(con, as_of_date=target_date)
+        # 보유수량 0 초과만 (CASH 제외)
+        held = [(t, nq, ab) for (t, nq, ab) in trades_agg
+                if nq is not None and nq > 0 and t != "CASH"]
+        if not held:
+            if verbose:
+                print(f"  ⚠️ 보유 자산 없음 (trades 비어있음 또는 모두 매도)")
+            return {"saved": 0, "tickers": [], "total_value_usd": 0,
+                    "n_satellite": 0}
+
+        # ── 2) portfolio_etf 가격 + 위성 yfinance fallback ──
+        prices = _get_current_prices(con, target_date)
+        port_tickers_set = {p["ticker"] for p in PORTFOLIO_TICKERS}
+        target_map = {p["ticker"]: p["weight"] * 100 for p in PORTFOLIO_TICKERS}
+
+        # 위성 (config 미존재) ticker 가격 yfinance 조회
+        for t, _, _ in held:
+            if t not in prices and t not in port_tickers_set:
+                yp = _get_yfinance_price(t)
+                if yp is not None:
+                    prices[t] = yp
+                    if verbose:
+                        print(f"  [위성] {t} yfinance: ${yp:.2f}")
+
+        # ── 3) 행별 계산 ──
+        rows = []
+        total_value = 0.0
+        # 1차: 평가금액 합계 산출
+        for ticker, net_qty, avg_buy in held:
+            cp = prices.get(ticker)
+            if cp is None:
+                if verbose:
+                    print(f"  ⚠️ {ticker} 가격 미확보 — 스냅샷 skip")
+                continue
+            mv = net_qty * cp
+            total_value += mv
+
+        if total_value <= 0:
+            if verbose:
+                print(f"  ⚠️ 총 평가금액 0 — 스냅샷 abort")
+            return {"saved": 0, "tickers": [], "total_value_usd": 0,
+                    "n_satellite": 0}
+
+        # 2차: 비중·MDD·일변화 등 부수 계산
+        n_sat = 0
+        for ticker, net_qty, avg_buy in held:
+            cp = prices.get(ticker)
+            if cp is None:
+                continue
+            mv = net_qty * cp
+            weight = mv / total_value * 100
+
+            target = target_map.get(ticker, 0.0)
+            is_sat = 1 if ticker not in port_tickers_set else 0
+            if is_sat:
+                n_sat += 1
+
+            pnl_pct = ((cp - avg_buy) / avg_buy * 100) if avg_buy else None
+            pnl_usd = (cp - avg_buy) * net_qty if avg_buy else None
+            drift = weight - target
+
+            prev_p = _get_prev_price(con, ticker, target_date)
+            daily_ret = ((cp - prev_p) / prev_p * 100) if prev_p else None
+
+            peak_252 = _get_peak_252d(con, ticker, target_date)
+            mdd = ((cp - peak_252) / peak_252 * 100) if peak_252 else None
+
+            rows.append({
+                "ticker": ticker,
+                "shares": round(net_qty, 6),
+                "avg_cost_usd": round(avg_buy, 4) if avg_buy else None,
+                "current_price": round(cp, 4),
+                "market_value_usd": round(mv, 2),
+                "weight_pct": round(weight, 4),
+                "target_weight_pct": round(target, 2),
+                "drift_pct": round(drift, 4),
+                "pnl_pct": round(pnl_pct, 4) if pnl_pct is not None else None,
+                "pnl_usd": round(pnl_usd, 2) if pnl_usd is not None else None,
+                "daily_ret_pct": round(daily_ret, 4) if daily_ret is not None else None,
+                "peak_price_252d": round(peak_252, 4) if peak_252 else None,
+                "mdd_from_peak": round(mdd, 4) if mdd is not None else None,
+                "is_satellite": is_sat,
+                "source": "auto",
+            })
+    finally:
+        con.close()
+
+    # ── 4) 일괄 저장 ──
+    saved = save_portfolio_daily_state(target_date, rows)
+
+    if verbose:
+        print(f"  ✅ {saved}/{len(held)}자산 스냅샷 — "
+              f"총 평가 ${total_value:,.0f} / 위성 {n_sat}건")
+        for r in sorted(rows, key=lambda x: -x["weight_pct"])[:5]:
+            print(f"    {r['ticker']:5s} {r['weight_pct']:5.2f}% "
+                  f"(목표 {r['target_weight_pct']:>4.1f}%, "
+                  f"괴리 {r['drift_pct']:+.2f}%, "
+                  f"손익 {(r['pnl_pct'] or 0):+.2f}%)")
+
+    return {
+        "saved": saved,
+        "tickers": [r["ticker"] for r in rows],
+        "total_value_usd": round(total_value, 2),
+        "n_satellite": n_sat,
+    }
+
+
+# ──────────────────────────────────────────────────────────────────────
+# 단독 실행 테스트
+# ──────────────────────────────────────────────────────────────────────
+if __name__ == "__main__":
+    res = auto_snapshot_portfolio_state(verbose=True)
+    print("\n[result]", res)

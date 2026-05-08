@@ -77,6 +77,116 @@ def _count_transitions(seq: list[str | None]) -> int:
     return cnt
 
 
+def _aggregate_fleet_state(start_date: str, end_date: str) -> dict:
+    """
+    (Phase 10-C) portfolio_daily_state 기반 함대 상태 집계.
+
+    Returns:
+        {
+          "n_days":         int,          # 집계된 일수
+          "total_value_start": float,     # 시작일 평가금액 USD
+          "total_value_end":   float,     # 종료일 평가금액
+          "total_value_pct":   float,     # 변화율 %
+          "asset_summary": [{ticker, weight_avg, drift_avg, pnl_pct_end,
+                              daily_ret_avg, mdd_min, ...}, ...],
+          "fleet_mdd_min": float,         # 기간 중 함대 평균 MDD 최저
+          "weight_drift_max": [{ticker, drift}, ...],   # 가장 큰 drift TOP 3
+        }
+    """
+    con = get_connection()
+    try:
+        rows = con.execute("""
+            SELECT date, ticker, market_value_usd, weight_pct, target_weight_pct,
+                   drift_pct, pnl_pct, daily_ret_pct, mdd_from_peak, is_satellite
+            FROM portfolio_daily_state
+            WHERE date >= ? AND date <= ?
+            ORDER BY date ASC, ticker ASC
+        """, (start_date, end_date)).fetchall()
+    finally:
+        con.close()
+
+    if not rows:
+        return {
+            "n_days": 0,
+            "total_value_start": None, "total_value_end": None,
+            "total_value_pct": None, "asset_summary": [],
+            "fleet_mdd_min": None, "weight_drift_max": [],
+        }
+
+    # 일별 총 평가
+    daily_total: dict[str, float] = {}
+    for d, _, mv, *_ in rows:
+        if mv is not None:
+            daily_total[d] = daily_total.get(d, 0.0) + mv
+    sorted_days = sorted(daily_total.keys())
+    if not sorted_days:
+        return {"n_days": 0, "asset_summary": []}
+
+    tv_start = daily_total[sorted_days[0]]
+    tv_end = daily_total[sorted_days[-1]]
+    tv_pct = ((tv_end - tv_start) / tv_start * 100) if tv_start else None
+
+    # 자산별 집계
+    by_ticker: dict[str, list] = {}
+    for r in rows:
+        d, t, mv, w, tw, drift, pnl, dret, mdd, sat = r
+        by_ticker.setdefault(t, []).append({
+            "date": d, "mv": mv, "weight": w, "target": tw, "drift": drift,
+            "pnl": pnl, "daily_ret": dret, "mdd": mdd, "sat": sat,
+        })
+
+    asset_summary = []
+    for t, lst in by_ticker.items():
+        lst.sort(key=lambda x: x["date"])
+        weights = [x["weight"] for x in lst if x["weight"] is not None]
+        drifts = [x["drift"] for x in lst if x["drift"] is not None]
+        rets = [x["daily_ret"] for x in lst if x["daily_ret"] is not None]
+        mdds = [x["mdd"] for x in lst if x["mdd"] is not None]
+        last = lst[-1]
+        asset_summary.append({
+            "ticker": t,
+            "weight_avg": round(sum(weights) / len(weights), 2) if weights else None,
+            "weight_end": last["weight"],
+            "target_weight": last["target"],
+            "drift_avg": round(sum(drifts) / len(drifts), 2) if drifts else None,
+            "drift_end": last["drift"],
+            "pnl_pct_end": last["pnl"],
+            "daily_ret_avg": round(sum(rets) / len(rets), 4) if rets else None,
+            "mdd_min": round(min(mdds), 2) if mdds else None,
+            "is_satellite": last["sat"],
+        })
+
+    # 정렬 (비중 큰 순)
+    asset_summary.sort(key=lambda a: -(a.get("weight_end") or 0))
+
+    # 가장 큰 drift TOP 3 (절댓값)
+    drift_max = sorted(
+        [a for a in asset_summary if a.get("drift_end") is not None],
+        key=lambda a: -abs(a["drift_end"]),
+    )[:3]
+    drift_max_compact = [
+        {"ticker": a["ticker"], "drift": a["drift_end"]}
+        for a in drift_max
+    ]
+
+    # 기간 중 mdd 평균 최저 (단순 — 자산별 mdd_min 의 가중평균)
+    fleet_mdds = [
+        a["mdd_min"] for a in asset_summary
+        if a.get("mdd_min") is not None and not a.get("is_satellite")
+    ]
+    fleet_mdd_min = (sum(fleet_mdds) / len(fleet_mdds)) if fleet_mdds else None
+
+    return {
+        "n_days":           len(sorted_days),
+        "total_value_start": round(tv_start, 2),
+        "total_value_end":   round(tv_end, 2),
+        "total_value_pct":   round(tv_pct, 2) if tv_pct is not None else None,
+        "asset_summary":     asset_summary,
+        "fleet_mdd_min":     round(fleet_mdd_min, 2) if fleet_mdd_min else None,
+        "weight_drift_max":  drift_max_compact,
+    }
+
+
 def _load_regime_labels(start_date: str, end_date: str) -> list[tuple[str, str]]:
     """regime_log 에서 (date, label) 시계열 (오름차순)"""
     con = get_connection()
@@ -209,6 +319,9 @@ def compute_period_aggregate(start_date: str,
 
         "snapshot_count": len(snaps),
     }
+
+    # (Phase 10-C) 함대 상태 집계 추가
+    doc["fleet_state"] = _aggregate_fleet_state(start_date, end_date)
 
     # 자가평가 + key_events + 요약 추가
     doc["self_evaluation"] = _build_self_evaluation(snaps, regime_rows)
@@ -397,6 +510,49 @@ def _build_summary_markdown(doc: dict) -> str:
     lines.append("### 레짐")
     lines.append(f"- 라벨 전환: {doc.get('regime_changes', 0)}회")
     lines.append(f"- Phase dominant: {doc.get('phase_dominant') or '—'}")
+
+    # (Phase 10-C) 함대 상태 섹션
+    fs = doc.get("fleet_state") or {}
+    if fs and fs.get("n_days"):
+        lines.append("")
+        lines.append("### 🛸 함대 상태")
+        tv_start = fs.get("total_value_start")
+        tv_end = fs.get("total_value_end")
+        tv_pct = fs.get("total_value_pct")
+        if tv_start is not None and tv_end is not None:
+            lines.append(
+                f"- 평가금액: ${tv_start:,.0f} → ${tv_end:,.0f} "
+                f"({_fmt_pm(tv_pct, '+.2f')}%)"
+            )
+        if fs.get("fleet_mdd_min") is not None:
+            lines.append(f"- 함대 평균 MDD 최저: {fs['fleet_mdd_min']:+.2f}%")
+        # 가장 큰 괴리 TOP 3
+        drift_max = fs.get("weight_drift_max") or []
+        if drift_max:
+            drift_str = " / ".join(
+                f"{d['ticker']}={d['drift']:+.2f}%" for d in drift_max
+            )
+            lines.append(f"- 비중 괴리 TOP3: {drift_str}")
+        # 자산별 한 줄 (보유 비중 상위 5)
+        top_assets = (fs.get("asset_summary") or [])[:5]
+        if top_assets:
+            lines.append("- 보유 비중 TOP5:")
+            for a in top_assets:
+                w = a.get("weight_end")
+                tw = a.get("target_weight")
+                drift = a.get("drift_end")
+                pnl = a.get("pnl_pct_end")
+                ret_avg = a.get("daily_ret_avg")
+                mdd = a.get("mdd_min")
+                sat_marker = " (위성)" if a.get("is_satellite") else ""
+                line = (
+                    f"  · {a['ticker']:5s}{sat_marker} "
+                    f"비중 {w:5.2f}%/{tw:>4.1f}% (괴리 {drift:+.2f}%) "
+                    f"손익 {pnl:+.2f}% 일평균 {(ret_avg or 0):+.2f}%"
+                )
+                if mdd is not None:
+                    line += f" MDD {mdd:+.2f}%"
+                lines.append(line)
 
     se = doc.get("self_evaluation") or {}
     if se and not se.get("insufficient"):
