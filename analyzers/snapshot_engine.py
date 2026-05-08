@@ -26,13 +26,29 @@ from datetime import date, datetime, timedelta
 from typing import Optional
 
 from database import (
-    load_period_snapshots, save_period_document,
+    load_period_snapshots, save_period_document, load_period_document,
     get_connection,
 )
 from analyzers.period_analytics import (
-    get_iso_week, get_week_range,
-    get_month_range, get_quarter_range, get_year_range,
+    get_iso_week, get_week_range, get_prev_week,
+    get_month_range, get_prev_month,
+    get_quarter_range, get_prev_quarter,
+    get_year_range,
 )
+
+
+# ──────────────────────────────────────────────────────────────────────
+# §22 백테스트 분면 빈도 기준 (분기 백테 대조용 — Phase 9-⑥)
+# ──────────────────────────────────────────────────────────────────────
+# 핸드오버 §22 결론 기반 추정치 (정밀화는 백테 데이터 누적 후)
+# Q1 인플레 호황(Reflation), Q2 골디락스(Goldilocks),
+# Q3 디스인플레(Disinflation), Q4 스태그플레이션(Stagflation)
+BACKTEST_QUADRANT_DIST = {
+    "Q1": 0.30,    # 성장+인플레: 호황기 30%
+    "Q2": 0.30,    # 성장+디스인플레: 골디락스 30%
+    "Q3": 0.25,    # 저성장+디스인플레: 디스인플레 25%
+    "Q4": 0.15,    # 저성장+인플레: 스태그플레이션 15%
+}
 
 
 # ──────────────────────────────────────────────────────────────────────
@@ -187,6 +203,303 @@ def _aggregate_fleet_state(start_date: str, end_date: str) -> dict:
     }
 
 
+# ──────────────────────────────────────────────────────────────────────
+# Phase 9-④/⑤/⑥/⑦ — 시간 단위별 비교/분석 함수
+# ──────────────────────────────────────────────────────────────────────
+
+def _prev_period_key(period_type: str, period_key: str) -> Optional[str]:
+    """현재 period_key 의 직전 기간 key 반환."""
+    try:
+        if period_type == "weekly":
+            y, w = period_key.split("-W")
+            py, pw = get_prev_week(int(y), int(w))
+            return f"{py}-W{pw:02d}"
+        if period_type == "monthly":
+            y, m = period_key.split("-")
+            py, pm = get_prev_month(int(y), int(m))
+            return f"{py}-{pm:02d}"
+        if period_type == "quarterly":
+            y, q = period_key.split("-Q")
+            py, pq = get_prev_quarter(int(y), int(q))
+            return f"{py}-Q{pq}"
+        if period_type == "yearly":
+            return f"{int(period_key) - 1}"
+    except Exception:
+        pass
+    return None
+
+
+def _delta(now: Optional[float], prev: Optional[float]) -> Optional[float]:
+    """단순 차이 계산 (None 안전)."""
+    if now is None or prev is None:
+        return None
+    return round(now - prev, 4)
+
+
+def _delta_pct(now: Optional[float], prev: Optional[float]) -> Optional[float]:
+    """변화율 % (None 또는 0 분모 안전)."""
+    if now is None or prev is None or not prev:
+        return None
+    return round((now - prev) / abs(prev) * 100, 2)
+
+
+def compute_period_comparison(period_type: str,
+                                period_key: str,
+                                cur_doc: dict) -> dict:
+    """
+    (Phase 9-④/⑤/⑥/⑦) 직전 동급 기간과 비교.
+
+    Returns:
+        {
+          "prev_key": "2026-W18",
+          "available": True/False,
+          "growth_delta", "inflation_delta",
+          "bubble_z_delta", "vix_delta", "move_delta", "hy_delta",
+          "regime_changes_delta", "snapshot_count_delta",
+          "fleet_value_delta_pct", "fleet_mdd_delta",
+          "observations": [str, str, ...],   # 자동 관찰 노트
+        }
+    """
+    prev_key = _prev_period_key(period_type, period_key)
+    if not prev_key:
+        return {"available": False, "prev_key": None}
+
+    prev = load_period_document(period_type, prev_key)
+    if not prev:
+        return {"available": False, "prev_key": prev_key}
+
+    cur_fs = cur_doc.get("fleet_state") or {}
+    prev_fs = prev.get("fleet_state") or {}
+
+    cmp = {
+        "prev_key":   prev_key,
+        "available":  True,
+        "growth_delta":    _delta(cur_doc.get("growth_avg"), prev.get("growth_avg")),
+        "inflation_delta": _delta(cur_doc.get("inflation_avg"), prev.get("inflation_avg")),
+        "bubble_z_delta":  _delta(cur_doc.get("bubble_z_avg"), prev.get("bubble_z_avg")),
+        "vix_delta":       _delta(cur_doc.get("vix_avg"), prev.get("vix_avg")),
+        "move_delta":      _delta(cur_doc.get("move_avg"), prev.get("move_avg")),
+        "hy_delta":        _delta(cur_doc.get("hy_avg"), prev.get("hy_avg")),
+        "regime_changes_delta":
+            _delta(cur_doc.get("regime_changes"), prev.get("regime_changes")),
+        "snapshot_count_delta":
+            _delta(cur_doc.get("snapshot_count"), prev.get("snapshot_count")),
+        "fleet_value_delta_pct":
+            _delta_pct(cur_fs.get("total_value_end"),
+                       prev_fs.get("total_value_end")),
+        "fleet_mdd_delta":
+            _delta(cur_fs.get("fleet_mdd_min"), prev_fs.get("fleet_mdd_min")),
+    }
+
+    # 자동 관찰 노트 (운영 1주 이상 누적 시 의미 있어짐)
+    obs: list[str] = []
+    bd = cmp["bubble_z_delta"]
+    if bd is not None and abs(bd) >= 0.3:
+        obs.append(f"거품 Z {bd:+.2f} 급변 — 위험 모니터링 필요"
+                   if bd > 0 else f"거품 Z {bd:+.2f} 급락 — 정상화 진전")
+    vd = cmp["vix_delta"]
+    if vd is not None and abs(vd) >= 5.0:
+        obs.append(f"VIX 평균 {vd:+.2f} 급변")
+    qd = cmp["regime_changes_delta"]
+    if qd is not None and qd >= 2:
+        obs.append(f"레짐 전환 +{int(qd)}회 — 변동성 체제 의심")
+    fv = cmp["fleet_value_delta_pct"]
+    if fv is not None and abs(fv) >= 2.0:
+        obs.append(
+            f"함대 평가 {fv:+.2f}% "
+            f"({'알파' if fv > 0 else 'MDD 진행'} 신호)"
+        )
+    if not obs:
+        obs.append("주요 변동 없음 — 안정 추세 유지")
+    cmp["observations"] = obs
+
+    return cmp
+
+
+def compute_trade_activity(start_date: str, end_date: str) -> dict:
+    """
+    (Phase 9-⑤) 기간 내 매매 활동 집계 (월간 이상에서 의미).
+    trades 테이블 GROUP BY action.
+
+    Returns:
+        {
+          "n_trades": int,
+          "n_buy": int, "n_sell": int, "n_replace": int,
+          "buy_amount_krw": float, "sell_amount_krw": float,
+          "tickers": [str, ...] (매매 발생 ticker 목록),
+          "rebalance_days": int,    # 매매 발생 거래일 수
+        }
+    """
+    con = get_connection()
+    try:
+        rows = con.execute("""
+            SELECT date, ticker, action, quantity, price, amount_krw
+            FROM trades
+            WHERE date >= ? AND date <= ?
+              AND ticker != 'CASH'
+            ORDER BY date ASC
+        """, (start_date, end_date)).fetchall()
+    except Exception:
+        rows = []
+    finally:
+        con.close()
+
+    if not rows:
+        return {
+            "n_trades": 0, "n_buy": 0, "n_sell": 0, "n_replace": 0,
+            "buy_amount_krw": 0.0, "sell_amount_krw": 0.0,
+            "tickers": [], "rebalance_days": 0,
+        }
+
+    n_buy = n_sell = 0
+    buy_amt = sell_amt = 0.0
+    ticker_set = set()
+    days = set()
+    for d, t, action, q, p, amt in rows:
+        days.add(d)
+        ticker_set.add(t)
+        if action == "BUY":
+            n_buy += 1
+            buy_amt += amt or 0
+        elif action == "SELL":
+            n_sell += 1
+            sell_amt += amt or 0
+    n_replace = sum(1 for r in rows if r[2] == "REPLACE")
+    return {
+        "n_trades":       len(rows),
+        "n_buy":          n_buy,
+        "n_sell":         n_sell,
+        "n_replace":      n_replace,
+        "buy_amount_krw": round(buy_amt, 0),
+        "sell_amount_krw": round(sell_amt, 0),
+        "tickers":        sorted(ticker_set),
+        "rebalance_days": len(days),
+    }
+
+
+def compute_backtest_match(quadrant_distribution: dict) -> dict:
+    """
+    (Phase 9-⑥) 분기 분면 빈도 vs §22 백테 기준 비교.
+
+    Args:
+        quadrant_distribution : {"Q1": n1, "Q2": n2, ...} 일수 빈도
+
+    Returns:
+        {
+          "actual_dist": {Q1: pct, ...},
+          "expected_dist": {Q1: pct, ...},
+          "absolute_diff": {Q1: diff, ...},
+          "match_score": 0~100,    # 일치율 (1 - sum(abs(diff))/2 * 100)
+          "biggest_deviation": {"quadrant": "Q1", "diff": +0.15},
+          "interpretation": "일치 양호/Q1 과대/Q3 결핍 등",
+        }
+    """
+    if not quadrant_distribution:
+        return {"available": False}
+
+    total = sum(quadrant_distribution.values())
+    if total <= 0:
+        return {"available": False}
+
+    actual_pct = {k: v / total for k, v in quadrant_distribution.items()}
+
+    # 모든 Q1~Q4 표시 (없으면 0)
+    full_actual = {q: actual_pct.get(q, 0.0) for q in ("Q1", "Q2", "Q3", "Q4")}
+    full_expected = BACKTEST_QUADRANT_DIST.copy()
+
+    diffs = {q: round(full_actual[q] - full_expected[q], 4)
+             for q in ("Q1", "Q2", "Q3", "Q4")}
+
+    # 일치율: 1 - 0.5 * sum(|diff|) (TVD ∈ [0,1])
+    tvd = 0.5 * sum(abs(d) for d in diffs.values())
+    match_score = round((1 - tvd) * 100, 1)
+
+    # 가장 큰 편차
+    biggest_q = max(diffs.items(), key=lambda kv: abs(kv[1]))
+    biggest = {"quadrant": biggest_q[0], "diff": biggest_q[1]}
+
+    if abs(biggest_q[1]) < 0.05:
+        interp = "백테 기준 분면 분포와 거의 일치"
+    elif biggest_q[1] > 0:
+        interp = f"{biggest_q[0]} 과대 출현 (+{biggest_q[1]*100:.1f}%p) — 분면 편향"
+    else:
+        interp = f"{biggest_q[0]} 결핍 ({biggest_q[1]*100:.1f}%p) — 분면 누락"
+
+    return {
+        "available":         True,
+        "actual_dist":       {k: round(v, 4) for k, v in full_actual.items()},
+        "expected_dist":     full_expected,
+        "absolute_diff":     diffs,
+        "match_score":       match_score,
+        "biggest_deviation": biggest,
+        "interpretation":    interp,
+    }
+
+
+def compute_phase_transitions(start_date: str, end_date: str) -> dict:
+    """
+    (Phase 9-⑦) 8-Phase 전이 매트릭스 + 평균 체류 일수.
+
+    Returns:
+        {
+          "n_unique_phases": int,
+          "phase_dwell": {phase: days, ...},
+          "transition_count": int,
+          "transitions": [{from, to, date, run_days}, ...],
+          "avg_dwell_days": float,
+        }
+    """
+    snaps = load_period_snapshots(start_date=start_date, end_date=end_date)
+    phase_seq = [(s["date"], s["phase_primary"]) for s in snaps
+                 if s.get("phase_primary")]
+    if not phase_seq:
+        return {
+            "n_unique_phases": 0, "phase_dwell": {},
+            "transition_count": 0, "transitions": [],
+            "avg_dwell_days": None,
+        }
+
+    transitions = []
+    phase_dwell: dict[str, int] = {}
+    last_phase = None
+    run_start = None
+    run_days = 0
+    for d, p in phase_seq:
+        if last_phase is None:
+            last_phase = p
+            run_start = d
+            run_days = 1
+            continue
+        if p != last_phase:
+            # 전환 발생 — 기존 phase 체류 종료
+            phase_dwell[last_phase] = phase_dwell.get(last_phase, 0) + run_days
+            transitions.append({
+                "from":     last_phase,
+                "to":       p,
+                "date":     d,
+                "run_days": run_days,
+            })
+            last_phase = p
+            run_start = d
+            run_days = 1
+        else:
+            run_days += 1
+    # 마지막 phase 체류 합산
+    if last_phase is not None:
+        phase_dwell[last_phase] = phase_dwell.get(last_phase, 0) + run_days
+
+    avg_dwell = (sum(phase_dwell.values()) / len(phase_dwell)
+                 if phase_dwell else None)
+
+    return {
+        "n_unique_phases":  len(phase_dwell),
+        "phase_dwell":      phase_dwell,
+        "transition_count": len(transitions),
+        "transitions":      transitions,
+        "avg_dwell_days":   round(avg_dwell, 1) if avg_dwell else None,
+    }
+
+
 def _load_regime_labels(start_date: str, end_date: str) -> list[tuple[str, str]]:
     """regime_log 에서 (date, label) 시계열 (오름차순)"""
     con = get_connection()
@@ -208,7 +521,9 @@ def _load_regime_labels(start_date: str, end_date: str) -> list[tuple[str, str]]
 # ──────────────────────────────────────────────────────────────────────
 
 def compute_period_aggregate(start_date: str,
-                              end_date: str) -> dict:
+                              end_date: str,
+                              period_type: Optional[str] = None,
+                              period_key: Optional[str] = None) -> dict:
     """
     [start_date, end_date] 구간 period_snapshot 행을 집계하여
     period_document 의 자동 필드 dict 를 만든다.
@@ -326,7 +641,30 @@ def compute_period_aggregate(start_date: str,
     # 자가평가 + key_events + 요약 추가
     doc["self_evaluation"] = _build_self_evaluation(snaps, regime_rows)
     doc["key_events"]      = _detect_key_events(snaps, regime_rows)
-    doc["summary"]         = _build_summary_markdown(doc)
+
+    # ── (Phase 9-④/⑤/⑥/⑦) period_type 별 시간 단위 분석 ──
+    se = doc["self_evaluation"]
+    if period_type and period_key:
+        # 9-④/⑤/⑥/⑦ 공통: 직전 동급 기간 비교
+        se["comparison"] = compute_period_comparison(period_type, period_key, doc)
+
+        # 9-⑤ 월간 이상: 매매 활동 집계
+        if period_type in ("monthly", "quarterly", "yearly"):
+            se["trade_activity"] = compute_trade_activity(start_date, end_date)
+
+        # 9-⑥ 분기: §22 백테 분면 일치율
+        if period_type == "quarterly":
+            se["backtest_match"] = compute_backtest_match(
+                doc.get("quadrant_distribution") or {}
+            )
+
+        # 9-⑦ 연간: 8-Phase 전이 매트릭스
+        if period_type == "yearly":
+            se["phase_transitions"] = compute_phase_transitions(
+                start_date, end_date
+            )
+
+    doc["summary"] = _build_summary_markdown(doc)
     return doc
 
 
@@ -562,6 +900,104 @@ def _build_summary_markdown(doc: dict) -> str:
         lines.append(f"- 거품 경보: {se.get('bubble_alert')}")
         lines.append(f"- 변동성 체제: {se.get('vol_regime')}")
 
+    # ── (Phase 9-④/⑤/⑥/⑦) 직전 동급 기간 비교 ──
+    cmp = (se or {}).get("comparison") or {}
+    if cmp.get("available"):
+        lines.append("")
+        lines.append(f"### 🔁 직전 기간 비교 ({cmp.get('prev_key')})")
+        for fld, label, fmt in [
+            ("growth_delta",     "성장 평균 Δ",   "+.2f"),
+            ("inflation_delta",  "인플레 평균 Δ", "+.2f"),
+            ("bubble_z_delta",   "거품 Z 평균 Δ", "+.3f"),
+            ("vix_delta",        "VIX 평균 Δ",    "+.2f"),
+            ("hy_delta",         "HY 평균 Δ",     "+.3f"),
+            ("regime_changes_delta",
+                                "레짐 전환 Δ",   "+.0f"),
+        ]:
+            v = cmp.get(fld)
+            if v is not None:
+                lines.append(f"- {label}: {format(v, fmt)}")
+        if cmp.get("fleet_value_delta_pct") is not None:
+            lines.append(
+                f"- 함대 평가금액 Δ%: {cmp['fleet_value_delta_pct']:+.2f}%"
+            )
+        # 자동 관찰
+        obs = cmp.get("observations") or []
+        if obs:
+            lines.append("- **자동 관찰**:")
+            for o in obs[:5]:
+                lines.append(f"  · {o}")
+    elif cmp.get("prev_key"):
+        lines.append("")
+        lines.append(
+            f"### 🔁 직전 기간 비교 — _{cmp.get('prev_key')} 문서 미생성_"
+        )
+
+    # ── (Phase 9-⑤) 매매 활동 (월간 이상) ──
+    ta = (se or {}).get("trade_activity") or {}
+    if ta.get("n_trades"):
+        lines.append("")
+        lines.append("### 💱 매매 활동")
+        lines.append(
+            f"- 매매 횟수: **{ta['n_trades']}건** "
+            f"(BUY {ta.get('n_buy', 0)} / SELL {ta.get('n_sell', 0)})"
+        )
+        lines.append(f"- 매매 발생 거래일: {ta.get('rebalance_days', 0)}일")
+        if ta.get("buy_amount_krw") or ta.get("sell_amount_krw"):
+            lines.append(
+                f"- BUY 합계 ₩{int(ta.get('buy_amount_krw', 0)):,} / "
+                f"SELL 합계 ₩{int(ta.get('sell_amount_krw', 0)):,}"
+            )
+        tickers = ta.get("tickers") or []
+        if tickers:
+            lines.append(f"- 매매 자산: {', '.join(tickers)}")
+
+    # ── (Phase 9-⑥) §22 백테 분면 일치율 ──
+    bm = (se or {}).get("backtest_match") or {}
+    if bm.get("available"):
+        lines.append("")
+        lines.append(
+            f"### 📐 §22 백테 분면 일치율 (Match Score: **{bm['match_score']}/100**)"
+        )
+        ad = bm.get("actual_dist") or {}
+        ed = bm.get("expected_dist") or {}
+        df = bm.get("absolute_diff") or {}
+        lines.append("- 실측 vs 백테 기준 (%p 차이):")
+        for q in ("Q1", "Q2", "Q3", "Q4"):
+            lines.append(
+                f"  · {q}: {ad.get(q, 0)*100:5.1f}% (기준 {ed.get(q, 0)*100:.1f}%, "
+                f"Δ {df.get(q, 0)*100:+.1f}%p)"
+            )
+        if bm.get("interpretation"):
+            lines.append(f"- 해석: {bm['interpretation']}")
+
+    # ── (Phase 9-⑦) 8-Phase 전이 매트릭스 ──
+    pt = (se or {}).get("phase_transitions") or {}
+    if pt.get("n_unique_phases"):
+        lines.append("")
+        lines.append(
+            f"### 🌀 8-Phase 전이 ({pt['transition_count']}회 / "
+            f"{pt['n_unique_phases']}종 출현)"
+        )
+        if pt.get("avg_dwell_days"):
+            lines.append(f"- 평균 체류 일수: **{pt['avg_dwell_days']:.1f}일**")
+        # phase_dwell 정렬 (체류 긴 순)
+        dwell = pt.get("phase_dwell") or {}
+        if dwell:
+            sorted_d = sorted(dwell.items(), key=lambda kv: -kv[1])
+            lines.append("- Phase별 체류:")
+            for p, days in sorted_d:
+                lines.append(f"  · {p}: **{days}일**")
+        # 최근 전이 5건
+        trans = pt.get("transitions") or []
+        if trans:
+            lines.append(f"- 전이 내역 (최근 {min(len(trans), 5)}건):")
+            for t in trans[-5:]:
+                lines.append(
+                    f"  · `{t['date']}` {t['from']} → {t['to']} "
+                    f"(체류 {t['run_days']}일)"
+                )
+
     ke = doc.get("key_events") or []
     if ke:
         lines.append("")
@@ -583,7 +1019,10 @@ def build_weekly_document(year: int, week: int,
     """ISO (year, week) 주간 문서 생성."""
     monday, sunday = get_week_range(year, week)
     period_key = f"{year}-W{week:02d}"
-    doc = compute_period_aggregate(monday.isoformat(), sunday.isoformat())
+    doc = compute_period_aggregate(
+        monday.isoformat(), sunday.isoformat(),
+        period_type="weekly", period_key=period_key,
+    )
     if save:
         save_period_document("weekly", period_key, doc)
     doc["_period_type"] = "weekly"
@@ -596,7 +1035,10 @@ def build_monthly_document(year: int, month: int,
     """월간 문서 생성."""
     first, last = get_month_range(year, month)
     period_key = f"{year}-{month:02d}"
-    doc = compute_period_aggregate(first.isoformat(), last.isoformat())
+    doc = compute_period_aggregate(
+        first.isoformat(), last.isoformat(),
+        period_type="monthly", period_key=period_key,
+    )
     if save:
         save_period_document("monthly", period_key, doc)
     doc["_period_type"] = "monthly"
@@ -609,7 +1051,10 @@ def build_quarterly_document(year: int, quarter: int,
     """분기 문서 생성."""
     first, last = get_quarter_range(year, quarter)
     period_key = f"{year}-Q{quarter}"
-    doc = compute_period_aggregate(first.isoformat(), last.isoformat())
+    doc = compute_period_aggregate(
+        first.isoformat(), last.isoformat(),
+        period_type="quarterly", period_key=period_key,
+    )
     if save:
         save_period_document("quarterly", period_key, doc)
     doc["_period_type"] = "quarterly"
@@ -621,7 +1066,10 @@ def build_yearly_document(year: int, save: bool = True) -> dict:
     """연간 문서 생성."""
     first, last = get_year_range(year)
     period_key = f"{year}"
-    doc = compute_period_aggregate(first.isoformat(), last.isoformat())
+    doc = compute_period_aggregate(
+        first.isoformat(), last.isoformat(),
+        period_type="yearly", period_key=period_key,
+    )
     if save:
         save_period_document("yearly", period_key, doc)
     doc["_period_type"] = "yearly"
