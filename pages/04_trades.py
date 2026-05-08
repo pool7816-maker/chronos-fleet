@@ -2225,57 +2225,61 @@ if is_tab5:
                 )
                 st.plotly_chart(fig_w, width="stretch")
 
-            # ── ③ 자산별 PnL bar (현재 시점) + ④ 자산별 MDD bar ──
+            # ── ③ 자산별 PnL bar (현재 시점) — 상단 ──
+            # ── ④ 자산별 MDD bar (현재 시점) — 하단, 동일 폭 ──
             if latest:
-                col_pnl, col_mdd = st.columns(2)
-                with col_pnl:
-                    df_pnl = _pd.DataFrame([
-                        {"ticker": r["ticker"],
-                         "pnl_pct": r.get("pnl_pct"),
-                         "is_sat": r.get("is_satellite", 0)}
-                        for r in latest if r.get("pnl_pct") is not None
-                    ])
-                    df_pnl = df_pnl.sort_values("pnl_pct", ascending=True)
-                    if not df_pnl.empty:
-                        df_pnl["color"] = df_pnl["pnl_pct"].apply(
-                            lambda v: "#2E8B57" if v >= 0 else "#D85A30"
-                        )
-                        fig_pnl = _go.Figure(_go.Bar(
-                            x=df_pnl["pnl_pct"], y=df_pnl["ticker"],
-                            orientation="h",
-                            marker=dict(color=df_pnl["color"]),
-                            text=[f"{v:+.1f}%" for v in df_pnl["pnl_pct"]],
-                            textposition="outside",
-                        ))
-                        fig_pnl.update_layout(
-                            title="💰 자산별 손익률 (현재)",
-                            xaxis_title="PnL %",
-                            height=300, margin=dict(l=40, r=20, t=50, b=40),
-                        )
-                        st.plotly_chart(fig_pnl, width="stretch")
+                # ③ PnL (위)
+                df_pnl = _pd.DataFrame([
+                    {"ticker": r["ticker"],
+                     "pnl_pct": r.get("pnl_pct"),
+                     "is_sat": r.get("is_satellite", 0)}
+                    for r in latest if r.get("pnl_pct") is not None
+                ])
+                df_pnl = df_pnl.sort_values("pnl_pct", ascending=True)
+                if not df_pnl.empty:
+                    df_pnl["color"] = df_pnl["pnl_pct"].apply(
+                        lambda v: "#2E8B57" if v >= 0 else "#D85A30"
+                    )
+                    n_pnl = len(df_pnl)
+                    fig_pnl = _go.Figure(_go.Bar(
+                        x=df_pnl["pnl_pct"], y=df_pnl["ticker"],
+                        orientation="h",
+                        marker=dict(color=df_pnl["color"]),
+                        text=[f"{v:+.1f}%" for v in df_pnl["pnl_pct"]],
+                        textposition="outside",
+                    ))
+                    fig_pnl.update_layout(
+                        title="💰 자산별 손익률 (현재)",
+                        xaxis_title="PnL %",
+                        height=max(280, 28 * n_pnl + 80),
+                        margin=dict(l=60, r=30, t=50, b=40),
+                    )
+                    st.plotly_chart(fig_pnl, width="stretch")
 
-                with col_mdd:
-                    df_mdd = _pd.DataFrame([
-                        {"ticker": r["ticker"],
-                         "mdd": r.get("mdd_from_peak"),
-                         "is_sat": r.get("is_satellite", 0)}
-                        for r in latest if r.get("mdd_from_peak") is not None
-                    ])
-                    df_mdd = df_mdd.sort_values("mdd", ascending=False)
-                    if not df_mdd.empty:
-                        fig_mdd = _go.Figure(_go.Bar(
-                            x=df_mdd["mdd"], y=df_mdd["ticker"],
-                            orientation="h",
-                            marker=dict(color="#BA7517"),
-                            text=[f"{v:+.1f}%" for v in df_mdd["mdd"]],
-                            textposition="outside",
-                        ))
-                        fig_mdd.update_layout(
-                            title="📉 자산별 252일 MDD",
-                            xaxis_title="MDD %",
-                            height=300, margin=dict(l=40, r=20, t=50, b=40),
-                        )
-                        st.plotly_chart(fig_mdd, width="stretch")
+                # ④ MDD (아래)
+                df_mdd = _pd.DataFrame([
+                    {"ticker": r["ticker"],
+                     "mdd": r.get("mdd_from_peak"),
+                     "is_sat": r.get("is_satellite", 0)}
+                    for r in latest if r.get("mdd_from_peak") is not None
+                ])
+                df_mdd = df_mdd.sort_values("mdd", ascending=False)
+                if not df_mdd.empty:
+                    n_mdd = len(df_mdd)
+                    fig_mdd = _go.Figure(_go.Bar(
+                        x=df_mdd["mdd"], y=df_mdd["ticker"],
+                        orientation="h",
+                        marker=dict(color="#BA7517"),
+                        text=[f"{v:+.1f}%" for v in df_mdd["mdd"]],
+                        textposition="outside",
+                    ))
+                    fig_mdd.update_layout(
+                        title="📉 자산별 252일 MDD",
+                        xaxis_title="MDD %",
+                        height=max(280, 28 * n_mdd + 80),
+                        margin=dict(l=60, r=30, t=50, b=40),
+                    )
+                    st.plotly_chart(fig_mdd, width="stretch")
 
             # ── ⑤ 상세 테이블 (현재 시점) ──
             if latest:
