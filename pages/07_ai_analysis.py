@@ -377,6 +377,60 @@ def _build_situation_context() -> str:
         # 4분면 모듈 미가동 시 무시 (기존 컨텍스트는 그대로)
         pass
 
+    # ── (v2026.05.01 Phase 10-B/C) 함대 현재 상태 자동 주입 ──
+    # portfolio_daily_state 최신 시점 기반 — AI가 매매 조언 시 비중·MDD·괴리·손익 모두 파악
+    try:
+        from database import get_latest_portfolio_state
+        fleet = get_latest_portfolio_state()
+        if fleet:
+            tot_mv = sum((r.get("market_value_usd") or 0) for r in fleet)
+            tot_pnl = sum((r.get("pnl_usd") or 0) for r in fleet)
+            tot_pnl_pct = (tot_pnl / tot_mv * 100) if tot_mv > 0 else 0
+            n_held = len(fleet)
+            n_sat = sum(1 for r in fleet if r.get("is_satellite"))
+            fleet_mdds = [r.get("mdd_from_peak") for r in fleet
+                          if r.get("mdd_from_peak") is not None
+                          and not r.get("is_satellite")]
+            avg_mdd = (sum(fleet_mdds) / len(fleet_mdds)) if fleet_mdds else None
+            fleet_date = fleet[0].get("date", "?")
+
+            ctx += (
+                f"\n\n[함대 현재 상태 — Phase 10 ({fleet_date})]"
+                f"\n- 총 평가금액 ${tot_mv:,.0f} / 미실현 손익 ${tot_pnl:+,.0f} "
+                f"({tot_pnl_pct:+.2f}%)"
+                f"\n- 보유 자산 {n_held}종 (위성 {n_sat}건)"
+            )
+            if avg_mdd is not None:
+                ctx += f" / 함대 평균 MDD {avg_mdd:+.2f}%"
+
+            # 비중 괴리 TOP 3 (절댓값)
+            drift_sorted = sorted(
+                [r for r in fleet if r.get("drift_pct") is not None],
+                key=lambda r: -abs(r["drift_pct"]),
+            )[:3]
+            if drift_sorted:
+                drift_str = " / ".join(
+                    f"{r['ticker']}={r['drift_pct']:+.2f}%" for r in drift_sorted
+                )
+                ctx += f"\n- 비중 괴리 TOP3: {drift_str}"
+
+            # 보유 비중 TOP 5 (자세히)
+            top5 = sorted(fleet, key=lambda r: -(r.get("weight_pct") or 0))[:5]
+            if top5:
+                ctx += "\n- 보유 비중 TOP5:"
+                for r in top5:
+                    sat = " (위성)" if r.get("is_satellite") else ""
+                    ctx += (
+                        f"\n    · {r['ticker']:5s}{sat} "
+                        f"비중 {r.get('weight_pct', 0):.2f}%"
+                        f"/{r.get('target_weight_pct', 0):.1f}% "
+                        f"(괴리 {r.get('drift_pct', 0):+.2f}%) "
+                        f"손익 {r.get('pnl_pct', 0):+.2f}% "
+                        f"MDD {(r.get('mdd_from_peak') or 0):+.2f}%"
+                    )
+    except Exception:
+        pass
+
     action_items = regime.get("action_items", [])
     if action_items:
         ctx += "\n\n[시스템 매매 지시서]"
@@ -386,9 +440,10 @@ def _build_situation_context() -> str:
     return ctx
 
 
-# ── 공통 시스템 프롬프트 (v4.8 갱신 — Phase 8 + 옵션 B 반영) ──────────
+# ── 공통 시스템 프롬프트 (v2026.05.01 갱신 — Phase 10 함대 상태 통합) ──
 SYSTEM_PROMPT = """당신은 크로노스 함대 투자 시스템의 AI 분석 참모입니다.
-방법론 기준: v4.8 (handover_v4_8 + Phase 8 시간대 시각화 + 4분면 시스템 + 옵션 B 자산별 정밀 밴드).
+방법론 기준: v2026.05.01 (handover + Phase 8 시간대 시각화 + 4분면 시스템
++ 옵션 B 자산별 정밀 밴드 + Phase 10 함대 상태 일별 누적).
 
 핵심 원칙:
 1. Fact(시스템 지표)와 Narrative(외부 인사이트)를 철저히 분리하라
@@ -396,6 +451,7 @@ SYSTEM_PROMPT = """당신은 크로노스 함대 투자 시스템의 AI 분석 �
 3. 시스템이 판정한 룰은 재검토 대상이 아니며, 분석은 사령관 판단을 보조할 뿐이다
 4. 한국어로 명확하고 간결하게 답변하라
 5. 불필요한 서론 없이 바로 핵심부터 말하라
+6. [함대 현재 상태] 섹션이 있으면 비중 괴리·MDD·미실현 손익을 매매 조언 시 반드시 활용
 
 [포트폴리오 v5.0 목표 비중]
 QLD 20% / RSSB 20% / EDV 10% / CTA 10% / KMLM 10% / RSSY 10% / GDE 10% / AVUV 10%

@@ -2115,6 +2115,194 @@ if is_tab5:
     st.markdown("---")
 
     # ══════════════════════════════════════════
+    # ②-2 (v2026.05.01 Phase 10-B) 함대 일별 시계열
+    # portfolio_daily_state 기반 — 매일 09/15 KST 자동 누적
+    # ══════════════════════════════════════════
+    st.subheader("📊 함대 일별 시계열 (Phase 10-B)")
+
+    try:
+        from database import load_portfolio_daily_state, get_latest_portfolio_state
+        import pandas as _pd
+        import plotly.graph_objects as _go
+        import plotly.express as _px
+
+        # 최근 90일 데이터 조회
+        from datetime import timedelta as _td
+        end_d = date.today()
+        start_d = end_d - _td(days=90)
+        all_state = load_portfolio_daily_state(
+            start_date=start_d.isoformat(),
+            end_date=end_d.isoformat(),
+        )
+
+        if not all_state:
+            st.info(
+                "📊 portfolio_daily_state 누적 데이터 없음 — "
+                "매일 09/15 KST collect_all 실행 후 자동 누적 시작 "
+                "(현재 1일치만 있다면 차트 1점만 표시됨)"
+            )
+        else:
+            df_state = _pd.DataFrame(all_state)
+            df_state["date"] = _pd.to_datetime(df_state["date"])
+
+            # ── 현재 시점 카드 ──
+            latest = get_latest_portfolio_state()
+            if latest:
+                latest_date = latest[0]["date"]
+                tot_mv = sum((r.get("market_value_usd") or 0) for r in latest)
+                n_held = len(latest)
+                n_sat = sum(1 for r in latest if r.get("is_satellite"))
+                fleet_mdd = [r.get("mdd_from_peak") for r in latest
+                             if r.get("mdd_from_peak") is not None
+                             and not r.get("is_satellite")]
+                avg_mdd = (sum(fleet_mdd) / len(fleet_mdd)) if fleet_mdd else None
+                tot_pnl = sum((r.get("pnl_usd") or 0) for r in latest)
+
+                c1, c2, c3, c4 = st.columns(4)
+                with c1:
+                    st.metric("총 평가금액", f"${tot_mv:,.0f}")
+                with c2:
+                    st.metric("미실현 손익", f"${tot_pnl:+,.0f}",
+                              delta=(f"{tot_pnl/tot_mv*100:+.2f}%"
+                                     if tot_mv > 0 else None))
+                with c3:
+                    st.metric("자산 수", f"{n_held}", delta=f"위성 {n_sat}")
+                with c4:
+                    if avg_mdd is not None:
+                        st.metric("함대 평균 MDD", f"{avg_mdd:+.2f}%",
+                                  delta_color="inverse")
+                    else:
+                        st.metric("함대 평균 MDD", "—")
+                st.caption(f"기준 일자: {latest_date}")
+
+            # ── ① 총 평가금액 시계열 ──
+            if df_state["date"].nunique() >= 2:
+                df_total = (df_state.groupby("date")["market_value_usd"]
+                            .sum().reset_index())
+                fig_tot = _go.Figure()
+                fig_tot.add_trace(_go.Scatter(
+                    x=df_total["date"], y=df_total["market_value_usd"],
+                    mode="lines+markers",
+                    line=dict(color="#1F77B4", width=2),
+                    marker=dict(size=5),
+                    name="총 평가금액 (USD)",
+                ))
+                fig_tot.update_layout(
+                    title="📈 총 평가금액 시계열",
+                    yaxis_title="USD",
+                    height=280, margin=dict(l=40, r=20, t=50, b=40),
+                    hovermode="x unified",
+                )
+                st.plotly_chart(fig_tot, width="stretch")
+            else:
+                st.caption(
+                    "📈 총 평가금액 시계열: 1일치만 있어 차트 미표시 "
+                    "(매일 누적 후 활성화)"
+                )
+
+            # ── ② 자산별 비중 stacked area ──
+            if df_state["date"].nunique() >= 2:
+                df_pivot = df_state.pivot_table(
+                    index="date", columns="ticker", values="weight_pct",
+                    aggfunc="last",
+                ).fillna(0)
+                # 비중 큰 순 정렬
+                col_order = df_pivot.iloc[-1].sort_values(ascending=False).index
+                df_pivot = df_pivot[col_order]
+
+                fig_w = _go.Figure()
+                for col in df_pivot.columns:
+                    fig_w.add_trace(_go.Scatter(
+                        x=df_pivot.index, y=df_pivot[col],
+                        mode="lines", stackgroup="one",
+                        name=col,
+                    ))
+                fig_w.update_layout(
+                    title="🥧 자산별 비중 변동 (stacked %)",
+                    yaxis=dict(title="비중 %", range=[0, 100]),
+                    height=320, margin=dict(l=40, r=20, t=50, b=40),
+                    hovermode="x unified",
+                )
+                st.plotly_chart(fig_w, width="stretch")
+
+            # ── ③ 자산별 PnL bar (현재 시점) + ④ 자산별 MDD bar ──
+            if latest:
+                col_pnl, col_mdd = st.columns(2)
+                with col_pnl:
+                    df_pnl = _pd.DataFrame([
+                        {"ticker": r["ticker"],
+                         "pnl_pct": r.get("pnl_pct"),
+                         "is_sat": r.get("is_satellite", 0)}
+                        for r in latest if r.get("pnl_pct") is not None
+                    ])
+                    df_pnl = df_pnl.sort_values("pnl_pct", ascending=True)
+                    if not df_pnl.empty:
+                        df_pnl["color"] = df_pnl["pnl_pct"].apply(
+                            lambda v: "#2E8B57" if v >= 0 else "#D85A30"
+                        )
+                        fig_pnl = _go.Figure(_go.Bar(
+                            x=df_pnl["pnl_pct"], y=df_pnl["ticker"],
+                            orientation="h",
+                            marker=dict(color=df_pnl["color"]),
+                            text=[f"{v:+.1f}%" for v in df_pnl["pnl_pct"]],
+                            textposition="outside",
+                        ))
+                        fig_pnl.update_layout(
+                            title="💰 자산별 손익률 (현재)",
+                            xaxis_title="PnL %",
+                            height=300, margin=dict(l=40, r=20, t=50, b=40),
+                        )
+                        st.plotly_chart(fig_pnl, width="stretch")
+
+                with col_mdd:
+                    df_mdd = _pd.DataFrame([
+                        {"ticker": r["ticker"],
+                         "mdd": r.get("mdd_from_peak"),
+                         "is_sat": r.get("is_satellite", 0)}
+                        for r in latest if r.get("mdd_from_peak") is not None
+                    ])
+                    df_mdd = df_mdd.sort_values("mdd", ascending=False)
+                    if not df_mdd.empty:
+                        fig_mdd = _go.Figure(_go.Bar(
+                            x=df_mdd["mdd"], y=df_mdd["ticker"],
+                            orientation="h",
+                            marker=dict(color="#BA7517"),
+                            text=[f"{v:+.1f}%" for v in df_mdd["mdd"]],
+                            textposition="outside",
+                        ))
+                        fig_mdd.update_layout(
+                            title="📉 자산별 252일 MDD",
+                            xaxis_title="MDD %",
+                            height=300, margin=dict(l=40, r=20, t=50, b=40),
+                        )
+                        st.plotly_chart(fig_mdd, width="stretch")
+
+            # ── ⑤ 상세 테이블 (현재 시점) ──
+            if latest:
+                with st.expander("📋 현재 함대 상세 테이블", expanded=False):
+                    df_tbl = _pd.DataFrame(latest)
+                    show_cols = [
+                        "ticker", "shares", "current_price", "avg_cost_usd",
+                        "market_value_usd", "weight_pct", "target_weight_pct",
+                        "drift_pct", "pnl_pct", "pnl_usd",
+                        "daily_ret_pct", "mdd_from_peak", "is_satellite",
+                    ]
+                    df_tbl = df_tbl[[c for c in show_cols if c in df_tbl.columns]]
+                    st.dataframe(df_tbl, hide_index=True, width="stretch")
+
+            # ── 데이터 누적 안내 ──
+            n_dates = df_state["date"].nunique()
+            if n_dates < 30:
+                st.caption(
+                    f"💡 현재 누적 {n_dates}일 — 매일 09/15 KST 자동 추가. "
+                    "1주 이상 누적 시 시계열 분석 의미 시작."
+                )
+    except Exception as _ts_e:
+        st.error(f"함대 시계열 로드 실패: {_ts_e}")
+
+    st.markdown("---")
+
+    # ══════════════════════════════════════════
     # ③ 세금 계산 + TLH 게이지
     # ══════════════════════════════════════════
 
