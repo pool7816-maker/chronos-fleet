@@ -51,7 +51,7 @@ _GEMINI_ID_MAP = {
 }
 
 def _call_ai(system_prompt: str, user_prompt: str,
-             model: str = "claude-haiku-4-5-20251001",
+             model: str = "claude-opus-4-7",
              max_tokens: int = 2000) -> str:
     """Claude 또는 Gemini API 통합 호출."""
     try:
@@ -103,7 +103,7 @@ def _call_ai(system_prompt: str, user_prompt: str,
 
 # 하위 호환
 def _call_claude(system_prompt: str, user_prompt: str,
-                 model: str = "claude-haiku-4-5-20251001",
+                 model: str = "claude-opus-4-7",
                  max_tokens: int = 2000) -> str:
     return _call_ai(system_prompt, user_prompt, model, max_tokens)
 
@@ -510,10 +510,10 @@ with tab1:
     _MODEL_OPTIONS = []
     _MODEL_LABELS  = {}
     if ANTHROPIC_API_KEY:
-        _MODEL_OPTIONS += ["claude-haiku-4-5-20251001", "claude-sonnet-4-6"]
+        _MODEL_OPTIONS += ["claude-opus-4-7", "claude-sonnet-4-6"]
         _MODEL_LABELS.update({
-            "claude-haiku-4-5-20251001": "⚡ Claude Haiku 4.5 (빠름 / 저비용 ★추천)",
-            "claude-sonnet-4-6":         "🧠 Claude Sonnet 4.6 (정밀 / 고품질)",
+            "claude-opus-4-7":   "🧬 Claude Opus 4.7 (최고 정밀 ★추천)",
+            "claude-sonnet-4-6": "🧠 Claude Sonnet 4.6 (균형 / 빠름)",
         })
     if GEMINI_API_KEY:
         _MODEL_OPTIONS += ["gemini-flash", "gemini-pro"]
@@ -869,7 +869,7 @@ with tab2:
 5. 선행 지표 TOP 3"""
 
                 response = _call_claude(SYSTEM_PROMPT, user_msg,
-                                        "claude-sonnet-4-6", max_tokens=2500)
+                                        "claude-opus-4-7", max_tokens=2500)
             st.markdown(response)
 
     # ── Sub 3: 아카이브 ───────────────────────

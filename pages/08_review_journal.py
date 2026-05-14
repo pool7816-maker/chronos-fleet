@@ -201,10 +201,10 @@ def _render_quarterly_view(year: int):
 # 탭 ② 헬퍼: AI 호출
 # ──────────────────────────────────────────────────────────────────────
 
-# AI 모델 선택지 (07_ai_analysis 와 동일)
+# AI 모델 선택지 (07_ai_analysis 와 동일 — Opus 4.7 + Sonnet 4.6)
 _MODEL_OPTIONS = {
-    "claude-haiku-4-5-20251001": "⚡ Claude Haiku 4.5 (빠름 / 저비용 ★추천)",
-    "claude-sonnet-4-6":          "🧠 Claude Sonnet 4.6 (정밀 / 고품질)",
+    "claude-opus-4-7":   "🧬 Claude Opus 4.7 (최고 정밀 ★추천)",
+    "claude-sonnet-4-6": "🧠 Claude Sonnet 4.6 (균형 / 빠름)",
 }
 
 
