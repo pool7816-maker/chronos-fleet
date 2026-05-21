@@ -438,6 +438,34 @@ def init_new_tables():
         -- Phase 11: review_settlement 제거
         --   → period_document.commander_note + AI 통합 회고로 대체
 
+        -- v2026.05.22 Phase 12-① Annex D Layer 0 조기경보 일별 기록
+        CREATE TABLE IF NOT EXISTS early_warning_log (
+            date              TEXT PRIMARY KEY,
+            -- Layer 0 ① ICSA (주간 실업수당 청구)
+            icsa_4w_ma        REAL,          -- 4주 이동평균
+            icsa_52w_low      REAL,          -- 52주 최저값
+            icsa_pct_above    REAL,          -- 52주 최저 대비 +%
+            icsa_triggered    INTEGER,       -- 0=비격발 / 1=격발
+            -- Layer 0 ② NFCI Leverage
+            nfci_leverage     REAL,          -- 현재 값
+            nfci_weeks_above  INTEGER,       -- > 0.0 연속 주수
+            nfci_triggered    INTEGER,
+            -- Layer 0 ③ VIX 텀스트럭처
+            vix3m             REAL,
+            vix               REAL,
+            vix_term_ratio    REAL,          -- VIX3M / VIX
+            vix_term_days_inv INTEGER,       -- < 1.00 연속 일수
+            vix_term_triggered INTEGER,
+            -- Layer 0 ④ Indeed Job Postings
+            indeed_index      REAL,
+            indeed_yoy_pct    REAL,          -- 전년 동기 대비 %
+            indeed_triggered  INTEGER,
+            -- 종합
+            layer0_score      INTEGER,       -- 0~4 (격발 지표 개수)
+            layer0_active     INTEGER,       -- 0=Green / 1=Amber 이상 (2개 이상 격발)
+            created_at        TEXT DEFAULT (datetime('now','localtime'))
+        );
+
         CREATE TABLE IF NOT EXISTS portfolio_daily_state (
             -- v2026.05.01 Phase 10-B 일별 함대 상태 자동 스냅샷
             -- 거래 없는 날도 매일 8자산 자동 INSERT (collect_all 09:00 KST)
@@ -555,6 +583,37 @@ def init_new_tables():
     migrate_period_document_fleet_state()
     # Phase 11: deprecated 테이블 일괄 DROP (실제 운영 1회 후 사실상 no-op)
     migrate_drop_deprecated_tables()
+    # v2026.05.22 Phase 12: regime_log 에 Annex D 4단계 신호등 + Layer 점수 컬럼 추가
+    migrate_regime_log_annex_d_4tier()
+
+
+# ──────────────────────────────────────────────
+# v2026.05.22 Phase 12 — regime_log Annex D 4단계 신호등 마이그레이션
+# ──────────────────────────────────────────────
+
+def migrate_regime_log_annex_d_4tier():
+    """regime_log 에 Layer 0/1 점수 + 4단계 신호등 컬럼 추가.
+    layer0_score(0~4) / layer1_score(0~4) / light_4tier(Green/Amber/Orange/Red)
+    + amber_first_seen(Amber 최초 진입일).
+    """
+    con = get_connection()
+    try:
+        cols = [
+            ("layer0_score",      "INTEGER"),
+            ("layer1_score",      "INTEGER"),
+            ("light_4tier",       "TEXT"),     # Green/Amber/Orange/Red
+            ("amber_first_seen",  "TEXT"),     # Amber 최초 진입일 (YYYY-MM-DD)
+            ("cutloss_mode",      "TEXT"),     # 'peacetime' / 'guarded'
+        ]
+        for col, typ in cols:
+            try:
+                con.execute(f"ALTER TABLE regime_log ADD COLUMN {col} {typ}")
+                print(f"  컬럼 추가: regime_log.{col}")
+            except Exception:
+                pass
+        con.commit()
+    finally:
+        con.close()
 
 
 # ──────────────────────────────────────────────
@@ -1676,6 +1735,88 @@ def get_latest_portfolio_state(date_str: str | None = None) -> list[dict]:
     except Exception as e:
         print(f"[database] get_latest_portfolio_state 실패: {e}")
         return []
+    finally:
+        con.close()
+
+
+# ──────────────────────────────────────────────
+# v2026.05.22 Phase 12-① — early_warning_log CRUD
+# ──────────────────────────────────────────────
+
+_EARLY_COLS = [
+    "date",
+    "icsa_4w_ma", "icsa_52w_low", "icsa_pct_above", "icsa_triggered",
+    "nfci_leverage", "nfci_weeks_above", "nfci_triggered",
+    "vix3m", "vix", "vix_term_ratio", "vix_term_days_inv", "vix_term_triggered",
+    "indeed_index", "indeed_yoy_pct", "indeed_triggered",
+    "layer0_score", "layer0_active",
+]
+
+
+def save_early_warning(date_str: str, row: dict) -> bool:
+    """early_warning_log 단일 행 UPSERT."""
+    con = get_connection()
+    try:
+        cols = list(_EARLY_COLS)
+        placeholders = ",".join(["?"] * len(cols))
+        update_set = ",".join(f"{c} = excluded.{c}" for c in cols if c != "date")
+        vals = [row.get(c) for c in cols]
+        vals[0] = date_str    # date 강제 override
+        sql = f"""
+            INSERT INTO early_warning_log ({",".join(cols)})
+            VALUES ({placeholders})
+            ON CONFLICT(date) DO UPDATE SET {update_set}
+        """
+        con.execute(sql, vals)
+        con.commit()
+        return True
+    except Exception as e:
+        try: con.rollback()
+        except Exception: pass
+        print(f"[database] early_warning_log 저장 실패: {e}")
+        return False
+    finally:
+        con.close()
+
+
+def load_early_warning(start_date: str | None = None,
+                        end_date: str | None = None,
+                        limit: int | None = None) -> list[dict]:
+    """early_warning_log 시계열 조회."""
+    con = get_connection()
+    try:
+        cols = ",".join(_EARLY_COLS)
+        sql = f"SELECT {cols} FROM early_warning_log"
+        params, conds = [], []
+        if start_date:
+            conds.append("date >= ?"); params.append(start_date)
+        if end_date:
+            conds.append("date <= ?"); params.append(end_date)
+        if conds:
+            sql += " WHERE " + " AND ".join(conds)
+        sql += " ORDER BY date ASC"
+        if limit:
+            sql += f" LIMIT {int(limit)}"
+        rows = con.execute(sql, params).fetchall()
+        return [dict(zip(_EARLY_COLS, r)) for r in rows]
+    except Exception as e:
+        print(f"[database] early_warning_log 조회 실패: {e}")
+        return []
+    finally:
+        con.close()
+
+
+def get_latest_early_warning() -> dict | None:
+    """가장 최근 early_warning_log 1건."""
+    con = get_connection()
+    try:
+        cols = ",".join(_EARLY_COLS)
+        row = con.execute(
+            f"SELECT {cols} FROM early_warning_log ORDER BY date DESC LIMIT 1"
+        ).fetchone()
+        return dict(zip(_EARLY_COLS, row)) if row else None
+    except Exception:
+        return None
     finally:
         con.close()
 

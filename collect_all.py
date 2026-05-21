@@ -360,6 +360,19 @@ def collect_all(save_to_db: bool = True) -> dict:
         except Exception as _e3m:
             print(f"  [RSP_SPY_3M_CHANGE] 계산 실패: {_e3m}")
 
+    # ── 5-D. (v2026.05.22 Phase 12) VIX 텀스트럭처 (VIX3M / VIX) ──
+    # Annex D Layer 0 ③ — < 1.00 (5거래일 연속 역전) 시 격발
+    try:
+        vix_now  = yahoo_data.get("VIX",   {}).get("price")
+        vix3m    = yahoo_data.get("VIX3M", {}).get("price")
+        if vix_now and vix3m:
+            vix_term_ratio = round(vix3m / vix_now, 4)
+            yahoo_data["VIX_TERM_RATIO"] = {"price": vix_term_ratio, "daily": None}
+            inv_flag = "🔴 역전" if vix_term_ratio < 1.0 else "🟢 정상"
+            print(f"  VIX 텀스트럭처 (VIX3M/VIX): {vix_term_ratio} {inv_flag}")
+    except Exception as _e_vt:
+        print(f"  [VIX_TERM_RATIO] 계산 실패: {_e_vt}")
+
     # ── 6. QQQ SMA 판정 ──────────────────────────
     from analyzers.sma import check_qqq_sma
     sma_data = check_qqq_sma()

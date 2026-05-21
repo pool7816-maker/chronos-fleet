@@ -51,7 +51,8 @@ FRED_INDICATORS = [
     {"keyword": "T10YIE",    "series": "T10YIE",         "limit": 1, "label_kr": "기대인플레이션(10Y BEI)"},
     {"keyword": "UMCSENT",   "series": "UMCSENT",        "limit": 1, "label_kr": "소비자심리"},
     # ── v4.1 신규 1순위 ────────────────────────
-    {"keyword": "ICSA",      "series": "ICSA",           "limit": 5, "label_kr": "주간 실업급여 청구"},
+    # v2026.05.22 Phase 12: ICSA limit 5 → 60 (52주 최저 비교 + 4주 MA 격발 룰)
+    {"keyword": "ICSA",      "series": "ICSA",           "limit": 60, "label_kr": "주간 실업급여 청구"},
     {"keyword": "DFII10",    "series": "DFII10",         "limit": 1, "label_kr": "실질금리(10Y TIPS)"},
     {"keyword": "T5YIE",     "series": "T5YIE",          "limit": 1, "label_kr": "기대인플레이션(5Y BEI)"},
     {"keyword": "PPIACO",    "series": "PPIACO",         "limit": 1, "label_kr": "PPI (전체)"},
@@ -78,6 +79,15 @@ FRED_INDICATORS = [
     # Buffett Indicator = NCBEILQ027S / 1000 / GDP (derived, %)
     {"keyword": "NCBEILQ027S", "series": "NCBEILQ027S", "limit": 1, "label_kr": "Nonfin 기업 시가총액"},
     {"keyword": "GDP",         "series": "GDP",         "limit": 1, "label_kr": "미국 GDP"},
+    # ── v2026.05.22 Phase 12 — Annex D Layer 0 조기경보 (4지표) ────────
+    # ① ICSA: 위에 이미 정의됨 (limit 60 으로 확장)
+    # ② NFCILEVERAGE: NFCI Leverage Subindex (Chicago Fed) — 신용/유동성 선행
+    #    격발: > 0.0 (3주 연속), 해제: < -0.2 (2주 연속)
+    {"keyword": "NFCI_LEVERAGE", "series": "NFCILEVERAGE", "limit": 12, "label_kr": "NFCI Leverage 신용 선행"},
+    # ④ IHLIDXUS: Indeed Hiring Lab Job Postings Index — 고용 수요 선행
+    #    격발: 전년 동기 대비 -10% 돌파, 해제: -5% 회복
+    {"keyword": "INDEED_POSTINGS", "series": "IHLIDXUS", "limit": 60, "label_kr": "Indeed 고용 수요 지수"},
+    # ③ VIX 텀스트럭처 (VIX3M/VIX) — Yahoo 에서 별도 수집 (MARKET_TICKERS)
 ]
 
 # ──────────────────────────────────────────────
@@ -86,6 +96,9 @@ FRED_INDICATORS = [
 
 MARKET_TICKERS = [
     {"keyword": "VIX",     "ticker": "^VIX",     "label_kr": "공포지수"},
+    # v2026.05.22 Phase 12 — Annex D Layer 0 ③ VIX 텀스트럭처용
+    # 격발: VIX3M / VIX < 1.00 (5거래일 연속 역전)
+    {"keyword": "VIX3M",   "ticker": "^VIX3M",   "label_kr": "VIX 3개월 (텀스트럭처)"},
     {"keyword": "VXN",     "ticker": "^VXN",     "label_kr": "나스닥 변동성"},
     {"keyword": "MOVE",    "ticker": "^MOVE",    "label_kr": "국채 변동성"},
     {"keyword": "TNX",     "ticker": "^TNX",     "label_kr": "미국 10년물"},
@@ -479,12 +492,88 @@ VIX_MA_PERIOD        = 5     # VIX 5일 평균
 # ──────────────────────────────────────────────
 
 VIX_WEATHER = {
-    # 🟢 순항: VIX < 25 — 평시 적립, QLD 40% Let Run
-    "cruise":  25,
-    # 🟡 경계: VIX 25~35 — 듀얼 모멘텀 자본 통제
-    "caution": 35,
-    # 🔴 태풍: VIX ≥ 35 — 원칙적 신규 매수 중지
+    # v2026.05.22 임계값 상향 — Layer 0 교차 판정 도입으로 VIX 단독 격발 방지
+    # 🟢 순항: VIX < 20 — 평시 적립, QLD 40% Let Run
+    "cruise":  20,
+    # 🟡 경계: VIX 20~28 — Layer 0 활성 시에만 듀얼 모멘텀 격발
+    "caution": 28,
+    # 🟠 주의: VIX 28~38 — 전시 대비 (구 caution 단계)
+    "danger":  38,
+    # 🔴 태풍: VIX ≥ 38 — 원칙적 신규 매수 중지
+    # 🚨 비상: VIX ≥ 48 — 딥바이 프로토콜 강제 검토
+    "emergency": 48,
     # 🔵 반격: QQQ 20일/60일 돌파 + VIX 하락 → regime.py에서 자동 판정
+}
+
+# ──────────────────────────────────────────────
+# v2026.05.22 Phase 12 — Annex D Layer 0 (조기경보) 임계값
+# ──────────────────────────────────────────────
+
+LAYER0_THRESHOLDS = {
+    # ① ICSA (주간 신규 실업수당) — 4주 MA 기준
+    "icsa": {
+        "trigger_pct": 0.15,      # 52주 최저 대비 +15% (격발)
+        "trigger_abs": 260_000,   # AND 절대값 ≥ 260K
+        "release_pct": 0.08,      # 52주 최저 대비 +8% 이하 (해제)
+        "release_abs": 240_000,   # AND 절대값 ≤ 240K
+    },
+    # ② NFCI Leverage (Chicago Fed)
+    "nfci_leverage": {
+        "trigger":          0.0,   # > 0.0 (3주 연속)
+        "trigger_weeks":    3,
+        "release":         -0.2,   # < -0.2 (2주 연속)
+        "release_weeks":    2,
+    },
+    # ③ VIX 텀스트럭처 (VIX3M / VIX)
+    "vix_term": {
+        "trigger":      1.00,      # < 1.00 (5거래일 연속 역전)
+        "trigger_days": 5,
+        "release":      1.05,      # > 1.05 (3거래일 연속)
+        "release_days": 3,
+    },
+    # ④ Indeed Job Postings — 전년 동기 대비
+    "indeed": {
+        "trigger_yoy": -0.10,      # YoY -10% 돌파
+        "release_yoy": -0.05,      # YoY -5% 회복
+    },
+    # 활성 기준: 4지표 중 2개 이상 격발 → Layer 0 활성
+    "active_threshold": 2,
+}
+
+# ──────────────────────────────────────────────
+# v2026.05.22 Phase 12 — Annex D Layer 1 (확정판정) 임계값
+# ──────────────────────────────────────────────
+
+LAYER1_THRESHOLDS = {
+    # ① Sahm Rule (기존 유지)
+    "sahm":     {"trigger": 0.50, "release": 0.30},
+    # ② HY Spread (기존 유지)
+    "hy":       {"trigger": 6.0,  "release": 5.0},
+    # ③ MOVE Index — Layer 1 전용 (§4-1 RSSB 관리 임계값과 독립)
+    "move":     {"trigger": 130,  "release": 110},
+    # ④ QQQ vs 120일 SMA — 5거래일 연속 하향 격발 / 10거래일 회복
+    "qqq_sma120": {"trigger_days": 5, "release_days": 10},
+    # 활성 기준: 4지표 중 2개 이상 격발 → Layer 1 활성
+    "active_threshold": 2,
+}
+
+# ──────────────────────────────────────────────
+# v2026.05.22 Phase 12 — §2-E 컷로스 조건부 임계값
+# ──────────────────────────────────────────────
+
+CUTLOSS_THRESHOLDS = {
+    # 평시 모드 (Annex D 신호등 = Green): QQQ 60/120일선 컷로스
+    "peacetime": {
+        "tier1": 0.30,    # 60일선 하향: QLD 40% → 30%
+        "tier2": 0.20,    # 120일선 하향: 30% → 20%
+        "no_cut_below": 0.20,    # 이미 20% 이하면 미적용
+    },
+    # 경계 모드 (Annex D 신호등 = Amber/Orange, Layer 0 활성): 강화
+    "guarded": {
+        "tier1": 0.25,    # 60일선 하향: 40% → 25% (강화)
+        "tier2": 0.15,    # 120일선 하향: 25% → 15% (강화)
+        "no_cut_below": 0.15,    # 이미 15% 이하면 미적용
+    },
 }
 
 # ──────────────────────────────────────────────
