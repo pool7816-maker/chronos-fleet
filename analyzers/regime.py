@@ -2896,6 +2896,247 @@ def _build_action_items(priority: int, qqq_mdd: float | None,
     return items
 
 
+# ══════════════════════════════════════════════════════════════════════
+# v2026.05.22 Phase 12-② — Annex D Layer 0 / Layer 1 / 4-tier 신호등
+# ══════════════════════════════════════════════════════════════════════
+# 핵심 설계:
+#   기존 _judge_macro_light (3단계: green/yellow/yellow_deep/red) 는 호환성 보존.
+#   별도 _judge_annex_d_4tier (4단계: Green/Amber/Orange/Red) 신규 추가.
+#   Layer 0 활성 시에만 Amber/Orange/Red 강화 — 거짓신호 비용 최소화.
+# ══════════════════════════════════════════════════════════════════════
+
+def _get_market_history(keyword: str, limit: int = 60) -> list[tuple]:
+    """market_indicators 시계열 (date, value) 최근 limit 건, 시간 오름차순."""
+    from database import get_connection
+    con = get_connection()
+    try:
+        rows = con.execute("""
+            SELECT date, value FROM market_indicators
+            WHERE keyword = ? AND value IS NOT NULL
+            ORDER BY date DESC LIMIT ?
+        """, (keyword, limit)).fetchall()
+        return list(reversed(rows))
+    except Exception:
+        return []
+    finally:
+        con.close()
+
+
+def _judge_layer0_icsa() -> dict:
+    """Layer 0 ① ICSA 4주 MA + 52주 최저 비교."""
+    from config import LAYER0_THRESHOLDS
+    t = LAYER0_THRESHOLDS["icsa"]
+    hist = _get_market_history("ICSA", limit=60)
+    if len(hist) < 4:
+        return {"value": None, "triggered": 0, "reason": "데이터 부족"}
+    values = [v for _, v in hist]
+    ma4 = sum(values[-4:]) / 4
+    w52_low = min(values[-52:]) if len(values) >= 52 else min(values)
+    pct_above = (ma4 - w52_low) / w52_low if w52_low > 0 else 0
+    triggered = 1 if (pct_above >= t["trigger_pct"] and ma4 >= t["trigger_abs"]) else 0
+    return {
+        "value": round(ma4, 0),
+        "w52_low": round(w52_low, 0),
+        "pct_above": round(pct_above, 4),
+        "triggered": triggered,
+        "reason": f"4w MA {ma4:.0f} / 52w low {w52_low:.0f} (+{pct_above*100:.1f}%)",
+    }
+
+
+def _judge_layer0_nfci() -> dict:
+    """Layer 0 ② NFCI Leverage > 0.0 (단순 — 연속 주수 추적은 후속 보강)."""
+    from config import LAYER0_THRESHOLDS
+    t = LAYER0_THRESHOLDS["nfci_leverage"]
+    hist = _get_market_history("NFCI_LEVERAGE", limit=12)
+    if not hist:
+        return {"value": None, "triggered": 0, "weeks_above": 0,
+                 "reason": "데이터 없음"}
+    current = hist[-1][1]
+    # 연속 주수 계산 (최근부터 거꾸로 > 0.0 카운트)
+    weeks_above = 0
+    for _, v in reversed(hist):
+        if v > t["trigger"]:
+            weeks_above += 1
+        else:
+            break
+    triggered = 1 if weeks_above >= t["trigger_weeks"] else 0
+    return {
+        "value": round(current, 4),
+        "weeks_above": weeks_above,
+        "triggered": triggered,
+        "reason": f"현재 {current:.3f} / >0.0 연속 {weeks_above}주",
+    }
+
+
+def _judge_layer0_vix_term() -> dict:
+    """Layer 0 ③ VIX 텀스트럭처 (VIX3M / VIX) < 1.00."""
+    from config import LAYER0_THRESHOLDS
+    t = LAYER0_THRESHOLDS["vix_term"]
+    hist = _get_market_history("VIX_TERM_RATIO", limit=20)
+    if not hist:
+        # fallback: VIX3M 과 VIX 시계열 각각 조회 후 비율 계산
+        v3m_h = _get_market_history("VIX3M", limit=20)
+        vix_h = _get_market_history("VIX",   limit=20)
+        if not v3m_h or not vix_h:
+            return {"value": None, "triggered": 0, "days_inv": 0,
+                     "reason": "데이터 없음"}
+        # 날짜 매칭
+        vix_map = {d: v for d, v in vix_h}
+        hist = [(d, v3m / vix_map[d]) for d, v3m in v3m_h if d in vix_map and vix_map[d] > 0]
+        if not hist:
+            return {"value": None, "triggered": 0, "days_inv": 0,
+                     "reason": "매칭 실패"}
+    current = hist[-1][1]
+    # 연속 일수 < 1.00
+    days_inv = 0
+    for _, v in reversed(hist):
+        if v < t["trigger"]:
+            days_inv += 1
+        else:
+            break
+    triggered = 1 if days_inv >= t["trigger_days"] else 0
+    return {
+        "value": round(current, 4),
+        "days_inv": days_inv,
+        "triggered": triggered,
+        "reason": f"VIX3M/VIX {current:.3f} / <1.00 연속 {days_inv}일",
+    }
+
+
+def _judge_layer0_indeed() -> dict:
+    """Layer 0 ④ Indeed Job Postings 전년 동기 대비 -10%."""
+    from config import LAYER0_THRESHOLDS
+    t = LAYER0_THRESHOLDS["indeed"]
+    hist = _get_market_history("INDEED_POSTINGS", limit=60)
+    if len(hist) < 52:
+        return {"value": None, "triggered": 0, "yoy_pct": None,
+                 "reason": f"데이터 부족 ({len(hist)}/52)"}
+    current = hist[-1][1]
+    # 약 52주 전 (4주 윈도우로 ±2 허용)
+    yoy_idx = -52
+    yoy_val = hist[yoy_idx][1] if abs(yoy_idx) <= len(hist) else None
+    if not yoy_val or yoy_val == 0:
+        return {"value": current, "triggered": 0, "yoy_pct": None,
+                 "reason": "YoY 매칭 실패"}
+    yoy_pct = (current - yoy_val) / yoy_val
+    triggered = 1 if yoy_pct <= t["trigger_yoy"] else 0
+    return {
+        "value": round(current, 2),
+        "yoy_pct": round(yoy_pct, 4),
+        "triggered": triggered,
+        "reason": f"현재 {current:.2f} / YoY {yoy_pct*100:+.2f}%",
+    }
+
+
+def _judge_layer0_early_warning() -> dict:
+    """Annex D Layer 0 종합 — 4지표 매트릭스 + 활성 여부."""
+    from config import LAYER0_THRESHOLDS
+    icsa   = _judge_layer0_icsa()
+    nfci   = _judge_layer0_nfci()
+    vix_t  = _judge_layer0_vix_term()
+    indeed = _judge_layer0_indeed()
+    score = (icsa["triggered"] + nfci["triggered"]
+             + vix_t["triggered"] + indeed["triggered"])
+    active = 1 if score >= LAYER0_THRESHOLDS["active_threshold"] else 0
+    return {
+        "icsa":     icsa,
+        "nfci":     nfci,
+        "vix_term": vix_t,
+        "indeed":   indeed,
+        "score":    score,
+        "active":   active,
+        "label":    ("🟡 활성" if active else "🟢 비활성")
+                    + f" (격발 {score}/4)",
+    }
+
+
+def _judge_layer1_confirmation(sahm: float | None,
+                                 hy: float | None,
+                                 move: float | None,
+                                 qqq_sma120_status: str | None) -> dict:
+    """
+    Annex D Layer 1 확정판정 — 4지표 매트릭스.
+    ① Sahm ≥ 0.50 / ② HY ≥ 6.0% / ③ MOVE ≥ 130 / ④ QQQ 120 SMA 하향
+    """
+    from config import LAYER1_THRESHOLDS
+    t = LAYER1_THRESHOLDS
+
+    s1 = 1 if (sahm is not None and sahm >= t["sahm"]["trigger"]) else 0
+    s2 = 1 if (hy   is not None and hy   >= t["hy"]["trigger"])   else 0
+    s3 = 1 if (move is not None and move >= t["move"]["trigger"]) else 0
+    # ④ QQQ 120 SMA: status 문자열이 "🚨" 또는 "붕괴" 포함 시 격발
+    sma_st_norm = (qqq_sma120_status or "").strip()
+    s4 = 1 if ("붕괴" in sma_st_norm or "🚨" in sma_st_norm or "위험" in sma_st_norm) else 0
+
+    score = s1 + s2 + s3 + s4
+    active = 1 if score >= t["active_threshold"] else 0
+    return {
+        "sahm":         {"value": sahm, "triggered": s1},
+        "hy":           {"value": hy,   "triggered": s2},
+        "move":         {"value": move, "triggered": s3},
+        "qqq_sma120":   {"value": qqq_sma120_status, "triggered": s4},
+        "score":  score,
+        "active": active,
+        "label":  ("🔴 활성" if active else "🟢 비활성") + f" (격발 {score}/4)",
+    }
+
+
+def _judge_annex_d_4tier(layer0_active: int, layer1_active: int,
+                          layer1_score: int,
+                          price_layer_breached: bool = False) -> dict:
+    """
+    Annex D 4단계 신호등 (Green/Amber/Orange/Red).
+
+    🟢 Green:  L0 비활성 AND L1 점수 0
+    🟡 Amber:  L0 활성 AND L1 점수 0 (조기경보 — 매수 감속만, 매도 X)
+    🟠 Orange: L0 활성 AND L1 점수 1 (or L1 점수 == 2 단독)
+    🔴 Red:    L1 점수 ≥ 2 OR Layer 2(가격) 깨짐 (전시)
+    """
+    if layer1_score >= 2 or price_layer_breached:
+        tier = "Red"
+        label = "🔴 Red (전시) — §2-D 교전 수칙 정상 격발"
+    elif layer1_score == 1 and layer0_active:
+        tier = "Orange"
+        label = "🟠 Orange (경계) — 선발대 동결 / QLD 신규 매수 중단"
+    elif layer0_active and layer1_score == 0:
+        tier = "Amber"
+        label = "🟡 Amber (조기경보) — 매수 50% 감속 / 컷로스 25/15 활성"
+    else:
+        tier = "Green"
+        label = "🟢 Green (평시) — v5.0 정상 운용"
+    return {"tier": tier, "label": label,
+             "layer0_active": layer0_active,
+             "layer1_active": layer1_active,
+             "layer1_score":  layer1_score}
+
+
+def _save_early_warning_to_db(date_str: str, l0: dict,
+                                 vix_now: float | None,
+                                 vix3m_now: float | None) -> None:
+    """early_warning_log 일별 저장 (Phase 12-①)."""
+    from database import save_early_warning
+    row = {
+        "icsa_4w_ma":     l0["icsa"].get("value"),
+        "icsa_52w_low":   l0["icsa"].get("w52_low"),
+        "icsa_pct_above": l0["icsa"].get("pct_above"),
+        "icsa_triggered": l0["icsa"].get("triggered", 0),
+        "nfci_leverage":  l0["nfci"].get("value"),
+        "nfci_weeks_above": l0["nfci"].get("weeks_above", 0),
+        "nfci_triggered": l0["nfci"].get("triggered", 0),
+        "vix3m":          vix3m_now,
+        "vix":            vix_now,
+        "vix_term_ratio": l0["vix_term"].get("value"),
+        "vix_term_days_inv": l0["vix_term"].get("days_inv", 0),
+        "vix_term_triggered": l0["vix_term"].get("triggered", 0),
+        "indeed_index":   l0["indeed"].get("value"),
+        "indeed_yoy_pct": l0["indeed"].get("yoy_pct"),
+        "indeed_triggered": l0["indeed"].get("triggered", 0),
+        "layer0_score":   l0["score"],
+        "layer0_active":  l0["active"],
+    }
+    save_early_warning(date_str, row)
+
+
 # ──────────────────────────────────────────────
 # 레짐 판정 메인
 # ──────────────────────────────────────────────
@@ -2975,6 +3216,38 @@ def run_regime() -> dict:
     # 대시보드 표시용으로 green/yellow_deep/yellow/red 그대로 사용
     # Annex D 판정에서 yellow_deep은 yellow로 집계
     macro_light_simple = "yellow" if macro_light == "yellow_deep" else macro_light
+
+    # ── ★ v2026.05.22 Phase 12: Annex D Layer 0/1 + 4단계 신호등 ─────
+    # Layer 0 조기경보 (4지표 매트릭스)
+    layer0 = _judge_layer0_early_warning()
+    # Layer 1 확정판정 (Sahm/HY/MOVE/QQQ_SMA120) — portfolio_etf 에서 직접 조회
+    try:
+        _con = sqlite3.connect(DB_PATH)
+        _row = _con.execute("""
+            SELECT sma120_st FROM portfolio_etf
+            WHERE ticker='QQQ'
+            AND date = (SELECT MAX(date) FROM portfolio_etf WHERE ticker='QQQ')
+        """).fetchone()
+        _con.close()
+        sma120_status = _row[0] if _row else None
+    except Exception:
+        sma120_status = None
+    layer1 = _judge_layer1_confirmation(sahm, hy, move, sma120_status)
+    # 4단계 신호등
+    annex_d_4tier = _judge_annex_d_4tier(
+        layer0_active=layer0["active"],
+        layer1_active=layer1["active"],
+        layer1_score=layer1["score"],
+        price_layer_breached=(qqq_mdd is not None and qqq_mdd <= MDD_LEVELS["level2"]),
+    )
+    # 컷로스 모드 결정 (peacetime / guarded)
+    cutloss_mode = "guarded" if layer0["active"] else "peacetime"
+    # early_warning_log 일별 저장
+    try:
+        vix3m_now = _get("VIX3M")
+        _save_early_warning_to_db(today, layer0, vix_now=vix, vix3m_now=vix3m_now)
+    except Exception as _ew_e:
+        print(f"  ⚠️ early_warning_log 저장 실패: {_ew_e}")
 
     # ── 현재 보유 비중 ─────────────────────────
     holdings = _get_current_holdings()
@@ -3222,7 +3495,12 @@ def run_regime() -> dict:
         "move_band":         move_band,          # ★ v4.7 (§4-1)
         "ammo_snapshot":     ammo_snap,          # ★ v4.7 (§2-B)
         "inflation_special": inflation_special,  # ★ v4.8 옵션 B (§INFLATION 6-a/6-b)
-        "bubble_layer1":     bubble_layer1,      # ★ v2026.05.01 옵션 C (§2-E Layer 1 거품 Z)
+        "bubble_layer1":     bubble_layer1,      # ★ v2026.05.01 옵션 C (§2-E 거품 상한 Z)
+        # ── ★ v2026.05.22 Phase 12 — Annex D Layer 0/1 + 4단계 신호등 ──
+        "layer0":            layer0,             # 조기경보 4지표 매트릭스
+        "layer1":            layer1,             # 확정판정 4지표 매트릭스
+        "annex_d_4tier":     annex_d_4tier,      # Green/Amber/Orange/Red
+        "cutloss_mode":      cutloss_mode,       # peacetime / guarded
         "mdd_alert":         mdd_alert,          # ★ v4.0 (-15% 경보)
         "action_items":      action_items,
         "hysteresis":        hysteresis,
@@ -3368,6 +3646,10 @@ def _save_regime_log(r: dict) -> None:
     """
     try:
         con = sqlite3.connect(DB_PATH)
+        # v2026.05.22 Phase 12: Layer 0/1 + 4단계 신호등 컬럼 추가
+        l0  = r.get("layer0") or {}
+        l1  = r.get("layer1") or {}
+        a4t = r.get("annex_d_4tier") or {}
         con.execute("""
             INSERT INTO regime_log (
                 date, priority, label, active_rule,
@@ -3376,7 +3658,8 @@ def _save_regime_log(r: dict) -> None:
                 t10y2y, tnx, skew, pc_equity,
                 fear_greed, usdkrw_zscore,
                 qqq_sma20_status, qqq_sma60_status,
-                macro_light, gear_state, action_items
+                macro_light, gear_state, action_items,
+                layer0_score, layer1_score, light_4tier, cutloss_mode
             ) VALUES (
                 :date, :priority, :label, :active_rule,
                 :qqq_mdd, :vix, :vix_ma5, :vix_weather,
@@ -3384,7 +3667,8 @@ def _save_regime_log(r: dict) -> None:
                 :t10y2y, :tnx, :skew, :pc_equity,
                 :fear_greed, :usdkrw_zscore,
                 :qqq_sma20_status, :qqq_sma60_status,
-                :macro_light, :gear_state, :action_items
+                :macro_light, :gear_state, :action_items,
+                :layer0_score, :layer1_score, :light_4tier, :cutloss_mode
             )
             ON CONFLICT(date) DO UPDATE SET
                 priority=excluded.priority,
@@ -3395,7 +3679,11 @@ def _save_regime_log(r: dict) -> None:
                 vix_weather=excluded.vix_weather,
                 macro_light=excluded.macro_light,
                 gear_state=excluded.gear_state,
-                action_items=excluded.action_items
+                action_items=excluded.action_items,
+                layer0_score=excluded.layer0_score,
+                layer1_score=excluded.layer1_score,
+                light_4tier=excluded.light_4tier,
+                cutloss_mode=excluded.cutloss_mode
         """, {
             "date":             r["date"],
             "priority":         r["priority"],
@@ -3421,6 +3709,10 @@ def _save_regime_log(r: dict) -> None:
             "macro_light":      r["macro_light"],
             "gear_state":       r["gear_state"],
             "action_items":     json.dumps(r["action_items"], ensure_ascii=False),
+            "layer0_score":     l0.get("score"),
+            "layer1_score":     l1.get("score"),
+            "light_4tier":      a4t.get("tier"),
+            "cutloss_mode":     r.get("cutloss_mode"),
         })
         con.commit()
         con.close()
