@@ -570,6 +570,72 @@ def list_available_years() -> list[int]:
 
 
 # ──────────────────────────────────────────────────────────────────────
+# v2026.05.22 Phase 12-C 보강 — 최근 N개 리뷰 시계열 헬퍼
+# AI 참모 (09_ask.py) 컨텍스트 세분화용
+# ──────────────────────────────────────────────────────────────────────
+
+def list_recent_weeklies(n: int = 4) -> list[tuple[int, int, int]]:
+    """
+    최근 N개 주간 리뷰 — (year, month, kor_week) 리스트.
+    최신부터 역순 (가장 최근이 [0]).
+
+    Args:
+        n : 가져올 최대 주차 개수
+
+    Returns:
+        [(year, month, kor_week), ...] — 최신부터 역순
+    """
+    if not MARKET_REVIEW_ROOT:
+        return []
+    out: list[tuple[int, int, int]] = []
+    years = sorted(list_available_years(), reverse=True)
+    for y in years:
+        # 각 연도의 월별 리뷰를 12월→1월 역순으로
+        for m in range(12, 0, -1):
+            weeks = list_available_weeklies(y, m)
+            # 같은 월 내에서도 큰 주차부터 (최신 우선)
+            for w in sorted(weeks, reverse=True):
+                out.append((y, m, w))
+                if len(out) >= n:
+                    return out
+    return out
+
+
+def list_recent_monthlies(n: int = 3) -> list[tuple[int, int]]:
+    """최근 N개 월간 리뷰 — (year, month) 리스트, 최신부터 역순."""
+    if not MARKET_REVIEW_ROOT:
+        return []
+    out: list[tuple[int, int]] = []
+    years = sorted(list_available_years(), reverse=True)
+    for y in years:
+        months = sorted(list_available_monthlies(y), reverse=True)
+        for m in months:
+            out.append((y, m))
+            if len(out) >= n:
+                return out
+    return out
+
+
+def list_recent_quarterlies(n: int = 1) -> list[tuple[int, int]]:
+    """
+    최근 N개 분기 리뷰 — (year, quarter) 리스트, 최신부터 역순.
+    find_quarterly_review() 가 root 직속 파일을 탐색하므로
+    여기서는 단순 시도식 (year × quarter 매트릭스 탐색).
+    """
+    if not MARKET_REVIEW_ROOT:
+        return []
+    out: list[tuple[int, int]] = []
+    years = sorted(list_available_years(), reverse=True)
+    for y in years:
+        for q in (4, 3, 2, 1):
+            if find_quarterly_review(y, q):
+                out.append((y, q))
+                if len(out) >= n:
+                    return out
+    return out
+
+
+# ──────────────────────────────────────────────────────────────────────
 # 단독 실행 — 스모크 테스트
 # ──────────────────────────────────────────────────────────────────────
 

@@ -187,19 +187,30 @@ def _build_fleet_context() -> str:
     return "\n".join(parts)
 
 
-def _build_journal_context() -> str:
+def _build_journal_context(include_daily: bool = False,
+                            n_daily: int = 7,
+                            n_weekly: int = 4,
+                            n_monthly: int = 3,
+                            n_quarterly: int = 1) -> str:
     """
-    G드라이브 사령관 작성 일지:
-      - 최근 7일 일별 리뷰
-      - 현재 ISO 주차 주간 리뷰 (해당 월 N주차)
-      - 가장 최근 월간 리뷰
+    (v2026.05.22 Phase 12-C 보강) G드라이브 사령관 작성 일지 종류별 선택.
+
+    Args:
+        include_daily : 일별 리뷰 포함 여부 (기본 False)
+        n_daily       : 일별 N일 (include_daily=True 일 때만)
+        n_weekly      : 주간 최근 N개
+        n_monthly     : 월간 최근 N개
+        n_quarterly   : 분기 최근 N개
+
+    각 개수 0 이면 해당 종류 미포함.
     """
     try:
         from analyzers.market_review_reader import (
             is_available, find_daily_review,
             find_weekly_review_by_month, find_monthly_review,
-            list_available_dailies, list_available_monthlies,
-            list_available_weeklies,
+            find_quarterly_review,
+            list_recent_weeklies, list_recent_monthlies,
+            list_recent_quarterlies,
         )
     except Exception as e:
         return f"[일지 컨텍스트 로드 실패: {e}]"
@@ -209,56 +220,74 @@ def _build_journal_context() -> str:
 
     today = date.today()
     parts = ["=== 사령관 작성 일지 (G드라이브) ==="]
+    any_found = False
 
-    # 최근 7일 일별 리뷰
-    parts.append("\n[최근 7일 일별 리뷰]")
-    found_daily = 0
-    for delta in range(7):
-        d = today - timedelta(days=delta)
-        rv = find_daily_review(d)
-        if rv and rv.get("content"):
-            content = rv["content"][:1500]   # 1500자 제한
-            parts.append(f"\n--- {d.isoformat()} ---\n{content}")
-            found_daily += 1
-    if found_daily == 0:
-        parts.append("(최근 7일 작성 일지 없음)")
+    # ── 일별 (선택) — 기본 OFF ──
+    if include_daily and n_daily > 0:
+        parts.append(f"\n[최근 {n_daily}일 일별 리뷰]")
+        found = 0
+        for delta in range(n_daily):
+            d = today - timedelta(days=delta)
+            rv = find_daily_review(d)
+            if rv and rv.get("content"):
+                parts.append(f"\n--- {d.isoformat()} ---\n{rv['content'][:1500]}")
+                found += 1
+        if found == 0:
+            parts.append(f"(최근 {n_daily}일 작성 일지 없음)")
+        else:
+            any_found = True
 
-    # 현재 주차 주간 리뷰 (월 내 N주차 — 단순화: day // 7 + 1)
-    kor_week = (today.day - 1) // 7 + 1
-    wv = find_weekly_review_by_month(today.year, today.month, kor_week)
-    if wv and wv.get("content"):
-        parts.append(f"\n[현재 주차 — {today.year}년 {today.month}월 {kor_week}주차]\n{wv['content'][:3000]}")
-    else:
-        # 주차 인접도 시도 (1주차 미작성 시 이전 주차도)
-        for adj in [kor_week - 1, kor_week + 1]:
-            if adj >= 1:
-                wv2 = find_weekly_review_by_month(today.year, today.month, adj)
-                if wv2 and wv2.get("content"):
-                    parts.append(f"\n[{today.year}년 {today.month}월 {adj}주차 (인접)]\n{wv2['content'][:3000]}")
-                    break
+    # ── 주간 최근 N개 ──
+    if n_weekly > 0:
+        weeklies = list_recent_weeklies(n=n_weekly)
+        parts.append(f"\n[주간 리뷰 최근 {n_weekly}개 (실제 {len(weeklies)}건)]")
+        for y, m, w in weeklies:
+            wv = find_weekly_review_by_month(y, m, w)
+            if wv and wv.get("content"):
+                parts.append(
+                    f"\n--- {y}년 {m}월 {w}주차 ---\n{wv['content'][:2500]}"
+                )
+                any_found = True
+        if not weeklies:
+            parts.append("(작성된 주간 리뷰 없음)")
 
-    # 가장 최근 월간 리뷰 (오늘 월 → 직전 월 순)
-    monthly = None
-    for back in range(3):
-        y, m = today.year, today.month - back
-        while m <= 0:
-            m += 12
-            y -= 1
-        rv = find_monthly_review(y, m)
-        if rv and rv.get("content"):
-            monthly = (y, m, rv)
-            break
-    if monthly:
-        y, m, rv = monthly
-        parts.append(f"\n[가장 최근 월간 리뷰 — {y}.{m:02d}]\n{rv['content'][:4000]}")
-    else:
-        parts.append("\n[월간 리뷰 없음]")
+    # ── 월간 최근 N개 ──
+    if n_monthly > 0:
+        monthlies = list_recent_monthlies(n=n_monthly)
+        parts.append(f"\n[월간 리뷰 최근 {n_monthly}개 (실제 {len(monthlies)}건)]")
+        for y, m in monthlies:
+            rv = find_monthly_review(y, m)
+            if rv and rv.get("content"):
+                parts.append(
+                    f"\n--- {y}.{m:02d} 월간 ---\n{rv['content'][:3500]}"
+                )
+                any_found = True
+        if not monthlies:
+            parts.append("(작성된 월간 리뷰 없음)")
+
+    # ── 분기 최근 N개 ──
+    if n_quarterly > 0:
+        quarterlies = list_recent_quarterlies(n=n_quarterly)
+        parts.append(f"\n[분기 리뷰 최근 {n_quarterly}개 (실제 {len(quarterlies)}건)]")
+        for y, q in quarterlies:
+            rv = find_quarterly_review(y, q)
+            if rv and rv.get("content"):
+                parts.append(
+                    f"\n--- {y}년 Q{q} ---\n{rv['content'][:4000]}"
+                )
+                any_found = True
+        if not quarterlies:
+            parts.append("(작성된 분기 리뷰 없음)")
+
+    if not any_found:
+        parts.append("\n⚠️ 선택된 종류에 작성된 리뷰가 하나도 없습니다.")
 
     return "\n".join(parts)
 
 
 def _build_full_context(use_system: bool, use_fleet: bool,
-                         use_journal: bool) -> str:
+                         use_journal: bool,
+                         journal_opts: Optional[dict] = None) -> str:
     """체크박스 옵션에 따라 컨텍스트 조합."""
     parts = []
     if use_system:
@@ -266,7 +295,9 @@ def _build_full_context(use_system: bool, use_fleet: bool,
     if use_fleet:
         parts.append(_build_fleet_context())
     if use_journal:
-        parts.append(_build_journal_context())
+        if journal_opts is None:
+            journal_opts = {}
+        parts.append(_build_journal_context(**journal_opts))
     return "\n\n".join(parts) if parts else "(컨텍스트 비활성)"
 
 
@@ -364,13 +395,54 @@ with ctrl_col2:
                                   help="portfolio_daily_state 최신")
     with sub_c3:
         use_journal = st.checkbox("☑ 일지", value=True, key="ask_ctx_journal",
-                                    help="G드라이브 최근 7일+주간+월간")
+                                    help="G드라이브 일지 종류 (펼침에서 세부 선택)")
 with ctrl_col3:
     if st.button("🗑️ 초기화", use_container_width=True,
                   help="대화 + 컨텍스트 캐시 모두 초기화"):
         st.session_state.ask_messages = []
         st.session_state.ask_ctx_cached = None
         st.rerun()
+
+# ── 일지 세부 옵션 (use_journal=True 시만) ──
+journal_opts: dict = {}
+if use_journal:
+    with st.expander(
+        "📚 일지 종류 세부 선택 (기본: 주간 4 + 월간 3 + 분기 1, 일별 OFF)",
+        expanded=False,
+    ):
+        jc1, jc2, jc3, jc4 = st.columns(4)
+        with jc1:
+            j_daily = st.checkbox("일별 포함", value=False, key="ask_j_daily",
+                                    help="기본 OFF — 너무 간단해질 수 있음 (사용자 의도)")
+            n_daily = st.number_input("일별 N일", min_value=0, max_value=30,
+                                        value=7, step=1, key="ask_n_daily",
+                                        disabled=not j_daily)
+        with jc2:
+            j_weekly = st.checkbox("주간 포함", value=True, key="ask_j_weekly")
+            n_weekly = st.number_input("주간 최근 N개", min_value=0, max_value=20,
+                                         value=4, step=1, key="ask_n_weekly",
+                                         disabled=not j_weekly)
+        with jc3:
+            j_monthly = st.checkbox("월간 포함", value=True, key="ask_j_monthly")
+            n_monthly = st.number_input("월간 최근 N개", min_value=0, max_value=12,
+                                          value=3, step=1, key="ask_n_monthly",
+                                          disabled=not j_monthly)
+        with jc4:
+            j_quarterly = st.checkbox("분기 포함", value=True, key="ask_j_quarterly")
+            n_quarterly = st.number_input("분기 최근 N개", min_value=0, max_value=8,
+                                            value=1, step=1, key="ask_n_quarterly",
+                                            disabled=not j_quarterly)
+        journal_opts = {
+            "include_daily": j_daily,
+            "n_daily":       int(n_daily) if j_daily else 0,
+            "n_weekly":      int(n_weekly) if j_weekly else 0,
+            "n_monthly":     int(n_monthly) if j_monthly else 0,
+            "n_quarterly":   int(n_quarterly) if j_quarterly else 0,
+        }
+        st.caption(
+            "💡 토큰 절약: 각 N 줄임 (3500자/4000자/4000자 자동 절단). "
+            "Opus 4.7 max 4000 토큰 응답 안에서 합리적인 조합."
+        )
 
 st.markdown("---")
 
@@ -386,7 +458,10 @@ if user_q:
     # 컨텍스트는 첫 질문 시 1회만 빌드 (Multi-turn 시 재사용)
     if st.session_state.ask_ctx_cached is None:
         with st.spinner("📊 시스템 컨텍스트 수집 중..."):
-            ctx_text = _build_full_context(use_system, use_fleet, use_journal)
+            ctx_text = _build_full_context(
+                use_system, use_fleet, use_journal,
+                journal_opts=journal_opts,
+            )
             st.session_state.ask_ctx_cached = ctx_text
 
     # user 메시지에 컨텍스트 prepend (첫 질문에만)

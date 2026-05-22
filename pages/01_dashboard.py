@@ -189,69 +189,90 @@ def _render_quadrant_chart(growth, inflation, vix_weather, vol_strength,
             showlegend=False,
         ))
 
-    # ── (v2026.05.22 Phase 12-⑤⑥ + 보강) Layer 0 활성 시 선행 좌표 화살표 ──
+    # ── (v2026.05.22 Phase 12-⑤⑥ + 보강 + D) 선행 좌표 — 비활성 시도 항상 표시 ──
     # 보강:
     #   ① 좌표값 텍스트 항상 표시 (hover 안 해도 보임)
     #   ② 화살표 굵기 = Layer 0 score 강도 (1~4 격발 → 1.5~4.5)
     #   ③ 분면 변경 시 화살표 색 적색 강조 (분면 유지 시 주황)
-    if (projected and projected.get("applied")
-            and projected.get("growth_proj") is not None):
+    #   ④ (D 보강) Layer 0 비활성 시도 작은 ○ 표시 — "선행 = 현재" 인지
+    if projected and projected.get("growth_proj") is not None:
         gp = projected["growth_proj"]
         ip = projected["inflation_proj"]
         dg = projected.get("delta_growth") or 0
         di = projected.get("delta_inflation") or 0
         qp = projected.get("quadrant_proj")
+        applied = projected.get("applied", False)
 
-        # 현재 좌표가 어느 분면인지 (map_to_quadrant 결과)
+        # 현재 좌표가 어느 분면인지
         q_now = None
         if growth is not None and inflation is not None:
             from analyzers.period_analytics import map_to_quadrant
             q_now = map_to_quadrant(growth, inflation)
-        is_quadrant_change = (q_now != qp and qp is not None)
+        is_quadrant_change = (applied and q_now != qp and qp is not None)
 
-        # 격발 강도 추정 — projected 의 reason 에서 격발 단어 개수로 추정
-        # (정확한 score 는 snap.layer0.score 인데 여기 전달 안 됨 → reason 카운트로)
-        n_triggered = sum(1 for kw in ["ICSA", "NFCI", "VIX텀", "Indeed"]
-                          if kw in (projected.get("reason") or ""))
-        arrow_width = 1.5 + max(0, n_triggered - 1) * 1.0   # 1격발=1.5, 4격발=4.5
-        arrow_color = ("rgba(220, 53, 69, 0.95)" if is_quadrant_change
-                       else "rgba(216, 90, 48, 0.85)")
-
-        # 점선 화살표: 현재 → 예상
-        fig.add_annotation(
-            x=gp, y=ip, ax=growth, ay=inflation,
-            xref="x", yref="y", axref="x", ayref="y",
-            showarrow=True, arrowhead=3, arrowsize=1.5,
-            arrowwidth=arrow_width,
-            arrowcolor=arrow_color,
-            standoff=4,
-        )
-        # 예상 좌표 점 (열린 원, 분면 변경 시 빨강)
-        edge_proj = "#dc3545" if is_quadrant_change else "#D85A30"
-        text_proj_color = edge_proj
-        # ★ 좌표값 + 분면 항상 텍스트로 표시 (hover 안 해도)
-        proj_label = f"🔮 예상 ({gp:+.2f}, {ip:+.2f}) {qp or ''}"
-        if is_quadrant_change:
-            proj_label = f"⚠️ {proj_label} ← 분면 이동"
+        if applied:
+            # ── Layer 0 활성 — 화살표 + 큰 ○ ──
+            # 격발 강도 추정 (reason 에서 격발 키워드 카운트)
+            n_triggered = sum(
+                1 for kw in ["ICSA", "NFCI", "VIX텀", "Indeed"]
+                if kw in (projected.get("reason") or "")
+            )
+            arrow_width = 1.5 + max(0, n_triggered - 1) * 1.0
+            arrow_color = ("rgba(220, 53, 69, 0.95)" if is_quadrant_change
+                           else "rgba(216, 90, 48, 0.85)")
+            fig.add_annotation(
+                x=gp, y=ip, ax=growth, ay=inflation,
+                xref="x", yref="y", axref="x", ayref="y",
+                showarrow=True, arrowhead=3, arrowsize=1.5,
+                arrowwidth=arrow_width,
+                arrowcolor=arrow_color,
+                standoff=4,
+            )
+            edge_proj = "#dc3545" if is_quadrant_change else "#D85A30"
+            marker_size = size * 0.7
+            proj_label = f"🔮 예상 ({gp:+.2f}, {ip:+.2f}) {qp or ''}"
+            if is_quadrant_change:
+                proj_label = f"⚠️ {proj_label} ← 분면 이동"
+            text_pos = "bottom right"
+            hover_text = (
+                f"<b>예상 좌표 (6~10주 후)</b><br>"
+                f"성장 Δ {dg:+.2f}, 인플레 Δ {di:+.2f}<br>"
+                f"분면: {q_now} → {qp}<br>"
+                f"{projected.get('reason', '')}<extra></extra>"
+            )
+        else:
+            # ── Layer 0 비활성 — 작은 ○ + "선행 = 현재" (좌표 동일이라 살짝 nudge) ──
+            # 현재 좌표 옆 살짝 (시각적 분리만 위해 +0.06 오프셋, 의미 변화 X)
+            gp = growth + 0.06 if growth is not None else gp
+            ip = inflation + 0.06 if inflation is not None else ip
+            edge_proj = "#6c757d"    # 회색 (중립)
+            marker_size = size * 0.45
+            proj_label = "🔮 선행 = 현재 (Layer 0 비활성)"
+            text_pos = "top left"
+            hover_text = (
+                f"<b>선행 좌표 (6~10주 후 예상)</b><br>"
+                f"Layer 0 비활성 — 추세 유지 예상<br>"
+                f"좌표: 현재와 동일 ({growth:+.2f}, {inflation:+.2f})<extra></extra>"
+            )
 
         fig.add_trace(go.Scatter(
             x=[gp], y=[ip],
             mode='markers+text',
             marker=dict(
-                size=size * 0.7,
+                size=marker_size,
                 color="rgba(255,255,255,0.9)",
-                line=dict(color=edge_proj, width=2.5, dash="dot"),
+                line=dict(color=edge_proj, width=2 if not applied else 2.5,
+                          dash="dot"),
                 symbol="circle",
             ),
             text=[proj_label],
-            textposition="bottom right",
-            textfont=dict(size=10, color=text_proj_color, family="Arial Black"),
-            hovertemplate=(
-                f"<b>예상 좌표 (6~10주 후)</b><br>"
-                f"성장 Δ {dg:+.2f}, 인플레 Δ {di:+.2f}<br>"
-                f"분면: {q_now} → {qp}<br>"
-                f"{projected.get('reason', '')}<extra></extra>"
+            textposition=text_pos,
+            textfont=dict(
+                size=9 if not applied else 10,
+                color=edge_proj,
+                family="Arial" if not applied else "Arial Black",
             ),
+            hovertemplate=hover_text,
             showlegend=False,
         ))
 
