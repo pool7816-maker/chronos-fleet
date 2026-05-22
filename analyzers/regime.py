@@ -546,27 +546,45 @@ def _judge_move_band(move: float | None, tlt_1m: float | None,
 # ★ v4.0 신규: QLD 컷로스 상태 판정 (§2-E)
 # ──────────────────────────────────────────────
 
-def _judge_qld_cutloss(holdings: dict) -> dict:
+def _judge_qld_cutloss(holdings: dict, cutloss_mode: str = "peacetime") -> dict:
     """
-    QLD 컷로스 룰 상태를 판정한다.
-    실제 SMA 돌파 여부는 portfolio_etf 테이블에서 확인.
+    QLD 컷로스 룰 상태를 판정한다 (v2026.05.22 Phase 12-③ 조건부화).
+
+    Args:
+        holdings:     현재 보유 비중 dict
+        cutloss_mode: 'peacetime' (30/20) / 'guarded' (25/15, Annex D Amber 이상)
 
     Returns:
         {
             "status":       str,   # "ok" / "cutloss_1" / "cutloss_2" / "skip"
             "current_pct":  float, # 현재 QLD 비중
-            "label":        str,   # 화면 표시용 텍스트
+            "mode":         str,   # 'peacetime' / 'guarded'
+            "tier1_target": float, # 1차 컷로스 목표 % (30 또는 25)
+            "tier2_target": float, # 2차 컷로스 목표 % (20 또는 15)
+            "label":        str,
         }
     """
-    qld_pct = holdings.get("QLD", 20.0)
-    cfg = QLD_CUTLOSS
+    from config import CUTLOSS_THRESHOLDS
 
-    # 현재 비중이 min_apply_pct 이하면 컷로스 미적용
-    if qld_pct <= cfg["min_apply_pct"]:
+    qld_pct = holdings.get("QLD", 20.0)
+    # 모드별 임계값 선택
+    t = CUTLOSS_THRESHOLDS.get(cutloss_mode, CUTLOSS_THRESHOLDS["peacetime"])
+    tier1_target_pct = t["tier1"] * 100     # 30 또는 25
+    tier2_target_pct = t["tier2"] * 100     # 20 또는 15
+    no_cut_below_pct = t["no_cut_below"] * 100   # 20 또는 15
+
+    mode_label = "평시" if cutloss_mode == "peacetime" else "🛡️ 경계"
+
+    # 현재 비중이 미적용 임계 이하면 컷로스 미적용
+    if qld_pct <= no_cut_below_pct:
         return {
             "status":      "skip",
             "current_pct": qld_pct,
-            "label":       f"QLD {qld_pct:.1f}% ≤ 20% — 컷로스 미적용",
+            "mode":        cutloss_mode,
+            "tier1_target": tier1_target_pct,
+            "tier2_target": tier2_target_pct,
+            "label":       f"QLD {qld_pct:.1f}% ≤ {no_cut_below_pct:.0f}% — "
+                           f"{mode_label} 컷로스 미적용",
         }
 
     # SMA 상태 조회
@@ -587,23 +605,35 @@ def _judge_qld_cutloss(holdings: dict) -> dict:
     sma60_broken  = "붕괴" in (sma60_st or "")
     sma120_broken = "붕괴" in (sma120_st or "")
 
-    if sma120_broken and qld_pct > cfg["trigger_sma120"]["to_pct"]:
+    if sma120_broken and qld_pct > tier2_target_pct:
         return {
-            "status":      "cutloss_2",
-            "current_pct": qld_pct,
-            "label":       f"🚨 2차 컷로스 — QQQ 120일선 붕괴 → QLD {qld_pct:.1f}%→20%",
+            "status":       "cutloss_2",
+            "current_pct":  qld_pct,
+            "mode":         cutloss_mode,
+            "tier1_target": tier1_target_pct,
+            "tier2_target": tier2_target_pct,
+            "label":        f"🚨 2차 컷로스 ({mode_label}) — QQQ 120일선 붕괴 → "
+                            f"QLD {qld_pct:.1f}%→{tier2_target_pct:.0f}%",
         }
-    elif sma60_broken and qld_pct > cfg["trigger_sma60"]["to_pct"]:
+    elif sma60_broken and qld_pct > tier1_target_pct:
         return {
-            "status":      "cutloss_1",
-            "current_pct": qld_pct,
-            "label":       f"⚠️ 1차 컷로스 — QQQ 60일선 붕괴 → QLD {qld_pct:.1f}%→30%",
+            "status":       "cutloss_1",
+            "current_pct":  qld_pct,
+            "mode":         cutloss_mode,
+            "tier1_target": tier1_target_pct,
+            "tier2_target": tier2_target_pct,
+            "label":        f"⚠️ 1차 컷로스 ({mode_label}) — QQQ 60일선 붕괴 → "
+                            f"QLD {qld_pct:.1f}%→{tier1_target_pct:.0f}%",
         }
     else:
         return {
-            "status":      "ok",
-            "current_pct": qld_pct,
-            "label":       f"✅ QQQ 60일선 위 — QLD {qld_pct:.1f}% Let Run",
+            "status":       "ok",
+            "current_pct":  qld_pct,
+            "mode":         cutloss_mode,
+            "tier1_target": tier1_target_pct,
+            "tier2_target": tier2_target_pct,
+            "label":        f"✅ QQQ 60일선 위 ({mode_label}) — "
+                            f"QLD {qld_pct:.1f}% Let Run",
         }
 
 
@@ -3255,8 +3285,9 @@ def run_regime() -> dict:
     # ── ★ v4.0: SEMI 신호 판정 ─────────────────
     semi = _judge_semi_signals(vix, sahm, move, hy, qqq_above_sma60)
 
-    # ── ★ v4.0: QLD 컷로스 판정 ────────────────
-    cutloss = _judge_qld_cutloss(holdings)
+    # ── ★ v4.0 + v2026.05.22 Phase 12-③: QLD 컷로스 (조건부 임계값) ──
+    # cutloss_mode 는 Layer 0 활성 여부에 따라 결정됨 (위에서 계산)
+    cutloss = _judge_qld_cutloss(holdings, cutloss_mode=cutloss_mode)
 
     # ── ★ v4.0: 역VIX 트리거 판정 ─────────────
     reverse_vix = _judge_reverse_vix(vix, pc_equity)
