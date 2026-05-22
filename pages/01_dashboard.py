@@ -58,7 +58,8 @@ def _get_skew_from_pc():
 # ════════════════════════════════════════════════════════════════════
 
 def _render_quadrant_chart(growth, inflation, vix_weather, vol_strength,
-                            credit_state, label, trajectory=None):
+                            credit_state, label, trajectory=None,
+                            projected=None, vix_term_inverted=False):
     """plotly 4분면 산점도 — 5차원 정보 압축 + 12주 궤적 (Phase 8-⑧)
 
     Args:
@@ -163,11 +164,16 @@ def _render_quadrant_chart(growth, inflation, vix_weather, vol_strength,
 
     # 좌표 점 (현재, 큰 점)
     if growth is not None and inflation is not None:
+        # VIX 텀 inversion 시 점 외곽에 ⚠️ 마커 효과
+        marker_symbol = "circle"
+        hover_extra = ""
+        if vix_term_inverted:
+            hover_extra = "<br>⚠️ VIX 텀 역전 (위험회피)"
         fig.add_trace(go.Scatter(
             x=[growth], y=[inflation],
             mode='markers+text',
             marker=dict(
-                size=size, color=color,
+                size=size, color=color, symbol=marker_symbol,
                 line=dict(color=edge_color, width=edge_width),
                 opacity=0.85,
             ),
@@ -177,7 +183,45 @@ def _render_quadrant_chart(growth, inflation, vix_weather, vol_strength,
             hovertemplate=(
                 f"<b>{label}</b><br>"
                 f"성장 점수: {growth:+.2f}<br>"
-                f"인플레 점수: {inflation:+.2f}<extra></extra>"
+                f"인플레 점수: {inflation:+.2f}"
+                f"{hover_extra}<extra></extra>"
+            ),
+            showlegend=False,
+        ))
+
+    # ── (v2026.05.22 Phase 12-⑤⑥) Layer 0 활성 시 선행 좌표 화살표 ──
+    if (projected and projected.get("applied")
+            and projected.get("growth_proj") is not None):
+        gp = projected["growth_proj"]
+        ip = projected["inflation_proj"]
+        dg = projected.get("delta_growth") or 0
+        di = projected.get("delta_inflation") or 0
+        # 점선 화살표: 현재 → 예상
+        fig.add_annotation(
+            x=gp, y=ip, ax=growth, ay=inflation,
+            xref="x", yref="y", axref="x", ayref="y",
+            showarrow=True, arrowhead=2, arrowsize=1.4, arrowwidth=2,
+            arrowcolor="rgba(216, 90, 48, 0.85)",
+            standoff=3,
+        )
+        # 예상 좌표 점 (열린 원)
+        fig.add_trace(go.Scatter(
+            x=[gp], y=[ip],
+            mode='markers+text',
+            marker=dict(
+                size=size * 0.7,
+                color="rgba(255,255,255,0)",
+                line=dict(color="#D85A30", width=2, dash="dot"),
+                symbol="circle",
+            ),
+            text=[f"예상<br>({gp:+.2f}, {ip:+.2f})"],
+            textposition="bottom left",
+            textfont=dict(size=10, color="#D85A30"),
+            hovertemplate=(
+                f"<b>예상 좌표 (6~10주 후)</b><br>"
+                f"성장 Δ {dg:+.2f}, 인플레 Δ {di:+.2f}<br>"
+                f"분면: {projected.get('quadrant_proj')}<br>"
+                f"{projected.get('reason', '')}<extra></extra>"
             ),
             showlegend=False,
         ))
@@ -243,6 +287,8 @@ def render_quadrant_panel(target_date=None, period_avg=None, period_label="현�
                 snap["vix_weather"], snap["vol_strength"],
                 snap["credit_state"], snap["label"],
                 trajectory=trajectory,
+                projected=snap.get("projected"),
+                vix_term_inverted=snap.get("vix_term_inverted", False),
             )
             st.plotly_chart(fig, width="stretch")
         except Exception as e:
@@ -268,12 +314,13 @@ def render_quadrant_panel(target_date=None, period_avg=None, period_label="현�
 
         st.markdown("---")
 
-        # 5차원 시각 정보 범례
+        # 5차원 시각 정보 범례 (v2026.05.22 임계값 갱신)
         weather_label = {
-            "cruise": "🟢 순항 (VIX < 18)",
-            "caution": "🟡 경계 (18~25)",
-            "danger": "🟠 위험 (25~35)",
-            "storm": "🔴 태풍 (≥35)",
+            "cruise": "🟢 순항 (VIX < 20)",
+            "caution": "🟡 경계 (20~28, Layer0)",
+            "danger": "🟠 위험 (28~38)",
+            "storm": "🔴 태풍 (38~48)",
+            "emergency": "🚨 비상 (≥48)",
             "counterattack": "🔵 반격",
         }.get(snap["vix_weather"], "⚪ 미정")
         credit_label = {
@@ -314,6 +361,34 @@ def render_quadrant_panel(target_date=None, period_avg=None, period_label="현�
         if boundary and boundary.get("near"):
             st.warning(boundary["message"])
 
+        # ── (v2026.05.22 Phase 12-⑥) Annex D Layer 0 선행 좌표 ──
+        proj = snap.get("projected") or {}
+        l0_info = snap.get("layer0") or {}
+        if proj.get("applied"):
+            dg = proj.get("delta_growth") or 0
+            di = proj.get("delta_inflation") or 0
+            st.markdown("---")
+            st.error(
+                f"**🟡 Annex D Layer 0 활성** ({l0_info.get('label', '')})\n\n"
+                f"📐 선행 좌표 (6~10주 후 예상):\n"
+                f"({snap['growth']:+.2f}, {snap['inflation']:+.2f}) "
+                f"→ ({proj['growth_proj']:+.2f}, {proj['inflation_proj']:+.2f}) "
+                f"**{proj['quadrant_proj']}**\n"
+                f"\nΔ 성장 {dg:+.2f} / 인플레 {di:+.2f}\n\n"
+                f"{proj.get('reason', '')}"
+            )
+        elif l0_info:
+            st.caption(
+                f"**🟢 Annex D Layer 0**: {l0_info.get('label', '')}"
+            )
+        # VIX 텀 inversion 단독 표시 (Layer 0 격발 안 됐어도 위험 신호)
+        if snap.get("vix_term_inverted"):
+            v3m = snap.get("vix3m")
+            st.warning(
+                f"⚠️ **VIX 텀 역전** (VIX3M/VIX = {v3m:.3f if v3m else 'N/A'}) "
+                "— 단기 변동성이 장기보다 높음. 위험회피 신호."
+            )
+
     # 컴포넌트 상세 (expander)
     with st.expander(f"🔬 {period_label} 컴포넌트 상세 (각 지표 점수 기여도)"):
         col_cg, col_ci = st.columns(2)
@@ -335,6 +410,96 @@ def render_quadrant_panel(target_date=None, period_avg=None, period_label="현�
                     f"{c['keyword']:>16s} | val={c['value']:>9.2f} | "
                     f"score={c['score']:+.2f} {sign}{bar} (w={c['weight']})"
                 )
+
+# ════════════════════════════════════════════════════════════════════
+# (v2026.05.22 Phase 12-⑥) Annex D 4단계 신호등 + Layer 0/1 매트릭스 패널
+# ════════════════════════════════════════════════════════════════════
+
+def _render_annex_d_panel(regime: dict):
+    """
+    🚦 Annex D 4단계 신호등 + Layer 0/1 매트릭스.
+    regime: run_regime() 결과 dict.
+    """
+    l0  = regime.get("layer0") or {}
+    l1  = regime.get("layer1") or {}
+    a4t = regime.get("annex_d_4tier") or {}
+    cutloss_mode = regime.get("cutloss_mode", "peacetime")
+
+    st.markdown("### 🚦 Annex D 4단계 신호등 (v2026.05.22)")
+
+    # 4단계 색상
+    tier_color = {
+        "Green":  "#28a745",
+        "Amber":  "#ffc107",
+        "Orange": "#fd7e14",
+        "Red":    "#dc3545",
+    }
+    tier = a4t.get("tier", "Green")
+    tier_label = a4t.get("label", "—")
+
+    # 메인 신호등 카드
+    col_main, col_mode = st.columns([3, 1])
+    with col_main:
+        st.markdown(
+            f"<div style='background:{tier_color.get(tier, '#888')}22; "
+            f"border-left: 5px solid {tier_color.get(tier, '#888')}; "
+            f"padding: 12px; border-radius: 4px;'>"
+            f"<h3 style='margin: 0; color: {tier_color.get(tier, '#888')};'>"
+            f"{tier_label}</h3></div>",
+            unsafe_allow_html=True,
+        )
+    with col_mode:
+        mode_color = "#28a745" if cutloss_mode == "peacetime" else "#fd7e14"
+        mode_text = "평시 30/20" if cutloss_mode == "peacetime" else "🛡️ 경계 25/15"
+        st.markdown(
+            f"<div style='background:{mode_color}22; padding:12px; "
+            f"border-radius:4px; text-align:center;'>"
+            f"<strong>§2-E 컷로스</strong><br>{mode_text}</div>",
+            unsafe_allow_html=True,
+        )
+
+    # Layer 0/1 매트릭스 (2열)
+    col_l0, col_l1 = st.columns(2)
+    with col_l0:
+        st.markdown(f"#### Layer 0 — 조기경보 ({l0.get('score', 0)}/4)")
+        st.caption("선행지표 6~10주 격발 — 매수 감속만 / 자산 매도 X")
+        for key, name, emoji in [
+            ("icsa",     "ICSA 4w MA",    "💼"),
+            ("nfci",     "NFCI Leverage", "💳"),
+            ("vix_term", "VIX3M / VIX",   "📈"),
+            ("indeed",   "Indeed YoY",    "🔍"),
+        ]:
+            d = l0.get(key, {})
+            t = d.get("triggered", 0)
+            mark = "🔴" if t else "🟢"
+            st.caption(f"{mark} **{emoji} {name}**: {d.get('reason', '—')}")
+
+    with col_l1:
+        st.markdown(f"#### Layer 1 — 확정판정 ({l1.get('score', 0)}/4)")
+        st.caption("동행 지표 — 자산 비중 변경 / §2-D 교전 수칙 격발")
+        for key, name, emoji in [
+            ("sahm",       "Sahm Rule ≥0.50",     "📊"),
+            ("hy",         "HY Spread ≥6.0%",     "💥"),
+            ("move",       "MOVE Index ≥130",     "🌊"),
+            ("qqq_sma120", "QQQ 120SMA 하향 5일", "📉"),
+        ]:
+            d = l1.get(key, {})
+            t = d.get("triggered", 0)
+            mark = "🔴" if t else "🟢"
+            v = d.get("value")
+            v_str = (f"{v:.2f}" if isinstance(v, (int, float))
+                     else str(v) if v else "—")
+            st.caption(f"{mark} **{emoji} {name}**: {v_str}")
+
+    # 4단계 안내
+    with st.expander("ℹ️ 4단계 신호등 행동 가이드"):
+        st.markdown("""
+- 🟢 **Green** (평시): v5.0 정상 운용, QLD 가속 허용, §2-E 컷로스 30/20
+- 🟡 **Amber** (조기경보): 신규 매수 50% 감속, 현금 buffer +5%, §2-E 컷로스 25/15 활성
+- 🟠 **Orange** (경계): 선발대(QQQ) 동결, QLD 신규 매수 중단, §2-D Yellow Light 행동
+- 🔴 **Red** (전시): §2-D 교전 수칙 정상 격발, 딥바이 프로토콜 우선
+        """)
+
 
 # ════════════════════════════════════════════════════════════════════
 # (v2026.05.01 Phase 9-⑧) 누적 회고 문서 패널
@@ -734,7 +899,16 @@ tab_now, tab_week, tab_month, tab_quarter, tab_year = st.tabs([
 
 with tab_now:
     # ══════════════════════════════════════════════
-    # (v4.8 Phase8⑤) 4분면 좌표 — 현재 시점
+    # (v2026.05.22 Phase 12-⑥) Annex D 4단계 신호등 + Layer 매트릭스
+    # ══════════════════════════════════════════════
+    try:
+        _render_annex_d_panel(regime)
+    except Exception as _ae:
+        st.error(f"Annex D 패널 오류: {_ae}")
+    st.markdown("---")
+
+    # ══════════════════════════════════════════════
+    # (v4.8 Phase8⑤) 4분면 좌표 — 현재 시점 + Layer 0 선행 좌표 화살표
     # ══════════════════════════════════════════════
     st.markdown("### 🛰️ 4분면 매크로 좌표 (현재 시점)")
     try:
