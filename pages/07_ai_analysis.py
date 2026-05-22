@@ -377,6 +377,49 @@ def _build_situation_context() -> str:
         # 4분면 모듈 미가동 시 무시 (기존 컨텍스트는 그대로)
         pass
 
+    # ── (v2026.05.22 Phase 12-⑦) Annex D Layer 0/1 + 4단계 신호등 ──
+    try:
+        l0  = regime.get("layer0") or {}
+        l1  = regime.get("layer1") or {}
+        a4t = regime.get("annex_d_4tier") or {}
+        cm  = regime.get("cutloss_mode", "peacetime")
+        ctx += (
+            f"\n\n[Annex D 4단계 신호등 — v2026.05.22]"
+            f"\n- 신호등: {a4t.get('label', a4t.get('tier', 'Green'))}"
+            f"\n- §2-E 컷로스 모드: {cm}"
+            f" ({'평시 30/20' if cm == 'peacetime' else '🛡️ 경계 25/15'})"
+            f"\n- Layer 0 (조기경보): {l0.get('label', '비활성')}"
+            f"  · ICSA  : {l0.get('icsa', {}).get('reason', '—')}"
+            f"  · NFCI  : {l0.get('nfci', {}).get('reason', '—')}"
+            f"  · VIX텀 : {l0.get('vix_term', {}).get('reason', '—')}"
+            f"  · Indeed: {l0.get('indeed', {}).get('reason', '—')}"
+            f"\n- Layer 1 (확정판정): {l1.get('label', '비활성')}"
+            f"  · Sahm: {l1.get('sahm', {}).get('value')} (격발 {l1.get('sahm', {}).get('triggered')})"
+            f"  · HY  : {l1.get('hy', {}).get('value')} (격발 {l1.get('hy', {}).get('triggered')})"
+            f"  · MOVE: {l1.get('move', {}).get('value')} (격발 {l1.get('move', {}).get('triggered')})"
+            f"  · QQQ_SMA120: {l1.get('qqq_sma120', {}).get('value')} (격발 {l1.get('qqq_sma120', {}).get('triggered')})"
+        )
+        # 선행 좌표 — get_quadrant_snapshot 재호출 (가볍기 때문에 안전)
+        try:
+            from analyzers.period_analytics import get_quadrant_snapshot as _gqs
+            _qs = _gqs(period_label="현재")
+            proj = _qs.get("projected") or {}
+            if proj.get("applied"):
+                ctx += (
+                    f"\n\n[4분면 선행 좌표 (6~10주 후 예상) — Phase 12-⑤]"
+                    f"\n- 현재: ({_qs['growth']:+.2f}, {_qs['inflation']:+.2f})"
+                    f"  → 예상: ({proj['growth_proj']:+.2f}, {proj['inflation_proj']:+.2f})"
+                    f"  {proj.get('quadrant_proj', '')}"
+                    f"\n- 사유: {proj.get('reason', '')}"
+                )
+            if _qs.get("vix_term_inverted"):
+                v3m = _qs.get("vix3m")
+                ctx += f"\n- ⚠️ VIX 텀 역전 (VIX3M/VIX = {v3m}) — 위험회피 신호"
+        except Exception:
+            pass
+    except Exception:
+        pass
+
     # ── (v2026.05.01 Phase 10-B/C) 함대 현재 상태 자동 주입 ──
     # portfolio_daily_state 최신 시점 기반 — AI가 매매 조언 시 비중·MDD·괴리·손익 모두 파악
     try:
@@ -440,10 +483,10 @@ def _build_situation_context() -> str:
     return ctx
 
 
-# ── 공통 시스템 프롬프트 (v2026.05.01 갱신 — Phase 10 함대 상태 통합) ──
+# ── 공통 시스템 프롬프트 (v2026.05.22 — Phase 12 Annex D Layer 0/1) ──
 SYSTEM_PROMPT = """당신은 크로노스 함대 투자 시스템의 AI 분석 참모입니다.
-방법론 기준: v2026.05.01 (handover + Phase 8 시간대 시각화 + 4분면 시스템
-+ 옵션 B 자산별 정밀 밴드 + Phase 10 함대 상태 일별 누적).
+방법론 기준: v2026.05.22 (handover + Phase 8 4분면 + 옵션 B 자산별 밴드 +
+Phase 10 함대 상태 + Phase 12 Annex D Layer 0/1 + 4단계 신호등).
 
 핵심 원칙:
 1. Fact(시스템 지표)와 Narrative(외부 인사이트)를 철저히 분리하라
@@ -452,6 +495,8 @@ SYSTEM_PROMPT = """당신은 크로노스 함대 투자 시스템의 AI 분석 �
 4. 한국어로 명확하고 간결하게 답변하라
 5. 불필요한 서론 없이 바로 핵심부터 말하라
 6. [함대 현재 상태] 섹션이 있으면 비중 괴리·MDD·미실현 손익을 매매 조언 시 반드시 활용
+7. [Annex D 4단계 신호등] 우선 확인 — Layer 0 활성 시 매수 감속 + §2-E 컷로스 25/15
+   강화. [4분면 선행 좌표] 예상 이동 방향을 의사결정에 반영하라.
 
 [포트폴리오 v5.0 목표 비중]
 QLD 20% / RSSB 20% / EDV 10% / CTA 10% / KMLM 10% / RSSY 10% / GDE 10% / AVUV 10%
