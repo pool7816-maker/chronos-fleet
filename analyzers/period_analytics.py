@@ -1240,12 +1240,86 @@ def map_quadrant_to_phase(quadrant: str, vix: Optional[float] = None,
     return {"primary": primary, "candidates": candidates}
 
 
+def compute_projected_quadrant(growth_now: Optional[float],
+                                 inflation_now: Optional[float],
+                                 layer0: Optional[dict] = None) -> dict:
+    """
+    (v2026.05.22 Phase 12-⑤) Annex D Layer 0 활성 시 6~10주 후 예상 좌표 추정.
+
+    Layer 0 각 지표가 격발되면 성장 축에 음(-) 패널티 적용:
+      ICSA   격발 → -0.4
+      NFCI   격발 → -0.3 (신용 경색 → 성장 둔화)
+      VIX 텀 격발 → -0.2 (시장 위험 회피 → 활동 둔화)
+      Indeed 격발 → -0.4
+    인플레 축은 영향 적음 (-0.1 미세 적용)
+
+    Args:
+        growth_now    : 현재 성장 점수
+        inflation_now : 현재 인플레 점수
+        layer0        : _judge_layer0_early_warning() 결과 dict (or None)
+
+    Returns:
+        {
+          "growth_proj":    float | None,
+          "inflation_proj": float | None,
+          "quadrant_proj":  str | None,
+          "delta_growth":   float,
+          "delta_inflation": float,
+          "applied":        bool,        # Layer 0 활성 여부
+          "weeks_ahead":    int,         # 6~10 (대표 8)
+          "reason":         str,
+        }
+    """
+    if growth_now is None or inflation_now is None:
+        return {"growth_proj": None, "inflation_proj": None, "quadrant_proj": None,
+                 "delta_growth": 0, "delta_inflation": 0, "applied": False,
+                 "weeks_ahead": 8, "reason": "현재 좌표 없음"}
+
+    if not layer0 or not layer0.get("active"):
+        return {"growth_proj": growth_now, "inflation_proj": inflation_now,
+                 "quadrant_proj": map_to_quadrant(growth_now, inflation_now),
+                 "delta_growth": 0, "delta_inflation": 0, "applied": False,
+                 "weeks_ahead": 8,
+                 "reason": "Layer 0 비활성 — 추세 유지 예상"}
+
+    # 각 지표별 패널티 적용
+    dg = 0.0
+    di = 0.0
+    reasons = []
+    if layer0.get("icsa", {}).get("triggered"):
+        dg -= 0.4
+        reasons.append("ICSA 노동↓")
+    if layer0.get("nfci", {}).get("triggered"):
+        dg -= 0.3
+        reasons.append("NFCI 신용경색")
+    if layer0.get("vix_term", {}).get("triggered"):
+        dg -= 0.2
+        di -= 0.1
+        reasons.append("VIX텀 위험회피")
+    if layer0.get("indeed", {}).get("triggered"):
+        dg -= 0.4
+        reasons.append("Indeed 고용↓")
+
+    growth_proj = round(max(-3.0, min(3.0, growth_now + dg)), 4)
+    inflation_proj = round(max(-3.0, min(3.0, inflation_now + di)), 4)
+    return {
+        "growth_proj":    growth_proj,
+        "inflation_proj": inflation_proj,
+        "quadrant_proj":  map_to_quadrant(growth_proj, inflation_proj),
+        "delta_growth":   round(dg, 4),
+        "delta_inflation": round(di, 4),
+        "applied":        True,
+        "weeks_ahead":    8,
+        "reason":         "6~10주 후 예상: " + " + ".join(reasons) if reasons else "Layer 0 격발 없음",
+    }
+
+
 def get_quadrant_snapshot(
     target_date: Optional[str] = None,
     period_avg: Optional[tuple[str, str]] = None,
     period_label: str = "현재",
 ) -> dict:
-    """4분면 좌표 + 8-Phase + 시각화에 필요한 모든 데이터 통합"""
+    """4분면 좌표 + 8-Phase + 시각화 + 선행 좌표 (v2026.05.22 Phase 12-⑤)"""
     g = compute_growth_score(target_date, period_avg)
     i = compute_inflation_score(target_date, period_avg)
 
@@ -1288,6 +1362,22 @@ def get_quadrant_snapshot(
     # 8-Phase 매핑
     phase_info = map_quadrant_to_phase(quadrant, vix, hy) if quadrant else {"primary": None, "candidates": []}
 
+    # (v2026.05.22 Phase 12-⑤) Layer 0 기반 선행 좌표 + VIX 텀 inversion
+    layer0_info = None
+    projected = None
+    vix3m_val = None
+    vix_term_inverted = False
+    try:
+        from analyzers.regime import _judge_layer0_early_warning
+        layer0_info = _judge_layer0_early_warning()
+        projected = compute_projected_quadrant(growth, inflation, layer0_info)
+        # VIX 텀 inversion 마커 (점 크기 보조)
+        if layer0_info.get("vix_term", {}).get("triggered"):
+            vix_term_inverted = True
+        vix3m_val = layer0_info.get("vix_term", {}).get("value")
+    except Exception:
+        pass
+
     return {
         "label": period_label,
         "growth": growth,
@@ -1306,6 +1396,11 @@ def get_quadrant_snapshot(
         "components_inflation": i["components"],
         "n_growth": g["n_used"],
         "n_inflation": i["n_used"],
+        # ── (v2026.05.22 Phase 12-⑤) 선행지표 통합 ──
+        "layer0":               layer0_info,        # Annex D Layer 0 매트릭스
+        "projected":            projected,          # 선행 좌표 (6~10주 후 예상)
+        "vix_term_inverted":    vix_term_inverted,  # VIX 텀 역전 마커
+        "vix3m":                vix3m_val,
     }
 
 
