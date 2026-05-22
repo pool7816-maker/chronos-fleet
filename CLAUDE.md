@@ -2,7 +2,7 @@
 
 ## 프로젝트 개요
 - Python/Streamlit 1.55 기반 투자 포트폴리오 관리 시스템
-- 방법론: `G:\내 드라이브\GitHub for Desktop\chronos_handover_v2026.05.08.md`
+- 방법론: `G:\내 드라이브\GitHub for Desktop\chronos_handover_v2026.05.22.md`
 - DB (공용): `G:\내 드라이브\chronos-fleet-db\chronos.db`
 
 ## 실행 환경
@@ -46,9 +46,11 @@
 - ❌ worktree 삭제 전 머지 확인 누락
 
 ### 최근 히스토리 참고
-- `1a2fa7f` Phase 11 — 투자일지/리뷰결산 신규 페이지 + 매매달력 정리 (2026-05-08)
-- `fd4fe7f` Phase 9-④⑤⑥⑦ — 시간 단위별 회고 평가 알고리즘 (2026-05-08)
-- `71f378d` Phase 10 — 함대 상태 일별 누적 + period_document 통합 (2026-05-08)
+- `b0fd934` Phase 12-⑧ — pages/09_ask.py 신규 💬 AI 참모 chat-style (2026-05-22)
+- `fd13370` Phase 12-⑥ — Annex D 4단계 신호등 + Layer 매트릭스 + 선행 좌표 화살표
+- `26ad61d` Phase 12-② — Layer 0/1 판정 + 4단계 신호등 (Annex D v2026.05.22)
+- `9e3be2f` Phase 12-① — Layer 0 데이터 수집 (ICSA/NFCI/Indeed/VIX3M)
+- `1a2fa7f` Phase 11 — 투자일지/리뷰결산 신규 페이지 (2026-05-08)
 
 ## 커밋 메시지 관례 (Korean)
 ```
@@ -71,11 +73,12 @@ Co-Authored-By: Claude Opus 4.7 <noreply@anthropic.com>
 - `analyzers/snapshot_engine.py` — Phase 9 누적 문서 엔진 (compute_period_aggregate, build_*_document, rebuild_recent)
 - `analyzers/portfolio_state.py` — Phase 10-B 함대 일별 자동 스냅샷 (auto_snapshot_portfolio_state)
 - `analyzers/market_review_reader.py` — Phase 11 G드라이브 멀티 PC reader
-- `pages/01_dashboard.py` — 메인 전황판 UI (5탭 + 4분면 + 누적 회고)
+- `pages/01_dashboard.py` — 메인 전황판 UI (5탭 + 4분면 + Annex D 4단계 패널 + 선행 좌표)
 - `pages/04_trades.py` — 매매달력 (2탭: 매매 입력 + 포트폴리오 현황 + 함대 시계열)
-- `pages/07_ai_analysis.py` — AI 분석 + 정보장교실 (fleet_state 자동 컨텍스트)
-- `pages/08_review_journal.py` — Phase 11 신규 (투자일지 + 리뷰결산)
-- `collect_all.py` — 매일 09/15 KST 자동 수집 + period_snapshot + portfolio_daily_state + period_document UPSERT
+- `pages/07_ai_analysis.py` — AI 분석 (Opus 4.7/Sonnet 4.6 + Layer 0/1 자동 컨텍스트)
+- `pages/08_review_journal.py` — Phase 11 (투자일지 + 리뷰결산)
+- `pages/09_ask.py` — **Phase 12-⑧ 신규 💬 AI 참모 chat-style** (multi-turn + 일지 자동 컨텍스트)
+- `collect_all.py` — 매일 09/15 KST 자동 수집 + VIX_TERM_RATIO + period_snapshot + portfolio_daily_state + period_document + early_warning_log UPSERT
 
 ## DB 테이블 (활성)
 - `regime_log`, `action_log`, `hysteresis_state`, `ammo_snapshot`, `factor_position`
@@ -83,7 +86,13 @@ Co-Authored-By: Claude Opus 4.7 <noreply@anthropic.com>
 - `manual_indicators`, `portfolio_holdings`, `trades`
 - **`period_snapshot`** (일별 4분면 + 거품), **`period_document`** (주/월/분기/연간 누적 회고)
 - **`portfolio_daily_state`** (일별 함대 자동 스냅샷)
+- **`early_warning_log`** (Phase 12 — Layer 0 조기경보 일별)
 - `external_intelligence` (미사용)
+
+## regime_log 신규 컬럼 (Phase 12 — v2026.05.22)
+- `layer0_score` (0~4) / `layer1_score` (0~4)
+- `light_4tier` (Green/Amber/Orange/Red)
+- `amber_first_seen` / `cutloss_mode` (peacetime/guarded)
 
 ## DROP된 테이블 (Phase 11)
 - ❌ `trade_journal` — G드라이브 시장 분석 폴더로 대체
@@ -99,4 +108,5 @@ Co-Authored-By: Claude Opus 4.7 <noreply@anthropic.com>
 5. `comparison` — 포트폴리오 vs BM
 6. `backtest` — 백테스트
 7. `ai analysis` — AI 분석 (Claude/Gemini 4모델 + fleet_state 자동 컨텍스트)
-8. **`review journal`** — Phase 11 신규 (📓 투자일지 + 📊 리뷰결산)
+8. **`review journal`** — Phase 11 (📓 투자일지 + 📊 리뷰결산)
+9. **`ask`** — **Phase 12-⑧ 신규 💬 AI 참모** (chat-style multi-turn + 시스템/함대/일지 자동 컨텍스트)
