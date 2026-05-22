@@ -218,32 +218,48 @@ def _judge_hysteresis(keyword: str, value: float, direction: str, tiers: list) -
 # ──────────────────────────────────────────────
 
 def _judge_vix_weather(vix: float | None, qqq_above_sma20: bool,
-                        qqq_above_sma60: bool) -> str:
+                        qqq_above_sma60: bool,
+                        layer0_active: int = 0) -> str:
     """
-    VIX 기상도를 판정한다. (순항/경계/태풍/반격)
+    VIX 기상도를 판정한다 (v2026.05.22 임계값 상향: 20/28/38/48).
+
+    🟢 cruise:        VIX < 20            — 평시 적립
+    🟡 caution:       VIX 20~28           — Layer 0 활성 시에만 듀얼 모멘텀 격발
+    🟠 danger:        VIX 28~38           — 전시 대비 (구 caution)
+    🔴 storm:         VIX 38~48           — 원칙적 신규 매수 중지
+    🚨 emergency:     VIX ≥ 48            — 딥바이 프로토콜 강제 검토
+    🔵 counterattack: 태풍 후 QQQ 20/60 돌파 + VIX < 20
 
     Args:
         vix            : 현재 VIX 값
         qqq_above_sma20: QQQ가 20일선 위에 있는지
         qqq_above_sma60: QQQ가 60일선 위에 있는지
+        layer0_active  : Annex D Layer 0 활성 여부 (0/1)
+                         caution(20~28) 단계는 Layer 0 활성 시에만 격발
 
     Returns:
-        "cruise" / "caution" / "storm" / "counterattack"
+        "cruise" / "caution" / "danger" / "storm" / "emergency" / "counterattack"
     """
     if vix is None:
         return "cruise"
 
-    # 반격: QQQ 20일/60일 돌파 + VIX 하락 중 (태풍 이후 복귀)
-    if qqq_above_sma20 and qqq_above_sma60 and vix < VIX_WEATHER["caution"]:
+    # 반격: QQQ 20일/60일 돌파 + VIX cruise 복귀 (태풍 이후)
+    if qqq_above_sma20 and qqq_above_sma60 and vix < VIX_WEATHER["cruise"]:
         prev_vix_state = _get_hysteresis("VIX")
         if prev_vix_state == "ACTIVE":
             return "counterattack"
 
-    if vix >= VIX_WEATHER["caution"]:   # 35 이상
+    if vix >= VIX_WEATHER["emergency"]:   # ≥ 48
+        return "emergency"
+    elif vix >= VIX_WEATHER["danger"]:    # 38~48
         return "storm"
-    elif vix >= VIX_WEATHER["cruise"]:  # 25~35
-        return "caution"
-    else:                                # 25 미만
+    elif vix >= VIX_WEATHER["caution"]:   # 28~38
+        return "danger"
+    elif vix >= VIX_WEATHER["cruise"]:    # 20~28
+        # v2026.05.22 신규: Layer 0 활성 시에만 caution 격발
+        # 비활성 시는 평시 룰 유지 (VIX 노이즈 가능성)
+        return "caution" if layer0_active else "cruise"
+    else:                                  # < 20
         return "cruise"
 
 
@@ -3238,18 +3254,23 @@ def run_regime() -> dict:
         else:
             hysteresis[kw] = "INACTIVE"
 
-    # ── ★ v4.0: VIX 기상도 판정 ───────────────
-    vix_weather = _judge_vix_weather(vix, qqq_above_sma20, qqq_above_sma60)
-
     # ── ★ v4.0: 거시 신호등 세분화 ────────────
     macro_light = _judge_macro_light(hy, sahm)
     # 대시보드 표시용으로 green/yellow_deep/yellow/red 그대로 사용
     # Annex D 판정에서 yellow_deep은 yellow로 집계
     macro_light_simple = "yellow" if macro_light == "yellow_deep" else macro_light
 
-    # ── ★ v2026.05.22 Phase 12: Annex D Layer 0/1 + 4단계 신호등 ─────
-    # Layer 0 조기경보 (4지표 매트릭스)
+    # ── ★ v2026.05.22 Phase 12: Annex D Layer 0 (VIX 기상도 직전 계산) ─
+    # Layer 0 결과는 VIX caution(20~28) 단계 격발 조건에 사용됨
     layer0 = _judge_layer0_early_warning()
+
+    # ── ★ v4.0 + v2026.05.22: VIX 기상도 판정 (Layer 0 교차) ─────
+    # caution 단계는 Layer 0 활성 시에만 격발 (VIX 단독 격발 방지)
+    vix_weather = _judge_vix_weather(
+        vix, qqq_above_sma20, qqq_above_sma60,
+        layer0_active=layer0["active"],
+    )
+
     # Layer 1 확정판정 (Sahm/HY/MOVE/QQQ_SMA120) — portfolio_etf 에서 직접 조회
     try:
         _con = sqlite3.connect(DB_PATH)
