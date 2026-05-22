@@ -189,38 +189,67 @@ def _render_quadrant_chart(growth, inflation, vix_weather, vol_strength,
             showlegend=False,
         ))
 
-    # ── (v2026.05.22 Phase 12-⑤⑥) Layer 0 활성 시 선행 좌표 화살표 ──
+    # ── (v2026.05.22 Phase 12-⑤⑥ + 보강) Layer 0 활성 시 선행 좌표 화살표 ──
+    # 보강:
+    #   ① 좌표값 텍스트 항상 표시 (hover 안 해도 보임)
+    #   ② 화살표 굵기 = Layer 0 score 강도 (1~4 격발 → 1.5~4.5)
+    #   ③ 분면 변경 시 화살표 색 적색 강조 (분면 유지 시 주황)
     if (projected and projected.get("applied")
             and projected.get("growth_proj") is not None):
         gp = projected["growth_proj"]
         ip = projected["inflation_proj"]
         dg = projected.get("delta_growth") or 0
         di = projected.get("delta_inflation") or 0
+        qp = projected.get("quadrant_proj")
+
+        # 현재 좌표가 어느 분면인지 (map_to_quadrant 결과)
+        q_now = None
+        if growth is not None and inflation is not None:
+            from analyzers.period_analytics import map_to_quadrant
+            q_now = map_to_quadrant(growth, inflation)
+        is_quadrant_change = (q_now != qp and qp is not None)
+
+        # 격발 강도 추정 — projected 의 reason 에서 격발 단어 개수로 추정
+        # (정확한 score 는 snap.layer0.score 인데 여기 전달 안 됨 → reason 카운트로)
+        n_triggered = sum(1 for kw in ["ICSA", "NFCI", "VIX텀", "Indeed"]
+                          if kw in (projected.get("reason") or ""))
+        arrow_width = 1.5 + max(0, n_triggered - 1) * 1.0   # 1격발=1.5, 4격발=4.5
+        arrow_color = ("rgba(220, 53, 69, 0.95)" if is_quadrant_change
+                       else "rgba(216, 90, 48, 0.85)")
+
         # 점선 화살표: 현재 → 예상
         fig.add_annotation(
             x=gp, y=ip, ax=growth, ay=inflation,
             xref="x", yref="y", axref="x", ayref="y",
-            showarrow=True, arrowhead=2, arrowsize=1.4, arrowwidth=2,
-            arrowcolor="rgba(216, 90, 48, 0.85)",
-            standoff=3,
+            showarrow=True, arrowhead=3, arrowsize=1.5,
+            arrowwidth=arrow_width,
+            arrowcolor=arrow_color,
+            standoff=4,
         )
-        # 예상 좌표 점 (열린 원)
+        # 예상 좌표 점 (열린 원, 분면 변경 시 빨강)
+        edge_proj = "#dc3545" if is_quadrant_change else "#D85A30"
+        text_proj_color = edge_proj
+        # ★ 좌표값 + 분면 항상 텍스트로 표시 (hover 안 해도)
+        proj_label = f"🔮 예상 ({gp:+.2f}, {ip:+.2f}) {qp or ''}"
+        if is_quadrant_change:
+            proj_label = f"⚠️ {proj_label} ← 분면 이동"
+
         fig.add_trace(go.Scatter(
             x=[gp], y=[ip],
             mode='markers+text',
             marker=dict(
                 size=size * 0.7,
-                color="rgba(255,255,255,0)",
-                line=dict(color="#D85A30", width=2, dash="dot"),
+                color="rgba(255,255,255,0.9)",
+                line=dict(color=edge_proj, width=2.5, dash="dot"),
                 symbol="circle",
             ),
-            text=[f"예상<br>({gp:+.2f}, {ip:+.2f})"],
-            textposition="bottom left",
-            textfont=dict(size=10, color="#D85A30"),
+            text=[proj_label],
+            textposition="bottom right",
+            textfont=dict(size=10, color=text_proj_color, family="Arial Black"),
             hovertemplate=(
                 f"<b>예상 좌표 (6~10주 후)</b><br>"
                 f"성장 Δ {dg:+.2f}, 인플레 Δ {di:+.2f}<br>"
-                f"분면: {projected.get('quadrant_proj')}<br>"
+                f"분면: {q_now} → {qp}<br>"
                 f"{projected.get('reason', '')}<extra></extra>"
             ),
             showlegend=False,
@@ -361,31 +390,62 @@ def render_quadrant_panel(target_date=None, period_avg=None, period_label="현�
         if boundary and boundary.get("near"):
             st.warning(boundary["message"])
 
-        # ── (v2026.05.22 Phase 12-⑥) Annex D Layer 0 선행 좌표 ──
+        # ── (v2026.05.22 Phase 12-⑥ + 보강) Annex D Layer 0 선행 좌표 + 분면 이동 + Phase 변화 ──
         proj = snap.get("projected") or {}
         l0_info = snap.get("layer0") or {}
+        q_now = snap.get("quadrant")
+        q_proj = proj.get("quadrant_proj")
+        is_quadrant_change = (
+            proj.get("applied") and q_proj and q_now and q_proj != q_now
+        )
+
         if proj.get("applied"):
             dg = proj.get("delta_growth") or 0
             di = proj.get("delta_inflation") or 0
             st.markdown("---")
-            st.error(
-                f"**🟡 Annex D Layer 0 활성** ({l0_info.get('label', '')})\n\n"
-                f"📐 선행 좌표 (6~10주 후 예상):\n"
-                f"({snap['growth']:+.2f}, {snap['inflation']:+.2f}) "
-                f"→ ({proj['growth_proj']:+.2f}, {proj['inflation_proj']:+.2f}) "
-                f"**{proj['quadrant_proj']}**\n"
-                f"\nΔ 성장 {dg:+.2f} / 인플레 {di:+.2f}\n\n"
-                f"{proj.get('reason', '')}"
-            )
+
+            # ⚠️ 분면 변경 예상 시 가장 강조 박스
+            if is_quadrant_change:
+                from analyzers.period_analytics import (
+                    map_quadrant_to_phase, QUADRANT_LABEL,
+                )
+                phase_now = snap.get("phase_primary")
+                phase_proj_info = map_quadrant_to_phase(q_proj, snap.get("vix"), snap.get("hy"))
+                phase_proj = phase_proj_info.get("primary", "—")
+                q_now_kr = QUADRANT_LABEL.get(q_now, q_now)
+                q_proj_kr = QUADRANT_LABEL.get(q_proj, q_proj)
+                st.error(
+                    f"### ⚠️ 분면 이동 경고 — 6~10주 후 예상\n"
+                    f"**{q_now} ({q_now_kr})** → **{q_proj} ({q_proj_kr})**\n\n"
+                    f"📐 좌표: ({snap['growth']:+.2f}, {snap['inflation']:+.2f}) "
+                    f"→ ({proj['growth_proj']:+.2f}, {proj['inflation_proj']:+.2f})\n"
+                    f"Δ 성장 **{dg:+.2f}** / 인플레 **{di:+.2f}**\n\n"
+                    f"🌀 8-Phase 변화: **{phase_now}** → **{phase_proj}**\n\n"
+                    f"🔍 격발 사유: {proj.get('reason', '')}\n\n"
+                    f"📊 Layer 0 상태: {l0_info.get('label', '')}"
+                )
+            else:
+                # 분면 동일 — 일반 정보 박스 (warning)
+                st.warning(
+                    f"**🟡 Annex D Layer 0 활성** ({l0_info.get('label', '')})\n\n"
+                    f"📐 선행 좌표 (6~10주 후, 분면 유지 예상):\n"
+                    f"({snap['growth']:+.2f}, {snap['inflation']:+.2f}) "
+                    f"→ ({proj['growth_proj']:+.2f}, {proj['inflation_proj']:+.2f}) "
+                    f"**{q_proj}**\n"
+                    f"\nΔ 성장 {dg:+.2f} / 인플레 {di:+.2f}\n\n"
+                    f"{proj.get('reason', '')}"
+                )
         elif l0_info:
             st.caption(
-                f"**🟢 Annex D Layer 0**: {l0_info.get('label', '')}"
+                f"**🟢 Annex D Layer 0**: {l0_info.get('label', '')}  |  "
+                f"선행 좌표 = 현재 좌표 (Layer 0 비활성)"
             )
         # VIX 텀 inversion 단독 표시 (Layer 0 격발 안 됐어도 위험 신호)
         if snap.get("vix_term_inverted"):
             v3m = snap.get("vix3m")
+            v3m_str = f"{v3m:.3f}" if isinstance(v3m, (int, float)) else "N/A"
             st.warning(
-                f"⚠️ **VIX 텀 역전** (VIX3M/VIX = {v3m:.3f if v3m else 'N/A'}) "
+                f"⚠️ **VIX 텀 역전** (VIX3M/VIX = {v3m_str}) "
                 "— 단기 변동성이 장기보다 높음. 위험회피 신호."
             )
 

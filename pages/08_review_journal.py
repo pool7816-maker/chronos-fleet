@@ -212,16 +212,11 @@ def _run_ai_review(period_type: str, period_key: str,
                     doc: dict, commander_review: Optional[dict],
                     model: str) -> str:
     """
-    AI 통합 회고 호출 — 시스템 회고 + 사령관 리뷰 + 함대 상태 종합.
+    AI 통합 회고 호출 (requests 직접 호출 — anthropic 의존성 X).
     """
     api_key = get_anthropic_key()
     if not api_key:
         return "❌ ANTHROPIC_API_KEY 가 secrets.json 에 없습니다."
-
-    try:
-        from anthropic import Anthropic
-    except Exception:
-        return "❌ anthropic 패키지 미설치 — `pip install anthropic` 필요."
 
     period_label_map = {
         "monthly":   "월간",
@@ -274,18 +269,40 @@ def _run_ai_review(period_type: str, period_key: str,
         "당신은 크로노스 함대 투자 시스템의 AI 분석 참모입니다. "
         "시스템 자동 데이터(객관)와 사령관 작성 리뷰(주관)을 모두 활용하여 "
         f"균형 있는 {label} 통합 회고를 한국어 markdown 으로 생성합니다. "
-        "방법론 기준: v2026.05.01."
+        "방법론 기준: v2026.05.22."
     )
 
     try:
-        client = Anthropic(api_key=api_key)
-        msg = client.messages.create(
-            model=model,
-            max_tokens=4000,
-            system=SYSTEM_PROMPT,
-            messages=[{"role": "user", "content": user_msg}],
+        import requests
+        headers = {
+            "x-api-key":         api_key,
+            "anthropic-version": "2023-06-01",
+            "content-type":      "application/json",
+        }
+        payload = {
+            "model":      model,
+            "max_tokens": 4000,
+            "system":     SYSTEM_PROMPT,
+            "messages":   [{"role": "user", "content": user_msg}],
+        }
+        resp = requests.post(
+            "https://api.anthropic.com/v1/messages",
+            headers=headers, json=payload, timeout=120,
         )
-        return msg.content[0].text if msg.content else "(빈 응답)"
+        resp.raise_for_status()
+        data = resp.json()
+        if data.get("content") and len(data["content"]) > 0:
+            return data["content"][0].get("text", "(빈 응답)")
+        return f"(빈 응답) — raw: {data}"
+    except requests.exceptions.Timeout:
+        return "⚠️ API 타임아웃 (120초). Sonnet 4.6 으로 재시도 권장."
+    except requests.exceptions.HTTPError as e:
+        try:
+            err = e.response.json()
+            return (f"❌ HTTP {e.response.status_code}: "
+                    f"{err.get('error', {}).get('message', str(err))}")
+        except Exception:
+            return f"❌ HTTP 오류: {e}"
     except Exception as e:
         return f"❌ API 호출 실패: {e}"
 

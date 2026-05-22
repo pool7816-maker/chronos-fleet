@@ -289,23 +289,47 @@ SYSTEM_PROMPT = """당신은 크로노스 함대 투자 시스템의 AI 참모�
 
 def _call_claude_chat(messages: list, model: str,
                        max_tokens: int = 3000) -> str:
-    """Anthropic API multi-turn 호출."""
+    """
+    Anthropic API multi-turn 호출 (requests 직접 호출 — 의존성 X).
+    07_ai_analysis.py _call_ai() 와 동일 패턴.
+    """
     api_key = get_anthropic_key()
     if not api_key:
         return "❌ ANTHROPIC_API_KEY 가 secrets.json 에 없습니다."
     try:
-        from anthropic import Anthropic
-    except Exception:
-        return "❌ anthropic 패키지 미설치. `pip install anthropic` 필요."
-    try:
-        client = Anthropic(api_key=api_key)
-        msg = client.messages.create(
-            model=model,
-            max_tokens=max_tokens,
-            system=SYSTEM_PROMPT,
-            messages=messages,
+        import requests
+        headers = {
+            "x-api-key":         api_key,
+            "anthropic-version": "2023-06-01",
+            "content-type":      "application/json",
+        }
+        payload = {
+            "model":      model,
+            "max_tokens": max_tokens,
+            "system":     SYSTEM_PROMPT,
+            "messages":   messages,
+        }
+        resp = requests.post(
+            "https://api.anthropic.com/v1/messages",
+            headers=headers,
+            json=payload,
+            timeout=120,
         )
-        return msg.content[0].text if msg.content else "(빈 응답)"
+        resp.raise_for_status()
+        data = resp.json()
+        if data.get("content") and len(data["content"]) > 0:
+            return data["content"][0].get("text", "(빈 응답)")
+        return f"(빈 응답) — raw: {data}"
+    except requests.exceptions.Timeout:
+        return "⚠️ API 타임아웃 (120초 초과). Opus 4.7 은 무거우니 Sonnet 4.6 도 시도해 보세요."
+    except requests.exceptions.HTTPError as e:
+        # API 모델 오류 (모델 ID 부정확 등) 진단 정보 노출
+        try:
+            err_detail = e.response.json()
+            return (f"❌ HTTP 오류 {e.response.status_code}: "
+                    f"{err_detail.get('error', {}).get('message', str(err_detail))}")
+        except Exception:
+            return f"❌ HTTP 오류: {e}"
     except Exception as e:
         return f"❌ API 호출 실패: {e}"
 
