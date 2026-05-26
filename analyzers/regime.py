@@ -3311,6 +3311,66 @@ def _judge_vix_move_joint(vix: float | None, move: float | None) -> dict:
     }
 
 
+def _compute_accumulation_split(holdings: dict) -> dict:
+    """
+    §2-A Step 1 (v2026.05.27 — 70/30 분산).
+    portfolio_etf 1M 수익률 기준 1위 70% + 2위 30% 배분.
+
+    1위 Max 도달 시 2위 70% + 3위 30% 순환.
+    1위/2위 동률 시 비중 미달 자산 우선.
+    """
+    from config import ACCUMULATION_SPLIT, PORTFOLIO_TICKERS
+    from database import get_connection as _gc
+
+    base_tickers = [p["ticker"] for p in PORTFOLIO_TICKERS]
+    target_map = {p["ticker"]: p["weight"] * 100 for p in PORTFOLIO_TICKERS}
+    max_map = {p["ticker"]: p.get("max", 0.40) * 100 for p in PORTFOLIO_TICKERS}
+
+    # 1M 수익률 시계열
+    con = _gc()
+    try:
+        rows = con.execute("""
+            SELECT ticker, ret_1m FROM portfolio_etf
+            WHERE date=(SELECT MAX(date) FROM portfolio_etf)
+            AND ticker IN ({})
+            AND ret_1m IS NOT NULL
+        """.format(",".join(["?"] * len(base_tickers))), base_tickers).fetchall()
+    except Exception:
+        rows = []
+    finally:
+        con.close()
+
+    if not rows:
+        return {"available": False, "reason": "ret_1m 데이터 없음"}
+
+    # 정렬: 1M 수익률 내림차순
+    sorted_rows = sorted(rows, key=lambda r: -(r[1] or -999))
+    # Max 도달 자산 제외 (현 비중 >= Max)
+    candidates = [
+        (t, ret) for t, ret in sorted_rows
+        if holdings.get(t, 0) < max_map.get(t, 100)
+    ]
+    if len(candidates) < 1:
+        return {"available": False, "reason": "모든 자산 Max 도달"}
+
+    rank1 = candidates[0]
+    rank2 = candidates[1] if len(candidates) >= 2 else None
+
+    return {
+        "available":   True,
+        "rank1":       {"ticker": rank1[0], "ret_1m": rank1[1],
+                         "pct": ACCUMULATION_SPLIT["rank1_pct"]},
+        "rank2":       {"ticker": rank2[0] if rank2 else None,
+                         "ret_1m": rank2[1] if rank2 else None,
+                         "pct": ACCUMULATION_SPLIT["rank2_pct"] if rank2 else 0},
+        "label": (
+            f"💰 적립 분산 (70/30) — 1위 {rank1[0]} ({rank1[1]:+.2f}%) 70% / "
+            f"2위 {rank2[0]} ({rank2[1]:+.2f}%) 30%" if rank2 else
+            f"💰 적립 — 1위 {rank1[0]} ({rank1[1]:+.2f}%) 100% (2위 없음)"
+        ),
+    }
+
+
 def _judge_panic_release(vix: float | None,
                            qqq_mdd: float | None) -> dict:
     """
@@ -3556,6 +3616,9 @@ def run_regime() -> dict:
     # ── ★ v2026.05.27 Phase 13-④: 패닉 해소 + 위기 알파 골든 시그널 ──
     panic_release = _judge_panic_release(vix, qqq_mdd)
     golden_signal = _judge_golden_signal(vix, qqq_mdd, crisis_scenario.get("type"))
+
+    # ── ★ v2026.05.27 Phase 13-⑥: §2-A Step 1 70/30 분산 적립 ──
+    accumulation_split = _compute_accumulation_split(holdings)
     # scenario_log 저장 (시나리오 신규 진입 또는 전환 시)
     try:
         if crisis_scenario.get("type"):
@@ -3826,6 +3889,7 @@ def run_regime() -> dict:
         "vix_move_joint":    vix_move_joint,     # §4-3
         "panic_release":     panic_release,      # §1 2순위 패닉 해소
         "golden_signal":     golden_signal,      # §2-D 위기 알파 골든
+        "accumulation_split": accumulation_split,  # §2-A Step 1 70/30
         "mdd_alert":         mdd_alert,          # ★ v4.0 (-15% 경보)
         "action_items":      action_items,
         "hysteresis":        hysteresis,
