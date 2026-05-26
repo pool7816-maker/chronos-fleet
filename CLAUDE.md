@@ -46,10 +46,11 @@
 - ❌ worktree 삭제 전 머지 확인 누락
 
 ### 최근 히스토리 참고
-- `b0fd934` Phase 12-⑧ — pages/09_ask.py 신규 💬 AI 참모 chat-style (2026-05-22)
-- `fd13370` Phase 12-⑥ — Annex D 4단계 신호등 + Layer 매트릭스 + 선행 좌표 화살표
-- `26ad61d` Phase 12-② — Layer 0/1 판정 + 4단계 신호등 (Annex D v2026.05.22)
-- `9e3be2f` Phase 12-① — Layer 0 데이터 수집 (ICSA/NFCI/Indeed/VIX3M)
+- `935cde9` Phase 13-⑧ — AI 컨텍스트 + SYSTEM_PROMPT v2026.05.27 (2026-05-27)
+- `06ddbb6` Phase 13-⑦ — Streamlit Crisis Type + §4-2/§4-3 + 골든 + 70/30
+- `a4b0b07` Phase 13-② — Crisis Type Classifier + scenario_log DB
+- `9c5404f` Phase 13-① — IWM/AGG + QQQ/SPY 30d derived + 임계 6종
+- `b0fd934` Phase 12-⑧ — pages/09_ask.py 신규 💬 AI 참모 (2026-05-22)
 - `1a2fa7f` Phase 11 — 투자일지/리뷰결산 신규 페이지 (2026-05-08)
 
 ## 커밋 메시지 관례 (Korean)
@@ -87,12 +88,12 @@ Co-Authored-By: Claude Opus 4.7 <noreply@anthropic.com>
 - **`period_snapshot`** (일별 4분면 + 거품), **`period_document`** (주/월/분기/연간 누적 회고)
 - **`portfolio_daily_state`** (일별 함대 자동 스냅샷)
 - **`early_warning_log`** (Phase 12 — Layer 0 조기경보 일별)
+- **`scenario_log`** (Phase 13 — Crisis Type 진입/전환 이력)
 - `external_intelligence` (미사용)
 
-## regime_log 신규 컬럼 (Phase 12 — v2026.05.22)
-- `layer0_score` (0~4) / `layer1_score` (0~4)
-- `light_4tier` (Green/Amber/Orange/Red)
-- `amber_first_seen` / `cutloss_mode` (peacetime/guarded)
+## regime_log 신규 컬럼
+**Phase 12 (v2026.05.22)**: `layer0_score / layer1_score / light_4tier / amber_first_seen / cutloss_mode`
+**Phase 13 (v2026.05.27)**: `scenario_type / panic_release / golden_signal / skew_divergence / vix_move_joint`
 
 ## DROP된 테이블 (Phase 11)
 - ❌ `trade_journal` — G드라이브 시장 분석 폴더로 대체
