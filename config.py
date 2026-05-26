@@ -105,6 +105,9 @@ MARKET_TICKERS = [
     {"keyword": "NDX",     "ticker": "^NDX",     "label_kr": "나스닥 100"},
     {"keyword": "INX",     "ticker": "^GSPC",    "label_kr": "S&P 500"},
     {"keyword": "RUT",     "ticker": "^RUT",     "label_kr": "러셀 2000"},
+    # v2026.05.27 Phase 13 — Crisis Type Classifier 용
+    {"keyword": "IWM",     "ticker": "IWM",      "label_kr": "Russell 2000 ETF (시나리오 판별)"},
+    {"keyword": "AGG",     "ticker": "AGG",      "label_kr": "총채권 ETF (시나리오 후속)"},
     {"keyword": "SOXX",    "ticker": "SOXX",     "label_kr": "필라델피아 반도체"},
     {"keyword": "USD/KRW", "ticker": "KRW=X",    "label_kr": "원달러 환율"},
     {"keyword": "DXY",     "ticker": "DX-Y.NYB", "label_kr": "달러 인덱스"},
@@ -560,6 +563,63 @@ LAYER1_THRESHOLDS = {
 # ──────────────────────────────────────────────
 # v2026.05.22 Phase 12 — §2-E 컷로스 조건부 임계값
 # ──────────────────────────────────────────────
+
+# ──────────────────────────────────────────────
+# v2026.05.27 Phase 13 — Crisis Type Classifier
+# ──────────────────────────────────────────────
+
+CRISIS_TYPE_THRESHOLDS = {
+    "qqq_mdd_trigger": -0.10,       # 격발 진입 (전 시나리오 공통)
+    # Type 1 (Systemic): 광범위 위기
+    "type1_spy_mdd":   -0.10,
+    "type1_iwm_mdd":   -0.10,
+    # Type 2 (TechSolo): 빅테크 단독 + QQQ/SPY 30d 비율 -3%
+    "type2_qqq_mdd":   -0.15,
+    "type2_spy_mdd_max": -0.10,     # SPY MDD > -10% (즉 -10% 미만)
+    "type2_qqq_spy_30d": -0.03,
+    # Type 3 = 위 둘 다 미충족 (Mixed, 가장 위험 — 매수 보류)
+}
+
+# v2026.05.27 — §4-2 SKEW Divergence Auto-Action
+SKEW_DIVERGENCE = {
+    "skew_trigger":  140,           # SKEW ≥ 140
+    "vix_max":       20,            # VIX < 20
+    "settle_days":   3,             # 3일 안착
+    "skew_release":  130,
+    "vix_release":   25,
+}
+
+# v2026.05.27 — §4-3 VIX + MOVE Joint Defense
+VIX_MOVE_JOINT = {
+    "vix_trigger":   30,
+    "move_trigger":  115,
+    "settle_days":   3,
+    "auto_release_days": 60,        # 60일 후 자동 해제
+    "vix_early_release":  25,
+    "move_early_release": 110,
+    "qld_reduce_pct": 0.50,         # QLD 비중 50% 축소
+}
+
+# v2026.05.27 — 패닉 해소 격발 (Bullish Re-entry)
+PANIC_RELEASE = {
+    "vix_threshold":     26,
+    "settle_days":       3,         # 3일 안착
+    "fast_track_mdd":    -0.10,     # MDD < -10% 시 즉시 격발 (대기 불요)
+}
+
+# v2026.05.27 — 위기 알파 골든 시그널
+GOLDEN_SIGNAL = {
+    "vix_max":       26,
+    "mdd_max":       -0.10,
+    "qld_inject_pct": 0.50,         # SGOV 풀 50% QLD 즉시 투하
+    "allowed_types": ("Type1_Systemic", "Type2_TechSolo"),
+}
+
+# v2026.05.27 — §2-A Step 1 70/30 분산
+ACCUMULATION_SPLIT = {
+    "rank1_pct": 0.70,
+    "rank2_pct": 0.30,
+}
 
 CUTLOSS_THRESHOLDS = {
     # 평시 모드 (Annex D 신호등 = Green): QQQ 60/120일선 컷로스

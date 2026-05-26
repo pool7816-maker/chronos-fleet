@@ -360,6 +360,39 @@ def collect_all(save_to_db: bool = True) -> dict:
         except Exception as _e3m:
             print(f"  [RSP_SPY_3M_CHANGE] 계산 실패: {_e3m}")
 
+    # ── 5-E. (v2026.05.27 Phase 13-①) QQQ/SPY 30거래일 비율 변화율 ──
+    # Crisis Type Classifier — Type 2 TechSolo 판별 (QQQ/SPY 30d < -3%)
+    try:
+        from analyzers.bubble_zscore import _get_monthly_history
+        # portfolio_etf 시계열 — 30거래일 전 vs 현재 QQQ/SPY 비율 변화율
+        from database import get_connection as _gc
+        _con = _gc()
+        rows = _con.execute("""
+            SELECT date, ticker, price FROM portfolio_etf
+            WHERE ticker IN ('QQQ', 'SPY')
+            AND date >= date('now', '-60 days')
+            ORDER BY date ASC
+        """).fetchall()
+        _con.close()
+        # 날짜별 dict 빌드
+        ratios = {}
+        by_date = {}
+        for d, t, p in rows:
+            by_date.setdefault(d, {})[t] = p
+        for d, p in by_date.items():
+            if "QQQ" in p and "SPY" in p and p["SPY"] > 0:
+                ratios[d] = p["QQQ"] / p["SPY"]
+        if len(ratios) >= 30:
+            dates_sorted = sorted(ratios.keys())
+            cur_v = ratios[dates_sorted[-1]]
+            ago_v = ratios[dates_sorted[-30]]
+            if ago_v > 0:
+                qqq_spy_30d = round((cur_v - ago_v) / ago_v * 100, 2)
+                yahoo_data["QQQ_SPY_30D_CHANGE"] = {"price": qqq_spy_30d, "daily": None}
+                print(f"  QQQ/SPY 30d 비율 변화율: {qqq_spy_30d:+.2f}%")
+    except Exception as _e_qs:
+        print(f"  [QQQ_SPY_30D_CHANGE] 계산 실패: {_e_qs}")
+
     # ── 5-D. (v2026.05.22 Phase 12) VIX 텀스트럭처 (VIX3M / VIX) ──
     # Annex D Layer 0 ③ — < 1.00 (5거래일 연속 역전) 시 격발
     try:
