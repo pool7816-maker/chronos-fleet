@@ -399,6 +399,32 @@ def _build_situation_context() -> str:
             f"  · MOVE: {l1.get('move', {}).get('value')} (격발 {l1.get('move', {}).get('triggered')})"
             f"  · QQQ_SMA120: {l1.get('qqq_sma120', {}).get('value')} (격발 {l1.get('qqq_sma120', {}).get('triggered')})"
         )
+        # ── (v2026.05.27 Phase 13-⑧) Crisis Type + §4-2/§4-3 + 골든 + 70/30 ──
+        cs = regime.get("crisis_scenario") or {}
+        sd = regime.get("skew_divergence") or {}
+        vm = regime.get("vix_move_joint") or {}
+        gs = regime.get("golden_signal") or {}
+        pr = regime.get("panic_release") or {}
+        accu = regime.get("accumulation_split") or {}
+        ctx += (
+            f"\n\n[v2026.05.27 Phase 13 신규 룰]"
+            f"\n- 🎯 Crisis Type: {cs.get('label', '—')}"
+            + (f"  (QQQ {(cs.get('qqq_mdd') or 0)*100:+.1f}% / "
+               f"SPY {(cs.get('spy_mdd') or 0)*100:+.1f}% / "
+               f"IWM {(cs.get('iwm_mdd') or 0)*100:+.1f}%)" if cs.get("type") else "")
+            + f"\n- §4-2 SKEW Divergence: {sd.get('label', '—')}"
+            + f"\n- §4-3 VIX+MOVE Joint: {vm.get('label', '—')}"
+            + f"\n- 위기 알파 골든 시그널: {gs.get('label', '—')}"
+            + f"\n- 패닉 해소 격발: {pr.get('label', '—')}"
+        )
+        if accu.get("available"):
+            r1 = accu.get("rank1") or {}
+            r2 = accu.get("rank2") or {}
+            ctx += (
+                f"\n- §2-A 적립 (70/30): 1위 {r1.get('ticker')} "
+                f"({r1.get('ret_1m', 0):+.2f}%) 70% / "
+                f"2위 {r2.get('ticker', '—')} ({(r2.get('ret_1m') or 0):+.2f}%) 30%"
+            )
         # 선행 좌표 — get_quadrant_snapshot 재호출 (가볍기 때문에 안전)
         try:
             from analyzers.period_analytics import get_quadrant_snapshot as _gqs
@@ -483,10 +509,10 @@ def _build_situation_context() -> str:
     return ctx
 
 
-# ── 공통 시스템 프롬프트 (v2026.05.22 — Phase 12 Annex D Layer 0/1) ──
+# ── 공통 시스템 프롬프트 (v2026.05.27 — Phase 13 Crisis Type + §4-2/§4-3) ──
 SYSTEM_PROMPT = """당신은 크로노스 함대 투자 시스템의 AI 분석 참모입니다.
-방법론 기준: v2026.05.22 (handover + Phase 8 4분면 + 옵션 B 자산별 밴드 +
-Phase 10 함대 상태 + Phase 12 Annex D Layer 0/1 + 4단계 신호등).
+방법론 기준: v2026.05.27 (Phase 8 4분면 + Phase 10 함대 + Phase 12 Annex D
+Layer 0/1 + Phase 13 Crisis Type Classifier + §4-2 SKEW + §4-3 VIX+MOVE).
 
 핵심 원칙:
 1. Fact(시스템 지표)와 Narrative(외부 인사이트)를 철저히 분리하라
@@ -497,6 +523,13 @@ Phase 10 함대 상태 + Phase 12 Annex D Layer 0/1 + 4단계 신호등).
 6. [함대 현재 상태] 섹션이 있으면 비중 괴리·MDD·미실현 손익을 매매 조언 시 반드시 활용
 7. [Annex D 4단계 신호등] 우선 확인 — Layer 0 활성 시 매수 감속 + §2-E 컷로스 25/15
    강화. [4분면 선행 좌표] 예상 이동 방향을 의사결정에 반영하라.
+8. [v2026.05.27 신규] Crisis Type 분기 의무:
+   · Type 1 (Systemic): 광범위 위기 → 정상 격발
+   · Type 2 (TechSolo): 빅테크 단독 → GLD/TLT/EDV 우선 매도 + QQQ 가속 진입
+   · Type 3 (Mixed): 모호 → 매수 보류 + SGOV 100% (백테 6회 100% 손실 회피)
+   골든 시그널 격발 시 SGOV 50% → QLD 즉시 투하 권고.
+   §4-2/§4-3 발동 시 즉시 안내. 단독 VIX 매도 트리거 절대 금지 (AND 조건 필수).
+   §2-A 적립 권고는 항상 70/30 분산 (1위 70% + 2위 30%)으로 제시.
 
 [포트폴리오 v5.0 목표 비중]
 QLD 20% / RSSB 20% / EDV 10% / CTA 10% / KMLM 10% / RSSY 10% / GDE 10% / AVUV 10%

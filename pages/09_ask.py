@@ -93,6 +93,29 @@ def _build_system_context() -> str:
     )
     parts.append(f"[Layer 1] {l1.get('label', '—')}")
 
+    # v2026.05.27 Phase 13 — Crisis Type + §4-2/§4-3 + 골든 + 70/30
+    cs = r.get("crisis_scenario") or {}
+    sd = r.get("skew_divergence") or {}
+    vm = r.get("vix_move_joint") or {}
+    gs = r.get("golden_signal") or {}
+    pr = r.get("panic_release") or {}
+    accu = r.get("accumulation_split") or {}
+    parts.append(
+        f"[Phase 13 신규]\n"
+        f"  · 🎯 Crisis Type: {cs.get('label', '—')}\n"
+        f"  · §4-2 SKEW Divergence: {sd.get('label', '—')}\n"
+        f"  · §4-3 VIX+MOVE Joint:  {vm.get('label', '—')}\n"
+        f"  · ⚡ 위기 알파 골든:    {gs.get('label', '—')}\n"
+        f"  · 🟢 패닉 해소:         {pr.get('label', '—')}"
+    )
+    if accu.get("available"):
+        r1 = accu.get("rank1") or {}
+        r2 = accu.get("rank2") or {}
+        parts.append(
+            f"  · §2-A 적립 (70/30): 1위 {r1.get('ticker')} ({r1.get('ret_1m', 0):+.2f}%) "
+            f"70% / 2위 {r2.get('ticker', '—')} ({(r2.get('ret_1m') or 0):+.2f}%) 30%"
+        )
+
     # 4분면 좌표 + 선행 좌표
     if q.get("growth") is not None:
         parts.append(
@@ -315,7 +338,10 @@ SYSTEM_PROMPT = """당신은 크로노스 함대 투자 시스템의 AI 참모�
 3. 매매 조언 시 §2-A 적립 룰 + Annex D 4단계 + 컷로스 모드 모두 반영
 4. 답변에 사용한 핵심 데이터(수치)는 반드시 인용
 5. 불필요한 서론 없이 바로 본론
-6. 사령관 작성 일지가 있으면 사령관 의도와 시스템 데이터 차이/일치 분석"""
+6. 사령관 작성 일지가 있으면 사령관 의도와 시스템 데이터 차이/일치 분석
+7. [v2026.05.27] Crisis Type 분기 의무 (Type 1 정상 / Type 2 QQQ 가속 + 안전자산 매도 /
+   Type 3 매수 보류). 골든 시그널 격발 시 SGOV 50% → QLD 권고.
+   §2-A 적립 권고는 항상 70/30 분산 (1위 70% + 2위 30%) 형식으로."""
 
 
 def _call_claude_chat(messages: list, model: str,
