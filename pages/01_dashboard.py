@@ -583,6 +583,97 @@ def _render_annex_d_panel(regime: dict):
 
 
 # ════════════════════════════════════════════════════════════════════
+# (v2026.05.27 Phase 13-⑦) 시나리오 카드 + §4-2/§4-3 + 골든/패닉 + 70/30
+# ════════════════════════════════════════════════════════════════════
+
+def _render_phase13_panel(regime: dict):
+    """
+    Phase 13 신규 패널:
+      🎯 Crisis Type Classifier (Type 1/2/3)
+      🟡 §4-2 SKEW Divergence / 🔴 §4-3 VIX+MOVE Joint Defense
+      ⚡ 위기 알파 골든 시그널 / 🟢 패닉 해소 격발
+      💰 §2-A Step 1 70/30 분산 적립
+    """
+    cs = regime.get("crisis_scenario") or {}
+    sd = regime.get("skew_divergence") or {}
+    vm = regime.get("vix_move_joint") or {}
+    gs = regime.get("golden_signal") or {}
+    pr = regime.get("panic_release") or {}
+    accu = regime.get("accumulation_split") or {}
+
+    st.markdown("### 🎯 v2026.05.27 신규 룰 — Crisis Type + §4-2/§4-3 + 골든")
+
+    # ── Crisis Type 카드 ──
+    ttype = cs.get("type")
+    if ttype:
+        type_color = {
+            "Type1_Systemic":  "#dc3545",   # 빨강
+            "Type2_TechSolo":  "#fd7e14",   # 주황
+            "Type3_Mixed":     "#6c757d",   # 회색 (가장 위험 — 매수 보류)
+        }.get(ttype, "#888")
+        st.markdown(
+            f"<div style='background:{type_color}22; border-left:5px solid {type_color}; "
+            f"padding:10px; border-radius:4px;'>"
+            f"<strong>{cs.get('label', ttype)}</strong><br>"
+            f"<small>QQQ {(cs.get('qqq_mdd') or 0)*100:+.1f}% / "
+            f"SPY {(cs.get('spy_mdd') or 0)*100:+.1f}% / "
+            f"IWM {(cs.get('iwm_mdd') or 0)*100:+.1f}% / "
+            f"QQQ-SPY 30d {(cs.get('qqq_spy_30d') or 0)*100:+.2f}%</small>"
+            f"</div>",
+            unsafe_allow_html=True,
+        )
+    else:
+        st.caption(
+            f"🟢 Crisis Type: 격발 미진입 (QQQ MDD > -10%) | "
+            f"SPY MDD {(cs.get('spy_mdd') or 0)*100:+.1f}% / "
+            f"IWM MDD {(cs.get('iwm_mdd') or 0)*100:+.1f}%"
+        )
+
+    # ── 골든 시그널 (격발 시 강조) ──
+    if gs.get("triggered"):
+        st.error(f"⚡ **위기 알파 골든 시그널 격발** — {gs.get('label', '')}\n\n"
+                 f"행동: SGOV 통합 풀의 {gs.get('qld_inject', 0)*100:.0f}% → QLD 즉시 투하")
+    # ── 패닉 해소 (격발 시 정보) ──
+    if pr.get("triggered") and pr.get("qqq_mdd") and pr["qqq_mdd"] < -0.10:
+        st.info(f"🟢 **패닉 해소 격발 (MDD<-10% 시)** — {pr.get('label', '')}")
+
+    # ── §4-2 + §4-3 카드 (2열) ──
+    c1, c2 = st.columns(2)
+    with c1:
+        if sd.get("active"):
+            st.warning(f"**§4-2 SKEW Divergence 발동**\n\n{sd.get('label', '')}\n\n"
+                       f"행동: " + " / ".join(sd.get("action", [])))
+        else:
+            st.caption(f"§4-2 SKEW Divergence: {sd.get('label', '—')}")
+    with c2:
+        if vm.get("active"):
+            st.error(f"**§4-3 VIX+MOVE Joint Defense 발동**\n\n{vm.get('label', '')}\n\n"
+                     f"행동: " + " / ".join(vm.get("action", [])))
+        else:
+            st.caption(f"§4-3 VIX+MOVE Joint: {vm.get('label', '—')}")
+
+    # ── 70/30 분산 적립 ──
+    if accu.get("available"):
+        st.markdown("#### 💰 §2-A Step 1 적립 지시서 (70/30 분산)")
+        r1 = accu.get("rank1") or {}
+        r2 = accu.get("rank2") or {}
+        ac1, ac2 = st.columns(2)
+        with ac1:
+            st.metric(f"1위 {r1.get('ticker', '—')}",
+                       f"{r1.get('pct', 0)*100:.0f}%",
+                       delta=f"1M {r1.get('ret_1m', 0):+.2f}%")
+        with ac2:
+            if r2.get("ticker"):
+                st.metric(f"2위 {r2.get('ticker', '—')}",
+                           f"{r2.get('pct', 0)*100:.0f}%",
+                           delta=f"1M {r2.get('ret_1m', 0):+.2f}%")
+            else:
+                st.metric("2위", "—", delta="없음")
+    elif accu.get("reason"):
+        st.caption(f"💰 적립 분산: {accu['reason']}")
+
+
+# ════════════════════════════════════════════════════════════════════
 # (v2026.05.01 Phase 9-⑧) 누적 회고 문서 패널
 # period_document 카드 — 주/월/분기/연간 탭 공통 사용
 # ════════════════════════════════════════════════════════════════════
@@ -986,6 +1077,13 @@ with tab_now:
         _render_annex_d_panel(regime)
     except Exception as _ae:
         st.error(f"Annex D 패널 오류: {_ae}")
+    st.markdown("---")
+
+    # ── (v2026.05.27 Phase 13-⑦) Crisis Type + §4-2/§4-3 + 골든 + 70/30 ──
+    try:
+        _render_phase13_panel(regime)
+    except Exception as _pe:
+        st.error(f"Phase 13 패널 오류: {_pe}")
     st.markdown("---")
 
     # ══════════════════════════════════════════════
