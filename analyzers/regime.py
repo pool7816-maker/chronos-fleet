@@ -3311,6 +3311,70 @@ def _judge_vix_move_joint(vix: float | None, move: float | None) -> dict:
     }
 
 
+def _judge_panic_release(vix: float | None,
+                           qqq_mdd: float | None) -> dict:
+    """
+    패닉 해소 격발 — Bullish Re-entry (§1 2순위, v2026.05.27).
+    VIX < 26 (3일 안착) + (MDD < -10% 시 즉시격발 / 아니면 3일 대기)
+    """
+    from config import PANIC_RELEASE as T
+    if vix is None:
+        return {"triggered": 0, "label": "데이터 부족"}
+
+    vix_settled = _count_settled_days(
+        "VIX", lambda v: v < T["vix_threshold"], max_days=10,
+    )
+    # 즉시 격발: MDD < -10%
+    fast_track = (qqq_mdd is not None and qqq_mdd < T["fast_track_mdd"]
+                  and vix < T["vix_threshold"])
+    normal = vix_settled >= T["settle_days"]
+    triggered = fast_track or normal
+    return {
+        "triggered":   1 if triggered else 0,
+        "vix":         vix,
+        "vix_settled": vix_settled,
+        "qqq_mdd":     qqq_mdd,
+        "fast_track":  fast_track,
+        "label": (
+            f"🟢 패닉 해소 격발 — VIX {vix:.1f} (안착 {vix_settled}d) "
+            + ("즉시격발 (MDD<-10%)" if fast_track else "3일 안착 통과") if triggered else
+            f"🟡 패닉 해소 미격발 — VIX {vix:.1f} 안착 {vix_settled}d/{T['settle_days']}d"
+        ),
+    }
+
+
+def _judge_golden_signal(vix: float | None,
+                           qqq_mdd: float | None,
+                           scenario_type: str | None) -> dict:
+    """
+    위기 알파 골든 시그널 (§2-D, v2026.05.27).
+    VIX<26 AND MDD<-10% AND scenario_type in (Type 1, Type 2)
+    → SGOV 풀 50% QLD 즉시 투하 (본대 가속).
+    """
+    from config import GOLDEN_SIGNAL as T
+    if vix is None or qqq_mdd is None:
+        return {"triggered": 0, "label": "데이터 부족"}
+
+    cond_vix = vix < T["vix_max"]
+    cond_mdd = qqq_mdd < T["mdd_max"]
+    cond_type = scenario_type in T["allowed_types"]
+    triggered = cond_vix and cond_mdd and cond_type
+
+    return {
+        "triggered":     1 if triggered else 0,
+        "vix":           vix,
+        "qqq_mdd":       qqq_mdd,
+        "scenario_type": scenario_type,
+        "qld_inject":    T["qld_inject_pct"],
+        "label": (
+            f"⚡ 골든 시그널 격발 — SGOV 풀 50% QLD 즉시 투하 "
+            f"(VIX {vix:.1f}/MDD {qqq_mdd*100:+.1f}%/{scenario_type})"
+            if triggered else
+            f"🟡 골든 시그널 미격발 — VIX<26:{cond_vix} / MDD<-10%:{cond_mdd} / Type1·2:{cond_type}"
+        ),
+    }
+
+
 def _classify_crisis_type(qqq_mdd: float | None) -> dict:
     """
     Crisis Type Classifier (§2-D v2026.05.27).
@@ -3488,6 +3552,10 @@ def run_regime() -> dict:
 
     # ── ★ v2026.05.27 Phase 13-②: Crisis Type Classifier ──
     crisis_scenario = _classify_crisis_type(qqq_mdd)
+
+    # ── ★ v2026.05.27 Phase 13-④: 패닉 해소 + 위기 알파 골든 시그널 ──
+    panic_release = _judge_panic_release(vix, qqq_mdd)
+    golden_signal = _judge_golden_signal(vix, qqq_mdd, crisis_scenario.get("type"))
     # scenario_log 저장 (시나리오 신규 진입 또는 전환 시)
     try:
         if crisis_scenario.get("type"):
@@ -3756,6 +3824,8 @@ def run_regime() -> dict:
         "crisis_scenario":   crisis_scenario,    # Type 1/2/3 + 데이터
         "skew_divergence":   skew_divergence,    # §4-2
         "vix_move_joint":    vix_move_joint,     # §4-3
+        "panic_release":     panic_release,      # §1 2순위 패닉 해소
+        "golden_signal":     golden_signal,      # §2-D 위기 알파 골든
         "mdd_alert":         mdd_alert,          # ★ v4.0 (-15% 경보)
         "action_items":      action_items,
         "hysteresis":        hysteresis,
