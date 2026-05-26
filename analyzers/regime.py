@@ -3211,6 +3211,106 @@ def _calc_mdd_52w(ticker: str) -> float | None:
     return round((prices[-1] - peak) / peak, 4)
 
 
+def _count_settled_days(keyword: str, condition_fn, max_days: int = 10) -> int:
+    """
+    최근 max_days 영업일 시계열 가져와서 condition_fn(value)==True 인
+    *연속* 일수 반환 (최신부터 거꾸로). market_indicators 시계열 사용.
+    """
+    from database import get_connection as _gc
+    con = _gc()
+    try:
+        rows = con.execute("""
+            SELECT date, value FROM market_indicators
+            WHERE keyword=? AND value IS NOT NULL
+            ORDER BY date DESC LIMIT ?
+        """, (keyword, max_days)).fetchall()
+    except Exception:
+        return 0
+    finally:
+        con.close()
+    consec = 0
+    for _, v in rows:
+        if condition_fn(v):
+            consec += 1
+        else:
+            break
+    return consec
+
+
+def _judge_skew_divergence(skew: float | None, vix: float | None) -> dict:
+    """
+    §4-2 SKEW Divergence Auto-Action (v2026.05.27).
+    SKEW ≥ 140 AND VIX < 20 (3일 안착) → 격발
+    """
+    from config import SKEW_DIVERGENCE as T
+    if skew is None or vix is None:
+        return {"active": 0, "label": "데이터 부족", "skew": skew, "vix": vix}
+
+    skew_settled = _count_settled_days(
+        "SKEW", lambda v: v >= T["skew_trigger"], max_days=10,
+    )
+    vix_settled = _count_settled_days(
+        "VIX", lambda v: v < T["vix_max"], max_days=10,
+    )
+    active = (skew_settled >= T["settle_days"]
+              and vix_settled >= T["settle_days"])
+
+    return {
+        "active":       1 if active else 0,
+        "skew":         skew,
+        "vix":          vix,
+        "skew_settled": skew_settled,
+        "vix_settled":  vix_settled,
+        "label": (
+            f"🟡 §4-2 발동 — SKEW {skew:.0f} 안착 {skew_settled}d / "
+            f"VIX {vix:.1f} 안착 {vix_settled}d" if active else
+            f"🟢 §4-2 미발동 — SKEW {skew:.0f}/VIX {vix:.1f}"
+        ),
+        "action": [
+            "QLD 신규 매수 중단", "QLD 컷로스 임계 60d → 20d 타이트닝",
+            "신규 적립 50% SGOV 파킹",
+        ] if active else [],
+    }
+
+
+def _judge_vix_move_joint(vix: float | None, move: float | None) -> dict:
+    """
+    §4-3 VIX + MOVE Joint Defense Trigger (v2026.05.27).
+    VIX > 30 AND MOVE > 115 (3일 안착) → QLD 50% 축소 + 60일 SGOV 파킹
+    """
+    from config import VIX_MOVE_JOINT as T
+    if vix is None or move is None:
+        return {"active": 0, "label": "데이터 부족", "vix": vix, "move": move}
+
+    vix_settled = _count_settled_days(
+        "VIX", lambda v: v > T["vix_trigger"], max_days=10,
+    )
+    move_settled = _count_settled_days(
+        "MOVE", lambda v: v > T["move_trigger"], max_days=10,
+    )
+    active = (vix_settled >= T["settle_days"]
+              and move_settled >= T["settle_days"])
+
+    return {
+        "active":       1 if active else 0,
+        "vix":          vix,
+        "move":         move,
+        "vix_settled":  vix_settled,
+        "move_settled": move_settled,
+        "qld_reduce":   T["qld_reduce_pct"],
+        "label": (
+            f"🔴 §4-3 발동 — VIX {vix:.1f} 안착 {vix_settled}d + "
+            f"MOVE {move:.0f} 안착 {move_settled}d / QLD 50% 축소" if active else
+            f"🟢 §4-3 미발동 — VIX {vix:.1f}/MOVE {move:.0f}"
+        ),
+        "action": [
+            f"QLD 50% 즉시 축소 → SGOV 통합 풀",
+            "적립금 60일 SGOV 파킹",
+            "조기 해제: VIX<25 AND MOVE<110",
+        ] if active else [],
+    }
+
+
 def _classify_crisis_type(qqq_mdd: float | None) -> dict:
     """
     Crisis Type Classifier (§2-D v2026.05.27).
@@ -3381,6 +3481,10 @@ def run_regime() -> dict:
     # ── ★ v4.0 + v2026.05.22 Phase 12-③: QLD 컷로스 (조건부 임계값) ──
     # cutloss_mode 는 Layer 0 활성 여부에 따라 결정됨 (위에서 계산)
     cutloss = _judge_qld_cutloss(holdings, cutloss_mode=cutloss_mode)
+
+    # ── ★ v2026.05.27 Phase 13-③: §4-2 SKEW Divergence + §4-3 VIX+MOVE Joint ──
+    skew_divergence = _judge_skew_divergence(skew, vix)
+    vix_move_joint  = _judge_vix_move_joint(vix, move)
 
     # ── ★ v2026.05.27 Phase 13-②: Crisis Type Classifier ──
     crisis_scenario = _classify_crisis_type(qqq_mdd)
@@ -3650,6 +3754,8 @@ def run_regime() -> dict:
         "cutloss_mode":      cutloss_mode,       # peacetime / guarded
         # ── ★ v2026.05.27 Phase 13 — Crisis Type / §4-2/§4-3 / 골든 시그널 ──
         "crisis_scenario":   crisis_scenario,    # Type 1/2/3 + 데이터
+        "skew_divergence":   skew_divergence,    # §4-2
+        "vix_move_joint":    vix_move_joint,     # §4-3
         "mdd_alert":         mdd_alert,          # ★ v4.0 (-15% 경보)
         "action_items":      action_items,
         "hysteresis":        hysteresis,
