@@ -205,12 +205,12 @@ def _render_quarterly_view(year: int):
 _MODEL_OPTIONS = {
     "claude-opus-4-7":   "🧬 Claude Opus 4.7 (최고 정밀 ★추천)",
     "claude-sonnet-4-6": "🧠 Claude Sonnet 4.6 (균형 / 빠름)",
-    "gemini-flash":      "✨ Gemini 3 Flash (빠름)",
+    "gemini-flash":      "✨ Gemini 3.5 Flash (빠름 / 저비용)",
     "gemini-pro":        "💎 Gemini 3.1 Pro (정확)",
 }
 _GEMINI_MODELS = {"gemini-flash", "gemini-pro"}
 _GEMINI_ID_MAP = {
-    "gemini-flash": "gemini-3-flash-preview",
+    "gemini-flash": "gemini-3.5-flash",        # v2026.05.27 — 정식 출시 (2026-05-20)
     "gemini-pro":   "gemini-3.1-pro-preview",
 }
 

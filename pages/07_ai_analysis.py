@@ -46,7 +46,7 @@ tab1, tab2 = st.tabs([
 
 _GEMINI_MODELS = {"gemini-flash", "gemini-pro"}
 _GEMINI_ID_MAP = {
-    "gemini-flash": "gemini-3-flash-preview",
+    "gemini-flash": "gemini-3.5-flash",        # v2026.05.27 — 정식 출시
     "gemini-pro":   "gemini-3.1-pro-preview",
 }
 
@@ -596,7 +596,7 @@ with tab1:
     if GEMINI_API_KEY:
         _MODEL_OPTIONS += ["gemini-flash", "gemini-pro"]
         _MODEL_LABELS.update({
-            "gemini-flash": "✨ Gemini 3 Flash (빠름)",
+            "gemini-flash": "✨ Gemini 3.5 Flash (빠름 / 저비용)",
             "gemini-pro":   "💎 Gemini 3.1 Pro (정확)",
         })
 
