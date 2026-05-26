@@ -953,10 +953,31 @@ st_autorefresh(interval=30 * 60 * 1000, key="dashboard_refresh")
 
 st.title("📡 현재 전황판")
 
-# ── 앱 시작 시 자동 1회 수집 ─────────────────
+# ── (v2026.05.27 보강) 앱 시작 시 그날 데이터 수집 여부 체크 후 자동 수집 ──
+# market_indicators 의 가장 최근 date 가 오늘이면 스킵, 아니면 collect_all 실행.
+def _is_collected_today() -> tuple[bool, str | None]:
+    """오늘 데이터 수집 완료 여부 + 마지막 수집 일자 반환."""
+    try:
+        from database import get_connection as _gc
+        _con = _gc()
+        row = _con.execute(
+            "SELECT MAX(date) FROM market_indicators WHERE keyword='VIX'"
+        ).fetchone()
+        _con.close()
+        last_date = row[0] if row and row[0] else None
+        today_str = date.today().isoformat()
+        return (last_date == today_str, last_date)
+    except Exception:
+        return (False, None)
+
 if "dashboard_initialized" not in st.session_state:
-    with st.spinner("초기 데이터 수집 중..."):
-        collect_all()
+    is_today, last_date = _is_collected_today()
+    if is_today:
+        st.toast(f"✅ 오늘({last_date}) 데이터 이미 수집됨 — 자동 수집 스킵",
+                  icon="💾")
+    else:
+        with st.spinner(f"초기 데이터 수집 중... (마지막: {last_date or '없음'})"):
+            collect_all()
     st.session_state.dashboard_initialized = True
 
 # ── (v4.8 Phase 8-⑧) 첫 로드 시 period_snapshot 누락 자동 backfill ──

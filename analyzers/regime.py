@@ -3322,9 +3322,15 @@ def _compute_accumulation_split(holdings: dict) -> dict:
     from config import ACCUMULATION_SPLIT, PORTFOLIO_TICKERS
     from database import get_connection as _gc
 
-    base_tickers = [p["ticker"] for p in PORTFOLIO_TICKERS]
-    target_map = {p["ticker"]: p["weight"] * 100 for p in PORTFOLIO_TICKERS}
-    max_map = {p["ticker"]: p.get("max", 0.40) * 100 for p in PORTFOLIO_TICKERS}
+    # v2026.05.27 보강: 코어 자산만 후보 (weight>0)
+    # QQQ/QQQM/SPY/RSP 등 모니터링 자산 제외 → QLD/RSSB/EDV/CTA/KMLM/RSSY/GDE/AVUV
+    core_tickers = [p["ticker"] for p in PORTFOLIO_TICKERS
+                     if p.get("weight", 0) > 0]
+    target_map = {p["ticker"]: p["weight"] * 100 for p in PORTFOLIO_TICKERS
+                   if p.get("weight", 0) > 0}
+    max_map = {p["ticker"]: p.get("max", 0.40) * 100 for p in PORTFOLIO_TICKERS
+                if p.get("weight", 0) > 0}
+    base_tickers = core_tickers   # 하위 호환
 
     # 1M 수익률 시계열
     con = _gc()

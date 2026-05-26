@@ -24,7 +24,7 @@ import streamlit as st
 from datetime import date, timedelta
 from typing import Optional
 
-from database import get_anthropic_key
+from database import get_anthropic_key, get_gemini_key
 
 
 st.set_page_config(page_title="AI 참모", page_icon="💬", layout="wide")
@@ -35,11 +35,19 @@ st.caption(
 )
 
 # ──────────────────────────────────────────────────────────────────────
-# AI 모델 선택지 (07_ai_analysis 와 동일)
+# AI 모델 선택지 (Claude + Gemini — 07_ai_analysis 와 동일 매핑)
 # ──────────────────────────────────────────────────────────────────────
 _MODEL_OPTIONS = {
     "claude-opus-4-7":   "🧬 Claude Opus 4.7 (최고 정밀 ★추천)",
     "claude-sonnet-4-6": "🧠 Claude Sonnet 4.6 (균형 / 빠름)",
+    # v2026.05.27 Phase 13 보강 — Gemini 추가 (GEMINI_API_KEY 있을 때만 활성)
+    "gemini-flash":      "✨ Gemini 3 Flash (빠름)",
+    "gemini-pro":        "💎 Gemini 3.1 Pro (정확)",
+}
+_GEMINI_MODELS = {"gemini-flash", "gemini-pro"}
+_GEMINI_ID_MAP = {
+    "gemini-flash": "gemini-3-flash-preview",
+    "gemini-pro":   "gemini-3.1-pro-preview",
 }
 
 
@@ -344,12 +352,48 @@ SYSTEM_PROMPT = """당신은 크로노스 함대 투자 시스템의 AI 참모�
    §2-A 적립 권고는 항상 70/30 분산 (1위 70% + 2위 30%) 형식으로."""
 
 
+def _call_gemini_chat(messages: list, model: str,
+                       max_tokens: int = 3000) -> str:
+    """Gemini API multi-turn 호출."""
+    api_key = get_gemini_key()
+    if not api_key:
+        return "❌ GEMINI_API_KEY 가 secrets.json 에 없습니다."
+    gmodel = _GEMINI_ID_MAP.get(model, model)
+    try:
+        import requests
+        url = (f"https://generativelanguage.googleapis.com/v1beta/models/"
+               f"{gmodel}:generateContent?key={api_key}")
+        # messages → Gemini contents (role: user/model)
+        contents = []
+        for m in messages:
+            role = "user" if m["role"] == "user" else "model"
+            contents.append({"role": role, "parts": [{"text": m["content"]}]})
+        payload = {
+            "system_instruction": {"parts": [{"text": SYSTEM_PROMPT}]},
+            "contents": contents,
+            "generationConfig": {"maxOutputTokens": max_tokens},
+        }
+        resp = requests.post(url, json=payload, timeout=120)
+        resp.raise_for_status()
+        data = resp.json()
+        if data.get("candidates"):
+            return data["candidates"][0]["content"]["parts"][0]["text"]
+        return f"(빈 응답) — raw: {data}"
+    except requests.exceptions.Timeout:
+        return "⚠️ Gemini API 타임아웃."
+    except Exception as e:
+        return f"❌ Gemini API 호출 실패: {e}"
+
+
 def _call_claude_chat(messages: list, model: str,
                        max_tokens: int = 3000) -> str:
     """
-    Anthropic API multi-turn 호출 (requests 직접 호출 — 의존성 X).
-    07_ai_analysis.py _call_ai() 와 동일 패턴.
+    AI multi-turn 호출 — Claude 또는 Gemini 모델 자동 분기.
     """
+    if model in _GEMINI_MODELS:
+        return _call_gemini_chat(messages, model, max_tokens)
+
+    # Claude (Anthropic API)
     api_key = get_anthropic_key()
     if not api_key:
         return "❌ ANTHROPIC_API_KEY 가 secrets.json 에 없습니다."
@@ -401,13 +445,24 @@ if "ask_messages" not in st.session_state:
 if "ask_ctx_cached" not in st.session_state:
     st.session_state.ask_ctx_cached = None    # 첫 질문 시 1회 빌드 후 캐시
 
+# 사용 가능한 모델 동적 필터 (API 키 없으면 비표시)
+_available_models = {}
+if get_anthropic_key():
+    _available_models["claude-opus-4-7"]   = _MODEL_OPTIONS["claude-opus-4-7"]
+    _available_models["claude-sonnet-4-6"] = _MODEL_OPTIONS["claude-sonnet-4-6"]
+if get_gemini_key():
+    _available_models["gemini-flash"] = _MODEL_OPTIONS["gemini-flash"]
+    _available_models["gemini-pro"]   = _MODEL_OPTIONS["gemini-pro"]
+if not _available_models:
+    _available_models = {"none": "❌ API 키 없음 (secrets.json 확인)"}
+
 # ── 컨트롤 패널 ──
 ctrl_col1, ctrl_col2, ctrl_col3 = st.columns([2, 3, 1])
 with ctrl_col1:
     sel_model = st.selectbox(
         "AI 모델",
-        list(_MODEL_OPTIONS.keys()),
-        format_func=lambda k: _MODEL_OPTIONS[k],
+        list(_available_models.keys()),
+        format_func=lambda k: _available_models[k],
         key="ask_model",
     )
 with ctrl_col2:
@@ -513,7 +568,7 @@ if user_q:
             api_messages.append({"role": m["role"], "content": m["content"]})
 
     with st.chat_message("assistant"):
-        with st.spinner(f"🤖 {_MODEL_OPTIONS[sel_model]} 분석 중..."):
+        with st.spinner(f"🤖 {_available_models.get(sel_model, sel_model)} 분석 중..."):
             reply = _call_claude_chat(api_messages, model=sel_model)
         st.markdown(reply)
 
@@ -527,7 +582,7 @@ if st.session_state.ask_messages:
         export_md = (
             "# AI 참모 대화 기록\n\n"
             f"**일시**: {date.today().isoformat()}\n"
-            f"**모델**: {_MODEL_OPTIONS[sel_model]}\n"
+            f"**모델**: {_available_models.get(sel_model, sel_model)}\n"
             f"**대화 턴**: {len(st.session_state.ask_messages) // 2}\n\n"
             "---\n\n"
         )

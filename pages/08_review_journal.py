@@ -27,7 +27,7 @@ from analyzers.market_review_reader import (
 )
 from database import (
     load_period_document, list_period_documents, update_commander_note,
-    get_anthropic_key,
+    get_anthropic_key, get_gemini_key,
 )
 from analyzers.snapshot_engine import (
     build_monthly_document, build_quarterly_document, build_yearly_document,
@@ -201,10 +201,17 @@ def _render_quarterly_view(year: int):
 # 탭 ② 헬퍼: AI 호출
 # ──────────────────────────────────────────────────────────────────────
 
-# AI 모델 선택지 (07_ai_analysis 와 동일 — Opus 4.7 + Sonnet 4.6)
+# AI 모델 선택지 (Claude + Gemini)
 _MODEL_OPTIONS = {
     "claude-opus-4-7":   "🧬 Claude Opus 4.7 (최고 정밀 ★추천)",
     "claude-sonnet-4-6": "🧠 Claude Sonnet 4.6 (균형 / 빠름)",
+    "gemini-flash":      "✨ Gemini 3 Flash (빠름)",
+    "gemini-pro":        "💎 Gemini 3.1 Pro (정확)",
+}
+_GEMINI_MODELS = {"gemini-flash", "gemini-pro"}
+_GEMINI_ID_MAP = {
+    "gemini-flash": "gemini-3-flash-preview",
+    "gemini-pro":   "gemini-3.1-pro-preview",
 }
 
 
@@ -274,6 +281,27 @@ def _run_ai_review(period_type: str, period_key: str,
 
     try:
         import requests
+        # Gemini 분기 (v2026.05.27 Phase 13 보강)
+        if model in _GEMINI_MODELS:
+            gkey = get_gemini_key()
+            if not gkey:
+                return "❌ GEMINI_API_KEY 가 secrets.json 에 없습니다."
+            gmodel = _GEMINI_ID_MAP.get(model, model)
+            url = (f"https://generativelanguage.googleapis.com/v1beta/models/"
+                   f"{gmodel}:generateContent?key={gkey}")
+            payload = {
+                "system_instruction": {"parts": [{"text": SYSTEM_PROMPT}]},
+                "contents": [{"role": "user", "parts": [{"text": user_msg}]}],
+                "generationConfig": {"maxOutputTokens": 4000},
+            }
+            resp = requests.post(url, json=payload, timeout=120)
+            resp.raise_for_status()
+            data = resp.json()
+            if data.get("candidates"):
+                return data["candidates"][0]["content"]["parts"][0]["text"]
+            return f"(빈 응답) — raw: {data}"
+
+        # Claude (Anthropic)
         headers = {
             "x-api-key":         api_key,
             "anthropic-version": "2023-06-01",
@@ -295,7 +323,7 @@ def _run_ai_review(period_type: str, period_key: str,
             return data["content"][0].get("text", "(빈 응답)")
         return f"(빈 응답) — raw: {data}"
     except requests.exceptions.Timeout:
-        return "⚠️ API 타임아웃 (120초). Sonnet 4.6 으로 재시도 권장."
+        return "⚠️ API 타임아웃 (120초). Sonnet 4.6 또는 Gemini Flash 재시도 권장."
     except requests.exceptions.HTTPError as e:
         try:
             err = e.response.json()
@@ -395,12 +423,23 @@ def _render_settle_block(period_type: str, period_key: str,
         "Claude API 호출 → 한국어 통합 회고 생성."
     )
 
+    # 사용 가능한 모델 동적 필터
+    _available = {}
+    if get_anthropic_key():
+        _available["claude-opus-4-7"]   = _MODEL_OPTIONS["claude-opus-4-7"]
+        _available["claude-sonnet-4-6"] = _MODEL_OPTIONS["claude-sonnet-4-6"]
+    if get_gemini_key():
+        _available["gemini-flash"] = _MODEL_OPTIONS["gemini-flash"]
+        _available["gemini-pro"]   = _MODEL_OPTIONS["gemini-pro"]
+    if not _available:
+        _available = {"none": "❌ API 키 없음"}
+
     ai_col1, ai_col2 = st.columns([2, 1])
     with ai_col1:
         sel_model = st.selectbox(
             "AI 모델",
-            list(_MODEL_OPTIONS.keys()),
-            format_func=lambda k: _MODEL_OPTIONS[k],
+            list(_available.keys()),
+            format_func=lambda k: _available[k],
             key=f"rs_ai_model_{period_key}",
         )
     with ai_col2:
