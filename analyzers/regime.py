@@ -3183,6 +3183,78 @@ def _save_early_warning_to_db(date_str: str, l0: dict,
     save_early_warning(date_str, row)
 
 
+# ══════════════════════════════════════════════════════════════════════
+# v2026.05.27 Phase 13 — Crisis Type Classifier + §4-2/§4-3 + 골든 시그널
+# ══════════════════════════════════════════════════════════════════════
+
+def _calc_mdd_52w(ticker: str) -> float | None:
+    """portfolio_etf 시계열에서 52주 고가 대비 MDD."""
+    from database import get_connection as _gc
+    con = _gc()
+    try:
+        rows = con.execute("""
+            SELECT price FROM portfolio_etf
+            WHERE ticker=? AND date >= date('now', '-365 days')
+            AND price IS NOT NULL
+            ORDER BY date ASC
+        """, (ticker,)).fetchall()
+    except Exception:
+        return None
+    finally:
+        con.close()
+    prices = [r[0] for r in rows if r[0]]
+    if len(prices) < 2:
+        return None
+    peak = max(prices)
+    if peak <= 0:
+        return None
+    return round((prices[-1] - peak) / peak, 4)
+
+
+def _classify_crisis_type(qqq_mdd: float | None) -> dict:
+    """
+    Crisis Type Classifier (§2-D v2026.05.27).
+    Type 1 (Systemic) / Type 2 (TechSolo) / Type 3 (Mixed).
+
+    QQQ MDD > -10% 이면 미격발 (None).
+    """
+    from config import CRISIS_TYPE_THRESHOLDS as T
+    if qqq_mdd is None or qqq_mdd > T["qqq_mdd_trigger"]:
+        return {"type": None, "label": "🟢 격발 미진입 (QQQ MDD > -10%)",
+                 "qqq_mdd": qqq_mdd, "spy_mdd": None, "iwm_mdd": None,
+                 "qqq_spy_30d": None}
+
+    spy_mdd = _calc_mdd_52w("SPY")
+    iwm_mdd = _calc_mdd_52w("IWM")
+    qqq_spy_30d_pct = _get("QQQ_SPY_30D_CHANGE")
+    qqq_spy_30d = qqq_spy_30d_pct / 100 if qqq_spy_30d_pct is not None else None
+
+    # Type 1: Systemic (광범위 위기)
+    if (spy_mdd is not None and iwm_mdd is not None
+        and spy_mdd < T["type1_spy_mdd"]
+        and iwm_mdd < T["type1_iwm_mdd"]):
+        ttype = "Type1_Systemic"
+        label = "🔴 Type 1 (Systemic) — 광범위 위기 / 정상 격발"
+
+    # Type 2: TechSolo (빅테크 단독)
+    elif (qqq_mdd < T["type2_qqq_mdd"]
+          and spy_mdd is not None and spy_mdd > T["type2_spy_mdd_max"]
+          and qqq_spy_30d is not None and qqq_spy_30d < T["type2_qqq_spy_30d"]):
+        ttype = "Type2_TechSolo"
+        label = "🟠 Type 2 (TechSolo) — 빅테크 단독 / GLD·TLT 우선 매도 + QQQ 가속"
+
+    # Type 3: Mixed (모호 — 가장 위험)
+    else:
+        ttype = "Type3_Mixed"
+        label = "⚠️ Type 3 (Mixed) — 모호 / 매수 보류 + SGOV 100%"
+
+    return {
+        "type": ttype, "label": label,
+        "qqq_mdd": qqq_mdd, "spy_mdd": spy_mdd, "iwm_mdd": iwm_mdd,
+        "qqq_spy_30d": qqq_spy_30d,
+    }
+
+
 # ──────────────────────────────────────────────
 # 레짐 판정 메인
 # ──────────────────────────────────────────────
@@ -3309,6 +3381,29 @@ def run_regime() -> dict:
     # ── ★ v4.0 + v2026.05.22 Phase 12-③: QLD 컷로스 (조건부 임계값) ──
     # cutloss_mode 는 Layer 0 활성 여부에 따라 결정됨 (위에서 계산)
     cutloss = _judge_qld_cutloss(holdings, cutloss_mode=cutloss_mode)
+
+    # ── ★ v2026.05.27 Phase 13-②: Crisis Type Classifier ──
+    crisis_scenario = _classify_crisis_type(qqq_mdd)
+    # scenario_log 저장 (시나리오 신규 진입 또는 전환 시)
+    try:
+        if crisis_scenario.get("type"):
+            from database import save_scenario_log, get_latest_scenario
+            prev = get_latest_scenario()
+            prev_type = prev.get("scenario_type") if prev else None
+            cur_type = crisis_scenario["type"]
+            # 신규 진입 또는 전환 시 저장
+            if prev_type != cur_type:
+                save_scenario_log(
+                    today, cur_type,
+                    crisis_scenario.get("qqq_mdd"),
+                    crisis_scenario.get("spy_mdd"),
+                    crisis_scenario.get("iwm_mdd"),
+                    crisis_scenario.get("qqq_spy_30d"),
+                    trigger_event="initial" if prev_type is None else "transition",
+                    prev_type=prev_type,
+                )
+    except Exception as _sc_e:
+        print(f"  ⚠️ scenario_log 저장 실패: {_sc_e}")
 
     # ── ★ v4.0: 역VIX 트리거 판정 ─────────────
     reverse_vix = _judge_reverse_vix(vix, pc_equity)
@@ -3553,6 +3648,8 @@ def run_regime() -> dict:
         "layer1":            layer1,             # 확정판정 4지표 매트릭스
         "annex_d_4tier":     annex_d_4tier,      # Green/Amber/Orange/Red
         "cutloss_mode":      cutloss_mode,       # peacetime / guarded
+        # ── ★ v2026.05.27 Phase 13 — Crisis Type / §4-2/§4-3 / 골든 시그널 ──
+        "crisis_scenario":   crisis_scenario,    # Type 1/2/3 + 데이터
         "mdd_alert":         mdd_alert,          # ★ v4.0 (-15% 경보)
         "action_items":      action_items,
         "hysteresis":        hysteresis,
@@ -3698,10 +3795,11 @@ def _save_regime_log(r: dict) -> None:
     """
     try:
         con = sqlite3.connect(DB_PATH)
-        # v2026.05.22 Phase 12: Layer 0/1 + 4단계 신호등 컬럼 추가
+        # v2026.05.22 Phase 12 + v2026.05.27 Phase 13: 시나리오 + Layer 0/1
         l0  = r.get("layer0") or {}
         l1  = r.get("layer1") or {}
         a4t = r.get("annex_d_4tier") or {}
+        cs  = r.get("crisis_scenario") or {}
         con.execute("""
             INSERT INTO regime_log (
                 date, priority, label, active_rule,
@@ -3711,7 +3809,9 @@ def _save_regime_log(r: dict) -> None:
                 fear_greed, usdkrw_zscore,
                 qqq_sma20_status, qqq_sma60_status,
                 macro_light, gear_state, action_items,
-                layer0_score, layer1_score, light_4tier, cutloss_mode
+                layer0_score, layer1_score, light_4tier, cutloss_mode,
+                scenario_type, panic_release, golden_signal,
+                skew_divergence, vix_move_joint
             ) VALUES (
                 :date, :priority, :label, :active_rule,
                 :qqq_mdd, :vix, :vix_ma5, :vix_weather,
@@ -3720,7 +3820,9 @@ def _save_regime_log(r: dict) -> None:
                 :fear_greed, :usdkrw_zscore,
                 :qqq_sma20_status, :qqq_sma60_status,
                 :macro_light, :gear_state, :action_items,
-                :layer0_score, :layer1_score, :light_4tier, :cutloss_mode
+                :layer0_score, :layer1_score, :light_4tier, :cutloss_mode,
+                :scenario_type, :panic_release, :golden_signal,
+                :skew_divergence, :vix_move_joint
             )
             ON CONFLICT(date) DO UPDATE SET
                 priority=excluded.priority,
@@ -3735,7 +3837,12 @@ def _save_regime_log(r: dict) -> None:
                 layer0_score=excluded.layer0_score,
                 layer1_score=excluded.layer1_score,
                 light_4tier=excluded.light_4tier,
-                cutloss_mode=excluded.cutloss_mode
+                cutloss_mode=excluded.cutloss_mode,
+                scenario_type=excluded.scenario_type,
+                panic_release=excluded.panic_release,
+                golden_signal=excluded.golden_signal,
+                skew_divergence=excluded.skew_divergence,
+                vix_move_joint=excluded.vix_move_joint
         """, {
             "date":             r["date"],
             "priority":         r["priority"],
@@ -3765,6 +3872,12 @@ def _save_regime_log(r: dict) -> None:
             "layer1_score":     l1.get("score"),
             "light_4tier":      a4t.get("tier"),
             "cutloss_mode":     r.get("cutloss_mode"),
+            # Phase 13 (v2026.05.27)
+            "scenario_type":    cs.get("type"),
+            "panic_release":    1 if (r.get("panic_release") or {}).get("triggered") else 0,
+            "golden_signal":    1 if (r.get("golden_signal") or {}).get("triggered") else 0,
+            "skew_divergence":  1 if (r.get("skew_divergence") or {}).get("active") else 0,
+            "vix_move_joint":   1 if (r.get("vix_move_joint") or {}).get("active") else 0,
         })
         con.commit()
         con.close()

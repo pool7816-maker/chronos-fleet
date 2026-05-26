@@ -438,6 +438,20 @@ def init_new_tables():
         -- Phase 11: review_settlement 제거
         --   → period_document.commander_note + AI 통합 회고로 대체
 
+        -- v2026.05.27 Phase 13-② Crisis Type Classifier 시나리오 이력
+        CREATE TABLE IF NOT EXISTS scenario_log (
+            id              INTEGER PRIMARY KEY AUTOINCREMENT,
+            date            TEXT NOT NULL,
+            scenario_type   TEXT NOT NULL CHECK(scenario_type IN ('Type1_Systemic','Type2_TechSolo','Type3_Mixed')),
+            qqq_mdd         REAL,
+            spy_mdd         REAL,
+            iwm_mdd         REAL,
+            qqq_spy_30d     REAL,
+            trigger_event   TEXT,        -- 'initial' / 're-eval_30d' / 'mdd_step_up'
+            prev_type       TEXT,        -- 이전 시나리오 (전환 시)
+            created_at      TEXT DEFAULT (datetime('now','localtime'))
+        );
+
         -- v2026.05.22 Phase 12-① Annex D Layer 0 조기경보 일별 기록
         CREATE TABLE IF NOT EXISTS early_warning_log (
             date              TEXT PRIMARY KEY,
@@ -592,18 +606,22 @@ def init_new_tables():
 # ──────────────────────────────────────────────
 
 def migrate_regime_log_annex_d_4tier():
-    """regime_log 에 Layer 0/1 점수 + 4단계 신호등 컬럼 추가.
-    layer0_score(0~4) / layer1_score(0~4) / light_4tier(Green/Amber/Orange/Red)
-    + amber_first_seen(Amber 최초 진입일).
-    """
+    """regime_log Phase 12 + Phase 13 컬럼 추가."""
     con = get_connection()
     try:
         cols = [
+            # Phase 12
             ("layer0_score",      "INTEGER"),
             ("layer1_score",      "INTEGER"),
-            ("light_4tier",       "TEXT"),     # Green/Amber/Orange/Red
-            ("amber_first_seen",  "TEXT"),     # Amber 최초 진입일 (YYYY-MM-DD)
-            ("cutloss_mode",      "TEXT"),     # 'peacetime' / 'guarded'
+            ("light_4tier",       "TEXT"),
+            ("amber_first_seen",  "TEXT"),
+            ("cutloss_mode",      "TEXT"),
+            # Phase 13 (v2026.05.27)
+            ("scenario_type",     "TEXT"),   # Type1_Systemic / Type2_TechSolo / Type3_Mixed
+            ("panic_release",     "INTEGER"),  # 0/1 (격발 여부)
+            ("golden_signal",     "INTEGER"),  # 0/1
+            ("skew_divergence",   "INTEGER"),  # 0/1 (§4-2)
+            ("vix_move_joint",    "INTEGER"),  # 0/1 (§4-3)
         ]
         for col, typ in cols:
             try:
@@ -1735,6 +1753,57 @@ def get_latest_portfolio_state(date_str: str | None = None) -> list[dict]:
     except Exception as e:
         print(f"[database] get_latest_portfolio_state 실패: {e}")
         return []
+    finally:
+        con.close()
+
+
+# ──────────────────────────────────────────────
+# v2026.05.27 Phase 13-② — scenario_log CRUD
+# ──────────────────────────────────────────────
+
+def save_scenario_log(date_str: str, scenario_type: str,
+                       qqq_mdd: float | None, spy_mdd: float | None,
+                       iwm_mdd: float | None, qqq_spy_30d: float | None,
+                       trigger_event: str = "initial",
+                       prev_type: str | None = None) -> bool:
+    """scenario_log 삽입 (시나리오 신규 진입 또는 전환 시)."""
+    con = get_connection()
+    try:
+        con.execute("""
+            INSERT INTO scenario_log
+              (date, scenario_type, qqq_mdd, spy_mdd, iwm_mdd, qqq_spy_30d,
+               trigger_event, prev_type)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        """, (date_str, scenario_type, qqq_mdd, spy_mdd, iwm_mdd,
+              qqq_spy_30d, trigger_event, prev_type))
+        con.commit()
+        return True
+    except Exception as e:
+        try: con.rollback()
+        except Exception: pass
+        print(f"[database] scenario_log 저장 실패: {e}")
+        return False
+    finally:
+        con.close()
+
+
+def get_latest_scenario() -> dict | None:
+    """가장 최근 scenario_log 1건."""
+    con = get_connection()
+    try:
+        row = con.execute("""
+            SELECT date, scenario_type, qqq_mdd, spy_mdd, iwm_mdd,
+                   qqq_spy_30d, trigger_event, prev_type
+            FROM scenario_log ORDER BY id DESC LIMIT 1
+        """).fetchone()
+        if not row:
+            return None
+        return {
+            "date": row[0], "scenario_type": row[1],
+            "qqq_mdd": row[2], "spy_mdd": row[3], "iwm_mdd": row[4],
+            "qqq_spy_30d": row[5], "trigger_event": row[6],
+            "prev_type": row[7],
+        }
     finally:
         con.close()
 
