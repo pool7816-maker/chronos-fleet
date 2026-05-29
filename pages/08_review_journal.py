@@ -201,18 +201,13 @@ def _render_quarterly_view(year: int):
 # 탭 ② 헬퍼: AI 호출
 # ──────────────────────────────────────────────────────────────────────
 
-# AI 모델 선택지 (Claude + Gemini)
-_MODEL_OPTIONS = {
-    "claude-opus-4-7":   "🧬 Claude Opus 4.7 (최고 정밀 ★추천)",
-    "claude-sonnet-4-6": "🧠 Claude Sonnet 4.6 (균형 / 빠름)",
-    "gemini-flash":      "✨ Gemini 3.5 Flash (빠름 / 저비용)",
-    "gemini-pro":        "💎 Gemini 3.1 Pro (정확)",
-}
-_GEMINI_MODELS = {"gemini-flash", "gemini-pro"}
-_GEMINI_ID_MAP = {
-    "gemini-flash": "gemini-3.5-flash",        # v2026.05.27 — 정식 출시 (2026-05-20)
-    "gemini-pro":   "gemini-3.1-pro-preview",
-}
+# AI 모델 선택지는 ai_models.py 단일 레지스트리에서 가져온다 (Phase 14-⑥)
+from ai_models import (
+    MODEL_LABELS as _MODEL_OPTIONS,
+    GEMINI_KEYS as _GEMINI_MODELS,
+    GEMINI_ID_MAP as _GEMINI_ID_MAP,
+    available_labels as _available_labels,
+)
 
 
 def _run_ai_review(period_type: str, period_key: str,
@@ -423,14 +418,8 @@ def _render_settle_block(period_type: str, period_key: str,
         "Claude API 호출 → 한국어 통합 회고 생성."
     )
 
-    # 사용 가능한 모델 동적 필터
-    _available = {}
-    if get_anthropic_key():
-        _available["claude-opus-4-7"]   = _MODEL_OPTIONS["claude-opus-4-7"]
-        _available["claude-sonnet-4-6"] = _MODEL_OPTIONS["claude-sonnet-4-6"]
-    if get_gemini_key():
-        _available["gemini-flash"] = _MODEL_OPTIONS["gemini-flash"]
-        _available["gemini-pro"]   = _MODEL_OPTIONS["gemini-pro"]
+    # 사용 가능한 모델 동적 필터 — ai_models 레지스트리 기반
+    _available = _available_labels(bool(get_anthropic_key()), bool(get_gemini_key()))
     if not _available:
         _available = {"none": "❌ API 키 없음"}
 

@@ -37,18 +37,13 @@ st.caption(
 # ──────────────────────────────────────────────────────────────────────
 # AI 모델 선택지 (Claude + Gemini — 07_ai_analysis 와 동일 매핑)
 # ──────────────────────────────────────────────────────────────────────
-_MODEL_OPTIONS = {
-    "claude-opus-4-7":   "🧬 Claude Opus 4.7 (최고 정밀 ★추천)",
-    "claude-sonnet-4-6": "🧠 Claude Sonnet 4.6 (균형 / 빠름)",
-    # v2026.05.27 Phase 13 보강 — Gemini 추가 (GEMINI_API_KEY 있을 때만 활성)
-    "gemini-flash":      "✨ Gemini 3.5 Flash (빠름 / 저비용)",
-    "gemini-pro":        "💎 Gemini 3.1 Pro (정확)",
-}
-_GEMINI_MODELS = {"gemini-flash", "gemini-pro"}
-_GEMINI_ID_MAP = {
-    "gemini-flash": "gemini-3.5-flash",        # v2026.05.27 — 정식 출시 (2026-05-20)
-    "gemini-pro":   "gemini-3.1-pro-preview",
-}
+# AI 모델 정의는 ai_models.py 단일 레지스트리에서 가져온다 (Phase 14-⑥)
+from ai_models import (
+    MODEL_LABELS as _MODEL_OPTIONS,
+    GEMINI_KEYS as _GEMINI_MODELS,
+    GEMINI_ID_MAP as _GEMINI_ID_MAP,
+    available_labels as _available_labels,
+)
 
 
 # ──────────────────────────────────────────────────────────────────────
@@ -445,14 +440,8 @@ if "ask_messages" not in st.session_state:
 if "ask_ctx_cached" not in st.session_state:
     st.session_state.ask_ctx_cached = None    # 첫 질문 시 1회 빌드 후 캐시
 
-# 사용 가능한 모델 동적 필터 (API 키 없으면 비표시)
-_available_models = {}
-if get_anthropic_key():
-    _available_models["claude-opus-4-7"]   = _MODEL_OPTIONS["claude-opus-4-7"]
-    _available_models["claude-sonnet-4-6"] = _MODEL_OPTIONS["claude-sonnet-4-6"]
-if get_gemini_key():
-    _available_models["gemini-flash"] = _MODEL_OPTIONS["gemini-flash"]
-    _available_models["gemini-pro"]   = _MODEL_OPTIONS["gemini-pro"]
+# 사용 가능한 모델 동적 필터 (API 키 없으면 비표시) — ai_models 레지스트리 기반
+_available_models = _available_labels(bool(get_anthropic_key()), bool(get_gemini_key()))
 if not _available_models:
     _available_models = {"none": "❌ API 키 없음 (secrets.json 확인)"}
 

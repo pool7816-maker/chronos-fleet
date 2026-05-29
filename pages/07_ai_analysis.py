@@ -44,11 +44,12 @@ tab1, tab2 = st.tabs([
 # 공통 헬퍼
 # ──────────────────────────────────────────────
 
-_GEMINI_MODELS = {"gemini-flash", "gemini-pro"}
-_GEMINI_ID_MAP = {
-    "gemini-flash": "gemini-3.5-flash",        # v2026.05.27 — 정식 출시
-    "gemini-pro":   "gemini-3.1-pro-preview",
-}
+# AI 모델 정의는 ai_models.py 단일 레지스트리에서 가져온다 (Phase 14-⑥)
+from ai_models import (
+    GEMINI_KEYS as _GEMINI_MODELS,
+    GEMINI_ID_MAP as _GEMINI_ID_MAP,
+    available_labels as _available_labels,
+)
 
 def _call_ai(system_prompt: str, user_prompt: str,
              model: str = "claude-opus-4-7",
@@ -585,20 +586,9 @@ with tab1:
     st.subheader("🧠 시스템 분석")
     st.caption("현재 DB 데이터를 기반으로 Claude가 실시간 분석을 제공합니다.")
 
-    _MODEL_OPTIONS = []
-    _MODEL_LABELS  = {}
-    if ANTHROPIC_API_KEY:
-        _MODEL_OPTIONS += ["claude-opus-4-7", "claude-sonnet-4-6"]
-        _MODEL_LABELS.update({
-            "claude-opus-4-7":   "🧬 Claude Opus 4.7 (최고 정밀 ★추천)",
-            "claude-sonnet-4-6": "🧠 Claude Sonnet 4.6 (균형 / 빠름)",
-        })
-    if GEMINI_API_KEY:
-        _MODEL_OPTIONS += ["gemini-flash", "gemini-pro"]
-        _MODEL_LABELS.update({
-            "gemini-flash": "✨ Gemini 3.5 Flash (빠름 / 저비용)",
-            "gemini-pro":   "💎 Gemini 3.1 Pro (정확)",
-        })
+    # 모델 목록은 ai_models 레지스트리에서 (API 키 보유분만)
+    _MODEL_LABELS  = _available_labels(bool(ANTHROPIC_API_KEY), bool(GEMINI_API_KEY))
+    _MODEL_OPTIONS = list(_MODEL_LABELS.keys())
 
     model_choice = st.selectbox(
         "분석 모델",
