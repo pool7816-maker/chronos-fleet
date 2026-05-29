@@ -85,9 +85,43 @@ def test_run_regime_returns_required_keys(temp_db):
 
 
 def test_run_regime_writes_log_by_default(temp_db):
-    """현재 동작 명문화: run_regime() 은 기본적으로 regime_log 를 저장한다.
-    (Phase 14-⑤ 에서 save=False 시 0 이 되는지 대조 테스트 추가 예정.)"""
+    """현재 동작 명문화: run_regime() 은 기본적으로 regime_log 를 저장한다."""
     _seed_calm(temp_db)
     assert temp_db.count("regime_log") == 0
     regime.run_regime()
     assert temp_db.count("regime_log") == 1
+
+
+# ── Phase 14-⑤ 검증: save=False 동치 + 무쓰기 ──────────────────────────
+
+def test_evaluate_regime_matches_golden_scalars(temp_db):
+    """run_regime(save=False) 판정 결과 == save=True 골든 (동치 증명)."""
+    _seed_calm(temp_db)
+    r = regime.run_regime(save=False)
+    for key, expected in _GOLDEN_SCALAR.items():
+        assert r.get(key) == expected, f"{key}: {r.get(key)!r} != {expected!r}"
+
+
+def test_evaluate_regime_matches_golden_nested(temp_db):
+    _seed_calm(temp_db)
+    r = regime.run_regime(save=False)
+    for (outer, inner), expected in _GOLDEN_NESTED.items():
+        got = r.get(outer, {}).get(inner)
+        assert got == expected, f"{outer}.{inner}: {got!r} != {expected!r}"
+
+
+def test_save_false_writes_nothing(temp_db):
+    """조회성 호출은 DB 를 전혀 쓰지 않아야 한다."""
+    _seed_calm(temp_db)
+    regime.run_regime(save=False)
+    assert temp_db.count("regime_log") == 0
+    assert temp_db.count("hysteresis_state") == 0
+    assert temp_db.count("early_warning_log") == 0
+
+
+def test_evaluate_regime_wrapper_writes_nothing(temp_db):
+    """evaluate_regime() == run_regime(save=False) — 무쓰기."""
+    _seed_calm(temp_db)
+    r = regime.evaluate_regime()
+    assert r.get("priority") == _GOLDEN_SCALAR["priority"]
+    assert temp_db.count("regime_log") == 0

@@ -64,7 +64,7 @@ def _build_system_context() -> str:
         return f"[시스템 컨텍스트 로드 실패: {e}]"
 
     try:
-        r = run_regime()
+        r = run_regime(save=False)   # 조회성 AI 컨텍스트: DB 쓰기 없음
         q = get_quadrant_snapshot(period_label="현재")
     except Exception as e:
         return f"[run_regime/quadrant 실패: {e}]"

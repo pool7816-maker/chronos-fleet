@@ -1310,7 +1310,7 @@ def _judge_whipsaw_filter(vix: float | None, sma20_days: int,
 # ──────────────────────────────────────────────
 
 def _judge_ammo_snapshot(macro_light: str, qqq_mdd: float | None,
-                         today: str) -> dict:
+                         today: str, save: bool = True) -> dict:
     """
     Yellow / Yellow 심화 진입 시 초기 실탄 총액 스냅샷 저장/해제 판정.
 
@@ -1346,7 +1346,8 @@ def _judge_ammo_snapshot(macro_light: str, qqq_mdd: float | None,
 
     # 1) MDD 복귀 해제 (활성 스냅샷 + MDD > -10%)
     if active and mdd > MDD_LEVELS["level1"]:
-        release_ammo_snapshot(today, f"MDD {mdd*100:.1f}% > -10% 복귀")
+        if save:
+            release_ammo_snapshot(today, f"MDD {mdd*100:.1f}% > -10% 복귀")
         return {**base,
             "just_released": True,
             "snapshot":      None,   # 해제 완료
@@ -1380,11 +1381,12 @@ def _judge_ammo_snapshot(macro_light: str, qqq_mdd: float | None,
 
     # 3) 신규 발동: yellow/yellow_deep + 활성 스냅샷 없음
     if macro_light in ("yellow", "yellow_deep"):
-        save_ammo_snapshot(
-            macro_light, today,
-            f"{macro_light.upper()} 진입 자동 스냅샷"
-        )
-        new_active = get_active_ammo_snapshot()
+        if save:
+            save_ammo_snapshot(
+                macro_light, today,
+                f"{macro_light.upper()} 진입 자동 스냅샷"
+            )
+        new_active = get_active_ammo_snapshot() if save else None
         return {**base,
             "active":       True,
             "just_created": True,
@@ -3489,10 +3491,16 @@ def _classify_crisis_type(qqq_mdd: float | None) -> dict:
 # 레짐 판정 메인
 # ──────────────────────────────────────────────
 
-def run_regime() -> dict:
+def run_regime(save: bool = True) -> dict:
     """
     전체 레짐 판정을 실행하고 결과 딕셔너리를 반환.
-    결과는 regime_log 테이블에도 저장된다.
+
+    Args:
+        save : True(기본) 면 판정 결과를 DB에 저장(regime_log/hysteresis/
+               early_warning/scenario_log/factor_position/ammo_snapshot).
+               False 면 **DB 쓰기 없이 판정만** 수행 (AI 컨텍스트·조회용).
+               조회성 호출은 evaluate_regime() (= run_regime(save=False)) 권장.
+        ※ save=True 경로는 v2026.05.27 동작과 완전히 동일하다 (회귀 방지).
 
     Returns:
         {
@@ -3595,12 +3603,13 @@ def run_regime() -> dict:
     )
     # 컷로스 모드 결정 (peacetime / guarded)
     cutloss_mode = "guarded" if layer0["active"] else "peacetime"
-    # early_warning_log 일별 저장
-    try:
-        vix3m_now = _get("VIX3M")
-        _save_early_warning_to_db(today, layer0, vix_now=vix, vix3m_now=vix3m_now)
-    except Exception as _ew_e:
-        print(f"  ⚠️ early_warning_log 저장 실패: {_ew_e}")
+    # early_warning_log 일별 저장 (save=False 면 생략)
+    if save:
+        try:
+            vix3m_now = _get("VIX3M")
+            _save_early_warning_to_db(today, layer0, vix_now=vix, vix3m_now=vix3m_now)
+        except Exception as _ew_e:
+            print(f"  ⚠️ early_warning_log 저장 실패: {_ew_e}")
 
     # ── 현재 보유 비중 ─────────────────────────
     holdings = _get_current_holdings()
@@ -3625,9 +3634,9 @@ def run_regime() -> dict:
 
     # ── ★ v2026.05.27 Phase 13-⑥: §2-A Step 1 70/30 분산 적립 ──
     accumulation_split = _compute_accumulation_split(holdings)
-    # scenario_log 저장 (시나리오 신규 진입 또는 전환 시)
+    # scenario_log 저장 (시나리오 신규 진입/전환 시; save=False 면 생략)
     try:
-        if crisis_scenario.get("type"):
+        if save and crisis_scenario.get("type"):
             from database import save_scenario_log, get_latest_scenario
             prev = get_latest_scenario()
             prev_type = prev.get("scenario_type") if prev else None
@@ -3739,7 +3748,7 @@ def run_regime() -> dict:
     hysteresis["MOVE_BAND"] = "ACTIVE" if move_active else "INACTIVE"
 
     # ── ★ v4.7: Yellow 스냅샷 판정 (§2-B) ─────
-    ammo_snap = _judge_ammo_snapshot(macro_light, qqq_mdd, today)
+    ammo_snap = _judge_ammo_snapshot(macro_light, qqq_mdd, today, save=save)
 
     # ── ★ v4.8 옵션 B-③: 인플레 특수 기동 자동 판정 (§INFLATION_SPECIAL) ──
     # 데이터 조달:
@@ -3806,22 +3815,23 @@ def run_regime() -> dict:
 
     # ── ★ v4.7: 팩터 순환 기동 판정 (§2-H) — priority 결정 후 실행 ──
     factor_rotation = _judge_factor_rotation(priority, today)
-    # 스위칭 발동 시 factor_position 테이블 갱신 (switched_at = 오늘)
-    if factor_rotation["switch_needed"]:
-        save_factor_position(
-            today,
-            factor_rotation["target_position"],
-            today,                          # 새 switched_at
-            factor_rotation["reason"],
-        )
-    else:
-        # 유지 — 기존 switched_at 보존
-        save_factor_position(
-            today,
-            factor_rotation["current_position"],
-            None,                           # COALESCE로 기존값 유지
-            factor_rotation["reason"],
-        )
+    # 스위칭 발동 시 factor_position 테이블 갱신 (switched_at = 오늘; save=False 면 생략)
+    if save:
+        if factor_rotation["switch_needed"]:
+            save_factor_position(
+                today,
+                factor_rotation["target_position"],
+                today,                          # 새 switched_at
+                factor_rotation["reason"],
+            )
+        else:
+            # 유지 — 기존 switched_at 보존
+            save_factor_position(
+                today,
+                factor_rotation["current_position"],
+                None,                           # COALESCE로 기존값 유지
+                factor_rotation["reason"],
+            )
 
     # ── 매매 지시서 ────────────────────────────
     # macro_light_simple(yellow/green/red)는 단순화 표시용 — 지시서에는
@@ -3901,13 +3911,20 @@ def run_regime() -> dict:
         "hysteresis":        hysteresis,
     }
 
-    # 히스테리시스 상태 저장
-    save_hysteresis(today, hysteresis)
-
-    # ── regime_log 저장 ────────────────────────
-    _save_regime_log(result)
+    # 히스테리시스 상태 + regime_log 저장 (save=False 면 생략)
+    if save:
+        save_hysteresis(today, hysteresis)
+        _save_regime_log(result)
 
     return result
+
+
+def evaluate_regime() -> dict:
+    """레짐 판정만 수행 (DB 쓰기 없음). AI 컨텍스트·조회용.
+
+    run_regime(save=False) 와 동일. 호출 의도를 명확히 하기 위한 래퍼.
+    """
+    return run_regime(save=False)
 
 
 # ──────────────────────────────────────────────

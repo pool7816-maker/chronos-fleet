@@ -116,10 +116,10 @@ def _get_latest_regime() -> dict:
      팩터 순환, 스냅샷 등 완전한 dict). DB-first 캐시(Phase3①)로 빠름.
     호출 실패 시 regime_log 폴백.
     """
-    # ── 1차: run_regime() 라이브 호출 (v4.7 신규 판정 전부 포함) ───
+    # ── 1차: evaluate_regime() 라이브 호출 (판정만, DB 쓰기 없음 — AI 컨텍스트) ───
     try:
         from analyzers.regime import run_regime
-        return run_regime()
+        return run_regime(save=False)   # 조회성: regime_log 등 미저장
     except Exception as e:
         print(f"[Warning] run_regime() 실패, regime_log 폴백: {e}")
 
