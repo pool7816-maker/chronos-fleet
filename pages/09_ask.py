@@ -509,8 +509,9 @@ if use_journal:
             "n_quarterly":   int(n_quarterly) if j_quarterly else 0,
         }
         st.caption(
-            "💡 토큰 절약: 각 N 줄임 (3500자/4000자/4000자 자동 절단). "
-            "Opus 4.7 max 4000 토큰 응답 안에서 합리적인 조합."
+            "💡 토큰 절약: 일지 본문을 일간 1500 / 주간 2500 / 월간 3500 / "
+            "분기 4000자로 자동 절단해 프롬프트에 넣습니다 (비용·속도 절감용). "
+            "응답은 max 3000 토큰 (Opus 4.8)."
         )
 
 st.markdown("---")

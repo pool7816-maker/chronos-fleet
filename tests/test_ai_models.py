@@ -12,7 +12,7 @@ from ai_models import (
 
 
 def test_api_ids_exact():
-    assert api_id("claude-opus-4-7") == "claude-opus-4-7"   # claude: key==api_id
+    assert api_id("claude-opus-4-8") == "claude-opus-4-8"   # claude: key==api_id
     assert api_id("claude-sonnet-4-6") == "claude-sonnet-4-6"
     assert api_id("gemini-flash") == "gemini-3.5-flash"
     assert api_id("gemini-pro") == "gemini-3.1-pro-preview"
@@ -20,7 +20,7 @@ def test_api_ids_exact():
 
 def test_gemini_classification():
     assert is_gemini("gemini-flash") and is_gemini("gemini-pro")
-    assert not is_gemini("claude-opus-4-7")
+    assert not is_gemini("claude-opus-4-8")
     assert GEMINI_KEYS == {"gemini-flash", "gemini-pro"}
     assert GEMINI_ID_MAP == {
         "gemini-flash": "gemini-3.5-flash",
@@ -31,8 +31,8 @@ def test_gemini_classification():
 def test_available_labels_filter():
     both = available_labels(True, True)
     assert list(both.keys()) == [
-        "claude-opus-4-7", "claude-sonnet-4-6", "gemini-flash", "gemini-pro"]
-    assert set(available_labels(True, False)) == {"claude-opus-4-7", "claude-sonnet-4-6"}
+        "claude-opus-4-8", "claude-sonnet-4-6", "gemini-flash", "gemini-pro"]
+    assert set(available_labels(True, False)) == {"claude-opus-4-8", "claude-sonnet-4-6"}
     assert set(available_labels(False, True)) == {"gemini-flash", "gemini-pro"}
     assert available_labels(False, False) == {}
 

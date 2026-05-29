@@ -54,7 +54,7 @@ from ai_models import (
 )
 
 def _call_ai(system_prompt: str, user_prompt: str,
-             model: str = "claude-opus-4-7",
+             model: str = "claude-opus-4-8",
              max_tokens: int = 2000) -> str:
     """Claude 또는 Gemini API 통합 호출."""
     try:
@@ -106,7 +106,7 @@ def _call_ai(system_prompt: str, user_prompt: str,
 
 # 하위 호환
 def _call_claude(system_prompt: str, user_prompt: str,
-                 model: str = "claude-opus-4-7",
+                 model: str = "claude-opus-4-8",
                  max_tokens: int = 2000) -> str:
     return _call_ai(system_prompt, user_prompt, model, max_tokens)
 
@@ -939,7 +939,7 @@ with tab2:
 5. 선행 지표 TOP 3"""
 
                 response = _call_claude(SYSTEM_PROMPT, user_msg,
-                                        "claude-opus-4-7", max_tokens=2500)
+                                        "claude-opus-4-8", max_tokens=2500)
             st.markdown(response)
 
     # ── Sub 3: 아카이브 ───────────────────────

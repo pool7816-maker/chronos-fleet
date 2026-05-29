@@ -14,10 +14,10 @@
 # ══════════════════════════════════════════════
 
 AI_MODELS = {
-    "claude-opus-4-7": {
+    "claude-opus-4-8": {
         "provider": "anthropic",
-        "api_id":   "claude-opus-4-7",
-        "label":    "🧬 Claude Opus 4.7 (최고 정밀 ★추천)",
+        "api_id":   "claude-opus-4-8",        # v2026.05.30 — Opus 4.8 업데이트 (실 API 200 확인)
+        "label":    "🧬 Claude Opus 4.8 (최고 정밀 ★추천)",
     },
     "claude-sonnet-4-6": {
         "provider": "anthropic",
@@ -37,7 +37,7 @@ AI_MODELS = {
 }
 
 # UI 셀렉트박스 표시 순서
-ORDER = ["claude-opus-4-7", "claude-sonnet-4-6", "gemini-flash", "gemini-pro"]
+ORDER = ["claude-opus-4-8", "claude-sonnet-4-6", "gemini-flash", "gemini-pro"]
 
 # ── 파생 매핑 (기존 페이지 변수명 호환) ─────────────────────────────
 MODEL_LABELS  = {k: AI_MODELS[k]["label"] for k in ORDER}
