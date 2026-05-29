@@ -86,6 +86,7 @@ def init_db():
             corr_21d    REAL,
             corr_63d    REAL,
             corr_252d   REAL,
+            mdd_52w     REAL,
             created_at  TEXT DEFAULT (datetime('now')),
             UNIQUE(date, ticker)
         )
@@ -599,6 +600,8 @@ def init_new_tables():
     migrate_drop_deprecated_tables()
     # v2026.05.22 Phase 12: regime_log 에 Annex D 4단계 신호등 + Layer 점수 컬럼 추가
     migrate_regime_log_annex_d_4tier()
+    # v2026.05.30 Phase 14-①: portfolio_etf.mdd_52w 마이그 (새 DB/구버전 DB 모두 안전)
+    migrate_portfolio_etf()
 
 
 # ──────────────────────────────────────────────
