@@ -65,3 +65,48 @@ def available_labels(has_anthropic: bool, has_gemini: bool) -> dict:
            (prov == "gemini" and has_gemini):
             out[k] = AI_MODELS[k]["label"]
     return out
+
+
+# ══════════════════════════════════════════════
+# Gemini 호출 보조 (Phase 14 핫픽스)
+# ──────────────────────────────────────────────
+# Gemini 3.x 는 내부 "thinking" 토큰이 maxOutputTokens 예산을 함께 소비한다.
+# (실측: flash 가 thinking 으로 ~1100 토큰 사용 → 2000 한도면 답변이 잘림.)
+# Pro 는 thinking 을 끌 수 없으므로(budget 0 → 400), 한도를 넉넉히 주는 것이
+# 모든 Gemini 모델에 통하는 해법이다.
+GEMINI_THINKING_HEADROOM = 4096
+
+
+def gemini_generation_config(answer_tokens: int) -> dict:
+    """Gemini generationConfig — 답변용 토큰 + thinking 여유분."""
+    return {"maxOutputTokens": int(answer_tokens) + GEMINI_THINKING_HEADROOM}
+
+
+def parse_gemini_text(resp_json: dict) -> str:
+    """Gemini generateContent 응답에서 본문 텍스트를 안전하게 추출.
+
+    - thought 파트 제외 + 모든 text 파트 결합
+    - 안전차단/빈 응답/잘림(MAX_TOKENS) 을 사람이 읽을 메시지로 반환
+    - parts[0] 만 읽던 기존 파싱의 취약점(KeyError/IndexError) 제거
+    """
+    if not isinstance(resp_json, dict):
+        return "⚠️ Gemini 응답 형식 오류"
+    err = (resp_json.get("error") or {}).get("message")
+    if err:
+        return f"⚠️ Gemini 오류: {err}"
+    cands = resp_json.get("candidates") or []
+    if not cands:
+        fb = resp_json.get("promptFeedback")
+        return f"⚠️ Gemini 응답 없음 (안전 차단 가능성: {fb})"
+    cand = cands[0]
+    parts = (cand.get("content") or {}).get("parts") or []
+    texts = [p["text"] for p in parts
+             if p.get("text") and not p.get("thought")]
+    text = "\n".join(texts).strip()
+    finish = cand.get("finishReason")
+    if not text:
+        return (f"⚠️ Gemini 빈 응답 (finishReason={finish}). "
+                "토큰 한도를 늘리거나 다시 시도해주세요.")
+    if finish == "MAX_TOKENS":
+        text += "\n\n…(출력이 토큰 한도에서 잘렸습니다 — 한도를 늘려 재시도)"
+    return text

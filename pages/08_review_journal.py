@@ -207,6 +207,8 @@ from ai_models import (
     GEMINI_KEYS as _GEMINI_MODELS,
     GEMINI_ID_MAP as _GEMINI_ID_MAP,
     available_labels as _available_labels,
+    gemini_generation_config as _gemini_gen_cfg,
+    parse_gemini_text as _parse_gemini,
 )
 
 
@@ -287,14 +289,11 @@ def _run_ai_review(period_type: str, period_key: str,
             payload = {
                 "system_instruction": {"parts": [{"text": SYSTEM_PROMPT}]},
                 "contents": [{"role": "user", "parts": [{"text": user_msg}]}],
-                "generationConfig": {"maxOutputTokens": 4000},
+                "generationConfig": _gemini_gen_cfg(4000),
             }
             resp = requests.post(url, json=payload, timeout=120)
             resp.raise_for_status()
-            data = resp.json()
-            if data.get("candidates"):
-                return data["candidates"][0]["content"]["parts"][0]["text"]
-            return f"(빈 응답) — raw: {data}"
+            return _parse_gemini(resp.json())
 
         # Claude (Anthropic)
         headers = {
