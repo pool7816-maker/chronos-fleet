@@ -1,0 +1,93 @@
+# ══════════════════════════════════════════════════════════════════════
+# tests/test_regime_golden.py — Phase 14-④
+#
+# run_regime() 골든 마스터(특성) 테스트.
+# 고정 calm 시나리오에서의 현재 판정 결과를 핀으로 고정한다.
+#
+# ★ 목적: Phase 14-⑤ (run_regime → evaluate_regime + save 분리) 이후에도
+#   판정 결과가 **바뀌지 않음**을 증명하는 앵커.
+#   - 14-⑤ 적용 후 이 테스트가 그대로 통과해야 한다 (동치 보장).
+#   - 추가로 14-⑤ 에서 run_regime(save=False) 가 DB 를 쓰지 않는지 검증 예정.
+# ══════════════════════════════════════════════════════════════════════
+
+from analyzers import regime
+
+
+def _seed_calm(db):
+    """calm 시장 고정 시나리오 (탐색으로 핀 값 확정)."""
+    db.add_series("VIX", [15] * 10)
+    db.add_series("MOVE", [90] * 10)
+    db.add_series("SKEW", [125] * 10)
+    db.add_series("HY_SPREAD", [3.0] * 5)
+    db.add_series("FEAR_GREED", [55] * 5)
+    db.add_series("PC_EQUITY", [0.6] * 5)
+
+
+# 고정 핀 — calm 시나리오의 현재(=Phase 13) 판정 결과
+_GOLDEN_SCALAR = {
+    "priority":     4,
+    "label":        "🟢 평시 순항",
+    "active_rule":  "4순위 — 평시 유지 (승자독식 보급)",
+    "qqq_mdd":      0.0,
+    "vix":          15.0,
+    "vix_weather":  "cruise",
+    "move":         90.0,
+    "hy_spread":    3.0,
+    "skew":         125.0,
+    "pc_equity":    0.6,
+    "macro_light":  "green",
+    "gear_state":   "standby",
+    "cutloss_mode": "peacetime",
+    "mdd_alert":    False,
+}
+
+_GOLDEN_NESTED = {
+    ("annex_d_4tier", "tier"):           "Green",
+    ("golden_signal", "triggered"):      0,
+    ("panic_release", "triggered"):      1,
+    ("skew_divergence", "active"):       0,
+    ("vix_move_joint", "active"):        0,
+    ("crisis_scenario", "type"):         None,
+    ("accumulation_split", "available"): False,
+    ("layer0", "active"):                0,
+    ("layer1", "score"):                 0,
+}
+
+
+def test_run_regime_golden_scalars(temp_db):
+    _seed_calm(temp_db)
+    r = regime.run_regime()
+    for key, expected in _GOLDEN_SCALAR.items():
+        assert r.get(key) == expected, f"{key}: {r.get(key)!r} != {expected!r}"
+
+
+def test_run_regime_golden_nested(temp_db):
+    _seed_calm(temp_db)
+    r = regime.run_regime()
+    for (outer, inner), expected in _GOLDEN_NESTED.items():
+        got = r.get(outer, {}).get(inner)
+        assert got == expected, f"{outer}.{inner}: {got!r} != {expected!r}"
+
+
+def test_run_regime_returns_required_keys(temp_db):
+    """구조 계약 — 14-⑤ 리팩터링이 키를 빠뜨리지 않도록."""
+    _seed_calm(temp_db)
+    r = regime.run_regime()
+    required = {
+        "date", "priority", "label", "active_rule", "qqq_mdd", "vix",
+        "vix_weather", "macro_light", "gear_state", "cutloss_mode",
+        "annex_d_4tier", "golden_signal", "panic_release", "skew_divergence",
+        "vix_move_joint", "crisis_scenario", "accumulation_split",
+        "layer0", "layer1", "action_items", "hysteresis",
+    }
+    missing = required - set(r.keys())
+    assert not missing, f"누락 키: {missing}"
+
+
+def test_run_regime_writes_log_by_default(temp_db):
+    """현재 동작 명문화: run_regime() 은 기본적으로 regime_log 를 저장한다.
+    (Phase 14-⑤ 에서 save=False 시 0 이 되는지 대조 테스트 추가 예정.)"""
+    _seed_calm(temp_db)
+    assert temp_db.count("regime_log") == 0
+    regime.run_regime()
+    assert temp_db.count("regime_log") == 1

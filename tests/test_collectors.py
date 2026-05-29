@@ -14,6 +14,10 @@ from collectors.cboe       import fetch_put_call, fetch_skew, fetch_all as cboe_
 from collectors.fear_greed import fetch_all as fg_fetch_all
 from analyzers.sma         import check_qqq_sma, check_qqq_sma60
 
+# 이 모듈 전체는 외부 API(FRED/CBOE/Fear&Greed/Yahoo)에 의존한다.
+# hermetic 실행에서 제외: `pytest -m "not live_api"`
+pytestmark = pytest.mark.live_api
+
 
 # ──────────────────────────────────────────────
 # FRED 테스트
