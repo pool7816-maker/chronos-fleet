@@ -47,6 +47,11 @@ from ai_models import (
     parse_gemini_text as _parse_gemini,
 )
 
+# 일지 컨텍스트 절단 상한 (v2026.05.30 — 전문 포함).
+# 실측 최대(주간 ~12K/월간 ~14K)를 충분히 덮는 안전 상한.
+# 사실상 전문이 들어가며, 비정상적으로 거대한 파일만 방어한다.
+_JOURNAL_CAP = {"daily": 8000, "weekly": 16000, "monthly": 22000, "quarterly": 22000}
+
 
 # ──────────────────────────────────────────────────────────────────────
 # 컨텍스트 빌더 — 시스템 / 함대 / 일지
@@ -258,7 +263,7 @@ def _build_journal_context(include_daily: bool = False,
             d = today - timedelta(days=delta)
             rv = find_daily_review(d)
             if rv and rv.get("content"):
-                parts.append(f"\n--- {d.isoformat()} ---\n{rv['content'][:1500]}")
+                parts.append(f"\n--- {d.isoformat()} ---\n{rv['content'][:_JOURNAL_CAP['daily']]}")
                 found += 1
         if found == 0:
             parts.append(f"(최근 {n_daily}일 작성 일지 없음)")
@@ -273,7 +278,7 @@ def _build_journal_context(include_daily: bool = False,
             wv = find_weekly_review_by_month(y, m, w)
             if wv and wv.get("content"):
                 parts.append(
-                    f"\n--- {y}년 {m}월 {w}주차 ---\n{wv['content'][:2500]}"
+                    f"\n--- {y}년 {m}월 {w}주차 ---\n{wv['content'][:_JOURNAL_CAP['weekly']]}"
                 )
                 any_found = True
         if not weeklies:
@@ -287,7 +292,7 @@ def _build_journal_context(include_daily: bool = False,
             rv = find_monthly_review(y, m)
             if rv and rv.get("content"):
                 parts.append(
-                    f"\n--- {y}.{m:02d} 월간 ---\n{rv['content'][:3500]}"
+                    f"\n--- {y}.{m:02d} 월간 ---\n{rv['content'][:_JOURNAL_CAP['monthly']]}"
                 )
                 any_found = True
         if not monthlies:
@@ -301,7 +306,7 @@ def _build_journal_context(include_daily: bool = False,
             rv = find_quarterly_review(y, q)
             if rv and rv.get("content"):
                 parts.append(
-                    f"\n--- {y}년 Q{q} ---\n{rv['content'][:4000]}"
+                    f"\n--- {y}년 Q{q} ---\n{rv['content'][:_JOURNAL_CAP['quarterly']]}"
                 )
                 any_found = True
         if not quarterlies:
@@ -350,7 +355,7 @@ SYSTEM_PROMPT = """당신은 크로노스 함대 투자 시스템의 AI 참모�
 
 
 def _call_gemini_chat(messages: list, model: str,
-                       max_tokens: int = 3000) -> str:
+                       max_tokens: int = 4000) -> str:
     """Gemini API multi-turn 호출."""
     api_key = get_gemini_key()
     if not api_key:
@@ -380,7 +385,7 @@ def _call_gemini_chat(messages: list, model: str,
 
 
 def _call_claude_chat(messages: list, model: str,
-                       max_tokens: int = 3000) -> str:
+                       max_tokens: int = 4000) -> str:
     """
     AI multi-turn 호출 — Claude 또는 Gemini 모델 자동 분기.
     """
@@ -509,9 +514,9 @@ if use_journal:
             "n_quarterly":   int(n_quarterly) if j_quarterly else 0,
         }
         st.caption(
-            "💡 토큰 절약: 일지 본문을 일간 1500 / 주간 2500 / 월간 3500 / "
-            "분기 4000자로 자동 절단해 프롬프트에 넣습니다 (비용·속도 절감용). "
-            "응답은 max 3000 토큰 (Opus 4.8)."
+            "📚 일지 전문 포함 — 안전 상한 일간 8000 / 주간 16000 / 월간 22000 / "
+            "분기 22000자 (비정상적으로 큰 파일만 방어, 정상 리뷰는 전문 주입). "
+            "응답 max 4000 토큰 (Opus 4.8)."
         )
 
 st.markdown("---")

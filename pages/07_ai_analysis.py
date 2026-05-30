@@ -55,7 +55,7 @@ from ai_models import (
 
 def _call_ai(system_prompt: str, user_prompt: str,
              model: str = "claude-opus-4-8",
-             max_tokens: int = 2000) -> str:
+             max_tokens: int = 4000) -> str:
     """Claude 또는 Gemini API 통합 호출."""
     try:
         if model in _GEMINI_MODELS:
@@ -107,7 +107,7 @@ def _call_ai(system_prompt: str, user_prompt: str,
 # 하위 호환
 def _call_claude(system_prompt: str, user_prompt: str,
                  model: str = "claude-opus-4-8",
-                 max_tokens: int = 2000) -> str:
+                 max_tokens: int = 4000) -> str:
     return _call_ai(system_prompt, user_prompt, model, max_tokens)
 
 
@@ -691,7 +691,7 @@ with tab1:
 3. 잘된 점
 4. 개선 필요한 점
 5. 다음 달 주요 모니터링"""
-                response = _call_claude(SYSTEM_PROMPT, user_msg, model_choice, max_tokens=2500)
+                response = _call_claude(SYSTEM_PROMPT, user_msg, model_choice, max_tokens=4000)
             st.markdown(response)
             # Phase 11: trade_journal 테이블 제거 — 투자 일지 저장은
             # pages/08_review_journal.py 의 commander_note (period_document)
@@ -770,7 +770,7 @@ with tab1:
 3. TLH 절세 효과 (구체적 금액)
 4. TLH 주의사항 (전시 여부, 재매수 타이밍)
 5. 12월 연말 전략"""
-                response = _call_claude(SYSTEM_PROMPT, user_msg, model_choice, max_tokens=1500)
+                response = _call_claude(SYSTEM_PROMPT, user_msg, model_choice, max_tokens=4000)
             st.markdown(response)
 
 
@@ -869,7 +869,7 @@ with tab2:
 
 ⚠️ 외부 Narrative가 절대 헌법(0~4순위 룰)을 훼손하면 명확히 경고하세요."""
 
-                response = _call_claude(SYSTEM_PROMPT, user_msg, model_choice, max_tokens=2000)
+                response = _call_claude(SYSTEM_PROMPT, user_msg, model_choice, max_tokens=4000)
 
             conflict = 1 if ("충돌" in response and
                              ("경고" in response or "위배" in response)) else 0
@@ -939,7 +939,7 @@ with tab2:
 5. 선행 지표 TOP 3"""
 
                 response = _call_claude(SYSTEM_PROMPT, user_msg,
-                                        "claude-opus-4-8", max_tokens=2500)
+                                        "claude-opus-4-8", max_tokens=4000)
             st.markdown(response)
 
     # ── Sub 3: 아카이브 ───────────────────────
