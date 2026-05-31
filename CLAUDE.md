@@ -18,8 +18,8 @@
 ### 단계
 1. **작업 브랜치 (worktree) 에서 구현**
    - 커밋 메시지: `feat(v2026.05.X-PhaseY①): 한글 설명`
-   - 푸터: `Co-Authored-By: Claude Opus 4.7 <noreply@anthropic.com>`
-   - 검증: py_compile + 스모크 테스트 (DB/scenario) 후 커밋
+   - 푸터: `Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>`
+   - 검증: py_compile + `pytest -m "not live_api"` (외부 API 무관 룰/스키마) 후 커밋
 
 2. **머지 전 체크**
    - `cd D:\chronos-fleet && git log --oneline -3` (master 포인터 확인)
@@ -46,6 +46,12 @@
 - ❌ worktree 삭제 전 머지 확인 누락
 
 ### 최근 히스토리 참고
+- `5f36d9b` Phase 14-⑧ — 死코드 제거 (broadcast/settlement/journal CRUD) (2026-05-30)
+- `0688052` Phase 14-⑦ — DB busy_timeout=30000 + 조회 인덱스 3종
+- `d73c214` Phase 14-⑥ — AI 모델 단일 레지스트리 ai_models.py (+ Gemini 잘림/Opus 4.8)
+- `cf28056` Phase 14-⑤ — run_regime(save=False) 읽기/쓰기 분리
+- `3ff1974` Phase 14-B — 룰 회귀+스키마 테스트 (pytest -m "not live_api")
+- `8da83fc` Phase 14-A — backup_db/health_check/mdd_52w 마이그/bat 환경독립
 - `935cde9` Phase 13-⑧ — AI 컨텍스트 + SYSTEM_PROMPT v2026.05.27 (2026-05-27)
 - `06ddbb6` Phase 13-⑦ — Streamlit Crisis Type + §4-2/§4-3 + 골든 + 70/30
 - `a4b0b07` Phase 13-② — Crisis Type Classifier + scenario_log DB
@@ -67,8 +73,12 @@ Co-Authored-By: Claude Opus 4.7 <noreply@anthropic.com>
 
 ## 주요 파일
 - `config.py` — 임계값·룰 상수 (MOVE_THRESHOLDS, WHIPSAW_FILTER, SKEW_BRAKE, INFLATION_SPECIAL, BUBBLE_LAYER1)
-- `database.py` — SQLite 스키마·CRUD (DB_PATH, init_new_tables, migrate_*, save_period_document, save_portfolio_daily_state)
-- `analyzers/regime.py` — 레짐 판정·action_items 생성 (analyze, _judge_*, _build_action_items)
+- `ai_models.py` — **Phase 14-⑥ AI 모델 단일 레지스트리** (AI_MODELS provider/api_id/label + Gemini 호출 헬퍼). 모델 ID 변경은 여기 한 곳만.
+- `health_check.py` — **Phase 14-③ 시스템 점검** (경로/secrets/스키마/신선도 [OK/WARN/FAIL])
+- `backup_db.py` — **Phase 14-⓪ DB 백업** (sqlite backup API, backups/ 최근 10개 유지)
+- `measure_reviews.py` — **Phase 14 일지 절단·토큰·비용 측정** (count_tokens)
+- `database.py` — SQLite 스키마·CRUD (DB_PATH, init_new_tables, migrate_*(mdd_52w/indexes 포함), get_connection busy_timeout, save_period_document, save_portfolio_daily_state)
+- `analyzers/regime.py` — 레짐 판정·action_items 생성 (run_regime(save=True/False), evaluate_regime, _judge_*, _build_action_items)
 - `analyzers/period_analytics.py` — 4분면 좌표 + period_snapshot 일별 (Phase 8)
 - `analyzers/bubble_zscore.py` — §2-E Layer 1 거품 Composite Z-score (옵션 D)
 - `analyzers/snapshot_engine.py` — Phase 9 누적 문서 엔진 (compute_period_aggregate, build_*_document, rebuild_recent)
@@ -76,9 +86,9 @@ Co-Authored-By: Claude Opus 4.7 <noreply@anthropic.com>
 - `analyzers/market_review_reader.py` — Phase 11 G드라이브 멀티 PC reader
 - `pages/01_dashboard.py` — 메인 전황판 UI (5탭 + 4분면 + Annex D 4단계 패널 + 선행 좌표)
 - `pages/04_trades.py` — 매매달력 (2탭: 매매 입력 + 포트폴리오 현황 + 함대 시계열)
-- `pages/07_ai_analysis.py` — AI 분석 (Opus 4.7/Sonnet 4.6 + Layer 0/1 자동 컨텍스트)
+- `pages/07_ai_analysis.py` — AI 분석 (Opus 4.8/Sonnet 4.6/Gemini + Layer 0/1 자동 컨텍스트, ai_models 사용)
 - `pages/08_review_journal.py` — Phase 11 (투자일지 + 리뷰결산)
-- `pages/09_ask.py` — **Phase 12-⑧ 신규 💬 AI 참모 chat-style** (multi-turn + 일지 자동 컨텍스트)
+- `pages/09_ask.py` — **Phase 12-⑧ 신규 💬 AI 참모 chat-style** (multi-turn + 일지 자동 컨텍스트, _JOURNAL_CAP 전문 포함)
 - `collect_all.py` — 매일 09/15 KST 자동 수집 + VIX_TERM_RATIO + period_snapshot + portfolio_daily_state + period_document + early_warning_log UPSERT
 
 ## DB 테이블 (활성)
