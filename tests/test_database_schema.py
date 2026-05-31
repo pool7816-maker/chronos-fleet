@@ -46,3 +46,27 @@ def test_scenario_log_columns(temp_db):
     cols = _cols(temp_db, "scenario_log")
     for c in ["date", "scenario_type", "qqq_mdd"]:
         assert c in cols, f"scenario_log.{c} 누락"
+
+
+# ── Phase 14-⑦: 연결 옵션 + 인덱스 ─────────────────────────────────────
+
+def test_indexes_created(temp_db):
+    """조회 인덱스 3종이 생성돼 있어야 한다."""
+    with temp_db.conn() as c:
+        idx = {r[0] for r in c.execute(
+            "SELECT name FROM sqlite_master WHERE type='index'").fetchall()}
+    for name in ("idx_market_indicators_keyword_date",
+                 "idx_portfolio_etf_ticker_date",
+                 "idx_regime_log_date"):
+        assert name in idx, f"인덱스 누락: {name}"
+
+
+def test_get_connection_busy_timeout(temp_db):
+    """get_connection 이 busy_timeout=30000ms 를 적용해야 한다."""
+    import database
+    con = database.get_connection()
+    try:
+        val = con.execute("PRAGMA busy_timeout").fetchone()[0]
+    finally:
+        con.close()
+    assert val == 30000, f"busy_timeout={val}"

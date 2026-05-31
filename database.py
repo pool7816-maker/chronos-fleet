@@ -31,8 +31,14 @@ KST = pytz.timezone("Asia/Seoul")
 
 
 def get_connection():
+    # v2026.05.30 Phase 14-⑦: G드라이브 단일 DB 동시접근 대비
+    #   timeout/busy_timeout 으로 'database is locked' 완화.
+    #   (동일 PC 내 수집+대시보드 동시 접근용. 교차 PC 동기화 충돌은
+    #    backup_db.py 로 별도 방어 — WAL 은 G드라이브 위험으로 보류.)
     os.makedirs(os.path.dirname(DB_PATH), exist_ok=True)
-    return sqlite3.connect(DB_PATH)
+    con = sqlite3.connect(DB_PATH, timeout=30)
+    con.execute("PRAGMA busy_timeout=30000")
+    return con
 
 
 def init_db():
@@ -602,6 +608,8 @@ def init_new_tables():
     migrate_regime_log_annex_d_4tier()
     # v2026.05.30 Phase 14-①: portfolio_etf.mdd_52w 마이그 (새 DB/구버전 DB 모두 안전)
     migrate_portfolio_etf()
+    # v2026.05.30 Phase 14-⑦: 조회 인덱스 (조회 성능 + lock 시간 단축)
+    migrate_indexes()
 
 
 # ──────────────────────────────────────────────
@@ -1284,6 +1292,29 @@ def migrate_portfolio_etf():
         pass
     con.commit()
     con.close()
+
+
+def migrate_indexes():
+    """
+    v2026.05.30 Phase 14-⑦ — 조회 인덱스 생성 (멱등, IF NOT EXISTS).
+    자주 쓰는 (keyword,date)/(ticker,date)/(date) 조회를 빠르게 해
+    G드라이브 DB 의 lock 점유 시간을 줄인다.
+    """
+    con = get_connection()
+    try:
+        con.executescript("""
+            CREATE INDEX IF NOT EXISTS idx_market_indicators_keyword_date
+                ON market_indicators(keyword, date);
+            CREATE INDEX IF NOT EXISTS idx_portfolio_etf_ticker_date
+                ON portfolio_etf(ticker, date);
+            CREATE INDEX IF NOT EXISTS idx_regime_log_date
+                ON regime_log(date);
+        """)
+        con.commit()
+    except Exception as e:
+        print(f"[database] migrate_indexes 실패: {e}")
+    finally:
+        con.close()
 
 def get_anthropic_key() -> str | None:
     """secrets.json에서 Anthropic API 키를 읽어 반환."""
