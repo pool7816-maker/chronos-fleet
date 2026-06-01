@@ -86,6 +86,21 @@ class DBHelper:
                     "VALUES(?,?,?)", (date_str, t, w),
                 )
 
+    # ── portfolio_daily_state ───────────────────────────
+    def add_daily_state(self, date_str: str, rows: list[dict]):
+        """일별 함대 상태 시딩. rows: [{ticker, weight_pct, daily_ret_pct,
+        is_satellite, market_value_usd}, ...]. performance.py 테스트용."""
+        with self.conn() as c:
+            for r in rows:
+                c.execute(
+                    "INSERT OR REPLACE INTO portfolio_daily_state"
+                    "(date,ticker,weight_pct,daily_ret_pct,is_satellite,market_value_usd)"
+                    " VALUES(?,?,?,?,?,?)",
+                    (date_str, r["ticker"], r.get("weight_pct"),
+                     r.get("daily_ret_pct"), r.get("is_satellite", 0),
+                     r.get("market_value_usd")),
+                )
+
     def count(self, table: str) -> int:
         with self.conn() as c:
             return c.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
