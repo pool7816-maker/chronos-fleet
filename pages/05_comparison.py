@@ -300,7 +300,11 @@ st.markdown("---")
 # ③ 펀드 운용 성과 (TWR) 기반 BM 비교
 # ══════════════════════════════════════════════
 st.subheader("📈 포트폴리오 운용 성과 vs 벤치마크 (TWR)")
-st.caption("입출금으로 인한 왜곡을 제거한 시간가중수익률(TWR) 방식. 상단의 숫자와 하단의 차트가 100% 완벽히 일치합니다.")
+st.caption(
+    "🎯 **목적: 내 매매 실력** — 적립·입출금 영향을 제거한 시간가중수익률(TWR)로 "
+    "전략 자체의 수익률을 길게(매매 전 기간) 측정. 'BM보다 잘했나'에 답합니다. "
+    "(데이터: trades 매매내역 기반)"
+)
 
 @st.cache_data(ttl=3600)
 def _download_bm_history(start_date: str, tickers: tuple) -> pd.DataFrame:
@@ -588,6 +592,12 @@ except Exception as e:
 
 st.markdown("---")
 st.subheader("📊 함대 성과 리포트 (vs SPY / QQQ)")
+st.caption(
+    "🎯 **목적: 현 함대 구성의 위험-수익 프로파일** — 일별 비중 스냅샷으로 "
+    "Sharpe·MDD·변동성 같은 표준 리스크 지표를 SPY/QQQ와 비교. '얼마나 효율적으로 "
+    "벌었나(위험 대비)'에 답합니다. (데이터: portfolio_daily_state, 2026-05-08~ / "
+    "지표는 데이터가 쌓일수록 자동 활성화)"
+)
 
 try:
     from analyzers.performance import (
@@ -615,7 +625,15 @@ try:
     _fleet = load_fleet_returns(scope=_scope, normalize=True)
 
     if _fleet.empty:
-        st.info("아직 함대 수익률 데이터가 없습니다 (portfolio_daily_state 누적 대기).")
+        if _scope == "satellite":
+            st.warning(
+                "위성 종목은 일별 수익률(daily_ret_pct)이 아직 없습니다. "
+                "위성은 config 코어자산이 아니라 portfolio_etf 에 가격 시계열이 "
+                "쌓이지 않아 일변화율 계산이 불가합니다 (현재가만 yfinance 조회). "
+                "→ 위성 곡선을 보려면 위성 가격 시계열 수집이 별도로 필요합니다."
+            )
+        else:
+            st.info("아직 함대 수익률 데이터가 없습니다 (portfolio_daily_state 누적 대기).")
     else:
         _n = len(_fleet)
         _benches = [load_benchmark_returns(t) for t in _bm_sel]
