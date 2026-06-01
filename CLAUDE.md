@@ -101,6 +101,22 @@ Co-Authored-By: Claude Opus 4.7 <noreply@anthropic.com>
 - **`scenario_log`** (Phase 13 — Crisis Type 진입/전환 이력)
 - `external_intelligence` (미사용)
 
+## 자산 교체 운영 절차 ⭐ (Phase 15)
+**위성 추가/교체**: 작업 0. trades 에 매매만 기록하면 매일 수집이 자동 인식
+→ yfinance 가격을 portfolio_etf 에 저장(`portfolio_state.auto_snapshot`) → 익일부터
+daily_ret·성과리포트 자동. (config 코어가 아닌 티커는 전부 위성 자동 분류.)
+
+**코어 자산 교체** (예: QLD → 다른 ETF): **`config.PORTFOLIO_TICKERS` 에 한 줄 등록**이 전부.
+```python
+{"ticker": "NEW", "weight": 0.10, "min": 0.07, "max": 0.14,
+ "survival": 0.05, "label_kr": "설명"},   # weight 합 = 1.0 유지
+```
+- 등록 안 하면: 코드는 안 깨지나 **위성으로 강등** → 가격·성과는 나오되 70/30 적립·밴드 등
+  **전략 로직에서 누락**. 정식 편입하려면 반드시 등록.
+- 성과 리포트(`analyzers/performance.py`)·daily_state 는 **티커 비의존**이라 코드 수정 불필요.
+- ⚠️ 미국 ETF 는 한국시간 기준 1일 지연(월요일 종가 → 화요일 새벽 반영). daily_ret=0 인
+  월/일요일은 정상 (성과리포트가 0 자동 필터). 버그 아님.
+
 ## regime_log 신규 컬럼
 **Phase 12 (v2026.05.22)**: `layer0_score / layer1_score / light_4tier / amber_first_seen / cutloss_mode`
 **Phase 13 (v2026.05.27)**: `scenario_type / panic_release / golden_signal / skew_divergence / vix_move_joint`
