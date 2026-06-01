@@ -37,6 +37,11 @@ Pygments==2.20.0
 pytest==9.0.2
 python-dateutil==2.9.0.post0
 pytz==2026.1.post1
+quantstats==0.0.81
+matplotlib==3.10.9
+scipy==1.17.1
+seaborn==0.13.2
+tabulate==0.10.0
 referencing==0.37.0
 requests==2.33.1
 rpds-py==0.30.0

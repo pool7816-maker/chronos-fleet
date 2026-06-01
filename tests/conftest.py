@@ -66,6 +66,15 @@ class DBHelper:
                     "VALUES(?,?,?)", (d, ticker, p),
                 )
 
+    def set_qqq_mdd(self, mdd_pct: float = 0.0):
+        """portfolio_etf 에 오늘자 QQQ mdd_52w(% 단위) 적재.
+        _calc_qqq_mdd 의 yfinance 실호출 폴백을 차단 (hermetic 보장)."""
+        with self.conn() as c:
+            c.execute(
+                "INSERT OR REPLACE INTO portfolio_etf(date,ticker,price,mdd_52w) "
+                "VALUES(?,?,?,?)", (_BASE.isoformat(), "QQQ", 100.0, mdd_pct),
+            )
+
     def add_etf_ret1m(self, mapping: dict, date_str: str | None = None):
         """{ticker: ret_1m} 를 한 날짜에 적재. _compute_accumulation_split 용."""
         date_str = date_str or _BASE.isoformat()

@@ -578,3 +578,109 @@ try:
             st.dataframe(styled_corr, width='stretch', hide_index=True)
 except Exception as e:
     st.error(f"상관계수 로드 실패: {e}")
+
+
+# ══════════════════════════════════════════════════════════════════════
+# Phase 15 — 함대 성과 리포트 (QuantStats + 누적곡선)
+# portfolio_daily_state 합성 수익률 → SPY/QQQ 벤치마크 비교.
+# 데이터가 쌓일수록 지표가 자동 활성화 (게이팅).
+# ══════════════════════════════════════════════════════════════════════
+
+st.markdown("---")
+st.subheader("📊 함대 성과 리포트 (vs SPY / QQQ)")
+
+try:
+    from analyzers.performance import (
+        load_fleet_returns, load_benchmark_returns, align, cumulative,
+        enough, MIN_DAYS,
+    )
+
+    _pc1, _pc2 = st.columns([1, 2])
+    with _pc1:
+        _scope_label = st.radio(
+            "범위",
+            ["전체", "코어만", "위성만"],
+            horizontal=True,
+            key="perf_scope",
+        )
+    _scope = {"전체": "all", "코어만": "core", "위성만": "satellite"}[_scope_label]
+    with _pc2:
+        _bm_sel = st.multiselect(
+            "벤치마크",
+            ["SPY", "QQQ"],
+            default=["SPY", "QQQ"],
+            key="perf_bm",
+        )
+
+    _fleet = load_fleet_returns(scope=_scope, normalize=True)
+
+    if _fleet.empty:
+        st.info("아직 함대 수익률 데이터가 없습니다 (portfolio_daily_state 누적 대기).")
+    else:
+        _n = len(_fleet)
+        _benches = [load_benchmark_returns(t) for t in _bm_sel]
+        _aligned = align(_fleet, *_benches)
+
+        # ── 1차: 누적수익 곡선 (길이 무관, 지금 의미) ──
+        _curve_src = _aligned if not _aligned.empty else _fleet.to_frame()
+        _cum = cumulative(_curve_src, base=100.0)
+        _fig = go.Figure()
+        _name_map = {"fleet": f"🚀 함대({_scope_label})"}
+        for _col in _cum.columns:
+            _fig.add_trace(go.Scatter(
+                x=_cum.index, y=_cum[_col],
+                name=_name_map.get(_col, _col),
+                line=dict(width=3 if _col == "fleet" else 1.5),
+            ))
+        _fig.update_layout(
+            title=f"누적수익 곡선 (시작=100, 거래일 {_n}일)",
+            height=380, hovermode="x unified",
+            yaxis_title="성장지수", margin=dict(t=40, b=20),
+        )
+        st.plotly_chart(_fig, width='stretch')
+
+        # 기간 총수익 metric
+        _mcols = st.columns(1 + len(_aligned.columns[1:]) if not _aligned.empty else 1)
+        _tot = (_cum.iloc[-1] / 100.0 - 1.0) * 100.0
+        _mcols[0].metric(f"함대({_scope_label}) 총수익", f"{_tot.get('fleet', 0):+.2f}%")
+        for _i, _col in enumerate([c for c in _cum.columns if c != "fleet"], 1):
+            if _i < len(_mcols):
+                _mcols[_i].metric(f"{_col} 총수익", f"{_tot[_col]:+.2f}%")
+
+        # ── 2차: QuantStats 지표 (데이터 게이팅) ──
+        _ok_sharpe, _msg = enough(_n, MIN_DAYS["sharpe"])
+        try:
+            import warnings
+            warnings.filterwarnings("ignore")
+            import quantstats as qs
+
+            st.markdown("##### 핵심 지표")
+            if not _ok_sharpe:
+                st.caption(f"{_msg} — 아래 지표는 표본이 짧아 노이즈가 큽니다. "
+                           "참고용으로만 보세요. (데이터가 쌓이면 자동 신뢰도↑)")
+            _rows = []
+            _rows.append(("누적수익", f"{qs.stats.comp(_fleet)*100:+.2f}%"))
+            if enough(_n, MIN_DAYS["mdd"])[0]:
+                _rows.append(("최대낙폭(MDD)", f"{qs.stats.max_drawdown(_fleet)*100:.2f}%"))
+            if enough(_n, MIN_DAYS["volatility"])[0]:
+                _rows.append(("연변동성", f"{qs.stats.volatility(_fleet)*100:.1f}%"))
+            if _ok_sharpe:
+                _rows.append(("Sharpe", f"{qs.stats.sharpe(_fleet):.2f}"))
+                _rows.append(("Sortino", f"{qs.stats.sortino(_fleet):.2f}"))
+                _rows.append(("Calmar", f"{qs.stats.calmar(_fleet):.2f}"))
+            _mt = st.columns(len(_rows))
+            for _c, (_k, _v) in zip(_mt, _rows):
+                _c.metric(_k, _v)
+
+            # 월별 히트맵 (3개월+)
+            if enough(_n, MIN_DAYS["volatility"])[0]:
+                with st.expander("월별 수익률 히트맵"):
+                    import matplotlib.pyplot as _plt
+                    _figm = qs.plots.monthly_heatmap(_fleet, show=False)
+                    st.pyplot(_figm)
+                    _plt.close("all")
+        except ImportError:
+            st.caption("ℹ️ quantstats 미설치 — 누적곡선만 표시 중. "
+                       "전체 지표를 보려면: `pip install quantstats`")
+except Exception as e:
+    st.warning(f"성과 리포트 로드 실패: {e}")

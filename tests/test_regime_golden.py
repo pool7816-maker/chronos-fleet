@@ -21,6 +21,9 @@ def _seed_calm(db):
     db.add_series("HY_SPREAD", [3.0] * 5)
     db.add_series("FEAR_GREED", [55] * 5)
     db.add_series("PC_EQUITY", [0.6] * 5)
+    # QQQ MDD 를 0 으로 결정론적 고정 — _calc_qqq_mdd 의 yfinance 실호출
+    # 폴백을 차단 (hermetic 보장: 네트워크/날짜 비의존)
+    db.set_qqq_mdd(0.0)
 
 
 # 고정 핀 — calm 시나리오의 현재(=Phase 13) 판정 결과
