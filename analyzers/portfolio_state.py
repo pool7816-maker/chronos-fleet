@@ -141,13 +141,29 @@ def auto_snapshot_portfolio_state(target_date: str | None = None,
         target_map = {p["ticker"]: p["weight"] * 100 for p in PORTFOLIO_TICKERS}
 
         # 위성 (config 미존재) ticker 가격 yfinance 조회
+        # + portfolio_etf 에 가격 저장 → 다음날 전일가 확보 (daily_ret 계산용).
+        #   티커 비의존: 어떤 위성을 새로 사도 자동 적재됨 (1회 수정으로 영구).
+        #   ⚠️ 위성은 'config 코어 아님' 으로 판정 — _get_current_prices 의
+        #      MAX(date) 폴백이 위성 전일가를 현재가로 잘못 채워도, 항상 그날
+        #      yfinance 로 새로 받아 덮어쓴다 (daily_ret 0 고정 버그 방지).
         for t, _, _ in held:
-            if t not in prices and t not in port_tickers_set:
+            if t not in port_tickers_set:
                 yp = _get_yfinance_price(t)
                 if yp is not None:
                     prices[t] = yp
+                    try:
+                        con.execute(
+                            "INSERT INTO portfolio_etf(date, ticker, price) "
+                            "VALUES(?,?,?) "
+                            "ON CONFLICT(date, ticker) DO UPDATE SET price=excluded.price",
+                            (target_date, t, round(yp, 4)),
+                        )
+                        con.commit()   # finally: con.close() 전 커밋 (롤백 방지)
+                    except Exception as _pe:
+                        if verbose:
+                            print(f"  ⚠️ {t} portfolio_etf 저장 실패: {_pe}")
                     if verbose:
-                        print(f"  [위성] {t} yfinance: ${yp:.2f}")
+                        print(f"  [위성] {t} yfinance: ${yp:.2f} (portfolio_etf 저장)")
 
         # ── 3) 행별 계산 ──
         rows = []
