@@ -1553,7 +1553,38 @@ with tab_now:
         else:
             st.success(sb["label"])
 
-    with st.expander("🛡️ 리스크 감시 상세 — 팩터/모래시계/휩소/MOVE/인플레/거품/TLH/위기알파/연말TLH/Yellow (12개)", expanded=False):
+    # ── 리스크 패널 발동 판정 → 발동된 것만 expander 밖에 경고 노출 ──
+    _risk_alerts = []
+    if (factor_rot or {}).get("switch_needed"):
+        _risk_alerts.append(("💎 팩터 순환", factor_rot.get("label", "")))
+    if (hourglass or {}).get("active"):
+        _risk_alerts.append(("⏳ 모래시계", hourglass.get("label", "")))
+    if (whipsaw or {}).get("active") or (whipsaw or {}).get("just_triggered"):
+        _risk_alerts.append(("🛑 휩소 필터", whipsaw.get("label", "")))
+    _mb_band = (move_band or {}).get("band", "stable")
+    if _mb_band in ("caution", "trigger", "trigger_hold", "extreme") and not (move_band or {}).get("release"):
+        _risk_alerts.append(("📈 MOVE 밴드", move_band.get("label", "")))
+    if (inflation_special or {}).get("stage", "off") != "off":
+        _risk_alerts.append(("🔥 인플레 특수", inflation_special.get("label", "")))
+    if (bubble_layer1 or {}).get("tier") in ("주의", "위험", "거품정점"):
+        _risk_alerts.append(("🫧 거품 Z", bubble_layer1.get("label", "")))
+    if (tlh or {}).get("active"):
+        _risk_alerts.append(("💰 상시 TLH", tlh.get("label", "")))
+    if (crisis_alpha or {}).get("stage", "peace") != "peace":
+        _risk_alerts.append(("🛡️ 위기 알파", crisis_alpha.get("label", "")))
+    if (ammo_snap or {}).get("active") or (ammo_snap or {}).get("just_created"):
+        _risk_alerts.append(("📸 Yellow 스냅샷", ammo_snap.get("label", "")))
+
+    if _risk_alerts:
+        st.markdown(f"#### ⚠️ 발동 중인 리스크 신호 ({len(_risk_alerts)}건)")
+        for _nm, _lb in _risk_alerts:
+            st.warning(f"**{_nm}** — {_lb}")
+
+    _exp_title = (
+        f"🛡️ 리스크 감시 상세 (12개" +
+        (f" · ⚠️ {len(_risk_alerts)}건 발동)" if _risk_alerts else " · 전부 평시)")
+    )
+    with st.expander(_exp_title, expanded=False):
         # ── 팩터 순환 기동 (§2-H) 패널 ──
         st.subheader("💎 팩터 순환 기동 (AVUV ↔ QUAL)")
         col_fr_badge, col_fr_detail = st.columns([1, 2])
