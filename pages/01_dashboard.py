@@ -1142,6 +1142,15 @@ with tab_now:
     elif macro_light != "green":
         _imminent = f"거시 Green 대기 (현재 {macro_light.upper()})"
 
+    # QLD 비중 상한 (거품 Z-score 기반 §2-E, 기본 40%)
+    _bubble = regime.get("bubble_layer1") or {}
+    _qld_max = _bubble.get("qld_max")
+    _qld_tier = _bubble.get("tier", "")
+    if _qld_max is not None:
+        _qld_cap_str = f"{_qld_max*100:.0f}%" + (f" ({_qld_tier})" if _qld_tier else "")
+    else:
+        _qld_cap_str = "40% (기본)"
+
     st.markdown(f"""
     <div style="background:{bg}; color:{fg}; padding:18px 22px; border-radius:12px; margin-bottom:10px;">
         <h2 style="margin:0">{label}</h2>
@@ -1151,6 +1160,7 @@ with tab_now:
             VIX <b>{f"{vix:.2f}" if vix else "N/A"}</b> ({w_icon}{w_label}) &nbsp;·&nbsp;
             거시 <b>{macro_emoji.get(macro_light, macro_light)}</b> &nbsp;·&nbsp;
             신호등 <b>{_annex_tier}</b> &nbsp;·&nbsp;
+            QLD 상한 <b>{_qld_cap_str}</b> &nbsp;·&nbsp;
             기어 {gear_desc}
         </p>
         <hr style="border:none; border-top:1px solid {fg}; opacity:0.25; margin:10px 0">
