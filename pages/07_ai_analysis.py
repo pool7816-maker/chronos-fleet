@@ -161,6 +161,9 @@ def _get_latest_indicators() -> dict:
         "T10YIE", "T5YIE", "DFII10", "ICSA", "PPIACO",
         "UMCSENT", "TNX", "T10Y2Y", "USDKRW_ZSCORE",
         "PC_EQUITY", "GRID", "REAL_RATE", "DXY", "WTI", "GLD",
+        # v2026.06.06 고용/실업 5종 (NFP 쇼크 등 노동시장 분석용)
+        "NONFARM_PAYROLL", "UNRATE", "AVG_HOURLY_EARN",
+        "JOLTS_OPENINGS", "CONT_CLAIMS",
     ]
     result = {}
     try:
@@ -234,6 +237,11 @@ def _build_situation_context() -> str:
 - DFII10: {indic.get('DFII10', 'N/A')}% / PPIACO: {indic.get('PPIACO', 'N/A')}
 - Bull-Bear: {indic.get('Bull-Bear Spread', 'N/A')}% / BofA FMS: {indic.get('BofA_FMS_CASH', 'N/A')}%
 - ISM 제조업: {indic.get('ISM_MANUFACTURING', 'N/A')} / ISM 서비스: {indic.get('ISM_SERVICES', 'N/A')}
+
+[노동시장 (v2026.06.06)]
+- 비농업고용(NFP): {indic.get('NONFARM_PAYROLL', 'N/A')}천명 / 실업률: {indic.get('UNRATE', 'N/A')}%
+- 시간당임금: ${indic.get('AVG_HOURLY_EARN', 'N/A')} / JOLTS 구인: {indic.get('JOLTS_OPENINGS', 'N/A')}천건
+- 연속실업청구: {indic.get('CONT_CLAIMS', 'N/A')} / 주간청구(ICSA): {indic.get('ICSA', 'N/A')}
 
 [ETF 수익률 (1M/MDD)]"""
 
