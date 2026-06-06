@@ -1142,14 +1142,27 @@ with tab_now:
     elif macro_light != "green":
         _imminent = f"거시 Green 대기 (현재 {macro_light.upper()})"
 
-    # QLD 비중 상한 (거품 Z-score 기반 §2-E, 기본 40%)
+    # QLD 실효 비중 상한 = 여러 룰의 최솟값(가장 빡센 것)
+    #   ① 기본 max(40) ② 거품 Z-score ③ 모래시계(15) ④ 컷로스1차(30) ⑤ 컷로스2차(20)
+    _qld_cap_pct = 40.0
+    _qld_cap_why = "기본"
+    # ② 거품 상한
     _bubble = regime.get("bubble_layer1") or {}
-    _qld_max = _bubble.get("qld_max")
-    _qld_tier = _bubble.get("tier", "")
-    if _qld_max is not None:
-        _qld_cap_str = f"{_qld_max*100:.0f}%" + (f" ({_qld_tier})" if _qld_tier else "")
-    else:
-        _qld_cap_str = "40% (기본)"
+    _bz = _bubble.get("qld_max")
+    if _bz is not None and _bz * 100 < _qld_cap_pct:
+        _qld_cap_pct = _bz * 100
+        _qld_cap_why = f"거품 {_bubble.get('tier','')}"
+    # ③ 모래시계 활성 → 15%
+    if (regime.get("hourglass") or {}).get("active"):
+        if 15.0 < _qld_cap_pct:
+            _qld_cap_pct, _qld_cap_why = 15.0, "모래시계"
+    # ④⑤ 컷로스 (60일선/120일선 붕괴)
+    _cl = (regime.get("cutloss") or {}).get("status", "ok")
+    if _cl == "cutloss_2" and 20.0 < _qld_cap_pct:
+        _qld_cap_pct, _qld_cap_why = 20.0, "컷로스 2차"
+    elif _cl == "cutloss_1" and 30.0 < _qld_cap_pct:
+        _qld_cap_pct, _qld_cap_why = 30.0, "컷로스 1차"
+    _qld_cap_str = f"{_qld_cap_pct:.0f}% ({_qld_cap_why})"
 
     st.markdown(f"""
     <div style="background:{bg}; color:{fg}; padding:18px 22px; border-radius:12px; margin-bottom:10px;">
