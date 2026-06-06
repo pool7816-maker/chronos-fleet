@@ -88,6 +88,15 @@ FRED_INDICATORS = [
     #    격발: 전년 동기 대비 -10% 돌파, 해제: -5% 회복
     {"keyword": "INDEED_POSTINGS", "series": "IHLIDXUS", "limit": 60, "label_kr": "Indeed 고용 수요 지수"},
     # ③ VIX 텀스트럭처 (VIX3M/VIX) — Yahoo 에서 별도 수집 (MARKET_TICKERS)
+    # ── v2026.06.06 고용/실업 핵심 5종 (월간, 발표일 쇼크 포착용) ──────
+    #   기존 보유: ICSA(주간청구)/SAHM(실업률파생)/INDEED(수요)/ATLANTA_WAGE(임금)
+    #   신규: NFP·실업률·시간당임금·JOLTS·연속청구 (BLS/JOLTS 발표일 반영)
+    #   ※ 수집만 (레짐 판정 미연결) — AI 컨텍스트·대시보드 조회용
+    {"keyword": "NONFARM_PAYROLL", "series": "PAYEMS",        "limit": 2, "label_kr": "비농업고용 총계(천명)"},
+    {"keyword": "UNRATE",          "series": "UNRATE",        "limit": 2, "label_kr": "실업률(%)"},
+    {"keyword": "AVG_HOURLY_EARN", "series": "CES0500000003", "limit": 2, "label_kr": "시간당 평균임금($)"},
+    {"keyword": "JOLTS_OPENINGS",  "series": "JTSJOL",        "limit": 2, "label_kr": "JOLTS 구인건수(천건)"},
+    {"keyword": "CONT_CLAIMS",     "series": "CCSA",          "limit": 5, "label_kr": "연속 실업급여 청구"},
 ]
 
 # ──────────────────────────────────────────────
