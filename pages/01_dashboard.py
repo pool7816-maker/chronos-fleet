@@ -506,7 +506,7 @@ def _render_annex_d_panel(regime: dict):
     a4t = regime.get("annex_d_4tier") or {}
     cutloss_mode = regime.get("cutloss_mode", "peacetime")
 
-    st.markdown("### 🚦 Annex D 4단계 신호등 (v2026.05.22)")
+    st.markdown("### 🚦 Annex D 4단계 신호등")
 
     # 4단계 색상
     tier_color = {
@@ -601,7 +601,7 @@ def _render_phase13_panel(regime: dict):
     pr = regime.get("panic_release") or {}
     accu = regime.get("accumulation_split") or {}
 
-    st.markdown("### 🎯 v2026.05.27 신규 룰 — Crisis Type + §4-2/§4-3 + 골든")
+    st.markdown("### 🎯 Crisis Type + SKEW/MOVE 방어 + 골든 시그널")
 
     # ── Crisis Type 카드 ──
     ttype = cs.get("type")
@@ -637,24 +637,24 @@ def _render_phase13_panel(regime: dict):
     if pr.get("triggered") and pr.get("qqq_mdd") and pr["qqq_mdd"] < -0.10:
         st.info(f"🟢 **패닉 해소 격발 (MDD<-10% 시)** — {pr.get('label', '')}")
 
-    # ── §4-2 + §4-3 카드 (2열) ──
+    # ── SKEW 다이버전스 + VIX+MOVE 동시방어 카드 (2열) ──
     c1, c2 = st.columns(2)
     with c1:
         if sd.get("active"):
-            st.warning(f"**§4-2 SKEW Divergence 발동**\n\n{sd.get('label', '')}\n\n"
+            st.warning(f"**SKEW 다이버전스 발동**\n\n{sd.get('label', '')}\n\n"
                        f"행동: " + " / ".join(sd.get("action", [])))
         else:
-            st.caption(f"§4-2 SKEW Divergence: {sd.get('label', '—')}")
+            st.caption(f"SKEW 다이버전스: {sd.get('label', '—')}")
     with c2:
         if vm.get("active"):
-            st.error(f"**§4-3 VIX+MOVE Joint Defense 발동**\n\n{vm.get('label', '')}\n\n"
+            st.error(f"**VIX+MOVE 동시방어 발동**\n\n{vm.get('label', '')}\n\n"
                      f"행동: " + " / ".join(vm.get("action", [])))
         else:
-            st.caption(f"§4-3 VIX+MOVE Joint: {vm.get('label', '—')}")
+            st.caption(f"VIX+MOVE 동시방어: {vm.get('label', '—')}")
 
     # ── 70/30 분산 적립 ──
     if accu.get("available"):
-        st.markdown("#### 💰 §2-A Step 1 적립 지시서 (70/30 분산)")
+        st.markdown("#### 💰 적립 지시서 (70/30 분산)")
         r1 = accu.get("rank1") or {}
         r2 = accu.get("rank2") or {}
         ac1, ac2 = st.columns(2)
@@ -1084,41 +1084,17 @@ today_str    = date.today().isoformat()
 # ══════════════════════════════════════════════════════════════════
 tab_now, tab_week, tab_month, tab_quarter, tab_year = st.tabs([
     "🔴 현재 전황판",
-    "📅 주간 (Phase 8-②)",
-    "🗓️ 월간 (Phase 8-③)",
-    "📆 분기 (Phase 8-④)",
-    "📊 연간 (Phase 8-④)",
+    "📅 주간",
+    "🗓️ 월간",
+    "📆 분기",
+    "📊 연간",
 ])
 
 with tab_now:
     # ══════════════════════════════════════════════
-    # (v2026.05.22 Phase 12-⑥) Annex D 4단계 신호등 + Layer 매트릭스
-    # ══════════════════════════════════════════════
-    try:
-        _render_annex_d_panel(regime)
-    except Exception as _ae:
-        st.error(f"Annex D 패널 오류: {_ae}")
-    st.markdown("---")
-
-    # ── (v2026.05.27 Phase 13-⑦) Crisis Type + §4-2/§4-3 + 골든 + 70/30 ──
-    try:
-        _render_phase13_panel(regime)
-    except Exception as _pe:
-        st.error(f"Phase 13 패널 오류: {_pe}")
-    st.markdown("---")
-
-    # ══════════════════════════════════════════════
-    # (v4.8 Phase8⑤) 4분면 좌표 — 현재 시점 + Layer 0 선행 좌표 화살표
-    # ══════════════════════════════════════════════
-    st.markdown("### 🛰️ 4분면 매크로 좌표 (현재 시점)")
-    try:
-        render_quadrant_panel(period_label="현재 (Latest)")
-    except Exception as _qe:
-        st.error(f"4분면 패널 오류: {_qe}")
-    st.markdown("---")
-
-    # ══════════════════════════════════════════════
-    # ① DEFCON 상태판
+    # ⬛ 현황 요약 카드 (Phase 17 신설) — 최상단 0스크롤 핵심
+    #    레짐 + 신호등 + 다음 행동 + 임박 격발을 1카드로 압축.
+    #    (기존 DEFCON / VIX기상도 / 기어 배너 통합)
     # ══════════════════════════════════════════════
 
     color_map = {
@@ -1133,61 +1109,82 @@ with tab_now:
     macro_emoji = {"green": "🟢 Green", "yellow": "🟡 Yellow",
                    "yellow_deep": "🟡 Yellow 심화", "red": "🔴 Red"}
 
-    st.markdown(f"""
-    <div style="background:{bg}; color:{fg}; padding:20px; border-radius:12px; margin-bottom:8px;">
-        <h2 style="margin:0">{label}</h2>
-        <p style="margin:6px 0 0; font-size:15px">{active_rule}</p>
-        <p style="margin:4px 0 0; font-size:13px; opacity:0.8">
-            QQQ MDD: <b>{f"{qqq_mdd*100:.1f}%" if qqq_mdd else "N/A"}</b> &nbsp;|&nbsp;
-            VIX: <b>{f"{vix:.2f}" if vix else "N/A"}</b> &nbsp;|&nbsp;
-            거시 신호등: <b>{macro_emoji.get(macro_light, macro_light)}</b>
-        </p>
-    </div>
-    """, unsafe_allow_html=True)
-
-    # ══════════════════════════════════════════════
-    # ② VIX 기상도 배너 (v4.0 신설)
-    # ══════════════════════════════════════════════
-
     weather_cfg = {
-        "cruise":        ("🟢", "순항", "#d4edda", "#155724",
-                          "평시 적립 정상 가동 — 승자독식 보급"),
-        "caution":       ("🟡", "경계", "#fff3cd", "#856404",
-                          "듀얼 모멘텀 자본 통제 — 1위 자산 50% / SGOV 50%"),
-        "storm":         ("🔴", "태풍", "#f8d7da", "#721c24",
-                          "신규 매수 원칙적 중지 — 딥바이 격발 조건 대기"),
-        "counterattack": ("🔵", "반격", "#cce5ff", "#004085",
-                          "QQQ 이평선 돌파 + VIX 하락 — SGOV 분할 스위칭"),
+        "cruise":        ("🟢", "순항", "평시 적립 정상 가동"),
+        "caution":       ("🟡", "경계", "듀얼 모멘텀 자본 통제 (1위 50% / SGOV 50%)"),
+        "storm":         ("🔴", "태풍", "신규 매수 중지 — 딥바이 대기"),
+        "counterattack": ("🔵", "반격", "이평선 돌파 + VIX 하락 — 분할 스위칭"),
     }
-    w_icon, w_label, w_bg, w_fg, w_desc = weather_cfg.get(
-        vix_weather, ("⚪", "불명", "#f8f9fa", "#333", "")
-    )
-
-    st.markdown(f"""
-    <div style="background:{w_bg}; color:{w_fg}; padding:14px 20px;
-                border-radius:10px; margin-bottom:8px; font-size:14px;">
-        <b>{w_icon} VIX 기상도: {w_label}</b>
-        (VIX {f"{vix:.2f}" if vix else "N/A"}) — {w_desc}
-    </div>
-    """, unsafe_allow_html=True)
-
-    # ══════════════════════════════════════════════
-    # ③ 기어 상태 (v4.0 신설)
-    # ══════════════════════════════════════════════
-
+    w_icon, w_label, w_desc = weather_cfg.get(vix_weather, ("⚪", "불명", ""))
     gear_desc = GEAR_STATES.get(gear_state, "⚙️ 알 수 없음")
 
+    # 다음 행동 1줄 요약 (매매지시서 우선순위: SELL > BUY > WATCH)
+    _annex_tier = (regime.get("annex_d_4tier") or {}).get("tier", "—")
+    _act_summary = "평시 적립 유지 (긴급 행동 없음)"
+    if action_items:
+        _order = {"SELL": 0, "BUY": 1, "WATCH": 2, "HOLD": 3}
+        _top = sorted(action_items,
+                      key=lambda a: _order.get(a.get("action", "HOLD"), 9))[0]
+        _ai_icon = {"BUY": "🟢", "SELL": "🔴", "WATCH": "🟡",
+                    "HOLD": "⚪"}.get(_top.get("action", ""), "")
+        _act_summary = (f"{_ai_icon} [{_top.get('action','')}] "
+                        f"{_top.get('ticker','')} — {_top.get('reason','')}")
+        if len(action_items) > 1:
+            _act_summary += f"  외 {len(action_items)-1}건"
+
+    # 임박 격발 1줄 (다음 행동까지 남은 조건 — 미충족 중 첫 항목)
+    _consec = regime.get("qqq_sma20_days", 0)
+    _imminent = "없음"
+    if not (_consec >= 3):
+        _imminent = f"1차 장전: 20일선 3일 안착 ({_consec}/3일)"
+    elif not (vix is not None and vix < 25):
+        _imminent = f"VIX 순항(25↓) 대기 (현재 {f'{vix:.1f}' if vix else 'N/A'})"
+    elif macro_light != "green":
+        _imminent = f"거시 Green 대기 (현재 {macro_light.upper()})"
+
     st.markdown(f"""
-    <div style="background:#f0f2f6; padding:12px 20px; border-radius:10px;
-                margin-bottom:8px; font-size:13px;">
-        <b>⚙️ 현재 기어 상태:</b> {gear_desc}
+    <div style="background:{bg}; color:{fg}; padding:18px 22px; border-radius:12px; margin-bottom:10px;">
+        <h2 style="margin:0">{label}</h2>
+        <p style="margin:6px 0 0; font-size:14px">{active_rule}</p>
+        <p style="margin:8px 0 0; font-size:13px; opacity:0.85">
+            QQQ MDD <b>{f"{qqq_mdd*100:.1f}%" if qqq_mdd else "N/A"}</b> &nbsp;·&nbsp;
+            VIX <b>{f"{vix:.2f}" if vix else "N/A"}</b> ({w_icon}{w_label}) &nbsp;·&nbsp;
+            거시 <b>{macro_emoji.get(macro_light, macro_light)}</b> &nbsp;·&nbsp;
+            신호등 <b>{_annex_tier}</b> &nbsp;·&nbsp;
+            기어 {gear_desc}
+        </p>
+        <hr style="border:none; border-top:1px solid {fg}; opacity:0.25; margin:10px 0">
+        <p style="margin:0; font-size:14px">🎯 <b>다음 행동:</b> {_act_summary}</p>
+        <p style="margin:4px 0 0; font-size:13px; opacity:0.85">⚡ <b>임박 격발:</b> {_imminent}</p>
     </div>
     """, unsafe_allow_html=True)
 
     st.markdown("---")
 
     # ══════════════════════════════════════════════
-    # ④ 격발 단계 현황판 + ⑤ 딥바이 게이지
+    # 📂 그룹 1 — 핵심 판정 (Annex D · 4분면 · Crisis Type · 70/30)
+    # ══════════════════════════════════════════════
+    try:
+        _render_annex_d_panel(regime)
+    except Exception as _ae:
+        st.error(f"Annex D 패널 오류: {_ae}")
+    st.markdown("---")
+
+    try:
+        _render_phase13_panel(regime)
+    except Exception as _pe:
+        st.error(f"Phase 13 패널 오류: {_pe}")
+    st.markdown("---")
+
+    st.markdown("### 🛰️ 4분면 매크로 좌표 (현재 시점)")
+    try:
+        render_quadrant_panel(period_label="현재 (Latest)")
+    except Exception as _qe:
+        st.error(f"4분면 패널 오류: {_qe}")
+    st.markdown("---")
+
+    # ══════════════════════════════════════════════
+    # 📂 그룹 2 — 행동 & 격발 (격발 현황판 · 딥바이 게이지)
     # ══════════════════════════════════════════════
 
     col_trigger, col_gauge = st.columns([1, 1])
@@ -1575,7 +1572,7 @@ with tab_now:
             st.caption(fr["reason"])
 
     # ── 모래시계 규칙 (§4-A) 패널 ──
-    st.subheader("⏳ 모래시계 규칙 (§4-A)")
+    st.subheader("⏳ 모래시계 규칙")
     col_hg_badge, col_hg_detail = st.columns([1, 2])
     with col_hg_badge:
         hg = hourglass
@@ -1613,7 +1610,7 @@ with tab_now:
             st.caption(hg["reason"])
 
     # ── 휩소 방지 필터 (§3-B) 패널 ──
-    st.subheader("🛑 휩소 방지 필터 (§3-B)")
+    st.subheader("🛑 휩소 방지 필터")
     col_ws_badge, col_ws_detail = st.columns([1, 2])
     with col_ws_badge:
         ws = whipsaw
@@ -1654,7 +1651,7 @@ with tab_now:
             st.caption(ws["reason"])
 
     # ── MOVE 밴드 (§4-1) 패널 ──
-    st.subheader("📈 MOVE 밴드 (§4-1 채권 시장 발작)")
+    st.subheader("📈 MOVE 밴드 (채권 시장 발작)")
     col_mb_badge, col_mb_detail = st.columns([1, 2])
     with col_mb_badge:
         mb = move_band
@@ -1731,7 +1728,7 @@ with tab_now:
 
     # ── (v2026.05.01 옵션 C/D) §2-E Layer 1 거품 Composite Z-score 패널 ──
     # 정식(월간 1일 시점) vs 일별 정보성 분리
-    st.subheader("🫧 거품 Composite Z-score (§2-E Layer 1)")
+    st.subheader("🫧 거품 Composite Z-score")
 
     # 매월 1일 시점 정식 결과 조회
     try:
@@ -1837,7 +1834,7 @@ with tab_now:
             st.caption(f"📝 {bubble_layer1['reason']}")
 
     # ── 상시 세금 추수 (§2-F TLH) 패널 ──
-    st.subheader("💰 상시 세금 추수 (§2-F Opportunistic TLH)")
+    st.subheader("💰 상시 세금 추수 (TLH)")
     col_tlh_badge, col_tlh_detail = st.columns([1, 2])
     with col_tlh_badge:
         if tlh.get("suppressed_by_war"):
@@ -1878,7 +1875,7 @@ with tab_now:
             st.caption(tlh["reason"])
 
     # ── 위기 알파 현황 (§2-D -15% 경보 지원) 패널 ──
-    st.subheader("🛡️ 위기 알파 현황 (§2-D 방어 자산 감시)")
+    st.subheader("🛡️ 위기 알파 현황 (방어 자산 감시)")
     col_ca_badge, col_ca_detail = st.columns([1, 2])
     with col_ca_badge:
         stage = crisis_alpha.get("stage", "peace")
@@ -1915,7 +1912,7 @@ with tab_now:
     if year_end_tlh.get("active") or year_end_tlh.get("phase") == "pre" and \
             year_end_tlh.get("days_to_recommended") is not None and \
             year_end_tlh.get("days_to_recommended") <= 60:
-        st.subheader("📅 연말 세금 추수 알림 (§2-C #5)")
+        st.subheader("📅 연말 세금 추수 알림")
         col_ye_badge, col_ye_detail = st.columns([1, 2])
         phase = year_end_tlh.get("phase", "pre")
         with col_ye_badge:
@@ -1965,7 +1962,7 @@ with tab_now:
                 st.caption(f"⚠️ 현재 과세 구간 진입 — 예상 세금 **{tax_krw/10000:,.0f}만원** (22%)")
 
     # ── Yellow 스냅샷 (§2-B) 패널 ──
-    st.subheader("📸 Yellow 스냅샷 (§2-B 실탄 기준점)")
+    st.subheader("📸 Yellow 스냅샷 (실탄 기준점)")
     col_as_badge, col_as_detail = st.columns([1, 2])
     with col_as_badge:
         as_ = ammo_snap
