@@ -2091,162 +2091,163 @@ with tab_now:
 
     st.markdown("---")
 
-    # ══════════════════════════════════════════════
-    # ⑫-A 임금-인플레 모니터링 (v4.7-Phase7①)
-    #      ATL_WAGE 자동 수집 — 8-Phase ④⑤ 인플레 국면 확증 보조
-    # ══════════════════════════════════════════════
+    with st.expander("📈 거시 보조지표 — 임금-인플레 / 제조업 선행 트라이앵글", expanded=False):
+        # ══════════════════════════════════════════════
+        # ⑫-A 임금-인플레 모니터링 (v4.7-Phase7①)
+        #      ATL_WAGE 자동 수집 — 8-Phase ④⑤ 인플레 국면 확증 보조
+        # ══════════════════════════════════════════════
 
-    _indicators_macro = {row[0]: row[1] for row in load_latest("market_indicators")}
-    atl_wage = _indicators_macro.get("ATLANTA_WAGE")
-    wage_thr = SENTIMENT_THRESHOLDS.get("ATLANTA_WAGE", {}).get("inflation_spiral", 4.5)
+        _indicators_macro = {row[0]: row[1] for row in load_latest("market_indicators")}
+        atl_wage = _indicators_macro.get("ATLANTA_WAGE")
+        wage_thr = SENTIMENT_THRESHOLDS.get("ATLANTA_WAGE", {}).get("inflation_spiral", 4.5)
 
-    st.subheader("📈 임금-인플레 모니터링 (§Phase7 ATL_WAGE)")
-    col_wage_badge, col_wage_detail = st.columns([1, 2])
-    with col_wage_badge:
-        if atl_wage is None:
-            st.warning("⚪ 데이터 없음 — FRED 수집 대기")
-        elif atl_wage >= wage_thr:
-            st.error(f"🔴 인플레-임금 나선 경고 ({atl_wage:.1f}% ≥ {wage_thr}%)")
-        elif atl_wage >= wage_thr - 0.5:
-            st.warning(f"🟡 임계 근접 ({atl_wage:.1f}%)")
-        else:
-            st.success(f"🟢 평시 ({atl_wage:.1f}%)")
-    with col_wage_detail:
-        if atl_wage is not None:
-            gap = wage_thr - atl_wage
-            gap_txt = f"여유 -{gap:.1f}%p" if gap > 0 else f"초과 +{abs(gap):.1f}%p"
-            st.caption(
-                f"Atlanta Fed Wage Growth Tracker — 3M MA Unweighted Median Hourly Wage Growth"
+        st.subheader("📈 임금-인플레 모니터링 (§Phase7 ATL_WAGE)")
+        col_wage_badge, col_wage_detail = st.columns([1, 2])
+        with col_wage_badge:
+            if atl_wage is None:
+                st.warning("⚪ 데이터 없음 — FRED 수집 대기")
+            elif atl_wage >= wage_thr:
+                st.error(f"🔴 인플레-임금 나선 경고 ({atl_wage:.1f}% ≥ {wage_thr}%)")
+            elif atl_wage >= wage_thr - 0.5:
+                st.warning(f"🟡 임계 근접 ({atl_wage:.1f}%)")
+            else:
+                st.success(f"🟢 평시 ({atl_wage:.1f}%)")
+        with col_wage_detail:
+            if atl_wage is not None:
+                gap = wage_thr - atl_wage
+                gap_txt = f"여유 -{gap:.1f}%p" if gap > 0 else f"초과 +{abs(gap):.1f}%p"
+                st.caption(
+                    f"Atlanta Fed Wage Growth Tracker — 3M MA Unweighted Median Hourly Wage Growth"
+                )
+                st.caption(
+                    f"임계: **{wage_thr}%** (인플레-임금 나선) | 현재 **{atl_wage:.1f}%** ({gap_txt})"
+                )
+                st.caption(
+                    "※ 매매 격발 X — 8-Phase ④인플레 초입 / ⑤인플레 심화 진입 확증 보조"
+                )
+            else:
+                st.caption("FRED 시리즈 FRBATLWGT3MMAUMHWGO 매월 1회 수집")
+
+        # ══════════════════════════════════════════════
+        # ⑫-B 제조업 선행 트라이앵글 (v4.7-Phase7②)
+        #      NY Fed Empire State / Philly Fed / CFNAI — ISM 발표 1~2주 전 추세
+        # ══════════════════════════════════════════════
+
+        ny_empire   = _indicators_macro.get("NY_FED_EMPIRE")
+        philly_mfg  = _indicators_macro.get("PHILLY_FED_MFG")
+        cfnai       = _indicators_macro.get("CFNAI")
+
+        ny_thr     = SENTIMENT_THRESHOLDS.get("NY_FED_EMPIRE", {})
+        philly_thr = SENTIMENT_THRESHOLDS.get("PHILLY_FED_MFG", {})
+        cfnai_thr  = SENTIMENT_THRESHOLDS.get("CFNAI", {})
+
+        def _diffusion_state(val, thr):
+            """Diffusion Index 상태 (NY Fed / Philly Fed 공용) — 0 기준"""
+            if val is None:
+                return ("⚪", "데이터 없음", "normal")
+            if val <= thr.get("shock", -10.0):
+                return ("🔴", "급락 충격", "danger")
+            if val < thr.get("contraction", 0.0):
+                return ("🟠", "수축", "caution")
+            if val >= thr.get("expansion", 10.0):
+                return ("🟢", "강한 확장", "normal")
+            return ("🟡", "완만한 확장", "caution")
+
+        def _cfnai_state(val, thr):
+            if val is None:
+                return ("⚪", "데이터 없음", "normal")
+            if val <= thr.get("recession", -0.7):
+                return ("🔴", "침체 신호", "danger")
+            if val < thr.get("below_avg", 0.0):
+                return ("🟡", "평균 이하 성장", "caution")
+            if val >= thr.get("above_avg", 0.3):
+                return ("🟢", "확장 가속", "normal")
+            return ("🟢", "평균 이상 성장", "normal")
+
+        ny_icon,     ny_text,     ny_state     = _diffusion_state(ny_empire,  ny_thr)
+        philly_icon, philly_text, philly_state = _diffusion_state(philly_mfg, philly_thr)
+        cfnai_icon,  cfnai_text,  cfnai_state  = _cfnai_state(cfnai, cfnai_thr)
+
+        # 통합 판정: 3개 신호 합산 (positive 점수)
+        def _signal_score(val, base_thr):
+            if val is None:
+                return None
+            if val < base_thr.get("contraction", 0.0):
+                return -1
+            if val >= base_thr.get("expansion", 10.0):
+                return +1
+            return 0
+
+        scores = []
+        if ny_empire is not None:
+            scores.append(_signal_score(ny_empire, ny_thr))
+        if philly_mfg is not None:
+            scores.append(_signal_score(philly_mfg, philly_thr))
+        if cfnai is not None:
+            cf_s = (
+                +1 if cfnai >= cfnai_thr.get("above_avg", 0.3)
+                else (-1 if cfnai < cfnai_thr.get("below_avg", 0.0) else 0)
             )
-            st.caption(
-                f"임계: **{wage_thr}%** (인플레-임금 나선) | 현재 **{atl_wage:.1f}%** ({gap_txt})"
-            )
-            st.caption(
-                "※ 매매 격발 X — 8-Phase ④인플레 초입 / ⑤인플레 심화 진입 확증 보조"
-            )
-        else:
-            st.caption("FRED 시리즈 FRBATLWGT3MMAUMHWGO 매월 1회 수집")
+            scores.append(cf_s)
 
-    # ══════════════════════════════════════════════
-    # ⑫-B 제조업 선행 트라이앵글 (v4.7-Phase7②)
-    #      NY Fed Empire State / Philly Fed / CFNAI — ISM 발표 1~2주 전 추세
-    # ══════════════════════════════════════════════
-
-    ny_empire   = _indicators_macro.get("NY_FED_EMPIRE")
-    philly_mfg  = _indicators_macro.get("PHILLY_FED_MFG")
-    cfnai       = _indicators_macro.get("CFNAI")
-
-    ny_thr     = SENTIMENT_THRESHOLDS.get("NY_FED_EMPIRE", {})
-    philly_thr = SENTIMENT_THRESHOLDS.get("PHILLY_FED_MFG", {})
-    cfnai_thr  = SENTIMENT_THRESHOLDS.get("CFNAI", {})
-
-    def _diffusion_state(val, thr):
-        """Diffusion Index 상태 (NY Fed / Philly Fed 공용) — 0 기준"""
-        if val is None:
-            return ("⚪", "데이터 없음", "normal")
-        if val <= thr.get("shock", -10.0):
-            return ("🔴", "급락 충격", "danger")
-        if val < thr.get("contraction", 0.0):
-            return ("🟠", "수축", "caution")
-        if val >= thr.get("expansion", 10.0):
-            return ("🟢", "강한 확장", "normal")
-        return ("🟡", "완만한 확장", "caution")
-
-    def _cfnai_state(val, thr):
-        if val is None:
-            return ("⚪", "데이터 없음", "normal")
-        if val <= thr.get("recession", -0.7):
-            return ("🔴", "침체 신호", "danger")
-        if val < thr.get("below_avg", 0.0):
-            return ("🟡", "평균 이하 성장", "caution")
-        if val >= thr.get("above_avg", 0.3):
-            return ("🟢", "확장 가속", "normal")
-        return ("🟢", "평균 이상 성장", "normal")
-
-    ny_icon,     ny_text,     ny_state     = _diffusion_state(ny_empire,  ny_thr)
-    philly_icon, philly_text, philly_state = _diffusion_state(philly_mfg, philly_thr)
-    cfnai_icon,  cfnai_text,  cfnai_state  = _cfnai_state(cfnai, cfnai_thr)
-
-    # 통합 판정: 3개 신호 합산 (positive 점수)
-    def _signal_score(val, base_thr):
-        if val is None:
-            return None
-        if val < base_thr.get("contraction", 0.0):
-            return -1
-        if val >= base_thr.get("expansion", 10.0):
-            return +1
-        return 0
-
-    scores = []
-    if ny_empire is not None:
-        scores.append(_signal_score(ny_empire, ny_thr))
-    if philly_mfg is not None:
-        scores.append(_signal_score(philly_mfg, philly_thr))
-    if cfnai is not None:
-        cf_s = (
-            +1 if cfnai >= cfnai_thr.get("above_avg", 0.3)
-            else (-1 if cfnai < cfnai_thr.get("below_avg", 0.0) else 0)
-        )
-        scores.append(cf_s)
-
-    if not scores or any(s is None for s in scores):
-        composite_label = "⚪ 데이터 부족"
-        composite_badge = "warning"
-    else:
-        total = sum(scores)
-        if total >= 2:
-            composite_label = f"🟢 제조업 확장 우세 (+{total}/3)"
-            composite_badge = "success"
-        elif total <= -2:
-            composite_label = f"🔴 제조업 둔화 우세 ({total}/3)"
-            composite_badge = "error"
-        elif total == 1:
-            composite_label = "🟡 완만한 확장 (+1/3)"
-            composite_badge = "info"
-        elif total == -1:
-            composite_label = "🟡 완만한 둔화 (-1/3)"
+        if not scores or any(s is None for s in scores):
+            composite_label = "⚪ 데이터 부족"
             composite_badge = "warning"
         else:
-            composite_label = "⚪ 혼조 (0/3)"
-            composite_badge = "info"
+            total = sum(scores)
+            if total >= 2:
+                composite_label = f"🟢 제조업 확장 우세 (+{total}/3)"
+                composite_badge = "success"
+            elif total <= -2:
+                composite_label = f"🔴 제조업 둔화 우세 ({total}/3)"
+                composite_badge = "error"
+            elif total == 1:
+                composite_label = "🟡 완만한 확장 (+1/3)"
+                composite_badge = "info"
+            elif total == -1:
+                composite_label = "🟡 완만한 둔화 (-1/3)"
+                composite_badge = "warning"
+            else:
+                composite_label = "⚪ 혼조 (0/3)"
+                composite_badge = "info"
 
-    st.subheader("🏭 제조업 선행 트라이앵글 (§Phase7 ISM 선행)")
-    col_mfg_badge, col_mfg_detail = st.columns([1, 2])
-    with col_mfg_badge:
-        {
-            "success": st.success,
-            "warning": st.warning,
-            "error":   st.error,
-            "info":    st.info,
-        }.get(composite_badge, st.info)(composite_label)
-    with col_mfg_detail:
-        rows = []
-        if ny_empire is not None:
-            rows.append(
-                f"- **NY Fed Empire State**: {ny_icon} {ny_empire:+.1f} ({ny_text}) "
-                f"— 매월 15일경"
+        st.subheader("🏭 제조업 선행 트라이앵글 (§Phase7 ISM 선행)")
+        col_mfg_badge, col_mfg_detail = st.columns([1, 2])
+        with col_mfg_badge:
+            {
+                "success": st.success,
+                "warning": st.warning,
+                "error":   st.error,
+                "info":    st.info,
+            }.get(composite_badge, st.info)(composite_label)
+        with col_mfg_detail:
+            rows = []
+            if ny_empire is not None:
+                rows.append(
+                    f"- **NY Fed Empire State**: {ny_icon} {ny_empire:+.1f} ({ny_text}) "
+                    f"— 매월 15일경"
+                )
+            else:
+                rows.append("- **NY Fed Empire State**: ⚪ 데이터 없음")
+            if philly_mfg is not None:
+                rows.append(
+                    f"- **Philly Fed 제조**: {philly_icon} {philly_mfg:+.1f} ({philly_text}) "
+                    f"— 매월 셋째 목요일"
+                )
+            else:
+                rows.append("- **Philly Fed 제조**: ⚪ 데이터 없음")
+            if cfnai is not None:
+                rows.append(
+                    f"- **CFNAI**: {cfnai_icon} {cfnai:+.2f} ({cfnai_text}) "
+                    f"— 매월 약 25일"
+                )
+            else:
+                rows.append("- **CFNAI**: ⚪ 데이터 없음")
+            st.markdown("\n".join(rows))
+            st.caption(
+                "※ 매매 격발 X — ISM 공식치 발표 1~2주 전 추세 사전 포착용. "
+                "8-Phase ⑥스태그 초입 진입 사전 경계 + ISM 정합 검증 보조."
             )
-        else:
-            rows.append("- **NY Fed Empire State**: ⚪ 데이터 없음")
-        if philly_mfg is not None:
-            rows.append(
-                f"- **Philly Fed 제조**: {philly_icon} {philly_mfg:+.1f} ({philly_text}) "
-                f"— 매월 셋째 목요일"
-            )
-        else:
-            rows.append("- **Philly Fed 제조**: ⚪ 데이터 없음")
-        if cfnai is not None:
-            rows.append(
-                f"- **CFNAI**: {cfnai_icon} {cfnai:+.2f} ({cfnai_text}) "
-                f"— 매월 약 25일"
-            )
-        else:
-            rows.append("- **CFNAI**: ⚪ 데이터 없음")
-        st.markdown("\n".join(rows))
-        st.caption(
-            "※ 매매 격발 X — ISM 공식치 발표 1~2주 전 추세 사전 포착용. "
-            "8-Phase ⑥스태그 초입 진입 사전 경계 + ISM 정합 검증 보조."
-        )
 
     st.markdown("---")
 
@@ -2314,181 +2315,182 @@ with tab_now:
 
     st.markdown("---")
 
-    # ══════════════════════════════════════════════
-    # ⑭ 시장 지표 카드
-    # ══════════════════════════════════════════════
+    with st.expander("📊 원시 시장자료 — 시장지표 / QQQ SMA / 포트폴리오 ETF 현황", expanded=False):
+        # ══════════════════════════════════════════════
+        # ⑭ 시장 지표 카드
+        # ══════════════════════════════════════════════
 
-    st.subheader("📊 시장 지표")
+        st.subheader("📊 시장 지표")
 
-    indicators = {row[0]: row[1] for row in load_latest("market_indicators")}
+        indicators = {row[0]: row[1] for row in load_latest("market_indicators")}
 
-    def _card(label, value, state="normal", sub=None):
-        colors = {"normal": "#d4edda", "caution": "#fff3cd", "danger": "#f8d7da"}
-        bg_c = colors.get(state, "#f8f9fa")
-        if isinstance(value, float):
-            val_str = f"{value:.2f}"
-        elif value is None:
-            val_str = "N/A"
-        else:
-            val_str = str(value)
-        sub_html = f'<div style="font-size:11px;color:#888;margin-top:2px">{sub}</div>' if sub else ""
-        return f"""
-        <div style="background:{bg_c}; padding:14px; border-radius:10px; text-align:center;">
-            <div style="font-size:11px; color:#555">{label}</div>
-            <div style="font-size:20px; font-weight:600">{val_str}</div>
-            {sub_html}
-        </div>"""
+        def _card(label, value, state="normal", sub=None):
+            colors = {"normal": "#d4edda", "caution": "#fff3cd", "danger": "#f8d7da"}
+            bg_c = colors.get(state, "#f8f9fa")
+            if isinstance(value, float):
+                val_str = f"{value:.2f}"
+            elif value is None:
+                val_str = "N/A"
+            else:
+                val_str = str(value)
+            sub_html = f'<div style="font-size:11px;color:#888;margin-top:2px">{sub}</div>' if sub else ""
+            return f"""
+            <div style="background:{bg_c}; padding:14px; border-radius:10px; text-align:center;">
+                <div style="font-size:11px; color:#555">{label}</div>
+                <div style="font-size:20px; font-weight:600">{val_str}</div>
+                {sub_html}
+            </div>"""
 
-    def _state(keyword):
-        return "danger" if hysteresis.get(keyword) == "ACTIVE" else "normal"
+        def _state(keyword):
+            return "danger" if hysteresis.get(keyword) == "ACTIVE" else "normal"
 
-    card_data = [
-        ("VIX",          indicators.get("VIX"),       _state("VIX"),        f"MA5: {indicators.get('VIX_MA5', 'N/A')}"),
-        ("MOVE",         indicators.get("MOVE"),       _state("MOVE"),       None),
-        ("HY 스프레드",   indicators.get("HY_SPREAD"),  _state("HY_SPREAD"),  None),
-        ("샴룰",          indicators.get("SAHM_RULE"),  _state("SAHM_RULE"),  None),
-        ("Fear & Greed", indicators.get("GRID"),       "normal",              None),
-        ("SKEW",         indicators.get("SKEW") or _get_skew_from_pc(), _state("SKEW"), None),
-        ("10Y 금리",      indicators.get("TNX"),        _state("TNX"),        None),
-        ("실질금리",      indicators.get("REAL_RATE"),  "normal",             None),
-    ]
+        card_data = [
+            ("VIX",          indicators.get("VIX"),       _state("VIX"),        f"MA5: {indicators.get('VIX_MA5', 'N/A')}"),
+            ("MOVE",         indicators.get("MOVE"),       _state("MOVE"),       None),
+            ("HY 스프레드",   indicators.get("HY_SPREAD"),  _state("HY_SPREAD"),  None),
+            ("샴룰",          indicators.get("SAHM_RULE"),  _state("SAHM_RULE"),  None),
+            ("Fear & Greed", indicators.get("GRID"),       "normal",              None),
+            ("SKEW",         indicators.get("SKEW") or _get_skew_from_pc(), _state("SKEW"), None),
+            ("10Y 금리",      indicators.get("TNX"),        _state("TNX"),        None),
+            ("실질금리",      indicators.get("REAL_RATE"),  "normal",             None),
+        ]
 
-    # 2행 4열
-    row1 = card_data[:4]
-    row2 = card_data[4:]
+        # 2행 4열
+        row1 = card_data[:4]
+        row2 = card_data[4:]
 
-    cols1 = st.columns(4)
-    for col, (lbl, val, state, sub) in zip(cols1, row1):
-        with col:
-            st.markdown(_card(lbl, val, state, sub), unsafe_allow_html=True)
+        cols1 = st.columns(4)
+        for col, (lbl, val, state, sub) in zip(cols1, row1):
+            with col:
+                st.markdown(_card(lbl, val, state, sub), unsafe_allow_html=True)
 
-    st.markdown("<div style='margin-top:8px'></div>", unsafe_allow_html=True)
+        st.markdown("<div style='margin-top:8px'></div>", unsafe_allow_html=True)
 
-    cols2 = st.columns(4)
-    for col, (lbl, val, state, sub) in zip(cols2, row2):
-        with col:
-            st.markdown(_card(lbl, val, state, sub), unsafe_allow_html=True)
+        cols2 = st.columns(4)
+        for col, (lbl, val, state, sub) in zip(cols2, row2):
+            with col:
+                st.markdown(_card(lbl, val, state, sub), unsafe_allow_html=True)
 
-    st.markdown("---")
+        st.markdown("---")
 
-    # ══════════════════════════════════════════════
-    # ⑮ QQQ SMA 격발 판정 배너
-    # ══════════════════════════════════════════════
+        # ══════════════════════════════════════════════
+        # ⑮ QQQ SMA 격발 판정 배너
+        # ══════════════════════════════════════════════
 
-    st.subheader("🎯 QQQ SMA 격발 판정")
-    sma20_st = regime.get("qqq_sma20_status", "데이터 없음")
-    sma60_st = regime.get("qqq_sma60_status", "데이터 없음")
+        st.subheader("🎯 QQQ SMA 격발 판정")
+        sma20_st = regime.get("qqq_sma20_status", "데이터 없음")
+        sma60_st = regime.get("qqq_sma60_status", "데이터 없음")
 
-    col_s1, col_s2 = st.columns(2)
-    with col_s1:
-        sma20_days_val = regime.get("qqq_sma20_days", 0)
-        if sma20_days_val >= 3:
-            st.success(f"20일선: ✅ 3일 안착 완료 ({sma20_days_val}/3일) — 격발 조건 충족")
-        elif sma20_days_val > 0:
-            st.warning(f"20일선: ⏳ 안착 진행 중 ({sma20_days_val}/3일)")
-        else:
-            st.error(f"20일선: ❌ 20일선 하향 (0/3일)")
-    with col_s2:
-        if sma60_st and "추세 유지" in sma60_st:
-            st.success(f"60일선: {sma60_st}")
-        elif sma60_st and "붕괴" in sma60_st:
-            st.error(f"60일선: {sma60_st}")
-        else:
-            st.info(f"60일선: {sma60_st or '데이터 없음'}")
+        col_s1, col_s2 = st.columns(2)
+        with col_s1:
+            sma20_days_val = regime.get("qqq_sma20_days", 0)
+            if sma20_days_val >= 3:
+                st.success(f"20일선: ✅ 3일 안착 완료 ({sma20_days_val}/3일) — 격발 조건 충족")
+            elif sma20_days_val > 0:
+                st.warning(f"20일선: ⏳ 안착 진행 중 ({sma20_days_val}/3일)")
+            else:
+                st.error(f"20일선: ❌ 20일선 하향 (0/3일)")
+        with col_s2:
+            if sma60_st and "추세 유지" in sma60_st:
+                st.success(f"60일선: {sma60_st}")
+            elif sma60_st and "붕괴" in sma60_st:
+                st.error(f"60일선: {sma60_st}")
+            else:
+                st.info(f"60일선: {sma60_st or '데이터 없음'}")
 
-    st.markdown("---")
+        st.markdown("---")
 
-    # ══════════════════════════════════════════════
-    # ⑯ 포트폴리오 ETF 테이블 (그룹별)
-    # ══════════════════════════════════════════════
+        # ══════════════════════════════════════════════
+        # ⑯ 포트폴리오 ETF 테이블 (그룹별)
+        # ══════════════════════════════════════════════
 
-    st.subheader("📈 포트폴리오 ETF 현황")
+        st.subheader("📈 포트폴리오 ETF 현황")
 
-    ETF_GROUPS = [
-        {"label": "🚀 성장 엔진",           "tickers": ["QLD"]},
-        {"label": "📦 리턴 스태킹",          "tickers": ["RSSB", "GDE"]},
-        {"label": "🛡️ 방어 / 탄약",         "tickers": ["EDV", "SGOV"]},
-        {"label": "🔄 대체 / 추세 / 캐리",   "tickers": ["KMLM", "CTA", "RSSY"]},
-        {"label": "💎 팩터",                 "tickers": ["AVUV"]},
-        {"label": "📊 모니터링",             "tickers": ["QQQ", "SPY", "RSP", "RSST", "QUAL"]},
-    ]
+        ETF_GROUPS = [
+            {"label": "🚀 성장 엔진",           "tickers": ["QLD"]},
+            {"label": "📦 리턴 스태킹",          "tickers": ["RSSB", "GDE"]},
+            {"label": "🛡️ 방어 / 탄약",         "tickers": ["EDV", "SGOV"]},
+            {"label": "🔄 대체 / 추세 / 캐리",   "tickers": ["KMLM", "CTA", "RSSY"]},
+            {"label": "💎 팩터",                 "tickers": ["AVUV"]},
+            {"label": "📊 모니터링",             "tickers": ["QQQ", "SPY", "RSP", "RSST", "QUAL"]},
+        ]
 
-    try:
-        con = sqlite3.connect(DB_PATH)
-        cur = con.execute("""
-            SELECT ticker, price, ret_1m, ret_3m, ret_6m,
-                   sma20_st, sma60_st, mdd_52w, corr_63d
-            FROM portfolio_etf
-            WHERE date = (SELECT MAX(date) FROM portfolio_etf)
-        """)
-        rows = cur.fetchall()
-        con.close()
+        try:
+            con = sqlite3.connect(DB_PATH)
+            cur = con.execute("""
+                SELECT ticker, price, ret_1m, ret_3m, ret_6m,
+                       sma20_st, sma60_st, mdd_52w, corr_63d
+                FROM portfolio_etf
+                WHERE date = (SELECT MAX(date) FROM portfolio_etf)
+            """)
+            rows = cur.fetchall()
+            con.close()
 
-        if rows:
-            target_map = {p["ticker"]: p["weight"] * 100 for p in PORTFOLIO_TICKERS}
-            etf_map    = {r[0]: r for r in rows}
-            COLS = ["티커", "현재가", "1M", "3M", "6M", "52W MDD", "SMA20", "SMA60", "63일상관", "목표비중"]
+            if rows:
+                target_map = {p["ticker"]: p["weight"] * 100 for p in PORTFOLIO_TICKERS}
+                etf_map    = {r[0]: r for r in rows}
+                COLS = ["티커", "현재가", "1M", "3M", "6M", "52W MDD", "SMA20", "SMA60", "63일상관", "목표비중"]
 
-            for group in ETF_GROUPS:
-                group_rows = []
-                for ticker in group["tickers"]:
-                    if ticker not in etf_map:
+                for group in ETF_GROUPS:
+                    group_rows = []
+                    for ticker in group["tickers"]:
+                        if ticker not in etf_map:
+                            continue
+                        r = etf_map[ticker]
+                        group_rows.append({
+                            "티커":     r[0],
+                            "현재가":   f"${r[1]:.2f}" if r[1] else "N/A",
+                            "1M":      f"{r[2]:.1f}%" if r[2] is not None else "N/A",
+                            "3M":      f"{r[3]:.1f}%" if r[3] is not None else "N/A",
+                            "6M":      f"{r[4]:.1f}%" if r[4] is not None else "N/A",
+                            "52W MDD": f"{r[7]:.1f}%" if r[7] is not None else "N/A",
+                            "SMA20":   r[5] or "N/A",
+                            "SMA60":   r[6] or "N/A",
+                            "63일상관": f"{r[8]:.3f}" if r[8] is not None else "N/A",
+                            "목표비중": f"{target_map.get(r[0], 0):.0f}%",
+                        })
+
+                    if not group_rows:
                         continue
-                    r = etf_map[ticker]
-                    group_rows.append({
-                        "티커":     r[0],
-                        "현재가":   f"${r[1]:.2f}" if r[1] else "N/A",
-                        "1M":      f"{r[2]:.1f}%" if r[2] is not None else "N/A",
-                        "3M":      f"{r[3]:.1f}%" if r[3] is not None else "N/A",
-                        "6M":      f"{r[4]:.1f}%" if r[4] is not None else "N/A",
-                        "52W MDD": f"{r[7]:.1f}%" if r[7] is not None else "N/A",
-                        "SMA20":   r[5] or "N/A",
-                        "SMA60":   r[6] or "N/A",
-                        "63일상관": f"{r[8]:.3f}" if r[8] is not None else "N/A",
-                        "목표비중": f"{target_map.get(r[0], 0):.0f}%",
-                    })
 
-                if not group_rows:
-                    continue
+                    st.markdown(f"**{group['label']}**")
+                    df = pd.DataFrame(group_rows, columns=COLS)
 
-                st.markdown(f"**{group['label']}**")
-                df = pd.DataFrame(group_rows, columns=COLS)
-
-                def _color_ret(val):
-                    if "%" not in str(val):
+                    def _color_ret(val):
+                        if "%" not in str(val):
+                            return ""
+                        try:
+                            v = float(str(val).replace("%", ""))
+                            if v > 0:  return "color: #1D9E75; font-weight:500"
+                            if v < 0:  return "color: #D85A30; font-weight:500"
+                        except (TypeError, ValueError): pass
                         return ""
-                    try:
-                        v = float(str(val).replace("%", ""))
-                        if v > 0:  return "color: #1D9E75; font-weight:500"
-                        if v < 0:  return "color: #D85A30; font-weight:500"
-                    except (TypeError, ValueError): pass
-                    return ""
 
-                def _color_sma(val):
-                    if "추세 유지" in str(val): return "color: #1D9E75"
-                    if "붕괴"     in str(val): return "color: #D85A30"
-                    return ""
+                    def _color_sma(val):
+                        if "추세 유지" in str(val): return "color: #1D9E75"
+                        if "붕괴"     in str(val): return "color: #D85A30"
+                        return ""
 
-                styled = (
-                    df.style
-                    .map(_color_ret, subset=["1M", "3M", "6M", "52W MDD"])
-                    .map(_color_sma, subset=["SMA20", "SMA60"])
-                    .set_properties(**{"text-align": "center"})
-                    .set_table_styles([{
-                        "selector": "th",
-                        "props": [("background-color", "#f0f2f6"),
-                                  ("text-align", "center"),
-                                  ("font-size", "12px")]
-                    }, {
-                        "selector": "td",
-                        "props": [("font-size", "13px")]
-                    }])
-                )
-                st.dataframe(styled, width='stretch', hide_index=True)
-                st.markdown("")
+                    styled = (
+                        df.style
+                        .map(_color_ret, subset=["1M", "3M", "6M", "52W MDD"])
+                        .map(_color_sma, subset=["SMA20", "SMA60"])
+                        .set_properties(**{"text-align": "center"})
+                        .set_table_styles([{
+                            "selector": "th",
+                            "props": [("background-color", "#f0f2f6"),
+                                      ("text-align", "center"),
+                                      ("font-size", "12px")]
+                        }, {
+                            "selector": "td",
+                            "props": [("font-size", "13px")]
+                        }])
+                    )
+                    st.dataframe(styled, width='stretch', hide_index=True)
+                    st.markdown("")
 
-    except Exception as e:
-        st.error(f"ETF 데이터 로드 실패: {e}")
+        except Exception as e:
+            st.error(f"ETF 데이터 로드 실패: {e}")
 
 # ══════════════════════════════════════════════════════════════════
 # (v4.8 Phase8①) 미래 시간대 탭 — placeholder
