@@ -2091,13 +2091,62 @@ with tab_now:
 
     st.markdown("---")
 
-    with st.expander("📈 거시 보조지표 — 임금-인플레 / 제조업 선행 트라이앵글", expanded=False):
+    with st.expander("📈 거시 보조지표 — 거시 종합 / 노동시장 / 임금-인플레 / 제조업", expanded=False):
+        _indicators_macro = {row[0]: row[1] for row in load_latest("market_indicators")}
+
+        # ══════════════════════════════════════════════
+        # 거시 종합 지표 (수집 O, 룰 미연결 — 참고용 한눈에)
+        # ══════════════════════════════════════════════
+        def _macro_card(label, val, fmt="{:.2f}", sub=None):
+            vs = fmt.format(val) if isinstance(val, (int, float)) else "N/A"
+            sub_html = f'<div style="font-size:10px;color:#999">{sub}</div>' if sub else ""
+            return (f'<div style="background:#f8f9fa;padding:10px;border-radius:8px;text-align:center">'
+                    f'<div style="font-size:11px;color:#555">{label}</div>'
+                    f'<div style="font-size:17px;font-weight:600">{vs}</div>{sub_html}</div>')
+
+        _g = _indicators_macro.get
+        st.subheader("🌐 거시 종합 (참고)")
+        _macro_rows = [
+            ("TED 스프레드", _g("TEDRATE"), "{:.2f}", "은행 신용경색"),
+            ("금융스트레스", _g("STLFSI4"), "{:+.2f}", "STLFSI4 (0=평균)"),
+            ("CB 경기선행", _g("USSLIND"), "{:.2f}", "침체 선행"),
+            ("기대인플레10Y", _g("T10YIE"), "{:.2f}%", "BEI"),
+            ("실질금리10Y", _g("DFII10"), "{:.2f}%", "TIPS"),
+            ("구리/금", _g("COPPER_GOLD_RATIO"), "{:.4f}", "성장 vs 안전"),
+            ("소비자심리", _g("UMCSENT"), "{:.1f}", "미시간대"),
+            ("원/달러", _g("USD/KRW"), "{:,.0f}", f"z={_g('USDKRW_ZSCORE'):.2f}" if _g('USDKRW_ZSCORE') is not None else None),
+        ]
+        for _ri in range(0, len(_macro_rows), 4):
+            _cs = st.columns(4)
+            for _c, (_l, _v, _f, _s) in zip(_cs, _macro_rows[_ri:_ri+4]):
+                with _c:
+                    st.markdown(_macro_card(_l, _v, _f, _s), unsafe_allow_html=True)
+            st.markdown("<div style='margin-top:6px'></div>", unsafe_allow_html=True)
+
+        # ── 노동시장 (고용 5종 + 주간청구) ──
+        st.subheader("👷 노동시장")
+        _lab_rows = [
+            ("비농업고용", _g("NONFARM_PAYROLL"), "{:,.0f}", "천명(누적)"),
+            ("실업률", _g("UNRATE"), "{:.1f}%", None),
+            ("시간당임금", _g("AVG_HOURLY_EARN"), "${:.2f}", None),
+            ("JOLTS 구인", _g("JOLTS_OPENINGS"), "{:,.0f}", "천건"),
+            ("연속실업청구", _g("CONT_CLAIMS"), "{:,.0f}", None),
+            ("주간신규청구", _g("ICSA"), "{:,.0f}", None),
+        ]
+        for _ri in range(0, len(_lab_rows), 4):
+            _cs = st.columns(4)
+            for _c, (_l, _v, _f, _s) in zip(_cs, _lab_rows[_ri:_ri+4]):
+                with _c:
+                    st.markdown(_macro_card(_l, _v, _f, _s), unsafe_allow_html=True)
+            st.markdown("<div style='margin-top:6px'></div>", unsafe_allow_html=True)
+        st.caption("※ 거시 종합·노동시장은 참고용 (레짐 룰 미연결). 발표일 쇼크 모니터링.")
+        st.markdown("---")
+
         # ══════════════════════════════════════════════
         # ⑫-A 임금-인플레 모니터링 (v4.7-Phase7①)
         #      ATL_WAGE 자동 수집 — 8-Phase ④⑤ 인플레 국면 확증 보조
         # ══════════════════════════════════════════════
 
-        _indicators_macro = {row[0]: row[1] for row in load_latest("market_indicators")}
         atl_wage = _indicators_macro.get("ATLANTA_WAGE")
         wage_thr = SENTIMENT_THRESHOLDS.get("ATLANTA_WAGE", {}).get("inflation_spiral", 4.5)
 
