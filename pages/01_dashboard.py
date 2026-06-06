@@ -1553,509 +1553,510 @@ with tab_now:
         else:
             st.success(sb["label"])
 
-    # ── 팩터 순환 기동 (§2-H) 패널 ──
-    st.subheader("💎 팩터 순환 기동 (AVUV ↔ QUAL)")
-    col_fr_badge, col_fr_detail = st.columns([1, 2])
-    with col_fr_badge:
-        fr = factor_rot
-        if fr.get("switch_needed"):
-            if fr.get("override"):
-                st.error(fr["label"])
+    with st.expander("🛡️ 리스크 감시 상세 — 팩터/모래시계/휩소/MOVE/인플레/거품/TLH/위기알파/연말TLH/Yellow (12개)", expanded=False):
+        # ── 팩터 순환 기동 (§2-H) 패널 ──
+        st.subheader("💎 팩터 순환 기동 (AVUV ↔ QUAL)")
+        col_fr_badge, col_fr_detail = st.columns([1, 2])
+        with col_fr_badge:
+            fr = factor_rot
+            if fr.get("switch_needed"):
+                if fr.get("override"):
+                    st.error(fr["label"])
+                else:
+                    st.warning(fr["label"])
+            elif fr.get("war_block"):
+                st.info(fr["label"])
+            elif fr.get("gray_zone"):
+                st.info(fr["label"])
             else:
-                st.warning(fr["label"])
-        elif fr.get("war_block"):
-            st.info(fr["label"])
-        elif fr.get("gray_zone"):
-            st.info(fr["label"])
-        else:
-            st.success(fr["label"])
-    with col_fr_detail:
-        hy_val    = fr.get("hy")
-        hy_txt    = f"{hy_val:.2f}%" if hy_val is not None else "N/A"
-        avuv_3m   = fr.get("avuv_3m")
-        avuv_6m   = fr.get("avuv_6m")
-        spy_3m    = fr.get("spy_3m")
-        spy_6m    = fr.get("spy_6m")
-        rsp_3m    = fr.get("rsp_3m")
-        hold_rem  = fr.get("hold_remaining_days")
-        st.caption(
-            f"현재 포지션: **{fr.get('current_position', 'AVUV')}** "
-            + (f"(목표: **{fr.get('target_position')}**) " if fr.get('switch_needed') else "")
-            + f"| HY {hy_txt} "
-            + (f"| 최소 유지 잔여 {hold_rem}일 " if hold_rem else "")
-        )
-        if all(x is not None for x in [avuv_3m, avuv_6m, spy_3m, spy_6m]):
+                st.success(fr["label"])
+        with col_fr_detail:
+            hy_val    = fr.get("hy")
+            hy_txt    = f"{hy_val:.2f}%" if hy_val is not None else "N/A"
+            avuv_3m   = fr.get("avuv_3m")
+            avuv_6m   = fr.get("avuv_6m")
+            spy_3m    = fr.get("spy_3m")
+            spy_6m    = fr.get("spy_6m")
+            rsp_3m    = fr.get("rsp_3m")
+            hold_rem  = fr.get("hold_remaining_days")
             st.caption(
-                f"AVUV 3M {avuv_3m:.2f}% vs SPY {spy_3m:.2f}% / "
-                f"AVUV 6M {avuv_6m:.2f}% vs SPY {spy_6m:.2f}% / "
-                f"RSP 3M {rsp_3m:.2f}%" if rsp_3m is not None else
-                f"AVUV 3M {avuv_3m:.2f}% vs SPY {spy_3m:.2f}% / AVUV 6M {avuv_6m:.2f}% vs SPY {spy_6m:.2f}%"
+                f"현재 포지션: **{fr.get('current_position', 'AVUV')}** "
+                + (f"(목표: **{fr.get('target_position')}**) " if fr.get('switch_needed') else "")
+                + f"| HY {hy_txt} "
+                + (f"| 최소 유지 잔여 {hold_rem}일 " if hold_rem else "")
             )
-        if fr.get("reason"):
-            st.caption(fr["reason"])
-
-    # ── 모래시계 규칙 (§4-A) 패널 ──
-    st.subheader("⏳ 모래시계 규칙")
-    col_hg_badge, col_hg_detail = st.columns([1, 2])
-    with col_hg_badge:
-        hg = hourglass
-        if hg.get("emergency_release"):
-            st.error(hg["label"])
-        elif hg.get("release"):
-            st.success(hg["label"])
-        elif hg.get("active"):
-            st.warning(hg["label"])
-        else:
-            # 관찰 단계 (일부 조건 충족) vs 완전 미발동
-            if hg.get("consec_below_days", 0) > 0:
-                st.info(hg["label"])
-            else:
-                st.success(hg["label"])
-    with col_hg_detail:
-        consec = hg.get("consec_below_days", 0)
-        req    = hg.get("required_days", 126)
-        cur_qld  = hg.get("current_qld", 0)
-        cur_rssy = hg.get("current_rssy", 0)
-        tgt_qld  = hg.get("target_qld_pct", 15)
-        tgt_rssy = hg.get("target_rssy_pct", 15)
-        # 진행률 바
-        progress_pct = min(1.0, consec / req) if req > 0 else 0.0
-        st.caption(
-            f"SMA200 하향 연속: **{consec}** / {req}일 (6개월 경과 시 발동) | "
-            f"QLD {cur_qld:.1f}% (목표 {tgt_qld:.0f}%) / "
-            f"RSSY {cur_rssy:.1f}% (목표 {tgt_rssy:.0f}%)"
-        )
-        try:
-            st.progress(progress_pct)
-        except Exception:
-            pass
-        if hg.get("reason"):
-            st.caption(hg["reason"])
-
-    # ── 휩소 방지 필터 (§3-B) 패널 ──
-    st.subheader("🛑 휩소 방지 필터")
-    col_ws_badge, col_ws_detail = st.columns([1, 2])
-    with col_ws_badge:
-        ws = whipsaw
-        if ws.get("override"):
-            st.error(ws["label"])
-        elif ws.get("just_triggered"):
-            st.error(ws["label"])
-        elif ws.get("just_released"):
-            st.success(ws["label"])
-        elif ws.get("active"):
-            st.warning(ws["label"])
-        else:
-            st.success(ws["label"])
-    with col_ws_detail:
-        vix_val   = ws.get("vix")
-        sma_days  = ws.get("sma20_days", 0)
-        gear_val  = ws.get("gear_state", "standby")
-        vix_txt   = f"{vix_val:.1f}" if vix_val is not None else "N/A"
-        st.caption(
-            f"VIX: **{vix_txt}** (발동 ≥35 / 해제 <35) | "
-            f"QQQ 20일선 안착: **{sma_days}일** (해제 ≥3일) | "
-            f"기어: **{gear_val}**"
-        )
-        # 진행률: 해제까지의 달성 정도 (발동 중일 때만 표시)
-        if ws.get("active"):
-            vix_ok  = (vix_val is not None and vix_val < 35)
-            sma_ok  = (sma_days >= 3)
-            progress_pct = (int(vix_ok) + int(sma_ok)) / 2.0
-            try:
-                st.progress(progress_pct)
-            except Exception:
-                pass
-            st.caption(
-                f"해제 조건: VIX<35 {'✅' if vix_ok else '❌'} / "
-                f"20일선 ≥3일 {'✅' if sma_ok else '❌'}"
-            )
-        if ws.get("reason"):
-            st.caption(ws["reason"])
-
-    # ── MOVE 밴드 (§4-1) 패널 ──
-    st.subheader("📈 MOVE 밴드 (채권 시장 발작)")
-    col_mb_badge, col_mb_detail = st.columns([1, 2])
-    with col_mb_badge:
-        mb = move_band
-        band = mb.get("band", "stable")
-        if mb.get("release"):
-            st.success(mb["label"])
-        elif band == "extreme":
-            if mb.get("active"):
-                st.error(mb["label"])
-            else:
-                st.warning(mb["label"])
-        elif band == "trigger":
-            st.error(mb["label"])
-        elif band in ("caution", "trigger_hold"):
-            st.warning(mb["label"])
-        else:
-            st.success(mb["label"])
-    with col_mb_detail:
-        move_val = mb.get("move")
-        tlt_1m   = mb.get("tlt_1m")
-        cur_rssb = mb.get("current_rssb", 20.0)
-        tgt_rssb = mb.get("target_rssb_pct", 20.0)
-        move_txt = f"{move_val:.1f}" if move_val is not None else "N/A"
-        tlt_txt  = f"{tlt_1m:+.2f}%" if tlt_1m is not None else "N/A"
-        st.caption(
-            f"MOVE: **{move_txt}** (안정<105 / 경계 105~115 / 격발 ≥115+TLT↓ / 극단 ≥140) | "
-            f"TLT 1M: **{tlt_txt}** | "
-            f"RSSB: **{cur_rssb:.1f}%** → 목표 **{tgt_rssb:.0f}%**"
-        )
-        # 밴드 게이지 (0~160 범위 시각화)
-        if move_val is not None:
-            progress_pct = min(1.0, max(0.0, move_val / 160.0))
-            try:
-                st.progress(progress_pct)
-            except Exception:
-                pass
-        if mb.get("reason"):
-            st.caption(mb["reason"])
-
-    # ── (v4.8 옵션 B-④) 인플레 특수 기동 (§INFLATION_SPECIAL) 패널 ──
-    st.subheader("🔥 인플레 특수 기동 (§INFLATION_SPECIAL)")
-    col_is_badge, col_is_detail = st.columns([1, 2])
-    with col_is_badge:
-        is_stage = inflation_special.get("stage", "off")
-        if is_stage == "active":
-            st.error(inflation_special["label"])
-        elif is_stage == "pre_alert":
-            st.warning(inflation_special["label"])
-        else:
-            st.success(inflation_special["label"])
-    with col_is_detail:
-        ins = inflation_special.get("inputs") or {}
-        kmlm_max = inflation_special.get("kmlm_max", 0.14) * 100
-        gde_max = inflation_special.get("gde_max", 0.14) * 100
-        # 트리거 입력 표시 (없으면 N/A)
-        def _fmt_pct(v): return f"{v*100:+.1f}%" if v is not None else "N/A"
-        def _fmt_yld(v): return f"{v:.2f}%" if v is not None else "N/A"
-        st.caption(
-            f"T10YIE: **{_fmt_yld(ins.get('t10yie'))}** (트리거 >2.5%)  |  "
-            f"WTI 1M: **{_fmt_pct(ins.get('wti_1m'))}** (트리거 >+15%)"
-        )
-        st.caption(
-            f"SPY 1M: {_fmt_pct(ins.get('spy_1m'))}  |  "
-            f"TLT 1M: {_fmt_pct(ins.get('tlt_1m'))}  |  "
-            f"GLD 1M: {_fmt_pct(ins.get('gld_1m'))}  |  "
-            f"KMLM 1M: {_fmt_pct(ins.get('kmlm_1m'))}"
-        )
-        st.caption(
-            f"**KMLM Max: {kmlm_max:.0f}%  |  GDE Max: {gde_max:.0f}%** "
-            f"(평시 14% / 6-a 17% / 6-b 20%)"
-        )
-        if inflation_special.get("reason"):
-            st.caption(f"📝 {inflation_special['reason']}")
-
-    # ── (v2026.05.01 옵션 C/D) §2-E Layer 1 거품 Composite Z-score 패널 ──
-    # 정식(월간 1일 시점) vs 일별 정보성 분리
-    st.subheader("🫧 거품 Composite Z-score")
-
-    # 매월 1일 시점 정식 결과 조회
-    try:
-        from database import get_monthly_bubble_z
-        monthly_history = get_monthly_bubble_z(months_back=6)
-    except Exception:
-        monthly_history = []
-
-    col_b_stable, col_b_daily = st.columns(2)
-    with col_b_stable:
-        st.markdown("**📌 정식 (이번 달 1일)**")
-        if monthly_history:
-            stable = monthly_history[-1]
-            stable_z   = stable.get("bubble_z")
-            stable_t   = stable.get("tier") or "—"
-            stable_q   = (stable.get("qld_max") or 0.40) * 100
-            stable_dt  = stable.get("date", "")
-            emoji_map = {"정상": "🟢", "주의": "🟡", "위험": "🟡", "거품정점": "🔴"}
-            emoji_s = emoji_map.get(stable_t, "⚪")
-            st.metric(
-                label=f"{stable_dt} 정식",
-                value=f"{emoji_s} {stable_t}",
-                delta=(f"Z = {stable_z:+.3f} / QLD {stable_q:.0f}%"
-                       if stable_z is not None else "—"),
-                delta_color="off",
-            )
-            if len(monthly_history) >= 2:
-                prev = monthly_history[-2]
-                d_z = ((stable_z or 0) - (prev.get("bubble_z") or 0))
-                st.caption(f"전월 ({prev['month']}) {prev.get('bubble_z'):+.3f} → "
-                           f"이번달 {stable_z:+.3f}  변화 {d_z:+.3f}")
-        else:
-            st.caption("⚪ 정식 시계열 없음 (매월 1일 갱신)")
-
-    with col_b_daily:
-        st.markdown("**📈 일별 정보성 (오늘)**")
-        b_tier = bubble_layer1.get("tier", "—")
-        emoji = bubble_layer1.get("tier_emoji", "⚪")
-        b_qld_max = (bubble_layer1.get("qld_max") or 0.40) * 100
-        b_z = bubble_layer1.get("composite")
-        st.metric(
-            label="오늘 추정",
-            value=f"{emoji} {b_tier}",
-            delta=(f"Z = {b_z:+.3f} / QLD {b_qld_max:.0f}%"
-                   if b_z is not None else "—"),
-            delta_color="off",
-        )
-        st.caption("⚠️ 일별값은 매매 격발 X (정식 매월 1일 갱신값 사용)")
-
-    # 정식 + 일별 모두 같은 정보로 결정 시 색상 배지
-    col_b_badge, col_b_detail = st.columns([1, 2])
-    with col_b_badge:
-        title = f"{emoji} {b_tier} → QLD {b_qld_max:.0f}%"
-        if b_tier == "거품정점":
-            st.error(title)
-        elif b_tier == "위험":
-            st.warning(title)
-        elif b_tier == "주의":
-            st.info(title)
-        elif b_tier == "정상":
-            st.success(title)
-        else:
-            st.caption(title)
-    with col_b_detail:
-        comp = bubble_layer1.get("composite")
-        stage = bubble_layer1.get("stage", "")
-        n_used = bubble_layer1.get("n_used", 0)
-        st.caption(
-            f"**단계 {stage}** (4지표 사용 {n_used}/4)  |  "
-            f"composite = **{comp:+.3f}**" if comp is not None else f"**단계 {stage}** — 데이터 부족"
-        )
-        st.caption(
-            "임계: 정상<0 / 주의 0~0.30 / 위험 0.30~0.60 / 거품정점 ≥0.60 (단계 A proxy)"
-        )
-
-        # 컴포넌트 4개
-        comps = bubble_layer1.get("components") or []
-        if comps:
-            comp_lines = []
-            label_map = {
-                "BUFFETT_INDICATOR": "버핏 지수 (시총/GDP)",
-                "NDX_SPY_RATIO":     "NDX/SPY (시장 집중도)",
-                "ERP":               "ERP (EY - 10Y)",
-                "RSP_SPY_RATIO":     "RSP/SPY (Small/Large)",
-            }
-            unit_map = {
-                "BUFFETT_INDICATOR": "%",
-                "NDX_SPY_RATIO":     "",
-                "ERP":               "%",
-                "RSP_SPY_RATIO":     "",
-            }
-            for c in comps:
-                kw = c["keyword"]
-                lbl = label_map.get(kw, kw)
-                u = unit_map.get(kw, "")
-                bar = "▰" * int(abs(c["score"]) * 5) or "·"
-                comp_lines.append(
-                    f"  • {lbl}: **{c['value']:.2f}{u}** → score {c['score']:+.2f} {bar} (w={c['weight']*100:.0f}%)"
+            if all(x is not None for x in [avuv_3m, avuv_6m, spy_3m, spy_6m]):
+                st.caption(
+                    f"AVUV 3M {avuv_3m:.2f}% vs SPY {spy_3m:.2f}% / "
+                    f"AVUV 6M {avuv_6m:.2f}% vs SPY {spy_6m:.2f}% / "
+                    f"RSP 3M {rsp_3m:.2f}%" if rsp_3m is not None else
+                    f"AVUV 3M {avuv_3m:.2f}% vs SPY {spy_3m:.2f}% / AVUV 6M {avuv_6m:.2f}% vs SPY {spy_6m:.2f}%"
                 )
-            st.markdown("\n".join(comp_lines))
+            if fr.get("reason"):
+                st.caption(fr["reason"])
 
-        if bubble_layer1.get("reason"):
-            st.caption(f"📝 {bubble_layer1['reason']}")
-
-    # ── 상시 세금 추수 (§2-F TLH) 패널 ──
-    st.subheader("💰 상시 세금 추수 (TLH)")
-    col_tlh_badge, col_tlh_detail = st.columns([1, 2])
-    with col_tlh_badge:
-        if tlh.get("suppressed_by_war"):
-            st.error(tlh["label"])
-        elif tlh.get("active"):
-            st.warning(tlh["label"])
-        else:
-            st.success(tlh["label"])
-    with col_tlh_detail:
-        thr_krw = tlh.get("threshold_krw", 0) or 0
-        port_krw = tlh.get("portfolio_krw", 0) or 0
-        st.caption(
-            f"판정 임계: **{thr_krw/10000:,.0f}만원** "
-            f"(= max 포트 × 0.5%, 250만원) | "
-            f"포트 총액: **{port_krw/10000:,.0f}만원**"
-        )
-        candidates = tlh.get("candidates") or []
-        if candidates:
-            import pandas as _pd
-            tlh_df = _pd.DataFrame([
-                {
-                    "티커":     c.get("ticker"),
-                    "수량":     c.get("qty"),
-                    "평단($)":  c.get("avg_buy"),
-                    "현재가($)": c.get("price"),
-                    "손실율(%)": c.get("loss_pct"),
-                    "손실액($)": c.get("loss_usd"),
-                    "손실액(만원)": round((c.get("loss_krw") or 0) / 10000, 0),
-                }
-                for c in candidates
-            ])
-            st.dataframe(tlh_df, hide_index=True, width="stretch")
+        # ── 모래시계 규칙 (§4-A) 패널 ──
+        st.subheader("⏳ 모래시계 규칙")
+        col_hg_badge, col_hg_detail = st.columns([1, 2])
+        with col_hg_badge:
+            hg = hourglass
+            if hg.get("emergency_release"):
+                st.error(hg["label"])
+            elif hg.get("release"):
+                st.success(hg["label"])
+            elif hg.get("active"):
+                st.warning(hg["label"])
+            else:
+                # 관찰 단계 (일부 조건 충족) vs 완전 미발동
+                if hg.get("consec_below_days", 0) > 0:
+                    st.info(hg["label"])
+                else:
+                    st.success(hg["label"])
+        with col_hg_detail:
+            consec = hg.get("consec_below_days", 0)
+            req    = hg.get("required_days", 126)
+            cur_qld  = hg.get("current_qld", 0)
+            cur_rssy = hg.get("current_rssy", 0)
+            tgt_qld  = hg.get("target_qld_pct", 15)
+            tgt_rssy = hg.get("target_rssy_pct", 15)
+            # 진행률 바
+            progress_pct = min(1.0, consec / req) if req > 0 else 0.0
             st.caption(
-                "💡 매도-재매수로 실현 손실 확정 → 연말 양도세 상쇄 (공제 250만원 + α). "
-                "wash-sale 방지 위해 30일 후 재매수 권장."
+                f"SMA200 하향 연속: **{consec}** / {req}일 (6개월 경과 시 발동) | "
+                f"QLD {cur_qld:.1f}% (목표 {tgt_qld:.0f}%) / "
+                f"RSSY {cur_rssy:.1f}% (목표 {tgt_rssy:.0f}%)"
             )
-        if tlh.get("reason"):
-            st.caption(tlh["reason"])
+            try:
+                st.progress(progress_pct)
+            except Exception:
+                pass
+            if hg.get("reason"):
+                st.caption(hg["reason"])
 
-    # ── 위기 알파 현황 (§2-D -15% 경보 지원) 패널 ──
-    st.subheader("🛡️ 위기 알파 현황 (방어 자산 감시)")
-    col_ca_badge, col_ca_detail = st.columns([1, 2])
-    with col_ca_badge:
-        stage = crisis_alpha.get("stage", "peace")
-        if stage == "polar":
-            st.success(crisis_alpha["label"])   # 수확 완료 권장
-        elif stage == "storm":
-            st.error(crisis_alpha["label"])     # 매도 격발
-        elif stage == "alert1_5":
-            st.warning(crisis_alpha["label"])   # 매도 준비
-        elif stage == "alert1":
-            st.info(crisis_alpha["label"])      # 보존
-        else:  # peace
-            st.success(crisis_alpha["label"])
-    with col_ca_detail:
-        assets = crisis_alpha.get("assets") or []
-        if assets:
-            import pandas as _pd
-            ca_df = _pd.DataFrame([
-                {
-                    "티커":      a.get("ticker"),
-                    "1M(%)":     f"{a.get('ret_1m'):+.2f}" if a.get("ret_1m") is not None else "N/A",
-                    "3M(%)":     f"{a.get('ret_3m'):+.2f}" if a.get("ret_3m") is not None else "N/A",
-                    "수익권":    "✅" if a.get("in_profit") else "❌",
-                    "강한 알파": "🔥" if a.get("strong_alpha") else "·",
-                    "매도 준비": f"{a.get('readiness_icon')} {a.get('readiness')}",
-                }
-                for a in assets
-            ])
-            st.dataframe(ca_df, hide_index=True, width="stretch")
-        if crisis_alpha.get("reason"):
-            st.caption(crisis_alpha["reason"])
-
-    # ── 연말 세금 추수 알림 (§2-C #5) 패널 — 12월 진입 시만 노출 ──
-    if year_end_tlh.get("active") or year_end_tlh.get("phase") == "pre" and \
-            year_end_tlh.get("days_to_recommended") is not None and \
-            year_end_tlh.get("days_to_recommended") <= 60:
-        st.subheader("📅 연말 세금 추수 알림")
-        col_ye_badge, col_ye_detail = st.columns([1, 2])
-        phase = year_end_tlh.get("phase", "pre")
-        with col_ye_badge:
-            if phase == "closed":
-                st.success(year_end_tlh["label"])
-            elif phase == "final":
-                st.error(year_end_tlh["label"])
-            elif phase == "recommended":
-                st.warning(year_end_tlh["label"])
-            else:  # pre
-                st.info(year_end_tlh["label"])
-        with col_ye_detail:
-            realized = year_end_tlh.get("realized") or {}
-            realized_krw = realized.get("realized_krw", 0) or 0
-            remaining_deduction = realized.get("remaining_deduction", 0) or 0
-            tax_krw = realized.get("tax_krw", 0) or 0
-            cand_cnt = year_end_tlh.get("candidate_count", 0)
-            saving = year_end_tlh.get("estimated_tax_saving", 0) or 0
-
-            # 메트릭 3개 (실현손익 / 공제 잔여 / 예상 절감세)
-            col_a, col_b, col_c = st.columns(3)
-            with col_a:
-                color = "🟢" if realized_krw >= 0 else "🔴"
-                st.metric("올해 실현손익", f"{color} {realized_krw/10000:+,.0f}만원")
-            with col_b:
-                st.metric("250만 공제 잔여", f"{remaining_deduction/10000:,.0f}만원")
-            with col_c:
-                st.metric("TLH 예상 절감세",
-                          f"{saving/10000:,.0f}만원",
-                          delta=f"후보 {cand_cnt}종" if cand_cnt else None)
-
-            # D-day 진행률 바 (12/1 → 12/31 30일)
-            days_final = year_end_tlh.get("days_to_final")
-            if days_final is not None and phase != "closed":
-                progress_pct = max(0.0, min(1.0, (30 - days_final) / 30.0))
+        # ── 휩소 방지 필터 (§3-B) 패널 ──
+        st.subheader("🛑 휩소 방지 필터")
+        col_ws_badge, col_ws_detail = st.columns([1, 2])
+        with col_ws_badge:
+            ws = whipsaw
+            if ws.get("override"):
+                st.error(ws["label"])
+            elif ws.get("just_triggered"):
+                st.error(ws["label"])
+            elif ws.get("just_released"):
+                st.success(ws["label"])
+            elif ws.get("active"):
+                st.warning(ws["label"])
+            else:
+                st.success(ws["label"])
+        with col_ws_detail:
+            vix_val   = ws.get("vix")
+            sma_days  = ws.get("sma20_days", 0)
+            gear_val  = ws.get("gear_state", "standby")
+            vix_txt   = f"{vix_val:.1f}" if vix_val is not None else "N/A"
+            st.caption(
+                f"VIX: **{vix_txt}** (발동 ≥35 / 해제 <35) | "
+                f"QQQ 20일선 안착: **{sma_days}일** (해제 ≥3일) | "
+                f"기어: **{gear_val}**"
+            )
+            # 진행률: 해제까지의 달성 정도 (발동 중일 때만 표시)
+            if ws.get("active"):
+                vix_ok  = (vix_val is not None and vix_val < 35)
+                sma_ok  = (sma_days >= 3)
+                progress_pct = (int(vix_ok) + int(sma_ok)) / 2.0
                 try:
                     st.progress(progress_pct)
                 except Exception:
                     pass
-                st.caption(f"12/31 마감까지 D-{days_final}일 | 권장일(12/20) D-{year_end_tlh.get('days_to_recommended', 0)}일")
+                st.caption(
+                    f"해제 조건: VIX<35 {'✅' if vix_ok else '❌'} / "
+                    f"20일선 ≥3일 {'✅' if sma_ok else '❌'}"
+                )
+            if ws.get("reason"):
+                st.caption(ws["reason"])
 
-            if year_end_tlh.get("reason"):
-                st.caption(year_end_tlh["reason"])
-
-            # 현재 세금 발생 예정
-            if tax_krw > 0:
-                st.caption(f"⚠️ 현재 과세 구간 진입 — 예상 세금 **{tax_krw/10000:,.0f}만원** (22%)")
-
-    # ── Yellow 스냅샷 (§2-B) 패널 ──
-    st.subheader("📸 Yellow 스냅샷 (실탄 기준점)")
-    col_as_badge, col_as_detail = st.columns([1, 2])
-    with col_as_badge:
-        as_ = ammo_snap
-        if as_.get("just_created"):
-            st.warning(as_["label"])
-        elif as_.get("just_released"):
-            st.success(as_["label"])
-        elif as_.get("active"):
-            # 활성 상태: KRW 미입력이면 warning, 입력됐으면 info
-            snap = as_.get("snapshot") or {}
-            if snap.get("snap_krw"):
-                st.info(as_["label"])
+        # ── MOVE 밴드 (§4-1) 패널 ──
+        st.subheader("📈 MOVE 밴드 (채권 시장 발작)")
+        col_mb_badge, col_mb_detail = st.columns([1, 2])
+        with col_mb_badge:
+            mb = move_band
+            band = mb.get("band", "stable")
+            if mb.get("release"):
+                st.success(mb["label"])
+            elif band == "extreme":
+                if mb.get("active"):
+                    st.error(mb["label"])
+                else:
+                    st.warning(mb["label"])
+            elif band == "trigger":
+                st.error(mb["label"])
+            elif band in ("caution", "trigger_hold"):
+                st.warning(mb["label"])
             else:
-                st.warning(as_["label"])
-        else:
-            st.success(as_["label"])
-    with col_as_detail:
-        snap = (ammo_snap.get("snapshot") or {})
-        if ammo_snap.get("active") and snap:
-            snap_krw = snap.get("snap_krw")
-            krw_txt = f"{snap_krw:,.0f}원" if snap_krw else "⚠️ 미입력"
+                st.success(mb["label"])
+        with col_mb_detail:
+            move_val = mb.get("move")
+            tlt_1m   = mb.get("tlt_1m")
+            cur_rssb = mb.get("current_rssb", 20.0)
+            tgt_rssb = mb.get("target_rssb_pct", 20.0)
+            move_txt = f"{move_val:.1f}" if move_val is not None else "N/A"
+            tlt_txt  = f"{tlt_1m:+.2f}%" if tlt_1m is not None else "N/A"
             st.caption(
-                f"진입: **{snap.get('triggered_date')}** | "
-                f"등급: **{snap.get('light', '').upper()}** | "
-                f"경과: **D+{ammo_snap.get('days_active', 0)}일** | "
-                f"초기 실탄: **{krw_txt}**"
+                f"MOVE: **{move_txt}** (안정<105 / 경계 105~115 / 격발 ≥115+TLT↓ / 극단 ≥140) | "
+                f"TLT 1M: **{tlt_txt}** | "
+                f"RSSB: **{cur_rssb:.1f}%** → 목표 **{tgt_rssb:.0f}%**"
             )
-            # KRW 수동 입력 폼
-            from database import update_ammo_snapshot_krw
-            with st.form(f"ammo_snap_krw_form_{snap.get('id')}", clear_on_submit=False):
-                colA, colB = st.columns([3, 1])
-                with colA:
-                    new_krw = st.number_input(
-                        "초기 실탄 총액 (KRW) — SGOV 통합 풀 + 달러현금",
-                        min_value=0.0,
-                        value=float(snap_krw or 0.0),
-                        step=1_000_000.0,
-                        format="%.0f",
-                        key=f"ammo_snap_krw_{snap.get('id')}",
+            # 밴드 게이지 (0~160 범위 시각화)
+            if move_val is not None:
+                progress_pct = min(1.0, max(0.0, move_val / 160.0))
+                try:
+                    st.progress(progress_pct)
+                except Exception:
+                    pass
+            if mb.get("reason"):
+                st.caption(mb["reason"])
+
+        # ── (v4.8 옵션 B-④) 인플레 특수 기동 (§INFLATION_SPECIAL) 패널 ──
+        st.subheader("🔥 인플레 특수 기동 (§INFLATION_SPECIAL)")
+        col_is_badge, col_is_detail = st.columns([1, 2])
+        with col_is_badge:
+            is_stage = inflation_special.get("stage", "off")
+            if is_stage == "active":
+                st.error(inflation_special["label"])
+            elif is_stage == "pre_alert":
+                st.warning(inflation_special["label"])
+            else:
+                st.success(inflation_special["label"])
+        with col_is_detail:
+            ins = inflation_special.get("inputs") or {}
+            kmlm_max = inflation_special.get("kmlm_max", 0.14) * 100
+            gde_max = inflation_special.get("gde_max", 0.14) * 100
+            # 트리거 입력 표시 (없으면 N/A)
+            def _fmt_pct(v): return f"{v*100:+.1f}%" if v is not None else "N/A"
+            def _fmt_yld(v): return f"{v:.2f}%" if v is not None else "N/A"
+            st.caption(
+                f"T10YIE: **{_fmt_yld(ins.get('t10yie'))}** (트리거 >2.5%)  |  "
+                f"WTI 1M: **{_fmt_pct(ins.get('wti_1m'))}** (트리거 >+15%)"
+            )
+            st.caption(
+                f"SPY 1M: {_fmt_pct(ins.get('spy_1m'))}  |  "
+                f"TLT 1M: {_fmt_pct(ins.get('tlt_1m'))}  |  "
+                f"GLD 1M: {_fmt_pct(ins.get('gld_1m'))}  |  "
+                f"KMLM 1M: {_fmt_pct(ins.get('kmlm_1m'))}"
+            )
+            st.caption(
+                f"**KMLM Max: {kmlm_max:.0f}%  |  GDE Max: {gde_max:.0f}%** "
+                f"(평시 14% / 6-a 17% / 6-b 20%)"
+            )
+            if inflation_special.get("reason"):
+                st.caption(f"📝 {inflation_special['reason']}")
+
+        # ── (v2026.05.01 옵션 C/D) §2-E Layer 1 거품 Composite Z-score 패널 ──
+        # 정식(월간 1일 시점) vs 일별 정보성 분리
+        st.subheader("🫧 거품 Composite Z-score")
+
+        # 매월 1일 시점 정식 결과 조회
+        try:
+            from database import get_monthly_bubble_z
+            monthly_history = get_monthly_bubble_z(months_back=6)
+        except Exception:
+            monthly_history = []
+
+        col_b_stable, col_b_daily = st.columns(2)
+        with col_b_stable:
+            st.markdown("**📌 정식 (이번 달 1일)**")
+            if monthly_history:
+                stable = monthly_history[-1]
+                stable_z   = stable.get("bubble_z")
+                stable_t   = stable.get("tier") or "—"
+                stable_q   = (stable.get("qld_max") or 0.40) * 100
+                stable_dt  = stable.get("date", "")
+                emoji_map = {"정상": "🟢", "주의": "🟡", "위험": "🟡", "거품정점": "🔴"}
+                emoji_s = emoji_map.get(stable_t, "⚪")
+                st.metric(
+                    label=f"{stable_dt} 정식",
+                    value=f"{emoji_s} {stable_t}",
+                    delta=(f"Z = {stable_z:+.3f} / QLD {stable_q:.0f}%"
+                           if stable_z is not None else "—"),
+                    delta_color="off",
+                )
+                if len(monthly_history) >= 2:
+                    prev = monthly_history[-2]
+                    d_z = ((stable_z or 0) - (prev.get("bubble_z") or 0))
+                    st.caption(f"전월 ({prev['month']}) {prev.get('bubble_z'):+.3f} → "
+                               f"이번달 {stable_z:+.3f}  변화 {d_z:+.3f}")
+            else:
+                st.caption("⚪ 정식 시계열 없음 (매월 1일 갱신)")
+
+        with col_b_daily:
+            st.markdown("**📈 일별 정보성 (오늘)**")
+            b_tier = bubble_layer1.get("tier", "—")
+            emoji = bubble_layer1.get("tier_emoji", "⚪")
+            b_qld_max = (bubble_layer1.get("qld_max") or 0.40) * 100
+            b_z = bubble_layer1.get("composite")
+            st.metric(
+                label="오늘 추정",
+                value=f"{emoji} {b_tier}",
+                delta=(f"Z = {b_z:+.3f} / QLD {b_qld_max:.0f}%"
+                       if b_z is not None else "—"),
+                delta_color="off",
+            )
+            st.caption("⚠️ 일별값은 매매 격발 X (정식 매월 1일 갱신값 사용)")
+
+        # 정식 + 일별 모두 같은 정보로 결정 시 색상 배지
+        col_b_badge, col_b_detail = st.columns([1, 2])
+        with col_b_badge:
+            title = f"{emoji} {b_tier} → QLD {b_qld_max:.0f}%"
+            if b_tier == "거품정점":
+                st.error(title)
+            elif b_tier == "위험":
+                st.warning(title)
+            elif b_tier == "주의":
+                st.info(title)
+            elif b_tier == "정상":
+                st.success(title)
+            else:
+                st.caption(title)
+        with col_b_detail:
+            comp = bubble_layer1.get("composite")
+            stage = bubble_layer1.get("stage", "")
+            n_used = bubble_layer1.get("n_used", 0)
+            st.caption(
+                f"**단계 {stage}** (4지표 사용 {n_used}/4)  |  "
+                f"composite = **{comp:+.3f}**" if comp is not None else f"**단계 {stage}** — 데이터 부족"
+            )
+            st.caption(
+                "임계: 정상<0 / 주의 0~0.30 / 위험 0.30~0.60 / 거품정점 ≥0.60 (단계 A proxy)"
+            )
+
+            # 컴포넌트 4개
+            comps = bubble_layer1.get("components") or []
+            if comps:
+                comp_lines = []
+                label_map = {
+                    "BUFFETT_INDICATOR": "버핏 지수 (시총/GDP)",
+                    "NDX_SPY_RATIO":     "NDX/SPY (시장 집중도)",
+                    "ERP":               "ERP (EY - 10Y)",
+                    "RSP_SPY_RATIO":     "RSP/SPY (Small/Large)",
+                }
+                unit_map = {
+                    "BUFFETT_INDICATOR": "%",
+                    "NDX_SPY_RATIO":     "",
+                    "ERP":               "%",
+                    "RSP_SPY_RATIO":     "",
+                }
+                for c in comps:
+                    kw = c["keyword"]
+                    lbl = label_map.get(kw, kw)
+                    u = unit_map.get(kw, "")
+                    bar = "▰" * int(abs(c["score"]) * 5) or "·"
+                    comp_lines.append(
+                        f"  • {lbl}: **{c['value']:.2f}{u}** → score {c['score']:+.2f} {bar} (w={c['weight']*100:.0f}%)"
                     )
-                with colB:
-                    st.markdown("<br>", unsafe_allow_html=True)
-                    saved = st.form_submit_button("💾 저장", width="stretch")
-                if saved:
-                    if update_ammo_snapshot_krw(snap["id"], float(new_krw)):
-                        st.success(f"저장 완료: {new_krw:,.0f}원")
-                        st.rerun()
-                    else:
-                        st.error("저장 실패")
-            # 20:40:40 분할 시각화
-            if snap_krw:
-                scout_pct   = 0.20 if snap.get("light") == "yellow_deep" else 0.0
-                main1_pct   = 0.40
-                main2_pct   = 0.40 if snap.get("light") == "yellow_deep" else 0.60
-                # 일반 yellow는 선발대 없음 → 본대1/2만 분할
-                if snap.get("light") == "yellow":
-                    st.caption(
-                        f"🎯 분할 계획 (일반 Yellow): "
-                        f"선발대 없음 / 본대1차 {main1_pct*100:.0f}% = {snap_krw*main1_pct:,.0f}원 / "
-                        f"본대2차 {main2_pct*100:.0f}% = {snap_krw*main2_pct:,.0f}원"
-                    )
-                else:  # yellow_deep
-                    st.caption(
-                        f"🎯 분할 계획 (Yellow 심화): "
-                        f"선발대 {scout_pct*100:.0f}% = {snap_krw*scout_pct:,.0f}원 / "
-                        f"본대1차 {main1_pct*100:.0f}% = {snap_krw*main1_pct:,.0f}원 / "
-                        f"본대2차 {main2_pct*100:.0f}% = {snap_krw*main2_pct:,.0f}원"
-                    )
-        else:
-            st.caption(ammo_snap.get("reason", ""))
+                st.markdown("\n".join(comp_lines))
+
+            if bubble_layer1.get("reason"):
+                st.caption(f"📝 {bubble_layer1['reason']}")
+
+        # ── 상시 세금 추수 (§2-F TLH) 패널 ──
+        st.subheader("💰 상시 세금 추수 (TLH)")
+        col_tlh_badge, col_tlh_detail = st.columns([1, 2])
+        with col_tlh_badge:
+            if tlh.get("suppressed_by_war"):
+                st.error(tlh["label"])
+            elif tlh.get("active"):
+                st.warning(tlh["label"])
+            else:
+                st.success(tlh["label"])
+        with col_tlh_detail:
+            thr_krw = tlh.get("threshold_krw", 0) or 0
+            port_krw = tlh.get("portfolio_krw", 0) or 0
+            st.caption(
+                f"판정 임계: **{thr_krw/10000:,.0f}만원** "
+                f"(= max 포트 × 0.5%, 250만원) | "
+                f"포트 총액: **{port_krw/10000:,.0f}만원**"
+            )
+            candidates = tlh.get("candidates") or []
+            if candidates:
+                import pandas as _pd
+                tlh_df = _pd.DataFrame([
+                    {
+                        "티커":     c.get("ticker"),
+                        "수량":     c.get("qty"),
+                        "평단($)":  c.get("avg_buy"),
+                        "현재가($)": c.get("price"),
+                        "손실율(%)": c.get("loss_pct"),
+                        "손실액($)": c.get("loss_usd"),
+                        "손실액(만원)": round((c.get("loss_krw") or 0) / 10000, 0),
+                    }
+                    for c in candidates
+                ])
+                st.dataframe(tlh_df, hide_index=True, width="stretch")
+                st.caption(
+                    "💡 매도-재매수로 실현 손실 확정 → 연말 양도세 상쇄 (공제 250만원 + α). "
+                    "wash-sale 방지 위해 30일 후 재매수 권장."
+                )
+            if tlh.get("reason"):
+                st.caption(tlh["reason"])
+
+        # ── 위기 알파 현황 (§2-D -15% 경보 지원) 패널 ──
+        st.subheader("🛡️ 위기 알파 현황 (방어 자산 감시)")
+        col_ca_badge, col_ca_detail = st.columns([1, 2])
+        with col_ca_badge:
+            stage = crisis_alpha.get("stage", "peace")
+            if stage == "polar":
+                st.success(crisis_alpha["label"])   # 수확 완료 권장
+            elif stage == "storm":
+                st.error(crisis_alpha["label"])     # 매도 격발
+            elif stage == "alert1_5":
+                st.warning(crisis_alpha["label"])   # 매도 준비
+            elif stage == "alert1":
+                st.info(crisis_alpha["label"])      # 보존
+            else:  # peace
+                st.success(crisis_alpha["label"])
+        with col_ca_detail:
+            assets = crisis_alpha.get("assets") or []
+            if assets:
+                import pandas as _pd
+                ca_df = _pd.DataFrame([
+                    {
+                        "티커":      a.get("ticker"),
+                        "1M(%)":     f"{a.get('ret_1m'):+.2f}" if a.get("ret_1m") is not None else "N/A",
+                        "3M(%)":     f"{a.get('ret_3m'):+.2f}" if a.get("ret_3m") is not None else "N/A",
+                        "수익권":    "✅" if a.get("in_profit") else "❌",
+                        "강한 알파": "🔥" if a.get("strong_alpha") else "·",
+                        "매도 준비": f"{a.get('readiness_icon')} {a.get('readiness')}",
+                    }
+                    for a in assets
+                ])
+                st.dataframe(ca_df, hide_index=True, width="stretch")
+            if crisis_alpha.get("reason"):
+                st.caption(crisis_alpha["reason"])
+
+        # ── 연말 세금 추수 알림 (§2-C #5) 패널 — 12월 진입 시만 노출 ──
+        if year_end_tlh.get("active") or year_end_tlh.get("phase") == "pre" and \
+                year_end_tlh.get("days_to_recommended") is not None and \
+                year_end_tlh.get("days_to_recommended") <= 60:
+            st.subheader("📅 연말 세금 추수 알림")
+            col_ye_badge, col_ye_detail = st.columns([1, 2])
+            phase = year_end_tlh.get("phase", "pre")
+            with col_ye_badge:
+                if phase == "closed":
+                    st.success(year_end_tlh["label"])
+                elif phase == "final":
+                    st.error(year_end_tlh["label"])
+                elif phase == "recommended":
+                    st.warning(year_end_tlh["label"])
+                else:  # pre
+                    st.info(year_end_tlh["label"])
+            with col_ye_detail:
+                realized = year_end_tlh.get("realized") or {}
+                realized_krw = realized.get("realized_krw", 0) or 0
+                remaining_deduction = realized.get("remaining_deduction", 0) or 0
+                tax_krw = realized.get("tax_krw", 0) or 0
+                cand_cnt = year_end_tlh.get("candidate_count", 0)
+                saving = year_end_tlh.get("estimated_tax_saving", 0) or 0
+
+                # 메트릭 3개 (실현손익 / 공제 잔여 / 예상 절감세)
+                col_a, col_b, col_c = st.columns(3)
+                with col_a:
+                    color = "🟢" if realized_krw >= 0 else "🔴"
+                    st.metric("올해 실현손익", f"{color} {realized_krw/10000:+,.0f}만원")
+                with col_b:
+                    st.metric("250만 공제 잔여", f"{remaining_deduction/10000:,.0f}만원")
+                with col_c:
+                    st.metric("TLH 예상 절감세",
+                              f"{saving/10000:,.0f}만원",
+                              delta=f"후보 {cand_cnt}종" if cand_cnt else None)
+
+                # D-day 진행률 바 (12/1 → 12/31 30일)
+                days_final = year_end_tlh.get("days_to_final")
+                if days_final is not None and phase != "closed":
+                    progress_pct = max(0.0, min(1.0, (30 - days_final) / 30.0))
+                    try:
+                        st.progress(progress_pct)
+                    except Exception:
+                        pass
+                    st.caption(f"12/31 마감까지 D-{days_final}일 | 권장일(12/20) D-{year_end_tlh.get('days_to_recommended', 0)}일")
+
+                if year_end_tlh.get("reason"):
+                    st.caption(year_end_tlh["reason"])
+
+                # 현재 세금 발생 예정
+                if tax_krw > 0:
+                    st.caption(f"⚠️ 현재 과세 구간 진입 — 예상 세금 **{tax_krw/10000:,.0f}만원** (22%)")
+
+        # ── Yellow 스냅샷 (§2-B) 패널 ──
+        st.subheader("📸 Yellow 스냅샷 (실탄 기준점)")
+        col_as_badge, col_as_detail = st.columns([1, 2])
+        with col_as_badge:
+            as_ = ammo_snap
+            if as_.get("just_created"):
+                st.warning(as_["label"])
+            elif as_.get("just_released"):
+                st.success(as_["label"])
+            elif as_.get("active"):
+                # 활성 상태: KRW 미입력이면 warning, 입력됐으면 info
+                snap = as_.get("snapshot") or {}
+                if snap.get("snap_krw"):
+                    st.info(as_["label"])
+                else:
+                    st.warning(as_["label"])
+            else:
+                st.success(as_["label"])
+        with col_as_detail:
+            snap = (ammo_snap.get("snapshot") or {})
+            if ammo_snap.get("active") and snap:
+                snap_krw = snap.get("snap_krw")
+                krw_txt = f"{snap_krw:,.0f}원" if snap_krw else "⚠️ 미입력"
+                st.caption(
+                    f"진입: **{snap.get('triggered_date')}** | "
+                    f"등급: **{snap.get('light', '').upper()}** | "
+                    f"경과: **D+{ammo_snap.get('days_active', 0)}일** | "
+                    f"초기 실탄: **{krw_txt}**"
+                )
+                # KRW 수동 입력 폼
+                from database import update_ammo_snapshot_krw
+                with st.form(f"ammo_snap_krw_form_{snap.get('id')}", clear_on_submit=False):
+                    colA, colB = st.columns([3, 1])
+                    with colA:
+                        new_krw = st.number_input(
+                            "초기 실탄 총액 (KRW) — SGOV 통합 풀 + 달러현금",
+                            min_value=0.0,
+                            value=float(snap_krw or 0.0),
+                            step=1_000_000.0,
+                            format="%.0f",
+                            key=f"ammo_snap_krw_{snap.get('id')}",
+                        )
+                    with colB:
+                        st.markdown("<br>", unsafe_allow_html=True)
+                        saved = st.form_submit_button("💾 저장", width="stretch")
+                    if saved:
+                        if update_ammo_snapshot_krw(snap["id"], float(new_krw)):
+                            st.success(f"저장 완료: {new_krw:,.0f}원")
+                            st.rerun()
+                        else:
+                            st.error("저장 실패")
+                # 20:40:40 분할 시각화
+                if snap_krw:
+                    scout_pct   = 0.20 if snap.get("light") == "yellow_deep" else 0.0
+                    main1_pct   = 0.40
+                    main2_pct   = 0.40 if snap.get("light") == "yellow_deep" else 0.60
+                    # 일반 yellow는 선발대 없음 → 본대1/2만 분할
+                    if snap.get("light") == "yellow":
+                        st.caption(
+                            f"🎯 분할 계획 (일반 Yellow): "
+                            f"선발대 없음 / 본대1차 {main1_pct*100:.0f}% = {snap_krw*main1_pct:,.0f}원 / "
+                            f"본대2차 {main2_pct*100:.0f}% = {snap_krw*main2_pct:,.0f}원"
+                        )
+                    else:  # yellow_deep
+                        st.caption(
+                            f"🎯 분할 계획 (Yellow 심화): "
+                            f"선발대 {scout_pct*100:.0f}% = {snap_krw*scout_pct:,.0f}원 / "
+                            f"본대1차 {main1_pct*100:.0f}% = {snap_krw*main1_pct:,.0f}원 / "
+                            f"본대2차 {main2_pct*100:.0f}% = {snap_krw*main2_pct:,.0f}원"
+                        )
+            else:
+                st.caption(ammo_snap.get("reason", ""))
 
     st.markdown("---")
 
