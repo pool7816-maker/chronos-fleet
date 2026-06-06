@@ -2095,51 +2095,78 @@ with tab_now:
         _indicators_macro = {row[0]: row[1] for row in load_latest("market_indicators")}
 
         # ══════════════════════════════════════════════
-        # 거시 종합 지표 (수집 O, 룰 미연결 — 참고용 한눈에)
+        # 거시 종합 + 노동시장 (수집 O, 룰 미연결 — 참고용 + 임계/색상)
         # ══════════════════════════════════════════════
-        def _macro_card(label, val, fmt="{:.2f}", sub=None):
+        _MACRO_BG = {"normal": "#d4edda", "caution": "#fff3cd",
+                     "danger": "#f8d7da", "na": "#f8f9fa"}
+
+        def _macro_card(label, val, fmt="{:.2f}", state="na", sub=None):
             vs = fmt.format(val) if isinstance(val, (int, float)) else "N/A"
-            sub_html = f'<div style="font-size:10px;color:#999">{sub}</div>' if sub else ""
-            return (f'<div style="background:#f8f9fa;padding:10px;border-radius:8px;text-align:center">'
+            bgc = _MACRO_BG.get(state, "#f8f9fa")
+            sub_html = f'<div style="font-size:10px;color:#777">{sub}</div>' if sub else ""
+            return (f'<div style="background:{bgc};padding:10px;border-radius:8px;text-align:center">'
                     f'<div style="font-size:11px;color:#555">{label}</div>'
                     f'<div style="font-size:17px;font-weight:600">{vs}</div>{sub_html}</div>')
 
+        def _band(val, caution, danger, reverse=False):
+            """임계 판정. reverse=False: 높을수록 위험 / True: 낮을수록 위험."""
+            if val is None:
+                return "na"
+            if not reverse:
+                return "danger" if val >= danger else ("caution" if val >= caution else "normal")
+            return "danger" if val <= danger else ("caution" if val <= caution else "normal")
+
+        def _band_two(val, lo_warn, lo_dan, hi_warn, hi_dan):
+            """양방향(너무 높아도 낮아도 위험)."""
+            if val is None:
+                return "na"
+            if val >= hi_dan or val <= lo_dan:
+                return "danger"
+            if val >= hi_warn or val <= lo_warn:
+                return "caution"
+            return "normal"
+
         _g = _indicators_macro.get
+        _kw = _g("USD/KRW"); _kz = _g("USDKRW_ZSCORE")
         st.subheader("🌐 거시 종합 (참고)")
         _macro_rows = [
-            ("TED 스프레드", _g("TEDRATE"), "{:.2f}", "은행 신용경색"),
-            ("금융스트레스", _g("STLFSI4"), "{:+.2f}", "STLFSI4 (0=평균)"),
-            ("CB 경기선행", _g("USSLIND"), "{:.2f}", "침체 선행"),
-            ("기대인플레10Y", _g("T10YIE"), "{:.2f}%", "BEI"),
-            ("실질금리10Y", _g("DFII10"), "{:.2f}%", "TIPS"),
-            ("구리/금", _g("COPPER_GOLD_RATIO"), "{:.4f}", "성장 vs 안전"),
-            ("소비자심리", _g("UMCSENT"), "{:.1f}", "미시간대"),
-            ("원/달러", _g("USD/KRW"), "{:,.0f}", f"z={_g('USDKRW_ZSCORE'):.2f}" if _g('USDKRW_ZSCORE') is not None else None),
+            # (라벨, 값, 포맷, state, 임계설명)
+            ("TED 스프레드", _g("TEDRATE"), "{:.2f}", _band(_g("TEDRATE"), 0.5, 1.0), "정상<0.5 / 위험≥1.0"),
+            ("금융스트레스", _g("STLFSI4"), "{:+.2f}", _band(_g("STLFSI4"), 0.0, 1.0), "정상<0 / 위험≥1"),
+            ("CB 경기선행", _g("USSLIND"), "{:.2f}", _band(_g("USSLIND"), 0.0, -0.5, reverse=True), "양수=확장 / 음수 주의"),
+            ("기대인플레10Y", _g("T10YIE"), "{:.2f}%", _band_two(_g("T10YIE"), 1.5, 1.0, 2.5, 3.0), "정상1.5~2.5%"),
+            ("실질금리10Y", _g("DFII10"), "{:.2f}%", _band(_g("DFII10"), 2.5, 3.0), "정상<2.5% (주식부담↑)"),
+            ("구리/금", _g("COPPER_GOLD_RATIO"), "{:.4f}", "na", "추세 참고 (성장vs안전)"),
+            ("소비자심리", _g("UMCSENT"), "{:.1f}", _band(_g("UMCSENT"), 70, 60, reverse=True), "정상>70 / 위험<60"),
+            ("원/달러", _kw, "{:,.0f}",
+             _band(abs(_kz), 1.0, 2.0) if _kz is not None else "na",
+             f"z={_kz:+.2f}" if _kz is not None else None),
         ]
         for _ri in range(0, len(_macro_rows), 4):
             _cs = st.columns(4)
-            for _c, (_l, _v, _f, _s) in zip(_cs, _macro_rows[_ri:_ri+4]):
+            for _c, (_l, _v, _f, _st, _s) in zip(_cs, _macro_rows[_ri:_ri+4]):
                 with _c:
-                    st.markdown(_macro_card(_l, _v, _f, _s), unsafe_allow_html=True)
+                    st.markdown(_macro_card(_l, _v, _f, _st, _s), unsafe_allow_html=True)
             st.markdown("<div style='margin-top:6px'></div>", unsafe_allow_html=True)
 
         # ── 노동시장 (고용 5종 + 주간청구) ──
         st.subheader("👷 노동시장")
         _lab_rows = [
-            ("비농업고용", _g("NONFARM_PAYROLL"), "{:,.0f}", "천명(누적)"),
-            ("실업률", _g("UNRATE"), "{:.1f}%", None),
-            ("시간당임금", _g("AVG_HOURLY_EARN"), "${:.2f}", None),
-            ("JOLTS 구인", _g("JOLTS_OPENINGS"), "{:,.0f}", "천건"),
-            ("연속실업청구", _g("CONT_CLAIMS"), "{:,.0f}", None),
-            ("주간신규청구", _g("ICSA"), "{:,.0f}", None),
+            ("비농업고용", _g("NONFARM_PAYROLL"), "{:,.0f}", "na", "누적 — 전월대비 필요"),
+            ("실업률", _g("UNRATE"), "{:.1f}%", _band(_g("UNRATE"), 4.5, 5.0), "정상<4.5% / 위험≥5%"),
+            ("시간당임금", _g("AVG_HOURLY_EARN"), "${:.2f}", "na", "레벨 — YoY 필요"),
+            ("JOLTS 구인", _g("JOLTS_OPENINGS"), "{:,.0f}", _band(_g("JOLTS_OPENINGS"), 8000, 7000, reverse=True), "정상>8000 / 위험<7000"),
+            ("연속실업청구", _g("CONT_CLAIMS"), "{:,.0f}", _band(_g("CONT_CLAIMS"), 1_900_000, 2_000_000), "정상<1.9M / 위험≥2M"),
+            ("주간신규청구", _g("ICSA"), "{:,.0f}", _band(_g("ICSA"), 250_000, 300_000), "정상<250K / 위험≥300K"),
         ]
         for _ri in range(0, len(_lab_rows), 4):
             _cs = st.columns(4)
-            for _c, (_l, _v, _f, _s) in zip(_cs, _lab_rows[_ri:_ri+4]):
+            for _c, (_l, _v, _f, _st, _s) in zip(_cs, _lab_rows[_ri:_ri+4]):
                 with _c:
-                    st.markdown(_macro_card(_l, _v, _f, _s), unsafe_allow_html=True)
+                    st.markdown(_macro_card(_l, _v, _f, _st, _s), unsafe_allow_html=True)
             st.markdown("<div style='margin-top:6px'></div>", unsafe_allow_html=True)
-        st.caption("※ 거시 종합·노동시장은 참고용 (레짐 룰 미연결). 발표일 쇼크 모니터링.")
+        st.caption("※ 참고용 (레짐 룰 미연결). 색상 임계는 표준값이며 절대 기준 아님. "
+                   "회색(누적/레벨 지표)은 전월대비·YoY로 봐야 의미 있음.")
         st.markdown("---")
 
         # ══════════════════════════════════════════════
