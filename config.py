@@ -611,10 +611,16 @@ VIX_MOVE_JOINT = {
 }
 
 # v2026.05.27 — 패닉 해소 격발 (Bullish Re-entry)
+# v2026.06.10 보강: "선행 패닉" 전제 추가 — 패닉이 없던 평시 오격발 방지.
+#   패닉 해소는 직전에 패닉(고VIX 또는 깊은 MDD)이 있었다가 풀릴 때만 의미.
 PANIC_RELEASE = {
     "vix_threshold":     26,
     "settle_days":       3,         # 3일 안착
     "fast_track_mdd":    -0.10,     # MDD < -10% 시 즉시 격발 (대기 불요)
+    # ── 선행 패닉 전제 (둘 중 하나라도 충족해야 격발) ──
+    "prior_vix_spike":   26,        # 최근 lookback 내 VIX ≥ 26 (패닉 있었음)
+    "prior_mdd":         -0.10,     # 또는 QQQ MDD ≤ -10% (현재 낙폭 상태)
+    "prior_lookback":    20,        # 선행 패닉 탐색 영업일 수
 }
 
 # v2026.05.27 — 위기 알파 골든 시그널

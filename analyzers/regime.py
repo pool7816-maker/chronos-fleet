@@ -3384,30 +3384,52 @@ def _judge_panic_release(vix: float | None,
     """
     패닉 해소 격발 — Bullish Re-entry (§1 2순위, v2026.05.27).
     VIX < 26 (3일 안착) + (MDD < -10% 시 즉시격발 / 아니면 3일 대기)
+
+    v2026.06.10 보강: **선행 패닉 전제** — 직전에 패닉(최근 VIX 스파이크 ≥26
+    또는 현재 MDD ≤ -10%)이 있었을 때만 "해소"가 의미. 평시(저VIX 지속)
+    오격발 방지. 선행 패닉 없으면 미격발.
     """
     from config import PANIC_RELEASE as T
     if vix is None:
         return {"triggered": 0, "label": "데이터 부족"}
 
+    # ── 선행 패닉 전제: 최근 lookback 내 VIX 스파이크 OR 현재 깊은 MDD ──
+    vix_spike_days = _count_settled_days(  # 최근 며칠이나 VIX≥26 였나 (연속 무관, 존재 확인용)
+        "VIX", lambda v: v >= T["prior_vix_spike"], max_days=T["prior_lookback"],
+    )
+    # _count_settled_days 는 '최신부터 연속'이라, 스파이크 '존재' 확인엔 시계열 최댓값 사용
+    _vix_hist = _get_latest("VIX", T["prior_lookback"])
+    had_vix_spike = bool(_vix_hist) and max(_vix_hist) >= T["prior_vix_spike"]
+    had_mdd = qqq_mdd is not None and qqq_mdd <= T["prior_mdd"]
+    prior_panic = had_vix_spike or had_mdd
+
     vix_settled = _count_settled_days(
         "VIX", lambda v: v < T["vix_threshold"], max_days=10,
     )
-    # 즉시 격발: MDD < -10%
     fast_track = (qqq_mdd is not None and qqq_mdd < T["fast_track_mdd"]
                   and vix < T["vix_threshold"])
     normal = vix_settled >= T["settle_days"]
-    triggered = fast_track or normal
+    # 선행 패닉이 없으면 격발하지 않음 (핵심 수정)
+    triggered = prior_panic and (fast_track or normal)
+
+    if not prior_panic:
+        label = (f"⚪ 패닉 없음 — 평시 (VIX {vix:.1f}, 최근 스파이크 없음) "
+                 f"→ 해소 격발 대상 아님")
+    elif triggered:
+        label = (f"🟢 패닉 해소 격발 — VIX {vix:.1f} (안착 {vix_settled}d) "
+                 + ("즉시격발 (MDD<-10%)" if fast_track else "3일 안착 통과"))
+    else:
+        label = (f"🟡 패닉 해소 대기 — 선행 패닉 O / VIX {vix:.1f} "
+                 f"안착 {vix_settled}d/{T['settle_days']}d")
+
     return {
         "triggered":   1 if triggered else 0,
         "vix":         vix,
         "vix_settled": vix_settled,
         "qqq_mdd":     qqq_mdd,
         "fast_track":  fast_track,
-        "label": (
-            f"🟢 패닉 해소 격발 — VIX {vix:.1f} (안착 {vix_settled}d) "
-            + ("즉시격발 (MDD<-10%)" if fast_track else "3일 안착 통과") if triggered else
-            f"🟡 패닉 해소 미격발 — VIX {vix:.1f} 안착 {vix_settled}d/{T['settle_days']}d"
-        ),
+        "prior_panic": prior_panic,
+        "label":       label,
     }
 
 

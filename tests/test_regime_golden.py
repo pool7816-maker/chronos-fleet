@@ -47,7 +47,7 @@ _GOLDEN_SCALAR = {
 _GOLDEN_NESTED = {
     ("annex_d_4tier", "tier"):           "Green",
     ("golden_signal", "triggered"):      0,
-    ("panic_release", "triggered"):      1,
+    ("panic_release", "triggered"):      0,   # v2026.06.10: 평시(선행패닉 없음) → 미격발
     ("skew_divergence", "active"):       0,
     ("vix_move_joint", "active"):        0,
     ("crisis_scenario", "type"):         None,

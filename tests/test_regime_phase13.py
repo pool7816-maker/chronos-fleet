@@ -76,22 +76,34 @@ def test_vix_move_joint_inactive(temp_db):
 # ── 패닉 해소 격발 ──────────────────────────────────────────────────────
 
 def test_panic_release_normal(temp_db):
-    """VIX<26 3일 안착 → 격발 (normal)."""
-    temp_db.add_series("VIX", [25, 24, 23])
+    """선행 패닉(과거 VIX 스파이크) + VIX<26 3일 안착 → 격발."""
+    # 최신 3일 안착(25,24,23) + 과거 스파이크 30 (선행 패닉 존재)
+    temp_db.add_series("VIX", [25, 24, 23, 30, 31])
     out = regime._judge_panic_release(25, -0.05)
     assert out["triggered"] == 1 and out["fast_track"] is False
+    assert out["prior_panic"] is True
 
 
 def test_panic_release_fast_track(temp_db):
-    """MDD<-10% + VIX<26 → 안착 미달이어도 즉시격발."""
+    """MDD<-10%(선행패닉=현재낙폭) + VIX<26 → 안착 미달이어도 즉시격발."""
     temp_db.add_series("VIX", [25])   # 1일뿐 (settle 미달)
     out = regime._judge_panic_release(25, -0.15)
     assert out["triggered"] == 1 and out["fast_track"] is True
 
 
 def test_panic_release_inactive(temp_db):
+    """고VIX 지속 → 안착 안 됨 → 미격발."""
     temp_db.add_series("VIX", [27, 28, 29])
     assert regime._judge_panic_release(27, -0.05)["triggered"] == 0
+
+
+def test_panic_release_no_prior_panic(temp_db):
+    """v2026.06.10 핵심: 평시(선행 패닉 없음) → VIX 낮아도 미격발."""
+    temp_db.add_series("VIX", [15, 15, 15, 15, 16])  # 스파이크 없음
+    out = regime._judge_panic_release(15, -0.02)     # MDD 얕음
+    assert out["triggered"] == 0
+    assert out["prior_panic"] is False
+    assert "패닉 없음" in out["label"]
 
 
 # ── 골든 시그널 (순수: config 만) ────────────────────────────────────────
