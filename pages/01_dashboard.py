@@ -1078,6 +1078,8 @@ inflation_special = regime.get("inflation_special", {
     "stage": "off", "label": "§INFLATION 데이터 없음", "reason": "",
     "kmlm_max": 0.14, "gde_max": 0.14, "inputs": {},
 })
+# v2026.06.13: bubble_layer1 = 룰 기준(정식 우선) / bubble_daily = 일별 정보성
+bubble_daily = regime.get("bubble_daily") or {}
 bubble_layer1 = regime.get("bubble_layer1", {
     "stage": "—", "tier": "데이터 없음", "tier_emoji": "⚪",
     "qld_max": 0.40, "composite": None, "components": [],
@@ -2059,11 +2061,13 @@ with tab_now:
                 st.caption("⚪ 정식 시계열 없음 (매월 1일 갱신)")
 
         with col_b_daily:
+            # v2026.06.13: 일별 컬럼은 bubble_daily (룰은 정식 사용)
+            _bd = bubble_daily or bubble_layer1
             st.markdown("**📈 일별 정보성 (오늘)**")
-            b_tier = bubble_layer1.get("tier", "—")
-            emoji = bubble_layer1.get("tier_emoji", "⚪")
-            b_qld_max = (bubble_layer1.get("qld_max") or 0.40) * 100
-            b_z = bubble_layer1.get("composite")
+            b_tier = _bd.get("tier", "—")
+            emoji = _bd.get("tier_emoji", "⚪")
+            b_qld_max = (_bd.get("qld_max") or 0.40) * 100
+            b_z = _bd.get("composite")
             st.metric(
                 label="오늘 추정",
                 value=f"{emoji} {b_tier}",
@@ -2088,9 +2092,9 @@ with tab_now:
             else:
                 st.caption(title)
         with col_b_detail:
-            comp = bubble_layer1.get("composite")
-            stage = bubble_layer1.get("stage", "")
-            n_used = bubble_layer1.get("n_used", 0)
+            comp = _bd.get("composite")
+            stage = _bd.get("stage", "")
+            n_used = _bd.get("n_used", 0)
             st.caption(
                 f"**단계 {stage}** (4지표 사용 {n_used}/4)  |  "
                 f"composite = **{comp:+.3f}**" if comp is not None else f"**단계 {stage}** — 데이터 부족"
@@ -2100,7 +2104,7 @@ with tab_now:
             )
 
             # 컴포넌트 4개
-            comps = bubble_layer1.get("components") or []
+            comps = _bd.get("components") or []
             if comps:
                 comp_lines = []
                 label_map = {
@@ -2125,7 +2129,7 @@ with tab_now:
                     )
                 st.markdown("\n".join(comp_lines))
 
-            if bubble_layer1.get("reason"):
+            if _bd.get("reason"):
                 st.caption(f"📝 {bubble_layer1['reason']}")
 
         # ── 상시 세금 추수 (§2-F TLH) 패널 ──

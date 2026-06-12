@@ -3632,6 +3632,43 @@ def _get_price_series(ticker: str, days: int = 90) -> dict[str, float]:
         return {}
 
 
+def _get_official_bubble(fallback: dict) -> dict:
+    """§2-E Layer 1 — 매월 1일 '정식' 거품 판정 (v2026.06.13 정합).
+
+    매매 격발(QLD 상한·SELL)은 정식 값 사용 (옵션 D 의도). 정식 시계열이
+    없으면 일별 판정(fallback)으로 폴백 — 기존 동작과 동일해 회귀 없음.
+    일별 값은 run_regime result["bubble_daily"] 로 별도 노출 (패널 표시용).
+    """
+    try:
+        from database import get_monthly_bubble_z
+        official = get_monthly_bubble_z(months_back=1)
+    except Exception:
+        official = []
+    if not official:
+        out = dict(fallback)
+        out["source"] = "daily_fallback (정식 시계열 없음)"
+        return out
+    o = official[-1]
+    tier = o.get("tier") or "—"
+    emoji = {"정상": "🟢", "주의": "🟡", "위험": "🟠", "거품정점": "🔴"}.get(tier, "⚪")
+    qld_max = o.get("qld_max") if o.get("qld_max") is not None else 0.40
+    z = o.get("bubble_z")
+    return {
+        "stage":      "official",
+        "source":     f"정식 {o.get('date')}",
+        "composite":  z,
+        "tier":       tier,
+        "tier_emoji": emoji,
+        "qld_max":    qld_max,
+        "components": [],
+        "n_used":     None,
+        "label": (f"{emoji} 거품 정식({o.get('date')}): {tier} "
+                  f"(Z={z:+.3f}) → QLD {qld_max*100:.0f}%"
+                  if z is not None else f"{emoji} 거품 정식: {tier}"),
+        "reason": "매월 1일 정식 갱신값 — 매매 격발 기준 (일별은 정보성)",
+    }
+
+
 def _compute_smart_split_preview(holdings: dict) -> dict:
     """Phase 19-④ — 스마트 적립 미리보기 (Phase 16 §33 A+B, **정보성**).
 
@@ -4224,14 +4261,18 @@ def run_regime(save: bool = True) -> dict:
     # ── ★ v2026.05.01 옵션 C: §2-E Layer 1 거품 Composite Z-score 자동 판정 ──
     try:
         from analyzers.bubble_zscore import judge_bubble_layer1
-        bubble_layer1 = judge_bubble_layer1()
+        bubble_daily = judge_bubble_layer1()
     except Exception as _be:
-        bubble_layer1 = {
+        bubble_daily = {
             "stage": "error", "composite": None, "tier": "오류",
             "tier_emoji": "⚪", "qld_max": 0.40, "components": [],
             "n_used": 0, "label": f"⚪ 거품 판정 오류: {_be}",
             "reason": "예외 발생 — QLD 40% 안전 폴백",
         }
+    # v2026.06.13 정합 수정: **매매 격발(QLD 상한)은 매월 1일 '정식' 값 사용**
+    # (옵션 D 의도 — 인수인계 "정식 = AI 컨텍스트 + 매매 격발 사용".
+    #  기존엔 일별 정보성 값이 상한·SELL 에 직결돼 패널 문구와 모순)
+    bubble_layer1 = _get_official_bubble(fallback=bubble_daily)
     hysteresis["BUBBLE_LAYER1"] = (
         "ACTIVE" if (bubble_layer1.get("qld_max") or 0.40) < 0.40 else "INACTIVE"
     )
@@ -4316,7 +4357,8 @@ def run_regime(save: bool = True) -> dict:
         "move_band":         move_band,          # ★ v4.7 (§4-1)
         "ammo_snapshot":     ammo_snap,          # ★ v4.7 (§2-B)
         "inflation_special": inflation_special,  # ★ v4.8 옵션 B (§INFLATION 6-a/6-b)
-        "bubble_layer1":     bubble_layer1,      # ★ v2026.05.01 옵션 C (§2-E 거품 상한 Z)
+        "bubble_layer1":     bubble_layer1,      # ★ §2-E 거품 — 룰 기준 (정식 우선, v2026.06.13)
+        "bubble_daily":      bubble_daily,       # 일별 정보성 (패널 표시 전용)
         # ── ★ v2026.05.22 Phase 12 — Annex D Layer 0/1 + 4단계 신호등 ──
         "layer0":            layer0,             # 조기경보 4지표 매트릭스
         "layer1":            layer1,             # 확정판정 4지표 매트릭스

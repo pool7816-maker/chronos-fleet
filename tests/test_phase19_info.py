@@ -71,3 +71,26 @@ def test_rule_activation_stats(temp_db):
 def test_rule_activation_empty(temp_db):
     out = compute_rule_activation_stats("2026-01-01", "2026-03-31")
     assert out["available"] is False
+
+
+# ── 거품 Z 정식/일별 분리 (v2026.06.13 정합 수정) ──────────────────────
+
+def test_official_bubble_used_for_rule(temp_db):
+    """정식(매월 1일) 값이 있으면 일별 대신 룰 기준으로 사용 — 옵션 D 의도."""
+    with temp_db.conn() as c:
+        c.execute("INSERT INTO period_snapshot"
+                  "(date, bubble_z, bubble_tier, bubble_qld_max) "
+                  "VALUES('2026-06-01', 0.322, '정상', 0.40)")
+    daily = {"tier": "주의", "qld_max": 0.38, "composite": 0.554}
+    out = regime._get_official_bubble(fallback=daily)
+    assert out["stage"] == "official"
+    assert out["tier"] == "정상"
+    assert out["qld_max"] == 0.40          # 일별 38% 가 아닌 정식 40%
+
+
+def test_official_bubble_fallback_when_no_series(temp_db):
+    """정식 시계열 없으면 일별 폴백 — 기존 동작과 동일 (회귀 없음)."""
+    daily = {"tier": "주의", "qld_max": 0.38, "composite": 0.554}
+    out = regime._get_official_bubble(fallback=daily)
+    assert out["qld_max"] == 0.38
+    assert "daily_fallback" in out["source"]
