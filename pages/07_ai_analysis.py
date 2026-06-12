@@ -220,6 +220,17 @@ def _build_situation_context() -> str:
     indic     = _get_latest_indicators()
     portfolio = _get_portfolio_status()
 
+    # Phase 18-③ — 경기 사이클 국면 (정보성)
+    try:
+        from analyzers.cycle_phase import classify_cycle_phase, check_quadrant_mismatch
+        _cyc = classify_cycle_phase()
+        _cycle_ctx = f"{_cyc['label']} ({_cyc['note']})"
+        _mm = check_quadrant_mismatch(_cyc["phase_en"])
+        if _mm:
+            _cycle_ctx += f" / {_mm}"
+    except Exception:
+        _cycle_ctx = "판정 불가"
+
     ctx = f"""=== 크로노스 함대 현재 전황 ({regime.get('date', 'N/A')}) ===
 
 [레짐 판정]
@@ -239,9 +250,13 @@ def _build_situation_context() -> str:
 - ISM 제조업: {indic.get('ISM_MANUFACTURING', 'N/A')} / ISM 서비스: {indic.get('ISM_SERVICES', 'N/A')}
 
 [노동시장 (v2026.06.06)]
-- 비농업고용(NFP): {indic.get('NONFARM_PAYROLL', 'N/A')}천명 / 실업률: {indic.get('UNRATE', 'N/A')}%
-- 시간당임금: ${indic.get('AVG_HOURLY_EARN', 'N/A')} / JOLTS 구인: {indic.get('JOLTS_OPENINGS', 'N/A')}천건
+- 비농업고용(NFP): {indic.get('NONFARM_PAYROLL', 'N/A')}천명 (3M평균증분 {indic.get('NFP_3M_CHG', 'N/A')}천명) / 실업률: {indic.get('UNRATE', 'N/A')}%
+- 시간당임금: ${indic.get('AVG_HOURLY_EARN', 'N/A')} (YoY {indic.get('WAGE_YOY', 'N/A')}%) / JOLTS 구인: {indic.get('JOLTS_OPENINGS', 'N/A')}천건
 - 연속실업청구: {indic.get('CONT_CLAIMS', 'N/A')} / 주간청구(ICSA): {indic.get('ICSA', 'N/A')}
+
+[동행지표 + 경기 사이클 (Phase 18)]
+- 산업생산 YoY: {indic.get('INDPRO_YOY', 'N/A')}% / 소매판매 YoY: {indic.get('RSAFS_YOY', 'N/A')}% / 설비가동률: {indic.get('TCU', 'N/A')}%
+- 사이클 국면: {_cycle_ctx}
 
 [ETF 수익률 (1M/MDD)]"""
 

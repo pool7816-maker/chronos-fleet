@@ -126,6 +126,18 @@ def _build_system_context() -> str:
             f"70% / 2위 {r2.get('ticker', '—')} ({(r2.get('ret_1m') or 0):+.2f}%) 30%"
         )
 
+    # Phase 18-③ — 경기 사이클 국면 (정보성, 매매 연결 ❌)
+    try:
+        from analyzers.cycle_phase import classify_cycle_phase, check_quadrant_mismatch
+        _cyc = classify_cycle_phase()
+        _line = f"[경기 사이클 (Phase 18)] {_cyc['label']} — {_cyc['note']}"
+        _mm = check_quadrant_mismatch(_cyc["phase_en"])
+        if _mm:
+            _line += f"\n  · {_mm}"
+        parts.append(_line)
+    except Exception:
+        pass
+
     # 4분면 좌표 + 선행 좌표
     if q.get("growth") is not None:
         parts.append(

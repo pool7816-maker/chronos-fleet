@@ -1204,6 +1204,23 @@ with tab_now:
         render_quadrant_panel(period_label="현재 (Latest)")
     except Exception as _qe:
         st.error(f"4분면 패널 오류: {_qe}")
+
+    # ── Phase 18-③: 경기 사이클 국면 (NH 프레임 — 정보성, 매매 연결 ❌) ──
+    # 4분면(성장×인플레)과 사이클 위상(시간축)은 다른 절단면 —
+    # 둘의 불일치 자체가 전환 초입/바닥 통과 경보 신호.
+    try:
+        from analyzers.cycle_phase import classify_cycle_phase, check_quadrant_mismatch
+        _cyc = classify_cycle_phase()
+        _cyc_icon = {"성장": "🟢", "회복": "🔵", "둔화": "🟠",
+                     "침체": "🔴", "혼조": "⚪"}.get(_cyc["phase"], "⚪")
+        st.markdown(f"**🔄 경기 사이클 국면 (참고):** {_cyc_icon} {_cyc['label']}")
+        st.caption(f"{_cyc['note']} · 선행=서베이/금리구조, 동행=생산·판매·가동률, "
+                   f"후행=임금·고용 (월간 3M 추세 다수결) · 매매 격발 미연결")
+        _cyc_mm = check_quadrant_mismatch(_cyc["phase_en"])
+        if _cyc_mm:
+            st.warning(_cyc_mm)
+    except Exception as _cyc_e:
+        st.caption(f"🔄 사이클 국면 판정 불가: {_cyc_e}")
     st.markdown("---")
 
     # ══════════════════════════════════════════════
