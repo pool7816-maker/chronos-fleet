@@ -46,6 +46,11 @@
 - ❌ worktree 삭제 전 머지 확인 누락
 
 ### 최근 히스토리 참고
+- `9b2f065` Phase 18-③ — 경기 사이클 국면 라벨러 cycle_phase.py (NH 프레임) (2026-06-12)
+- `1c84b33` Phase 18-② — 방향성 derived 5종 + FRED 관측 이력 backfill
+- `86a8a95` Phase 18-① — 동행지표 3종 수집 (INDPRO/RSAFS/TCU)
+- `fca605f` Phase 18-⓪ — FRED 관측 신선도 점검 + USSLIND 라벨 수정
+- `2e1662c` 연속일 카운트 영업일 정합 + §4-3 60일 파킹 상태 추적 (2026-06-12)
 - `5f36d9b` Phase 14-⑧ — 死코드 제거 (broadcast/settlement/journal CRUD) (2026-05-30)
 - `0688052` Phase 14-⑦ — DB busy_timeout=30000 + 조회 인덱스 3종
 - `d73c214` Phase 14-⑥ — AI 모델 단일 레지스트리 ai_models.py (+ Gemini 잘림/Opus 4.8)
@@ -80,6 +85,7 @@ Co-Authored-By: Claude Opus 4.7 <noreply@anthropic.com>
 - `database.py` — SQLite 스키마·CRUD (DB_PATH, init_new_tables, migrate_*(mdd_52w/indexes 포함), get_connection busy_timeout, save_period_document, save_portfolio_daily_state)
 - `analyzers/regime.py` — 레짐 판정·action_items 생성 (run_regime(save=True/False), evaluate_regime, _judge_*, _build_action_items)
 - `analyzers/period_analytics.py` — 4분면 좌표 + period_snapshot 일별 (Phase 8)
+- `analyzers/cycle_phase.py` — **Phase 18-③ 경기 사이클 국면 라벨러** (선행/동행/후행 3축 추세 다수결 → 회복/성장/둔화/침체. 정보성 — 매매 연결 ❌)
 - `analyzers/bubble_zscore.py` — §2-E Layer 1 거품 Composite Z-score (옵션 D)
 - `analyzers/snapshot_engine.py` — Phase 9 누적 문서 엔진 (compute_period_aggregate, build_*_document, rebuild_recent)
 - `analyzers/portfolio_state.py` — Phase 10-B 함대 일별 자동 스냅샷 (auto_snapshot_portfolio_state)
