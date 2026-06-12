@@ -1299,7 +1299,8 @@ with tab_now:
                         "WHERE ticker=? AND date=(SELECT MAX(date) FROM portfolio_daily_state)",
                         (_t,)).fetchone()
                     if _r and _r[0] is not None:
-                        _pnl_parts.append(f"{_t} ${_r[0]:+,.0f} ({_r[1]:+.1f}%)")
+                        # \$ 이스케이프 — SELL 2건 이상이면 $ 쌍이 LaTeX 로 깨짐
+                        _pnl_parts.append(f"{_t} \\${_r[0]:+,.0f} ({_r[1]:+.1f}%)")
             if _pnl_parts:
                 _ctx_lines.append("🧾 SELL 예상 실현손익(전량 기준): "
                                   + " / ".join(_pnl_parts))
@@ -1599,10 +1600,11 @@ with tab_now:
                     f"**{ticker}** ({cfg['role']}): "
                     f"`{pct:.1f}%` / 목표 {cfg['target']}% / Max {cfg['max']}%"
                 )
-            # SGOV 통합 풀 합계 표시
+            # SGOV 통합 풀 합계 표시 ($ 이스케이프 — markdown 이 $...$ 쌍을
+            # LaTeX 수식으로 해석해 "SGOV 0 + 달러현금 0+달러현금640" 깨짐 수정)
             st.markdown(
-                f"💵 **SGOV 통합 풀**: SGOV ${sgov_qty * sgov_price:,.0f} "
-                f"+ 달러현금 ${cash_usd:,.0f} = **${total_pool_usd:,.0f}**"
+                f"💵 **SGOV 통합 풀**: SGOV \\${sgov_qty * sgov_price:,.0f} "
+                f"+ 달러현금 \\${cash_usd:,.0f} = **\\${total_pool_usd:,.0f}**"
             )
         except Exception as e:
             st.error(f"탄약 로드 실패: {e}")
@@ -2100,7 +2102,7 @@ with tab_now:
                 f"composite = **{comp:+.3f}**" if comp is not None else f"**단계 {stage}** — 데이터 부족"
             )
             st.caption(
-                "임계: 정상<0 / 주의 0~0.30 / 위험 0.30~0.60 / 거품정점 ≥0.60 (단계 A proxy)"
+                "임계: 정상<0 / 주의 0\\~0.30 / 위험 0.30\\~0.60 / 거품정점 ≥0.60 (단계 A proxy)"
             )
 
             # 컴포넌트 4개
