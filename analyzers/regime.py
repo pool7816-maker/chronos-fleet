@@ -3373,7 +3373,13 @@ def _save_early_warning_to_db(date_str: str, l0: dict,
 # ══════════════════════════════════════════════════════════════════════
 
 def _calc_mdd_52w(ticker: str) -> float | None:
-    """portfolio_etf 시계열에서 52주 고가 대비 MDD."""
+    """portfolio_etf 시계열에서 52주 고가 대비 MDD.
+
+    v2026.06.13 수정: portfolio_etf 에 없는 티커(IWM 등 — Yahoo 시장지표로만
+    수집)는 market_indicators 시계열 폴백. 기존엔 IWM 이 항상 None →
+    Crisis Type 1 (SPY AND IWM < -10%) 조건이 구조적으로 불성립해
+    위기 시 전부 Type 3 Mixed 로 빠지던 버그 (화면 "IWM MDD —" 로 적발).
+    """
     from database import get_connection as _gc
     con = _gc()
     try:
@@ -3383,6 +3389,15 @@ def _calc_mdd_52w(ticker: str) -> float | None:
             AND price IS NOT NULL
             ORDER BY date ASC
         """, (ticker,)).fetchall()
+        if len(rows) < 2:
+            # 폴백: market_indicators (keyword = 티커, 주말 복제 행 제외)
+            rows = con.execute("""
+                SELECT value FROM market_indicators
+                WHERE keyword=? AND value IS NOT NULL
+                  AND strftime('%w', date) NOT IN ('0','6')
+                  AND date >= date('now', '-365 days')
+                ORDER BY date ASC
+            """, (ticker,)).fetchall()
     except Exception:
         return None
     finally:

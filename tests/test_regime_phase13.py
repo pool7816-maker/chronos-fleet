@@ -39,6 +39,16 @@ def test_crisis_type3_mixed(temp_db):
     assert out["type"] == "Type3_Mixed", out
 
 
+def test_crisis_type1_with_iwm_from_market_indicators(temp_db):
+    """v2026.06.13: IWM 이 portfolio_etf 에 없어도 market_indicators 폴백으로
+    Type 1 판정 가능 (기존: IWM 항상 None → Type 1 구조적 불성립)."""
+    temp_db.add_etf_prices("SPY", [100, 80])           # mdd -20%
+    temp_db.add_series("IWM", [85, 90, 100])           # market_indicators 만 (-15%)
+    out = regime._classify_crisis_type(-0.20)
+    assert out["iwm_mdd"] is not None
+    assert out["type"] == "Type1_Systemic", out
+
+
 # ── §4-2 SKEW Divergence ───────────────────────────────────────────────
 
 def test_skew_divergence_active(temp_db):
