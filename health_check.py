@@ -223,28 +223,47 @@ def check_freshness(db_path: str | None):
 # DB 에는 수집일(오늘)로 저장되므로 **DB 날짜로는 stale 감지 불가**.
 # FRED 관측일(observation date) 자체를 직접 확인해야 한다.
 # (series_id, 라벨, 허용 경과일 = 발표 주기 + 유예)
-_FRED_FRESHNESS_TARGETS = [
-    # USSLIND 는 v2026.06.13 적발·제거 (최종 관측 2020-02 — 첫 점검에서 발견)
-    ("INDPRO",              "산업생산지수 (성장축 교체 입력)",   75),
-    ("CFNAI",               "Chicago Fed 국가활동지수",          75),
-    ("FRBATLWGT3MMAUMHWGO", "애틀란타 임금 추적기",              75),
-    ("IHLIDXUS",            "Indeed 고용 수요 지수",             30),
-]
+# Phase 20-④ (v2026.06.13): 정적 4종 → config.FRED_INDICATORS **전 시리즈**
+# 자동 순회. USSLIND 형 사고(발표 중단이 수집 성공으로 위장)의 잔여 표면적 소거.
+# 발표 주기별 허용 경과일 — 기본 75일(월간), 아래는 오버라이드.
+_FRED_CADENCE_OVERRIDE = {
+    # 주간
+    "ICSA": 21, "NFCI_LEVERAGE": 21, "CONT_CLAIMS": 21,
+    # 일간 (영업일 발표)
+    "HY_SPREAD": 12, "IG_SPREAD": 12, "T10Y2Y": 12, "T10YIE": 12,
+    "T5YIE": 12, "DFII10": 12, "STLFSI4": 12, "TEDRATE": 12,
+    # 분기
+    "GDP": 150, "NCBEILQ027S": 150,
+    # Indeed (일간 지수, 발표 랙 큼)
+    "INDEED_POSTINGS": 30,
+}
+
+
+def _freshness_targets() -> list[tuple[str, str, int]]:
+    """(series_id, 라벨, 허용일) — FRED_INDICATORS 전체에서 생성."""
+    try:
+        from config import FRED_INDICATORS
+    except Exception:
+        return []
+    return [(x["series"], x.get("label_kr", x["keyword"]),
+             _FRED_CADENCE_OVERRIDE.get(x["keyword"], 75))
+            for x in FRED_INDICATORS]
 
 
 def check_fred_observation_freshness():
-    """성장 점수·Layer 0 입력 시리즈의 FRED 최종 관측일 점검 (네트워크 필요).
+    """FRED 전 수집 시리즈의 최종 관측일 점검 (네트워크 필요).
 
     예: USSLIND 가 발표 중단돼도 수집은 조용히 '성공'하므로
     성장 점수(가중 0.15)가 묵은 값으로 오염된다 — 여기서만 걸린다.
+    (실적: 2026-06-13 첫 실행에서 USSLIND 2020-02 중단 적발)
     """
-    _section("FRED 관측 신선도 (네트워크)")
+    _section("FRED 관측 신선도 (네트워크 — 전 시리즈)")
     try:
         from collectors.fred import fetch_observations
     except Exception as e:
         _warn(f"collectors.fred import 실패 — 건너뜀: {e}")
         return
-    for series_id, label, max_age in _FRED_FRESHNESS_TARGETS:
+    for series_id, label, max_age in _freshness_targets():
         try:
             obs = fetch_observations(series_id, limit=1)
         except Exception as e:

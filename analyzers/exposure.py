@@ -135,6 +135,52 @@ def fleet_volatility_63d() -> float | None:
         return None
 
 
+# ── Phase 20-③ — 동적 노출 (설계 vs 실현) ──────────────────────────────
+
+def realized_beta_63d() -> dict:
+    """함대 실현 β (63거래일, vs SPY) — 정적 EXPOSURE_FACTORS 와 대조용.
+
+    Phase 15 데이터 게이팅 재사용 — 63거래일 미만이면 unavailable.
+    """
+    try:
+        from analyzers.performance import (
+            load_fleet_returns, load_benchmark_returns, align, MIN_DAYS,
+        )
+        df = align(load_fleet_returns(), load_benchmark_returns("SPY"))
+        if len(df) < MIN_DAYS["volatility"]:
+            return {"available": False, "n_days": len(df)}
+        tail = df.tail(63)
+        var = float(tail["SPY"].var())
+        if not var:
+            return {"available": False, "n_days": len(df)}
+        beta = float(tail["fleet"].cov(tail["SPY"])) / var
+        return {"available": True, "beta": round(beta, 2), "n_days": len(df)}
+    except Exception:
+        return {"available": False, "n_days": 0}
+
+
+def defensive_role_drift(threshold: float = 0.6) -> list[dict]:
+    """방어자산(KMLM/CTA/EDV)의 최근 63d SPY 상관 — '설계상 방어'와
+    '최근 실제 방어'의 구분 (기존 corr_63d 수집 재활용, 신규 수집 0).
+
+    Returns: [{"ticker", "corr", "drift": corr > threshold}]
+    """
+    con = get_connection()
+    try:
+        rows = con.execute("""
+            SELECT p.ticker, p.corr_63d FROM portfolio_etf p
+            WHERE p.ticker IN ('KMLM','CTA','EDV') AND p.corr_63d IS NOT NULL
+              AND p.date = (SELECT MAX(date) FROM portfolio_etf
+                            WHERE ticker = p.ticker AND corr_63d IS NOT NULL)
+        """).fetchall()
+    except Exception:
+        return []
+    finally:
+        con.close()
+    return [{"ticker": t, "corr": round(float(c), 2),
+             "drift": float(c) > threshold} for t, c in rows]
+
+
 # ── Phase 19-③/⑤c — §5 환율 정책 구간 매핑 (의사결정 보조 라벨) ──────────
 
 def fx_zone(z: float | None) -> tuple[str, str]:

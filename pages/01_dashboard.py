@@ -1783,6 +1783,24 @@ with tab_now:
                 _ec2[2].metric("63d 변동성(연율)",
                                f"{_vol63:.1f}%" if _vol63 is not None else "축적 중")
                 _ec2[3].metric("기준일", _exp2.get("asof") or "—")
+                # Phase 20-③ — 설계 vs 실현 노출 (동적화)
+                from analyzers.exposure import (
+                    realized_beta_63d as _rb63, defensive_role_drift as _drd,
+                )
+                _rb = _rb63()
+                if _rb.get("available"):
+                    _bdiff = _rb["beta"] - _exp2["equity_beta"]
+                    _bcap = (f"실현 β(63d): **{_rb['beta']:.2f}** — "
+                             f"설계 {_exp2['equity_beta']:.2f} 대비 {_bdiff:+.2f}")
+                    if abs(_bdiff) >= 0.3:
+                        _bcap += " · ⚠️ 설계와 괴리 큼"
+                    st.caption(_bcap)
+                else:
+                    st.caption(f"실현 β(63d): 축적 중 ({_rb.get('n_days', 0)}/63일)")
+                for _dd in _drd():
+                    if _dd["drift"]:
+                        st.caption(f"⚠️ **{_dd['ticker']} 역할 이탈** — 최근 63d "
+                                   f"SPY 상관 {_dd['corr']:+.2f} (설계: 비상관 방어)")
                 if _exp2.get("unknown_tickers"):
                     st.caption("β1.0 보수 폴백(미등록 위성): "
                                + ", ".join(_exp2["unknown_tickers"]))

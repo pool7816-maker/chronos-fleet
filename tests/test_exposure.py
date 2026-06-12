@@ -56,6 +56,60 @@ def test_exposure_cash_pct_injection():
     assert out["cash_pct"] == 15.0     # SGOV 10 + 현금 5
 
 
+# ── Phase 20-③ 동적 노출 ────────────────────────────────────────────────
+
+def _bdays(n):
+    from datetime import date, timedelta
+    out, d = [], date.today()
+    while len(out) < n:
+        if d.weekday() < 5:
+            out.append(d.isoformat())
+        d -= timedelta(days=1)
+    return list(reversed(out))
+
+
+def test_realized_beta_2x_fleet(temp_db):
+    """함대 일수익 = SPY×2 시딩 → 실현 β ≈ 2.0."""
+    from analyzers.exposure import realized_beta_63d
+    days = _bdays(70)
+    spy, ret = 100.0, []
+    with temp_db.conn() as c:
+        for i, d in enumerate(days):
+            r = 0.01 if i % 2 == 0 else -0.008
+            spy *= (1 + r)
+            c.execute("INSERT OR REPLACE INTO portfolio_etf(date,ticker,price) "
+                      "VALUES(?,?,?)", (d, "SPY", round(spy, 4)))
+            if i > 0:
+                c.execute(
+                    "INSERT OR REPLACE INTO portfolio_daily_state"
+                    "(date,ticker,weight_pct,daily_ret_pct,market_value_usd) "
+                    "VALUES(?,?,?,?,?)",
+                    (d, "QLD", 100.0, round(r * 2 * 100, 4), 10000.0))
+    out = realized_beta_63d()
+    assert out["available"] is True, out
+    assert abs(out["beta"] - 2.0) < 0.05, out
+
+
+def test_realized_beta_insufficient(temp_db):
+    from analyzers.exposure import realized_beta_63d
+    out = realized_beta_63d()
+    assert out["available"] is False
+
+
+def test_defensive_role_drift(temp_db):
+    """KMLM corr_63d 0.7 → 역할 이탈 / EDV -0.4 → 정상."""
+    from analyzers.exposure import defensive_role_drift
+    from datetime import date
+    with temp_db.conn() as c:
+        c.execute("INSERT OR REPLACE INTO portfolio_etf(date,ticker,price,corr_63d) "
+                  "VALUES(?,?,?,?)", (date.today().isoformat(), "KMLM", 28.0, 0.70))
+        c.execute("INSERT OR REPLACE INTO portfolio_etf(date,ticker,price,corr_63d) "
+                  "VALUES(?,?,?,?)", (date.today().isoformat(), "EDV", 64.0, -0.40))
+    out = {d["ticker"]: d for d in defensive_role_drift()}
+    assert out["KMLM"]["drift"] is True
+    assert out["EDV"]["drift"] is False
+
+
 # ── §5 환율 구간 매핑 ───────────────────────────────────────────────────
 
 def test_fx_zone_bands():
