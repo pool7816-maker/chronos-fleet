@@ -57,6 +57,86 @@ def test_count_settled_days_breaks_immediately(temp_db):
     assert regime._count_settled_days("VIX", lambda v: v >= 10) == 0
 
 
+# ── Phase 18-④ 선행 ①: 주간 샘플링 (_get_weekly_history) ────────────────
+
+def _seed_weekly(temp_db, keyword, values_oldest_first, end_offset_days=0):
+    """주간 시계열 시딩 — 7일 간격, values[-1]이 최신."""
+    from datetime import date, timedelta
+    n = len(values_oldest_first)
+    base = date.today() - timedelta(days=end_offset_days)
+    for i, v in enumerate(values_oldest_first):
+        d = base - timedelta(weeks=(n - 1 - i))
+        temp_db.add_indicator(keyword, v, d.isoformat())
+
+
+def test_weekly_history_dedupes_daily_rows(temp_db):
+    """같은 ISO 주의 일간 복제 행 → 주당 1점 (마지막 값)."""
+    from datetime import date, timedelta
+    d = date.today()
+    while d.weekday() != 4:          # 가장 최근 금요일
+        d -= timedelta(days=1)
+    # 한 주(월~금) 일간 5행 + 그 전 주 1행
+    for off, v in [(0, 105), (1, 104), (2, 103), (3, 102), (4, 101)]:
+        temp_db.add_indicator("ICSA", v, (d - timedelta(days=off)).isoformat())
+    temp_db.add_indicator("ICSA", 90, (d - timedelta(days=7)).isoformat())
+    hist = regime._get_weekly_history("ICSA", weeks=10)
+    assert len(hist) == 2
+    assert hist[-1][1] == 105        # 최신 주 = 금요일(마지막) 값
+    assert hist[0][1] == 90
+
+
+def test_layer0_icsa_weekly_trigger(temp_db):
+    """52주 최저 200K 대비 4주 MA 280K (+40%, ≥260K) → 격발."""
+    _seed_weekly(temp_db, "ICSA", [200_000] * 48 + [280_000] * 4)
+    out = regime._judge_layer0_icsa()
+    assert out["triggered"] == 1, out
+    assert out["value"] == 280_000
+
+
+def test_layer0_icsa_no_trigger_low_abs(temp_db):
+    """비율 +15% 충족해도 절대값 260K 미만 → 미격발."""
+    _seed_weekly(temp_db, "ICSA", [180_000] * 48 + [220_000] * 4)
+    out = regime._judge_layer0_icsa()
+    assert out["triggered"] == 0, out
+
+
+def test_layer0_nfci_weeks_not_inflated_by_daily(temp_db):
+    """같은 주에 일간 복제 행이 7개 있어도 '1주'로 카운트 → 미격발."""
+    from datetime import date, timedelta
+    d = date.today()
+    while d.weekday() != 4:
+        d -= timedelta(days=1)
+    for off in range(5):             # 같은 ISO 주 5행, 전부 > 0
+        temp_db.add_indicator("NFCI_LEVERAGE", 0.10,
+                               (d - timedelta(days=off)).isoformat())
+    out = regime._judge_layer0_nfci()
+    assert out["weeks_above"] == 1
+    assert out["triggered"] == 0
+
+
+def test_layer0_nfci_3weeks_trigger(temp_db):
+    _seed_weekly(temp_db, "NFCI_LEVERAGE", [-0.1, 0.05, 0.08, 0.12])
+    out = regime._judge_layer0_nfci()
+    assert out["weeks_above"] == 3
+    assert out["triggered"] == 1
+
+
+def test_layer0_indeed_yoy_52weeks(temp_db):
+    """1년 전(52주) 대비 -15% → 격발 (주간 인덱스 정합)."""
+    _seed_weekly(temp_db, "INDEED_POSTINGS", [100.0] * 53 + [85.0])
+    out = regime._judge_layer0_indeed()
+    assert out["yoy_pct"] == -0.15, out
+    assert out["triggered"] == 1
+
+
+def test_layer0_indeed_insufficient_weeks(temp_db):
+    """52주 이력 없으면 데이터 부족 (기존 일간 60행 ≈ 2.5개월 오판 방지)."""
+    _seed_weekly(temp_db, "INDEED_POSTINGS", [100.0] * 20)
+    out = regime._judge_layer0_indeed()
+    assert out["triggered"] == 0
+    assert "데이터 부족" in out["reason"]
+
+
 def test_layer0_vix_term_excludes_weekend_rows(temp_db):
     """v2026.06.12: VIX 텀스트럭처 '5거래일 연속' — 주말 행은 카운트 제외.
 

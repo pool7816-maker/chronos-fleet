@@ -432,6 +432,16 @@ def collect_all(save_to_db: bool = True) -> dict:
             cycle_history_rows += [(d, kw, v)
                                    for d, v in _obs_map.get(kw, [])[:14]]
 
+        # (Phase 18-④ 선행 ①) 주간 시리즈 관측 이력 backfill —
+        # Layer 0 의 '4주 MA / 52주 최저 / 52주 YoY' 가 _get_weekly_history
+        # 로 진짜 주 단위 윈도우를 갖도록 1년+ 이력 확보.
+        # ICSA/NFCI 주간 60점, Indeed 는 일간 시리즈라 400점(≈13개월).
+        for kw, lim in [("ICSA", 60), ("NFCI_LEVERAGE", 60),
+                        ("INDEED_POSTINGS", 400)]:
+            if kw in _series_of:
+                _w_obs = fetch_observations(_series_of[kw], limit=lim)
+                cycle_history_rows += [(d, kw, v) for d, v in _w_obs]
+
         # 방향성 derived 4종 — 현재값은 fred_data(오늘 행), 이력은 backfill
         _DERIVED = [
             ("INDPRO_YOY", "INDPRO",          "yoy"),

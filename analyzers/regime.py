@@ -3002,11 +3002,46 @@ def _get_market_history(keyword: str, limit: int = 60) -> list[tuple]:
         con.close()
 
 
+def _get_weekly_history(keyword: str, weeks: int = 60) -> list[tuple]:
+    """주간 시계열 (date, value) — ISO 주별 최신 관측 1개 샘플링, 시간 오름차순.
+
+    v2026.06.12 Phase 18-④ 선행 ①: Layer 0 의 '주 단위' 룰(4주 MA /
+    52주 최저 / 연속 주수 / 52주 YoY)이 일간 복제 행 위에서 윈도잉되던
+    버그 수정. market_indicators 에는 수집일(일간 복제) 행과 관측일
+    (Phase 18-② backfill) 행이 섞여 있어도 같은 ISO 주는 1점으로 합쳐져
+    백테 임계(주간 단위)의 의도가 복원된다.
+    """
+    from database import get_connection
+    con = get_connection()
+    try:
+        rows = con.execute("""
+            SELECT date, value FROM market_indicators
+            WHERE keyword=? AND value IS NOT NULL
+              AND date >= date('now', ?)
+            ORDER BY date ASC
+        """, (keyword, f"-{weeks * 7 + 21} days")).fetchall()
+    except Exception:
+        return []
+    finally:
+        con.close()
+    weekly = {}
+    for d, v in rows:
+        try:
+            iso = date.fromisoformat(d[:10]).isocalendar()
+        except ValueError:
+            continue
+        weekly[(iso[0], iso[1])] = (d, float(v))   # 같은 주 → 마지막(최신) 값
+    out = [weekly[k] for k in sorted(weekly.keys())]
+    return out[-weeks:]
+
+
 def _judge_layer0_icsa() -> dict:
-    """Layer 0 ① ICSA 4주 MA + 52주 최저 비교."""
+    """Layer 0 ① ICSA 4주 MA + 52주 최저 비교 (주간 시계열 기준)."""
     from config import LAYER0_THRESHOLDS
     t = LAYER0_THRESHOLDS["icsa"]
-    hist = _get_market_history("ICSA", limit=60)
+    # v2026.06.12: 일간 행 60개(≈2개월)가 아니라 주간 60점(≈14개월) —
+    # '4주 MA'/'52주 최저'가 백테 의도대로 동작
+    hist = _get_weekly_history("ICSA", weeks=60)
     if len(hist) < 4:
         return {"value": None, "triggered": 0, "reason": "데이터 부족"}
     values = [v for _, v in hist]
@@ -3024,10 +3059,11 @@ def _judge_layer0_icsa() -> dict:
 
 
 def _judge_layer0_nfci() -> dict:
-    """Layer 0 ② NFCI Leverage > 0.0 (단순 — 연속 주수 추적은 후속 보강)."""
+    """Layer 0 ② NFCI Leverage > 0.0 (주간 시계열 — 연속 '주수' 정합)."""
     from config import LAYER0_THRESHOLDS
     t = LAYER0_THRESHOLDS["nfci_leverage"]
-    hist = _get_market_history("NFCI_LEVERAGE", limit=12)
+    # v2026.06.12: 일간 복제 행이면 '3주 연속'이 3일 만에 충족되던 버그 수정
+    hist = _get_weekly_history("NFCI_LEVERAGE", weeks=12)
     if not hist:
         return {"value": None, "triggered": 0, "weeks_above": 0,
                  "reason": "데이터 없음"}
@@ -3090,16 +3126,18 @@ def _judge_layer0_vix_term() -> dict:
 
 
 def _judge_layer0_indeed() -> dict:
-    """Layer 0 ④ Indeed Job Postings 전년 동기 대비 -10%."""
+    """Layer 0 ④ Indeed Job Postings 전년 동기 대비 -10% (주간 시계열 기준)."""
     from config import LAYER0_THRESHOLDS
     t = LAYER0_THRESHOLDS["indeed"]
-    hist = _get_market_history("INDEED_POSTINGS", limit=60)
-    if len(hist) < 52:
+    # v2026.06.12: -52 인덱스가 일간 행(≈2.5개월 전)이 아니라 주간 52점
+    # (= 진짜 1년 전)을 가리키도록 수정
+    hist = _get_weekly_history("INDEED_POSTINGS", weeks=60)
+    if len(hist) < 53:
         return {"value": None, "triggered": 0, "yoy_pct": None,
-                 "reason": f"데이터 부족 ({len(hist)}/52)"}
+                 "reason": f"데이터 부족 ({len(hist)}/53주)"}
     current = hist[-1][1]
-    # 약 52주 전 (4주 윈도우로 ±2 허용)
-    yoy_idx = -52
+    # 52주 전 (주간 샘플링이라 인덱스 = 주 단위)
+    yoy_idx = -53
     yoy_val = hist[yoy_idx][1] if abs(yoy_idx) <= len(hist) else None
     if not yoy_val or yoy_val == 0:
         return {"value": current, "triggered": 0, "yoy_pct": None,
