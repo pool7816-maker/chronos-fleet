@@ -46,6 +46,12 @@
 - ❌ worktree 삭제 전 머지 확인 누락
 
 ### 최근 히스토리 참고
+- `0ff963f` Phase 20-③④ — 동적 노출(실현β/역할이탈) + FRED 신선도 전 시리즈 (2026-06-13)
+- `65a4e93` Phase 20-②⑤ — 스마트 적립 관찰 로그(smart_split_log) + 분기 룰 분류 가이드
+- `92bafde` Phase 20-① — Scenario Replay E2E 7종 (tests/test_scenario_replay.py — 핀 고정)
+- `d1d71c4` USSLIND 발표 중단 적발(관측 2020-02) → 성장축 INDPRO_YOY 교체 (2026-06-13)
+- `3572099` gear_state 사이클 경계 (GEAR_CYCLE_GRACE_DAYS=30 — 과거 이력 부활 방지)
+- `ec84406` 거품 Z 룰 기준 정식(매월 1일) 정합 + `90d86a3` IWM MDD 폴백 (Crisis Type 1 복원)
 - `beed173` Phase 19-⑤ — 정보성 4건 (3년 MDD/Crisis 경계 불안정/§5 환율/룰 발동 통계) (2026-06-12)
 - `72ae609` Phase 19-④ — 스마트 적립 미리보기 (변동성 역가중+상관 페널티, 정보성 — 70/30 무변경)
 - `b94f27b` Phase 19-③ — 매매 지시서 세금·환율 컨텍스트 (FIFO 양도차익 + §5 구간)
