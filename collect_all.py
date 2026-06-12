@@ -486,6 +486,19 @@ def collect_all(save_to_db: bool = True) -> dict:
     from analyzers.sma import check_qqq_sma
     sma_data = check_qqq_sma()
 
+    # ── 6-B. (Phase 19-⑤a) QQQ 3년 고점 MDD — 52주 기준점 착시 보조 ──
+    # 장기 약세장에서 52주 고점이 같이 내려와 MDD 가 덜 심해 보이는 착시
+    # (2000~02형) 감지용. 정보성 — 격발 기준은 52주 유지 (변경은 백테 후).
+    try:
+        from collectors.yahoo import fetch_history as _fh
+        _qqq3y = _fh("QQQ", period="3y")
+        if _qqq3y is not None and len(_qqq3y) > 0:
+            _mdd3y = round((float(_qqq3y.iloc[-1]) / float(_qqq3y.max()) - 1) * 100, 2)
+            yahoo_data["QQQ_MDD_3Y"] = {"price": _mdd3y, "daily": None}
+            print(f"  QQQ 3년 고점 MDD: {_mdd3y:+.2f}% (정보성)")
+    except Exception as _e3y:
+        print(f"  [QQQ_MDD_3Y] 계산 실패: {_e3y}")
+
     # ── 7. DB 저장 ────────────────────────────────
     if save_to_db:
         print(f"\n{'─'*40}")

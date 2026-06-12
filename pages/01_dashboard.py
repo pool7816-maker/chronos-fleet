@@ -634,6 +634,11 @@ def _render_phase13_panel(regime: dict):
             f"IWM MDD {(cs.get('iwm_mdd') or 0)*100:+.1f}%"
         )
 
+    # Phase 19-⑤b — 경계 불안정 캡션 (분류·행동 무변경 — 임계 ±1.5%p 근접 표기)
+    if cs.get("boundary_alert"):
+        st.warning("⚠️ 분류 불안정 — " + " / ".join(cs.get("boundary_detail", []))
+                   + " · 값 하나로 Type 전환 가능 구간, 30일 재평가 주기 유의")
+
     # ── 골든 시그널 (격발 시 강조) ──
     if gs.get("triggered"):
         st.error(f"⚡ **위기 알파 골든 시그널 격발** — {gs.get('label', '')}\n\n"
@@ -1399,6 +1404,23 @@ with tab_now:
         st.subheader("📍 격발 단계 현황판")
 
         mdd_pct = qqq_mdd * 100 if qqq_mdd is not None else 0
+
+        # Phase 19-⑤a — 3년 고점 기준 MDD 병기 (52주 기준점 착시 보조)
+        try:
+            with sqlite3.connect(DB_PATH) as _c3:
+                _r3 = _c3.execute(
+                    "SELECT value FROM market_indicators WHERE keyword='QQQ_MDD_3Y' "
+                    "ORDER BY date DESC LIMIT 1").fetchone()
+            if _r3 and qqq_mdd is not None:
+                _mdd3y = _r3[0]
+                _gap3y = abs(_mdd3y - mdd_pct)
+                _cap3y = (f"MDD 기준 비교: 52주 {mdd_pct:+.1f}% / "
+                          f"3년 고점 {_mdd3y:+.1f}%")
+                if _gap3y >= 5.0:
+                    _cap3y += " — ⚠️ 52주 기준점 하락 착시 주의 (장기 약세장형)"
+                st.caption(_cap3y)
+        except Exception:
+            pass
 
         # SMA 안착 상태
         sma_status = regime.get("qqq_sma20_status", "데이터 없음")
@@ -2341,6 +2363,11 @@ with tab_now:
 
         _g = _indicators_macro.get
         _kw = _g("USD/KRW"); _kz = _g("USDKRW_ZSCORE")
+        # Phase 19-⑤c — §5 환율 정책 구간 라벨 (의사결정 보조)
+        _fx_sub = None
+        if _kz is not None:
+            from analyzers.exposure import fx_zone as _fxz
+            _fx_sub = f"z={_kz:+.2f} · " + _fxz(_kz)[1].split(" (")[0]
         st.subheader("🌐 거시 종합 (참고)")
         _macro_rows = [
             # (라벨, 값, 포맷, state, 임계설명)
@@ -2355,7 +2382,7 @@ with tab_now:
             ("소비자심리", _g("UMCSENT"), "{:.1f}", _band(_g("UMCSENT"), 70, 60, reverse=True), "정상>70 / 위험<60"),
             ("원/달러", _kw, "{:,.0f}",
              _band(abs(_kz), 1.0, 2.0) if _kz is not None else "na",
-             f"z={_kz:+.2f}" if _kz is not None else None),
+             _fx_sub),
         ]
         for _ri in range(0, len(_macro_rows), 4):
             _cs = st.columns(4)

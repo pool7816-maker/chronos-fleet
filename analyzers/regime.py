@@ -3858,10 +3858,28 @@ def _classify_crisis_type(qqq_mdd: float | None) -> dict:
         ttype = "Type3_Mixed"
         label = "⚠️ Type 3 (Mixed) — 모호 / 매수 보류 + SGOV 100%"
 
+    # ── Phase 19-⑤b — 경계 불안정 검출 (분류·행동 무변경, 캡션 표시용) ──
+    # 임계 ±1.5%p 이내면 값 하나로 Type 이 점프할 수 있음을 표기.
+    # (확률화 기각 — 백테 0회 가중치의 가짜 정밀성. 설계 §0 기각 사유)
+    _margin = 0.015
+    _near = []
+    if spy_mdd is not None and abs(spy_mdd - T["type1_spy_mdd"]) <= _margin:
+        _near.append(f"SPY MDD {spy_mdd*100:+.1f}% (Type1 경계 "
+                     f"{abs(spy_mdd - T['type1_spy_mdd'])*100:.1f}%p)")
+    if iwm_mdd is not None and abs(iwm_mdd - T["type1_iwm_mdd"]) <= _margin:
+        _near.append(f"IWM MDD {iwm_mdd*100:+.1f}% (Type1 경계)")
+    if abs(qqq_mdd - T["type2_qqq_mdd"]) <= _margin:
+        _near.append(f"QQQ MDD {qqq_mdd*100:+.1f}% (Type2 경계)")
+    if (qqq_spy_30d is not None
+            and abs(qqq_spy_30d - T["type2_qqq_spy_30d"]) <= _margin):
+        _near.append(f"QQQ/SPY 30d {qqq_spy_30d*100:+.1f}% (Type2 경계)")
+
     return {
         "type": ttype, "label": label,
         "qqq_mdd": qqq_mdd, "spy_mdd": spy_mdd, "iwm_mdd": iwm_mdd,
         "qqq_spy_30d": qqq_spy_30d,
+        "boundary_alert": bool(_near),
+        "boundary_detail": _near,
     }
 
 

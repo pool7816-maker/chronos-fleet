@@ -520,6 +520,52 @@ def _load_regime_labels(start_date: str, end_date: str) -> list[tuple[str, str]]
 # 핵심 집계
 # ──────────────────────────────────────────────────────────────────────
 
+def compute_rule_activation_stats(start_date: str, end_date: str) -> dict:
+    """Phase 19-⑤d — 기간 내 룰 발동 통계 (외부 조언 '룰 감사' 부분 채택).
+
+    hysteresis_state: 지표(룰)별 ACTIVE 일수 + INACTIVE→ACTIVE 전환 횟수.
+    regime_log: Phase 13 격발 컬럼 4종(패닉해소/골든/§4-2/§4-3) 발동 일수.
+    ※ '제거 시 성과 변화'는 룰별 토글 백테 인프라 부재로 제외 (Phase 19 설계 §0).
+    """
+    out = {"available": False, "rules": [], "phase13": {}}
+    con = get_connection()
+    try:
+        rows = con.execute("""
+            SELECT indicator, date, state FROM hysteresis_state
+            WHERE date >= ? AND date <= ?
+            ORDER BY indicator ASC, date ASC
+        """, (start_date, end_date)).fetchall()
+        by_ind: dict[str, list[str]] = {}
+        for ind, _d, s in rows:
+            by_ind.setdefault(ind, []).append(s)
+        for ind, states in sorted(by_ind.items()):
+            active_days = sum(1 for s in states if s == "ACTIVE")
+            activations = sum(
+                1 for i in range(1, len(states))
+                if states[i] == "ACTIVE" and states[i - 1] != "ACTIVE")
+            out["rules"].append({"rule": ind,
+                                  "active_days": active_days,
+                                  "activations": activations,
+                                  "n_days": len(states)})
+        for col in ("panic_release", "golden_signal",
+                    "skew_divergence", "vix_move_joint"):
+            try:
+                r = con.execute(
+                    f"SELECT COUNT(*) FROM regime_log "
+                    f"WHERE date >= ? AND date <= ? AND {col} = 1",
+                    (start_date, end_date)).fetchone()
+                out["phase13"][col] = r[0] if r else 0
+            except Exception:
+                out["phase13"][col] = None
+        out["available"] = bool(out["rules"]
+                                or any(v for v in out["phase13"].values() if v))
+    except Exception:
+        pass
+    finally:
+        con.close()
+    return out
+
+
 def compute_period_aggregate(start_date: str,
                               end_date: str,
                               period_type: Optional[str] = None,
@@ -656,6 +702,10 @@ def compute_period_aggregate(start_date: str,
         if period_type == "quarterly":
             se["backtest_match"] = compute_backtest_match(
                 doc.get("quadrant_distribution") or {}
+            )
+            # Phase 19-⑤d — 분기 룰 감사 재료 (발동 통계)
+            se["rule_activation"] = compute_rule_activation_stats(
+                start_date, end_date
             )
 
         # 9-⑦ 연간: 8-Phase 전이 매트릭스
@@ -970,6 +1020,26 @@ def _build_summary_markdown(doc: dict) -> str:
             )
         if bm.get("interpretation"):
             lines.append(f"- 해석: {bm['interpretation']}")
+
+    # ── (Phase 19-⑤d) 룰 발동 통계 — 분기 룰 감사 재료 ──
+    ra = (se or {}).get("rule_activation") or {}
+    if ra.get("available"):
+        lines.append("")
+        lines.append("### 🧾 룰 발동 통계 (분기 감사 재료)")
+        actives = [r for r in ra.get("rules", []) if r["active_days"] > 0]
+        if actives:
+            for r in sorted(actives, key=lambda x: -x["active_days"]):
+                lines.append(
+                    f"  · {r['rule']}: ACTIVE **{r['active_days']}일** / "
+                    f"신규 전환 {r['activations']}회 (관측 {r['n_days']}일)")
+        else:
+            lines.append("- 기간 내 ACTIVE 룰 없음 (전부 평시)")
+        p13_txt = " / ".join(f"{k} {v}일" for k, v in
+                              (ra.get("phase13") or {}).items() if v)
+        if p13_txt:
+            lines.append(f"- Phase 13 격발: {p13_txt}")
+        lines.append("- ※ 룰별 '제거 시 성과 변화'는 토글 백테 인프라 도입 후 "
+                     "(Phase 19 설계 §0)")
 
     # ── (Phase 9-⑦) 8-Phase 전이 매트릭스 ──
     pt = (se or {}).get("phase_transitions") or {}
