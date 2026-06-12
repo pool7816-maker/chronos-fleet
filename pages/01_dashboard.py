@@ -1245,6 +1245,50 @@ with tab_now:
     elif _dq_level == "degraded":
         st.caption(_dq_gate.get("label", ""))
 
+    # Phase 19-③ — 세금·환율 컨텍스트 ("전략상 맞지만 세후로도 맞는가" — 표시 전용)
+    try:
+        from analyzers.regime import _calc_realized_gains
+        from analyzers.exposure import fx_zone
+        _rg = _calc_realized_gains(date.today().year)
+        _fx_icon, _fx_label = fx_zone(regime.get("usdkrw_zscore"))
+        try:
+            with sqlite3.connect(DB_PATH) as _c:
+                _row = _c.execute(
+                    "SELECT value FROM market_indicators WHERE keyword='USD/KRW' "
+                    "ORDER BY date DESC LIMIT 1").fetchone()
+            _usdkrw = f"{_row[0]:,.0f}" if _row else "N/A"
+        except Exception:
+            _usdkrw = "N/A"
+
+        _ctx_lines = [
+            f"💰 올해 실현 양도차익 ₩{_rg['realized_krw']:,.0f} · "
+            f"과세표준 ₩{_rg['taxable_krw']:,.0f} (예상세 ₩{_rg['tax_krw']:,.0f}) · "
+            f"공제 잔여 ₩{_rg['remaining_deduction']:,.0f}",
+            f"💱 USD/KRW {_usdkrw} — {_fx_icon} {_fx_label}",
+        ]
+        # SELL 지시 항목별 예상 실현손익 (전량 기준 — 부분 매도 시 비례)
+        _sell_tickers = [it.get("ticker") for it in action_items
+                         if it.get("action") == "SELL"
+                         and it.get("ticker") not in ("ALL", "방어자산", "수익권자산", "SEMI")]
+        if _sell_tickers:
+            _pnl_parts = []
+            with sqlite3.connect(DB_PATH) as _c:
+                for _t in _sell_tickers:
+                    _r = _c.execute(
+                        "SELECT pnl_usd, pnl_pct FROM portfolio_daily_state "
+                        "WHERE ticker=? AND date=(SELECT MAX(date) FROM portfolio_daily_state)",
+                        (_t,)).fetchone()
+                    if _r and _r[0] is not None:
+                        _pnl_parts.append(f"{_t} ${_r[0]:+,.0f} ({_r[1]:+.1f}%)")
+            if _pnl_parts:
+                _ctx_lines.append("🧾 SELL 예상 실현손익(전량 기준): "
+                                  + " / ".join(_pnl_parts))
+        if date.today().month == 12:
+            _ctx_lines.append("⚠️ 12월 매도 — 연말 TLH 패널(§2-C #5)과 교차 확인")
+        st.caption("  \n".join(_ctx_lines))
+    except Exception as _txe:
+        st.caption(f"세금·환율 컨텍스트 계산 불가: {_txe}")
+
     for i, item in enumerate(action_items):
         action  = item.get("action", "")
         ticker  = item.get("ticker", "")
