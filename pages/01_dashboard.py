@@ -1205,6 +1205,7 @@ with tab_now:
         _render_phase13_panel(regime)
     except Exception as _pe:
         st.error(f"Phase 13 패널 오류: {_pe}")
+    st.markdown("---")
 
     # ══════════════════════════════════════════════
     # 📋 매매 지시서 + 이행 체크박스 → 04_trades 연동
@@ -1268,6 +1269,8 @@ with tab_now:
                     save_action_log(today_str, f"{action} {ticker}", executed=1, memo=reason)
                     st.session_state[f"action_logged_{i}"] = True
                     st.success("✅ 확인 완료")
+
+    st.markdown("---")
 
     # 💰 적립 지시서 (70/30) — 매매 지시서 바로 아래
     try:
