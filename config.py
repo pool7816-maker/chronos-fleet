@@ -648,6 +648,9 @@ CRISIS_TYPE_THRESHOLDS = {
     "type2_spy_mdd_max": -0.10,     # SPY MDD > -10% (즉 -10% 미만)
     "type2_qqq_spy_30d": -0.03,
     # Type 3 = 위 둘 다 미충족 (Mixed, 가장 위험 — 매수 보류)
+    # Phase 20-⓪ (v2026.06.13 사령관 확정): 임계 ±margin 이내 = 분류 불안정
+    # → 본대 가속 금지 (골든 시그널 차단, Type 3 준용). 분류 자체는 하드 룰 유지.
+    "boundary_margin": 0.015,
 }
 
 # v2026.05.27 — §4-2 SKEW Divergence Auto-Action

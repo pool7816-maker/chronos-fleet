@@ -237,6 +237,27 @@ def test_s6_stale_gear_cycle(temp_db):
 # S7 — Crisis Type 경계 불안정 (19-⑤b 캡션 — 분류·행동 무변경)
 # ──────────────────────────────────────────────────────────────────────
 
+def test_s8_boundary_blocks_golden_signal(temp_db):
+    """S8 — 20-⓪ (v2026.06.13 사령관 확정): Type 1 성립 + 경계 불안정
+    → 골든 시그널(본대 가속) 차단, 분류는 유지."""
+    _build_scenario(
+        temp_db,
+        vix=[24] * 10, move=[95] * 10, skew=[128] * 10,
+        hy=4.5, qqq_mdd_pct=-12.0,
+        spy_prices=[1000, 892],          # SPY -10.8% — Type1 성립 + 경계 ±1.5%p
+        iwm_series=[89, 95, 100],        # IWM -11%
+        qqq_spy_30d=-1.0,
+    )
+    r = regime.run_regime(save=False)
+    cs = r["crisis_scenario"]
+    assert cs["type"] == "Type1_Systemic"
+    assert cs["boundary_alert"] is True
+    gs = r["golden_signal"]
+    assert gs["triggered"] == 0, gs                # VIX<26+MDD<-10%+Type1 인데도
+    assert gs.get("blocked_by_boundary") is True   # 20-⓪ 가 차단
+    assert "보류" in gs["label"]
+
+
 def test_s7_boundary_instability(temp_db):
     _build_scenario(
         temp_db,

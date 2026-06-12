@@ -1060,12 +1060,17 @@ def _get_latest_value(keyword: str, target_date: Optional[str] = None) -> Option
 
 
 def _get_avg_value(keyword: str, start_date: str, end_date: str) -> Optional[float]:
-    """market_indicators에서 keyword의 기간 평균"""
+    """market_indicators에서 keyword의 기간 평균 (영업일 행만).
+
+    v2026.06.13: 주말 복제 행 제외 — 금요일 값이 주간 평균에서 3/7 가중되던
+    왜곡 수정 (주간/월간 기간 통계 — 정보성).
+    """
     con = get_connection()
     try:
         row = con.execute("""
             SELECT AVG(value) FROM market_indicators
             WHERE keyword=? AND date >= ? AND date <= ?
+              AND strftime('%w', date) NOT IN ('0','6')
         """, (keyword, start_date, end_date)).fetchone()
         return row[0] if row else None
     except Exception:

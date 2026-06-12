@@ -85,11 +85,14 @@ def _get_ma5(keyword: str) -> float | None:
     """
     최근 5거래일 평균값 계산 (이평선 필터용).
     데이터가 5개 미만이면 최신값이라도 반환하여 로직 끊김을 방지합니다.
+
+    v2026.06.13: 주말 복제 행 제외 — 금요일 값이 3중 가중되던 버그
+    (역VIX 복합 조건의 PC_EQUITY MA5 왜곡) 수정.
     """
-    res = _get_latest(keyword, 5)
+    res = _get_latest(keyword, 5, business_days_only=True)
     if not res:
         return None
-    
+
     # 데이터가 5개 미만일 경우 가용한 데이터만으로 평균 산출 (Fallback)
     return sum(res) / len(res)
 
@@ -385,7 +388,11 @@ def _judge_semi_signals(vix: float | None, sahm: float | None,
 def _get_tlt_1m() -> float | None:
     """
     market_indicators 테이블의 TLT 가격으로 1M 수익률(%) 계산.
-    최근 22일치 가격 중 최신가와 21일 전 가격의 비율.
+    최근 22거래일 가격 중 최신가와 21거래일 전 가격의 비율.
+
+    v2026.06.13: 주말 복제 행 제외 — 22행이 달력일(≈15거래일)로 압축돼
+    MOVE 밴드(§4-1 TLT↓ 격발)·인플레 특수(§6-b)·§4-3 입력의 "1M"이
+    실제론 3주 변화율이던 버그 수정.
 
     Returns:
         1M 수익률 (%) 또는 None
@@ -394,6 +401,7 @@ def _get_tlt_1m() -> float | None:
         con = sqlite3.connect(DB_PATH)
         cur = con.execute(
             "SELECT value FROM market_indicators WHERE keyword='TLT' "
+            "AND strftime('%w', date) NOT IN ('0','6') "
             "ORDER BY date DESC LIMIT 22"
         )
         rows = [float(r[0]) for r in cur.fetchall() if r[0] is not None]
@@ -2097,25 +2105,9 @@ def _calc_qqq_mdd() -> float | None:
 # 해제: T10YIE ≤ 2.3 OR WTI 1M ≤ +5% (히스테리시스는 후속 Phase에서)
 # ──────────────────────────────────────────────────────────────────────
 
-def _calc_1m_change_from_market(keyword: str, db_path: str) -> float | None:
-    """market_indicators에서 keyword 가격 시계열로 1M 변화율 계산.
-    Returns: decimal (-0.145 = -14.5%) 또는 None"""
-    try:
-        con = sqlite3.connect(db_path)
-        rows = con.execute(
-            "SELECT value FROM market_indicators WHERE keyword=? "
-            "AND value IS NOT NULL ORDER BY date DESC LIMIT 22",
-            (keyword,),
-        ).fetchall()
-        con.close()
-        if len(rows) < 22:
-            return None
-        cur, prev = rows[0][0], rows[21][0]
-        if prev is None or prev == 0:
-            return None
-        return (cur / prev) - 1
-    except Exception:
-        return None
+# (v2026.06.13 死코드 제거) _calc_1m_change_from_market — 사용처 0.
+# 옵션 B-④에서 WTI_1M/GLD_1M(수집기 derived) + portfolio_etf.ret_1m 으로
+# 대체된 잔재였고, 주말 복제 행 윈도우 버그도 안고 있었음.
 
 
 def _judge_inflation_special(
@@ -3850,11 +3842,16 @@ def _judge_panic_release(vix: float | None,
 
 def _judge_golden_signal(vix: float | None,
                            qqq_mdd: float | None,
-                           scenario_type: str | None) -> dict:
+                           scenario_type: str | None,
+                           boundary_alert: bool = False) -> dict:
     """
     위기 알파 골든 시그널 (§2-D, v2026.05.27).
     VIX<26 AND MDD<-10% AND scenario_type in (Type 1, Type 2)
     → SGOV 풀 50% QLD 즉시 투하 (본대 가속).
+
+    Phase 20-⓪ (v2026.06.13 사령관 확정): Crisis Type **경계 불안정**
+    (임계 ±1.5%p) 이면 격발 보류 — 분류가 값 하나로 점프할 수 있는 구간에서
+    본대 가속 금지 (Type 3 준용). 선발대(MDD 격발 사다리)는 영향 없음.
     """
     from config import GOLDEN_SIGNAL as T
     if vix is None or qqq_mdd is None:
@@ -3864,6 +3861,18 @@ def _judge_golden_signal(vix: float | None,
     cond_mdd = qqq_mdd < T["mdd_max"]
     cond_type = scenario_type in T["allowed_types"]
     triggered = cond_vix and cond_mdd and cond_type
+
+    if triggered and boundary_alert:
+        return {
+            "triggered":     0,
+            "vix":           vix,
+            "qqq_mdd":       qqq_mdd,
+            "scenario_type": scenario_type,
+            "blocked_by_boundary": True,
+            "label": (f"🟠 골든 시그널 보류 (20-⓪) — Crisis Type 경계 불안정 "
+                      f"(임계 ±1.5%p) → 본대 가속 금지, Type 3 준용. "
+                      f"선발대만 허용 (VIX {vix:.1f}/MDD {qqq_mdd*100:+.1f}%/{scenario_type})"),
+        }
 
     return {
         "triggered":     1 if triggered else 0,
@@ -3921,10 +3930,11 @@ def _classify_crisis_type(qqq_mdd: float | None) -> dict:
         ttype = "Type3_Mixed"
         label = "⚠️ Type 3 (Mixed) — 모호 / 매수 보류 + SGOV 100%"
 
-    # ── Phase 19-⑤b — 경계 불안정 검출 (분류·행동 무변경, 캡션 표시용) ──
-    # 임계 ±1.5%p 이내면 값 하나로 Type 이 점프할 수 있음을 표기.
-    # (확률화 기각 — 백테 0회 가중치의 가짜 정밀성. 설계 §0 기각 사유)
-    _margin = 0.015
+    # ── Phase 19-⑤b/20-⓪ — 경계 불안정 검출 ──
+    # 임계 ±margin 이내면 값 하나로 Type 이 점프할 수 있음.
+    # 20-⓪ (v2026.06.13 사령관 확정): 불안정 시 **본대 가속 금지** —
+    # 골든 시그널 차단 (Type 3 준용). 분류 자체는 하드 룰 유지.
+    _margin = T.get("boundary_margin", 0.015)
     _near = []
     if spy_mdd is not None and abs(spy_mdd - T["type1_spy_mdd"]) <= _margin:
         _near.append(f"SPY MDD {spy_mdd*100:+.1f}% (Type1 경계 "
@@ -4095,7 +4105,9 @@ def run_regime(save: bool = True) -> dict:
 
     # ── ★ v2026.05.27 Phase 13-④: 패닉 해소 + 위기 알파 골든 시그널 ──
     panic_release = _judge_panic_release(vix, qqq_mdd)
-    golden_signal = _judge_golden_signal(vix, qqq_mdd, crisis_scenario.get("type"))
+    golden_signal = _judge_golden_signal(
+        vix, qqq_mdd, crisis_scenario.get("type"),
+        boundary_alert=bool(crisis_scenario.get("boundary_alert")))
 
     # ── ★ v2026.05.27 Phase 13-⑥: §2-A Step 1 70/30 분산 적립 ──
     accumulation_split = _compute_accumulation_split(holdings)

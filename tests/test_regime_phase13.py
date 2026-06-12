@@ -202,6 +202,59 @@ def test_golden_signal_none_input():
     assert regime._judge_golden_signal(None, -0.12, "Type1_Systemic")["triggered"] == 0
 
 
+def test_golden_signal_blocked_by_boundary():
+    """20-⓪ (v2026.06.13 확정): 경계 불안정 시 골든 차단 (본대 가속 금지)."""
+    out = regime._judge_golden_signal(24, -0.12, "Type1_Systemic",
+                                       boundary_alert=True)
+    assert out["triggered"] == 0
+    assert out["blocked_by_boundary"] is True
+
+
+# ── v2026.06.13 버그 헌팅: 주말 복제 행 윈도우 (TLT 1M / MA5) ───────────
+
+def test_tlt_1m_excludes_weekend_rows(temp_db):
+    """TLT 1M — 주말 행 섞여도 22'거래일' 전 가격과 비교."""
+    from datetime import date, timedelta
+    d, bd_vals = date.today(), [92.0] + [100.0] * 20 + [80.0]   # 22거래일
+    i = 0
+    with temp_db.conn() as c:
+        cur = d
+        while i < len(bd_vals):
+            if cur.weekday() < 5:
+                c.execute("INSERT OR REPLACE INTO market_indicators"
+                          "(date,keyword,value) VALUES(?,?,?)",
+                          (cur.isoformat(), "TLT", bd_vals[i]))
+                i += 1
+            else:
+                # 주말 복제 행 (금요일 값) — 필터 없으면 윈도우를 밀어냄
+                c.execute("INSERT OR REPLACE INTO market_indicators"
+                          "(date,keyword,value) VALUES(?,?,?)",
+                          (cur.isoformat(), "TLT", 92.0))
+            cur -= timedelta(days=1)
+    out = regime._get_tlt_1m()
+    # 22거래일 전 = 80 → (92-80)/80 = +15% (주말 행 포함이면 100 기준 -8%)
+    assert out == 15.0, out
+
+
+def test_ma5_excludes_weekend_rows(temp_db):
+    """PC_EQUITY MA5 — 금요일 값 3중 가중 제거."""
+    from datetime import date, timedelta
+    d = date.today()
+    while d.weekday() != 6:          # 일요일
+        d -= timedelta(days=1)
+    rows = [(d, 1.0), (d - timedelta(days=1), 1.0),          # 일·토 (복제)
+            (d - timedelta(days=2), 1.0),                     # 금
+            (d - timedelta(days=3), 2.0),                     # 목
+            (d - timedelta(days=4), 3.0)]                     # 수
+    with temp_db.conn() as c:
+        for dd, v in rows:
+            c.execute("INSERT OR REPLACE INTO market_indicators"
+                      "(date,keyword,value) VALUES(?,?,?)",
+                      (dd.isoformat(), "PC_EQUITY", v))
+    out = regime._get_ma5("PC_EQUITY")
+    assert out == 2.0, out           # (1+2+3)/3 — 주말 포함이면 (1+1+1+2+3)/5=1.6
+
+
 # ── §2-A 70/30 분산 (코어 8자산만, QQQ 제외) ────────────────────────────
 
 def test_accumulation_split_rank1_rank2(temp_db):

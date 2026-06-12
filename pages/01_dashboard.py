@@ -641,10 +641,12 @@ def _render_phase13_panel(regime: dict):
         st.warning("⚠️ 분류 불안정 — " + " / ".join(cs.get("boundary_detail", []))
                    + " · 값 하나로 Type 전환 가능 구간, 30일 재평가 주기 유의")
 
-    # ── 골든 시그널 (격발 시 강조) ──
+    # ── 골든 시그널 (격발 시 강조 / 20-⓪ 경계 차단 시 안내) ──
     if gs.get("triggered"):
         st.error(f"⚡ **위기 알파 골든 시그널 격발** — {gs.get('label', '')}\n\n"
                  f"행동: SGOV 통합 풀의 {gs.get('qld_inject', 0)*100:.0f}% → QLD 즉시 투하")
+    elif gs.get("blocked_by_boundary"):
+        st.warning(gs.get("label", ""))   # 조건 충족이나 경계 불안정으로 보류 — 가시화
     # ── 패닉 해소 (격발 시 정보) ──
     if pr.get("triggered") and pr.get("qqq_mdd") and pr["qqq_mdd"] < -0.10:
         st.info(f"🟢 **패닉 해소 격발 (MDD<-10% 시)** — {pr.get('label', '')}")
