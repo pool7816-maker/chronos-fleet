@@ -518,13 +518,22 @@ def collect_all(save_to_db: bool = True) -> dict:
             finally:
                 con.close()
 
-        # SKEW를 market_indicators에도 저장 (히스테리시스 판정용)
+        # SKEW + 풋콜을 market_indicators에도 저장
+        # (SKEW: 히스테리시스 판정용 / PC_EQUITY: 역VIX·극단공포 판정 입력 —
+        #  v2026.06.12 수정: put_call_history 에만 저장되고 market_indicators 가
+        #  끊겨 regime 의 _get("PC_EQUITY")가 47일 stale 이던 버그.
+        #  Phase 19-① 신뢰도 게이트가 적발)
+        _mi_rows = []
         if cboe_data.get("SKEW"):
+            _mi_rows.append((today, "SKEW", cboe_data["SKEW"]))
+        for _pck in ("PC_EQUITY", "PC_TOTAL"):
+            if cboe_data.get(_pck) is not None:
+                _mi_rows.append((today, _pck, cboe_data[_pck]))
+        if _mi_rows:
             con = get_connection()
-            con.execute(
-                "INSERT OR REPLACE INTO market_indicators (date, keyword, value) VALUES (?, 'SKEW', ?)",
-                (today, cboe_data["SKEW"])
-            )
+            con.executemany(
+                "INSERT OR REPLACE INTO market_indicators (date, keyword, value) "
+                "VALUES (?, ?, ?)", _mi_rows)
             con.commit()
             con.close()
 

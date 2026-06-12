@@ -1337,13 +1337,17 @@ def get_quadrant_snapshot(
         move = _get_latest_value("MOVE", target_date)
         hy = _get_latest_value("HY_SPREAD", target_date)
 
-    # VIX 기상도 분류
+    # VIX 기상도 분류 — config.VIX_WEATHER 정식 임계 사용
+    # (v2026.06.12 수정: Phase 12-④ 임계 상향 때 이 함수만 구식 18/25/35 로
+    #  남아 요약 카드(순항)와 4분면 점 색상(경계)이 어긋나던 버그)
     vix_weather = None
     if vix is not None:
-        if vix < 18:    vix_weather = "cruise"
-        elif vix < 25:  vix_weather = "caution"
-        elif vix < 35:  vix_weather = "danger"
-        else:           vix_weather = "storm"
+        from config import VIX_WEATHER as _VW
+        if vix < _VW["cruise"]:       vix_weather = "cruise"
+        elif vix < _VW["caution"]:    vix_weather = "caution"
+        elif vix < _VW["danger"]:     vix_weather = "danger"
+        elif vix < _VW["emergency"]:  vix_weather = "storm"
+        else:                         vix_weather = "emergency"
 
     # 변동성 강도 (VIX × MOVE 정규화 — 0.5 ~ 3.0 범위)
     vol_strength = None

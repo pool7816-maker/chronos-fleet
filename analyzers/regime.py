@@ -781,12 +781,19 @@ def _judge_skew_brake(skew: float | None, qqq_mdd: float | None) -> dict:
         still_active = skew >= cfg["trigger"]
 
     if still_active:
+        # v2026.06.12: 신규 돌파(≥trigger)와 히스테리시스 유지(release~trigger)
+        # 라벨 구분 — 유지 중인데 "143 ≥ 145"로 거짓 표기되던 문제 수정
+        if skew >= cfg["trigger"]:
+            _state_txt = f"SKEW {skew:.1f} ≥ {cfg['trigger']} 돌파"
+        else:
+            _state_txt = (f"SKEW {skew:.1f} — 히스테리시스 유지 "
+                          f"(발동 {cfg['trigger']} 이후 해제 {cfg['release']} 미달)")
         return {
             "active":         True,
             "override":       False,
             "reduction_rate": cfg["reduction_rate"],
             "label":          (
-                f"🐢 SKEW 감속 발동 — SKEW {skew:.1f} ≥ {cfg['trigger']} "
+                f"🐢 SKEW 감속 발동 — {_state_txt} "
                 f"→ Medium/Heavy 월 투입분 {int(cfg['reduction_rate']*100)}% 축소, 축소분 SGOV 비축 "
                 f"(해제: SKEW < {cfg['release']})"
             ),
@@ -3830,8 +3837,12 @@ def _classify_crisis_type(qqq_mdd: float | None) -> dict:
     """
     from config import CRISIS_TYPE_THRESHOLDS as T
     if qqq_mdd is None or qqq_mdd > T["qqq_mdd_trigger"]:
+        # v2026.06.12: 미격발이어도 SPY/IWM MDD 는 계산해 표시
+        # (None 을 대시보드가 +0.0% 로 보여주던 오표기 수정 — 정보성)
         return {"type": None, "label": "🟢 격발 미진입 (QQQ MDD > -10%)",
-                 "qqq_mdd": qqq_mdd, "spy_mdd": None, "iwm_mdd": None,
+                 "qqq_mdd": qqq_mdd,
+                 "spy_mdd": _calc_mdd_52w("SPY"),
+                 "iwm_mdd": _calc_mdd_52w("IWM"),
                  "qqq_spy_30d": None}
 
     spy_mdd = _calc_mdd_52w("SPY")
@@ -4118,6 +4129,11 @@ def run_regime(save: bool = True) -> dict:
                 vix_desc = "VIX 태풍"
             elif vix_weather == "caution":
                 vix_desc = "VIX 경계"
+            elif vix_active and vix_weather == "cruise":
+                # v2026.06.12: 기상도는 순항인데 3순위인 이유를 명시
+                # ("VIX cruise"라는 무의미 표기 → 히스테리시스 해제 대기)
+                vix_desc = (f"VIX 급등 히스테리시스 해제 대기 "
+                            f"(현재 {vix:.1f} 순항 — 해제 조건 미충족)")
             else:
                 vix_desc = f"VIX {vix_weather}"
             active_rule = f"3순위 — {vix_desc} / 거시 {macro_light.upper()}"

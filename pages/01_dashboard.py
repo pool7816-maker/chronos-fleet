@@ -367,8 +367,8 @@ def render_quadrant_panel(target_date=None, period_avg=None, period_label="현�
         # 5차원 시각 정보 범례 (v2026.05.22 임계값 갱신)
         weather_label = {
             "cruise": "🟢 순항 (VIX < 20)",
-            "caution": "🟡 경계 (20~28, Layer0)",
-            "danger": "🟠 위험 (28~38)",
+            "caution": "🟡 경계 (20~26, Layer0)",
+            "danger": "🟠 위험 (26~38)",
             "storm": "🔴 태풍 (38~48)",
             "emergency": "🚨 비상 (≥48)",
             "counterattack": "🔵 반격",
@@ -628,10 +628,12 @@ def _render_phase13_panel(regime: dict):
             unsafe_allow_html=True,
         )
     else:
+        _spy_m = cs.get("spy_mdd")
+        _iwm_m = cs.get("iwm_mdd")
         st.caption(
             f"🟢 Crisis Type: 격발 미진입 (QQQ MDD > -10%) | "
-            f"SPY MDD {(cs.get('spy_mdd') or 0)*100:+.1f}% / "
-            f"IWM MDD {(cs.get('iwm_mdd') or 0)*100:+.1f}%"
+            f"SPY MDD {f'{_spy_m*100:+.1f}%' if _spy_m is not None else '—'} / "
+            f"IWM MDD {f'{_iwm_m*100:+.1f}%' if _iwm_m is not None else '—'}"
         )
 
     # Phase 19-⑤b — 경계 불안정 캡션 (분류·행동 무변경 — 임계 ±1.5%p 근접 표기)
