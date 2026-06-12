@@ -46,6 +46,11 @@
 - ❌ worktree 삭제 전 머지 확인 누락
 
 ### 최근 히스토리 참고
+- `beed173` Phase 19-⑤ — 정보성 4건 (3년 MDD/Crisis 경계 불안정/§5 환율/룰 발동 통계) (2026-06-12)
+- `72ae609` Phase 19-④ — 스마트 적립 미리보기 (변동성 역가중+상관 페널티, 정보성 — 70/30 무변경)
+- `b94f27b` Phase 19-③ — 매매 지시서 세금·환율 컨텍스트 (FIFO 양도차익 + §5 구간)
+- `ebb5ad1` Phase 19-② — 실질 위험노출 카드 (EXPOSURE_FACTORS — 실질β/총노출/듀레이션/탄약)
+- `7dd5ff4` Phase 19-① — 데이터 신뢰도 게이트 (ok/degraded/hold_new_buys/blocked — 수동 확인 강제)
 - `f610290` Phase 18-④c — ICSA 회복 신호 정보성 표시 (백테 전, score 미연결) (2026-06-12)
 - `018a9ec` Phase 18-④b — backtest_icsa_recovery.py (MA 비상승 가드 포함)
 - `852c60d` Phase 18-④a — Layer 0 주간 윈도잉 수정 (_get_weekly_history, 백테 의도 복원)
