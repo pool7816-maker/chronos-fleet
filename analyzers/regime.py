@@ -54,15 +54,20 @@ from config import (
 # 내부 헬퍼: DB에서 최신값 단건 조회
 # ──────────────────────────────────────────────
 
-def _get_latest(keyword: str, limit: int = 1) -> list:
+def _get_latest(keyword: str, limit: int = 1, business_days_only: bool = False) -> list:
     """
     DB에서 특정 키워드의 최신값 N개를 리스트로 반환하는 공통 헬퍼.
     'with' 문을 사용하여 DB 연결과 해제를 안전하게 처리합니다.
+
+    business_days_only=True 면 주말 행(토·일 — collect_all 의 금요일 값
+    복제) 제외 → limit 이 "영업일 수" 의미를 가진다.
     """
+    bd = "AND strftime('%w', date) NOT IN ('0','6') " if business_days_only else ""
     try:
         with sqlite3.connect(DB_PATH) as con:
             cur = con.execute(
-                "SELECT value FROM market_indicators WHERE keyword=? ORDER BY date DESC LIMIT ?",
+                f"SELECT value FROM market_indicators WHERE keyword=? {bd}"
+                f"ORDER BY date DESC LIMIT ?",
                 (keyword, limit)
             )
             # 결과가 (value,) 형태의 튜플 리스트이므로 float만 추출
@@ -131,6 +136,29 @@ def _get_hysteresis(indicator: str) -> str:
         return row[0] if row else "INACTIVE"
     except Exception:
         return "INACTIVE"
+
+
+def _get_hysteresis_triggered_at(indicator: str) -> str | None:
+    """
+    현재 ACTIVE 구간의 격발일(YYYY-MM-DD) 반환.
+
+    save_hysteresis 는 INACTIVE→ACTIVE 전환일에만 triggered_at 을 기록하므로
+    가장 최근 non-null triggered_at = 현 구간의 시작일. 없으면 None.
+    (§4-3 60일 자동 만료 등 경과일 계산용 — v2026.06.12)
+    """
+    try:
+        con = sqlite3.connect(DB_PATH)
+        cur = con.execute(
+            "SELECT triggered_at FROM hysteresis_state "
+            "WHERE indicator=? AND triggered_at IS NOT NULL "
+            "ORDER BY date DESC LIMIT 1",
+            (indicator,)
+        )
+        row = cur.fetchone()
+        con.close()
+        return row[0] if row else None
+    except Exception:
+        return None
 
 
 def _get_current_holdings() -> dict:
@@ -1008,13 +1036,17 @@ def _qqq_sma200_consec_below_days() -> int:
     portfolio_etf QQQ 레코드를 최신부터 역순으로 훑어
     sma200_st에 '붕괴'가 포함된 연속일 수를 반환.
 
-    (거래일 기준 연속. 주말·공휴일 누락 감안)
+    v2026.06.12: 주말 행 제외 — collect_all 이 토·일에도 금요일 상태를 복제
+    저장하므로 행 개수 카운트는 달력일이 된다 (126행 ≈ 4.2개월에 "6개월"
+    조기 도달). 영업일 행만 세어 §4-A 모래시계 126거래일 의도와 일치시킴.
     """
     try:
         con = sqlite3.connect(DB_PATH)
         cur = con.execute("""
             SELECT date, sma200_st FROM portfolio_etf
-            WHERE ticker='QQQ' ORDER BY date DESC
+            WHERE ticker='QQQ'
+              AND strftime('%w', date) NOT IN ('0','6')
+            ORDER BY date DESC
         """)
         rows = cur.fetchall()
         con.close()
@@ -3035,9 +3067,15 @@ def _judge_layer0_vix_term() -> dict:
             return {"value": None, "triggered": 0, "days_inv": 0,
                      "reason": "매칭 실패"}
     current = hist[-1][1]
-    # 연속 일수 < 1.00
+    # 연속 일수 < 1.00 — 주말 행(금요일 값 복제)은 거르고 영업일만 카운트
+    # (v2026.06.12: "5거래일 연속" 의도 정합 — _count_settled_days 와 동일 규칙)
     days_inv = 0
-    for _, v in reversed(hist):
+    for d, v in reversed(hist):
+        try:
+            if date.fromisoformat(d).weekday() >= 5:
+                continue
+        except Exception:
+            pass
         if v < t["trigger"]:
             days_inv += 1
         else:
@@ -3217,6 +3255,10 @@ def _count_settled_days(keyword: str, condition_fn, max_days: int = 10) -> int:
     """
     최근 max_days 영업일 시계열 가져와서 condition_fn(value)==True 인
     *연속* 일수 반환 (최신부터 거꾸로). market_indicators 시계열 사용.
+
+    v2026.06.12: 주말 행 제외 — collect_all 이 토·일에도 금요일 값을 복제
+    저장하므로, 행 개수로 세면 금요일 전환이 월요일 아침에 "3일 안착"으로
+    오판된다 (실거래일 1일). strftime('%w') 0=일 / 6=토.
     """
     from database import get_connection as _gc
     con = _gc()
@@ -3224,6 +3266,7 @@ def _count_settled_days(keyword: str, condition_fn, max_days: int = 10) -> int:
         rows = con.execute("""
             SELECT date, value FROM market_indicators
             WHERE keyword=? AND value IS NOT NULL
+              AND strftime('%w', date) NOT IN ('0','6')
             ORDER BY date DESC LIMIT ?
         """, (keyword, max_days)).fetchall()
     except Exception:
@@ -3278,7 +3321,16 @@ def _judge_skew_divergence(skew: float | None, vix: float | None) -> dict:
 def _judge_vix_move_joint(vix: float | None, move: float | None) -> dict:
     """
     §4-3 VIX + MOVE Joint Defense Trigger (v2026.05.27).
-    VIX > 30 AND MOVE > 115 (3일 안착) → QLD 50% 축소 + 60일 SGOV 파킹
+    발동: VIX > 30 AND MOVE > 115 (3일 안착) → QLD 50% 축소 + 적립금 60일 SGOV 파킹
+
+    v2026.06.12 보강: **발동 후 상태 유지** (hysteresis 'VIX_MOVE_JOINT').
+    이전엔 무상태라 VIX가 30 아래로 내려가는 즉시 미발동 복귀 → "60일 파킹"
+    이 동작하지 않았다. 해제는 방법론 §4-3 의 두 경로만:
+      ① 조기 해제: VIX < 25 AND MOVE < 110 동시 충족
+      ② 60일 자동 만료 (격발일부터 달력일 기준 — 단, 발동 조건이 여전히
+         3일 안착 상태면 즉시 재격발이므로 유지로 처리)
+    상태 전이는 run_regime(save=True) 의 save_hysteresis 로만 영속된다
+    (Phase 14-⑤ 읽기/쓰기 분리 유지 — save=False 경로는 DB 쓰기 없음).
     """
     from config import VIX_MOVE_JOINT as T
     if vix is None or move is None:
@@ -3290,26 +3342,66 @@ def _judge_vix_move_joint(vix: float | None, move: float | None) -> dict:
     move_settled = _count_settled_days(
         "MOVE", lambda v: v > T["move_trigger"], max_days=10,
     )
-    active = (vix_settled >= T["settle_days"]
-              and move_settled >= T["settle_days"])
+    entry = (vix_settled >= T["settle_days"]
+             and move_settled >= T["settle_days"])
+
+    # ── 발동 중 상태 + 경과일 ──
+    prev_active = _get_hysteresis("VIX_MOVE_JOINT") == "ACTIVE"
+    triggered_at = _get_hysteresis_triggered_at("VIX_MOVE_JOINT") if prev_active else None
+    days_active = None
+    if triggered_at:
+        try:
+            days_active = (date.today() - date.fromisoformat(triggered_at)).days
+        except Exception:
+            days_active = None
+
+    release_reason = None
+    if prev_active:
+        early = (vix < T["vix_early_release"] and move < T["move_early_release"])
+        expired = (days_active is not None
+                   and days_active >= T["auto_release_days"])
+        if early:
+            active = False
+            release_reason = (f"조기 해제 — VIX {vix:.1f}<{T['vix_early_release']} "
+                              f"AND MOVE {move:.0f}<{T['move_early_release']}")
+        elif expired and not entry:
+            active = False
+            release_reason = f"60일 자동 만료 (경과 {days_active}일)"
+        else:
+            active = True   # 유지 (만료 시점에 발동 조건 지속이면 재무장 = 유지)
+    else:
+        active = entry
+
+    if active and prev_active:
+        d_txt = f"D+{days_active}/{T['auto_release_days']}" if days_active is not None else "경과일 불명"
+        label = (f"🔴 §4-3 유지 중 ({d_txt}) — VIX {vix:.1f}/MOVE {move:.0f} "
+                 f"/ 해제: VIX<{T['vix_early_release']}+MOVE<{T['move_early_release']} "
+                 f"또는 60일 만료")
+    elif active:
+        label = (f"🔴 §4-3 발동 — VIX {vix:.1f} 안착 {vix_settled}d + "
+                 f"MOVE {move:.0f} 안착 {move_settled}d / QLD 50% 축소")
+    elif release_reason:
+        label = f"🟢 §4-3 해제 — {release_reason} / §2-E 컷로스 상한 재평가"
+    else:
+        label = f"🟢 §4-3 미발동 — VIX {vix:.1f}/MOVE {move:.0f}"
 
     return {
-        "active":       1 if active else 0,
-        "vix":          vix,
-        "move":         move,
-        "vix_settled":  vix_settled,
-        "move_settled": move_settled,
-        "qld_reduce":   T["qld_reduce_pct"],
-        "label": (
-            f"🔴 §4-3 발동 — VIX {vix:.1f} 안착 {vix_settled}d + "
-            f"MOVE {move:.0f} 안착 {move_settled}d / QLD 50% 축소" if active else
-            f"🟢 §4-3 미발동 — VIX {vix:.1f}/MOVE {move:.0f}"
-        ),
+        "active":         1 if active else 0,
+        "vix":            vix,
+        "move":           move,
+        "vix_settled":    vix_settled,
+        "move_settled":   move_settled,
+        "qld_reduce":     T["qld_reduce_pct"],
+        "days_active":    days_active,
+        "release_reason": release_reason,
+        "label":          label,
         "action": [
             f"QLD 50% 즉시 축소 → SGOV 통합 풀",
             "적립금 60일 SGOV 파킹",
             "조기 해제: VIX<25 AND MOVE<110",
-        ] if active else [],
+        ] if active else (
+            ["§2-E 컷로스 상한 즉시 재평가 (§4-3 해제 직후)"] if release_reason else []
+        ),
     }
 
 
@@ -3393,12 +3485,10 @@ def _judge_panic_release(vix: float | None,
     if vix is None:
         return {"triggered": 0, "label": "데이터 부족"}
 
-    # ── 선행 패닉 전제: 최근 lookback 내 VIX 스파이크 OR 현재 깊은 MDD ──
-    vix_spike_days = _count_settled_days(  # 최근 며칠이나 VIX≥26 였나 (연속 무관, 존재 확인용)
-        "VIX", lambda v: v >= T["prior_vix_spike"], max_days=T["prior_lookback"],
-    )
-    # _count_settled_days 는 '최신부터 연속'이라, 스파이크 '존재' 확인엔 시계열 최댓값 사용
-    _vix_hist = _get_latest("VIX", T["prior_lookback"])
+    # ── 선행 패닉 전제: 최근 lookback 영업일 내 VIX 스파이크 OR 현재 깊은 MDD ──
+    # 스파이크 '존재' 확인은 시계열 최댓값 사용 (연속성 무관).
+    # business_days_only: 주말 행 제외 → prior_lookback 이 영업일 수로 동작.
+    _vix_hist = _get_latest("VIX", T["prior_lookback"], business_days_only=True)
     had_vix_spike = bool(_vix_hist) and max(_vix_hist) >= T["prior_vix_spike"]
     had_mdd = qqq_mdd is not None and qqq_mdd <= T["prior_mdd"]
     prior_panic = had_vix_spike or had_mdd
@@ -3646,6 +3736,9 @@ def run_regime(save: bool = True) -> dict:
     # ── ★ v2026.05.27 Phase 13-③: §4-2 SKEW Divergence + §4-3 VIX+MOVE Joint ──
     skew_divergence = _judge_skew_divergence(skew, vix)
     vix_move_joint  = _judge_vix_move_joint(vix, move)
+    # v2026.06.12: §4-3 상태 영속 — ACTIVE 전환일이 triggered_at 으로 기록되어
+    # 60일 자동 만료/조기 해제의 기준점이 된다 (save=True 시에만 저장).
+    hysteresis["VIX_MOVE_JOINT"] = "ACTIVE" if vix_move_joint["active"] else "INACTIVE"
 
     # ── ★ v2026.05.27 Phase 13-②: Crisis Type Classifier ──
     crisis_scenario = _classify_crisis_type(qqq_mdd)

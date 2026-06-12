@@ -73,6 +73,73 @@ def test_vix_move_joint_inactive(temp_db):
     assert regime._judge_vix_move_joint(31, 110)["active"] == 0
 
 
+def test_vix_move_joint_holds_until_release(temp_db):
+    """v2026.06.12: 발동 후 VIX<30 으로 내려가도 조기해제 조건 미충족이면 유지."""
+    temp_db.set_hysteresis("VIX_MOVE_JOINT", "ACTIVE", triggered_days_ago=10)
+    temp_db.add_series("VIX", [27, 26, 28])       # 발동 조건(>30) 아님
+    temp_db.add_series("MOVE", [112, 113, 114])   # 조기해제(<110) 아님
+    out = regime._judge_vix_move_joint(27, 112)
+    assert out["active"] == 1, out
+    assert out["days_active"] == 10
+    assert "유지 중" in out["label"]
+
+
+def test_vix_move_joint_early_release(temp_db):
+    """조기 해제: VIX<25 AND MOVE<110 동시 충족."""
+    temp_db.set_hysteresis("VIX_MOVE_JOINT", "ACTIVE", triggered_days_ago=10)
+    temp_db.add_series("VIX", [24, 26, 28])
+    temp_db.add_series("MOVE", [105, 112, 114])
+    out = regime._judge_vix_move_joint(24, 105)
+    assert out["active"] == 0, out
+    assert "조기 해제" in (out["release_reason"] or "")
+
+
+def test_vix_move_joint_auto_release_60d(temp_db):
+    """60일 자동 만료: 발동 조건 해소 + 경과 60일 이상 → 해제."""
+    temp_db.set_hysteresis("VIX_MOVE_JOINT", "ACTIVE", triggered_days_ago=61)
+    temp_db.add_series("VIX", [27, 26, 28])       # 조기해제 아님
+    temp_db.add_series("MOVE", [112, 113, 114])
+    out = regime._judge_vix_move_joint(27, 112)
+    assert out["active"] == 0, out
+    assert "자동 만료" in (out["release_reason"] or "")
+
+
+def test_vix_move_joint_rearm_when_still_settled(temp_db):
+    """60일 경과해도 발동 조건이 여전히 3일 안착이면 유지(재무장)."""
+    temp_db.set_hysteresis("VIX_MOVE_JOINT", "ACTIVE", triggered_days_ago=61)
+    temp_db.add_series("VIX", [33, 32, 31])
+    temp_db.add_series("MOVE", [120, 118, 117])
+    assert regime._judge_vix_move_joint(33, 120)["active"] == 1
+
+
+# ── 영업일 카운트 (v2026.06.12 주말 행 제외) ─────────────────────────────
+
+def test_settled_days_excludes_weekend_rows(temp_db):
+    """주말 행(금요일 값 복제)은 안착 일수에 포함되지 않는다."""
+    from datetime import date, timedelta
+    d = date.today()
+    while d.weekday() != 6:          # 가장 최근 일요일
+        d -= timedelta(days=1)
+    # 금·토·일 3행 시딩 (달력일 3일 = 영업일 1일)
+    for off in (0, 1, 2):
+        temp_db.add_indicator("VIX", 20, (d - timedelta(days=off)).isoformat())
+    assert regime._count_settled_days("VIX", lambda v: v < 26) == 1
+
+
+def test_sma200_consec_excludes_weekend_rows(temp_db):
+    """모래시계 SMA200 연속일 — 7달력일 연속 '붕괴' = 5영업일."""
+    from datetime import date, timedelta
+    today = date.today()
+    with temp_db.conn() as c:
+        for i in range(7):
+            c.execute(
+                "INSERT OR REPLACE INTO portfolio_etf(date,ticker,price,sma200_st) "
+                "VALUES(?,?,?,?)",
+                ((today - timedelta(days=i)).isoformat(), "QQQ", 100.0, "🔴 붕괴"),
+            )
+    assert regime._qqq_sma200_consec_below_days() == 5
+
+
 # ── 패닉 해소 격발 ──────────────────────────────────────────────────────
 
 def test_panic_release_normal(temp_db):

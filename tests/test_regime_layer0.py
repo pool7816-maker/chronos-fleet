@@ -57,6 +57,23 @@ def test_count_settled_days_breaks_immediately(temp_db):
     assert regime._count_settled_days("VIX", lambda v: v >= 10) == 0
 
 
+def test_layer0_vix_term_excludes_weekend_rows(temp_db):
+    """v2026.06.12: VIX 텀스트럭처 '5거래일 연속' — 주말 행은 카운트 제외.
+
+    금~일 3행 역전(<1.00) 시딩 → 영업일 1일이므로 미격발이어야 한다.
+    """
+    from datetime import date, timedelta
+    d = date.today()
+    while d.weekday() != 6:          # 가장 최근 일요일
+        d -= timedelta(days=1)
+    for off in (0, 1, 2):            # 일·토·금
+        temp_db.add_indicator("VIX_TERM_RATIO", 0.95,
+                               (d - timedelta(days=off)).isoformat())
+    out = regime._judge_layer0_vix_term()
+    assert out["days_inv"] == 1, out
+    assert out["triggered"] == 0
+
+
 def test_calc_mdd_52w(temp_db):
     """52주 고점 대비 현재 낙폭."""
     temp_db.add_etf_prices("SPY", [100, 120, 90])  # peak 120, 현재 90

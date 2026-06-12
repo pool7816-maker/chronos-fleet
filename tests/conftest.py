@@ -22,8 +22,18 @@ _BASE = date.today()
 
 
 def _dates_desc(n: int) -> list[str]:
-    """최신(=_BASE)부터 과거로 n개 날짜 (newest first)."""
-    return [(_BASE - timedelta(days=i)).isoformat() for i in range(n)]
+    """최신 영업일(주말 제외)부터 과거로 n개 날짜 (newest first).
+
+    v2026.06.12: _count_settled_days 등이 주말 행을 제외하므로
+    영업일만 시딩해야 '3일 안착' 시드가 요일과 무관하게 결정적이다.
+    """
+    out: list[str] = []
+    d = _BASE
+    while len(out) < n:
+        if d.weekday() < 5:
+            out.append(d.isoformat())
+        d -= timedelta(days=1)
+    return out
 
 
 class DBHelper:
@@ -83,6 +93,25 @@ class DBHelper:
                 c.execute(
                     "INSERT OR REPLACE INTO portfolio_etf(date,ticker,ret_1m,price) "
                     "VALUES(?,?,?,?)", (date_str, t, r, 100.0),
+                )
+
+    # ── hysteresis_state ────────────────────────────────
+    def set_hysteresis(self, indicator: str, state: str = "ACTIVE",
+                        triggered_days_ago: int = 0):
+        """§4-3 등 상태형 룰 시딩. 격발일(triggered_at) + 오늘자 상태 행."""
+        d_trig = (_BASE - timedelta(days=triggered_days_ago)).isoformat()
+        with self.conn() as c:
+            c.execute(
+                "INSERT OR REPLACE INTO hysteresis_state"
+                "(date,indicator,state,triggered_at) VALUES(?,?,?,?)",
+                (d_trig, indicator, state, d_trig),
+            )
+            if triggered_days_ago > 0:
+                # 오늘자 최신 행 (triggered_at NULL — 전환일에만 기록되는 실제 동작 재현)
+                c.execute(
+                    "INSERT OR REPLACE INTO hysteresis_state"
+                    "(date,indicator,state,triggered_at) VALUES(?,?,?,NULL)",
+                    (_BASE.isoformat(), indicator, state),
                 )
 
     # ── portfolio_holdings ──────────────────────────────
