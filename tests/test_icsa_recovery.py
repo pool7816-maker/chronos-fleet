@@ -5,7 +5,36 @@
 
 from backtest_icsa_recovery import (
     compute_recovery_signal, extract_episodes, summarize,
+    forward_return, mdd_at,
 )
+
+
+def _closes():
+    """QQQ 류 합성 종가 — 2020-01-01부터 300 거래일."""
+    import pandas as pd
+    idx = pd.bdate_range("2020-01-01", periods=300)
+    return pd.Series([100.0 + i * 0.1 for i in range(300)], index=idx)
+
+
+def test_forward_return_before_inception_is_none():
+    """상장 전 날짜 → None (첫 거래일 오매핑 방지 — 1968~1997 표 버그 수정)."""
+    assert forward_return(_closes(), "1980-01-01", 60) is None
+
+
+def test_forward_return_basic():
+    c = _closes()
+    out = forward_return(c, "2020-01-01", 60)
+    assert out == round((float(c.iloc[60]) / float(c.iloc[0]) - 1) * 100, 2)
+
+
+def test_mdd_at_deep_drawdown():
+    """고점 후 -20% 시점의 MDD 계산."""
+    import pandas as pd
+    idx = pd.bdate_range("2020-01-01", periods=100)
+    vals = [100.0] * 50 + [80.0] * 50          # -20% 하락 유지
+    c = pd.Series(vals, index=idx)
+    mdd = mdd_at(c, idx[70].strftime("%Y-%m-%d"))
+    assert mdd == -20.0
 
 
 def _weekly(values, start_year=2024):

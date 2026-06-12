@@ -74,15 +74,35 @@ def extract_episodes(signal: list[tuple[str, float, float, bool]]
 
 def forward_return(closes, start_date: str, n_days: int) -> float | None:
     """closes: pd.Series(DatetimeIndex). start 이후 첫 거래일 대비
-    +n_days 거래일 수익률 (%). 데이터 부족 시 None."""
+    +n_days 거래일 수익률 (%). 시계열 범위 밖(상장 전 포함)이면 None."""
     import pandas as pd
     ts = pd.Timestamp(start_date)
+    if ts < closes.index[0]:        # 상장 전 날짜 → 첫 거래일 오매핑 방지
+        return None
     idx = closes.index.searchsorted(ts)
     if idx >= len(closes) or idx + n_days >= len(closes):
         return None
     base = float(closes.iloc[idx])
     fwd = float(closes.iloc[idx + n_days])
     return round((fwd / base - 1) * 100, 2) if base else None
+
+
+def mdd_at(closes, start_date: str, window: int = 252) -> float | None:
+    """에피소드 시작 시점의 QQQ MDD (trailing 252거래일 고점 대비, %).
+
+    '딥바이 격발 중 가속 보조'라는 실제 용도의 표본(격발 시 MDD ≤ -10%)을
+    분리 집계하기 위함 — 평시 격발과 위기 중 격발은 성격이 다르다."""
+    import pandas as pd
+    ts = pd.Timestamp(start_date)
+    if ts < closes.index[0]:
+        return None
+    idx = closes.index.searchsorted(ts)
+    if idx >= len(closes) or idx < 1:
+        return None
+    lo = max(0, idx - window + 1)
+    peak = float(closes.iloc[lo:idx + 1].max())
+    cur = float(closes.iloc[idx])
+    return round((cur / peak - 1) * 100, 2) if peak else None
 
 
 def summarize(rows: list[dict], key: str) -> dict:
@@ -138,21 +158,26 @@ def main() -> int:
         if closes is not None:
             r["fwd60"] = forward_return(closes, ep["start"], 60)
             r["fwd120"] = forward_return(closes, ep["start"], 120)
+            r["mdd"] = mdd_at(closes, ep["start"])
         rows.append(r)
 
     print(f"{'시작':12s} {'종료':12s} {'4wMA':>9s} {'52w고점':>9s} "
-          f"{'+60d':>8s} {'+120d':>8s}")
+          f"{'MDD':>7s} {'+60d':>8s} {'+120d':>8s}")
     for r in rows:
         f60 = f"{r.get('fwd60'):+.1f}%" if r.get("fwd60") is not None else "—"
         f120 = f"{r.get('fwd120'):+.1f}%" if r.get("fwd120") is not None else "—"
+        mdd = f"{r.get('mdd'):+.1f}%" if r.get("mdd") is not None else "—"
         print(f"{r['start']:12s} {(r['end'] or '진행중'):12s} "
-              f"{r['ma4']:>9,.0f} {r['peak']:>9,.0f} {f60:>8s} {f120:>8s}")
+              f"{r['ma4']:>9,.0f} {r['peak']:>9,.0f} {mdd:>7s} {f60:>8s} {f120:>8s}")
 
-    # QQQ 상장(1999-03) 이후 + 2024~ 표본
+    # QQQ 상장(1999-03) 이후 + 2024~ 표본 + 딥바이 맥락(격발 시 MDD ≤ -10%)
     qqq_rows = [r for r in rows if r["start"] >= "1999-06-01"]
     recent = [r for r in rows if r["start"] >= "2024-01-01"]
+    deepbuy = [r for r in qqq_rows
+               if r.get("mdd") is not None and r["mdd"] <= -10.0]
     print("\n── 요약 ──")
-    for label, sample in [("전체(1999~)", qqq_rows), ("2024~ 표본", recent)]:
+    for label, sample in [("전체(1999~)", qqq_rows), ("2024~ 표본", recent),
+                           ("딥바이 맥락(MDD≤-10%)", deepbuy)]:
         s60, s120 = summarize(sample, "fwd60"), summarize(sample, "fwd120")
         if s60.get("n"):
             print(f"{label}: n={s60['n']} | +60d 승률 {s60['win_rate']}% "
@@ -168,7 +193,13 @@ def main() -> int:
         verdict = ("✅ 채택 후보 — 기어 가속 보조 신호로 검토 가능"
                    if false_rate <= 40 else
                    "⏸️ 채택 보류 — 오격발률 40% 초과 (설계 §18-④ 기준)")
-        print(f"\n오격발률(+60d 음수): {false_rate:.1f}% → {verdict}")
+        print(f"\n오격발률(+60d 음수, 전체): {false_rate:.1f}% → {verdict}")
+        d60 = summarize(deepbuy, "fwd60")
+        if d60.get("n"):
+            print(f"⚠️ 실사용 맥락 점검(격발 시 MDD≤-10%, n={d60['n']}): "
+                  f"+60d 승률 {d60['win_rate']}% — 테크 주도 약세장"
+                  f"(2002/2022형)에선 노동지표 회복이 무의미할 수 있음. "
+                  f"Crisis Type 1 한정 채택 검토 권장.")
     print("\n※ 룰 미연결 분석 도구 — 채택 결정은 사령관 검토 후 별도 Phase.")
     return 0
 
