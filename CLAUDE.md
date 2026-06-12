@@ -46,6 +46,9 @@
 - ❌ worktree 삭제 전 머지 확인 누락
 
 ### 최근 히스토리 참고
+- `f610290` Phase 18-④c — ICSA 회복 신호 정보성 표시 (백테 전, score 미연결) (2026-06-12)
+- `018a9ec` Phase 18-④b — backtest_icsa_recovery.py (MA 비상승 가드 포함)
+- `852c60d` Phase 18-④a — Layer 0 주간 윈도잉 수정 (_get_weekly_history, 백테 의도 복원)
 - `9b2f065` Phase 18-③ — 경기 사이클 국면 라벨러 cycle_phase.py (NH 프레임) (2026-06-12)
 - `1c84b33` Phase 18-② — 방향성 derived 5종 + FRED 관측 이력 backfill
 - `86a8a95` Phase 18-① — 동행지표 3종 수집 (INDPRO/RSAFS/TCU)

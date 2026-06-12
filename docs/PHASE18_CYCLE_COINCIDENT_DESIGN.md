@@ -125,17 +125,23 @@ classify_cycle_phase(lead, coin, lag):
 - regime.py 무수정 — run_regime 결과에 미포함 (대시보드/AI 페이지에서 직접 호출).
 - 검증: 룰 단위 테스트 (축 방향 조합 → 국면) + 2026-04 폭락 구간 수동 대조.
 
-### 18-④ — ICSA 회복 보조 신호 (보류 — 선행 조건 2개)
+### 18-④ — ICSA 회복 보조 신호 (④a/④b/④c 구현 완료 2026-06-12 — 룰화만 보류)
 
-1. **선행 ①**: Layer 0 주간 윈도잉 수정 — `_get_weekly_history(keyword)`
-   (ISO 주별 최신값 샘플링) 신설 후 `_judge_layer0_icsa`(4주MA·52주최저)/
-   `_judge_layer0_nfci`/`_judge_layer0_indeed`(`-52` YoY 인덱스) 교체.
-   기존 백테 임계가 주간 단위 기준이므로 이 수정이 곧 의도 복원.
-   ⚠️ test_regime_layer0 시딩이 일간 행 전제라 테스트 재작성 동반.
-2. **선행 ②**: 2024~ 표본 백테 — "ICSA 4주MA가 52주 고점 대비 -20%" 회복
-   신호의 오격발률 검증 (§29-B (마) 노동시장 룰화와 동일 기준).
-3. 통과 시 용도: 방향 아닌 **속도** — 딥바이 격발 중 이 신호 활성이면
-   기어 변속(scout→main) 한 박자 가속 보조. 격발 자체는 Layer 2 가격 유지.
+1. ✅ **④a 선행 ①**: `_get_weekly_history` (ISO 주별 최신값 샘플링) 신설 +
+   `_judge_layer0_icsa`(4주MA·52주최저) / `_judge_layer0_nfci`(연속 주수) /
+   `_judge_layer0_indeed`(-53 = 진짜 52주 전) 교체. collect_all 5-F 에
+   ICSA/NFCI 주간 60점 + Indeed 400점 관측 이력 backfill. 백테 임계의
+   주간 단위 의도 복원 (커밋 `852c60d`).
+2. ✅ **④b 백테 도구**: `backtest_icsa_recovery.py` — 에피소드 추출 +
+   QQQ +60/+120d 전방 수익률 + 2024~/전체 요약 + 오격발률 40% 판정.
+   ⚠️ 구현 중 발견·보정: 스파이크 *진입* 시점(고점 즉시 갱신 + MA 지연)
+   오격발 → **MA 비상승 가드** 추가 (커밋 `018a9ec`).
+   **실행은 사령관 PC**: `python -X utf8 backtest_icsa_recovery.py`
+3. ✅ **④c 정보성 표시**: `_judge_icsa_recovery` — Layer 0 매트릭스 🌱 행 +
+   09_ask 컨텍스트. **score/기어 미연결, "백테 전" 명시** (커밋 `f610290`).
+4. ⏸️ **룰화 (잔여)**: ④b 백테 결과(오격발률 ≤ 40%) 확인 후 사령관 결정 —
+   딥바이 격발 중 신호 활성 시 기어 변속(scout→main) 한 박자 가속 보조.
+   격발 자체는 Layer 2 가격 유지.
 
 ---
 
