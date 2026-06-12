@@ -224,7 +224,8 @@ def check_freshness(db_path: str | None):
 # FRED 관측일(observation date) 자체를 직접 확인해야 한다.
 # (series_id, 라벨, 허용 경과일 = 발표 주기 + 유예)
 _FRED_FRESHNESS_TARGETS = [
-    ("USSLIND",             "미국 경기선행지수(필라델피아 연준)", 75),
+    # USSLIND 는 v2026.06.13 적발·제거 (최종 관측 2020-02 — 첫 점검에서 발견)
+    ("INDPRO",              "산업생산지수 (성장축 교체 입력)",   75),
     ("CFNAI",               "Chicago Fed 국가활동지수",          75),
     ("FRBATLWGT3MMAUMHWGO", "애틀란타 임금 추적기",              75),
     ("IHLIDXUS",            "Indeed 고용 수요 지수",             30),

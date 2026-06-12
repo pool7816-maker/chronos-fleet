@@ -59,8 +59,10 @@ FRED_INDICATORS = [
     {"keyword": "PCE", "series": "PCEPI", "limit": 1, "label_kr": "PCE 물가지수"},
     # ── v4.1 신규 2순위 ────────────────────────
     {"keyword": "TEDRATE",   "series": "TEDRATE",        "limit": 1, "label_kr": "TED 스프레드"},
-    # Phase 18-⓪: 라벨 오기 수정 — USSLIND 는 필라델피아 연준 Leading Index (CB LEI 아님)
-    {"keyword": "USSLIND",   "series": "USSLIND",        "limit": 1, "label_kr": "미국 경기선행지수(필라델피아 연준)"},
+    # ❌ USSLIND 수집 중단 (v2026.06.13) — health_check FRED 관측 신선도가 적발:
+    #    최종 관측 2020-02-01 (필라델피아 연준 발표 중단). 6년 묵은 값이
+    #    성장 점수에 들어가던 것을 INDPRO_YOY 로 교체 (Phase 18-⓪ 설계 경로).
+    # {"keyword": "USSLIND",   "series": "USSLIND",        "limit": 1, "label_kr": "미국 경기선행지수(필라델피아 연준)"},
     {"keyword": "M2SL",      "series": "M2SL",           "limit": 1, "label_kr": "M2 통화량"},
     # ── v4.7 Phase 7① 임금 인플레 (월간) ────────
     # FRBATLWGT3MMAUMHWGO = Atlanta Fed Wage Growth Tracker, 3M MA, Unweighted Median Hourly Wage Growth, Overall
@@ -1010,9 +1012,8 @@ MACRO_THRESHOLDS = {
         "inversion": 0.0,   # 미만: 역전 (침체 선행)
         "normal":    0.5,   # 이상: 정상화
     },
-    "USSLIND": {
-        "consecutive_decline_months": 6,   # ⑧ 침체 확정 조건
-    },
+    # ❌ USSLIND — 발표 중단 (최종 관측 2020-02, v2026.06.13 수집 제외)
+    # "USSLIND": {"consecutive_decline_months": 6},
 }
 
 # ──────────────────────────────────────────────

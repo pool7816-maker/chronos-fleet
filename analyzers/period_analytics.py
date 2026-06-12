@@ -966,9 +966,11 @@ INDICATOR_SCORE_RULES = {
         "thresholds": [-10.0, 0.0, 10.0],
         "scores":     [-1.0, -0.3, +0.3, +1.0],
     },
-    "USSLIND": {
+    # v2026.06.13: USSLIND(발표 중단 — 최종 관측 2020-02, health_check 적발)
+    # → INDPRO_YOY 교체. 성장축에 동행지표 직접 편입 (Phase 18-⓪ 설계 경로)
+    "INDPRO_YOY": {
         "axis": "growth", "weight": 0.15, "inverse": False,
-        "thresholds": [-1.0, 0.5, 1.5],   # CB LEI 일반 범위
+        "thresholds": [0.0, 1.0, 2.5],    # 산업생산 YoY %: <0 수축 / 완만 / 정상 / 강한 확장
         "scores":     [-1.0, -0.3, +0.3, +1.0],
     },
     "ICSA": {
