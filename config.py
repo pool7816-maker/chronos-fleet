@@ -688,6 +688,17 @@ ACCUMULATION_SPLIT = {
     "rank2_pct": 0.30,
 }
 
+# Phase 19-④ (v2026.06.12) — 스마트 적립 미리보기 (Phase 16 §33 A+B 구현)
+# ⚠️ mode="momentum" 고정 — 현행 70/30 룰 무변경, 정보성 미리보기 전용.
+#    전환은 가격 데이터 252일 축적(≈2027-04) 후 실측 괴리 검토 + 사령관 결정.
+SMART_ACCUMULATION = {
+    "mode":        "momentum",   # 현행 고정 (preview 만 계산)
+    "vol_window":  63,           # 변동성 역가중 윈도우 (거래일)
+    "corr_window": 60,           # 1위와의 상관 윈도우 (거래일)
+    "lambda_corr": 3.0,          # 상관 페널티 강도 (%p — Phase 16 설계 원안)
+    "min_days":    60,           # 미만 시 미리보기 미표시
+}
+
 CUTLOSS_THRESHOLDS = {
     # 평시 모드 (Annex D 신호등 = Green): QQQ 60/120일선 컷로스
     "peacetime": {

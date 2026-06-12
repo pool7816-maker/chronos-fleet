@@ -3609,6 +3609,134 @@ def _compute_accumulation_split(holdings: dict) -> dict:
     }
 
 
+def _get_price_series(ticker: str, days: int = 90) -> dict[str, float]:
+    """portfolio_etf 일별 종가 {date: price} — 주말 행 제외 (Phase 19-④)."""
+    try:
+        with sqlite3.connect(DB_PATH) as con:
+            rows = con.execute("""
+                SELECT date, price FROM portfolio_etf
+                WHERE ticker=? AND price IS NOT NULL
+                  AND strftime('%w', date) NOT IN ('0','6')
+                  AND date >= date('now', ?)
+                ORDER BY date ASC
+            """, (ticker, f"-{days + 40} days")).fetchall()
+        return {d: float(p) for d, p in rows}
+    except Exception:
+        return {}
+
+
+def _compute_smart_split_preview(holdings: dict) -> dict:
+    """Phase 19-④ — 스마트 적립 미리보기 (Phase 16 §33 A+B, **정보성**).
+
+    현행 _compute_accumulation_split(70/30 모멘텀)은 무변경.
+    A 변동성 역가중: 비율 = (1/vol₁):(1/vol₂) 정규화
+    B 상관 페널티: 2위 = argmax( ret_1m − λ × max(0, corr(1위, 후보)) )
+    데이터 < min_days(60거래일) 면 미표시. 룰 전환은 252일 후 사령관 결정.
+    """
+    from config import SMART_ACCUMULATION as SA, PORTFOLIO_TICKERS
+    from database import get_connection as _gc
+
+    base = _compute_accumulation_split(holdings)
+    if not base.get("available"):
+        return {"available": False, "reason": base.get("reason", "후보 없음")}
+    rank1 = base["rank1"]["ticker"]
+
+    # 후보 + ret_1m (base 와 동일 기준 재조회)
+    core = [p["ticker"] for p in PORTFOLIO_TICKERS if p.get("weight", 0) > 0]
+    max_map = {p["ticker"]: p.get("max", 0.40) * 100 for p in PORTFOLIO_TICKERS
+               if p.get("weight", 0) > 0}
+    con = _gc()
+    try:
+        rows = con.execute("""
+            SELECT ticker, ret_1m FROM portfolio_etf
+            WHERE date=(SELECT MAX(date) FROM portfolio_etf)
+            AND ticker IN ({}) AND ret_1m IS NOT NULL
+        """.format(",".join(["?"] * len(core))), core).fetchall()
+    except Exception:
+        rows = []
+    finally:
+        con.close()
+    ret_map = {t: r for t, r in rows
+               if holdings.get(t, 0) < max_map.get(t, 100)}
+    if rank1 not in ret_map or len(ret_map) < 2:
+        return {"available": False, "reason": "후보 부족"}
+
+    # 가격 시계열 → 일별 수익률 (날짜 정렬 — 자산 간 상관용)
+    series = {t: _get_price_series(t) for t in ret_map}
+
+    def _rets_on(dates: list[str], s: dict) -> list[float]:
+        out = []
+        for i in range(1, len(dates)):
+            p0, p1 = s.get(dates[i - 1]), s.get(dates[i])
+            out.append((p1 / p0 - 1) if (p0 and p1) else 0.0)
+        return out
+
+    def _vol(t: str) -> float | None:
+        ds = sorted(series[t].keys())[-(SA["vol_window"] + 1):]
+        if len(ds) < SA["min_days"]:
+            return None
+        rets = _rets_on(ds, series[t])
+        n = len(rets)
+        mu = sum(rets) / n
+        var = sum((r - mu) ** 2 for r in rets) / n
+        return (var ** 0.5) * (252 ** 0.5)
+
+    def _corr_with_rank1(t: str) -> float | None:
+        common = sorted(set(series[rank1]) & set(series[t]))[-(SA["corr_window"] + 1):]
+        if len(common) < SA["min_days"]:
+            return None
+        a = _rets_on(common, series[rank1])
+        b = _rets_on(common, series[t])
+        n = len(a)
+        ma, mb = sum(a) / n, sum(b) / n
+        cov = sum((x - ma) * (y - mb) for x, y in zip(a, b)) / n
+        sa_ = (sum((x - ma) ** 2 for x in a) / n) ** 0.5
+        sb_ = (sum((y - mb) ** 2 for y in b) / n) ** 0.5
+        return cov / (sa_ * sb_) if sa_ and sb_ else None
+
+    vol1 = _vol(rank1)
+    if vol1 is None:
+        n_have = len(series.get(rank1, {}))
+        return {"available": False,
+                "reason": f"가격 이력 부족 ({n_have}/{SA['min_days']}일)"}
+
+    # B — 상관 페널티로 2위 선정
+    cand2 = []
+    for t, ret in ret_map.items():
+        if t == rank1:
+            continue
+        corr = _corr_with_rank1(t)
+        v = _vol(t)
+        if corr is None or v is None:
+            continue
+        adjusted = ret - SA["lambda_corr"] * max(0.0, corr)
+        cand2.append((t, ret, corr, v, adjusted))
+    if not cand2:
+        return {"available": False, "reason": "2위 후보 데이터 부족"}
+    cand2.sort(key=lambda x: -x[4])
+    t2, ret2, corr2, vol2, _adj = cand2[0]
+
+    # A — 변동성 역가중
+    w1 = (1 / vol1) / ((1 / vol1) + (1 / vol2))
+    w2 = 1 - w1
+
+    base_r2 = (base.get("rank2") or {}).get("ticker")
+    differs = (t2 != base_r2) or abs(w1 - 0.70) > 0.05
+    note_parts = []
+    if t2 != base_r2 and base_r2:
+        note_parts.append(f"2위 상이 ({base_r2}→{t2}, corr {corr2:+.2f} 페널티)")
+    if abs(w1 - 0.70) > 0.05:
+        note_parts.append(f"비율 {w1*100:.0f}/{w2*100:.0f} (변동성 역가중)")
+    return {
+        "available": True,
+        "rank1": {"ticker": rank1, "pct": round(w1, 2), "vol": round(vol1, 3)},
+        "rank2": {"ticker": t2, "pct": round(w2, 2), "vol": round(vol2, 3),
+                   "corr_with_rank1": round(corr2, 2)},
+        "differs_from_current": differs,
+        "note": " · ".join(note_parts) if note_parts else "현행 70/30과 유사",
+    }
+
+
 def _judge_panic_release(vix: float | None,
                            qqq_mdd: float | None) -> dict:
     """
@@ -3890,6 +4018,11 @@ def run_regime(save: bool = True) -> dict:
 
     # ── ★ v2026.05.27 Phase 13-⑥: §2-A Step 1 70/30 분산 적립 ──
     accumulation_split = _compute_accumulation_split(holdings)
+    # Phase 19-④ — 스마트 미리보기 (정보성 — 현행 70/30 무변경)
+    try:
+        smart_split_preview = _compute_smart_split_preview(holdings)
+    except Exception as _sp_e:
+        smart_split_preview = {"available": False, "reason": f"계산 실패: {_sp_e}"}
     # scenario_log 저장 (시나리오 신규 진입/전환 시; save=False 면 생략)
     try:
         if save and crisis_scenario.get("type"):
@@ -4162,6 +4295,7 @@ def run_regime(save: bool = True) -> dict:
         "panic_release":     panic_release,      # §1 2순위 패닉 해소
         "golden_signal":     golden_signal,      # §2-D 위기 알파 골든
         "accumulation_split": accumulation_split,  # §2-A Step 1 70/30
+        "smart_split_preview": smart_split_preview,  # Phase 19-④ 정보성 미리보기
         "mdd_alert":         mdd_alert,          # ★ v4.0 (-15% 경보)
         "data_quality":      data_quality,       # Phase 19-① 신뢰도 게이트
         "action_items":      action_items,

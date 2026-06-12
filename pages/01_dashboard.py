@@ -680,6 +680,17 @@ def _render_accumulation_panel(regime: dict):
     elif accu.get("reason"):
         st.caption(f"💰 적립 분산: {accu['reason']}")
 
+    # Phase 19-④ — 스마트 미리보기 (정보성 · 미적용 — 252일 축적 후 전환 결정)
+    sp = regime.get("smart_split_preview") or {}
+    if sp.get("available"):
+        _sp1, _sp2 = sp["rank1"], sp["rank2"]
+        st.caption(
+            f"🧪 스마트 미리보기(정보성·미적용): "
+            f"1위 {_sp1['ticker']} {_sp1['pct']*100:.0f}% / "
+            f"2위 {_sp2['ticker']} {_sp2['pct']*100:.0f}% — {sp.get('note', '')}")
+    elif sp.get("reason"):
+        st.caption(f"🧪 스마트 미리보기: {sp['reason']}")
+
 
 # ════════════════════════════════════════════════════════════════════
 # (v2026.05.01 Phase 9-⑧) 누적 회고 문서 패널
