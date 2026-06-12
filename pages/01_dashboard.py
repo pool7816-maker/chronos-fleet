@@ -1177,6 +1177,21 @@ with tab_now:
         _qld_cap_pct, _qld_cap_why = 30.0, "컷로스 1차"
     _qld_cap_str = f"{_qld_cap_pct:.0f}% ({_qld_cap_why})"
 
+    # Phase 19-②: 실질 위험노출 1줄 (모델 가정 — config.EXPOSURE_FACTORS)
+    _exp_html = ""
+    try:
+        from analyzers.exposure import compute_exposure
+        _exp = compute_exposure()
+        if _exp.get("available"):
+            _exp_html = (
+                f'<p style="margin:4px 0 0; font-size:13px; opacity:0.85">'
+                f'⚖️ 실질 주식β <b>{_exp["equity_beta"]:.2f}</b> &nbsp;·&nbsp; '
+                f'총노출 <b>{_exp["gross"]:.2f}x</b> &nbsp;·&nbsp; '
+                f'듀레이션 <b>{_exp["duration_yr"]:.1f}yr</b> &nbsp;·&nbsp; '
+                f'탄약 <b>{_exp["cash_pct"]:.0f}%</b></p>')
+    except Exception:
+        pass
+
     st.markdown(f"""
     <div style="background:{bg}; color:{fg}; padding:18px 22px; border-radius:12px; margin-bottom:10px;">
         <h2 style="margin:0">{label}</h2>
@@ -1192,6 +1207,7 @@ with tab_now:
         <hr style="border:none; border-top:1px solid {fg}; opacity:0.25; margin:10px 0">
         <p style="margin:0; font-size:14px">🎯 <b>다음 행동:</b> {_act_summary}</p>
         <p style="margin:4px 0 0; font-size:13px; opacity:0.85">⚡ <b>임박 격발:</b> {_imminent}</p>
+        {_exp_html}
     </div>
     """, unsafe_allow_html=True)
 
@@ -1664,6 +1680,36 @@ with tab_now:
             st.info(sb["label"])
         else:
             st.success(sb["label"])
+
+    # ── Phase 19-②: 실질 위험노출 상세 (모델 가정 — 격발 룰 미연결) ──
+    with st.expander("⚖️ 실질 위험노출 (모델 가정 — 정적 팩터)", expanded=False):
+        try:
+            from analyzers.exposure import compute_exposure as _ce, \
+                fleet_volatility_63d as _fv
+            _exp2 = _ce()
+            if _exp2.get("available"):
+                _ec = st.columns(4)
+                _ec[0].metric("실질 주식 β", f"{_exp2['equity_beta']:.2f}")
+                _ec[1].metric("총노출 (gross)", f"{_exp2['gross']:.2f}x")
+                _ec[2].metric("듀레이션 기여", f"{_exp2['duration_yr']:.1f}yr")
+                _ec[3].metric("현금성 탄약", f"{_exp2['cash_pct']:.1f}%")
+                _ec2 = st.columns(4)
+                _ec2[0].metric("금 노출", f"{_exp2['gold_pct']:.1f}%")
+                _ec2[1].metric("추세추종 노출", f"{_exp2['trend_pct']:.1f}%")
+                _vol63 = _fv()
+                _ec2[2].metric("63d 변동성(연율)",
+                               f"{_vol63:.1f}%" if _vol63 is not None else "축적 중")
+                _ec2[3].metric("기준일", _exp2.get("asof") or "—")
+                if _exp2.get("unknown_tickers"):
+                    st.caption("β1.0 보수 폴백(미등록 위성): "
+                               + ", ".join(_exp2["unknown_tickers"]))
+                st.caption("※ config.EXPOSURE_FACTORS 정적 추정 — 격발 룰 미연결. "
+                           "명목 비중이 아니라 '지금 실제로 얼마나 공격적인가'를 본다.")
+            else:
+                st.caption(f"노출 계산 불가: {_exp2.get('reason', '')}")
+        except Exception as _ee:
+            st.caption(f"노출 패널 오류: {_ee}")
+    st.markdown("---")
 
     # ── 리스크 패널 발동 판정 → 발동된 것만 expander 밖에 경고 노출 ──
     _risk_alerts = []
