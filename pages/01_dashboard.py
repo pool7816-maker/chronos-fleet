@@ -2165,6 +2165,21 @@ with tab_now:
                 with _c:
                     st.markdown(_macro_card(_l, _v, _f, _st, _s), unsafe_allow_html=True)
             st.markdown("<div style='margin-top:6px'></div>", unsafe_allow_html=True)
+
+        # ── 동행지표 (Phase 18-① — NH 프레임 동행축) ──
+        st.subheader("🏭 동행지표")
+        _coin_rows = [
+            ("산업생산지수", _g("INDPRO"), "{:.1f}", "na", "레벨 — YoY 필요"),
+            ("소매판매", _g("RSAFS"), "{:,.0f}", "na", "백만$ 레벨 — YoY 필요"),
+            ("설비가동률", _g("TCU"), "{:.1f}%",
+             _band_two(_g("TCU"), 77, 75, 81, 83), "정상 77~81 / <75 침체권 / >83 과열"),
+        ]
+        _cs = st.columns(4)
+        for _c, (_l, _v, _f, _st, _s) in zip(_cs, _coin_rows):
+            with _c:
+                st.markdown(_macro_card(_l, _v, _f, _st, _s), unsafe_allow_html=True)
+        st.markdown("<div style='margin-top:6px'></div>", unsafe_allow_html=True)
+
         st.caption("※ 참고용 (레짐 룰 미연결). 색상 임계는 표준값이며 절대 기준 아님. "
                    "회색(누적/레벨 지표)은 전월대비·YoY로 봐야 의미 있음.")
         st.markdown("---")

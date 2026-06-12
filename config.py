@@ -98,6 +98,12 @@ FRED_INDICATORS = [
     {"keyword": "AVG_HOURLY_EARN", "series": "CES0500000003", "limit": 2, "label_kr": "시간당 평균임금($)"},
     {"keyword": "JOLTS_OPENINGS",  "series": "JTSJOL",        "limit": 2, "label_kr": "JOLTS 구인건수(천건)"},
     {"keyword": "CONT_CLAIMS",     "series": "CCSA",          "limit": 5, "label_kr": "연속 실업급여 청구"},
+    # ── Phase 18-① 동행지표 (NH 프레임 동행축 — 수집 + 카드, 레짐 룰 미연결) ──
+    # NBER 동행 4종 중 고용은 위 5종이 커버 → 산업생산/실질판매/가동률 3종.
+    # BOPGSTB(무역수지)는 동행성 약 + 노이즈 커서 제외 (Phase 18 설계 §1).
+    {"keyword": "INDPRO", "series": "INDPRO", "limit": 2, "label_kr": "산업생산지수"},
+    {"keyword": "RSAFS",  "series": "RSAFS",  "limit": 2, "label_kr": "소매판매(백만$)"},
+    {"keyword": "TCU",    "series": "TCU",    "limit": 2, "label_kr": "설비가동률(%)"},
 ]
 
 # ──────────────────────────────────────────────
