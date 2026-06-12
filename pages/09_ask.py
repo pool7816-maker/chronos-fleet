@@ -99,7 +99,9 @@ def _build_system_context() -> str:
         f"  · ICSA: {l0.get('icsa', {}).get('reason', '—')}\n"
         f"  · NFCI: {l0.get('nfci', {}).get('reason', '—')}\n"
         f"  · VIX텀: {l0.get('vix_term', {}).get('reason', '—')}\n"
-        f"  · Indeed: {l0.get('indeed', {}).get('reason', '—')}"
+        f"  · Indeed: {l0.get('indeed', {}).get('reason', '—')}\n"
+        f"  · 🌱 ICSA 회복(정보성·백테 전): "
+        f"{(l0.get('recovery') or {}).get('reason', '—')}"
     )
     parts.append(f"[Layer 1] {l1.get('label', '—')}")
 

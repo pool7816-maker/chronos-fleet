@@ -536,6 +536,9 @@ LAYER0_THRESHOLDS = {
         "trigger_abs": 260_000,   # AND 절대값 ≥ 260K
         "release_pct": 0.08,      # 52주 최저 대비 +8% 이하 (해제)
         "release_abs": 240_000,   # AND 절대값 ≤ 240K
+        # Phase 18-④c: 회복 신호 (8-Phase ① 트리거 발췌) — ⚠️ 정보성 표시만,
+        # 격발 점수/기어 미연결. 룰화는 backtest_icsa_recovery.py 통과 후 별도 결정.
+        "recovery_drop_pct": 0.20,   # 4주 MA ≤ 52주 고점 × (1-0.20) + MA 비상승
     },
     # ② NFCI Leverage (Chicago Fed)
     "nfci_leverage": {

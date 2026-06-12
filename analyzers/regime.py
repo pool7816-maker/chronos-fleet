@@ -3152,6 +3152,35 @@ def _judge_layer0_indeed() -> dict:
     }
 
 
+def _judge_icsa_recovery() -> dict:
+    """ICSA 회복 신호 (Phase 18-④c) — ⚠️ 정보성. 격발 점수/기어 미연결.
+
+    4주 MA ≤ 52주 고점 × (1 - 20%) AND 4주 MA 비상승 (직전 주 대비).
+    MA 비상승 가드: 스파이크 진입 시점(고점 즉시 갱신 + MA 지연) 오격발 차단.
+    룰화(기어 가속 보조)는 backtest_icsa_recovery.py 검증 통과 후 별도 결정.
+    """
+    from config import LAYER0_THRESHOLDS
+    drop = LAYER0_THRESHOLDS["icsa"].get("recovery_drop_pct", 0.20)
+    hist = _get_weekly_history("ICSA", weeks=60)
+    if len(hist) < 53:
+        return {"active": 0, "reason": f"데이터 부족 ({len(hist)}/53주)"}
+    values = [v for _, v in hist]
+    ma4      = sum(values[-4:]) / 4
+    ma4_prev = sum(values[-5:-1]) / 4
+    peak52   = max(values[-52:])
+    declining = ma4 <= ma4_prev
+    active = 1 if (peak52 > 0 and ma4 <= peak52 * (1 - drop)
+                   and declining) else 0
+    return {
+        "active":  active,
+        "ma4":     round(ma4, 0),
+        "peak52":  round(peak52, 0),
+        "reason": (f"4w MA {ma4:.0f} / 52w 고점 {peak52:.0f} "
+                   f"({(ma4 / peak52 - 1) * 100:+.1f}%"
+                   + ("" if declining else ", MA 상승 중") + ")"),
+    }
+
+
 def _judge_layer0_early_warning() -> dict:
     """Annex D Layer 0 종합 — 4지표 매트릭스 + 활성 여부."""
     from config import LAYER0_THRESHOLDS
@@ -3167,6 +3196,8 @@ def _judge_layer0_early_warning() -> dict:
         "nfci":     nfci,
         "vix_term": vix_t,
         "indeed":   indeed,
+        # Phase 18-④c — 역방향(회복) 정보성 신호. score 미포함 (백테 전).
+        "recovery": _judge_icsa_recovery(),
         "score":    score,
         "active":   active,
         "label":    ("🟡 활성" if active else "🟢 비활성")
