@@ -597,14 +597,14 @@ def _render_phase13_panel(regime: dict):
       🎯 Crisis Type Classifier (Type 1/2/3)
       🟡 §4-2 SKEW Divergence / 🔴 §4-3 VIX+MOVE Joint Defense
       ⚡ 위기 알파 골든 시그널 / 🟢 패닉 해소 격발
-      💰 §2-A Step 1 70/30 분산 적립
+    (💰 70/30 적립 지시서는 _render_accumulation_panel 로 분리 —
+     v2026.06.12 매매 지시서가 둘 사이에 오도록 배치 변경)
     """
     cs = regime.get("crisis_scenario") or {}
     sd = regime.get("skew_divergence") or {}
     vm = regime.get("vix_move_joint") or {}
     gs = regime.get("golden_signal") or {}
     pr = regime.get("panic_release") or {}
-    accu = regime.get("accumulation_split") or {}
 
     st.markdown("### 🎯 Crisis Type + SKEW/MOVE 방어 + 골든 시그널")
 
@@ -657,7 +657,10 @@ def _render_phase13_panel(regime: dict):
         else:
             st.caption(f"VIX+MOVE 동시방어: {vm.get('label', '—')}")
 
-    # ── 70/30 분산 적립 ──
+
+def _render_accumulation_panel(regime: dict):
+    """💰 §2-A Step 1 70/30 분산 적립 지시서 (Phase 13에서 분리 — v2026.06.12)."""
+    accu = regime.get("accumulation_split") or {}
     if accu.get("available"):
         st.markdown("#### 💰 적립 지시서 (70/30 분산)")
         r1 = accu.get("rank1") or {}
@@ -1202,6 +1205,75 @@ with tab_now:
         _render_phase13_panel(regime)
     except Exception as _pe:
         st.error(f"Phase 13 패널 오류: {_pe}")
+
+    # ══════════════════════════════════════════════
+    # 📋 매매 지시서 + 이행 체크박스 → 04_trades 연동
+    # (v2026.06.12 — Crisis Type 패널 아래 / 💰 적립 지시서 위로 이동)
+    # ══════════════════════════════════════════════
+
+    st.subheader("📋 매매 지시서")
+
+    for i, item in enumerate(action_items):
+        action  = item.get("action", "")
+        ticker  = item.get("ticker", "")
+        reason  = item.get("reason", "")
+        t_pct   = item.get("target_pct")
+        c_pct   = item.get("current_pct")
+        weapon  = item.get("weapon", "")
+
+        icon = {"BUY": "🟢", "SELL": "🔴", "WATCH": "🟡", "HOLD": "⚪"}.get(action, "")
+        label_str = f"{icon} **[{action}] {ticker}**"
+        if c_pct is not None and t_pct is not None:
+            label_str += f"  {c_pct:.1f}% → {t_pct:.1f}%"
+        if weapon:
+            label_str += f"  (무기: {weapon})"
+
+        col1, col2 = st.columns([7, 1])
+        with col1:
+            st.markdown(f"{label_str}  \n{reason}")
+        with col2:
+            # BUY/SELL은 매매 달력 연동, WATCH/HOLD는 확인 체크만
+            if action in ("BUY", "SELL") and ticker not in ("ALL", "수익권자산", "방어자산", "SEMI"):
+                key = f"action_check_{i}"
+                if key not in st.session_state:
+                    st.session_state[key] = False
+                checked = st.checkbox("준비", key=key)
+                if checked:
+                    # gear 키워드 포함해서 session_state에 예약만 해둠
+                    gear_keyword = ""
+                    if "선발대" in reason:
+                        gear_keyword = " [scout]"
+                    elif "본대 1차" in reason:
+                        gear_keyword = " [main_qqq]"
+                    elif "본대 2차" in reason:
+                        gear_keyword = " [main_qld]"
+                    # 매매 달력 pre-fill 세팅
+                    st.session_state["trade_prefill"] = {
+                        "ticker":       ticker,
+                        "action":       action,
+                        "regime_label": label,
+                        "vix":          f"{vix:.2f}" if vix else "N/A",
+                        "qqq_mdd":      f"{qqq_mdd*100:.1f}%" if qqq_mdd else "N/A",
+                        "gear_memo":    reason + gear_keyword,  # ← 달력에서 저장할 memo
+                    }
+                    st.warning("📝 매매 달력에서 실제 매수/매도를 기록해야 완료됩니다")
+                    st.page_link("pages/04_trades.py", label="📅 매매 달력으로 이동 →")
+            else:
+                # WATCH/HOLD는 단순 확인 체크
+                key = f"action_check_{i}"
+                if key not in st.session_state:
+                    st.session_state[key] = False
+                checked = st.checkbox("확인", key=key)
+                if checked and not st.session_state.get(f"action_logged_{i}"):
+                    save_action_log(today_str, f"{action} {ticker}", executed=1, memo=reason)
+                    st.session_state[f"action_logged_{i}"] = True
+                    st.success("✅ 확인 완료")
+
+    # 💰 적립 지시서 (70/30) — 매매 지시서 바로 아래
+    try:
+        _render_accumulation_panel(regime)
+    except Exception as _ace:
+        st.error(f"적립 지시서 패널 오류: {_ace}")
     st.markdown("---")
 
     st.markdown("### 🛰️ 4분면 매크로 좌표 (현재 시점)")
@@ -2377,70 +2449,7 @@ with tab_now:
             )
 
     st.markdown("---")
-
-    # ══════════════════════════════════════════════
-    # ⑬ 매매 지시서 + 이행 체크박스 → 04_trades 연동
-    # ══════════════════════════════════════════════
-
-    st.subheader("📋 매매 지시서")
-
-    for i, item in enumerate(action_items):
-        action  = item.get("action", "")
-        ticker  = item.get("ticker", "")
-        reason  = item.get("reason", "")
-        t_pct   = item.get("target_pct")
-        c_pct   = item.get("current_pct")
-        weapon  = item.get("weapon", "")
-
-        icon = {"BUY": "🟢", "SELL": "🔴", "WATCH": "🟡", "HOLD": "⚪"}.get(action, "")
-        label_str = f"{icon} **[{action}] {ticker}**"
-        if c_pct is not None and t_pct is not None:
-            label_str += f"  {c_pct:.1f}% → {t_pct:.1f}%"
-        if weapon:
-            label_str += f"  (무기: {weapon})"
-
-        col1, col2 = st.columns([7, 1])
-        with col1:
-            st.markdown(f"{label_str}  \n{reason}")
-        with col2:
-            # BUY/SELL은 매매 달력 연동, WATCH/HOLD는 확인 체크만
-            if action in ("BUY", "SELL") and ticker not in ("ALL", "수익권자산", "방어자산", "SEMI"):
-                key = f"action_check_{i}"
-                if key not in st.session_state:
-                    st.session_state[key] = False
-                checked = st.checkbox("준비", key=key)
-                if checked:
-                    # gear 키워드 포함해서 session_state에 예약만 해둠
-                    gear_keyword = ""
-                    if "선발대" in reason:
-                        gear_keyword = " [scout]"
-                    elif "본대 1차" in reason:
-                        gear_keyword = " [main_qqq]"
-                    elif "본대 2차" in reason:
-                        gear_keyword = " [main_qld]"
-                    # 매매 달력 pre-fill 세팅
-                    st.session_state["trade_prefill"] = {
-                        "ticker":       ticker,
-                        "action":       action,
-                        "regime_label": label,
-                        "vix":          f"{vix:.2f}" if vix else "N/A",
-                        "qqq_mdd":      f"{qqq_mdd*100:.1f}%" if qqq_mdd else "N/A",
-                        "gear_memo":    reason + gear_keyword,  # ← 달력에서 저장할 memo
-                    }
-                    st.warning("📝 매매 달력에서 실제 매수/매도를 기록해야 완료됩니다")
-                    st.page_link("pages/04_trades.py", label="📅 매매 달력으로 이동 →")
-            else:
-                # WATCH/HOLD는 단순 확인 체크
-                key = f"action_check_{i}"
-                if key not in st.session_state:
-                    st.session_state[key] = False
-                checked = st.checkbox("확인", key=key)
-                if checked and not st.session_state.get(f"action_logged_{i}"):
-                    save_action_log(today_str, f"{action} {ticker}", executed=1, memo=reason)
-                    st.session_state[f"action_logged_{i}"] = True
-                    st.success("✅ 확인 완료")
-
-    st.markdown("---")
+    # (⑬ 매매 지시서는 v2026.06.12 — Crisis Type 패널 아래 / 적립 지시서 위로 이동)
 
     with st.expander("📊 원시 시장자료 — 시장지표 / QQQ SMA / 포트폴리오 ETF 현황", expanded=False):
         # ══════════════════════════════════════════════
