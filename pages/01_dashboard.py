@@ -1140,6 +1140,11 @@ with tab_now:
         if len(action_items) > 1:
             _act_summary += f"  외 {len(action_items)-1}건"
 
+    # Phase 19-①: 신뢰도 게이트 — blocked 면 다음 행동을 게이트 메시지로 교체
+    _dq = regime.get("data_quality") or {}
+    if _dq.get("level") == "blocked":
+        _act_summary = _dq.get("label", "🚫 데이터 신뢰도 차단 — 수동 확인 필수")
+
     # 임박 격발 1줄 (다음 행동까지 남은 조건 — 미충족 중 첫 항목)
     _consec = regime.get("qqq_sma20_days", 0)
     _imminent = "없음"
@@ -1213,6 +1218,16 @@ with tab_now:
     # ══════════════════════════════════════════════
 
     st.subheader("📋 매매 지시서")
+
+    # Phase 19-① 데이터 신뢰도 게이트 배너 — 지시 차단이 아닌 수동 확인 강제
+    _dq_gate = regime.get("data_quality") or {}
+    _dq_level = _dq_gate.get("level", "ok")
+    if _dq_level == "blocked":
+        st.error(_dq_gate.get("label", ""))
+    elif _dq_level == "hold_new_buys":
+        st.warning(_dq_gate.get("label", ""))
+    elif _dq_level == "degraded":
+        st.caption(_dq_gate.get("label", ""))
 
     for i, item in enumerate(action_items):
         action  = item.get("action", "")

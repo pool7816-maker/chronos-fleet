@@ -3035,6 +3035,75 @@ def _get_weekly_history(keyword: str, weeks: int = 60) -> list[tuple]:
     return out[-weeks:]
 
 
+def _business_age(date_str: str | None) -> int | None:
+    """최신 행 날짜 → 오늘까지 경과 영업일 수 (주말 제외). None = 데이터 없음."""
+    if not date_str:
+        return None
+    try:
+        d = date.fromisoformat(str(date_str)[:10])
+    except ValueError:
+        return None
+    age, cur = 0, d
+    while cur < date.today():
+        cur = cur.fromordinal(cur.toordinal() + 1)
+        if cur.weekday() < 5:
+            age += 1
+    return age
+
+
+def _assess_data_quality() -> dict:
+    """Phase 19-① 데이터 신뢰도 게이트 — 룰 입력의 신선도 판정.
+
+    레벨: ok → degraded(core 1개 stale) → hold_new_buys(core 2개+)
+          → blocked(critical 1개+ — 가격·변동성 stale).
+    ⚠️ 자동 차단 아님 — 지시서는 생성·표시 유지, 배너로 수동 확인 강제.
+    """
+    from config import DATA_QUALITY as DQ
+
+    def _latest_date(keyword: str) -> str | None:
+        try:
+            with sqlite3.connect(DB_PATH) as con:
+                if keyword == "QQQ_PRICE":
+                    row = con.execute(
+                        "SELECT MAX(date) FROM portfolio_etf "
+                        "WHERE ticker='QQQ' AND price IS NOT NULL").fetchone()
+                else:
+                    row = con.execute(
+                        "SELECT MAX(date) FROM market_indicators "
+                        "WHERE keyword=? AND value IS NOT NULL",
+                        (keyword,)).fetchone()
+            return row[0] if row else None
+        except Exception:
+            return None
+
+    detail = {}
+    stale_critical, stale_core = [], []
+    for tier, bucket in (("critical", stale_critical), ("core", stale_core)):
+        for kw, max_age in DQ[tier].items():
+            age = _business_age(_latest_date(kw))
+            detail[kw] = age
+            if age is None or age > max_age:
+                bucket.append(f"{kw}({'없음' if age is None else f'{age}일'})")
+
+    if stale_critical:
+        level = "blocked"
+        label = (f"🚫 가격 데이터 stale: {', '.join(stale_critical)} — "
+                 f"아래 지시는 stale 데이터 기반. 집행 전 수동 확인 필수")
+    elif len(stale_core) >= 2:
+        level = "hold_new_buys"
+        label = f"🟠 신규 매수 보류 권고 — stale: {', '.join(stale_core)}"
+    elif stale_core:
+        level = "degraded"
+        label = f"🟡 데이터 일부 지연 — {stale_core[0]} (판정 영향 경미)"
+    else:
+        level = "ok"
+        label = "🟢 핵심 데이터 최신"
+
+    return {"level": level, "label": label,
+            "stale_critical": stale_critical, "stale_core": stale_core,
+            "detail": detail}
+
+
 def _judge_layer0_icsa() -> dict:
     """Layer 0 ① ICSA 4주 MA + 52주 최저 비교 (주간 시계열 기준)."""
     from config import LAYER0_THRESHOLDS
@@ -3695,6 +3764,9 @@ def run_regime(save: bool = True) -> dict:
     """
     today = date.today().isoformat()
 
+    # ── Phase 19-①: 데이터 신뢰도 게이트 (룰 입력 신선도 — 표시용) ──
+    data_quality = _assess_data_quality()
+
     # ── 지표 수집 ──────────────────────────────
     vix        = _get("VIX")
     vix_ma5    = _get("VIX_MA5")
@@ -4091,6 +4163,7 @@ def run_regime(save: bool = True) -> dict:
         "golden_signal":     golden_signal,      # §2-D 위기 알파 골든
         "accumulation_split": accumulation_split,  # §2-A Step 1 70/30
         "mdd_alert":         mdd_alert,          # ★ v4.0 (-15% 경보)
+        "data_quality":      data_quality,       # Phase 19-① 신뢰도 게이트
         "action_items":      action_items,
         "hysteresis":        hysteresis,
     }
