@@ -2136,7 +2136,9 @@ with tab_now:
             ("CB 경기선행", _g("USSLIND"), "{:.2f}", _band(_g("USSLIND"), 0.0, -0.5, reverse=True), "양수=확장 / 음수 주의"),
             ("기대인플레10Y", _g("T10YIE"), "{:.2f}%", _band_two(_g("T10YIE"), 1.5, 1.0, 2.5, 3.0), "정상1.5~2.5%"),
             ("실질금리10Y", _g("DFII10"), "{:.2f}%", _band(_g("DFII10"), 2.5, 3.0), "정상<2.5% (주식부담↑)"),
-            ("구리/금", _g("COPPER_GOLD_RATIO"), "{:.4f}", "na", "추세 참고 (성장vs안전)"),
+            ("구리/금 3M", _g("COPPER_GOLD_3M_CHG"), "{:+.2f}%", "na",
+             (f"성장(↑)vs안전(↓) · 비율 {_g('COPPER_GOLD_RATIO'):.4f}"
+              if _g("COPPER_GOLD_RATIO") else "성장(↑)vs안전(↓)")),
             ("소비자심리", _g("UMCSENT"), "{:.1f}", _band(_g("UMCSENT"), 70, 60, reverse=True), "정상>70 / 위험<60"),
             ("원/달러", _kw, "{:,.0f}",
              _band(abs(_kz), 1.0, 2.0) if _kz is not None else "na",
@@ -2151,10 +2153,16 @@ with tab_now:
 
         # ── 노동시장 (고용 5종 + 주간청구) ──
         st.subheader("👷 노동시장")
+        _nfp_lv, _wage_lv = _g("NONFARM_PAYROLL"), _g("AVG_HOURLY_EARN")
         _lab_rows = [
-            ("비농업고용", _g("NONFARM_PAYROLL"), "{:,.0f}", "na", "누적 — 전월대비 필요"),
+            # Phase 18-②: 회색 레벨 → 방향성 derived (레벨은 sub 로 강등)
+            ("고용 3M평균증분", _g("NFP_3M_CHG"), "{:+,.0f}천명",
+             _band(_g("NFP_3M_CHG"), 100, 0, reverse=True),
+             (f"정상≥100K / 위험<0 · 레벨 {_nfp_lv:,.0f}" if _nfp_lv else "정상≥100K / 위험<0")),
             ("실업률", _g("UNRATE"), "{:.1f}%", _band(_g("UNRATE"), 4.5, 5.0), "정상<4.5% / 위험≥5%"),
-            ("시간당임금", _g("AVG_HOURLY_EARN"), "${:.2f}", "na", "레벨 — YoY 필요"),
+            ("임금 YoY", _g("WAGE_YOY"), "{:+.2f}%",
+             _band_two(_g("WAGE_YOY"), 3.0, 1.5, 4.0, 4.5),
+             (f"정상 3~4% / ≥4.5% 나선 · ${_wage_lv:.2f}" if _wage_lv else "정상 3~4% / ≥4.5% 나선")),
             ("JOLTS 구인", _g("JOLTS_OPENINGS"), "{:,.0f}", _band(_g("JOLTS_OPENINGS"), 8000, 7000, reverse=True), "정상>8000 / 위험<7000"),
             ("연속실업청구", _g("CONT_CLAIMS"), "{:,.0f}", _band(_g("CONT_CLAIMS"), 1_900_000, 2_000_000), "정상<1.9M / 위험≥2M"),
             ("주간신규청구", _g("ICSA"), "{:,.0f}", _band(_g("ICSA"), 250_000, 300_000), "정상<250K / 위험≥300K"),
@@ -2168,9 +2176,15 @@ with tab_now:
 
         # ── 동행지표 (Phase 18-① — NH 프레임 동행축) ──
         st.subheader("🏭 동행지표")
+        _ip_lv, _rs_lv = _g("INDPRO"), _g("RSAFS")
         _coin_rows = [
-            ("산업생산지수", _g("INDPRO"), "{:.1f}", "na", "레벨 — YoY 필요"),
-            ("소매판매", _g("RSAFS"), "{:,.0f}", "na", "백만$ 레벨 — YoY 필요"),
+            # Phase 18-②: 레벨 → YoY derived (레벨은 sub)
+            ("산업생산 YoY", _g("INDPRO_YOY"), "{:+.2f}%",
+             _band(_g("INDPRO_YOY"), 1.0, 0.0, reverse=True),
+             (f"정상≥1% / 위험<0 · 지수 {_ip_lv:.1f}" if _ip_lv else "정상≥1% / 위험<0")),
+            ("소매판매 YoY", _g("RSAFS_YOY"), "{:+.2f}%",
+             _band(_g("RSAFS_YOY"), 2.0, 0.0, reverse=True),
+             (f"정상≥2%(명목) / 위험<0 · {_rs_lv:,.0f}M$" if _rs_lv else "정상≥2%(명목) / 위험<0")),
             ("설비가동률", _g("TCU"), "{:.1f}%",
              _band_two(_g("TCU"), 77, 75, 81, 83), "정상 77~81 / <75 침체권 / >83 과열"),
         ]

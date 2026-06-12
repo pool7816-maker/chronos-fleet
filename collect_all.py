@@ -406,6 +406,72 @@ def collect_all(save_to_db: bool = True) -> dict:
     except Exception as _e_vt:
         print(f"  [VIX_TERM_RATIO] 계산 실패: {_e_vt}")
 
+    # ── 5-F. (Phase 18-②) 동행·노동 방향성 derived + 관측 이력 backfill ──
+    # 레벨로는 판정 불가한 지표(Phase 17 회색 카드)를 YoY/3M 증분으로 변환.
+    # FRED 관측일 기준 이력도 backfill → cycle_phase(18-③) 월간 추세 즉시 가용
+    # (DB 축적 대기 불필요). 멱등 UPSERT — 섹션 7에서 저장.
+    cycle_history_rows = []   # [(obs_date, keyword, value)]
+    try:
+        from collectors.fred import (
+            fetch_observations, yoy_series,
+            monthly_delta_series, rolling_mean_series,
+        )
+        from config import FRED_INDICATORS as _FI
+        _series_of = {x["keyword"]: x["series"] for x in _FI}
+
+        # 시리즈당 1회 fetch (limit 26 ≈ 월간 2년 → YoY 백필 14점)
+        _BF_KEYWORDS = ["INDPRO", "RSAFS", "TCU", "CFNAI", "NY_FED_EMPIRE",
+                        "PHILLY_FED_MFG", "UNRATE",
+                        "AVG_HOURLY_EARN", "NONFARM_PAYROLL"]
+        _obs_map = {kw: fetch_observations(_series_of[kw], limit=26)
+                    for kw in _BF_KEYWORDS if kw in _series_of}
+
+        # 레벨 이력 backfill (관측일 기준 — 월간 추세 계산용 최근 14개월)
+        for kw in ["INDPRO", "RSAFS", "TCU", "CFNAI", "NY_FED_EMPIRE",
+                   "PHILLY_FED_MFG", "UNRATE"]:
+            cycle_history_rows += [(d, kw, v)
+                                   for d, v in _obs_map.get(kw, [])[:14]]
+
+        # 방향성 derived 4종 — 현재값은 fred_data(오늘 행), 이력은 backfill
+        _DERIVED = [
+            ("INDPRO_YOY", "INDPRO",          "yoy"),
+            ("RSAFS_YOY",  "RSAFS",           "yoy"),
+            ("WAGE_YOY",   "AVG_HOURLY_EARN", "yoy"),
+            ("NFP_3M_CHG", "NONFARM_PAYROLL", "delta3m"),
+        ]
+        for kw_d, src, mode in _DERIVED:
+            obs = _obs_map.get(src, [])
+            if mode == "yoy":
+                ser = yoy_series(obs)
+            else:   # delta3m: 월증분 → 3개월 이동평균 (천명)
+                ser = rolling_mean_series(monthly_delta_series(obs), window=3)
+            if not ser:
+                print(f"  [{kw_d}] 관측 부족 — 건너뜀")
+                continue
+            fred_data[kw_d] = ser[0][1]
+            cycle_history_rows += [(d, kw_d, v) for d, v in ser]
+            print(f"  {kw_d}: {ser[0][1]:+.2f} (이력 {len(ser)}점)")
+    except Exception as _e_cd:
+        print(f"  [Phase18-② derived] 계산 실패: {_e_cd}")
+
+    # 구리/금 3M 변화율 — RSP_SPY_3M_CHANGE 와 동일 패턴 (월간 시계열)
+    try:
+        cg_now = yahoo_data.get("COPPER_GOLD_RATIO", {}).get("price")
+        if cg_now:
+            from analyzers.bubble_zscore import _get_monthly_history
+            cg_hist = _get_monthly_history("COPPER_GOLD_RATIO", max_months=6)
+            extended = list(cg_hist)
+            if not extended or extended[-1] != cg_now:
+                extended.append(cg_now)
+            if len(extended) >= 4 and extended[-4] > 0:
+                cg_3m = round((extended[-1] / extended[-4] - 1) * 100, 2)
+                yahoo_data["COPPER_GOLD_3M_CHG"] = {"price": cg_3m, "daily": None}
+                print(f"  구리/금 3M 변화율: {cg_3m:+.2f}%")
+            else:
+                print(f"  구리/금 3M 변화율: 월간 시계열 부족 ({len(extended)}/4)")
+    except Exception as _e_cg:
+        print(f"  [COPPER_GOLD_3M_CHG] 계산 실패: {_e_cg}")
+
     # ── 6. QQQ SMA 판정 ──────────────────────────
     from analyzers.sma import check_qqq_sma
     sma_data = check_qqq_sma()
@@ -416,6 +482,18 @@ def collect_all(save_to_db: bool = True) -> dict:
         print("[DB 저장 시작]")
         init_db()
         save_indicators(today, fred_data, yahoo_data, fg_data)
+
+        # Phase 18-② — FRED 관측일 기준 이력 UPSERT (cycle_phase 월간 추세용)
+        if cycle_history_rows:
+            con = get_connection()
+            try:
+                con.executemany(
+                    "INSERT OR REPLACE INTO market_indicators (date, keyword, value) "
+                    "VALUES (?, ?, ?)", cycle_history_rows)
+                con.commit()
+                print(f"✅ Phase18 관측 이력 backfill: {len(cycle_history_rows)}행")
+            finally:
+                con.close()
 
         # SKEW를 market_indicators에도 저장 (히스테리시스 판정용)
         if cboe_data.get("SKEW"):
