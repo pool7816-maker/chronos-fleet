@@ -73,6 +73,37 @@ def test_rule_activation_empty(temp_db):
     assert out["available"] is False
 
 
+# ── Phase 20-② 스마트 적립 관찰 로그 ────────────────────────────────────
+
+def test_smart_split_log_and_observation(temp_db):
+    from database import save_smart_split_log
+    from analyzers.snapshot_engine import compute_smart_split_observation
+    base = {"available": True, "rank1": {"ticker": "AVUV"},
+            "rank2": {"ticker": "EDV"}}
+    prev = {"available": True,
+            "rank1": {"ticker": "AVUV", "pct": 0.45},
+            "rank2": {"ticker": "KMLM", "pct": 0.55, "corr_with_rank1": 0.1},
+            "differs_from_current": True, "note": "2위 상이"}
+    save_smart_split_log("2026-06-10", base, prev)
+    prev2 = dict(prev, differs_from_current=False,
+                 rank2={"ticker": "EDV", "pct": 0.55, "corr_with_rank1": 0.2})
+    save_smart_split_log("2026-06-11", base, prev2)
+    out = compute_smart_split_observation("2026-06-01", "2026-06-30")
+    assert out["available"] is True
+    assert out["n_days"] == 2
+    assert out["differ_pct"] == 50.0
+    assert out["avg_smart_w1"] == 0.45
+
+
+def test_smart_split_log_skips_unavailable(temp_db):
+    from database import save_smart_split_log
+    from analyzers.snapshot_engine import compute_smart_split_observation
+    save_smart_split_log("2026-06-10", {"available": False},
+                          {"available": False})
+    assert compute_smart_split_observation(
+        "2026-06-01", "2026-06-30")["available"] is False
+
+
 # ── 거품 Z 정식/일별 분리 (v2026.06.13 정합 수정) ──────────────────────
 
 def test_official_bubble_used_for_rule(temp_db):

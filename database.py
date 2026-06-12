@@ -459,6 +459,22 @@ def init_new_tables():
             created_at      TEXT DEFAULT (datetime('now','localtime'))
         );
 
+        -- Phase 20-② (v2026.06.13) 스마트 적립 관찰 로그 — 현행 70/30 vs
+        -- 미리보기(변동성 역가중+상관 페널티) 일별 괴리 기록.
+        -- 2027-04 모드 전환 판단의 실운영 증거 축적 (룰 미연결).
+        CREATE TABLE IF NOT EXISTS smart_split_log (
+            date         TEXT UNIQUE,
+            base_rank1   TEXT,
+            base_rank2   TEXT,
+            smart_rank1  TEXT,
+            smart_w1     REAL,
+            smart_rank2  TEXT,
+            smart_w2     REAL,
+            corr_r1_r2   REAL,
+            differs      INTEGER,
+            note         TEXT
+        );
+
         -- v2026.05.22 Phase 12-① Annex D Layer 0 조기경보 일별 기록
         CREATE TABLE IF NOT EXISTS early_warning_log (
             date              TEXT PRIMARY KEY,
@@ -1605,6 +1621,47 @@ def get_latest_scenario() -> dict | None:
             "qqq_spy_30d": row[5], "trigger_event": row[6],
             "prev_type": row[7],
         }
+    finally:
+        con.close()
+
+
+# ──────────────────────────────────────────────
+# Phase 20-② — smart_split_log (관찰 로그)
+# ──────────────────────────────────────────────
+
+def save_smart_split_log(date_str: str, base: dict, preview: dict) -> None:
+    """현행 70/30 vs 스마트 미리보기 일별 괴리 UPSERT (정보성 기록)."""
+    if not (base.get("available") and preview.get("available")):
+        return
+    con = get_connection()
+    try:
+        con.execute("""
+            INSERT INTO smart_split_log
+                (date, base_rank1, base_rank2,
+                 smart_rank1, smart_w1, smart_rank2, smart_w2,
+                 corr_r1_r2, differs, note)
+            VALUES (?,?,?,?,?,?,?,?,?,?)
+            ON CONFLICT(date) DO UPDATE SET
+                base_rank1=excluded.base_rank1, base_rank2=excluded.base_rank2,
+                smart_rank1=excluded.smart_rank1, smart_w1=excluded.smart_w1,
+                smart_rank2=excluded.smart_rank2, smart_w2=excluded.smart_w2,
+                corr_r1_r2=excluded.corr_r1_r2, differs=excluded.differs,
+                note=excluded.note
+        """, (
+            date_str,
+            (base.get("rank1") or {}).get("ticker"),
+            (base.get("rank2") or {}).get("ticker"),
+            (preview.get("rank1") or {}).get("ticker"),
+            (preview.get("rank1") or {}).get("pct"),
+            (preview.get("rank2") or {}).get("ticker"),
+            (preview.get("rank2") or {}).get("pct"),
+            (preview.get("rank2") or {}).get("corr_with_rank1"),
+            1 if preview.get("differs_from_current") else 0,
+            preview.get("note"),
+        ))
+        con.commit()
+    except Exception as e:
+        print(f"[database] smart_split_log 저장 실패: {e}")
     finally:
         con.close()
 

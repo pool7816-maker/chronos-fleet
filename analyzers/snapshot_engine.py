@@ -566,6 +566,27 @@ def compute_rule_activation_stats(start_date: str, end_date: str) -> dict:
     return out
 
 
+def compute_smart_split_observation(start_date: str, end_date: str) -> dict:
+    """Phase 20-② — 기간 내 스마트 적립 관찰 통계 (2027-04 전환 판단 재료)."""
+    out = {"available": False}
+    con = get_connection()
+    try:
+        row = con.execute("""
+            SELECT COUNT(*), SUM(differs), AVG(smart_w1)
+            FROM smart_split_log WHERE date >= ? AND date <= ?
+        """, (start_date, end_date)).fetchone()
+        if row and row[0]:
+            n, n_diff, avg_w1 = row[0], row[1] or 0, row[2]
+            out = {"available": True, "n_days": n,
+                   "differ_pct": round(n_diff / n * 100, 1),
+                   "avg_smart_w1": round(avg_w1, 3) if avg_w1 is not None else None}
+    except Exception:
+        pass
+    finally:
+        con.close()
+    return out
+
+
 def compute_period_aggregate(start_date: str,
                               end_date: str,
                               period_type: Optional[str] = None,
@@ -705,6 +726,10 @@ def compute_period_aggregate(start_date: str,
             )
             # Phase 19-⑤d — 분기 룰 감사 재료 (발동 통계)
             se["rule_activation"] = compute_rule_activation_stats(
+                start_date, end_date
+            )
+            # Phase 20-② — 스마트 적립 관찰 통계
+            se["smart_split_obs"] = compute_smart_split_observation(
                 start_date, end_date
             )
 
@@ -1040,6 +1065,21 @@ def _build_summary_markdown(doc: dict) -> str:
             lines.append(f"- Phase 13 격발: {p13_txt}")
         lines.append("- ※ 룰별 '제거 시 성과 변화'는 토글 백테 인프라 도입 후 "
                      "(Phase 19 설계 §0)")
+        # Phase 20-⑤ — 분기 룰 분류 가이드 (판단은 사령관)
+        lines.append("- 분류 가이드: 자주발동+유효→유지 / 자주발동+무효(휩소)→임계 수정 "
+                     "/ 미발동+생존보험(§4-3·컷로스2차·SEMI)→유지 / 미발동+의미불명→제거 후보 "
+                     "/ 충돌 잦음→우선순위 재정의")
+
+    # ── Phase 20-② — 스마트 적립 관찰 통계 ──
+    so = (se or {}).get("smart_split_obs") or {}
+    if so.get("available"):
+        lines.append("")
+        lines.append(
+            f"### 🧪 스마트 적립 관찰 (정보성 — 미적용) — "
+            f"{so['n_days']}일 중 2위 상이 {so['differ_pct']}%"
+            + (f", 평균 1위 비중 {so['avg_smart_w1']*100:.0f}%"
+               if so.get("avg_smart_w1") is not None else ""))
+        lines.append("- 2027-04 데이터 252일 도달 시 모드 전환 판단 재료 (Phase 16/19-④)")
 
     # ── (Phase 9-⑦) 8-Phase 전이 매트릭스 ──
     pt = (se or {}).get("phase_transitions") or {}

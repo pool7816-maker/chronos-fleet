@@ -4397,6 +4397,12 @@ def run_regime(save: bool = True) -> dict:
     if save:
         save_hysteresis(today, hysteresis)
         _save_regime_log(result)
+        # Phase 20-② — 스마트 적립 관찰 로그 (현행 vs 미리보기 괴리 축적)
+        try:
+            from database import save_smart_split_log
+            save_smart_split_log(today, accumulation_split, smart_split_preview)
+        except Exception as _ssl_e:
+            print(f"  ⚠️ smart_split_log 저장 실패: {_ssl_e}")
 
     return result
 
