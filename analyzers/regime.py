@@ -22,7 +22,7 @@
 
 import sqlite3
 import json
-from datetime import date
+from datetime import date, timedelta
 from database import (
     DB_PATH, save_hysteresis,
     get_current_factor_position, save_factor_position,
@@ -4462,20 +4462,67 @@ def get_regime_at(date_str: str | None = None,
 # ★ v4.0: gear_state 조회
 # ──────────────────────────────────────────────
 
+def _gear_cycle_window() -> tuple[str | None, str | None]:
+    """딥바이 사이클 경계 (v2026.06.13).
+
+    Returns:
+        (last_crisis_date, pre_streak_peace_date)
+        last_crisis_date      : regime_log 마지막 qqq_mdd ≤ -10% 일
+        pre_streak_peace_date : 그 스트릭 직전 평시일 — action_log 탐색 하한
+    """
+    try:
+        with sqlite3.connect(DB_PATH) as con:
+            row = con.execute(
+                "SELECT MAX(date) FROM regime_log WHERE qqq_mdd <= ?",
+                (MDD_LEVELS["level1"],)).fetchone()
+            last_crisis = row[0] if row and row[0] else None
+            pre_peace = None
+            if last_crisis:
+                row2 = con.execute(
+                    "SELECT MAX(date) FROM regime_log "
+                    "WHERE qqq_mdd > ? AND date < ?",
+                    (MDD_LEVELS["level1"], last_crisis)).fetchone()
+                pre_peace = row2[0] if row2 and row2[0] else None
+        return last_crisis, pre_peace
+    except Exception:
+        return None, None
+
+
 def _get_gear_state() -> str:
     """
     action_log에서 최근 매수 이행 기록을 확인해 gear_state를 판정.
     선발대(scout) 이행 여부 → 본대 1차(main_1) → 본대 2차(main_2) 순서로 추적.
 
+    v2026.06.13 사이클 경계: 격발 이력은 **현재(또는 직전 GRACE 30일 이내)
+    딥바이 사이클의 기록만** 유효. 기존엔 시효가 없어 ① 두 달 전 완료된
+    사이클이 반격 국면마다 부활하고 ② 다음 새 위기 1일차에 낡은 main_qld
+    이력으로 격발 사다리(선발대→본대)를 건너뛰는 위험이 있었다.
+
     Returns:
         "standby" / "scout_qqq" / "main_qqq" / "main_qld"
     """
+    from config import GEAR_CYCLE_GRACE_DAYS
+
+    last_crisis, pre_peace = _gear_cycle_window()
+
+    def _days_since(d: str | None) -> int | None:
+        if not d:
+            return None
+        try:
+            return (date.today() - date.fromisoformat(str(d)[:10])).days
+        except ValueError:
+            return None
+
+    crisis_age = _days_since(last_crisis)
+    cycle_fresh = crisis_age is not None and crisis_age <= GEAR_CYCLE_GRACE_DAYS
+
     # MDD가 -10% 위로 복귀하면 gear_state 자동 리셋
+    mdd_now = None
     try:
         mdd_now = _calc_qqq_mdd()
         if mdd_now is not None and mdd_now > MDD_LEVELS["level1"]:
             # 반격(counterattack) 국면 중에는 리셋 보류
-            # — MDD가 회복됐어도 선발대 미집행 상태면 지시 유지
+            # — 단, 직전 위기가 GRACE 이내일 때만 (사이클 시효)
             from analyzers.regime import _judge_vix_weather
             vix_now = _get("VIX")
             try:
@@ -4494,16 +4541,40 @@ def _get_gear_state() -> str:
             weather = _judge_vix_weather(vix_now, above20, above60)
             if weather != "counterattack":
                 return "standby"
+            if not cycle_fresh:
+                return "standby"   # 지난 사이클 (>30일) — 반격이어도 부활 금지
     except Exception:
         pass
 
+    # action_log 탐색 하한 — 현 사이클 시작 직전 평시일.
+    # 위기 중인데 regime_log 의 마지막 위기가 낡았다면(새 위기 — GRACE 초과)
+    # **직전 사이클 전체**(스트릭 + 반등 중 집행 포함)를 제외 —
+    # 컷오프 = 마지막 위기일 + GRACE. 구사이클 집행은 위기일 ± 수주 안에
+    # 몰려 있으므로 그 이후 기록만 현 사이클로 인정.
+    in_crisis = mdd_now is not None and mdd_now <= MDD_LEVELS["level1"]
+    if in_crisis and not cycle_fresh and last_crisis:
+        try:
+            cutoff = (date.fromisoformat(str(last_crisis)[:10])
+                      + timedelta(days=GEAR_CYCLE_GRACE_DAYS)).isoformat()
+        except ValueError:
+            cutoff = last_crisis
+    else:
+        cutoff = pre_peace
+
     try:
         con = sqlite3.connect(DB_PATH)
-        cur = con.execute("""
-            SELECT suggested_action, memo FROM action_log
-            WHERE executed = 1
-            ORDER BY date DESC LIMIT 10
-        """)
+        if cutoff:
+            cur = con.execute("""
+                SELECT suggested_action, memo FROM action_log
+                WHERE executed = 1 AND date > ?
+                ORDER BY date DESC LIMIT 10
+            """, (cutoff,))
+        else:
+            cur = con.execute("""
+                SELECT suggested_action, memo FROM action_log
+                WHERE executed = 1
+                ORDER BY date DESC LIMIT 10
+            """)
         rows = cur.fetchall()
         con.close()
 
