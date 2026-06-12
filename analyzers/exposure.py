@@ -18,14 +18,14 @@ from database import get_connection
 from config import EXPOSURE_FACTORS
 
 
-def _load_latest_weights() -> tuple[dict, str | None]:
-    """portfolio_daily_state 최신일 비중 {ticker: weight_pct} + 기준일."""
+def _load_latest_market_values() -> tuple[dict, str | None]:
+    """portfolio_daily_state 최신일 평가액 {ticker: mv_usd} + 기준일."""
     con = get_connection()
     try:
         rows = con.execute("""
-            SELECT ticker, weight_pct FROM portfolio_daily_state
+            SELECT ticker, market_value_usd FROM portfolio_daily_state
             WHERE date = (SELECT MAX(date) FROM portfolio_daily_state)
-              AND weight_pct IS NOT NULL
+              AND market_value_usd IS NOT NULL
         """).fetchall()
         d = con.execute(
             "SELECT MAX(date) FROM portfolio_daily_state").fetchone()
@@ -33,26 +33,58 @@ def _load_latest_weights() -> tuple[dict, str | None]:
         return {}, None
     finally:
         con.close()
-    return {t: w for t, w in rows}, (d[0] if d else None)
+    return {t: float(v) for t, v in rows}, (d[0] if d else None)
 
 
-def compute_exposure(weights: dict | None = None) -> dict:
-    """실질 노출 합산 — weights 미지정 시 최신 함대 비중 사용.
+def _load_cash_usd() -> float:
+    """달러현금(trades CASH 순잔고, USD) — SGOV 통합 풀의 달러현금과 동일 산식."""
+    con = get_connection()
+    try:
+        row = con.execute("""
+            SELECT SUM(CASE WHEN action='BUY' THEN quantity ELSE -quantity END)
+            FROM trades WHERE ticker='CASH'
+        """).fetchone()
+        return max(float(row[0] or 0.0), 0.0)
+    except Exception:
+        return 0.0
+    finally:
+        con.close()
+
+
+def compute_exposure(weights: dict | None = None,
+                      cash_pct: float | None = None) -> dict:
+    """실질 노출 합산 — weights 미지정 시 최신 함대 평가액 + 달러현금 사용.
+
+    v2026.06.12 보강: 달러현금(trades CASH)을 분모와 탄약에 포함 —
+    전체 자금 기준 비중으로 환산 (자산 노출은 현금만큼 희석).
+    weights 직접 주입 시(테스트) cash_pct 로 현금 비중(%)을 더할 수 있다.
 
     Returns:
         {"available": bool, "asof": str|None,
          "equity_beta": float,   # Σ(w×β) — 실질 주식시장 노출 배수
          "gross": float,         # Σ(w×gross) — 총노출 (레버리지 합)
          "duration_yr": float,   # Σ(w×dur) — 포트 듀레이션 기여 (년)
-         "gold_pct": float, "trend_pct": float, "cash_pct": float,
+         "gold_pct": float, "trend_pct": float,
+         "cash_pct": float,      # 탄약 = SGOV + 달러현금
+         "cash_usd": float|None, # 달러현금 잔고 (DB 경로일 때)
          "unknown_tickers": [..] # _DEFAULT 폴백 적용된 티커 (위성 등)
         }
     """
     asof = None
+    cash_usd = None
     if weights is None:
-        weights, asof = _load_latest_weights()
+        mvs, asof = _load_latest_market_values()
+        if not mvs:
+            return {"available": False,
+                    "reason": "portfolio_daily_state 평가액 없음"}
+        cash_usd = _load_cash_usd()
+        total = sum(mvs.values()) + cash_usd
+        if total <= 0:
+            return {"available": False, "reason": "총 평가액 0"}
+        weights = {t: mv / total * 100 for t, mv in mvs.items()}
+        cash_pct = cash_usd / total * 100
     if not weights:
-        return {"available": False, "reason": "portfolio_daily_state 비중 없음"}
+        return {"available": False, "reason": "비중 없음"}
 
     out = {"equity_beta": 0.0, "gross": 0.0, "duration_yr": 0.0,
            "gold_pct": 0.0, "trend_pct": 0.0, "cash_pct": 0.0}
@@ -72,6 +104,10 @@ def compute_exposure(weights: dict | None = None) -> dict:
         out["trend_pct"]   += w * f["trend"] * 100
         out["cash_pct"]    += w * f["cash"] * 100
 
+    # 달러현금 — 탄약에 합산 (SGOV 팩터분 + 현금 잔고)
+    if cash_pct:
+        out["cash_pct"] += cash_pct
+
     return {
         "available": True,
         "asof": asof,
@@ -81,6 +117,7 @@ def compute_exposure(weights: dict | None = None) -> dict:
         "gold_pct":    round(out["gold_pct"], 1),
         "trend_pct":   round(out["trend_pct"], 1),
         "cash_pct":    round(out["cash_pct"], 1),
+        "cash_usd":    round(cash_usd, 2) if cash_usd is not None else None,
         "unknown_tickers": unknown,
     }
 

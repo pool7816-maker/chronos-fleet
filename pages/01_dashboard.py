@@ -1782,8 +1782,11 @@ with tab_now:
                 if _exp2.get("unknown_tickers"):
                     st.caption("β1.0 보수 폴백(미등록 위성): "
                                + ", ".join(_exp2["unknown_tickers"]))
+                _cash_note = (f" · 탄약 = SGOV + 달러현금 ${_exp2['cash_usd']:,.0f}"
+                              if _exp2.get("cash_usd") is not None else "")
                 st.caption("※ config.EXPOSURE_FACTORS 정적 추정 — 격발 룰 미연결. "
-                           "명목 비중이 아니라 '지금 실제로 얼마나 공격적인가'를 본다.")
+                           "명목 비중이 아니라 '지금 실제로 얼마나 공격적인가'를 본다."
+                           + _cash_note)
             else:
                 st.caption(f"노출 계산 불가: {_exp2.get('reason', '')}")
         except Exception as _ee:

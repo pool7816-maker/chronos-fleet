@@ -36,6 +36,26 @@ def test_exposure_empty():
     assert out["available"] is False
 
 
+def test_exposure_includes_dollar_cash(temp_db):
+    """v2026.06.12: 달러현금(trades CASH)이 분모·탄약에 포함."""
+    temp_db.add_daily_state("2026-06-12", [
+        {"ticker": "QLD", "weight_pct": 100.0, "market_value_usd": 9000.0},
+    ])
+    with temp_db.conn() as c:
+        c.execute("INSERT INTO trades(date,ticker,action,quantity) "
+                  "VALUES('2026-06-01','CASH','BUY',1000.0)")
+    out = compute_exposure()           # DB 경로 — 총 $10,000
+    assert out["cash_pct"] == 10.0     # 현금 10%
+    assert out["cash_usd"] == 1000.0
+    assert out["equity_beta"] == round(0.9 * 2.0, 2)   # QLD 90%로 희석
+
+
+def test_exposure_cash_pct_injection():
+    """weights 주입 경로 — cash_pct 파라미터로 탄약 가산."""
+    out = compute_exposure({"QLD": 50.0, "SGOV": 10.0}, cash_pct=5.0)
+    assert out["cash_pct"] == 15.0     # SGOV 10 + 현금 5
+
+
 # ── §5 환율 구간 매핑 ───────────────────────────────────────────────────
 
 def test_fx_zone_bands():
