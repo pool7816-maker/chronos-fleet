@@ -218,6 +218,53 @@ def check_freshness(db_path: str | None):
             _warn("백업 폴더 없음 — backup_db.py 미실행")
 
 
+# ── Phase 18-⓪: FRED 시리즈별 관측 신선도 ────────────────────────────
+# 핵심: fetch_one 은 발표 중단된 시리즈도 마지막 관측값을 계속 반환하고
+# DB 에는 수집일(오늘)로 저장되므로 **DB 날짜로는 stale 감지 불가**.
+# FRED 관측일(observation date) 자체를 직접 확인해야 한다.
+# (series_id, 라벨, 허용 경과일 = 발표 주기 + 유예)
+_FRED_FRESHNESS_TARGETS = [
+    ("USSLIND",             "미국 경기선행지수(필라델피아 연준)", 75),
+    ("CFNAI",               "Chicago Fed 국가활동지수",          75),
+    ("FRBATLWGT3MMAUMHWGO", "애틀란타 임금 추적기",              75),
+    ("IHLIDXUS",            "Indeed 고용 수요 지수",             30),
+]
+
+
+def check_fred_observation_freshness():
+    """성장 점수·Layer 0 입력 시리즈의 FRED 최종 관측일 점검 (네트워크 필요).
+
+    예: USSLIND 가 발표 중단돼도 수집은 조용히 '성공'하므로
+    성장 점수(가중 0.15)가 묵은 값으로 오염된다 — 여기서만 걸린다.
+    """
+    _section("FRED 관측 신선도 (네트워크)")
+    try:
+        from collectors.fred import fetch_observations
+    except Exception as e:
+        _warn(f"collectors.fred import 실패 — 건너뜀: {e}")
+        return
+    for series_id, label, max_age in _FRED_FRESHNESS_TARGETS:
+        try:
+            obs = fetch_observations(series_id, limit=1)
+        except Exception as e:
+            _warn(f"{label}({series_id}) 조회 실패 — 건너뜀: {e}")
+            continue
+        if not obs:
+            _warn(f"{label}({series_id}) 관측 없음 — API 키/네트워크 확인")
+            continue
+        obs_date = obs[0][0][:10]
+        try:
+            age = (date.today() - datetime.strptime(obs_date, "%Y-%m-%d").date()).days
+        except ValueError:
+            _warn(f"{label}({series_id}) 관측일 파싱 실패: {obs_date}")
+            continue
+        if age <= max_age:
+            _ok(f"{label}: 최종 관측 {obs_date} ({age}일 전)")
+        else:
+            _warn(f"{label}: 최종 관측 {obs_date} ({age}일 전) — "
+                  f"발표 중단/지연 의심. 성장 점수 입력이면 교체 검토")
+
+
 def main() -> int:
     print("═" * 50)
     print("  크로노스 함대 — 시스템 점검 (health_check)")
@@ -228,6 +275,7 @@ def main() -> int:
     check_secrets(db_path)
     check_schema(db_path)
     check_freshness(db_path)
+    check_fred_observation_freshness()
 
     _section("요약")
     print(f"  OK={_counts['OK']}  WARN={_counts['WARN']}  FAIL={_counts['FAIL']}")

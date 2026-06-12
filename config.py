@@ -59,7 +59,8 @@ FRED_INDICATORS = [
     {"keyword": "PCE", "series": "PCEPI", "limit": 1, "label_kr": "PCE 물가지수"},
     # ── v4.1 신규 2순위 ────────────────────────
     {"keyword": "TEDRATE",   "series": "TEDRATE",        "limit": 1, "label_kr": "TED 스프레드"},
-    {"keyword": "USSLIND",   "series": "USSLIND",        "limit": 1, "label_kr": "경기선행지수(CB LEI)"},
+    # Phase 18-⓪: 라벨 오기 수정 — USSLIND 는 필라델피아 연준 Leading Index (CB LEI 아님)
+    {"keyword": "USSLIND",   "series": "USSLIND",        "limit": 1, "label_kr": "미국 경기선행지수(필라델피아 연준)"},
     {"keyword": "M2SL",      "series": "M2SL",           "limit": 1, "label_kr": "M2 통화량"},
     # ── v4.7 Phase 7① 임금 인플레 (월간) ────────
     # FRBATLWGT3MMAUMHWGO = Atlanta Fed Wage Growth Tracker, 3M MA, Unweighted Median Hourly Wage Growth, Overall

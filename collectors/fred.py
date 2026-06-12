@@ -28,6 +28,87 @@ def _get_with_retry(url: str, retries: int = 3, delay: int = 3) -> requests.Resp
     return resp
 
 
+def fetch_observations(series_id: str, limit: int = 14) -> list[tuple[str, float]]:
+    """
+    FRED 관측 이력을 (date, value) 리스트로 반환 (최신순).
+
+    Phase 18-⓪/② — YoY·월증분 derived 와 시리즈 신선도 점검용.
+    fetch_one 과 동일 엔드포인트/재시도/'.' 필터. 실패 시 빈 리스트.
+    """
+    api_key = get_fred_key()
+    if not api_key:
+        print(f"  [FRED] API 키 없음 — secrets.json에 FRED_API_KEY 추가 필요")
+        return []
+    url = (
+        f"https://api.stlouisfed.org/fred/series/observations"
+        f"?series_id={series_id}"
+        f"&api_key={api_key}"
+        f"&file_type=json"
+        f"&sort_order=desc"
+        f"&limit={limit}"
+    )
+    try:
+        resp = _get_with_retry(url)
+        resp.raise_for_status()
+        data = resp.json()
+        return [
+            (o["date"], round(float(o["value"]), 4))
+            for o in data.get("observations", [])
+            if o["value"] not in (".", "")
+        ]
+    except Exception as e:
+        print(f"  [FRED] 관측 이력 수집 실패 ({series_id}): {e}")
+        return []
+
+
+# ──────────────────────────────────────────────
+# Phase 18-② derived 순수 계산 헬퍼 (네트워크 무관 — pytest 가능)
+# 입력: fetch_observations 반환 형식 [(date, value), ...] 최신순
+# ──────────────────────────────────────────────
+
+def yoy_series(observations: list[tuple[str, float]],
+               months: int = 12) -> list[tuple[str, float]]:
+    """월간 관측 → 각 시점의 전년 동월 대비 % 변화 리스트 (최신순).
+
+    인덱스 기준 months칸 이전 관측과 비교하되, 날짜 차가 비상식적이면
+    (결측 갭) 해당 시점은 건너뛴다 (330~400일 허용).
+    """
+    from datetime import datetime as _dt
+    out = []
+    for i in range(len(observations) - months):
+        d_new, v_new = observations[i]
+        d_old, v_old = observations[i + months]
+        try:
+            gap = (_dt.strptime(d_new[:10], "%Y-%m-%d")
+                   - _dt.strptime(d_old[:10], "%Y-%m-%d")).days
+        except ValueError:
+            continue
+        if not (330 <= gap <= 400) or v_old == 0:
+            continue
+        out.append((d_new, round((v_new / v_old - 1) * 100, 2)))
+    return out
+
+
+def monthly_delta_series(observations: list[tuple[str, float]]
+                          ) -> list[tuple[str, float]]:
+    """월간 레벨 관측 → 월증분 리스트 (최신순). NFP 등 누적 지표용."""
+    return [
+        (observations[i][0],
+         round(observations[i][1] - observations[i + 1][1], 1))
+        for i in range(len(observations) - 1)
+    ]
+
+
+def rolling_mean_series(series: list[tuple[str, float]],
+                         window: int = 3) -> list[tuple[str, float]]:
+    """(date, value) 최신순 → window 이동평균 (최신순). NFP 3M 평균증분용."""
+    out = []
+    for i in range(len(series) - window + 1):
+        vals = [v for _, v in series[i:i + window]]
+        out.append((series[i][0], round(sum(vals) / window, 1)))
+    return out
+
+
 def fetch_one(series_id: str, limit: int = 1) -> float | None:
     """
     FRED API에서 단일 시리즈 최신값을 가져옵니다.
