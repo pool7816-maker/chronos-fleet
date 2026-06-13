@@ -292,59 +292,118 @@ def _frozen_days(rows, today):
 
 
 def check_value_cadence(db_path: str | None):
-    """전 지표(market_indicators + manual_indicators)의 값 동결 점검.
+    """market_indicators 값 동결 점검 (정밀화 v2026.06.13).
 
-    날짜는 항상 '오늘'이라 신선 → 값이 주기 이상 안 바뀌면 발표 중단/수집
-    실패 의심. 네트워크 무관 (DB 만) — USSLIND/TED 류를 전 소스에서 자동 적발.
+    스킵 (거짓양성 제거):
+      ① FRED_INDICATORS 키워드 — FRED 관측 신선도(네트워크)가 권위 점검.
+         (UNRATE 평탄 rate, INDPRO 발표랙 등 값-동결이 정상)
+      ② 백필 derived — 관측일 backfill 행이 frozen 계산을 prior 관측으로
+         왜곡 (INDPRO_YOY 등 — 매 수집 재계산되어 실제론 최신).
+      ③ orphan/legacy — 현재 코드가 안 쓰는 죽은 키워드 (정리 후보로 별도 보고).
+    남는 대상(일간 Yahoo/CBOE/비율 derived)만 frozen-beyond-cadence 시 WARN.
     """
-    _section("값 변화 주기 (DB — 네트워크 무관)")
+    _section("값 변화 주기 (market_indicators — 네트워크 무관)")
     if not (db_path and os.path.exists(db_path)):
         _warn("DB 경로 없음 — 값 주기 점검 생략")
         return
     today = date.today()
+
+    try:
+        from config import FRED_INDICATORS
+        _fred_kw = {x["keyword"] for x in FRED_INDICATORS}
+    except Exception:
+        _fred_kw = set()
+    # 백필 derived (frozen 왜곡 — FRED 입력 신선하면 실제 최신)
+    _backfill_derived = {"INDPRO_YOY", "RSAFS_YOY", "WAGE_YOY", "NFP_3M_CHG"}
+    # orphan/legacy — 현재 수집/판정 미사용 (읽기 경로 검증 완료, 정리 후보)
+    _orphan_legacy = {
+        "ATL_WAGE", "BEI_SPREAD", "TNX_MONTHEND", "USSLIND", "TEDRATE",
+        # 수동으로 이관됐으나 market_indicators 옛 복사본이 남은 것
+        "ISM_MANUFACTURING", "ISM_SERVICES", "Bull-Bear Spread", "BofA_FMS_CASH",
+    }
+    skip = _fred_kw | _backfill_derived | _orphan_legacy
+
     try:
         con = sqlite3.connect(db_path)
-        # 성장/인플레 점수 입력 키워드 (오염 시 영향 큼 — 표기용)
-        try:
-            from analyzers.period_analytics import INDICATOR_SCORE_RULES
-            score_inputs = set(INDICATOR_SCORE_RULES.keys())
-        except Exception:
-            score_inputs = set()
-
-        frozen_hits = []
-        for table, key_col, val_col in (
-            ("market_indicators", "keyword", "value"),
-            ("manual_indicators", "keyword", "value"),
-        ):
-            try:
-                kws = [r[0] for r in con.execute(
-                    f"SELECT DISTINCT {key_col} FROM {table}").fetchall()]
-            except Exception:
+        kws = [r[0] for r in con.execute(
+            "SELECT DISTINCT keyword FROM market_indicators").fetchall()]
+        frozen_hits, orphans_found = [], []
+        for kw in kws:
+            rows = con.execute(
+                "SELECT date, value FROM market_indicators WHERE keyword=? "
+                "AND value IS NOT NULL ORDER BY date DESC LIMIT 500",
+                (kw,)).fetchall()
+            fd = _frozen_days(rows, today)
+            if fd is None:
                 continue
-            for kw in kws:
-                rows = con.execute(
-                    f"SELECT date, {val_col} FROM {table} WHERE {key_col}=? "
-                    f"AND {val_col} IS NOT NULL ORDER BY date DESC LIMIT 500",
-                    (kw,)).fetchall()
-                fd = _frozen_days(rows, today)
-                if fd is None:
-                    continue
-                limit = _cadence_limit(kw)
-                if fd > limit:
-                    tag = " [점수입력]" if kw in score_inputs else ""
-                    src = "수동" if table == "manual_indicators" else "자동"
-                    frozen_hits.append((fd, kw, limit, tag, src))
+            limit = _cadence_limit(kw)
+            if kw in _orphan_legacy and fd > limit:
+                orphans_found.append(kw)
+                continue
+            if kw in skip:
+                continue
+            if fd > limit:
+                frozen_hits.append((fd, kw, limit))
 
         if not frozen_hits:
-            _ok("전 지표 값이 주기 내 정상 변동")
+            _ok("활성 지표 값이 주기 내 정상 변동")
         else:
-            frozen_hits.sort(reverse=True)
-            for fd, kw, limit, tag, src in frozen_hits:
-                _warn(f"{kw}({src}){tag}: 값 {fd}일째 동결 (허용 {limit}일) — "
-                      f"발표 중단/수집 실패 의심")
+            for fd, kw, limit in sorted(frozen_hits, reverse=True):
+                _warn(f"{kw}: 값 {fd}일째 동결 (허용 {limit}일) — "
+                      f"수집 실패/소스 갱신 확인")
+        if orphans_found:
+            _ok(f"ⓘ 레거시/고아 키워드 {len(orphans_found)}종 (읽기 경로 미사용 — "
+                f"DB 정리 후보): {', '.join(sorted(orphans_found))}")
         con.close()
     except Exception as e:
         _warn(f"값 주기 점검 실패: {e}")
+
+
+# 수동 지표 발표 주기 (실제 입력일 기준 최대 허용 경과일)
+_MANUAL_CADENCE = {
+    "Bull-Bear Spread":  14,   # AAII 주간
+    "ISM_MANUFACTURING": 45,   # 월간 (매월 1영업일)
+    "ISM_SERVICES":      45,   # 월간 (매월 3영업일)
+    "BofA_FMS_CASH":     45,   # 월간 서베이
+}
+
+
+def check_manual_freshness(db_path: str | None):
+    """수동 입력 지표(manual_indicators)의 실제 입력일 신선도.
+
+    manual_indicators 는 사용자 지정 날짜(실제 발표일) → DATE 기반 점검이
+    유효 (market_indicators 와 달리 '오늘' 스탬프 아님). 사용자가 ISM/
+    Bull-Bear/BofA 입력을 갱신 안 하면 regime 극단공포 판정·AI 컨텍스트가
+    묵은 값 사용 → 갱신 알림.
+    """
+    _section("수동 입력 지표 신선도")
+    if not (db_path and os.path.exists(db_path)):
+        _warn("DB 경로 없음 — 수동 지표 점검 생략")
+        return
+    today = date.today()
+    try:
+        con = sqlite3.connect(db_path)
+        for kw, max_age in _MANUAL_CADENCE.items():
+            row = con.execute(
+                "SELECT MAX(date) FROM manual_indicators WHERE keyword=? "
+                "AND value IS NOT NULL", (kw,)).fetchone()
+            latest = row[0] if row else None
+            if not latest:
+                _warn(f"{kw}: 수동 입력 없음 (manual_indicators)")
+                continue
+            try:
+                age = (today - datetime.strptime(latest[:10], "%Y-%m-%d").date()).days
+            except ValueError:
+                _warn(f"{kw}: 입력일 파싱 실패 ({latest})")
+                continue
+            if age <= max_age:
+                _ok(f"{kw}: 최근 입력 {latest} ({age}일 전)")
+            else:
+                _warn(f"{kw}: 최근 입력 {latest} ({age}일 전, 허용 {max_age}일) — "
+                      f"갱신 필요 (regime 극단공포·AI 컨텍스트가 묵은 값 사용)")
+        con.close()
+    except Exception as e:
+        _warn(f"수동 지표 점검 실패: {e}")
 
 
 # ── Phase 18-⓪: FRED 시리즈별 관측 신선도 ────────────────────────────
@@ -425,6 +484,7 @@ def main() -> int:
     check_schema(db_path)
     check_freshness(db_path)
     check_value_cadence(db_path)
+    check_manual_freshness(db_path)
     check_fred_observation_freshness()
 
     _section("요약")
