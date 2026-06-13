@@ -272,21 +272,28 @@ def _cadence_limit(keyword: str) -> int:
 
 
 def _frozen_days(rows, today):
-    """값이 마지막으로 바뀐 뒤 경과일 (rows=[(date,value)] 최신순).
+    """현재 값을 유지해 온 기간(일) — rows=[(date,value)] 최신순.
 
-    전부 동일값이면 윈도우 最古 행 기준(≥). 빈 입력은 None.
+    = today − (현재 값이 처음 나타난 날). 값이 오늘 바뀌었으면 0.
+    v2026.06.13 수정: 기존엔 '직전 다른 값의 날짜'를 반환해 한 주기 과대
+    계상 + 수집 갭(PC_* 재개)에서 '갭 길이'를 동결로 오판. 이제 현재 값을
+    유지한 *가장 오래된 연속 행*의 날짜 기준 (held-duration).
+    전부 동일값이면 윈도우 最古 행. 빈 입력은 None.
     """
     if not rows:
         return None
+
+    def _d(s):
+        return datetime.strptime(str(s)[:10], "%Y-%m-%d").date()
+
     latest = rows[0][1]
-    for ds, v in rows:
-        if v != latest:
-            try:
-                return (today - datetime.strptime(str(ds)[:10], "%Y-%m-%d").date()).days
-            except ValueError:
-                return None
+    held_since = rows[0][0]          # 현재 값을 유지한 가장 오래된(연속) 날짜
     try:
-        return (today - datetime.strptime(str(rows[-1][0])[:10], "%Y-%m-%d").date()).days
+        for ds, v in rows:
+            if v != latest:
+                break               # 여기서 값이 바뀜 → held_since 직전까지가 현재 값
+            held_since = ds
+        return (today - _d(held_since)).days
     except ValueError:
         return None
 
