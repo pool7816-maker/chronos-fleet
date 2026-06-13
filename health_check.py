@@ -253,9 +253,9 @@ _FRED_CADENCE_OVERRIDE = {
     "ICSA": 21, "NFCI_LEVERAGE": 21, "CONT_CLAIMS": 21,
     # 일간 (영업일 발표)
     "HY_SPREAD": 12, "IG_SPREAD": 12, "T10Y2Y": 12, "T10YIE": 12,
-    "T5YIE": 12, "DFII10": 12, "STLFSI4": 12, "TEDRATE": 12,
-    # 분기
-    "GDP": 150, "NCBEILQ027S": 150,
+    "T5YIE": 12, "DFII10": 12, "STLFSI4": 12,
+    # 분기 — 발표 랙(분기말+~90일) + 다음 분기 대기(~90일) 수용
+    "GDP": 200, "NCBEILQ027S": 200,
     # Indeed (일간 지수, 발표 랙 큼)
     "INDEED_POSTINGS": 30,
 }

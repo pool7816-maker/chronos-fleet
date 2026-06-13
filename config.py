@@ -58,7 +58,10 @@ FRED_INDICATORS = [
     {"keyword": "PPIACO",    "series": "PPIACO",         "limit": 1, "label_kr": "PPI (전체)"},
     {"keyword": "PCE", "series": "PCEPI", "limit": 1, "label_kr": "PCE 물가지수"},
     # ── v4.1 신규 2순위 ────────────────────────
-    {"keyword": "TEDRATE",   "series": "TEDRATE",        "limit": 1, "label_kr": "TED 스프레드"},
+    # ❌ TEDRATE 수집 중단 (v2026.06.13) — health_check 전 시리즈 신선도가 적발:
+    #    최종 관측 2022-01-21 (LIBOR 폐지로 FRED TEDRATE 시리즈 중단, 1604일 전).
+    #    격발 룰 미사용(표시 전용) + 금융스트레스(STLFSI4)가 신용 스트레스 대표.
+    # {"keyword": "TEDRATE",   "series": "TEDRATE",        "limit": 1, "label_kr": "TED 스프레드"},
     # ❌ USSLIND 수집 중단 (v2026.06.13) — health_check FRED 관측 신선도가 적발:
     #    최종 관측 2020-02-01 (필라델피아 연준 발표 중단). 6년 묵은 값이
     #    성장 점수에 들어가던 것을 INDPRO_YOY 로 교체 (Phase 18-⓪ 설계 경로).
