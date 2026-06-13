@@ -17,7 +17,8 @@
 > v2026.06.06~06.10: **Phase 15 성과 리포트 + Phase 16 설계 + Phase 17 대시보드 정리 + 고용지표 보강.** **Phase 15** — analyzers/performance.py(티커 비의존 Σ(weight×ret) 합성) + 05_comparison 📊 함대 성과 리포트(누적곡선 vs SPY/QQQ + quantstats Sharpe/MDD 데이터 게이팅) + 위성 가격 시계열 저장(portfolio_state — 위성 daily_ret NULL 버그 수정, 티커 비의존) + 골든 테스트 hermetic 수정. **고용지표** — FRED 5종 신규(NFP/실업률/시간당임금/JOLTS/연속청구) 수집 + 07_ai_analysis 노동시장 컨텍스트 반영. **Phase 16** — 스마트 적립 비중 설계 박제(모멘텀+변동성역가중+상관페널티, 구현 전 — config mode 기본 momentum 보존). **Phase 17** — 대시보드 정리: 현황 요약 카드(0스크롤) + 버전/조항 표기 제거 + QLD 실효상한(거품/모래시계/컷로스 min) + 리스크 12패널 expander 접기(발동 시 자동 노출) + 거시보조/원시자료 접기 + 거시 종합 8종·노동시장 6종 카드 신설(임계+색상). **신규 §32/§33/§34 추가.** pytest 65 passed. (코드 git 반영, §2 방법론 본문 미변경.)
 > v2026.06.12 (2026-06-12): **Phase 18 — 경기 사이클 동행축 + 정합 수정 + 매매 지시서 배치 변경.** ① 정합 수정 — 연속일 카운트 영업일화(주말 복제 행 제외: 3일 안착·모래시계 126일·VIX텀 5일) + §4-3 60일 파킹 상태 추적(hysteresis VIX_MOVE_JOINT — 조기/60일 만료 두 경로만 해제) + Layer 0 주간 윈도잉(_get_weekly_history — ICSA 4주MA/52주최저·NFCI 3주·Indeed 52주 YoY 의도 복원). ② 동행지표 INDPRO/RSAFS/TCU 수집 + 방향성 derived 5종(INDPRO_YOY/RSAFS_YOY/WAGE_YOY/NFP_3M_CHG/구리금3M — FRED 관측 이력 즉시 계산 + 관측일 backfill, Phase 17 회색 카드 해소). ③ analyzers/cycle_phase.py 경기 사이클 국면 라벨러(선행/동행/후행 3축 → 회복/성장/둔화/침체 + 스태그형 부기 + 4분면 불일치 경보 — 정보성, 매매 연결 ❌). ④ ICSA 회복 신호 — backtest_icsa_recovery.py(MA 비상승 가드) + 2차 백테(딥바이 맥락 MDD≤-10% n=19 +60d 승률 42.1% 평균 -1.84%) → **기어 가속 룰화 폐기 권고** (구조적 역선택: Type 2 시그니처 84%), 🌱 정보성 유지. ⑤ health_check FRED 관측 신선도 점검(중단 시리즈는 DB 날짜로 감지 불가) + USSLIND 라벨 수정(필라델피아 연준). ⑥ 📋 매매 지시서 → Crisis Type 패널 아래/💰 적립 지시서 위 이동. **신규 §35 추가.** pytest 111 passed.  
 > v2026.06.13 (2026-06-13): **Phase 19 + 시스템 전수 점검 — 버그 15건 수정 + USSLIND 발표 중단 적발.** **Phase 19** (외부 조언 2차 검증 채택분, 신규 격발 룰 0): ① 데이터 신뢰도 게이트(ok/degraded/hold_new_buys/blocked — 수동 확인 강제, 첫 가동에서 PC_EQUITY 47일 stale 적발) ② 실질 위험노출 카드(EXPOSURE_FACTORS — 실질β/총노출/듀레이션/금/추세/탄약+달러현금) ③ 매매 지시서 세금·환율 4줄(FIFO 양도차익+§5 구간) ④ 스마트 적립 미리보기(변동성 역가중+상관 페널티 — mode=momentum 고정, 정보성) ⑤ 정보성 4건(3년 MDD/Crisis 경계 불안정/§5 환율 라벨/분기 룰 발동 통계). **전수 점검**: 화면 검증 3회로 룰 버그 6건 포함 15건 수정 — 거품 Z 일별값이 QLD 상한에 직결되던 옵션 D 의도 위반(정식 매월 1일 값으로 정합), IWM MDD 영구 None → Crisis Type 1 구조적 불성립(market_indicators 폴백), gear_state 사이클 무경계(4월 main_qld 가 6월 반격에서 부활 — 30일 시효+사이클 컷오프), PC_EQUITY 저장 경로, 4분면 구식 임계, markdown 깨짐 등. **USSLIND**: health_check FRED 관측 신선도 첫 실행이 최종 관측 2020-02(발표 중단) 적발 → 성장축 INDPRO_YOY 교체(동행지표 직접 편입). 상세: docs/SYSTEM_AUDIT_v2026.06.13.md + docs/PHASE19_RISK_VISIBILITY_DESIGN.md. pytest 141 passed. **신규 §36 추가.**  
-> 마지막 업데이트: 2026-06-13
+> v2026.06.13b (2026-06-13 후반): **Phase 20(시나리오 리플레이·동적노출·관찰로그) + 데이터 신선도 4층 + 버그 헌팅.** **Phase 20** (외부 조언 3차 채택, 신규 격발 룰 0): ① Scenario Replay E2E 8종(S1~S8 — 2020/2022/TechSolo/Mixed/stale게이트/기어잔존/경계불안정/골든차단 — run_regime 전체 핀 고정) ② 스마트 적립 관찰 로그(smart_split_log) ③ 실현β(63d)+방어자산 역할이탈(corr_63d 재활용) ④ FRED 신선도 전 시리즈 자동 ⑤ 분기 룰 분류 가이드 ⑥ **20-⓪ 경계 불안정 시 골든(본대 가속) 차단 확정**. **데이터 신선도 4층 완성**: FRED 관측(네트워크)·Yahoo flatline·value-cadence(DB만, 죽은값 자동탐지)·manual 입력일. **적발·조치**: TED 스프레드 발표 중단(2022-01, LIBOR 폐지) 제거 / orphan 9종 분류(읽기 미사용) / 수동 지표 신선 확인. **버그 헌팅**: gear_state 사이클 경계(4월 이력 6월 반격 부활 방지) / IWM MDD 폴백(Crisis Type1 복원) / 거품 Z 정식값 정합 / TLT 1M·MA5 주말 행 / _frozen_days off-by-one. **신규 §37.** pytest 168 passed.  
+> 마지막 업데이트: 2026-06-13 (후반 세션)
 
 
 ---
@@ -59,6 +60,7 @@
 34. [Phase 17 — 대시보드 정리 + 거시/노동 지표 (v2026.06.06)](#34-phase-17-대시보드-정리-거시노동-지표-v20260606)
 35. [Phase 18 — 경기 사이클 동행축 + 정합 수정 (v2026.06.12)](#35-phase-18-경기-사이클-동행축-정합-수정-v20260612)
 36. [Phase 19 + 전수 점검 — 신뢰도 게이트·위험노출·버그 15건 (v2026.06.13)](#36-phase-19-전수-점검-신뢰도-게이트위험노출버그-15건-v20260613)
+37. [Phase 20 + 데이터 신선도 4층 + 버그 헌팅 (v2026.06.13 후반)](#37-phase-20-데이터-신선도-4층-버그-헌팅-v20260613-후반)
 
 ---
 
@@ -3849,7 +3851,81 @@ Crisis 미격발 +0.0% 오표기 / 3순위 "VIX cruise" 무의미 사유 / ICSA 
 - 잔여 리스크·보류 결정·인수인계 §18 제약 점검 상태: `docs/SYSTEM_AUDIT_v2026.06.13.md`
 
 ---
+
+## 37. Phase 20 + 데이터 신선도 4층 + 버그 헌팅 (v2026.06.13 후반)
+
+> 외부 조언 3차("적은 시장이 아니라 시스템 복잡도") 채택 + 화면 검증·DB 점검으로
+> 신선도 사각 전수 소거. 신규 격발 룰 0 — 전부 검증 체계·가시화·데이터 무결성.
+> 상세: `docs/PHASE20_SCENARIO_REPLAY_DESIGN.md` / `docs/SYSTEM_AUDIT_v2026.06.13.md`.
+
+### 37.1 Phase 20 (외부 조언 3차 채택분)
+
+| 서브 | 산출물 | 커밋 |
+|---|---|---|
+| 20-① | **Scenario Replay E2E** — `tests/test_scenario_replay.py` 8종(S1 2020 COVID/S2 2022 금리/S3 TechSolo/S4 Mixed/S5 stale게이트/S6 기어잔존/S7 경계불안정/S8 골든차단). run_regime **전체** 출력 다중 키 동시 검증. **핀 원칙**: 이후 리팩토링은 8종 무수정 통과 필수, 핀≠방법론이면 버그 티켓 | `92bafde` `ef0d63a` |
+| 20-② | 스마트 적립 **관찰 로그** `smart_split_log` — 현행 70/30 vs 미리보기 괴리 일별 UPSERT(save=True만). 분기 문서 통계 (2027-04 모드 전환 증거) | `65a4e93` |
+| 20-③ | **동적 노출** — `exposure.realized_beta_63d`(함대 vs SPY, ~8월 게이팅) + `defensive_role_drift`(KMLM/CTA/EDV corr_63d>+0.6 역할이탈, 신규수집 0) | `0ff963f` |
+| 20-④ | FRED 신선도 **전 시리즈 자동** 순회 (정적 4종 → 30종, USSLIND형 사각 소거) | `0ff963f` |
+| 20-⑤ | 분기 룰 **발동 통계 + 분류 가이드** (유지/임계수정/생존보험/제거후보) | `65a4e93` |
+| 20-⓪ | **경계 불안정 시 골든(본대 가속) 차단** — `_judge_golden_signal(boundary_alert)` 임계 ±1.5%p 근접 시 보류, Type 3 준용. 선발대 무영향. S8 핀 (19-⑤b 동일 사안 확정) | `ef0d63a` |
+
+기각: 실행 가능성 점수(임의 합성)/rules.yaml(현 단계)/스키마 3날짜 전면 분리(축소판 대체).
+
+### 37.2 데이터 신선도 4층 (핵심 구조 발견)
+
+**근본 통찰**: `save_indicators` 가 모든 값을 '오늘' 날짜로 저장 → 모든 FRED/Yahoo/CBOE
+지표의 DB 날짜는 매 수집마다 '오늘'. **날짜 기반 신선도로는 죽은 값(USSLIND 6년/TED
+4년)을 영영 못 잡는다.** 데이터 게이트 CORE 차등임계(SAHM 40일 등)도 사실상 '수집
+돌았나'만 의미. → 4층 점검 체계로 보강 (전부 `health_check.py`):
+
+| 층 | 점검 | 잡는 것 |
+|---|---|---|
+| ① FRED 관측 신선도 (네트워크) | FRED API 관측일 직접 — 전 30시리즈 | 발표 중단 FRED (USSLIND/TED) |
+| ② Yahoo flatline (DB) | 일간 가격이 4영업일 연속 동일 | yfinance 갱신중단 (^MOVE 등) |
+| ③ value-cadence (DB) | 값이 주기 초과 동결 — held-duration | 죽은값 전 소스 (FRED 스킵·orphan 강등) |
+| ④ manual 입력일 (DB) | manual_indicators 실제 날짜 | 사용자 수동 입력(ISM/BB/BofA) 묵음 |
+
+- ②③④ 는 **네트워크 무관**(DB만) — USSLIND/TED 를 DB 만으로 자동 적발했을 점검.
+
+### 37.3 적발·조치 (이번 점검 성과)
+
+- **TED 스프레드 제거** (`f6602d7`): 최종 관측 2022-01-21(LIBOR 폐지). 격발 미사용·
+  표시 전용이었으나 4년 묵은 "정상 0.09" 표시. 금융스트레스(STLFSI4)가 대표. 분기
+  임계 150→200(GDP/시총 정상 발표랙 수용).
+- **MOVE 정체 = 오진 정정**: DB 시계열은 정상 변동(69.36→73.95→77.03). 화면 고정은
+  종가 장중 비갱신 특성. flatline 기능은 유지(미래 방어).
+- **orphan 9종** (ATL_WAGE/TNX_MONTHEND/BEI_SPREAD + market_indicators 의 ISM·BB·BofA
+  옛 복사본 + USSLIND·TEDRATE): **읽기 경로 검증 — 판정 미사용**. value-cadence 에서
+  '정리 후보' 강등. DB 정리는 선택(백업 후 권장).
+- **수동 지표 신선 확인**: Bull-Bear 9일/ISM 10~12일/BofA 16일 — 사용자 입력 양호.
+
+### 37.4 버그 헌팅 (화면 검증 + DB 점검 적발)
+
+| 버그 | 영향 | 커밋 |
+|---|---|---|
+| gear_state 사이클 무경계 | 4월 실집행(scout→main2) 이력이 6월 반격에서 부활(Standby→Main2) + 새 위기 1일차 격발 사다리 건너뜀. `GEAR_CYCLE_GRACE_DAYS=30` 시효 + 사이클 컷오프 | `3572099` |
+| IWM MDD 영구 None | portfolio_etf 미수집 → Crisis Type 1 구조적 불성립(위기 시 전부 Type 3). market_indicators 폴백 | `90d86a3` |
+| 거품 Z 일별값이 QLD 상한 직결 | 옵션 D "정식 매월 1일 사용" 위반. `_get_official_bubble` 정식 우선 | `ec84406` |
+| PC_EQUITY market_indicators 미저장 | 47일 stale → 역VIX/극단공포 오염. 저장 경로 추가 | `7657a29` |
+| TLT 1M·MA5 주말 행 | "1M"이 실제 3주(주말 복제 압축). 영업일 필터 | `ef0d63a` |
+| _frozen_days off-by-one | 수집 갭(PC_*)을 동결로 오판. held-duration 정정 | `e87930c` |
+
+### 37.5 잔여 (사령관 결정/시간 — 미완료 아님)
+
+- ⬜ EXPOSURE_FACTORS 추정치 (AVUV β1.1/RSSB dur 6yr/GDE 0.9) — **기본값 운용 중**,
+  감각과 다르면 config 한 줄 조정.
+- ⬜ 18-④ ICSA 회복 공식 폐기 마킹 (백테 기각 권고 / 현재 🌱 정보성 안전 유지).
+- ⬜ orphan 9종 DB 정리 (무해 — 백업 후 선택).
+- 자동: 스마트 미리보기(~6월말 60일)/실현β·63d변동성(~8월)/Phase16 백테(~2027-04).
+
+### 37.6 검증 인프라 현황
+
+- pytest hermetic **168개** (세션 시작 65 → 168). 시나리오 핀 8종 + 신선도 4층 +
+  gear/exposure/data_quality/value_cadence.
+- 화면 검증 루틴: 사령관 화면·DB·health_check paste → 코드 대조 (이번 누적 버그 ~22건).
+
+---
 *이 문서를 새 대화창에 첨부하면 바로 이어서 작업할 수 있습니다.*
 *GitHub: https://github.com/pool7816-maker/chronos-fleet*
-*v2026.06.13/Phase 19 — Phase 9~19 모두 구현 완료 (Phase 16 설계만 / 18-④ 룰화는 백테 기각). §2 본문 교체는 사용자 직접 수행.*
+*v2026.06.13b/Phase 20 — Phase 9~20 모두 구현 완료 (Phase 16 설계만 / 18-④ 룰화 백테 기각). 데이터 신선도 4층 완성. §2 본문 교체는 사용자 직접 수행.*
 *매일 09:00 + 15:00 KST 자동 가동 + AtLogOn 5분 지연 (Google Drive 동기화 대기).*

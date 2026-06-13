@@ -46,6 +46,9 @@
 - ❌ worktree 삭제 전 머지 확인 누락
 
 ### 최근 히스토리 참고
+- `e87930c` 데이터 신선도 4층 완성 — value-cadence + manual + flatline 점검 + _frozen_days 정정 (2026-06-13)
+- `f6602d7` TED 스프레드 발표 중단 적발·제거 (20-④ 전 시리즈 자동 점검 성과)
+- `ef0d63a` Phase 20-⓪ — 경계 불안정 시 골든(본대 가속) 차단 확정 + 버그 헌팅 3건 (TLT 1M/MA5 주말)
 - `0ff963f` Phase 20-③④ — 동적 노출(실현β/역할이탈) + FRED 신선도 전 시리즈 (2026-06-13)
 - `65a4e93` Phase 20-②⑤ — 스마트 적립 관찰 로그(smart_split_log) + 분기 룰 분류 가이드
 - `92bafde` Phase 20-① — Scenario Replay E2E 7종 (tests/test_scenario_replay.py — 핀 고정)
