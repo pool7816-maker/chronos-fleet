@@ -561,6 +561,21 @@ def collect_all(save_to_db: bool = True) -> dict:
         except Exception as _e:
             print(f"  ⚠️ 함대 상태 스냅샷 실패: {_e}")
 
+        # ── v2026.06.13 레짐 권위 저장 (스케줄러가 영속 — UI 비의존) ──
+        # 기존엔 대시보드 run_regime(save=True) 가 매 rerun 마다 regime_log/
+        # hysteresis/scenario_log 를 써서 (a) G드라이브 SQLite lock 위험
+        # (b) 대시보드 안 연 날 regime_log 결손(gear_state 사이클 이력 갭).
+        # 이제 스케줄러(09/15시)가 권위 저장 → 대시보드는 evaluate_regime(읽기).
+        # market_indicators/portfolio_etf/holdings 가 위에서 모두 저장된 뒤 실행.
+        try:
+            from analyzers.regime import run_regime as _run_regime
+            print(f"\n[레짐 판정 저장]")
+            _rg = _run_regime(save=True)
+            print(f"  ✅ regime_log 저장 — {_rg.get('label', '?')} "
+                  f"(priority {_rg.get('priority')})")
+        except Exception as _e:
+            print(f"  ⚠️ 레짐 판정 저장 실패: {_e}")
+
         # ── v2026.05.01 Phase 9-③ 누적 문서 자동 재생성 ──
         # period_document(주/월/분기/연간) 자동 갱신
         try:

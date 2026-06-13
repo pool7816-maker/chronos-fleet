@@ -26,7 +26,7 @@ from streamlit_autorefresh import st_autorefresh
 from datetime import date
 
 from collect_all import collect_all
-from analyzers.regime import run_regime
+from analyzers.regime import run_regime, evaluate_regime
 from analyzers.period_analytics import (
     get_iso_week, get_weekly_summary, get_8week_indicator_series, get_week_range,
     get_monthly_summary, get_12month_indicator_series,
@@ -1030,9 +1030,12 @@ if st.button("🔄 지금 업데이트"):
 
 st.markdown("---")
 
-# ── 레짐 판정 실행 ────────────────────────────
+# ── 레짐 판정 실행 (읽기 전용 — v2026.06.13) ──────────────────
+# 권위 저장(regime_log/hysteresis/scenario_log)은 collect_all 스케줄러가
+# 담당. 대시보드는 evaluate_regime(save=False) 로 매 rerun DB 쓰기 제거
+# → G드라이브 SQLite lock 위험 해소 + 판정 결과는 run_regime 과 동일.
 with st.spinner("레짐 판정 중..."):
-    regime = run_regime()
+    regime = evaluate_regime()
 
 # 자주 쓰는 값 추출
 priority     = regime["priority"]

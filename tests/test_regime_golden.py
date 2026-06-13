@@ -113,6 +113,20 @@ def test_evaluate_regime_matches_golden_nested(temp_db):
         assert got == expected, f"{outer}.{inner}: {got!r} != {expected!r}"
 
 
+def test_evaluate_regime_is_strictly_read_only(temp_db):
+    """v2026.06.13: 대시보드가 evaluate_regime 으로 전환 — 매 rerun DB 쓰기가
+    없어야 한다 (regime_log/hysteresis/scenario 무변동). 이 불변식이 깨지면
+    UI 상호작용마다 G드라이브 SQLite write → lock 위험 회귀."""
+    _seed_calm(temp_db)
+    before = {t: temp_db.count(t) for t in
+              ("regime_log", "hysteresis_state", "scenario_log")}
+    regime.evaluate_regime()
+    regime.evaluate_regime()          # 두 번(여러 rerun) 해도 무쓰기
+    after = {t: temp_db.count(t) for t in before}
+    assert after == before == {"regime_log": 0, "hysteresis_state": 0,
+                                "scenario_log": 0}, (before, after)
+
+
 def test_save_false_writes_nothing(temp_db):
     """조회성 호출은 DB 를 전혀 쓰지 않아야 한다."""
     _seed_calm(temp_db)
