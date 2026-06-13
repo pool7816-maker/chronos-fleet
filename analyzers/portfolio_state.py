@@ -231,6 +231,21 @@ def auto_snapshot_portfolio_state(target_date: str | None = None,
     # ── 4) 일괄 저장 ──
     saved = save_portfolio_daily_state(target_date, rows)
 
+    # v2026.06.13: portfolio_holdings 도 스케줄러가 권위 저장 (UI 비의존).
+    # 기존엔 04_trades 페이지를 열 때만 저장돼, regime 의 holdings 입력
+    # (QLD 컷로스·적립 max 판정)이 stale 했다 — run_regime 영속 버그와 동일 부류.
+    # 04_trades 와 동일 계산(trades 역산 weight_pct)이라 일관.
+    try:
+        from database import save_portfolio_holdings
+        save_portfolio_holdings(target_date, [
+            {"ticker": r["ticker"], "weight_pct": r["weight_pct"],
+             "amount_krw": 0, "memo": "auto (collect_all 역산)"}
+            for r in rows
+        ])
+    except Exception as _he:
+        if verbose:
+            print(f"  ⚠️ portfolio_holdings 자동 저장 실패: {_he}")
+
     if verbose:
         print(f"  ✅ {saved}/{len(held)}자산 스냅샷 — "
               f"총 평가 ${total_value:,.0f} / 위성 {n_sat}건")

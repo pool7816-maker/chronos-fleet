@@ -35,6 +35,28 @@ def test_satellite_price_saved_to_portfolio_etf(temp_db, monkeypatch):
     assert abs(row[0] - 200.0) < 1e-6
 
 
+def test_auto_snapshot_persists_holdings(temp_db, monkeypatch):
+    """v2026.06.13: auto_snapshot 이 portfolio_holdings 도 저장 — regime 의
+    holdings 입력이 UI(04_trades) 비의존으로 매일 자동 갱신되어야 한다."""
+    import database
+    monkeypatch.setattr(ps, "get_connection", database.get_connection)
+    # 코어 QLD + 가격 (portfolio_etf 에 오늘자 가격 시딩)
+    _seed_trade(db=temp_db, date_str="2026-05-08", ticker="QLD", qty=100, price=90.0)
+    with temp_db.conn() as c:
+        c.execute("INSERT OR REPLACE INTO portfolio_etf(date,ticker,price) "
+                  "VALUES('2026-05-08','QLD',90.0)")
+
+    ps.auto_snapshot_portfolio_state(target_date="2026-05-08", verbose=False)
+
+    with temp_db.conn() as c:
+        row = c.execute(
+            "SELECT weight_pct, memo FROM portfolio_holdings "
+            "WHERE ticker='QLD' AND date='2026-05-08'").fetchone()
+    assert row is not None, "portfolio_holdings 가 자동 저장되지 않음 (regime holdings stale 회귀)"
+    assert abs(row[0] - 100.0) < 1e-6        # 단일 보유 → 100%
+    assert "auto" in (row[1] or "")
+
+
 def test_satellite_daily_ret_computed_next_day(temp_db, monkeypatch):
     """전일 가격 저장 → 익일 daily_ret 계산 가능 (NULL 아님)."""
     import database
