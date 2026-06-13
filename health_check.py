@@ -240,6 +240,113 @@ def check_freshness(db_path: str | None):
             _warn("백업 폴더 없음 — backup_db.py 미실행")
 
 
+# ── v2026.06.13: 값 변화 주기(value-cadence) 점검 — 네트워크 무관 (DB 만) ──
+# 핵심 통찰: save_indicators 가 모든 값을 '오늘' 날짜로 저장 → DB 날짜는
+# 항상 신선해 죽은 값(USSLIND 6년/TED 4년)을 날짜로는 못 잡는다. '값이
+# 마지막으로 바뀐 지 며칠'을 보면 FRED·Yahoo·CBOE·수동 전부 네트워크 없이
+# 죽은 시리즈를 잡는다 (USSLIND/TED 를 DB 만으로 자동 적발했을 점검).
+_CADENCE_DAILY, _CADENCE_WEEKLY, _CADENCE_MONTHLY, _CADENCE_QUARTER = 6, 12, 45, 135
+
+_CAD_DAILY_KW = {
+    "VIX", "VIX3M", "VXN", "MOVE", "TNX", "NDX", "INX", "RUT", "IWM", "AGG",
+    "SOXX", "USD/KRW", "DXY", "GLD", "CPER", "TLT", "WTI", "HYG", "SKEW",
+    "PC_EQUITY", "PC_TOTAL", "PC_INDEX", "GRID", "VIX_MA5", "HY_SPREAD",
+    "IG_SPREAD", "STLFSI4", "T10Y2Y", "T10YIE", "T5YIE", "DFII10",
+    "HY_IG_SPREAD", "REAL_RATE", "COPPER_GOLD_RATIO", "NDX_SPY_RATIO",
+    "RSP_SPY_RATIO", "VIX_TERM_RATIO", "USDKRW_ZSCORE", "ERP",
+    "SP500_EARNINGS_YIELD", "QQQ_SPY_30D_CHANGE",
+}
+_CAD_WEEKLY_KW = {"ICSA", "NFCI_LEVERAGE", "CONT_CLAIMS", "INDEED_POSTINGS"}
+_CAD_QUARTER_KW = {"GDP", "NCBEILQ027S", "BUFFETT_INDICATOR"}
+# 그 외(월간 FRED + derived + 수동 서베이)는 기본 MONTHLY
+
+
+def _cadence_limit(keyword: str) -> int:
+    if keyword in _CAD_DAILY_KW:
+        return _CADENCE_DAILY
+    if keyword in _CAD_WEEKLY_KW:
+        return _CADENCE_WEEKLY
+    if keyword in _CAD_QUARTER_KW:
+        return _CADENCE_QUARTER
+    return _CADENCE_MONTHLY
+
+
+def _frozen_days(rows, today):
+    """값이 마지막으로 바뀐 뒤 경과일 (rows=[(date,value)] 최신순).
+
+    전부 동일값이면 윈도우 最古 행 기준(≥). 빈 입력은 None.
+    """
+    if not rows:
+        return None
+    latest = rows[0][1]
+    for ds, v in rows:
+        if v != latest:
+            try:
+                return (today - datetime.strptime(str(ds)[:10], "%Y-%m-%d").date()).days
+            except ValueError:
+                return None
+    try:
+        return (today - datetime.strptime(str(rows[-1][0])[:10], "%Y-%m-%d").date()).days
+    except ValueError:
+        return None
+
+
+def check_value_cadence(db_path: str | None):
+    """전 지표(market_indicators + manual_indicators)의 값 동결 점검.
+
+    날짜는 항상 '오늘'이라 신선 → 값이 주기 이상 안 바뀌면 발표 중단/수집
+    실패 의심. 네트워크 무관 (DB 만) — USSLIND/TED 류를 전 소스에서 자동 적발.
+    """
+    _section("값 변화 주기 (DB — 네트워크 무관)")
+    if not (db_path and os.path.exists(db_path)):
+        _warn("DB 경로 없음 — 값 주기 점검 생략")
+        return
+    today = date.today()
+    try:
+        con = sqlite3.connect(db_path)
+        # 성장/인플레 점수 입력 키워드 (오염 시 영향 큼 — 표기용)
+        try:
+            from analyzers.period_analytics import INDICATOR_SCORE_RULES
+            score_inputs = set(INDICATOR_SCORE_RULES.keys())
+        except Exception:
+            score_inputs = set()
+
+        frozen_hits = []
+        for table, key_col, val_col in (
+            ("market_indicators", "keyword", "value"),
+            ("manual_indicators", "keyword", "value"),
+        ):
+            try:
+                kws = [r[0] for r in con.execute(
+                    f"SELECT DISTINCT {key_col} FROM {table}").fetchall()]
+            except Exception:
+                continue
+            for kw in kws:
+                rows = con.execute(
+                    f"SELECT date, {val_col} FROM {table} WHERE {key_col}=? "
+                    f"AND {val_col} IS NOT NULL ORDER BY date DESC LIMIT 500",
+                    (kw,)).fetchall()
+                fd = _frozen_days(rows, today)
+                if fd is None:
+                    continue
+                limit = _cadence_limit(kw)
+                if fd > limit:
+                    tag = " [점수입력]" if kw in score_inputs else ""
+                    src = "수동" if table == "manual_indicators" else "자동"
+                    frozen_hits.append((fd, kw, limit, tag, src))
+
+        if not frozen_hits:
+            _ok("전 지표 값이 주기 내 정상 변동")
+        else:
+            frozen_hits.sort(reverse=True)
+            for fd, kw, limit, tag, src in frozen_hits:
+                _warn(f"{kw}({src}){tag}: 값 {fd}일째 동결 (허용 {limit}일) — "
+                      f"발표 중단/수집 실패 의심")
+        con.close()
+    except Exception as e:
+        _warn(f"값 주기 점검 실패: {e}")
+
+
 # ── Phase 18-⓪: FRED 시리즈별 관측 신선도 ────────────────────────────
 # 핵심: fetch_one 은 발표 중단된 시리즈도 마지막 관측값을 계속 반환하고
 # DB 에는 수집일(오늘)로 저장되므로 **DB 날짜로는 stale 감지 불가**.
@@ -317,6 +424,7 @@ def main() -> int:
     check_secrets(db_path)
     check_schema(db_path)
     check_freshness(db_path)
+    check_value_cadence(db_path)
     check_fred_observation_freshness()
 
     _section("요약")
