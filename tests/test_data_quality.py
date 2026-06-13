@@ -77,4 +77,56 @@ def test_dq_missing_counts_as_stale(temp_db):
 def test_business_age():
     assert regime._business_age(date.today().isoformat()) == 0
     assert regime._business_age(None) is None
-    assert regime._business_age(_bd_ago(3)) == 3
+    # _bd_ago(3)=3영업일 전. 오늘이 주말이면 오늘은 미카운트라 2가 될 수 있음.
+    assert regime._business_age(_bd_ago(3)) in (2, 3)
+
+
+# ── v2026.06.13 값 정체(flatline) 감지 — MOVE 사건 ─────────────────────
+
+def _seed_flat(temp_db, keyword, value, n_bdays):
+    """keyword 를 최근 n영업일 동일값으로 시딩."""
+    from datetime import timedelta
+    d, placed = date.today(), 0
+    with temp_db.conn() as c:
+        while placed < n_bdays:
+            if d.weekday() < 5:
+                c.execute("INSERT OR REPLACE INTO market_indicators"
+                          "(date,keyword,value) VALUES(?,?,?)",
+                          (d.isoformat(), keyword, value))
+                placed += 1
+            d -= timedelta(days=1)
+
+
+def test_flatline_move_detected(temp_db):
+    """MOVE 가 4영업일 연속 69.45 고정 → 정체 감지 (날짜는 신선)."""
+    _seed_all_fresh(temp_db)
+    _seed_flat(temp_db, "MOVE", 69.45, 4)
+    out = regime._assess_data_quality()
+    assert any("MOVE" in s and "정체" in s for s in out["flatlined"]), out
+    assert out["level"] in ("degraded", "hold_new_buys")
+
+
+def test_flatline_normal_when_varying(temp_db):
+    """MOVE 가 매일 변동 → 정체 아님."""
+    from datetime import timedelta
+    _seed_all_fresh(temp_db)
+    d, vals, placed = date.today(), [69.4, 70.1, 68.9, 71.2], 0
+    with temp_db.conn() as c:
+        i = 0
+        while i < 4:
+            if d.weekday() < 5:
+                c.execute("INSERT OR REPLACE INTO market_indicators"
+                          "(date,keyword,value) VALUES(?,?,?)",
+                          (d.isoformat(), "MOVE", vals[i]))
+                i += 1
+            d -= timedelta(days=1)
+    out = regime._assess_data_quality()
+    assert not any("MOVE" in s for s in out["flatlined"]), out
+
+
+def test_flatline_excludes_weekly_indicators(temp_db):
+    """ICSA(주간) 같은 값 복제는 정체 감시 대상 아님 (flatline_watch 한정)."""
+    _seed_all_fresh(temp_db)
+    _seed_flat(temp_db, "ICSA", 229000, 4)
+    out = regime._assess_data_quality()
+    assert not any("ICSA" in s for s in out.get("flatlined", []))

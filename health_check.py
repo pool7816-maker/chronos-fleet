@@ -202,6 +202,28 @@ def check_freshness(db_path: str | None):
         except Exception as e:
             _warn(f"수집일 조회 실패: {e}")
 
+        # v2026.06.13 — Yahoo 일간 지표 값 정체(flatline) 점검
+        # (MOVE 사건: ^MOVE 가 yfinance 에서 갱신 안 돼 값 고정 → 날짜는
+        #  신선하나 채권 발작 격발 무력화. DB 날짜로는 감지 불가)
+        try:
+            from config import DATA_QUALITY as _DQ
+            fl_days = _DQ.get("flatline_days", 4)
+            con = sqlite3.connect(db_path)
+            for kw in _DQ.get("flatline_watch", []):
+                vals = [r[0] for r in con.execute(
+                    "SELECT value FROM market_indicators WHERE keyword=? "
+                    "AND value IS NOT NULL "
+                    "AND strftime('%w', date) NOT IN ('0','6') "
+                    "ORDER BY date DESC LIMIT ?", (kw, fl_days)).fetchall()]
+                if len(vals) >= fl_days and len(set(vals)) == 1:
+                    _warn(f"{kw} 값 정체 — {fl_days}영업일 연속 {vals[0]:g} 고정 "
+                          f"(데이터 소스 갱신 확인 필요 — 격발 입력 무력화 위험)")
+                elif len(vals) >= fl_days:
+                    _ok(f"{kw} 값 정상 변동")
+            con.close()
+        except Exception as e:
+            _warn(f"Yahoo 정체 점검 실패: {e}")
+
     repo = os.path.dirname(os.path.abspath(__file__))
     logs_dir = os.path.join(repo, "logs")
     if os.path.isdir(logs_dir):

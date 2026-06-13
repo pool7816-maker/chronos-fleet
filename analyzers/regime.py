@@ -3084,23 +3084,36 @@ def _assess_data_quality() -> dict:
             if age is None or age > max_age:
                 bucket.append(f"{kw}({'없음' if age is None else f'{age}일'})")
 
+    # 값 정체(flatline) 감지 — 날짜는 신선하나 값이 N영업일 연속 동일.
+    # (MOVE/USSLIND 클래스: 수집 성공처럼 보이나 죽은 값 → 격발 무력화)
+    fl_days = DQ.get("flatline_days", 4)
+    flatlined = []
+    for kw in DQ.get("flatline_watch", []):
+        vals = _get_latest(kw, fl_days, business_days_only=True)
+        if len(vals) >= fl_days and len(set(vals)) == 1:
+            # 이미 날짜 stale 로 잡힌 키는 중복 제외
+            if not any(s.startswith(f"{kw}(") for s in stale_critical + stale_core):
+                flatlined.append(f"{kw}(정체 {fl_days}일 — 값 {vals[0]:g} 고정)")
+    # 정체는 core 취급 (수동 데이터 점검 유도 — 자동 차단 아님)
+    stale_core = stale_core + flatlined
+
     if stale_critical:
         level = "blocked"
         label = (f"🚫 가격 데이터 stale: {', '.join(stale_critical)} — "
                  f"아래 지시는 stale 데이터 기반. 집행 전 수동 확인 필수")
     elif len(stale_core) >= 2:
         level = "hold_new_buys"
-        label = f"🟠 신규 매수 보류 권고 — stale: {', '.join(stale_core)}"
+        label = f"🟠 신규 매수 보류 권고 — stale/정체: {', '.join(stale_core)}"
     elif stale_core:
         level = "degraded"
-        label = f"🟡 데이터 일부 지연 — {stale_core[0]} (판정 영향 경미)"
+        label = f"🟡 데이터 일부 지연/정체 — {stale_core[0]}"
     else:
         level = "ok"
         label = "🟢 핵심 데이터 최신"
 
     return {"level": level, "label": label,
             "stale_critical": stale_critical, "stale_core": stale_core,
-            "detail": detail}
+            "flatlined": flatlined, "detail": detail}
 
 
 def _judge_layer0_icsa() -> dict:

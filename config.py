@@ -439,6 +439,13 @@ DATA_QUALITY = {
         "SKEW": 3, "HY_SPREAD": 4, "PC_EQUITY": 4,
         "SAHM_RULE": 40, "ICSA": 12,    # 월간/주간 발표 주기 + 유예
     },
+    # v2026.06.13 — 값 정체(flatline) 감지: 매 영업일 변해야 정상인 일간
+    # 가격·변동성 지표가 N영업일 연속 '완전 동일값'이면 수집 정체로 간주.
+    # (MOVE 사건: ^MOVE 가 yfinance 에서 갱신 안 돼 69.45 고정 — 날짜는
+    #  매일 신선하나 값이 죽어 채권 발작 격발이 무력화. USSLIND 와 동일 클래스)
+    # 주간/월간 지표(ICSA/SAHM 등)는 같은 값 복제가 정상이라 제외.
+    "flatline_days": 4,
+    "flatline_watch": ["VIX", "MOVE", "TLT", "SKEW", "VIX3M"],
 }
 
 # ──────────────────────────────────────────────

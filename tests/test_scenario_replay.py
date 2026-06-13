@@ -41,6 +41,16 @@ def _build_scenario(db, *,
     iwm_series    : market_indicators 경로 (90d86a3 폴백 검증 겸용), 최신순
     stale_vix_bd  : VIX 최신 행을 n영업일 전으로 (게이트 blocked 검증)
     """
+    # flatline 감지(v2026.06.13) 오격발 회피 — 편의상 상수로 준 변동성
+    # 시리즈에만 미세 노이즈 주입 (판정은 전부 부등호 비교라 무영향).
+    def _nudge(vals):
+        if vals and len(set(vals)) == 1:
+            return [round(vals[0] + 0.001 * i, 4) for i in range(len(vals))]
+        return vals
+    vix = _nudge(vix) if vix else vix
+    move = _nudge(move)
+    skew = _nudge(skew)
+
     # ── 게이트 CRITICAL/CORE 기본 fresh ──
     if stale_vix_bd:
         # 오래된 VIX 시리즈 — 최신 행이 n영업일 전
@@ -104,7 +114,7 @@ def test_s1_covid_systemic_crash(temp_db):
     _build_scenario(
         temp_db,
         vix=[65, 62, 58, 45, 30, 22, 18, 16, 15, 15],   # >30 3일+ 안착
-        move=[140, 138, 136, 120, 100, 95, 90, 90, 90, 90],
+        move=[140, 138, 136, 120, 100, 95, 92, 91, 90, 89],
         skew=[130] * 10,
         hy=5.5, qqq_mdd_pct=-28.0,
         spy_prices=[100, 70],            # SPY MDD -30%
@@ -129,7 +139,7 @@ def test_s2_rate_shock_bear(temp_db):
     _build_scenario(
         temp_db,
         vix=[28, 29, 30, 27, 25, 24, 22, 20, 19, 18],
-        move=[132, 131, 130, 125, 120, 110, 100, 95, 90, 90],
+        move=[132, 131, 130, 125, 120, 110, 100, 95, 91, 90],
         skew=[128] * 10,
         hy=5.2, qqq_mdd_pct=-22.0,
         spy_prices=[100, 81],            # SPY -19%
