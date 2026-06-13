@@ -157,6 +157,8 @@ def _build_scenario(db, *, vix_series, move_series, skew_series, hy, qqq_mdd,
 - 각 단계 독립 커밋 / py_compile + pytest 전체 통과. 기존 골든·시나리오 핀 무수정.
 - **헌법 체크**: 신규 격발 룰 0 / 신규 수집 0 (20-④는 점검만) / AI 트리거 승격 없음.
 - **결정란 (사령관)**:
-  ⬜ 20-⓪ — Crisis 경계 불안정 시 "본대 가속 금지 (Type 3 준용)" 룰화
+  ✅ 20-⓪ — Crisis 경계 불안정 시 "본대 가속 금지 (Type 3 준용)" 룰화
+     **확정·구현 완료 (2026-06-13, `ef0d63a`)** — `_judge_golden_signal(boundary_alert)`
+     가 임계 ±1.5%p 근접 시 골든 시그널(본대 가속) 차단. 선발대 무영향. S8 핀 고정.
      (19-⑤b 동일 사안, 외부 조언 3차도 동의. 보수 방향 — 확정 시 S7 핀에 반영)
   ⬜ rules.yaml — 장기 후보로만 기록 (현 단계 기각)
