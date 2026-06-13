@@ -18,7 +18,8 @@
 > v2026.06.12 (2026-06-12): **Phase 18 — 경기 사이클 동행축 + 정합 수정 + 매매 지시서 배치 변경.** ① 정합 수정 — 연속일 카운트 영업일화(주말 복제 행 제외: 3일 안착·모래시계 126일·VIX텀 5일) + §4-3 60일 파킹 상태 추적(hysteresis VIX_MOVE_JOINT — 조기/60일 만료 두 경로만 해제) + Layer 0 주간 윈도잉(_get_weekly_history — ICSA 4주MA/52주최저·NFCI 3주·Indeed 52주 YoY 의도 복원). ② 동행지표 INDPRO/RSAFS/TCU 수집 + 방향성 derived 5종(INDPRO_YOY/RSAFS_YOY/WAGE_YOY/NFP_3M_CHG/구리금3M — FRED 관측 이력 즉시 계산 + 관측일 backfill, Phase 17 회색 카드 해소). ③ analyzers/cycle_phase.py 경기 사이클 국면 라벨러(선행/동행/후행 3축 → 회복/성장/둔화/침체 + 스태그형 부기 + 4분면 불일치 경보 — 정보성, 매매 연결 ❌). ④ ICSA 회복 신호 — backtest_icsa_recovery.py(MA 비상승 가드) + 2차 백테(딥바이 맥락 MDD≤-10% n=19 +60d 승률 42.1% 평균 -1.84%) → **기어 가속 룰화 폐기 권고** (구조적 역선택: Type 2 시그니처 84%), 🌱 정보성 유지. ⑤ health_check FRED 관측 신선도 점검(중단 시리즈는 DB 날짜로 감지 불가) + USSLIND 라벨 수정(필라델피아 연준). ⑥ 📋 매매 지시서 → Crisis Type 패널 아래/💰 적립 지시서 위 이동. **신규 §35 추가.** pytest 111 passed.  
 > v2026.06.13 (2026-06-13): **Phase 19 + 시스템 전수 점검 — 버그 15건 수정 + USSLIND 발표 중단 적발.** **Phase 19** (외부 조언 2차 검증 채택분, 신규 격발 룰 0): ① 데이터 신뢰도 게이트(ok/degraded/hold_new_buys/blocked — 수동 확인 강제, 첫 가동에서 PC_EQUITY 47일 stale 적발) ② 실질 위험노출 카드(EXPOSURE_FACTORS — 실질β/총노출/듀레이션/금/추세/탄약+달러현금) ③ 매매 지시서 세금·환율 4줄(FIFO 양도차익+§5 구간) ④ 스마트 적립 미리보기(변동성 역가중+상관 페널티 — mode=momentum 고정, 정보성) ⑤ 정보성 4건(3년 MDD/Crisis 경계 불안정/§5 환율 라벨/분기 룰 발동 통계). **전수 점검**: 화면 검증 3회로 룰 버그 6건 포함 15건 수정 — 거품 Z 일별값이 QLD 상한에 직결되던 옵션 D 의도 위반(정식 매월 1일 값으로 정합), IWM MDD 영구 None → Crisis Type 1 구조적 불성립(market_indicators 폴백), gear_state 사이클 무경계(4월 main_qld 가 6월 반격에서 부활 — 30일 시효+사이클 컷오프), PC_EQUITY 저장 경로, 4분면 구식 임계, markdown 깨짐 등. **USSLIND**: health_check FRED 관측 신선도 첫 실행이 최종 관측 2020-02(발표 중단) 적발 → 성장축 INDPRO_YOY 교체(동행지표 직접 편입). 상세: docs/SYSTEM_AUDIT_v2026.06.13.md + docs/PHASE19_RISK_VISIBILITY_DESIGN.md. pytest 141 passed. **신규 §36 추가.**  
 > v2026.06.13b (2026-06-13 후반): **Phase 20(시나리오 리플레이·동적노출·관찰로그) + 데이터 신선도 4층 + 버그 헌팅.** **Phase 20** (외부 조언 3차 채택, 신규 격발 룰 0): ① Scenario Replay E2E 8종(S1~S8 — 2020/2022/TechSolo/Mixed/stale게이트/기어잔존/경계불안정/골든차단 — run_regime 전체 핀 고정) ② 스마트 적립 관찰 로그(smart_split_log) ③ 실현β(63d)+방어자산 역할이탈(corr_63d 재활용) ④ FRED 신선도 전 시리즈 자동 ⑤ 분기 룰 분류 가이드 ⑥ **20-⓪ 경계 불안정 시 골든(본대 가속) 차단 확정**. **데이터 신선도 4층 완성**: FRED 관측(네트워크)·Yahoo flatline·value-cadence(DB만, 죽은값 자동탐지)·manual 입력일. **적발·조치**: TED 스프레드 발표 중단(2022-01, LIBOR 폐지) 제거 / orphan 9종 분류(읽기 미사용) / 수동 지표 신선 확인. **버그 헌팅**: gear_state 사이클 경계(4월 이력 6월 반격 부활 방지) / IWM MDD 폴백(Crisis Type1 복원) / 거품 Z 정식값 정합 / TLT 1M·MA5 주말 행 / _frozen_days off-by-one. **신규 §37.** pytest 168 passed.  
-> 마지막 업데이트: 2026-06-13 (후반 세션)
+> v2026.06.13c (2026-06-13 심야): **아키텍처 정합 — 데이터 영속을 UI 의존에서 스케줄러 권위로.** 외부 조언(Streamlit thin/Core thick) 평가: 핵심 엔진 분리는 이미 ~80% 완료(analyzers 7모듈 streamlit-free/181 테스트). 조언이 옳게 짚은 유일한 실제 결함 = **대시보드 run_regime(save=True) 가 매 rerun DB 쓰기** → ① collect_all 이 권위 저장 (run_regime(save=True) 1줄 추가) ② 대시보드는 evaluate_regime(읽기 전용). 부수효과로 **regime_log/hysteresis/scenario/factor/ammo/early_warning/smart_split 7종 영속이 한꺼번에 UI 비의존화**. + 동종 버그 사냥: **portfolio_holdings**(regime QLD컷로스·적립max 입력)도 04_trades 페이지 열 때만 저장되던 것 → auto_snapshot 권위 저장(8번째). + **신선도 4층 배선 적대적 검증**(통합 11종 — 죽은값 주입 시 실제 WARN 방출 입증, 명목 구현 아님). **신규 §38.** pytest 181 passed.  
+> 마지막 업데이트: 2026-06-13 (심야 세션)
 
 
 ---
@@ -61,6 +62,7 @@
 35. [Phase 18 — 경기 사이클 동행축 + 정합 수정 (v2026.06.12)](#35-phase-18-경기-사이클-동행축-정합-수정-v20260612)
 36. [Phase 19 + 전수 점검 — 신뢰도 게이트·위험노출·버그 15건 (v2026.06.13)](#36-phase-19-전수-점검-신뢰도-게이트위험노출버그-15건-v20260613)
 37. [Phase 20 + 데이터 신선도 4층 + 버그 헌팅 (v2026.06.13 후반)](#37-phase-20-데이터-신선도-4층-버그-헌팅-v20260613-후반)
+38. [아키텍처 정합 — 영속 스케줄러 이전 + 신선도 배선 검증 (v2026.06.13 심야)](#38-아키텍처-정합-영속-스케줄러-이전-신선도-배선-검증-v20260613-심야)
 
 ---
 
@@ -3925,7 +3927,89 @@ Crisis 미격발 +0.0% 오표기 / 3순위 "VIX cruise" 무의미 사유 / ICSA 
 - 화면 검증 루틴: 사령관 화면·DB·health_check paste → 코드 대조 (이번 누적 버그 ~22건).
 
 ---
+
+## 38. 아키텍처 정합 — 영속 스케줄러 이전 + 신선도 배선 검증 (v2026.06.13 심야)
+
+> 외부 조언("Streamlit 얇게 / Chronos Core 두껍게") 평가에서 출발. 핵심 엔진
+> 분리는 이미 ~80% 완료 상태(analyzers 7모듈 streamlit import 0, 181 테스트
+> headless)였고, 조언이 옳게 짚은 **유일한 실제 결함 = 데이터 영속의 UI 의존**.
+> 이번 오류 부류 = ①문서가 자동 배선 주장하나 코드는 안 함 ②함수·단위테스트는
+> 있으나 실제 배선 미검증. 같은 부류를 전수 사냥.
+
+### 38.1 레짐 영속 스케줄러 이전 (`4a9c0b6`)
+
+**문제**: `pages/01_dashboard.py` 가 `run_regime()`(save=True 기본) 호출 →
+체크박스 클릭 등 **매 rerun 마다** regime_log/hysteresis/scenario_log/
+factor_position/ammo_snapshot/early_warning_log/smart_split_log 에 DB 쓰기.
+(a) G드라이브 SQLite lock 위험 (b) 대시보드 안 연 날 영속 결손 → gear_state
+사이클 이력 갭. + collect_all 은 run_regime 미호출이라 영속이 UI 의존
+(`get_regime_at` docstring "매일 collect_all 자동 저장" 가정과 불일치 = 잠재 버그).
+
+**수정**:
+- `collect_all`: portfolio_daily_state 저장 후 `run_regime(save=True)` 추가 —
+  스케줄러(09/15시 KST)가 권위 저장. market_indicators/portfolio_etf/holdings
+  가 모두 저장된 뒤 실행.
+- `01_dashboard`: `run_regime()` → `evaluate_regime()` (읽기 전용). 판정 결과
+  동일(run_regime save=False 동치), 매 rerun DB 쓰기 0.
+- 07/09 는 이미 save=False (무변경).
+- **파급**: 위 7종 테이블 영속이 **한꺼번에** UI 비의존(스케줄러 권위)으로 전환.
+- `test_evaluate_regime_is_strictly_read_only` — UI 무쓰기 불변식 못박음.
+
+### 38.2 holdings UI 의존 제거 — 동종 버그 (`653ec89`)
+
+**문제**: `portfolio_holdings`(regime 의 QLD 컷로스·적립 max 판정 입력)가
+`04_trades` 페이지 열 때만 저장 → 매매 후 그 페이지 안 열면 regime 이 stale
+holdings 사용(옛 QLD 비중으로 Let-Run/컷로스 판정). 동일 'trades 역산'
+계산이 portfolio_daily_state 로는 collect_all 에서 매일 자동 저장되는데도.
+
+**수정**: `auto_snapshot_portfolio_state` 가 portfolio_holdings 도 권위 저장
+(8번째 테이블). 04_trades 와 동일 계산이라 일관. → 매매 후 페이지 미열람에도
+regime holdings 매일 신선.
+
+### 38.3 신선도 4층 배선 적대적 검증 (`77cb4ed`)
+
+**우려**: 4층(FRED관측/flatline/value-cadence/manual)이 순수 함수
+(`_frozen_days` 등)만 테스트 → '수학은 맞다'만 증명. DB쿼리→분류→WARN 방출
+**배선은 미검증**. ①FRED·④manual 은 자동 테스트 0.
+
+**검증**: `tests/test_freshness_integration.py` 11종 — check_* 통합 함수를
+실제 temp DB 에 돌려 양방향(죽은값→WARN / 정상→무경고) 증명:
+- ③ value-cadence: 죽은 비-FRED(PC_EQUITY 70일)→실제 WARN / FRED 스킵 /
+  orphan→정리후보 OK / 정상변동→오격발 0
+- ④ manual: 묵은 ISM→WARN / 입력부재→WARN / 전부신선→0
+- ① FRED targets: 전 시리즈 커버 + USSLIND/TEDRATE 제외 + 주기 오버라이드
+- ② flatline: MOVE 동결 적발 / 정상변동 오격발 0
+→ **명목 구현 아님, 배선까지 작동 입증.**
+
+### 38.4 전수 점검 결과 (그 외 이상 없음)
+
+- save_* 함수 21종: 전부 생산 경로(스케줄러/사용자액션) 호출 확인.
+- result 키(bubble_daily/smart_split_preview/data_quality/boundary_alert):
+  전부 대시보드 소비 — 죽은 계산 아님.
+- `sync_bubble_z_to_market_indicators`(호출 0): **의도된 1회 백필 유틸**
+  (docstring 명시). 일별 동기는 generate_daily_snapshot 인라인 INSERT 로 작동
+  — 버그 아님.
+- write-on-display 없음 (07/09 save=False, 자동수집만 가드된 write).
+- 별칭 import(`_drd`/`_rb63`/`_fv`)는 grep 오탐 — 실제 호출됨.
+
+### 38.5 아키텍처 현 상태 (조언 대비)
+
+| 조언 권고 | 상태 |
+|---|---|
+| 룰 엔진 Streamlit 밖 분리 | ✅ 완료 (analyzers 7모듈 st-free) |
+| 엔진 headless 실행 | ✅ 완료 (181 pytest) |
+| 수집은 스케줄러 | ✅ 완료 (collect_all CLI + 작업 스케줄러) |
+| **데이터 영속 UI 비의존** | ✅ **이번 완료** (8종 스케줄러 권위) |
+| Streamlit read-heavy | ✅ 대시보드 evaluate_regime 읽기 전용 |
+| rule firing log | ✅ 이미 구현 (Phase 19-⑤d/20-⑤) |
+| DB 연결 cache_resource 회피 | ✅ per-call get_connection + busy_timeout |
+| 통합 chronos CLI / FastAPI / PostgreSQL / 패키지 리팩토링 | ⬜ 1인 시스템엔 시기상조/비권장 (churn>이득) |
+
+**원칙 확립**: 스케줄러(collect_all)가 모든 영속의 권위 작성자, 대시보드는
+저장된 결과의 조회·승인·메모만. "Streamlit 이 작전 수행자→위험 / 현황판→안정".
+
+---
 *이 문서를 새 대화창에 첨부하면 바로 이어서 작업할 수 있습니다.*
 *GitHub: https://github.com/pool7816-maker/chronos-fleet*
-*v2026.06.13b/Phase 20 — Phase 9~20 모두 구현 완료 (Phase 16 설계만 / 18-④ 룰화 백테 기각). 데이터 신선도 4층 완성. §2 본문 교체는 사용자 직접 수행.*
+*v2026.06.13c — Phase 9~20 구현 완료 + 아키텍처 정합(8종 영속 스케줄러 권위 / 대시보드 읽기 전용 / 신선도 4층 배선 검증). pytest 181. §2 본문 교체는 사용자 직접 수행.*
 *매일 09:00 + 15:00 KST 자동 가동 + AtLogOn 5분 지연 (Google Drive 동기화 대기).*
