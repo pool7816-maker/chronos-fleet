@@ -164,6 +164,9 @@ def _get_latest_indicators() -> dict:
         # v2026.06.06 고용/실업 5종 (NFP 쇼크 등 노동시장 분석용)
         "NONFARM_PAYROLL", "UNRATE", "AVG_HOURLY_EARN",
         "JOLTS_OPENINGS", "CONT_CLAIMS",
+        # Phase 21 실현 인플레 + 성장 실시간
+        "PPIACO_YOY", "CPI_YOY", "CORE_CPI_YOY", "TRIM_CPI_YOY", "PCE_YOY",
+        "WEI", "GDP_NOWCAST",
     ]
     result = {}
     try:
@@ -245,7 +248,9 @@ def _build_situation_context() -> str:
 - MOVE: {indic.get('MOVE', 'N/A')} / SKEW: {indic.get('SKEW', 'N/A')}
 - Fear & Greed: {indic.get('GRID', 'N/A')} / PC_EQUITY: {indic.get('PC_EQUITY', 'N/A')}
 - ICSA: {indic.get('ICSA', 'N/A')} / T5YIE: {indic.get('T5YIE', 'N/A')}%
-- DFII10: {indic.get('DFII10', 'N/A')}% / PPIACO: {indic.get('PPIACO', 'N/A')}
+- DFII10: {indic.get('DFII10', 'N/A')}% / PPI YoY: {indic.get('PPIACO_YOY', 'N/A')}%
+- 실현 인플레(Phase21): CPI YoY {indic.get('CPI_YOY', 'N/A')}% / 근원CPI {indic.get('CORE_CPI_YOY', 'N/A')}% / 절사평균 {indic.get('TRIM_CPI_YOY', 'N/A')}% / PCE YoY {indic.get('PCE_YOY', 'N/A')}%
+- 성장 실시간: WEI {indic.get('WEI', 'N/A')}% / GDP 나우캐스트 {indic.get('GDP_NOWCAST', 'N/A')}%
 - Bull-Bear: {indic.get('Bull-Bear Spread', 'N/A')}% / BofA FMS: {indic.get('BofA_FMS_CASH', 'N/A')}%
 - ISM 제조업: {indic.get('ISM_MANUFACTURING', 'N/A')} / ISM 서비스: {indic.get('ISM_SERVICES', 'N/A')}
 

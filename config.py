@@ -109,6 +109,15 @@ FRED_INDICATORS = [
     {"keyword": "INDPRO", "series": "INDPRO", "limit": 2, "label_kr": "산업생산지수"},
     {"keyword": "RSAFS",  "series": "RSAFS",  "limit": 2, "label_kr": "소매판매(백만$)"},
     {"keyword": "TCU",    "series": "TCU",    "limit": 2, "label_kr": "설비가동률(%)"},
+    # ── Phase 21-① 실현 인플레 (수집 + 카드, 룰 미연결 — 인플레 축 공백 메움) ──
+    # 인플레 축이 기대(브레이크이븐)·투입가격뿐 → '지금 CPI 가 몇 %' 부재.
+    # CPI/근원CPI 는 지수 → collect_all 5-F 에서 YoY 파생. 절사평균은 이미 YoY.
+    {"keyword": "CPI_HEADLINE", "series": "CPIAUCSL",            "limit": 14, "label_kr": "헤드라인 CPI 지수"},
+    {"keyword": "CPI_CORE",     "series": "CPILFESL",            "limit": 14, "label_kr": "근원 CPI 지수"},
+    {"keyword": "TRIM_CPI_YOY", "series": "TRMMEANCPIM159SFRBCLE", "limit": 14, "label_kr": "Cleveland 절사평균 CPI YoY(%)"},
+    # ── Phase 21-② 성장 실시간 (주간/나우캐스트 — 월간 서베이 보완, 룰 미연결) ──
+    {"keyword": "WEI",         "series": "WEI",    "limit": 14, "label_kr": "주간 경제활동지수(%)"},
+    {"keyword": "GDP_NOWCAST", "series": "STLENI", "limit": 14, "label_kr": "실질 GDP 나우캐스트(%)"},
 ]
 
 # ──────────────────────────────────────────────

@@ -77,3 +77,23 @@ def test_rolling_mean_series_3m():
 
 def test_rolling_mean_insufficient():
     assert rolling_mean_series([("2026-06-01", 1.0)], window=3) == []
+
+
+# ── Phase 21: 실현 인플레 YoY 파생 (CPI/PCE 지수 → YoY) ─────────────────
+
+def test_cpi_index_to_yoy():
+    """CPI 지수 13개월 → YoY %. 315 vs 12개월 전 300 → +5.00%."""
+    obs = _monthly_obs([315.0] + [300.0] * 12)
+    out = yoy_series(obs)
+    assert len(out) == 1 and out[0] == ("2026-06-01", 5.0)
+
+
+def test_core_cpi_disinflation_negative_accel():
+    """근원 CPI 감속: 최신 YoY < 직전 YoY (디스인플레 추세 포착)."""
+    # 26개월 지수: 완만 가속하다 최근 둔화
+    idx = [float(300 + i) for i in range(26)]          # 선형 → YoY 일정
+    obs = _monthly_obs(list(reversed(idx)))             # 최신순
+    out = yoy_series(obs)
+    assert len(out) == 26 - 12
+    # 선형 증가는 YoY 가 점차 하락 (분모 커짐) → 최신이 가장 낮아야
+    assert out[0][1] < out[-1][1]

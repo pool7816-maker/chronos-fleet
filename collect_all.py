@@ -422,7 +422,9 @@ def collect_all(save_to_db: bool = True) -> dict:
         # 시리즈당 1회 fetch (limit 26 ≈ 월간 2년 → YoY 백필 14점)
         _BF_KEYWORDS = ["INDPRO", "RSAFS", "TCU", "CFNAI", "NY_FED_EMPIRE",
                         "PHILLY_FED_MFG", "UNRATE",
-                        "AVG_HOURLY_EARN", "NONFARM_PAYROLL"]
+                        "AVG_HOURLY_EARN", "NONFARM_PAYROLL",
+                        # Phase 21 실현 인플레 (지수 → YoY 파생)
+                        "PCE", "PPIACO", "CPI_HEADLINE", "CPI_CORE"]
         _obs_map = {kw: fetch_observations(_series_of[kw], limit=26)
                     for kw in _BF_KEYWORDS if kw in _series_of}
 
@@ -442,12 +444,17 @@ def collect_all(save_to_db: bool = True) -> dict:
                 _w_obs = fetch_observations(_series_of[kw], limit=lim)
                 cycle_history_rows += [(d, kw, v) for d, v in _w_obs]
 
-        # 방향성 derived 4종 — 현재값은 fred_data(오늘 행), 이력은 backfill
+        # 방향성 derived — 현재값은 fred_data(오늘 행), 이력은 backfill
         _DERIVED = [
             ("INDPRO_YOY", "INDPRO",          "yoy"),
             ("RSAFS_YOY",  "RSAFS",           "yoy"),
             ("WAGE_YOY",   "AVG_HOURLY_EARN", "yoy"),
             ("NFP_3M_CHG", "NONFARM_PAYROLL", "delta3m"),
+            # Phase 21 실현 인플레 YoY (PPIACO 레벨 고착 대체 + CPI/PCE 공백)
+            ("PCE_YOY",      "PCE",          "yoy"),
+            ("PPIACO_YOY",   "PPIACO",       "yoy"),
+            ("CPI_YOY",      "CPI_HEADLINE", "yoy"),
+            ("CORE_CPI_YOY", "CPI_CORE",     "yoy"),
         ]
         for kw_d, src, mode in _DERIVED:
             obs = _obs_map.get(src, [])

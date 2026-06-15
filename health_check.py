@@ -321,7 +321,9 @@ def check_value_cadence(db_path: str | None):
     except Exception:
         _fred_kw = set()
     # 백필 derived (frozen 왜곡 — FRED 입력 신선하면 실제 최신)
-    _backfill_derived = {"INDPRO_YOY", "RSAFS_YOY", "WAGE_YOY", "NFP_3M_CHG"}
+    _backfill_derived = {"INDPRO_YOY", "RSAFS_YOY", "WAGE_YOY", "NFP_3M_CHG",
+                         # Phase 21 실현 인플레 derived (관측일 backfill — frozen 왜곡)
+                         "PCE_YOY", "PPIACO_YOY", "CPI_YOY", "CORE_CPI_YOY"}
     # orphan/legacy — 현재 수집/판정 미사용 (읽기 경로 검증 완료, 정리 후보)
     _orphan_legacy = {
         "ATL_WAGE", "BEI_SPREAD", "TNX_MONTHEND", "USSLIND", "TEDRATE",
@@ -424,6 +426,7 @@ def check_manual_freshness(db_path: str | None):
 _FRED_CADENCE_OVERRIDE = {
     # 주간
     "ICSA": 21, "NFCI_LEVERAGE": 21, "CONT_CLAIMS": 21,
+    "WEI": 21, "GDP_NOWCAST": 21,        # Phase 21-② 주간 경제활동/나우캐스트
     # 일간 (영업일 발표)
     "HY_SPREAD": 12, "IG_SPREAD": 12, "T10Y2Y": 12, "T10YIE": 12,
     "T5YIE": 12, "DFII10": 12, "STLFSI4": 12,

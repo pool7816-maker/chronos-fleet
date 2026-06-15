@@ -2470,6 +2470,57 @@ with tab_now:
                 st.markdown(_macro_card(_l, _v, _f, _st, _s), unsafe_allow_html=True)
         st.markdown("<div style='margin-top:6px'></div>", unsafe_allow_html=True)
 
+        # ── 실현 인플레 (Phase 21-① — 인플레 축 공백 메움, 룰 미연결) ──
+        st.subheader("🔥 실현 인플레")
+        _ppi_lv = _g("PPIACO")
+        _infl_rows = [
+            ("CPI YoY", _g("CPI_YOY"), "{:+.2f}%",
+             _band_two(_g("CPI_YOY"), 1.5, 1.0, 3.0, 4.0), "정상 2~3% / 위험≥4%"),
+            ("근원 CPI YoY", _g("CORE_CPI_YOY"), "{:+.2f}%",
+             _band_two(_g("CORE_CPI_YOY"), 1.5, 1.0, 3.0, 4.0), "식품·에너지 제외"),
+            ("절사평균 CPI", _g("TRIM_CPI_YOY"), "{:+.2f}%",
+             _band_two(_g("TRIM_CPI_YOY"), 1.5, 1.0, 3.0, 4.0), "Cleveland 근원(예측력↑)"),
+            ("PCE YoY", _g("PCE_YOY"), "{:+.2f}%",
+             _band_two(_g("PCE_YOY"), 1.0, 0.5, 2.5, 3.5), "연준 목표 2%"),
+            ("PPI YoY", _g("PPIACO_YOY"), "{:+.2f}%",
+             _band(_g("PPIACO_YOY"), 3.0, 6.0),
+             (f"생산자물가 · 지수 {_ppi_lv:.0f}" if _ppi_lv else "생산자물가")),
+        ]
+        for _ri in range(0, len(_infl_rows), 4):
+            _cs = st.columns(4)
+            for _c, (_l, _v, _f, _st, _s) in zip(_cs, _infl_rows[_ri:_ri+4]):
+                with _c:
+                    st.markdown(_macro_card(_l, _v, _f, _st, _s), unsafe_allow_html=True)
+            st.markdown("<div style='margin-top:6px'></div>", unsafe_allow_html=True)
+
+        # 21-③ 비교: 현행 인플레 점수(레벨 기반) vs 실현 인플레 종합 — 괴리 경고
+        try:
+            _realized = [v for v in (_g("CPI_YOY"), _g("CORE_CPI_YOY"),
+                                     _g("TRIM_CPI_YOY"), _g("PCE_YOY"))
+                         if isinstance(v, (int, float))]
+            if _realized:
+                _rz = sum(_realized) / len(_realized)
+                _cap = f"실현 인플레 종합 {_rz:+.2f}% (CPI/근원/절사/PCE 평균)"
+                if _ppi_lv and _ppi_lv >= 280 and _rz < 3.0:
+                    _cap += " · ⚠️ PPIACO 레벨 점수는 지수 고착으로 고인플레 과대평가 가능 (Phase 21-④ 재설계 대상)"
+                st.caption(_cap)
+        except Exception:
+            pass
+
+        # ── 성장 실시간 (Phase 21-② — 월간 서베이 보완, 룰 미연결) ──
+        st.subheader("📡 성장 실시간")
+        _gr_rows = [
+            ("WEI 주간활동", _g("WEI"), "{:+.2f}%",
+             _band(_g("WEI"), 1.0, 0.0, reverse=True), "정상>2 / <0 둔화 (Lewis-Mertens-Stock)"),
+            ("GDP 나우캐스트", _g("GDP_NOWCAST"), "{:+.2f}%",
+             _band(_g("GDP_NOWCAST"), 1.0, 0.0, reverse=True), "음수=침체 신호 (StL Fed)"),
+        ]
+        _cs = st.columns(4)
+        for _c, (_l, _v, _f, _st, _s) in zip(_cs, _gr_rows):
+            with _c:
+                st.markdown(_macro_card(_l, _v, _f, _st, _s), unsafe_allow_html=True)
+        st.markdown("<div style='margin-top:6px'></div>", unsafe_allow_html=True)
+
         st.caption("※ 참고용 (레짐 룰 미연결). 색상 임계는 표준값이며 절대 기준 아님. "
                    "회색(누적/레벨 지표)은 전월대비·YoY로 봐야 의미 있음.")
         st.markdown("---")
