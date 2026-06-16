@@ -44,6 +44,19 @@
 
 ---
 
+
+## 🆕 2026-06-16 추가 (이번 점검)
+
+- ✅ **시계열 갭/NaN 견고화 완료**: fetch_history/위성/sma/qqq_mdd dropna +
+  QQQ_SPY_30D None가드 + holdings nan제외. "30일 전 가격 결손" → 크래시 없음
+  (인덱스 조회는 len 가드 + 유효행만 → degraded지 crash 아님). `b4ef428` 외
+- 🔵 **Phase 22 (수집-전용 지표 활용)** 설계 박제 — docs/PHASE22_*.md:
+  - 완전 orphan: HY_IG_SPREAD/VXN/SOXX/RUT/AGG (카드조차 없음) → 정보성 카드 or 정리
+  - 룰화 후보(백테 선행): STLFSI4 시스템리스크 확증 / 노동시장 악화 복합(§29-B마) /
+    실현인플레 축(21-④) / 성장 실시간(WEI·나우캐스트)
+  - 결정란: §1 orphan 카드화 / 22-A STLFSI4 / 22-B 노동 복합 착수 여부
+- 🟡 _get_tlt_1m rows[21] 갭 드리프트 (degraded, 경미 — guarded 소비처)
+
 ## ⏳ 시간이 자동 해소 (작업 아님)
 
 - 스마트 적립 미리보기 표시 (가격 60일 ~6월말)
