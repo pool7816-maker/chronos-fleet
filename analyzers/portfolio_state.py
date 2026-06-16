@@ -78,12 +78,20 @@ def _get_current_prices(con, target_date: str) -> dict[str, float]:
 
 
 def _get_yfinance_price(ticker: str) -> Optional[float]:
-    """portfolio_etf 에 없는 위성 ticker 현재가 (yfinance)."""
+    """portfolio_etf 에 없는 위성 ticker 현재가 (yfinance).
+
+    v2026.06.16: dropna + nan 가드 — fetch_history 와 동일 버그(레이트리밋 시
+    최신 행 NaN)로 GOOGL/ISRG/NVDA 가 nan 으로 portfolio_etf 에 저장되던 것 차단.
+    """
     try:
         import yfinance as yf
-        hist = yf.Ticker(ticker).history(period="2d")
+        hist = yf.Ticker(ticker).history(period="5d")
         if not hist.empty:
-            return float(hist["Close"].iloc[-1])
+            closes = hist["Close"].dropna()
+            if not closes.empty:
+                v = float(closes.iloc[-1])
+                if v == v:           # nan 아님
+                    return v
     except Exception:
         pass
     return None

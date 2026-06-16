@@ -380,8 +380,12 @@ def collect_all(save_to_db: bool = True) -> dict:
         for d, t, p in rows:
             by_date.setdefault(d, {})[t] = p
         for d, p in by_date.items():
-            if "QQQ" in p and "SPY" in p and p["SPY"] > 0:
-                ratios[d] = p["QQQ"] / p["SPY"]
+            q, s = p.get("QQQ"), p.get("SPY")
+            # v2026.06.16: None/nan 가드 — 과거 nan 가격 행이 'None > 0' 크래시
+            # (Crisis Type 2 입력 QQQ_SPY_30D 가 매번 계산 실패하던 원인)
+            if (q is not None and s is not None
+                    and q == q and s == s and s > 0):
+                ratios[d] = q / s
         if len(ratios) >= 30:
             dates_sorted = sorted(ratios.keys())
             cur_v = ratios[dates_sorted[-1]]

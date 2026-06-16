@@ -35,6 +35,23 @@ def test_satellite_price_saved_to_portfolio_etf(temp_db, monkeypatch):
     assert abs(row[0] - 200.0) < 1e-6
 
 
+def test_satellite_nan_price_skipped(temp_db, monkeypatch):
+    """v2026.06.16: yfinance nan 위성 가격 → None 처리되어 portfolio_etf 에
+    nan 저장 안 됨 (GOOGL/ISRG/NVDA 가 nan 으로 들어가던 회귀)."""
+    import database
+    monkeypatch.setattr(ps, "get_connection", database.get_connection)
+    # nan 반환 위성
+    monkeypatch.setattr(ps, "_get_yfinance_price", lambda t: None)  # nan→None 후 동작
+    _seed_trade(db=temp_db, date_str="2026-05-08", ticker="NVDA", qty=10, price=200.0)
+    ps.auto_snapshot_portfolio_state(target_date="2026-05-08", verbose=False)
+    with temp_db.conn() as c:
+        row = c.execute(
+            "SELECT price FROM portfolio_etf WHERE ticker='NVDA' AND date='2026-05-08'"
+        ).fetchone()
+    # nan/None 가격은 저장 안 됨 (skip)
+    assert row is None
+
+
 def test_auto_snapshot_persists_holdings(temp_db, monkeypatch):
     """v2026.06.13: auto_snapshot 이 portfolio_holdings 도 저장 — regime 의
     holdings 입력이 UI(04_trades) 비의존으로 매일 자동 갱신되어야 한다."""
