@@ -692,12 +692,18 @@ SYSTEMIC_STRESS_THRESHOLDS = {
 }
 
 # v2026.05.27 — §4-2 SKEW Divergence Auto-Action
+# v2026.06.16: SKEW 구조적 상향(다년 중앙 144 / p75 150 / p90 159) 반영 재보정.
+#   기존 트리거 140 은 중앙값(144) 아래라 'SKEW≥140'이 상시 참 → VIX<20 이면
+#   사실상 영구 발동(적립 throttle). p75≈150 으로 상향 — SKEW_BRAKE(155, p85)보다
+#   살짝 민감(§4-2 는 VIX<20 게이트가 있어 더 이른 다이버전스 경보 역할).
+# ※ §4-2 는 _count_settled_days(SKEW≥trigger) 기반(상태 머신 아님) — skew_release/
+#   vix_release 는 미사용(vestigial). 발동 해소는 SKEW<trigger 로 settle 카운트 리셋.
 SKEW_DIVERGENCE = {
-    "skew_trigger":  140,           # SKEW ≥ 140
+    "skew_trigger":  150,           # SKEW ≥ 150 (다년 p75 — 구 140)
     "vix_max":       20,            # VIX < 20
     "settle_days":   3,             # 3일 안착
-    "skew_release":  130,
-    "vix_release":   25,
+    "skew_release":  130,           # (미사용 — settle 기반)
+    "vix_release":   25,            # (미사용)
 }
 
 # v2026.05.27 — §4-3 VIX + MOVE Joint Defense

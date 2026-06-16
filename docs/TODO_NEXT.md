@@ -7,6 +7,8 @@
 >   (SKEW/TNX/COPPER_GOLD/UMCSENT/T5YIE/USDKRW_ZSCORE 다년치 백필 — 사령관 PC 실행 완료)
 > - B1 적응형: BUFFER 패널 SKEW/TNX/UMCSENT → 롤링 3년 분위수(자가보정). B2: SKEW_BRAKE
 >   트리거 155/해제 144. B3: USDKRW z 정상 확인(버그 아님) + 히스토리 백필.
+> - **§4-2 SKEW 다이버전스** 트리거 140→150(다년 p75, SKEW_BRAKE와 같은 구조적 고착
+>   잔여분 — 적립 throttle 상시 발동). health_check 표류점검에 §4-2 발동율 편입.
 > - health_check 에 `check_threshold_drift` 편입 — 고정 임계 표류 시 자동 [WARN].
 >   → **앞으로 임계 재보정은 시스템이 먼저 알림** (수동 점검 불요).
 > - 사령관 PC 1회: `rebuild_period_snapshots.py`(인플레 축 21-④b) + `backfill_indicator_history.py` 실행 완료.

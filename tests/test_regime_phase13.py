@@ -52,12 +52,20 @@ def test_crisis_type1_with_iwm_from_market_indicators(temp_db):
 # ── §4-2 SKEW Divergence ───────────────────────────────────────────────
 
 def test_skew_divergence_active(temp_db):
-    """SKEW≥140 3일 + VIX<20 3일 → 발동."""
-    temp_db.add_series("SKEW", [142, 141, 140, 120])
+    """SKEW≥150(트리거, v2026.06.16 재보정) 3일 + VIX<20 3일 → 발동."""
+    temp_db.add_series("SKEW", [153, 152, 151, 130])
     temp_db.add_series("VIX", [18, 19, 19, 30])
-    out = regime._judge_skew_divergence(142, 18)
+    out = regime._judge_skew_divergence(153, 18)
     assert out["active"] == 1, out
     assert out["skew_settled"] >= 3 and out["vix_settled"] >= 3
+
+
+def test_skew_divergence_inactive_below_new_trigger(temp_db):
+    """SKEW 144(중앙값 부근, 구 트리거 140 이상)는 새 트리거 150 미만 → 미발동.
+    (구조적 상시 발동 회귀 해소 — §4-2 재보정 핵심)."""
+    temp_db.add_series("SKEW", [144, 144, 144, 144])
+    temp_db.add_series("VIX", [16, 16, 16, 16])
+    assert regime._judge_skew_divergence(144, 16)["active"] == 0
 
 
 def test_skew_divergence_inactive_high_vix(temp_db):

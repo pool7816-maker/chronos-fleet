@@ -500,7 +500,7 @@ def check_threshold_drift(db_path: str | None):
         _warn("DB 경로 없음 — 임계 표류 점검 생략")
         return
     try:
-        from config import BUFFER_INDICATORS, SKEW_BRAKE
+        from config import BUFFER_INDICATORS, SKEW_BRAKE, SKEW_DIVERGENCE
         from analyze_thresholds import alarm_fraction, _KEEP_FIXED
     except Exception as e:
         _warn(f"임계 표류 점검 생략 (import 실패: {e})")
@@ -537,7 +537,7 @@ def check_threshold_drift(db_path: str | None):
             _ok(f"적응형 자가보정 {len(adaptive_kw)}종 — 표류 점검 불요 "
                 f"({'/'.join(adaptive_kw)})")
 
-        # SKEW_BRAKE 해제선 도달성 (적립 50% 축소 룰)
+        # SKEW 룰 2종 (적립 throttle) — SKEW_BRAKE 해제선 도달성 + §4-2 발동율
         sk = _vals("SKEW")
         if len(sk) >= 252:
             rel = SKEW_BRAKE["release"]
@@ -547,6 +547,15 @@ def check_threshold_drift(db_path: str | None):
                       f"브레이크 상시 발동 우려 (재보정 검토)")
             else:
                 _ok(f"SKEW_BRAKE 해제선 {rel} 도달성 {reach}% (정상)")
+
+            # §4-2 SKEW 다이버전스 트리거 over-firing (settle 기반 — SKEW≥trigger 비율)
+            trig = SKEW_DIVERGENCE["skew_trigger"]
+            fire = round(sum(1 for v in sk if v >= trig) / len(sk) * 100, 1)
+            if fire >= 50.0:
+                _warn(f"§4-2 SKEW 트리거 {trig} 3년 발동율 {fire}% — "
+                      f"상시 발동 우려 (재보정 검토)")
+            else:
+                _ok(f"§4-2 SKEW 트리거 {trig} 발동율 {fire}% (정상)")
     finally:
         con.close()
 
