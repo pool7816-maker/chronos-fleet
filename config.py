@@ -682,6 +682,15 @@ CRISIS_TYPE_THRESHOLDS = {
     "boundary_margin": 0.015,
 }
 
+# v2026.06.16 Phase 22-A — STLFSI4 시스템 리스크 확증 (정보성, 룰 미연결)
+# STLFSI4 = 세인트루이스 금융스트레스지수(18개 시장변수 합성, 표준화: 0=정상, 단위 σ).
+# 가격 기반 Crisis Type 1(Systemic)을 '금융 시스템 스트레스' 측면에서 확증/반증.
+# 표준화 지수라 고정 임계 유지(analyze_thresholds._KEEP_FIXED 정합 — 적응형 ❌).
+SYSTEMIC_STRESS_THRESHOLDS = {
+    "confirm": 1.0,   # ≥ +1.0σ: 분명한 금융스트레스 (Type1 확증 / 가격평온 시 선행경보)
+    "low":     0.5,   # < +0.5σ: 스트레스 낮음 (Type1 인데 확증 부재 → 밸류 조정 의심)
+}
+
 # v2026.05.27 — §4-2 SKEW Divergence Auto-Action
 SKEW_DIVERGENCE = {
     "skew_trigger":  140,           # SKEW ≥ 140

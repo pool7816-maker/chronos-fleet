@@ -3974,6 +3974,44 @@ def _judge_golden_signal(vix: float | None,
     }
 
 
+def _systemic_stress(crisis_type: str | None, stlfsi4: float | None) -> dict:
+    """Phase 22-A-① (정보성 — 룰 미연결). STLFSI4(금융스트레스 표준화 지수)로
+    가격 기반 Crisis Type 1 을 '시스템 리스크' 측면에서 확증/반증한다.
+    분류(type)·행동·regime_log 무변경 — 보조 표시 필드일 뿐.
+
+    state: confirmed/partial/unconfirmed/lead_warning/elevated/calm/unknown
+    """
+    from config import SYSTEMIC_STRESS_THRESHOLDS as S
+    if stlfsi4 is None:
+        return {"value": None, "state": "unknown",
+                "label": "시스템 스트레스: STLFSI4 미수집"}
+    hi, lo = S["confirm"], S["low"]
+    v = f"STLFSI4 {stlfsi4:+.2f}"
+    if crisis_type == "Type1_Systemic":
+        if stlfsi4 >= hi:
+            return {"value": stlfsi4, "state": "confirmed",
+                    "label": f"✅ 금융스트레스 확증 — 진성 시스템 위기 ({v} ≥ +{hi})"}
+        if stlfsi4 >= lo:
+            return {"value": stlfsi4, "state": "partial",
+                    "label": f"🟡 부분 확증 — 금융스트레스 상승 중 ({v})"}
+        return {"value": stlfsi4, "state": "unconfirmed",
+                "label": (f"⚠️ 확증 부재 — 가격은 시스템급이나 금융스트레스 낮음 "
+                          f"(밸류 조정 의심, {v} < +{lo})")}
+    if crisis_type is None:
+        if stlfsi4 >= hi:
+            return {"value": stlfsi4, "state": "lead_warning",
+                    "label": (f"🟡 선행 경보 — 가격 평온하나 금융스트레스 상승 "
+                              f"({v} ≥ +{hi}, Layer 0 보조 후보)")}
+        return {"value": stlfsi4, "state": "calm",
+                "label": f"🟢 시스템 평온 ({v})"}
+    # Type 2 / Type 3 (가격 격발이나 Systemic 아님)
+    if stlfsi4 >= hi:
+        return {"value": stlfsi4, "state": "elevated",
+                "label": f"🟡 시스템 스트레스 동반 — 확대 경계 ({v})"}
+    return {"value": stlfsi4, "state": "calm",
+            "label": f"🟢 시스템 평온 ({v})"}
+
+
 def _classify_crisis_type(qqq_mdd: float | None) -> dict:
     """
     Crisis Type Classifier (§2-D v2026.05.27).
@@ -3989,7 +4027,8 @@ def _classify_crisis_type(qqq_mdd: float | None) -> dict:
                  "qqq_mdd": qqq_mdd,
                  "spy_mdd": _calc_mdd_52w("SPY"),
                  "iwm_mdd": _calc_mdd_52w("IWM"),
-                 "qqq_spy_30d": None}
+                 "qqq_spy_30d": None,
+                 "systemic_stress": _systemic_stress(None, _get("STLFSI4"))}
 
     spy_mdd = _calc_mdd_52w("SPY")
     iwm_mdd = _calc_mdd_52w("IWM")
@@ -4038,6 +4077,7 @@ def _classify_crisis_type(qqq_mdd: float | None) -> dict:
         "qqq_spy_30d": qqq_spy_30d,
         "boundary_alert": bool(_near),
         "boundary_detail": _near,
+        "systemic_stress": _systemic_stress(ttype, _get("STLFSI4")),
     }
 
 

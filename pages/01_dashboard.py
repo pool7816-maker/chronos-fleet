@@ -636,6 +636,15 @@ def _render_phase13_panel(regime: dict):
             f"IWM MDD {f'{_iwm_m*100:+.1f}%' if _iwm_m is not None else '—'}"
         )
 
+    # Phase 22-A-① — 시스템 스트레스 확증 (STLFSI4, 정보성·룰 미연결).
+    # 가격 기반 Crisis Type 1 을 금융스트레스로 확증/반증 (분류·행동 무변경).
+    _ss = cs.get("systemic_stress") or {}
+    if _ss.get("label"):
+        if _ss.get("state") in ("calm", "unknown"):
+            st.caption(_ss["label"])
+        else:
+            st.warning(_ss["label"])
+
     # Phase 19-⑤b — 경계 불안정 캡션 (분류·행동 무변경 — 임계 ±1.5%p 근접 표기)
     if cs.get("boundary_alert"):
         st.warning("⚠️ 분류 불안정 — " + " / ".join(cs.get("boundary_detail", []))

@@ -93,7 +93,19 @@ QQQ MDD ≤ -10% 격발 후 **가격(MDD)만으로** 3분류:
 - 룰화(③)는 백테 + 사령관 결정 후. STLFSI4 임계는 **고정**(표준화 지수라 정당).
 - 신규 격발 룰 즉시 추가 ❌.
 
+## 7. 22-A-① 구현 메모 (완료 — 정보성, 룰 미연결)
+
+- `config.SYSTEMIC_STRESS_THRESHOLDS` = {confirm 1.0, low 0.5} (고정 — 표준화 지수).
+- `regime._systemic_stress(crisis_type, stlfsi4)` → {value, state, label}.
+  state: confirmed/partial/unconfirmed/lead_warning/elevated/calm/unknown.
+- `_classify_crisis_type` 양쪽 return 에 `"systemic_stress"` 키 부착(STLFSI4=_get).
+  **분류(type)·행동·regime_log·시나리오 핀 무변경** — 테스트로 입증(239 passed,
+  scenario S1~S8 무수정 통과).
+- 대시보드 Crisis Type 패널에 한 줄(확증/선행경보 시 warning, 평온 시 caption).
+- 테스트 `test_systemic_stress` 10종(전 state + 분류기 부착).
+- 다음: ② 백테(backtest_systemic_stress.py) — 확증율/선행분석/임계 calibrate.
+
 ### 결정란 (사령관)
-- ⬜ 22-A-① 정보성 착수 (확증축 표시 — 무위험)
-- ⬜ 확증 임계 +1.0 vs +0.5 (백테 후 확정 — 기본 +1.0 제안)
-- ⬜ 룰화 방식 (b)Layer0 보조 격발(선권고) vs (a)Type1 확신가중
+- ✅ 22-A-① 정보성 착수 (완료 — 본 세션)
+- ⬜ ② 백테 착수 여부 (확증 임계 +1.0 vs +0.5 calibrate)
+- ⬜ ③ 룰화 방식 (b)Layer0 보조 격발(선권고) vs (a)Type1 확신가중 (백테 후)
