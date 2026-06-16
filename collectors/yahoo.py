@@ -24,6 +24,7 @@ from config import (
     PORTFOLIO_TICKERS,
     USDKRW_ZSCORE_WINDOW,
     VIX_MA_PERIOD,
+    CORR_BENCHMARK_EXCLUDED,
 )
 
 
@@ -265,7 +266,7 @@ def fetch_portfolio(tickers: list | None = None) -> dict:
     # .normalize()로 인덱스를 정규화했으므로 intersection()이 안전하게 작동함
     print("\n  [롤링 상관계수 vs SPY]")
     spy_closes   = all_closes.get("SPY")
-    corr_targets = [t for t in tickers if t not in ("QQQ", "SPY", "RSP", "QLD", "SGOV", "CASH")]
+    corr_targets = [t for t in tickers if t not in CORR_BENCHMARK_EXCLUDED]
 
     if spy_closes is not None:
         for ticker in corr_targets:

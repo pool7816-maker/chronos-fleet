@@ -148,6 +148,12 @@ MARKET_TICKERS = [
     {"keyword": "HYG",     "ticker": "HYG",      "label_kr": "하이일드 채권"},
 ]
 
+# 63일 롤링 상관(vs SPY)에서 제외하는 티커 — corr_63d 는 '방어자산 역할 이탈'
+# 탐지용(KMLM/CTA/EDV 등이 SPY와 동조하면 방어 실패). 주식 베타(QQQ/QLD/RSP)는
+# SPY와 trivially 고상관이라 무의미, 현금성(SGOV)은 변동성≈0 → 상관 정의 불가,
+# SPY 자신은 벤치마크. 대시보드는 이들을 'N/A' 가 아니라 '해당없음'으로 표시.
+CORR_BENCHMARK_EXCLUDED = ("QQQ", "SPY", "RSP", "QLD", "SGOV", "CASH")
+
 # ──────────────────────────────────────────────
 # 포트폴리오 ETF (v5.0 구성 + 참고용)
 # weight : 목표 비중 (0~1). 0이면 모니터링만

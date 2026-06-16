@@ -37,7 +37,8 @@ from analyzers.period_analytics import (
     backfill_period_snapshots,
 )
 from database import load_latest, save_action_log, DB_PATH
-from config import PORTFOLIO_TICKERS, MDD_LEVELS, GEAR_STATES, SENTIMENT_THRESHOLDS
+from config import (PORTFOLIO_TICKERS, MDD_LEVELS, GEAR_STATES,
+                    SENTIMENT_THRESHOLDS, CORR_BENCHMARK_EXCLUDED)
 
 def _get_skew_from_pc():
     """SKEW는 put_call_history 테이블에서 조회"""
@@ -2129,8 +2130,16 @@ with tab_now:
                 f"**단계 {stage}** (4지표 사용 {n_used}/4)  |  "
                 f"composite = **{comp:+.3f}**" if comp is not None else f"**단계 {stage}** — 데이터 부족"
             )
+            # v2026.06.16: 활성 단계 임계를 정합 표시 (구버전은 단계 B 인데 단계 A
+            # proxy 범례를 찍어 +0.5 가 '위험'처럼 보이던 혼동 수정). bubble_zscore
+            # 의 tier 상수에서 직접 — 단일 출처.
+            from analyzers.bubble_zscore import ZSCORE_TIERS as _ZT, PROXY_TIERS as _PT
+            _tiers = _ZT if stage == "B" else _PT
+            _t0, _t1, _t2 = _tiers[0][0], _tiers[1][0], _tiers[2][0]
+            _scale = "Z-score" if stage == "B" else "proxy"
             st.caption(
-                "임계: 정상<0 / 주의 0\\~0.30 / 위험 0.30\\~0.60 / 거품정점 ≥0.60 (단계 A proxy)"
+                f"임계: 정상<{_t0:g} / 주의 {_t0:g}\\~{_t1:g} / "
+                f"위험 {_t1:g}\\~{_t2:g} / 거품정점 ≥{_t2:g} (단계 {stage or 'A'} — {_scale})"
             )
 
             # 컴포넌트 4개
@@ -2821,7 +2830,10 @@ with tab_now:
                             "52W MDD": f"{r[7]:.1f}%" if r[7] is not None else "N/A",
                             "SMA20":   r[5] or "N/A",
                             "SMA60":   r[6] or "N/A",
-                            "63일상관": f"{r[8]:.3f}" if r[8] is not None else "N/A",
+                            "63일상관": (
+                                f"{r[8]:.3f}" if r[8] is not None
+                                else ("해당없음" if r[0] in CORR_BENCHMARK_EXCLUDED
+                                      else "N/A")),
                             "목표비중": f"{target_map.get(r[0], 0):.0f}%",
                         })
 
