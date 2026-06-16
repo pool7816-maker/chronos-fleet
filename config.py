@@ -258,7 +258,11 @@ BUFFER_INDICATORS = [
         "normal": "🟢 정상"
     },
     {
+        # v2026.06.16: 적응형(롤링 3년 분위수) — SKEW 구조적 상향으로 고정 130/145 가
+        # 상시 경보(3년 97.7%)였음. 분위수 기반이라 레짐 따라 자가 보정.
+        # tiers 는 데이터 부족(<252일) 시 고정 fallback 용으로 유지.
         "keyword": "SKEW", "label_kr": "블랙스완", "direction": "above",
+        "adaptive": True,
         "tiers": [
             {"label": "🔴 위험", "enter": 145, "exit": 140},
             {"label": "🟡 주의", "enter": 130, "exit": 125},
@@ -290,7 +294,10 @@ BUFFER_INDICATORS = [
         "normal": "🟢 정상"
     },
     {
+        # v2026.06.16: 적응형 — 소비심리 구조적 침체로 고정 55/60 이 상시 경보
+        # (3년 82.1%). 현재 49.8 은 3년 최저권이라 적응형도 ACTIVE 지만, 회복 시 자동 해제.
         "keyword": "UMCSENT", "label_kr": "소비자심리", "direction": "below",
+        "adaptive": True,
         "tiers": [
             {"label": "🔴 위축", "enter": 55, "exit": 58},
             {"label": "🟡 둔화", "enter": 60, "exit": 63},
@@ -298,7 +305,10 @@ BUFFER_INDICATORS = [
         "normal": "🟢 정상"
     },
     {
+        # v2026.06.16: 적응형 — higher-for-longer 금리 레짐으로 고정 4.0/4.5 가
+        # 상시 경보(3년 86.7%). 분위수 기반이면 '최근 3년 대비 상위' 로 재프레이밍.
         "keyword": "TNX", "label_kr": "10년물 금리", "direction": "above",
+        "adaptive": True,
         "tiers": [
             {"label": "🔴 위험", "enter": 4.5, "exit": 4.3},
             {"label": "🟡 주의", "enter": 4.0, "exit": 3.8},
@@ -841,9 +851,13 @@ REVERSE_VIX = {
 # SKEW 감속 장치 (§2-B)
 # ──────────────────────────────────────────────
 
+# v2026.06.16: SKEW 구조적 상향(다년 중앙 144 / p90 159) 반영 재보정.
+# 기존 트리거145/해제130 은 트리거가 절반(중앙)에서 걸리고 해제130 은 3년간 2.3%만
+# 닿아 '상시 발동'이었음. backfill_indicator_history + analyze_thresholds 다년 분포
+# 근거: 트리거 155(≈p85 — 정말 이례적일 때만) / 해제 144(중앙 — 평상 복귀 시 해제).
 SKEW_BRAKE = {
-    "trigger":        145,   # SKEW ≥ 145 → 해당 월 투입분 50% 축소
-    "release":        130,   # SKEW < 130 복귀 시 정상 복귀, 비축분 합산
+    "trigger":        155,   # SKEW ≥ 155 → 해당 월 투입분 50% 축소
+    "release":        144,   # SKEW < 144 복귀 시 정상 복귀, 비축분 합산
     "reduction_rate": 0.50,  # 투입분 축소 비율 (50%)
     # MDD -20% 가속 진입 시 SKEW 감속 즉시 무효화
 }

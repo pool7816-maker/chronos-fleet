@@ -63,6 +63,22 @@ def ratio_series(copper: dict, gold: dict) -> list[tuple[str, float]]:
     return out
 
 
+def rolling_zscore(series: list[tuple[str, float]], window: int
+                   ) -> list[tuple[str, float]]:
+    """날짜 오름차순 [(date, value)] → 트레일링 window z-score [(date, z)].
+    라이브 USDKRW_ZSCORE 와 동일 규약: sample std(ddof=1), std=0 구간 skip,
+    round 4. USDKRW_ZSCORE 백필용 (z 가 다년에선 ~0 으로 평균회귀함을 가시화)."""
+    out = []
+    vals = [v for _, v in series]
+    for i in range(window - 1, len(vals)):
+        w = vals[i - window + 1:i + 1]
+        m = sum(w) / window
+        sd = (sum((x - m) ** 2 for x in w) / (window - 1)) ** 0.5
+        if sd > 0:
+            out.append((series[i][0], round((vals[i] - m) / sd, 4)))
+    return out
+
+
 # ── DB / 네트워크 (실행부) ─────────────────────────────────────────────
 
 def _existing_min(keyword: str):
@@ -168,6 +184,17 @@ def main(argv: list[str]) -> int:
             _backfill_one(kw, obs, dry)
         except Exception as e:
             print(f"  {kw} 실패: {e}")
+
+    # 6) USDKRW_ZSCORE — KRW=X 다년치로 252일 롤링 z 재계산 (라이브 동일 윈도우).
+    #    버그 아님(z=1.45 는 KRW 실제 약세 반영) — 다년 context 확보용 백필.
+    try:
+        from config import USDKRW_ZSCORE_WINDOW
+        krw = _fetch_yf_closes("KRW=X")
+        series = sorted(krw.items())                   # 날짜 오름차순
+        _backfill_one("USDKRW_ZSCORE",
+                      rolling_zscore(series, USDKRW_ZSCORE_WINDOW), dry)
+    except Exception as e:
+        print(f"  USDKRW_ZSCORE 실패: {e}")
 
     print("\n※ 완료 후 analyze_thresholds.py 재실행 → 진짜 다년 분위수로 적응형 설계.")
     if dry:

@@ -250,6 +250,65 @@ def _judge_hysteresis(keyword: str, value: float, direction: str, tiers: list) -
 
 
 # ──────────────────────────────────────────────
+# v2026.06.16: 적응형(롤링 분위수) 임계 — 구조적으로 드리프트한 지표용
+#
+# 고정 enter/exit 가 현 레짐과 동떨어져 '상시 경보'가 되는 SKEW/TNX/UMCSENT 는
+# BUFFER_INDICATORS 에 "adaptive": True. 최근 3년 분위수로 tier 를 산출해
+# "최근 대비 상위/하위 몇 %"로 자가 보정한다(레짐 바뀌면 임계도 따라감).
+# 데이터 부족(<252영업일) 시 고정 tiers 로 안전 fallback. 물리적 절대 지표
+# (VIX/HY/SAHM/MOVE/STLFSI4)는 adaptive 미지정 → 고정 유지(개구리 삶기 방지).
+# ──────────────────────────────────────────────
+
+_ADAPTIVE_LOOKBACK_DAYS = 1095   # 3년
+_ADAPTIVE_MIN_N         = 252    # 영업일 1년 미만이면 고정 fallback
+
+
+def _percentile(sorted_vals: list, p: float):
+    """오름차순 리스트의 p(0~100) 분위수 (선형보간)."""
+    if not sorted_vals:
+        return None
+    if len(sorted_vals) == 1:
+        return sorted_vals[0]
+    k = (len(sorted_vals) - 1) * (p / 100.0)
+    lo = int(k)
+    hi = min(lo + 1, len(sorted_vals) - 1)
+    return sorted_vals[lo] + (sorted_vals[hi] - sorted_vals[lo]) * (k - lo)
+
+
+def _adaptive_tiers(keyword: str, direction: str, base_tiers: list) -> list:
+    """롤링 3년 분위수 기반 (위험/주의) tier. 데이터 부족 시 base_tiers fallback.
+
+    above : 위험 enter p90·exit p82 / 주의 enter p75·exit p67
+    below : 위험 enter p10·exit p18 / 주의 enter p25·exit p33
+    (exit 은 정상 쪽 — 히스테리시스. 라벨은 base_tiers 유지.)
+    """
+    try:
+        con = sqlite3.connect(DB_PATH)
+        try:
+            rows = con.execute(
+                "SELECT value FROM market_indicators "
+                "WHERE keyword=? AND date >= date('now', ?) "
+                "  AND strftime('%w', date) NOT IN ('0','6') "
+                "ORDER BY value",
+                (keyword, f"-{_ADAPTIVE_LOOKBACK_DAYS} days"),
+            ).fetchall()
+        finally:
+            con.close()
+        vals = [r[0] for r in rows if r[0] is not None]
+        if len(vals) < _ADAPTIVE_MIN_N:
+            return base_tiers
+        cuts = [(90, 82), (75, 67)] if direction == "above" else [(10, 18), (25, 33)]
+        out = []
+        for lbl_src, (pe, px) in zip(base_tiers, cuts):
+            out.append({"label": lbl_src["label"],
+                        "enter": round(_percentile(vals, pe), 4),
+                        "exit":  round(_percentile(vals, px), 4)})
+        return out
+    except Exception:
+        return base_tiers
+
+
+# ──────────────────────────────────────────────
 # ★ v4.0 신규: VIX 기상도 판정 (§3-A)
 # ──────────────────────────────────────────────
 
@@ -4056,8 +4115,10 @@ def run_regime(save: bool = True) -> dict:
         kw  = ind["keyword"]
         val = _get(kw)
         if val is not None:
+            tiers = (_adaptive_tiers(kw, ind["direction"], ind["tiers"])
+                     if ind.get("adaptive") else ind["tiers"])
             hysteresis[kw] = _judge_hysteresis(
-                kw, val, ind["direction"], ind["tiers"]
+                kw, val, ind["direction"], tiers
             )
         else:
             hysteresis[kw] = "INACTIVE"

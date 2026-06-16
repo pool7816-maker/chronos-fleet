@@ -47,3 +47,17 @@ def test_ratio_series_common_dates_only():
 
 def test_ratio_series_empty_when_no_overlap():
     assert bf.ratio_series({"2026-01-01": 4.0}, {"2026-02-01": 3000.0}) == []
+
+
+def test_rolling_zscore_constant_skipped():
+    """std=0(상수) 구간은 z 정의 불가 → skip (라이브 if std>0 와 동일)."""
+    series = [("d1", 10.0), ("d2", 10.0), ("d3", 10.0)]
+    assert bf.rolling_zscore(series, 3) == []
+
+
+def test_rolling_zscore_known_values():
+    """window 3, sample std(ddof=1): (1,2,3)→z(3)=+1.0 / (2,3,10)→z(10)≈+1.147."""
+    series = [("a", 1.0), ("b", 2.0), ("c", 3.0), ("d", 10.0)]
+    out = bf.rolling_zscore(series, 3)
+    assert out[0] == ("c", 1.0)
+    assert abs(out[1][1] - 1.1471) < 1e-3
