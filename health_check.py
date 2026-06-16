@@ -484,6 +484,73 @@ def check_fred_observation_freshness():
                   f"발표 중단/지연 의심. 성장 점수 입력이면 교체 검토")
 
 
+def check_threshold_drift(db_path: str | None):
+    """고정 임계 표류 자동 점검 (v2026.06.16).
+
+    BUFFER_INDICATORS 의 '고정' 임계가 최근 3년 분포와 동떨어져 '상시 경보'가
+    됐는지 감지 → 사람이 대시보드 노려보다 발견할 필요 없이 시스템이 먼저 경고.
+
+    스킵: ① adaptive=True (롤링 분위수 자가보정 — 표류 불가) ② 물리적 절대
+    (analyze_thresholds._KEEP_FIXED: VIX/HY/SAHM/MOVE/STLFSI4 — 고착=실제 위기지
+    보정 문제 아님). 남는 고정 지표만 고착률 ≥40% 시 WARN. 추가로 SKEW_BRAKE
+    해제선 도달성(적립 축소 룰)도 점검 — 원래 해제 130 문제를 잡던 신호.
+    """
+    _section("고정 임계 표류 (analyze_thresholds 자동 점검)")
+    if not (db_path and os.path.exists(db_path)):
+        _warn("DB 경로 없음 — 임계 표류 점검 생략")
+        return
+    try:
+        from config import BUFFER_INDICATORS, SKEW_BRAKE
+        from analyze_thresholds import alarm_fraction, _KEEP_FIXED
+    except Exception as e:
+        _warn(f"임계 표류 점검 생략 (import 실패: {e})")
+        return
+
+    def _vals(keyword):
+        return [r[0] for r in con.execute(
+            "SELECT value FROM market_indicators "
+            "WHERE keyword=? AND date >= date('now','-1095 days') "
+            "  AND strftime('%w',date) NOT IN ('0','6') ORDER BY date",
+            (keyword,)).fetchall() if r[0] is not None]
+
+    con = sqlite3.connect(db_path)
+    try:
+        adaptive_kw = []
+        for ind in BUFFER_INDICATORS:
+            kw = ind["keyword"]
+            if ind.get("adaptive"):
+                adaptive_kw.append(kw)
+                continue
+            if kw in _KEEP_FIXED:
+                continue
+            vals = _vals(kw)
+            if len(vals) < 252:
+                continue   # 데이터 부족 — 판단 보류 (조용히)
+            af = alarm_fraction(vals, ind["tiers"], ind["direction"])
+            if af is not None and af >= 40.0:
+                _warn(f"{kw} 고정 임계 3년 고착률 {af}% — 적응형/재보정 검토 "
+                      f"(analyze_thresholds.py)")
+            else:
+                _ok(f"{kw} 고정 임계 정상 (고착률 {af}%)")
+
+        if adaptive_kw:
+            _ok(f"적응형 자가보정 {len(adaptive_kw)}종 — 표류 점검 불요 "
+                f"({'/'.join(adaptive_kw)})")
+
+        # SKEW_BRAKE 해제선 도달성 (적립 50% 축소 룰)
+        sk = _vals("SKEW")
+        if len(sk) >= 252:
+            rel = SKEW_BRAKE["release"]
+            reach = round(sum(1 for v in sk if v < rel) / len(sk) * 100, 1)
+            if reach < 5.0:
+                _warn(f"SKEW_BRAKE 해제선 {rel} 3년 도달 {reach}% — "
+                      f"브레이크 상시 발동 우려 (재보정 검토)")
+            else:
+                _ok(f"SKEW_BRAKE 해제선 {rel} 도달성 {reach}% (정상)")
+    finally:
+        con.close()
+
+
 def main() -> int:
     print("═" * 50)
     print("  크로노스 함대 — 시스템 점검 (health_check)")
@@ -497,6 +564,7 @@ def main() -> int:
     check_value_cadence(db_path)
     check_manual_freshness(db_path)
     check_fred_observation_freshness()
+    check_threshold_drift(db_path)
 
     _section("요약")
     print(f"  OK={_counts['OK']}  WARN={_counts['WARN']}  FAIL={_counts['FAIL']}")

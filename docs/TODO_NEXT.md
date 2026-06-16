@@ -1,6 +1,16 @@
 # 크로노스 함대 — 남은 작업 (다음 세션 이어가기용)
 
-> 최종 갱신: 2026-06-16 / 브랜치: `claude/gallant-allen-cj8j3p` / 테스트: 205 passed
+> 최종 갱신: 2026-06-16 / 브랜치: `claude/gallant-allen-cj8j3p` / 테스트: 229 passed
+
+> **2026-06-16 후반 — 고정 임계 적응형 전환 완료** (사령관 "현실적 수치 재보정" 요청):
+> - 신규 도구: `analyze_thresholds.py`(고착률 점검) · `backfill_indicator_history.py`
+>   (SKEW/TNX/COPPER_GOLD/UMCSENT/T5YIE/USDKRW_ZSCORE 다년치 백필 — 사령관 PC 실행 완료)
+> - B1 적응형: BUFFER 패널 SKEW/TNX/UMCSENT → 롤링 3년 분위수(자가보정). B2: SKEW_BRAKE
+>   트리거 155/해제 144. B3: USDKRW z 정상 확인(버그 아님) + 히스토리 백필.
+> - health_check 에 `check_threshold_drift` 편입 — 고정 임계 표류 시 자동 [WARN].
+>   → **앞으로 임계 재보정은 시스템이 먼저 알림** (수동 점검 불요).
+> - 사령관 PC 1회: `rebuild_period_snapshots.py`(인플레 축 21-④b) + `backfill_indicator_history.py` 실행 완료.
+
 > **이 파일 + 인수인계서(docs/handover/chronos_handover_v2026.06.13.md)만 보면 이어서 작업 가능.**
 > 핵심: 코드 미완료 작업 거의 없음. 대부분 "사령관 결정" 또는 "시간/검증 대기".
 
