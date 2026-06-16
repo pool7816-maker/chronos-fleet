@@ -2074,9 +2074,15 @@ def _calc_qqq_mdd() -> float | None:
         hist = yf.Ticker("QQQ").history(period="1y")
         if hist.empty:
             return None
-        closes  = hist["Close"]
+        # v2026.06.16: NaN 제거 — current=nan 이면 mdd=nan → 'nan<=-0.10' False
+        # → 위기인데 평시(priority 4)로 오판하는 위험 차단
+        closes  = hist["Close"].dropna()
+        if closes.empty:
+            return None
         peak    = float(closes.max())
         current = float(closes.iloc[-1])
+        if peak <= 0:
+            return None
         return round((current - peak) / peak, 4)
     except Exception as e:
         print(f"[Warning] yfinance 호출 실패: {e}")

@@ -44,7 +44,12 @@ def check_qqq_sma() -> dict | None:
             print("  데이터 부족")
             return None
 
-        closes  = hist["Close"]
+        # v2026.06.16: NaN 행 제거 — yfinance 레이트리밋 시 최신 행 NaN →
+        # current=nan → SMA 판정이 '20일선 하회'로 오판(기어/격발 사다리 오작동).
+        closes  = hist["Close"].dropna()
+        if len(closes) < QQQ_SMA_PERIOD:
+            print("  데이터 부족 (NaN 제거 후)")
+            return None
         current = float(closes.iloc[-1])
 
         # 20일 이동평균 계산
@@ -123,7 +128,9 @@ def check_qqq_sma60() -> dict | None:
         if hist.empty or len(hist) < 60:
             return None
 
-        closes  = hist["Close"]
+        closes  = hist["Close"].dropna()   # v2026.06.16: NaN 제거
+        if len(closes) < 60:
+            return None
         current = float(closes.iloc[-1])
         sma60   = float(closes.iloc[-60:].mean())
 
