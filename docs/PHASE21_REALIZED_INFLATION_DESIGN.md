@@ -104,8 +104,8 @@ WEI/STLENI 는 주간/주간성 → `_CAD_WEEKLY_KW` 또는 기본 처리 확인
 | 21-① | 실현 인플레 4종 수집·카드 | 없음 | 0 (정보성) | ✅ `d57423a` |
 | 21-② | WEI/STLENI 수집·카드 | 없음 | 0 | ✅ `d57423a` |
 | 21-③ | 비교 캡션(실현 종합 vs PPIACO 고착) | 없음 | 0 | ✅ `d57423a` |
-| 21-④a | **그림자 점수 v2 + 백테 하니스** (정보성) | 없음 | 0 (생산 비침투) | ✅ 본 세션 |
-| 21-④b | 인플레 축 **룰화**(4분면 편입) | **있음** | 4분면 변동 — 백테+사령관 결정 | ⏸️ 보류 (게이트) |
+| 21-④a | **그림자 점수 v2 + 백테 하니스** (정보성) | 없음 | 0 (생산 비침투) | ✅ |
+| 21-④b | 인플레 축 **룰화**(4분면 편입) | **있음** | 4분면 변동 (역사 재계산) | ✅ 본 세션 (백테 r −0.12→+0.85, 사령관 승인) |
 
 **구현 메모 (`d57423a`)**: 신규 derived 키 = PCE_YOY/PPIACO_YOY/CPI_YOY/CORE_CPI_YOY
 (health_check _backfill_derived skip 등록 완료). 신규 FRED 원시 = CPIAUCSL/CPILFESL/
@@ -134,13 +134,35 @@ TRMMEANCPIM159SFRBCLE/WEI/STLENI (FRED 신선도 자동 커버, WEI/STLENI 주�
 T5YIE .15 / T10YIE .10 / PPIACO_YOY .10 / WTI_1M .10(decimal) / DFII10 .05 / ATL .10.
 임계는 실현 인플레 표준(CPI [2/3/4], PCE [2/2.5/3.5]) — 백테로 재검 대상.
 
-**21-④b(룰화) 착수 절차:** ① 사령관 PC 에서 `python -X utf8 backtest_inflation_axis.py`
-실행 → false-high율 / 정합 확인. ② 가중·임계 확정. ③ INDICATOR_SCORE_RULES 인플레
-항목을 v2 로 교체(또는 INFLATION_AXIS_V2 채택) + period_snapshot 과거 재계산 +
-시나리오 핀 재고정. **② 전까지는 4분면 무변동.**
+## 7. 21-④b 룰화 메모 (본 세션 — 인플레 축 v2 생산 승격)
 
-### 결정란 (사령관)
-- ⬜ 21-④b 인플레 축 **룰화** 착수 여부 (backtest_inflation_axis.py 실행·검토 후)
-- ⬜ v2 가중·임계 확정값 (기본 제안 대비 조정)
+**백테 결과(사령관 PC, 940개월 1948~2026):** 현행(레벨) r=**−0.12** vs 제안 v2 r=**+0.85**
+(실현 CPI_YoY 정합). 부호 불일치 45.6%. → 사령관 승인 → 룰화 착수.
+false-high(1.4%)는 PPIACO 레벨이 ≥260 진입한 2021+ 에만 잡혀 희석된 좁은 지표였고,
+**상관계수가 결정 근거**(레벨 점수는 1970~80 대인플레를 '저인플레'로 오판).
+
+| 변경 | 위치 | 내용 |
+|---|---|---|
+| 생산 인플레 축 교체 | `INDICATOR_SCORE_RULES` (period_analytics) | PPIACO/WTI **레벨 제거** + CPI_YOY .20 / PCE_YOY .10 / PPIACO_YOY .10 / WTI_1M .05(decimal) 편입, T5YIE .25→.15 / T10YIE .20→.10 / DFII10 .10→.05. ATL(both) 불변 |
+| 그림자 제거 | period_analytics | `INFLATION_AXIS_V2`·`compute_inflation_score_v2` 삭제(생산이 곧 v2) |
+| 역사 재계산 | `backfill_period_snapshots(force=True)` + `rebuild_period_snapshots.py` | period_snapshot 4분면 전량 재산출 — **bubble_z 재주입 보존** |
+| 백테 스펙 분리 | `backtest_inflation_axis.py` | OLD=레거시(레벨) 동결, NEW=생산 일치(드리프트 가드) |
+| 대시보드 | 실현 인플레 패널 | 그림자 비교 제거, "축 반영 중(21-④b)" 캡션 |
+| 테스트 | `test_phase21_inflation_axis_v2.py`(16종)+wiring | 고착 제거·실현 추종·생산=NEW·성장축 불변 |
+
+**확정 가중(정규화 전 합 0.85):** CPI_YOY .20 / PCE_YOY .10 / T5YIE .15 / T10YIE .10 /
+PPIACO_YOY .10 / WTI_1M .05 / DFII10 .05 / ATL .10. 임계 CPI [2/3/4]·PCE [2/2.5/3.5].
+
+**사령관 PC 1회 실행 (룰화 반영):**
+```
+git pull → python -X utf8 backup_db.py
+python -X utf8 rebuild_period_snapshots.py --dry   # 분면 전환 미리보기
+python -X utf8 rebuild_period_snapshots.py         # 실제 재계산 (거품 보존)
+```
+라이브 4분면(대시보드)·향후 일별 스냅샷(collect_all)은 자동 v2. **재계산은 과거 history 뿐.**
+시나리오 리플레이 핀 무영향(regime 인플레 점수 미소비) — 테스트로 확인.
+
+### 결정란 (사령관 — 남은 항목)
+- ✅ 21-④b 인플레 축 룰화 (완료 — 본 세션)
 - ⬜ Truflation/Cleveland 일별 나우캐스트 도입 (유료/통합비용 vs FRED 월간 충분)
-- ⬜ WTI 레벨 → WTI_1M 전환 (제안 v2 에 이미 1M 반영 — 별도 룰엔 미적용)
+- ⬜ 가중·임계 미세조정 (운용 관찰 후 — 기본 확정값으로 가동 중)

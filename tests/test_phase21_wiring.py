@@ -74,5 +74,6 @@ def test_realized_inflation_card_present():
     dash = _read("pages/01_dashboard.py")
     assert "🔥 실현 인플레" in dash
     assert "📡 성장 실시간" in dash
-    # PPIACO 고착 경고 캡션 (21-③)
-    assert "PPIACO" in dash and "과대평가" in dash
+    # v2026.06.16 Phase 21-④b: 인플레 축 재설계 완료 — 21-③ '고착 과대평가' 경고는
+    # 폐기되고, 축이 실현 CPI/PCE YoY 를 반영한다는 캡션으로 교체됨.
+    assert "Phase 21-④b" in dash and "CPI/PCE YoY" in dash

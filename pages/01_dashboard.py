@@ -2501,35 +2501,10 @@ with tab_now:
             if _realized:
                 _rz = sum(_realized) / len(_realized)
                 _cap = f"실현 인플레 종합 {_rz:+.2f}% (CPI/근원/절사/PCE 평균)"
-                if _ppi_lv and _ppi_lv >= 280 and _rz < 3.0:
-                    _cap += " · ⚠️ PPIACO 레벨 점수는 지수 고착으로 고인플레 과대평가 가능 (Phase 21-④ 재설계 대상)"
+                # v2026.06.16 Phase 21-④b: 인플레 축이 실현 CPI/PCE YoY 를 직접
+                # 반영(PPIACO 레벨 고착 제거). 4분면 인플레 점수 = 이 실현치 기반.
+                _cap += " · ✅ 4분면 인플레 축 반영 중 (Phase 21-④b — CPI/PCE YoY 편입)"
                 st.caption(_cap)
-        except Exception:
-            pass
-
-        # 21-④ 그림자 비교: 현행 인플레 축(레벨) vs 제안 v2(실현 YoY 편입) — 룰 미연결
-        try:
-            from analyzers.period_analytics import (
-                compute_inflation_score as _cis,
-                compute_inflation_score_v2 as _cis2,
-            )
-            _prod_i = _cis().get("score")
-            _v2 = _cis2()
-            _v2_i = _v2.get("score")
-            if _prod_i is not None and _v2_i is not None:
-                _pc, _vc = st.columns(2)
-                with _pc:
-                    st.metric("현행 인플레 점수 (레벨 기반)", f"{_prod_i:+.2f}")
-                with _vc:
-                    st.metric("제안 v2 (실현 YoY 편입)", f"{_v2_i:+.2f}",
-                              delta=f"{_v2_i - _prod_i:+.2f}", delta_color="off")
-                _m = ("Phase 21-④ 그림자 비교 · 정보성 · 룰 미연결 — 제안 v2 는 "
-                      "CPI/PCE YoY 실현 인플레를 편입(가중 0.30)하고 PPIACO 레벨→YoY · "
-                      "WTI 레벨→1M 충격으로 전환한 점수. 4분면 좌표는 현행 점수만 사용.")
-                if (_prod_i > 0) != (_v2_i > 0):
-                    _m += (" ⚠️ 현행과 제안의 **인플레축 부호 상이** → 4분면 전환 후보 "
-                           "(backtest_inflation_axis.py 로 장기 표본 검증).")
-                st.caption(_m)
         except Exception:
             pass
 

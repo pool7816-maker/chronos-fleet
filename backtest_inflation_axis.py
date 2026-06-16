@@ -22,9 +22,10 @@ from __future__ import annotations
 
 import sys
 
-# 현행(생산) 인플레 축의 동결 스냅샷 — score_axis 가 먹는 동일 형식.
-# (period_analytics.INDICATOR_SCORE_RULES 의 inflation/both 항목과 일치해야 함;
-#  test_phase21_inflation_axis_v2 의 drift-guard 가 생산본과의 일치를 강제.)
+# 레거시(pre-21④b) 인플레 축 — **동결 스냅샷** (레벨 기반, 재설계 전).
+# v2026.06.16 룰화로 생산 축은 NEW_INFLATION_SPEC 로 교체됨. 본 dict 는 더 이상
+# 생산본과 일치하지 않으며, 백테 '현행 vs 제안' 대조에서 '현행(레거시)' 기준선으로
+# 영구 보존된다 (PPIACO/WTI 레벨 점수의 r=-0.12 결함을 재현하는 역사 기준).
 OLD_INFLATION_SPEC = {
     "T5YIE":        {"weight": 0.25, "thresholds": [1.5, 2.0, 2.7],
                      "scores": [-1.0, -0.3, +0.3, +1.0]},
@@ -35,6 +36,27 @@ OLD_INFLATION_SPEC = {
     "WTI":          {"weight": 0.15, "thresholds": [60, 80, 100],
                      "scores": [-1.0, -0.3, +0.3, +1.0]},    # ← 레벨
     "DFII10":       {"weight": 0.10, "thresholds": [0.5, 1.5, 2.5],
+                     "scores": [+1.0, +0.3, -0.3, -1.0]},
+    "ATLANTA_WAGE": {"weight": 0.10, "thresholds": [3.0, 4.0, 4.5],
+                     "scores": [-0.3, 0.0, +0.5, +1.0]},
+}
+
+# 재설계(21-④b) 인플레 축 — **생산 INDICATOR_SCORE_RULES 인플레/both 항목과 일치**.
+# test_phase21_inflation_axis_v2.test_new_spec_matches_production 가 일치를 강제.
+NEW_INFLATION_SPEC = {
+    "CPI_YOY":      {"weight": 0.20, "thresholds": [2.0, 3.0, 4.0],
+                     "scores": [-1.0, -0.3, +0.3, +1.0]},
+    "PCE_YOY":      {"weight": 0.10, "thresholds": [2.0, 2.5, 3.5],
+                     "scores": [-1.0, -0.3, +0.3, +1.0]},
+    "T5YIE":        {"weight": 0.15, "thresholds": [1.5, 2.0, 2.7],
+                     "scores": [-1.0, -0.3, +0.3, +1.0]},
+    "T10YIE":       {"weight": 0.10, "thresholds": [1.5, 2.0, 2.7],
+                     "scores": [-1.0, -0.3, +0.3, +1.0]},
+    "PPIACO_YOY":   {"weight": 0.10, "thresholds": [0.0, 3.0, 6.0],
+                     "scores": [-1.0, -0.3, +0.3, +1.0]},
+    "WTI_1M":       {"weight": 0.05, "thresholds": [-0.05, 0.05, 0.15],
+                     "scores": [-1.0, -0.3, +0.3, +1.0]},
+    "DFII10":       {"weight": 0.05, "thresholds": [0.5, 1.5, 2.5],
                      "scores": [+1.0, +0.3, -0.3, -1.0]},
     "ATLANTA_WAGE": {"weight": 0.10, "thresholds": [3.0, 4.0, 4.5],
                      "scores": [-0.3, 0.0, +0.5, +1.0]},
@@ -210,10 +232,8 @@ def main() -> int:
             "PPIACO_YOY": ppi_yoy.get(ym), "WTI_1M": wti_1m.get(ym),
             "DFII10": raw["DFII10"].get(ym), "ATLANTA_WAGE": raw["ATL"].get(ym),
         }
-        # 제안 v2 스펙은 period_analytics 에서 import (단일 출처)
-        from analyzers.period_analytics import INFLATION_AXIS_V2
         o = score_axis(old_vals, OLD_INFLATION_SPEC)["score"]
-        n = score_axis(new_vals, INFLATION_AXIS_V2)["score"]
+        n = score_axis(new_vals, NEW_INFLATION_SPEC)["score"]
         c = cpi_yoy.get(ym)
         sign_flip = (o is not None and n is not None
                      and (o > 0) != (n > 0))

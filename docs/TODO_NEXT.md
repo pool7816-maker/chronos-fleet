@@ -1,12 +1,22 @@
 # 크로노스 함대 — 남은 작업 (다음 세션 이어가기용)
 
-> 최종 갱신: 2026-06-16 / 브랜치: `claude/gallant-allen-cj8j3p` / 테스트: 203 passed
+> 최종 갱신: 2026-06-16 / 브랜치: `claude/gallant-allen-cj8j3p` / 테스트: 205 passed
 > **이 파일 + 인수인계서(docs/handover/chronos_handover_v2026.06.13.md)만 보면 이어서 작업 가능.**
 > 핵심: 코드 미완료 작업 거의 없음. 대부분 "사령관 결정" 또는 "시간/검증 대기".
 
 ---
 
 ## 🔴 즉시 확인 (이번 세션 직후 — 사령관 PC)
+
+0. **Phase 21-④b 인플레 축 룰화 — 역사 4분면 재계산 1회** (룰 변경됨):
+   ```
+   git pull
+   .\venv\Scripts\python.exe -X utf8 backup_db.py
+   .\venv\Scripts\python.exe -X utf8 rebuild_period_snapshots.py --dry   # 미리보기
+   .\venv\Scripts\python.exe -X utf8 rebuild_period_snapshots.py         # 실제 재계산
+   ```
+   - 약 절반 달의 인플레 부호 이동 → 4분면/8-Phase 라벨 변경(의도된 정정). 거품 z 보존.
+   - 라이브 4분면(대시보드)·향후 일별 스냅샷은 자동 v2 — **과거 history 만 재계산 필요**.
 
 1. **yfinance NaN 수정 검증** (`ac64bb5`) — collect_all 재실행 후:
    - `[레짐 판정 저장] ✅` 뜨는지 (이전엔 NaN으로 크래시 → regime_log 결손)
@@ -24,7 +34,7 @@
 
 | # | 항목 | 현재 | 결정하면 | 출처 |
 |---|---|---|---|---|
-| 1 | **Phase 21-④b 인플레 축 룰화** | 21-④a **정보성+백테 완료**(그림자 v2 + backtest_inflation_axis.py + 대시보드 비교). 생산 4분면은 현행 레벨 그대로 | 사령관 PC 에서 `backtest_inflation_axis.py` 실행 → false-high율 확인 → 가중 확정 → INDICATOR_SCORE_RULES 인플레 v2 교체 + period_snapshot 재계산 + 시나리오 핀 재고정 | PHASE21 §6 |
+| 1 | ✅ **Phase 21-④b 인플레 축 룰화 완료** (본 세션) | 백테 r −0.12→+0.85 → 사령관 승인 → 생산 축 v2 교체. **남은 건 PC 재계산 1회(🔴 0번)** | — | PHASE21 §7 |
 | 2 | **18-④ ICSA 회복 룰화 폐기 확정** | 🌱 정보성 안전 유지 | 백테 기각 권고 → "폐기" 마킹만 (or 보류 유지) | PHASE18 §18-④ |
 | 3 | **EXPOSURE_FACTORS 수치 승인** | 기본값(AVUV β1.1/RSSB dur 6yr/GDE 0.9) | 감각과 다르면 config 한 줄 조정 | PHASE19 결정란 |
 | 4 | **WTI 레벨 → WTI_1M 전환** | 인플레 축에 레벨로 | 인플레 충격 신호로 개선 (소규모 룰 변경) | PHASE21 결정란 |
@@ -47,11 +57,15 @@
 
 ## 🆕 2026-06-16 추가 (이번 점검)
 
-- ✅ **Phase 21-④a 완료 (정보성+백테, 룰화 미적용)**: `INFLATION_AXIS_V2` 그림자
-  스펙 + `compute_inflation_score_v2()` + `backtest_inflation_axis.py`(현행 vs v2
-  false-high율/부호불일치/실현CPI 정합) + 대시보드 "현행 vs 제안 v2" 비교 +
-  테스트 14종(drift-guard 로 생산 4분면 레벨 그대로·시나리오 핀 무수정 입증).
-  → 다음은 **21-④b 룰화**(위 표 #1): 사령관이 백테 실행·검토 후 가중 확정.
+- ✅ **Phase 21-④b 인플레 축 룰화 완료 (본 세션)**: 백테 결과(r −0.12→+0.85,
+  사령관 승인) → 생산 `INDICATOR_SCORE_RULES` 인플레 축을 v2 로 교체(PPIACO/WTI
+  레벨 제거 + CPI/PCE YoY·PPIACO_YOY·WTI_1M 편입). 그림자(`INFLATION_AXIS_V2`/
+  `compute_inflation_score_v2`) 제거. `backfill_period_snapshots(force=True)` +
+  `rebuild_period_snapshots.py`(거품 z 보존). 백테 OLD=레거시 동결/NEW=생산 일치.
+  대시보드 그림자 비교 제거. 테스트 16종(고착 제거·실현 추종·생산=NEW·성장축 불변).
+  **남은 사령관 작업: PC 에서 rebuild 1회(🔴 0번) — 과거 4분면 재계산.**
+- ✅ **Phase 21-④a (정보성+백테)**: 그림자 v2 + backtest_inflation_axis.py 로
+  근거 축적(위 21-④b 의 선행 단계 — 헌법 수집→정보성→백테→룰화 완주).
 - ✅ **시계열 갭/NaN 견고화 완료**: fetch_history/위성/sma/qqq_mdd dropna +
   QQQ_SPY_30D None가드 + holdings nan제외. "30일 전 가격 결손" → 크래시 없음
   (인덱스 조회는 len 가드 + 유효행만 → degraded지 crash 아님). `b4ef428` 외

@@ -1,15 +1,13 @@
 # ══════════════════════════════════════════════════════════════════════
-# tests/test_phase21_inflation_axis_v2.py — Phase 21-④ (정보성+백테)
+# tests/test_phase21_inflation_axis_v2.py — Phase 21-④b (룰화)
 #
-# 검증 골격:
-#   ① 핵심 논제: PPIACO 레벨 고착 → 현행 축은 '고인플레', 제안 v2(실현 YoY)는
-#      정상권 (그림자 점수 괴리 정량 입증).
-#   ② compute_inflation_score_v2 가 market_indicators 에서 v2 지표를 읽어
-#      별도 점수를 낸다 (생산 점수 비침투).
-#   ③ backtest_inflation_axis 순수 함수(score_axis/yoy/mom/false_high/summarize).
-#   ④ drift-guard: 생산 INDICATOR_SCORE_RULES 인플레 항목이 **레벨 그대로**
-#      (= 룰화 미적용) + OLD_INFLATION_SPEC 가 생산본과 일치.
-#   ⑤ graceful: v2 지표 미수집 시 None / 가용 부분집합으로 산출.
+# 인플레 축 재설계가 **생산 INDICATOR_SCORE_RULES 에 승격**된 뒤의 회귀:
+#   ① 레벨 고착 결함 제거: PPIACO 레벨만으론 더 이상 인플레 점수 안 움직임.
+#   ② 생산 compute_inflation_score 가 실현 CPI/PCE YoY 를 직접 반영.
+#   ③ backtest_inflation_axis 순수 함수 + OLD(레거시 동결)/NEW(=생산) 스펙.
+#   ④ drift-guard: 생산 축이 v2 형태(CPI_YOY 편입·PPIACO/WTI 레벨 제거) +
+#      NEW_INFLATION_SPEC == 생산본 + OLD_INFLATION_SPEC 는 레거시 레벨 동결.
+#   ⑤ graceful: 실현 지표 미수집 시 None / 가용 부분집합 산출.
 # 모두 외부 API 무관 (temp_db + 순수 계산). pytest -m "not live_api" 대상.
 # ══════════════════════════════════════════════════════════════════════
 
@@ -17,100 +15,129 @@ from analyzers import period_analytics as pa
 import backtest_inflation_axis as bt
 
 
-# ── ① 핵심 논제: 레벨 고착 vs 실현 YoY ────────────────────────────────
-
-def test_ppiaco_level_saturates_old_but_v2_realized_is_moderate():
-    """현행: PPIACO=292(레벨) → 최고 인플레 점수. 제안 v2: 실현 CPI/PCE 2%대
-    → 디스인플레/정상. 동일 거시인데 축이 정반대로 말하는 구조 결함 입증."""
-    # 현행 축 (레벨) — PPIACO 만 가용해도 +만점 버킷 고착
-    old = bt.score_axis({"PPIACO": 292.0}, bt.OLD_INFLATION_SPEC)
-    assert old["score"] is not None and old["score"] > 2.0, \
-        f"PPIACO 292 레벨이 고인플레로 고착되지 않음: {old['score']}"
-
-    # 제안 v2 — 실현 인플레가 정상권(2%대)이면 음(-)/완만
-    new = bt.score_axis(
-        {"CPI_YOY": 2.5, "PCE_YOY": 2.3, "PPIACO_YOY": 1.0},
-        pa.INFLATION_AXIS_V2,
-    )
-    assert new["score"] is not None and new["score"] < 0.0, \
-        f"실현 2%대인데 v2 가 인플레 우위로 나옴: {new['score']}"
-
-    # 괴리(현행 - 제안) 가 충분히 커야 '재설계 근거' 성립
-    assert old["score"] - new["score"] > 2.0
+def _production_inflation_spec() -> dict:
+    """생산 INDICATOR_SCORE_RULES 의 인플레 기여분을 score_axis 형식으로 환산."""
+    out = {}
+    for kw, r in pa.INDICATOR_SCORE_RULES.items():
+        axis = r.get("axis")
+        if axis == "inflation":
+            out[kw] = {"weight": r["weight"], "thresholds": r["thresholds"],
+                       "scores": r["scores"]}
+        elif axis == "both":
+            out[kw] = {"weight": r["weight_inflation"],
+                       "thresholds": r["thresholds"],
+                       "scores": r["scores_inflation"]}
+    return out
 
 
-def test_v2_tracks_high_inflation_when_realized_is_high():
-    """역방향: 실현 인플레가 실제로 높으면(2022형) v2 도 인플레 우위(+)."""
-    new = bt.score_axis(
-        {"CPI_YOY": 7.0, "PCE_YOY": 6.0, "PPIACO_YOY": 12.0,
-         "T5YIE": 3.0, "T10YIE": 2.9, "WTI_1M": 0.20},
-        pa.INFLATION_AXIS_V2,
-    )
-    assert new["score"] is not None and new["score"] > 1.5
+# ── ① 레벨 고착 결함 제거 (생산 축에서 PPIACO/WTI 레벨 퇴출) ───────────
 
-
-# ── ② compute_inflation_score_v2 (DB 경로, 생산 비침투) ───────────────
-
-def test_compute_v2_reads_realized_indicators(temp_db):
-    """v2 지표를 market_indicators 에 심으면 v2 점수가 산출되고, 2%대 실현
-    인플레는 음(-) 방향이어야 한다."""
-    temp_db.add_indicator("CPI_YOY", 2.5)
-    temp_db.add_indicator("PCE_YOY", 2.3)
-    temp_db.add_indicator("PPIACO_YOY", 1.0)
-
-    res = pa.compute_inflation_score_v2()
-    assert res["score"] is not None and res["n_used"] == 3
-    assert res["score"] < 0.0
-
-
-def test_production_inflation_still_level_saturated(temp_db):
-    """동일 DB 에 PPIACO 레벨만 심으면 **현행** compute_inflation_score 는
-    여전히 고인플레(+) — 즉 생산 축은 레벨 그대로(룰화 미적용) 동작."""
+def test_ppiaco_level_no_longer_moves_inflation(temp_db):
+    """PPIACO 레벨(292)만 심으면 더 이상 인플레 점수 산출 안 됨 — 레벨 지표가
+    축에서 빠졌으므로 n_used=0/None (이전엔 +3.0 고착이던 회귀)."""
     temp_db.add_indicator("PPIACO", 292.0)
-    prod = pa.compute_inflation_score()
-    assert prod["score"] is not None and prod["score"] > 2.0
+    temp_db.add_indicator("WTI", 95.0)
+    res = pa.compute_inflation_score()
+    assert res["n_used"] == 0 and res["score"] is None
 
 
-def test_v2_graceful_when_no_indicators(temp_db):
-    """v2 지표가 하나도 없으면 None / n_used=0 (현행과 동일 degradation)."""
-    res = pa.compute_inflation_score_v2()
+def test_production_tracks_realized_inflation(temp_db):
+    """실현 CPI 2%대만 심으면 생산 인플레 점수가 음(-)/완만 — 실현 추종."""
+    temp_db.add_indicator("CPI_YOY", 2.5)    # 2.0≤2.5<3.0 → -0.3
+    res = pa.compute_inflation_score()
+    assert res["n_used"] == 1 and res["score"] is not None
+    assert abs(res["score"] - (-0.9)) < 1e-6   # -0.3 정규화 → -0.9
+
+
+def test_production_high_realized_is_inflationary(temp_db):
+    """2022형 고인플레(CPI 7%·PCE 6%·PPI YoY 12%·WTI_1M +20%) → 인플레 우위(+)."""
+    for kw, v in {"CPI_YOY": 7.0, "PCE_YOY": 6.0, "PPIACO_YOY": 12.0,
+                  "WTI_1M": 0.20, "T5YIE": 3.0, "T10YIE": 2.9}.items():
+        temp_db.add_indicator(kw, v)
+    res = pa.compute_inflation_score()
+    assert res["score"] is not None and res["score"] > 1.5
+
+
+def test_wti_1m_is_decimal_in_axis(temp_db):
+    """WTI_1M 은 decimal(0.20=+20%) — 임계 [-0.05,0.05,0.15] 상 +1.0 버킷."""
+    temp_db.add_indicator("WTI_1M", 0.20)
+    res = pa.compute_inflation_score()
+    assert res["n_used"] == 1 and abs(res["score"] - 3.0) < 1e-6
+
+
+def test_inflation_graceful_when_empty(temp_db):
+    res = pa.compute_inflation_score()
     assert res["score"] is None and res["n_used"] == 0
 
 
-def test_v2_partial_subset(temp_db):
-    """가용 부분집합만으로도 산출 (CPI_YOY 만 있어도 점수)."""
-    temp_db.add_indicator("CPI_YOY", 3.5)   # 3.0≤3.5<4.0 → +0.3
-    res = pa.compute_inflation_score_v2()
-    assert res["n_used"] == 1
-    # 단일 지표 → 정규화 후 +0.3*3.0 = +0.9
-    assert abs(res["score"] - 0.9) < 1e-6
+def test_quadrant_snapshot_integration_v2(temp_db):
+    """전체 4분면 경로(성장 + 인플레 v2 + 분면 매핑)가 실현 인플레로 동작 —
+    고성장·실현 4%대 → 인플레 우위(+)·유효 분면."""
+    for kw, v in {"CFNAI": 0.5, "INDPRO_YOY": 3.0,
+                  "CPI_YOY": 4.5, "PCE_YOY": 4.0, "T5YIE": 2.8}.items():
+        temp_db.add_indicator(kw, v)
+    snap = pa.get_quadrant_snapshot()
+    assert snap["growth"] is not None and snap["inflation"] is not None
+    assert snap["inflation"] > 0
+    assert snap["quadrant"] in ("Q1", "Q2", "Q3", "Q4")
+
+
+# ── ② drift-guard: 생산 축 = v2 + 스펙 일치 ───────────────────────────
+
+def test_production_inflation_axis_is_v2():
+    """룰화 적용 확인: 실현 YoY 편입 + 레벨 지표 제거."""
+    rules = pa.INDICATOR_SCORE_RULES
+    assert "CPI_YOY" in rules and rules["CPI_YOY"]["weight"] == 0.20
+    assert "PCE_YOY" in rules and "PPIACO_YOY" in rules and "WTI_1M" in rules
+    # 레벨 기반 옛 항목은 퇴출
+    assert "PPIACO" not in rules and "WTI" not in rules
+    # 기대 인플레 가중 축소
+    assert rules["T5YIE"]["weight"] == 0.15 and rules["T10YIE"]["weight"] == 0.10
+
+
+def test_new_spec_matches_production():
+    """백테 NEW_INFLATION_SPEC 가 생산 인플레 축과 정확히 일치 (단일 진실)."""
+    assert bt.NEW_INFLATION_SPEC == _production_inflation_spec()
+
+
+def test_old_spec_is_frozen_legacy():
+    """OLD_INFLATION_SPEC 는 레거시(레벨) 동결 — 더는 생산본과 일치하지 않음."""
+    assert bt.OLD_INFLATION_SPEC["PPIACO"]["thresholds"] == [240, 260, 280]
+    assert bt.OLD_INFLATION_SPEC != _production_inflation_spec()
 
 
 # ── ③ 백테 순수 함수 ──────────────────────────────────────────────────
 
+def test_legacy_saturates_but_new_is_moderate():
+    """백테 대조 핵심: 동일 시점 — 레거시(PPIACO 292 레벨)는 +고착, 신(실현
+    2%대)은 음/완만. 재설계 근거를 순수 함수로 재현."""
+    old = bt.score_axis({"PPIACO": 292.0}, bt.OLD_INFLATION_SPEC)
+    assert old["score"] is not None and old["score"] > 2.0
+    new = bt.score_axis({"CPI_YOY": 2.5, "PCE_YOY": 2.3, "PPIACO_YOY": 1.0},
+                        bt.NEW_INFLATION_SPEC)
+    assert new["score"] is not None and new["score"] < 0.0
+    assert old["score"] - new["score"] > 2.0
+
+
 def test_to_monthly_keeps_last_obs_of_month():
     obs = [("2024-02-10", 3.0), ("2024-01-31", 1.0), ("2024-01-15", 2.0)]
     m = bt.to_monthly(obs)
-    assert m["2024-01"] == 1.0   # 1/31 이 그 달 마지막
-    assert m["2024-02"] == 3.0
+    assert m["2024-01"] == 1.0 and m["2024-02"] == 3.0
 
 
 def test_monthly_yoy_and_mom():
-    yoy = bt.monthly_yoy({"2023-01": 100.0, "2024-01": 110.0})
-    assert yoy["2024-01"] == 10.0
-    mom = bt.monthly_mom({"2024-01": 100.0, "2024-02": 110.0})
-    assert mom["2024-02"] == 0.1
+    assert bt.monthly_yoy({"2023-01": 100.0, "2024-01": 110.0})["2024-01"] == 10.0
+    assert bt.monthly_mom({"2024-01": 100.0, "2024-02": 110.0})["2024-02"] == 0.1
 
 
 def test_is_false_high():
-    assert bt.is_false_high(1.0, 2.0) is True       # 축은 고인플레, 실현 정상
-    assert bt.is_false_high(1.0, 3.5) is False      # 실현도 높음 → 정당
-    assert bt.is_false_high(-0.5, 2.0) is False     # 축이 디스인플레
+    assert bt.is_false_high(1.0, 2.0) is True
+    assert bt.is_false_high(1.0, 3.5) is False
+    assert bt.is_false_high(-0.5, 2.0) is False
     assert bt.is_false_high(None, 2.0) is False
 
 
 def test_score_axis_normalization():
-    """단일 지표 +1.0 → 정규화 후 +3.0 (가중 합과 무관)."""
     sp = {"X": {"weight": 0.05, "thresholds": [1, 2, 3], "scores": [0, 0, 0, 1.0]}}
     assert abs(bt.score_axis({"X": 9.0}, sp)["score"] - 3.0) < 1e-9
     assert bt.score_axis({}, sp)["score"] is None
@@ -122,45 +149,22 @@ def test_summarize_counts():
          "false_high": True,  "sign_flip": True},
         {"ym": "2024-02", "old": 1.0, "new": 1.0,  "cpi_yoy": 5.0,
          "false_high": False, "sign_flip": False},
-        {"ym": "2024-03", "old": -0.3, "new": -0.4, "cpi_yoy": 2.1,
-         "false_high": False, "sign_flip": False},
     ]
     s = bt.summarize(rows)
-    assert s["n"] == 3
-    assert s["false_high_n"] == 1
-    assert s["sign_flip_n"] == 1
+    assert s["n"] == 2 and s["false_high_n"] == 1 and s["sign_flip_n"] == 1
 
 
-# ── ④ drift-guard: 생산 축 불변 + OLD 스펙 일치 ───────────────────────
+# ── ④ 룰화 비침투: 성장 축 불변 + 가중 합 ─────────────────────────────
 
-def test_production_inflation_axis_unchanged():
-    """룰화(21-④)는 아직 미적용 — 생산 인플레 항목이 **레벨** 그대로여야 한다.
-    이 가드가 깨지면 누군가 사령관 결정 없이 4분면을 바꾼 것."""
+def test_growth_axis_untouched():
+    """인플레 축만 교체 — 성장 축 지표/가중 불변."""
     rules = pa.INDICATOR_SCORE_RULES
-    assert rules["PPIACO"]["thresholds"] == [240, 260, 280]   # 레벨 (미전환)
-    assert rules["PPIACO"]["weight"] == 0.20
-    assert rules["WTI"]["thresholds"] == [60, 80, 100]        # 레벨 (미전환)
-    # CPI_YOY/PCE_YOY 는 아직 생산 축에 미편입 (정보성 단계)
-    assert "CPI_YOY" not in rules and "PCE_YOY" not in rules
+    assert rules["CFNAI"]["weight"] == 0.25
+    assert rules["INDPRO_YOY"]["axis"] == "growth"
+    assert rules["ICSA"]["inverse"] is True
 
 
-def test_old_spec_matches_production():
-    """백테의 OLD_INFLATION_SPEC 가 생산 INDICATOR_SCORE_RULES 인플레 항목과
-    정확히 일치 — 백테 '현행' 기준선이 실제 생산본을 반영하도록 강제."""
-    expected = {}
-    for kw, r in pa.INDICATOR_SCORE_RULES.items():
-        axis = r.get("axis")
-        if axis == "inflation":
-            expected[kw] = {"weight": r["weight"],
-                            "thresholds": r["thresholds"], "scores": r["scores"]}
-        elif axis == "both":
-            expected[kw] = {"weight": r["weight_inflation"],
-                            "thresholds": r["thresholds"],
-                            "scores": r["scores_inflation"]}
-    assert bt.OLD_INFLATION_SPEC == expected
-
-
-def test_v2_weights_sum_documented():
-    """v2 가중 합(정규화 전) = 0.90 (PHASE21 §2-④ 제안값). 변경 시 의도 확인용."""
-    total = sum(r["weight"] for r in pa.INFLATION_AXIS_V2.values())
-    assert abs(total - 0.90) < 1e-9
+def test_inflation_weights_sum():
+    """인플레 기여 가중 합(정규화 전) = 0.85 (확정값). 변경 시 의도 확인용."""
+    total = sum(v["weight"] for v in _production_inflation_spec().values())
+    assert abs(total - 0.85) < 1e-9
