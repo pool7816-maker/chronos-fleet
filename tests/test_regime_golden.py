@@ -142,3 +142,24 @@ def test_evaluate_regime_wrapper_writes_nothing(temp_db):
     r = regime.evaluate_regime()
     assert r.get("priority") == _GOLDEN_SCALAR["priority"]
     assert temp_db.count("regime_log") == 0
+
+
+def test_regime_survives_nan_holdings(temp_db):
+    """v2026.06.16: yfinance nan → holdings weight nan/None 이어도 run_regime
+    이 크래시 없이 regime_log 저장 (스케줄러 권위 영속이 transient 데이터
+    결손에 견뎌야 함 — 06-16 수집 크래시 회귀)."""
+    _seed_calm(temp_db)
+    with temp_db.conn() as c:
+        # nan weight + None weight 둘 다 주입 (둘 다 컷로스 등에서 크래시 유발)
+        c.execute("INSERT OR REPLACE INTO portfolio_holdings(date,ticker,weight_pct) "
+                  "VALUES(date('now'),'QLD',?)", (float("nan"),))
+        c.execute("INSERT OR REPLACE INTO portfolio_holdings(date,ticker,weight_pct) "
+                  "VALUES(date('now'),'RSSB',NULL)")
+        # SPY nan 가격 (mdd 계산 오염)
+        c.execute("INSERT OR REPLACE INTO portfolio_etf(date,ticker,price) "
+                  "VALUES(date('now'),'SPY',?)", (float("nan"),))
+    r = regime.run_regime(save=True)        # 크래시하면 여기서 예외
+    assert r.get("priority") is not None
+    assert temp_db.count("regime_log") == 1
+    # 컷로스 판정도 정상 (None weight 가 기본값 20.0 으로 처리)
+    assert r["cutloss"]["status"] in ("ok", "skip", "cutloss_1", "cutloss_2")

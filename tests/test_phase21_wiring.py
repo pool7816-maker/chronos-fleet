@@ -66,7 +66,7 @@ def test_fred_freshness_covers_new_series():
     tmap = {t[0]: t[2] for t in hc._freshness_targets()}
     for series in _RAW.values():
         assert series in tmap, f"{series} FRED 신선도 미포함"
-    assert tmap["WEI"] == 21 and tmap["STLENI"] == 21   # 주간 허용일
+    assert tmap["WEI"] == 21          # WEI 주간 / STLENI 는 월간(80)
 
 
 def test_realized_inflation_card_present():

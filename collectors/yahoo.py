@@ -54,6 +54,12 @@ def fetch_history(ticker: str, period: str = "1y") -> pd.Series | None:
         # 티커마다 시간대가 다를 수 있어 intersection()이 실패할 수 있음.
         # normalize()로 시간 부분을 00:00:00으로 통일 후 tz_localize(None)으로 제거.
         closes.index = closes.index.normalize().tz_localize(None)
+        # v2026.06.16: NaN 행 제거 — yfinance 가 레이트리밋/부분실패 시 hist 가
+        # 비어있지 않으나 최신 행이 NaN 인 경우가 잦다. dropna 로 마지막 '실값'
+        # 종가만 남겨 nan 이 price/daily 로 전파(전체 연쇄 크래시)되는 것 차단.
+        closes = closes.dropna()
+        if closes.empty:
+            return None
         return closes
     except Exception as e:
         print(f"  [Yahoo] 수집 오류 ({ticker}): {e}")
@@ -84,6 +90,11 @@ def fetch_market() -> dict:
             daily = round(
                 (closes.iloc[-1] - closes.iloc[-2]) / closes.iloc[-2], 6
             )
+            # v2026.06.16: nan 방어 (dropna 후에도 0 분모 등) — None 로 강등
+            if np.isnan(price) or np.isnan(daily):
+                results[keyword] = {"price": None, "daily": None}
+                print(f"  ⚠️ {label_kr} ({keyword}): nan — 미확보 처리")
+                continue
             results[keyword] = {"price": price, "daily": daily}
             print(f"  {label_kr:15s} ({keyword}): {price}  ({daily:+.4f})")
 
@@ -200,8 +211,12 @@ def fetch_portfolio(tickers: list | None = None) -> dict:
             print(f"  {ticker:6s}: ❌ 수집 실패")
             continue
 
-        all_closes[ticker] = closes
         current = round(float(closes.iloc[-1]), 2)
+        # v2026.06.16: nan 방어 — 미확보 처리 (dropna 후엔 거의 없음)
+        if np.isnan(current):
+            print(f"  {ticker:6s}: ❌ nan — 수집 실패 처리")
+            continue
+        all_closes[ticker] = closes
         results[ticker] = {"price": current}
 
         # 기간별 수익률 (1개월=21 거래일, 3개월=63 거래일, 6개월=126 거래일)

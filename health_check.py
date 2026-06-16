@@ -426,7 +426,8 @@ def check_manual_freshness(db_path: str | None):
 _FRED_CADENCE_OVERRIDE = {
     # 주간
     "ICSA": 21, "NFCI_LEVERAGE": 21, "CONT_CLAIMS": 21,
-    "WEI": 21, "GDP_NOWCAST": 21,        # Phase 21-② 주간 경제활동/나우캐스트
+    "WEI": 21,                           # 주간 경제활동지수
+    "GDP_NOWCAST": 80,                   # STLENI — 실측상 월간 갱신(주간 아님) → 월간 허용
     # 일간 (영업일 발표)
     "HY_SPREAD": 12, "IG_SPREAD": 12, "T10Y2Y": 12, "T10YIE": 12,
     "T5YIE": 12, "DFII10": 12, "STLFSI4": 12,

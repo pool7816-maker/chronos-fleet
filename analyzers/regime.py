@@ -179,8 +179,13 @@ def _get_current_holdings() -> dict:
         )
         rows = cur.fetchall()
         con.close()
-        if rows:
-            return {r[0]: r[1] for r in rows}
+        # v2026.06.16: None/nan weight 제외 — yfinance nan 가격이 nan weight 로
+        # 저장되면 holdings.get("QLD", 20.0) 가 None 반환(키 존재) → 컷로스 등
+        # `None <= float` 크래시. 유효 숫자만 남겨 .get 기본값이 작동하게.
+        clean = {r[0]: r[1] for r in rows
+                 if r[1] is not None and r[1] == r[1]}   # r1==r1: nan 제외
+        if clean:
+            return clean
     except Exception:
         pass
     return {p["ticker"]: p["weight"] * 100 for p in PORTFOLIO_TICKERS if p["weight"] > 0}
@@ -3407,7 +3412,9 @@ def _calc_mdd_52w(ticker: str) -> float | None:
         return None
     finally:
         con.close()
-    prices = [r[0] for r in rows if r[0]]
+    # v2026.06.16: nan 제외 (r==r) — yfinance nan 가격 행이 mdd 를 nan 으로
+    # 오염시켜 격발 판정이 조용히 틀어지는 것 방지
+    prices = [r[0] for r in rows if r[0] and r[0] == r[0]]
     if len(prices) < 2:
         return None
     peak = max(prices)

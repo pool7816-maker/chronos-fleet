@@ -171,7 +171,7 @@ def auto_snapshot_portfolio_state(target_date: str | None = None,
         # 1차: 평가금액 합계 산출
         for ticker, net_qty, avg_buy in held:
             cp = prices.get(ticker)
-            if cp is None:
+            if cp is None or cp != cp:        # v2026.06.16: nan(cp!=cp) 도 skip
                 if verbose:
                     print(f"  ⚠️ {ticker} 가격 미확보 — 스냅샷 skip")
                 continue
@@ -188,7 +188,9 @@ def auto_snapshot_portfolio_state(target_date: str | None = None,
         n_sat = 0
         for ticker, net_qty, avg_buy in held:
             cp = prices.get(ticker)
-            if cp is None:
+            # v2026.06.16: None/nan 가격 skip (yfinance nan 가 weight nan 으로
+            # 저장돼 holdings/regime 크래시되는 연쇄 차단)
+            if cp is None or cp != cp:
                 continue
             mv = net_qty * cp
             weight = mv / total_value * 100
