@@ -45,6 +45,49 @@ STAG_WAGE    = 4.5      # 둔화 + 임금 YoY ≥ 4.5% → 스태그형 둔화 �
 _ARROW = {"up": "⬆", "down": "⬇", "mixed": "↔", None: "·"}
 
 
+def judge_labor_deterioration(values: dict) -> dict:
+    """Phase 22-B (정보성 — 룰 미연결). 노동 4종 현재값으로 '노동시장 악화'
+    복합 카운트. SAHM(침체 확정)보다 이른 둔화 포착 목적. 매매/레짐 미연결.
+
+    values: {NFP_3M_CHG, UNRATE, JOLTS_OPENINGS, CONT_CLAIMS} (없는 키는 점검 제외).
+    각 조건 1점 → score(0~4). tier: ≥alert 악화 / ≥warn 주의 / else 양호.
+    순수 함수(외부 무관) — 백테에서도 동일 로직 재사용.
+    """
+    from config import LABOR_DETERIORATION as C
+    triggers, checked = [], 0
+    nfp = values.get("NFP_3M_CHG")
+    if nfp is not None:
+        checked += 1
+        if nfp < C["nfp_3m_weak"]:
+            triggers.append(f"고용 3M {nfp:+,.0f}천<{C['nfp_3m_weak']}")
+    ur = values.get("UNRATE")
+    if ur is not None:
+        checked += 1
+        if ur >= C["unrate_elevated"]:
+            triggers.append(f"실업률 {ur:.1f}%≥{C['unrate_elevated']}")
+    jo = values.get("JOLTS_OPENINGS")
+    if jo is not None:
+        checked += 1
+        if jo < C["jolts_weak"]:
+            triggers.append(f"JOLTS {jo:,.0f}<{C['jolts_weak']:,}")
+    cc = values.get("CONT_CLAIMS")
+    if cc is not None:
+        checked += 1
+        if cc >= C["cont_claims_high"]:
+            triggers.append(f"연속청구 {cc/1e6:.2f}M≥{C['cont_claims_high']/1e6:.1f}M")
+    score = len(triggers)
+    if checked and score >= C["alert_count"]:
+        tier, emoji = "악화", "🔴"
+    elif score >= C["warn_count"]:
+        tier, emoji = "주의", "🟡"
+    else:
+        tier, emoji = "양호", "🟢"
+    return {"score": score, "checked": checked, "triggers": triggers,
+            "tier": tier, "emoji": emoji,
+            "label": f"{emoji} 노동시장 {tier} (악화 조건 {score}/{checked})"
+                     + (" — " + " · ".join(triggers) if triggers else "")}
+
+
 def _trend(keyword: str, k: int = TREND_WINDOW) -> str | None:
     """월간 시계열 추세 — 최근 k개월 평균 vs 직전 k개월 평균.
 

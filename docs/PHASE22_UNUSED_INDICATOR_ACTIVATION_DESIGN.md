@@ -78,5 +78,10 @@
 
 ### 결정란 (사령관)
 - ⬜ §1 orphan 정보성 카드화 vs 정리 (VXN/HY_IG/AGG/SOXX 활용 / RUT 제거)
-- ⬜ 22-A STLFSI4 시스템 리스크 확증 (정보성 착수 여부)
-- ⬜ 22-B 노동시장 악화 복합 (정보성 착수 여부)
+- ✅ **22-A STLFSI4 시스템 리스크 확증** — ① 정보성 채택(라이브) / ② 백테 가설 입증
+  (2008 확증 vs 2022 반증) / ③a 골든 보류 백테 기각(미채택) → PHASE22A 문서.
+- ✅ **22-B 노동시장 악화 복합** — ① 정보성 구현(`cycle_phase.judge_labor_deterioration`
+  + 대시보드 복합 카운트, 룰 미연결) + ② 백테(`backtest_labor_deterioration.py` —
+  SAHM 대비 선행/오격발). 룰화(Layer 1 보조)는 백테+사령관 후. config
+  `LABOR_DETERIORATION`(NFP3M<100 / UNRATE≥4.5 / JOLTS<7000 / 연속청구≥1.9M;
+  ≥2 주의·≥3 악화). 테스트 10종.

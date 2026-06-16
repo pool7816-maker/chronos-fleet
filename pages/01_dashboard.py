@@ -2464,6 +2464,20 @@ with tab_now:
                     st.markdown(_macro_card(_l, _v, _f, _st, _s), unsafe_allow_html=True)
             st.markdown("<div style='margin-top:6px'></div>", unsafe_allow_html=True)
 
+        # Phase 22-B — 노동시장 악화 복합 (정보성·룰 미연결 — SAHM 보다 이른 둔화)
+        try:
+            from analyzers.cycle_phase import judge_labor_deterioration as _jld
+            _lab = _jld({"NFP_3M_CHG": _g("NFP_3M_CHG"), "UNRATE": _g("UNRATE"),
+                         "JOLTS_OPENINGS": _g("JOLTS_OPENINGS"),
+                         "CONT_CLAIMS": _g("CONT_CLAIMS")})
+            _msg = _lab["label"] + " · 정보성(매매 미연결) — SAHM 보다 이른 둔화 포착용"
+            if _lab["tier"] == "악화":
+                st.warning(_msg)
+            else:
+                st.caption(_msg)
+        except Exception:
+            pass
+
         # ── 동행지표 (Phase 18-① — NH 프레임 동행축) ──
         st.subheader("🏭 동행지표")
         _ip_lv, _rs_lv = _g("INDPRO"), _g("RSAFS")

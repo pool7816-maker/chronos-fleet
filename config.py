@@ -695,6 +695,18 @@ SYSTEMIC_STRESS_THRESHOLDS = {
     "low":     0.5,   # < +0.5σ: 스트레스 낮음 (Type1 인데 확증 부재 → 밸류 조정 의심)
 }
 
+# v2026.06.16 Phase 22-B — 노동시장 악화 복합 (정보성, 룰 미연결)
+# 노동 4종 현재값으로 '악화 조건' 카운트 → SAHM(침체 확정)보다 이른 둔화 포착 목적.
+# 임계는 대시보드 카드와 동일(표준값). 룰화는 backtest_labor_deterioration 후 결정.
+LABOR_DETERIORATION = {
+    "nfp_3m_weak":      100,        # NFP 3M 평균증분 < 100천 (둔화)
+    "unrate_elevated":  4.5,        # 실업률 ≥ 4.5%
+    "jolts_weak":       7000,       # JOLTS 구인 < 7000천
+    "cont_claims_high": 1_900_000,  # 연속 실업청구 ≥ 1.9M
+    "warn_count":       2,          # ≥2 조건 → 🟡 주의
+    "alert_count":      3,          # ≥3 조건 → 🔴 악화
+}
+
 # v2026.05.27 — §4-2 SKEW Divergence Auto-Action
 # v2026.06.16: SKEW 구조적 상향(다년 중앙 144 / p75 150 / p90 159) 반영 재보정.
 #   기존 트리거 140 은 중앙값(144) 아래라 'SKEW≥140'이 상시 참 → VIX<20 이면
