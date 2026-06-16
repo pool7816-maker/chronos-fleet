@@ -1021,6 +1021,54 @@ INDICATOR_SCORE_RULES = {
 }
 
 
+# ──────────────────────────────────────────────────────────────────────
+# Phase 21-④ (정보성 — 룰 미연결) 제안 인플레 축 v2
+#
+# 헌법: 수집 → 정보성 → 백테 → 룰화. 본 dict 는 **정보성/백테 전용 그림자
+#       스펙**이며 4분면 생산 점수(INDICATOR_SCORE_RULES)·period_snapshot 에
+#       전혀 영향을 주지 않는다. compute_inflation_score_v2() 가 이 스펙으로
+#       '제안 점수'를 별도 산출해 현행 점수와 나란히 비교 표시할 뿐이다.
+#
+# 재설계 동기 (PHASE21 §0/§2-④):
+#   • 현행 인플레 축에 **실현 소비자물가율(CPI/PCE YoY) 가중 0%** — 구조적 공백.
+#   • PPIACO 를 **절대 지수 레벨(240/260/280)** 로 점수화 → 지수 단조 증가로
+#     현재 292 가 임계를 영구 초과 → "고인플레" 버킷 고착(실현 인플레와 무관).
+#   • 방향: 기대(브레이크이븐) 편중 완화 + 실현 편입 + PPIACO 레벨→YoY,
+#     WTI 레벨→1M 충격(decimal) 전환.
+#
+# ⚠️ 가중·임계 정확치는 백테 + 사령관 영역. 아래는 PHASE21 §2-④ 제안 기본값
+#    (사령관이 백테 결과 보고 이 한 곳에서 조정). 점수는 total_weight 로
+#    정규화되므로 가중 합이 1.0 이 아니어도 무방(상대 비중만 의미).
+#    TRIM_CPI_YOY/CORE_CPI_YOY 는 CPI_YOY 교차검증용 정보성 유지(점수 중복 회피).
+#
+# 모든 키는 이미 수집 중(Phase 21-⓪~③): CPI_YOY/PCE_YOY/PPIACO_YOY 는
+# collect_all 5-F derived, WTI_1M 은 decimal(예: 0.15=+15%, INFLATION_SPECIAL
+# 과 동일 단위), 나머지는 기존 FRED. → 신규 수집/신선도 등록 불요.
+INFLATION_AXIS_V2 = {
+    # 실현 인플레 (신설) — '지금 물가가 몇 %' 직접 측정
+    "CPI_YOY":     {"weight": 0.20, "thresholds": [2.0, 3.0, 4.0],
+                    "scores": [-1.0, -0.3, +0.3, +1.0]},
+    "PCE_YOY":     {"weight": 0.10, "thresholds": [2.0, 2.5, 3.5],
+                    "scores": [-1.0, -0.3, +0.3, +1.0]},
+    # 기대 인플레 (축소) — 브레이크이븐
+    "T5YIE":       {"weight": 0.15, "thresholds": [1.5, 2.0, 2.7],
+                    "scores": [-1.0, -0.3, +0.3, +1.0]},
+    "T10YIE":      {"weight": 0.10, "thresholds": [1.5, 2.0, 2.7],
+                    "scores": [-1.0, -0.3, +0.3, +1.0]},
+    # 투입가격 — PPIACO 레벨→YoY(고착 해소), WTI 레벨→1M 충격(decimal)
+    "PPIACO_YOY":  {"weight": 0.10, "thresholds": [0.0, 3.0, 6.0],
+                    "scores": [-1.0, -0.3, +0.3, +1.0]},
+    "WTI_1M":      {"weight": 0.10, "thresholds": [-0.05, 0.05, 0.15],
+                    "scores": [-1.0, -0.3, +0.3, +1.0]},
+    # 실질금리(역) — 실질금리↑ = 디스인플레
+    "DFII10":      {"weight": 0.05, "thresholds": [0.5, 1.5, 2.5],
+                    "scores": [+1.0, +0.3, -0.3, -1.0]},
+    # 임금 (인플레 성분) — 현행과 동일 임계/점수
+    "ATLANTA_WAGE": {"weight": 0.10, "thresholds": [3.0, 4.0, 4.5],
+                     "scores": [-0.3, 0.0, +0.5, +1.0]},
+}
+
+
 def _score_value(value, thresholds, scores):
     """값을 임계 구간 점수로 매핑.
     thresholds=[t1, t2, t3] / scores=[s0, s1, s2, s3]
@@ -1168,6 +1216,59 @@ def compute_inflation_score(
         else:
             score = _score_value(value, rule["thresholds"], rule["scores"])
 
+        if score is None:
+            continue
+
+        weighted_sum += score * weight
+        total_weight += weight
+        components.append({
+            "keyword": kw, "value": value, "score": score, "weight": weight,
+        })
+
+    if total_weight == 0:
+        return {"score": None, "components": components, "n_used": 0}
+
+    score_norm = weighted_sum / total_weight * 3.0
+    return {
+        "score": score_norm,
+        "components": components,
+        "n_used": len(components),
+    }
+
+
+def compute_inflation_score_v2(
+    target_date: Optional[str] = None,
+    period_avg: Optional[tuple[str, str]] = None,
+) -> dict:
+    """Phase 21-④ **제안 인플레 축 v2 그림자 점수** (정보성 — 룰 미연결).
+
+    INFLATION_AXIS_V2 스펙으로 인플레 점수를 별도 산출한다. 현행 생산 점수
+    (compute_inflation_score)·period_snapshot·4분면 좌표에는 **전혀 영향 없음**.
+    대시보드/백테에서 "현행 vs 제안"을 나란히 보여 PPIACO 레벨 고착을 가시화하고
+    21-④ 룰화(백테+사령관 결정)의 근거를 쌓는 용도.
+
+    compute_inflation_score 와 동일한 정규화(가중합/total_weight ×3.0, -3~+3).
+    각 v2 지표는 self-contained {weight, thresholds, scores} — '오늘 수집된 값이
+    없으면' 자동 제외(total_weight 에서 빠짐) → 현행과 동일한 graceful degradation.
+    """
+    components = []
+    weighted_sum = 0.0
+    total_weight = 0.0
+
+    for kw, rule in INFLATION_AXIS_V2.items():
+        weight = rule.get("weight")
+        if not weight:
+            continue
+
+        if period_avg:
+            value = _get_avg_value(kw, period_avg[0], period_avg[1])
+        else:
+            value = _get_latest_value(kw, target_date)
+
+        if value is None:
+            continue
+
+        score = _score_value(value, rule["thresholds"], rule["scores"])
         if score is None:
             continue
 

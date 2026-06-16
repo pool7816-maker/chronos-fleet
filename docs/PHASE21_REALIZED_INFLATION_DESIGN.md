@@ -104,7 +104,8 @@ WEI/STLENI 는 주간/주간성 → `_CAD_WEEKLY_KW` 또는 기본 처리 확인
 | 21-① | 실현 인플레 4종 수집·카드 | 없음 | 0 (정보성) | ✅ `d57423a` |
 | 21-② | WEI/STLENI 수집·카드 | 없음 | 0 | ✅ `d57423a` |
 | 21-③ | 비교 캡션(실현 종합 vs PPIACO 고착) | 없음 | 0 | ✅ `d57423a` |
-| 21-④ | 인플레 축 재설계 | **있음** | 4분면 변동 — 백테+사령관 결정 | ⏸️ 보류 (설계만) |
+| 21-④a | **그림자 점수 v2 + 백테 하니스** (정보성) | 없음 | 0 (생산 비침투) | ✅ 본 세션 |
+| 21-④b | 인플레 축 **룰화**(4분면 편입) | **있음** | 4분면 변동 — 백테+사령관 결정 | ⏸️ 보류 (게이트) |
 
 **구현 메모 (`d57423a`)**: 신규 derived 키 = PCE_YOY/PPIACO_YOY/CPI_YOY/CORE_CPI_YOY
 (health_check _backfill_derived skip 등록 완료). 신규 FRED 원시 = CPIAUCSL/CPILFESL/
@@ -116,7 +117,30 @@ TRMMEANCPIM159SFRBCLE/WEI/STLENI (FRED 신선도 자동 커버, WEI/STLENI 주�
 - 21-④ 만 룰 변경 → 21-③ 비교 데이터 축적 후 별도 결정.
 - 각 단계 py_compile + pytest, 신선도 skip 등록, 시나리오 핀 무수정 통과.
 
+## 6. 21-④a 구현 메모 (본 세션 — 정보성 + 백테, 룰화 미적용)
+
+헌법 준수: **생산 4분면 점수(INDICATOR_SCORE_RULES)·period_snapshot·regime 무변경.**
+시나리오 리플레이 핀(test_scenario_replay) 무수정 통과로 비침투 입증.
+
+| 산출물 | 위치 | 성격 |
+|---|---|---|
+| 제안 축 스펙 `INFLATION_AXIS_V2` | `analyzers/period_analytics.py` (INDICATOR_SCORE_RULES 바로 아래) | 정보성/백테 전용 그림자 스펙. 사령관이 백테 후 가중·임계 조정하는 단일 출처 |
+| 그림자 점수 `compute_inflation_score_v2()` | 동 파일 | 현행과 동일 정규화로 v2 점수 별도 산출 (DB 읽기 전용) |
+| 백테 하니스 `backtest_inflation_axis.py` | 레포 루트 | 순수 core(pytest) + main()(FRED). false-high율 / 부호 불일치 / 실현 CPI 정합 |
+| 대시보드 그림자 비교 | `pages/01_dashboard.py` 실현 인플레 패널 | "현행 vs 제안 v2" 점수 + 부호 상이 시 4분면 전환 후보 경고 (룰 미연결 명시) |
+| 테스트 14종 | `tests/test_phase21_inflation_axis_v2.py` | 논제 입증 + drift-guard(생산 레벨 그대로 + OLD_SPEC 일치) + graceful |
+
+**제안 v2 기본 가중(PHASE21 §2-④, 정규화 전 합 0.90):** CPI_YOY .20 / PCE_YOY .10 /
+T5YIE .15 / T10YIE .10 / PPIACO_YOY .10 / WTI_1M .10(decimal) / DFII10 .05 / ATL .10.
+임계는 실현 인플레 표준(CPI [2/3/4], PCE [2/2.5/3.5]) — 백테로 재검 대상.
+
+**21-④b(룰화) 착수 절차:** ① 사령관 PC 에서 `python -X utf8 backtest_inflation_axis.py`
+실행 → false-high율 / 정합 확인. ② 가중·임계 확정. ③ INDICATOR_SCORE_RULES 인플레
+항목을 v2 로 교체(또는 INFLATION_AXIS_V2 채택) + period_snapshot 과거 재계산 +
+시나리오 핀 재고정. **② 전까지는 4분면 무변동.**
+
 ### 결정란 (사령관)
-- ⬜ 21-④ 인플레 축 가중 재설계 착수 여부 (21-③ 비교 후)
+- ⬜ 21-④b 인플레 축 **룰화** 착수 여부 (backtest_inflation_axis.py 실행·검토 후)
+- ⬜ v2 가중·임계 확정값 (기본 제안 대비 조정)
 - ⬜ Truflation/Cleveland 일별 나우캐스트 도입 (유료/통합비용 vs FRED 월간 충분)
-- ⬜ WTI 레벨 → WTI_1M 전환 (인플레 충격 신호)
+- ⬜ WTI 레벨 → WTI_1M 전환 (제안 v2 에 이미 1M 반영 — 별도 룰엔 미적용)

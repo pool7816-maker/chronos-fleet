@@ -1,6 +1,6 @@
 # 크로노스 함대 — 남은 작업 (다음 세션 이어가기용)
 
-> 최종 갱신: 2026-06-16 / 브랜치: `claude/gallant-allen-cj8j3p` / 테스트: 188 passed
+> 최종 갱신: 2026-06-16 / 브랜치: `claude/gallant-allen-cj8j3p` / 테스트: 203 passed
 > **이 파일 + 인수인계서(docs/handover/chronos_handover_v2026.06.13.md)만 보면 이어서 작업 가능.**
 > 핵심: 코드 미완료 작업 거의 없음. 대부분 "사령관 결정" 또는 "시간/검증 대기".
 
@@ -24,7 +24,7 @@
 
 | # | 항목 | 현재 | 결정하면 | 출처 |
 |---|---|---|---|---|
-| 1 | **Phase 21-④ 인플레 축 재설계** | PPIACO 레벨 점수 유지 + YoY 병기/경고만 | CPI_YOY·PCE_YOY 편입 + 가중 재조정 (4분면 변동 → **백테 필요**). 06-16 데이터로 PPIACO 고장 입증됨(레벨 292 고착 vs YoY +13%) | PHASE21 §2-④ |
+| 1 | **Phase 21-④b 인플레 축 룰화** | 21-④a **정보성+백테 완료**(그림자 v2 + backtest_inflation_axis.py + 대시보드 비교). 생산 4분면은 현행 레벨 그대로 | 사령관 PC 에서 `backtest_inflation_axis.py` 실행 → false-high율 확인 → 가중 확정 → INDICATOR_SCORE_RULES 인플레 v2 교체 + period_snapshot 재계산 + 시나리오 핀 재고정 | PHASE21 §6 |
 | 2 | **18-④ ICSA 회복 룰화 폐기 확정** | 🌱 정보성 안전 유지 | 백테 기각 권고 → "폐기" 마킹만 (or 보류 유지) | PHASE18 §18-④ |
 | 3 | **EXPOSURE_FACTORS 수치 승인** | 기본값(AVUV β1.1/RSSB dur 6yr/GDE 0.9) | 감각과 다르면 config 한 줄 조정 | PHASE19 결정란 |
 | 4 | **WTI 레벨 → WTI_1M 전환** | 인플레 축에 레벨로 | 인플레 충격 신호로 개선 (소규모 룰 변경) | PHASE21 결정란 |
@@ -47,6 +47,11 @@
 
 ## 🆕 2026-06-16 추가 (이번 점검)
 
+- ✅ **Phase 21-④a 완료 (정보성+백테, 룰화 미적용)**: `INFLATION_AXIS_V2` 그림자
+  스펙 + `compute_inflation_score_v2()` + `backtest_inflation_axis.py`(현행 vs v2
+  false-high율/부호불일치/실현CPI 정합) + 대시보드 "현행 vs 제안 v2" 비교 +
+  테스트 14종(drift-guard 로 생산 4분면 레벨 그대로·시나리오 핀 무수정 입증).
+  → 다음은 **21-④b 룰화**(위 표 #1): 사령관이 백테 실행·검토 후 가중 확정.
 - ✅ **시계열 갭/NaN 견고화 완료**: fetch_history/위성/sma/qqq_mdd dropna +
   QQQ_SPY_30D None가드 + holdings nan제외. "30일 전 가격 결손" → 크래시 없음
   (인덱스 조회는 len 가드 + 유효행만 → degraded지 crash 아님). `b4ef428` 외
