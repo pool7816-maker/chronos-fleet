@@ -554,11 +554,7 @@ def _render_annex_d_panel(regime: dict):
             t = d.get("triggered", 0)
             mark = "🔴" if t else "🟢"
             st.caption(f"{mark} **{emoji} {name}**: {d.get('reason', '—')}")
-        # Phase 18-④c — 역방향(회복) 정보성 신호 (score 미포함, 백테 전)
-        _rec = l0.get("recovery") or {}
-        _rec_mark = "🔵" if _rec.get("active") else "⚪"
-        st.caption(f"{_rec_mark} **🌱 ICSA 회복** (정보성·백테 전): "
-                   f"{_rec.get('reason', '—')}")
+        # v2026.06.16: ICSA 회복 신호(🌱) 폐기 — 백테 기각(오격발). 표시 제거.
 
     with col_l1:
         st.markdown(f"#### Layer 1 — 확정판정 ({l1.get('score', 0)}/4)")

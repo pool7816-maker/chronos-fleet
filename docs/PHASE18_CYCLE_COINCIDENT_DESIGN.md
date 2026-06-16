@@ -125,7 +125,13 @@ classify_cycle_phase(lead, coin, lag):
 - regime.py 무수정 — run_regime 결과에 미포함 (대시보드/AI 페이지에서 직접 호출).
 - 검증: 룰 단위 테스트 (축 방향 조합 → 국면) + 2026-04 폭락 구간 수동 대조.
 
-### 18-④ — ICSA 회복 보조 신호 (④a/④b/④c 구현 완료 2026-06-12 — 룰화만 보류)
+### 18-④ — ICSA 회복 보조 신호 (🔴 **폐기 확정** 2026-06-16 — 백테 기각)
+
+> **종결 (v2026.06.16):** ④b 백테 기각(오격발 — 2002/2022 테크 주도 약세장 시그니처
+> 84%, 노동발 위기 2009/2020엔 무의미). 사령관 폐기 확정 → 룰화 영구 보류 +
+> 정보성 표시(④c)·`_judge_icsa_recovery`·config `recovery_drop_pct` **제거**.
+> 백테 도구(`backtest_icsa_recovery.py`)는 기각 근거로 보존(재현 가능).
+> 아래 ④a~④c 는 역사 기록.
 
 1. ✅ **④a 선행 ①**: `_get_weekly_history` (ISO 주별 최신값 샘플링) 신설 +
    `_judge_layer0_icsa`(4주MA·52주최저) / `_judge_layer0_nfci`(연속 주수) /

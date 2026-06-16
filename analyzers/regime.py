@@ -3303,33 +3303,11 @@ def _judge_layer0_indeed() -> dict:
     }
 
 
-def _judge_icsa_recovery() -> dict:
-    """ICSA 회복 신호 (Phase 18-④c) — ⚠️ 정보성. 격발 점수/기어 미연결.
-
-    4주 MA ≤ 52주 고점 × (1 - 20%) AND 4주 MA 비상승 (직전 주 대비).
-    MA 비상승 가드: 스파이크 진입 시점(고점 즉시 갱신 + MA 지연) 오격발 차단.
-    룰화(기어 가속 보조)는 backtest_icsa_recovery.py 검증 통과 후 별도 결정.
-    """
-    from config import LAYER0_THRESHOLDS
-    drop = LAYER0_THRESHOLDS["icsa"].get("recovery_drop_pct", 0.20)
-    hist = _get_weekly_history("ICSA", weeks=60)
-    if len(hist) < 53:
-        return {"active": 0, "reason": f"데이터 부족 ({len(hist)}/53주)"}
-    values = [v for _, v in hist]
-    ma4      = sum(values[-4:]) / 4
-    ma4_prev = sum(values[-5:-1]) / 4
-    peak52   = max(values[-52:])
-    declining = ma4 <= ma4_prev
-    active = 1 if (peak52 > 0 and ma4 <= peak52 * (1 - drop)
-                   and declining) else 0
-    return {
-        "active":  active,
-        "ma4":     round(ma4, 0),
-        "peak52":  round(peak52, 0),
-        "reason": (f"4w MA {ma4:.0f} / 52w 고점 {peak52:.0f} "
-                   f"({(ma4 / peak52 - 1) * 100:+.1f}%"
-                   + ("" if declining else ", MA 상승 중") + ")"),
-    }
+# v2026.06.16: Phase 18-④ ICSA 회복 신호 **폐기 확정**. backtest_icsa_recovery.py
+# 검증 결과 오격발(2002/2022 테크 주도 약세장 시그니처 84% — handover §35.3,
+# PHASE18 §18-④) + 노동발 위기(2009/2020)엔 무의미 → 룰화 기각. 정보성 표시도
+# 혼동만 유발해 제거. 백테 도구(backtest_icsa_recovery.py)는 기각 근거로 보존.
+# (구 _judge_icsa_recovery / layer0['recovery'] / config recovery_drop_pct 삭제)
 
 
 def _judge_layer0_early_warning() -> dict:
@@ -3347,8 +3325,6 @@ def _judge_layer0_early_warning() -> dict:
         "nfci":     nfci,
         "vix_term": vix_t,
         "indeed":   indeed,
-        # Phase 18-④c — 역방향(회복) 정보성 신호. score 미포함 (백테 전).
-        "recovery": _judge_icsa_recovery(),
         "score":    score,
         "active":   active,
         "label":    ("🟡 활성" if active else "🟢 비활성")

@@ -137,30 +137,14 @@ def test_layer0_indeed_insufficient_weeks(temp_db):
     assert "데이터 부족" in out["reason"]
 
 
-# ── Phase 18-④c: ICSA 회복 신호 (정보성 — score 미포함) ─────────────────
+# ── Layer 0 점수 불변식 (v2026.06.16: ICSA 회복 신호 폐기 — 백테 기각) ──────
 
-def test_icsa_recovery_active(temp_db):
-    """고점 400K → 4주 MA 310K (-22.5%) + MA 비상승 → 회복 신호."""
-    _seed_weekly(temp_db, "ICSA", [400_000] * 49 + [310_000] * 4)
-    out = regime._judge_icsa_recovery()
-    assert out["active"] == 1, out
-
-
-def test_icsa_recovery_blocked_when_ma_rising(temp_db):
-    """스파이크 진입(MA 상승 중) → -20% 충족해도 차단."""
-    _seed_weekly(temp_db, "ICSA", [300_000] * 51 + [500_000] * 2)
-    out = regime._judge_icsa_recovery()
-    assert out["active"] == 0, out
-    assert "MA 상승 중" in out["reason"]
-
-
-def test_icsa_recovery_not_in_layer0_score(temp_db):
-    """회복 신호는 정보성 — Layer 0 격발 점수에 미포함."""
+def test_layer0_score_is_four_indicators_only(temp_db):
+    """Layer 0 score 는 4지표(icsa/nfci/vix_term/indeed) triggered 합만 반영.
+    폐기된 ICSA 회복 신호는 dict 에서도 제거됨(정보성 표시 혼동 제거)."""
     _seed_weekly(temp_db, "ICSA", [400_000] * 49 + [310_000] * 4)
     out = regime._judge_layer0_early_warning()
-    assert out["recovery"]["active"] == 1
-    # ICSA 자체도 격발(310K ≥ 260K + 최저 310K 대비 0%... 미격발) —
-    # score 는 4지표 triggered 합만 반영
+    assert "recovery" not in out          # 폐기 — 키 제거 확인
     assert out["score"] == sum(
         out[k]["triggered"] for k in ("icsa", "nfci", "vix_term", "indeed"))
 
