@@ -4009,7 +4009,80 @@ regime holdings 매일 신선.
 저장된 결과의 조회·승인·메모만. "Streamlit 이 작전 수행자→위험 / 현황판→안정".
 
 ---
+
+## 39. 인플레 축 룰화 + 임계 적응형 + 22-A/B + 18-④ 폐기 (v2026.06.16~17)
+
+> 단일 세션 대규모 산출. 헌법(수집→정보성→백테→룰화)이 **양방향** 작동 —
+> 채택 1(인플레 축), 기각 2(22-A③a 골든보류 / 22-B 단독룰화), 폐기 1(18-④).
+> 테스트 189 → **263**. 분석도구 6 + 설계문서 3 신규.
+
+### 39.1 인플레 축 재설계 21-④b (룰 변경 — 채택)
+- 백테(`backtest_inflation_axis.py`, 940개월 1948~2026): 현행 레벨 축 r=**−0.12**
+  (실현 CPI와 무관) → v2 r=**+0.85**. PPIACO/WTI 를 '지수 절대값'으로 점수화해
+  물가의 *변화율*을 못 재던 결함(1970~80 대인플레를 '저인플레'로 오판) 정정.
+- **생산 `INDICATOR_SCORE_RULES` 인플레 축 교체**: PPIACO/WTI 레벨 제거 + CPI_YOY .20 /
+  PCE_YOY .10 / PPIACO_YOY .10 / WTI_1M .05(decimal) 편입, T5YIE .25→.15 / T10YIE
+  .20→.10 / DFII10 .10→.05. ATL(both)·성장축 불변. (정규화 전 합 0.85)
+- period_snapshot 과거 4분면 전량 재계산: `backfill_period_snapshots(force=True)` +
+  `rebuild_period_snapshots.py`(bubble_z 재주입 보존). 분면 전환 0/70(이미 깊은 Q1).
+- ⚠️ **§24 4분면 Y축 설명(T5YIE/T10YIE/PPIACO/WTI/ATL/DFII10)은 구값** → 현행 위 v2.
+
+### 39.2 고정 임계 현실화 — 적응형 전환 + 재보정
+- 발단: SKEW 해제 130 이 3년간 2.3%만 닿아 상시 발동(사령관 지적).
+- 도구: `analyze_thresholds.py`(고착률) + `backfill_indicator_history.py`(SKEW/TNX/
+  COPPER_GOLD/UMCSENT/T5YIE/USDKRW_ZSCORE 다년치 — 라이브 동일 출처, INSERT OR IGNORE).
+- **B1 적응형(정보성 BUFFER 패널)**: SKEW/TNX/UMCSENT → 롤링 3년 분위수(위험 p90/주의
+  p75). `regime._adaptive_tiers`. 물리적 절대(VIX/HY/SAHM/MOVE/STLFSI4)는 고정 유지.
+- **B2 `SKEW_BRAKE`(적립 50% 축소 룰)**: 트리거 145→**155**(p85) / 해제 130→**144**(중앙).
+- **§4-2 `SKEW_DIVERGENCE`**: 트리거 140→**150**(p75). (skew_release 130 은 settle
+  기반 미사용 vestigial — 명시.)
+- B3 USDKRW_ZSCORE: 버그 아님(252일 롤링 z 정상, KRW 실제 약세) — data starvation 만
+  백필로 해소.
+- **`health_check.check_threshold_drift`**: 고정 임계 고착률 ≥40% / SKEW 룰 자동 [WARN].
+  → 향후 재보정은 시스템이 먼저 경고(수동 점검 불요).
+
+### 39.3 22-A STLFSI4 시스템 리스크 확증 (정보성 채택)
+- 갭: Crisis Type 1(Systemic)을 가격(SPY+IWM MDD)만으로 판정 — 금융시스템 스트레스 미확증.
+- ① 정보성(채택·라이브): `regime._systemic_stress` — Type1+STLFSI4≥1.0 확증 / <0.5 확증
+  부재(밸류 조정 의심) / 가격평온+≥1.0 선행경보. `SYSTEMIC_STRESS_THRESHOLDS`(1.0/0.5).
+- ② 백테(`backtest_systemic_stress.py`): 2008 확증 vs 2022(10개월 Type1 내내 음수) 반증
+  깔끔 분리. confirm +1.0 검증(오격발 4.8%).
+- ③ (a) 확증부재 시 골든 시그널 보류 백테(`backtest_golden_unconfirmed.py`) → **기각**
+  (확증군이 오히려 더 깊이 캐스케이드: +120d 확증 −5.67% vs 반증 +3.09%). (b) Layer0
+  보조 보류. → STLFSI4 는 **정보성 확증축으로 종결**.
+
+### 39.4 18-④ ICSA 회복 신호 폐기 확정
+- `backtest_icsa_recovery.py` 기각(오격발 2002/2022 테크약세 시그니처 84%, 노동발 위기
+  2009/2020 무의미). `_judge_icsa_recovery` / `layer0['recovery']` / config
+  `recovery_drop_pct` / 대시보드·09_ask 표시 / 테스트 제거. 백테 도구는 기각 근거로 보존.
+
+### 39.5 22-B 노동시장 악화 복합 (정보성 — 룰 미연결 종결)
+- `cycle_phase.judge_labor_deterioration`: NFP3M<100/UNRATE≥4.5/JOLTS<7000/연속청구≥1.9M
+  카운트(≥2 주의·≥3 악화). `LABOR_DETERIORATION`. cycle_phase 후행축(사이클 위치)과 별개.
+- 백테(`backtest_labor_deterioration.py`, 침체 4회): 리드 4~5개월·침체 75% 포착(≥3)이나
+  오격발율 62~75%(노동 둔화≠침체, 2024 SAHM 자체 헛발동 포함). → 단독 룰화 부적합,
+  정보성 종결(SAHM 이 이미 Layer 1 — 더 신뢰).
+
+### 39.6 cosmetic
+- 거품 Z 범례 단계 정합(B=Z 0.39/0.65/1.26 / A=proxy) — `bubble_zscore` tier 상수 단일 출처.
+- 63d 상관 N/A→'해당없음'(주식베타/현금/벤치마크 의도적 제외) — `config.CORR_BENCHMARK_EXCLUDED`.
+
+### 39.7 신규 파일
+- 분석/백테 도구(룰 미연결, DB 쓰기 0): `backtest_inflation_axis` / `backtest_systemic_stress`
+  / `backtest_golden_unconfirmed` / `backtest_labor_deterioration` / `analyze_thresholds`
+  / `backfill_indicator_history` / `rebuild_period_snapshots`.
+- 설계문서: `docs/PHASE21_*` / `PHASE22_*` / `PHASE22A_*`.
+
+### 39.8 ⚠️ §2 본문 갱신 필요 (사령관 직접 — Strategy + Tactics)
+이번 세션 룰 변경으로 §2 방법론 요약 2곳이 구값:
+1. **§2-B SKEW 감속**(현 "SKEW ≥ 145 / SKEW < 130 복귀") → **"≥ 155 / < 144 복귀"**.
+2. **§4-2 SKEW Divergence**(현 "SKEW Index ≥ 140 … 해제: SKEW < 130 안착") →
+   **"≥ 150"**, 해제는 settle 기반(트리거 미달 시 자동 해소)이라 "SKEW < 130 안착"은
+   미사용 — "해제: SKEW < 트리거(150) settle 리셋 OR VIX ≥ 25"로 정정 권장.
+(선택) §2-D Crisis Type 에 "STLFSI4 시스템 스트레스 확증축(정보성·룰 미연결)" 한 줄 추가 가능.
+
+---
 *이 문서를 새 대화창에 첨부하면 바로 이어서 작업할 수 있습니다.*
 *GitHub: https://github.com/pool7816-maker/chronos-fleet*
-*v2026.06.13c — Phase 9~20 구현 완료 + 아키텍처 정합(8종 영속 스케줄러 권위 / 대시보드 읽기 전용 / 신선도 4층 배선 검증). pytest 181. §2 본문 교체는 사용자 직접 수행.*
+*v2026.06.16 — §39 추가: 인플레 축 21-④b 룰화(r −0.12→+0.85) + 고정 임계 적응형/재보정(SKEW_BRAKE 155/144·§4-2 150·B1 롤링분위수) + health_check 표류 자동감지 + 22-A STLFSI4 정보성(③ 골든보류 백테 기각) + 18-④ ICSA 폐기 + 22-B 노동복합 정보성(백테→단독룰화 부적합). pytest 263. §2 본문(§2-B/§4-2 SKEW 임계 2건) 교체는 사용자 직접 수행 — §39.8 참조.*
 *매일 09:00 + 15:00 KST 자동 가동 + AtLogOn 5분 지연 (Google Drive 동기화 대기).*
