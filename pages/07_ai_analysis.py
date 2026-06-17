@@ -578,7 +578,7 @@ Green(샴<0.25 AND HY<3.5%) / Yellow(샴0.25~0.5 OR HY3.5~5%)
 Yellow 심화(샴≥0.35 OR HY≥5%) / Red(샴≥0.5 OR HY≥6%)
 
 [v4.7 보조 판정 — 입력 컨텍스트에서 받으면 반드시 고려]
- · §2-B SKEW 감속: SKEW>155 & QQQ MDD≥-3% → 적립 절반 감속
+ · §2-B SKEW 감속: SKEW≥155 (Medium/Heavy 적립) → 투입분 50% 축소 / 해제 SKEW<144
  · §2-C #5 연말 세금 추수: 매년 12/20경 평가손실 매도→재매수 (공제 250만원 기준)
  · §2-F 상시 TLH: 평가 손실 > max(포트×0.5%, 250만원) 시 매도-재매수 (전시 중단)
  · §2-H 팩터 순환: AVUV↔RSP 자동 스위칭 (HY/모멘텀 기반)
@@ -947,7 +947,7 @@ with tab2:
             with st.spinner("거시 분석 중... (Sonnet 사용 시 10~20초)"):
                 ctx       = _build_situation_context()
                 phase_ref = """
-[8-Phase 기준] (v2026.06.16 갱신 — ICSA 회복 폐기 / 인플레 실현 YoY / CB LEI 제거)
+[8-Phase 기준] (v2026.06.16 — 실현 CPI/PCE YoY 인플레 축 + INDPRO 성장축 반영)
 ① 초기 회복: ISM 49→51 OR INDPRO_YOY 반등 OR QQQ 200일선 상향
 ② 순항 확장: VIX 15~20 AND HY 3~4% AND 샴룰<0.1
 ③ 과열 경계: AAII Bull-Bear +30% AND BofA 현금<3.5%
