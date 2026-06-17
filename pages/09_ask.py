@@ -156,9 +156,12 @@ def _build_system_context() -> str:
     bub = r.get("bubble_layer1") or {}
     if bub:
         bz = bub.get("composite")
+        # v2026.06.16: 조건식이 f-string 리터럴 안에 들어가 있던 버그 수정
+        # (값 있으면 "if bz else '—'" 문자 노출 / bz=None 이면 포맷 예외).
+        _bz_str = f"{bz:+.3f}" if bz is not None else "—"
         parts.append(
             f"[§2-E 거품 상한] {bub.get('tier', '—')} "
-            f"(Composite Z={bz:+.3f} if bz else '—') | "
+            f"(Composite Z={_bz_str}) | "
             f"QLD 상한 {(bub.get('qld_max') or 0)*100:.0f}%"
         )
 

@@ -164,6 +164,8 @@ def _get_latest_indicators() -> dict:
         # v2026.06.06 고용/실업 5종 (NFP 쇼크 등 노동시장 분석용)
         "NONFARM_PAYROLL", "UNRATE", "AVG_HOURLY_EARN",
         "JOLTS_OPENINGS", "CONT_CLAIMS",
+        # v2026.06.16: 전황 문구에서 쓰는 derived 누락 보정 (노동/동행축 → N/A 방지)
+        "NFP_3M_CHG", "WAGE_YOY", "INDPRO_YOY", "RSAFS_YOY", "TCU",
         # Phase 21 실현 인플레 + 성장 실시간
         "PPIACO_YOY", "CPI_YOY", "CORE_CPI_YOY", "TRIM_CPI_YOY", "PCE_YOY",
         "WEI", "GDP_NOWCAST",
@@ -945,15 +947,15 @@ with tab2:
             with st.spinner("거시 분석 중... (Sonnet 사용 시 10~20초)"):
                 ctx       = _build_situation_context()
                 phase_ref = """
-[8-Phase 기준]
-① 초기 회복: ISM 49→51 OR ICSA 고점-20% OR QQQ 200일선 상향
+[8-Phase 기준] (v2026.06.16 갱신 — ICSA 회복 폐기 / 인플레 실현 YoY / CB LEI 제거)
+① 초기 회복: ISM 49→51 OR INDPRO_YOY 반등 OR QQQ 200일선 상향
 ② 순항 확장: VIX 15~20 AND HY 3~4% AND 샴룰<0.1
 ③ 과열 경계: AAII Bull-Bear +30% AND BofA 현금<3.5%
-④ 인플레 초입: PPI 4% 돌파 OR WTI 1M +10~15%
+④ 인플레 초입: CPI/PCE YoY 가속 OR PPIACO YoY 4%+ OR WTI 1M +10~15%
 ⑤ 인플레 심화: DFII10 2.0% 돌파 OR BEI 2.7% OR MOVE 115
 ⑥ 스태그 초입: WTI +15% AND ISM 50~53
 ⑦ 스태그 심화: ICSA 280K+ AND HY 4%+ AND ISM 47↓
-⑧ 침체 확정: 샴룰 0.5+ AND HY 5%+ AND CB LEI 6개월↓"""
+⑧ 침체 확정: 샴룰 0.5+ AND HY 5%+ AND INDPRO_YOY 음수 지속"""
 
                 user_msg = f"""'{scenario}' 거시 검증:
 

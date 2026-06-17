@@ -1157,7 +1157,7 @@ REGIME_PHASES = {
         "weights":  {"QLD": 0.25, "RSSB": 0.18, "EDV": 0.07,
                      "CTA": 0.10, "KMLM": 0.07, "RSSY": 0.08,
                      "GDE": 0.08, "AVUV": 0.17},
-        "triggers": ["ISM 제조 49→51 반등", "ICSA 고점 -20%", "QQQ 200일선 상향"],
+        "triggers": ["ISM 제조 49→51 반등", "INDPRO_YOY 반등", "QQQ 200일선 상향"],
     },
     "cruising_bull": {
         "label":    "② 순항 확장 (Cruising Bull)",
@@ -1206,6 +1206,6 @@ REGIME_PHASES = {
         "weights":  {"QLD": 0.10, "RSSB": 0.12, "EDV": 0.20,
                      "CTA": 0.15, "KMLM": 0.12, "RSSY": 0.08,
                      "GDE": 0.12, "AVUV": 0.11},
-        "triggers": ["샴룰 0.5 이상", "HY 5.0% 이상", "CB LEI 6개월 연속 하락"],
+        "triggers": ["샴룰 0.5 이상", "HY 5.0% 이상", "INDPRO_YOY 음수 지속"],
     },
 }
