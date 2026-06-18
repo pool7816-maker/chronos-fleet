@@ -188,7 +188,54 @@ def _get_current_holdings() -> dict:
             return clean
     except Exception:
         pass
-    return {p["ticker"]: p["weight"] * 100 for p in PORTFOLIO_TICKERS if p["weight"] > 0}
+    # v2026.06.17 Phase A: **목표 비중 폴백 제거**. 보유 데이터 결손 시 '완벽한 목표
+    # 배분을 보유 중'으로 위장하면 컷로스·리밸런싱이 환상 포지션 위에서 판정된다.
+    # 빈 dict 그대로 반환(소비처 .get(default) 가 보수 처리). 권위/신선도 상태는
+    # holdings_snapshot_status() 로 별도 노출 — 비중 기반 지시는 그걸로 게이트.
+    return {}
+
+
+def holdings_snapshot_status() -> dict:
+    """보유 스냅샷의 권위 상태(Phase A) — 비중 기반 지시 사용 가능 여부 판정용.
+
+    load_authoritative_portfolio_snapshot 기반: found/dirty + 영업일 경과 →
+    usable_for_actions (complete · 비오염 · 2영업일 이내). 없으면 blocked.
+    """
+    try:
+        from database import load_authoritative_portfolio_snapshot
+        auth = load_authoritative_portfolio_snapshot()
+    except Exception:
+        return {"status": "blocked", "usable_for_actions": False,
+                "reason": "스냅샷 조회 실패"}
+    if not auth.get("found"):
+        return {"status": "blocked", "usable_for_actions": False,
+                "date": None, "dirty": False, "reason": "권위 스냅샷 발행 이력 없음"}
+    age = _business_days_between(auth.get("date"), date.today().isoformat())
+    usable = (not auth.get("dirty")) and (age is not None and age <= 2)
+    return {"status": ("dirty" if auth.get("dirty") else "complete"),
+            "usable_for_actions": usable, "date": auth.get("date"),
+            "dirty": bool(auth.get("dirty")), "age_business_days": age,
+            "reason": ("" if usable else
+                       ("거래 변경 후 미재수집(dirty)" if auth.get("dirty")
+                        else f"스냅샷 {age}영업일 경과(>2)"))}
+
+
+def _business_days_between(d0: str | None, d1: str | None) -> int | None:
+    """d0~d1 사이 영업일 수(주말 제외, 근사). 파싱 실패 시 None."""
+    if not d0 or not d1:
+        return None
+    try:
+        a = date.fromisoformat(d0[:10]); b = date.fromisoformat(d1[:10])
+    except ValueError:
+        return None
+    if b < a:
+        return 0
+    n, cur = 0, a
+    while cur < b:
+        cur += timedelta(days=1)
+        if cur.weekday() < 5:
+            n += 1
+    return n
 
 
 def _get_manual(keyword: str) -> float | None:

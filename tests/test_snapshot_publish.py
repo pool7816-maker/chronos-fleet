@@ -78,3 +78,44 @@ def test_mark_dirty(temp_db):
                                    [_hold("QLD", 100.0)])
     db.mark_portfolio_snapshot_dirty("2026-06-17 16:00:00")
     assert db.load_authoritative_portfolio_snapshot()["dirty"] is True
+
+
+# ── 보유 스냅샷 권위/품질 게이트 (regime.holdings_snapshot_status) ──────
+
+def test_holdings_status_blocked_when_no_snapshot(temp_db):
+    from analyzers import regime
+    s = regime.holdings_snapshot_status()
+    assert s["status"] == "blocked" and s["usable_for_actions"] is False
+
+
+def test_holdings_status_usable_when_fresh_complete(temp_db):
+    from datetime import date
+    from analyzers import regime
+    today = date.today().isoformat()
+    db.publish_portfolio_snapshot(today, [_daily("QLD", 100.0)], [_hold("QLD", 100.0)])
+    s = regime.holdings_snapshot_status()
+    assert s["status"] == "complete" and s["usable_for_actions"] is True
+
+
+def test_holdings_status_dirty_not_usable(temp_db):
+    from datetime import date
+    from analyzers import regime
+    today = date.today().isoformat()
+    db.publish_portfolio_snapshot(today, [_daily("QLD", 100.0)], [_hold("QLD", 100.0)])
+    db.mark_portfolio_snapshot_dirty(today + " 16:00:00")
+    s = regime.holdings_snapshot_status()
+    assert s["dirty"] is True and s["usable_for_actions"] is False
+
+
+def test_no_target_weight_fantasy(temp_db):
+    """보유 데이터 결손 시 _get_current_holdings 가 목표비중으로 위장하지 않는다."""
+    from analyzers import regime
+    assert regime._get_current_holdings() == {}
+
+
+def test_business_days_between():
+    from analyzers import regime
+    assert regime._business_days_between("2026-06-15", "2026-06-17") == 2   # 월→수
+    assert regime._business_days_between("2026-06-12", "2026-06-15") == 1   # 금→월(주말 제외)
+    assert regime._business_days_between("2026-06-17", "2026-06-17") == 0
+    assert regime._business_days_between(None, "2026-06-17") is None
