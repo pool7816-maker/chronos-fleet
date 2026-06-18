@@ -4,6 +4,7 @@
 
 import sqlite3
 import os
+from contextlib import contextmanager
 from datetime import datetime
 import pytz
 
@@ -39,6 +40,32 @@ def get_connection():
     con = sqlite3.connect(DB_PATH, timeout=30)
     con.execute("PRAGMA busy_timeout=30000")
     return con
+
+
+@contextmanager
+def db_session(write: bool = False):
+    """get_connection 기반 트랜잭션 컨텍스트 (busy_timeout 30s 적용 — Phase A).
+
+    write=True 면 BEGIN IMMEDIATE 로 즉시 쓰기락 확보(busy_timeout 동안 대기) →
+    정상 종료 시 commit, 예외 시 rollback. **예외는 삼키지 않고 전파**하여
+    호출자(collect_all 등)가 저장 성공 여부를 정확히 판단하게 한다.
+    """
+    con = get_connection()
+    try:
+        if write:
+            con.execute("BEGIN IMMEDIATE")
+        yield con
+        if write:
+            con.commit()
+    except Exception:
+        if write:
+            try:
+                con.rollback()
+            except Exception:
+                pass
+        raise
+    finally:
+        con.close()
 
 
 def init_db():

@@ -24,7 +24,7 @@ import sqlite3
 import json
 from datetime import date, timedelta
 from database import (
-    DB_PATH, save_hysteresis,
+    DB_PATH, get_connection, db_session, save_hysteresis,
     get_current_factor_position, save_factor_position,
     get_active_ammo_snapshot, save_ammo_snapshot, release_ammo_snapshot,
 )
@@ -64,7 +64,7 @@ def _get_latest(keyword: str, limit: int = 1, business_days_only: bool = False) 
     """
     bd = "AND strftime('%w', date) NOT IN ('0','6') " if business_days_only else ""
     try:
-        with sqlite3.connect(DB_PATH) as con:
+        with get_connection() as con:
             cur = con.execute(
                 f"SELECT value FROM market_indicators WHERE keyword=? {bd}"
                 f"ORDER BY date DESC LIMIT ?",
@@ -105,7 +105,7 @@ def _get_qqq_sma() -> dict:
         {"status": str, "consec_days": int, "diff_pct": float} 또는 빈 dict
     """
     try:
-        con = sqlite3.connect(DB_PATH)
+        con = get_connection()
         cur = con.execute(
             "SELECT status, consec_days, diff_pct FROM qqq_sma ORDER BY date DESC LIMIT 1"
         )
@@ -129,7 +129,7 @@ def _get_hysteresis(indicator: str) -> str:
         "ACTIVE" 또는 "INACTIVE"
     """
     try:
-        con = sqlite3.connect(DB_PATH)
+        con = get_connection()
         cur = con.execute(
             "SELECT state FROM hysteresis_state WHERE indicator=? ORDER BY date DESC LIMIT 1",
             (indicator,)
@@ -150,7 +150,7 @@ def _get_hysteresis_triggered_at(indicator: str) -> str | None:
     (§4-3 60일 자동 만료 등 경과일 계산용 — v2026.06.12)
     """
     try:
-        con = sqlite3.connect(DB_PATH)
+        con = get_connection()
         cur = con.execute(
             "SELECT triggered_at FROM hysteresis_state "
             "WHERE indicator=? AND triggered_at IS NOT NULL "
@@ -172,7 +172,7 @@ def _get_current_holdings() -> dict:
         {"QLD": 20.0, "RSSB": 20.0, ...} 형태의 딕셔너리
     """
     try:
-        con = sqlite3.connect(DB_PATH)
+        con = get_connection()
         cur = con.execute(
             """SELECT ticker, weight_pct FROM portfolio_holdings
                WHERE date = (SELECT MAX(date) FROM portfolio_holdings)"""
@@ -203,7 +203,7 @@ def _get_manual(keyword: str) -> float | None:
         float 값 또는 None
     """
     try:
-        con = sqlite3.connect(DB_PATH)
+        con = get_connection()
         cur = con.execute(
             "SELECT value FROM manual_indicators WHERE keyword=? ORDER BY date DESC LIMIT 1",
             (keyword,)
@@ -283,7 +283,7 @@ def _adaptive_tiers(keyword: str, direction: str, base_tiers: list) -> list:
     (exit 은 정상 쪽 — 히스테리시스. 라벨은 base_tiers 유지.)
     """
     try:
-        con = sqlite3.connect(DB_PATH)
+        con = get_connection()
         try:
             rows = con.execute(
                 "SELECT value FROM market_indicators "
@@ -462,7 +462,7 @@ def _get_tlt_1m() -> float | None:
         1M 수익률 (%) 또는 None
     """
     try:
-        con = sqlite3.connect(DB_PATH)
+        con = get_connection()
         cur = con.execute(
             "SELECT value FROM market_indicators WHERE keyword='TLT' "
             "AND strftime('%w', date) NOT IN ('0','6') "
@@ -705,7 +705,7 @@ def _judge_qld_cutloss(holdings: dict, cutloss_mode: str = "peacetime") -> dict:
 
     # SMA 상태 조회
     try:
-        con = sqlite3.connect(DB_PATH)
+        con = get_connection()
         cur = con.execute("""
             SELECT sma60_st, sma120_st FROM portfolio_etf
             WHERE ticker='QQQ'
@@ -891,7 +891,7 @@ def _get_etf_returns(ticker: str) -> dict:
         {"ret_3m": float|None, "ret_6m": float|None, "date": str|None}
     """
     try:
-        con = sqlite3.connect(DB_PATH)
+        con = get_connection()
         cur = con.execute("""
             SELECT date, ret_3m, ret_6m FROM portfolio_etf
             WHERE ticker=? ORDER BY date DESC LIMIT 1
@@ -1120,7 +1120,7 @@ def _qqq_sma200_consec_below_days() -> int:
     조기 도달). 영업일 행만 세어 §4-A 모래시계 126거래일 의도와 일치시킴.
     """
     try:
-        con = sqlite3.connect(DB_PATH)
+        con = get_connection()
         cur = con.execute("""
             SELECT date, sma200_st FROM portfolio_etf
             WHERE ticker='QQQ'
@@ -1612,7 +1612,7 @@ def _judge_tlh_opportunity(qqq_mdd: float | None) -> dict:
 
     # ── 데이터 로드: 보유 평단(trades) + 현재가(portfolio_etf) + 환율 ─────
     try:
-        with sqlite3.connect(DB_PATH) as con:
+        with get_connection() as con:
             # 티커별 보유 수량 및 평단 (매수 가중 평균, CASH 제외)
             cur = con.execute("""
                 SELECT ticker,
@@ -1752,7 +1752,7 @@ def _calc_realized_gains(year: int) -> dict:
         "row_count":           0,
     }
     try:
-        with sqlite3.connect(DB_PATH) as con:
+        with get_connection() as con:
             cur = con.execute("""
                 SELECT ticker, action, quantity, price, amount_krw, date
                   FROM trades ORDER BY date ASC
@@ -2008,7 +2008,7 @@ def _judge_crisis_alpha(qqq_mdd: float | None) -> dict:
     # ── 최신 portfolio_etf 에서 각 자산 1M/3M 수익률 조회 ──────────
     assets = []
     try:
-        with sqlite3.connect(DB_PATH) as con:
+        with get_connection() as con:
             qmark = ",".join("?" * len(tickers))
             cur = con.execute(f"""
                 SELECT ticker, ret_1m, ret_3m FROM portfolio_etf
@@ -2103,7 +2103,7 @@ def _calc_qqq_mdd() -> float | None:
     """
     # ── 1차: portfolio_etf 에서 최신 QQQ mdd_52w 조회 ──────────────
     try:
-        with sqlite3.connect(DB_PATH) as con:
+        with get_connection() as con:
             cur = con.execute("""
                 SELECT date, mdd_52w FROM portfolio_etf
                  WHERE ticker = 'QQQ' AND mdd_52w IS NOT NULL
@@ -3131,7 +3131,7 @@ def _assess_data_quality() -> dict:
 
     def _latest_date(keyword: str) -> str | None:
         try:
-            with sqlite3.connect(DB_PATH) as con:
+            with get_connection() as con:
                 if keyword == "QQQ_PRICE":
                     row = con.execute(
                         "SELECT MAX(date) FROM portfolio_etf "
@@ -3687,7 +3687,7 @@ def _compute_accumulation_split(holdings: dict) -> dict:
 def _get_price_series(ticker: str, days: int = 90) -> dict[str, float]:
     """portfolio_etf 일별 종가 {date: price} — 주말 행 제외 (Phase 19-④)."""
     try:
-        with sqlite3.connect(DB_PATH) as con:
+        with get_connection() as con:
             rows = con.execute("""
                 SELECT date, price FROM portfolio_etf
                 WHERE ticker=? AND price IS NOT NULL
@@ -4109,7 +4109,7 @@ def run_regime(save: bool = True) -> dict:
 
     # QQQ SMA 위/아래 여부 (portfolio_etf에서 조회)
     try:
-        con = sqlite3.connect(DB_PATH)
+        con = get_connection()
         cur = con.execute("""
             SELECT sma20_st, sma60_st FROM portfolio_etf
             WHERE ticker='QQQ'
@@ -4158,7 +4158,7 @@ def run_regime(save: bool = True) -> dict:
 
     # Layer 1 확정판정 (Sahm/HY/MOVE/QQQ_SMA120) — portfolio_etf 에서 직접 조회
     try:
-        _con = sqlite3.connect(DB_PATH)
+        _con = get_connection()
         _row = _con.execute("""
             SELECT sma120_st FROM portfolio_etf
             WHERE ticker='QQQ'
@@ -4347,7 +4347,7 @@ def run_regime(save: bool = True) -> dict:
     #   TLT_1M: _get_tlt_1m() % → /100 decimal 변환
     def _fetch_decimal(keyword: str) -> float | None:
         try:
-            con = sqlite3.connect(DB_PATH)
+            con = get_connection()
             r = con.execute(
                 "SELECT value FROM market_indicators WHERE keyword=? "
                 "ORDER BY date DESC LIMIT 1", (keyword,)
@@ -4360,7 +4360,7 @@ def run_regime(save: bool = True) -> dict:
     def _fetch_etf_ret_1m_decimal(ticker: str) -> float | None:
         """portfolio_etf.ret_1m (% 단위) → decimal 변환"""
         try:
-            con = sqlite3.connect(DB_PATH)
+            con = get_connection()
             r = con.execute(
                 "SELECT ret_1m FROM portfolio_etf WHERE ticker=? "
                 "AND ret_1m IS NOT NULL ORDER BY date DESC LIMIT 1",
@@ -4592,7 +4592,7 @@ def _gear_cycle_window() -> tuple[str | None, str | None]:
         pre_streak_peace_date : 그 스트릭 직전 평시일 — action_log 탐색 하한
     """
     try:
-        with sqlite3.connect(DB_PATH) as con:
+        with get_connection() as con:
             row = con.execute(
                 "SELECT MAX(date) FROM regime_log WHERE qqq_mdd <= ?",
                 (MDD_LEVELS["level1"],)).fetchone()
@@ -4647,7 +4647,7 @@ def _get_gear_state() -> str:
             from analyzers.regime import _judge_vix_weather
             vix_now = _get("VIX")
             try:
-                con = sqlite3.connect(DB_PATH)
+                con = get_connection()
                 cur = con.execute("""
                     SELECT sma20_st, sma60_st FROM portfolio_etf
                     WHERE ticker='QQQ'
@@ -4683,7 +4683,7 @@ def _get_gear_state() -> str:
         cutoff = pre_peace
 
     try:
-        con = sqlite3.connect(DB_PATH)
+        con = get_connection()
         if cutoff:
             cur = con.execute("""
                 SELECT suggested_action, memo FROM action_log
@@ -4731,7 +4731,7 @@ def _save_regime_log(r: dict) -> None:
     SQL에 없는 v4.0 신규 키는 별도 추출해서 바인딩.
     """
     try:
-        con = sqlite3.connect(DB_PATH)
+        con = get_connection()
         # v2026.05.22 Phase 12 + v2026.05.27 Phase 13: 시나리오 + Layer 0/1
         l0  = r.get("layer0") or {}
         l1  = r.get("layer1") or {}
