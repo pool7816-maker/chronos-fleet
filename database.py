@@ -653,6 +653,8 @@ def init_new_tables():
     migrate_portfolio_etf()
     # v2026.05.30 Phase 14-⑦: 조회 인덱스 (조회 성능 + lock 시간 단축)
     migrate_indexes()
+    # v2026.06.17 Phase A: 포트폴리오 권위 스냅샷 발행 메타 (partial 미손상)
+    migrate_portfolio_snapshot_meta()
 
 
 # ──────────────────────────────────────────────
@@ -1481,55 +1483,41 @@ def update_trade(row_id: int, date_str: str, action: str, ticker: str, quantity:
 # v2026.05.01 Phase 10-B — portfolio_daily_state CRUD
 # ──────────────────────────────────────────────
 
+_DAILY_STATE_INSERT = """
+    INSERT INTO portfolio_daily_state (
+        date, ticker, shares, avg_cost_usd, current_price,
+        market_value_usd, weight_pct, target_weight_pct, drift_pct,
+        pnl_pct, pnl_usd, daily_ret_pct, peak_price_252d, mdd_from_peak,
+        is_satellite, source
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(date, ticker) DO UPDATE SET
+        shares=excluded.shares, avg_cost_usd=excluded.avg_cost_usd,
+        current_price=excluded.current_price, market_value_usd=excluded.market_value_usd,
+        weight_pct=excluded.weight_pct, target_weight_pct=excluded.target_weight_pct,
+        drift_pct=excluded.drift_pct, pnl_pct=excluded.pnl_pct, pnl_usd=excluded.pnl_usd,
+        daily_ret_pct=excluded.daily_ret_pct, peak_price_252d=excluded.peak_price_252d,
+        mdd_from_peak=excluded.mdd_from_peak, is_satellite=excluded.is_satellite,
+        source=excluded.source
+"""
+
+
+def _daily_state_params(date_str: str, r: dict) -> tuple:
+    return (date_str, r["ticker"], r.get("shares"), r.get("avg_cost_usd"),
+            r.get("current_price"), r.get("market_value_usd"),
+            r.get("weight_pct"), r.get("target_weight_pct"), r.get("drift_pct"),
+            r.get("pnl_pct"), r.get("pnl_usd"), r.get("daily_ret_pct"),
+            r.get("peak_price_252d"), r.get("mdd_from_peak"),
+            r.get("is_satellite", 0), r.get("source", "auto"))
+
+
 def save_portfolio_daily_state(date_str: str, rows: list[dict]) -> int:
-    """
-    portfolio_daily_state 테이블 일괄 UPSERT.
-
-    Args:
-        date_str : 'YYYY-MM-DD'
-        rows     : [{ticker, shares, avg_cost_usd, current_price, market_value_usd,
-                     weight_pct, target_weight_pct, drift_pct, pnl_pct, pnl_usd,
-                     daily_ret_pct, peak_price_252d, mdd_from_peak, is_satellite,
-                     source}, ...]
-
-    Returns:
-        저장된 행 수
-    """
+    """portfolio_daily_state 일괄 UPSERT (레거시 — 스케줄러는 publish_portfolio_snapshot 사용)."""
     if not rows:
         return 0
     con = get_connection()
     try:
         for r in rows:
-            con.execute("""
-                INSERT INTO portfolio_daily_state (
-                    date, ticker, shares, avg_cost_usd, current_price,
-                    market_value_usd, weight_pct, target_weight_pct, drift_pct,
-                    pnl_pct, pnl_usd, daily_ret_pct, peak_price_252d, mdd_from_peak,
-                    is_satellite, source
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(date, ticker) DO UPDATE SET
-                    shares             = excluded.shares,
-                    avg_cost_usd       = excluded.avg_cost_usd,
-                    current_price      = excluded.current_price,
-                    market_value_usd   = excluded.market_value_usd,
-                    weight_pct         = excluded.weight_pct,
-                    target_weight_pct  = excluded.target_weight_pct,
-                    drift_pct          = excluded.drift_pct,
-                    pnl_pct            = excluded.pnl_pct,
-                    pnl_usd            = excluded.pnl_usd,
-                    daily_ret_pct      = excluded.daily_ret_pct,
-                    peak_price_252d    = excluded.peak_price_252d,
-                    mdd_from_peak      = excluded.mdd_from_peak,
-                    is_satellite      = excluded.is_satellite,
-                    source             = excluded.source
-            """, (
-                date_str, r["ticker"], r.get("shares"), r.get("avg_cost_usd"),
-                r.get("current_price"), r.get("market_value_usd"),
-                r.get("weight_pct"), r.get("target_weight_pct"), r.get("drift_pct"),
-                r.get("pnl_pct"), r.get("pnl_usd"), r.get("daily_ret_pct"),
-                r.get("peak_price_252d"), r.get("mdd_from_peak"),
-                r.get("is_satellite", 0), r.get("source", "auto"),
-            ))
+            con.execute(_DAILY_STATE_INSERT, _daily_state_params(date_str, r))
         con.commit()
         return len(rows)
     except Exception as e:
@@ -1537,6 +1525,142 @@ def save_portfolio_daily_state(date_str: str, rows: list[dict]) -> int:
         except Exception: pass
         print(f"[database] portfolio_daily_state 저장 실패: {e}")
         return 0
+    finally:
+        con.close()
+
+
+# ══════════════════════════════════════════════════════════════════
+# Phase A — 포트폴리오 권위 스냅샷 발행 모델 (v2026.06.17)
+#   "계산 성공 ≠ 권위 발행 성공." complete 만 기존 데이터를 덮고, partial/failed 는
+#   시도만 기록 → 09시 정상 데이터가 15시 부분실패로 훼손되지 않는다.
+# ══════════════════════════════════════════════════════════════════
+
+def migrate_portfolio_snapshot_meta():
+    """portfolio_snapshot_meta 테이블 생성 (멱등 — init_db 에서 호출)."""
+    con = get_connection()
+    try:
+        con.execute("""
+            CREATE TABLE IF NOT EXISTS portfolio_snapshot_meta (
+                date                TEXT PRIMARY KEY,
+                status              TEXT NOT NULL,          -- complete/partial/failed
+                published_at        TEXT,                   -- 마지막 complete 발행 시각
+                published_row_count INTEGER NOT NULL DEFAULT 0,
+                last_attempt_at     TEXT NOT NULL,
+                missing_tickers     TEXT NOT NULL DEFAULT '[]',
+                error               TEXT,
+                dirty_since         TEXT,                   -- 발행 후 거래 변경 시각
+                source              TEXT NOT NULL DEFAULT 'collect_all'
+            )
+        """)
+        con.commit()
+    finally:
+        con.close()
+
+
+def _now_kst() -> str:
+    return datetime.now(KST).strftime("%Y-%m-%d %H:%M:%S")
+
+
+def publish_portfolio_snapshot(date_str: str, daily_rows: list[dict],
+                                holding_rows: list[dict],
+                                source: str = "collect_all") -> dict:
+    """complete 스냅샷 **원자 발행** — 한 트랜잭션에서 해당 날짜 행 DELETE → INSERT →
+    meta complete. 빈 포트폴리오(rows=[])도 정상 complete(row_count=0, 날짜 공백).
+    partial/failed 은 record_snapshot_attempt 로 — 기존 행 미손상.
+    """
+    now = _now_kst()
+    try:
+        with db_session(write=True) as con:
+            con.execute("DELETE FROM portfolio_daily_state WHERE date=?", (date_str,))
+            con.execute("DELETE FROM portfolio_holdings WHERE date=?", (date_str,))
+            for r in daily_rows:
+                con.execute(_DAILY_STATE_INSERT, _daily_state_params(date_str, r))
+            for h in holding_rows:
+                con.execute(
+                    "INSERT INTO portfolio_holdings(date,ticker,weight_pct,amount_krw,memo) "
+                    "VALUES(?,?,?,?,?)",
+                    (date_str, h["ticker"], h.get("weight_pct"),
+                     h.get("amount_krw", 0), h.get("memo", "")))
+            con.execute("""
+                INSERT INTO portfolio_snapshot_meta
+                    (date,status,published_at,published_row_count,last_attempt_at,
+                     missing_tickers,error,dirty_since,source)
+                VALUES (?, 'complete', ?, ?, ?, '[]', NULL, NULL, ?)
+                ON CONFLICT(date) DO UPDATE SET
+                    status='complete', published_at=excluded.published_at,
+                    published_row_count=excluded.published_row_count,
+                    last_attempt_at=excluded.last_attempt_at,
+                    missing_tickers='[]', error=NULL, dirty_since=NULL,
+                    source=excluded.source
+            """, (date_str, now, len(daily_rows), now, source))
+        return {"status": "complete", "date": date_str, "row_count": len(daily_rows)}
+    except Exception as e:
+        print(f"[database] publish_portfolio_snapshot 실패: {e}")
+        record_snapshot_attempt(date_str, "failed", error=str(e), source=source)
+        return {"status": "failed", "date": date_str, "error": str(e)}
+
+
+def record_snapshot_attempt(date_str: str, status: str,
+                             missing_tickers: list | None = None,
+                             error: str | None = None,
+                             source: str = "collect_all") -> bool:
+    """partial/failed 시도 기록 — **기존 스냅샷 행·published_at 은 보존**하고 meta 만 갱신."""
+    import json as _json
+    now = _now_kst()
+    mt = _json.dumps(missing_tickers or [], ensure_ascii=False)
+    try:
+        with db_session(write=True) as con:
+            con.execute("""
+                INSERT INTO portfolio_snapshot_meta
+                    (date,status,last_attempt_at,missing_tickers,error,source)
+                VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT(date) DO UPDATE SET
+                    status=excluded.status, last_attempt_at=excluded.last_attempt_at,
+                    missing_tickers=excluded.missing_tickers, error=excluded.error,
+                    source=excluded.source
+            """, (date_str, status, now, mt, error, source))
+        return True
+    except Exception as e:
+        print(f"[database] record_snapshot_attempt 실패: {e}")
+        return False
+
+
+def load_authoritative_portfolio_snapshot() -> dict:
+    """가장 최근 **complete 발행** 스냅샷(holdings + 상태) 반환. 없으면 found=False.
+    목표 비중으로 위장하지 않는다 — 데이터 없으면 빈 holdings + found=False.
+    """
+    con = get_connection()
+    try:
+        # published_at IS NOT NULL = complete 발행 이력 존재 (last attempt 가 partial
+        # 이어도 직전 complete 데이터는 보존됨 — status 가 아니라 published_at 로 판별).
+        row = con.execute(
+            "SELECT date, published_at, dirty_since FROM portfolio_snapshot_meta "
+            "WHERE published_at IS NOT NULL ORDER BY date DESC LIMIT 1").fetchone()
+        if not row:
+            return {"found": False, "date": None, "status": None,
+                    "dirty": False, "holdings": {}}
+        date_str, pub_at, dirty_since = row
+        holdings = {r[0]: r[1] for r in con.execute(
+            "SELECT ticker, weight_pct FROM portfolio_holdings WHERE date=?",
+            (date_str,)).fetchall() if r[1] is not None and r[1] == r[1]}
+        return {"found": True, "date": date_str, "status": "complete",
+                "dirty": dirty_since is not None, "published_at": pub_at,
+                "holdings": holdings}
+    finally:
+        con.close()
+
+
+def mark_portfolio_snapshot_dirty(changed_at: str | None = None) -> None:
+    """거래 변경 시 최신 complete 스냅샷을 dirty 마킹 (재수집 필요 → 비중 기반 지시 보류)."""
+    now = changed_at or _now_kst()
+    con = get_connection()
+    try:
+        con.execute("""
+            UPDATE portfolio_snapshot_meta SET dirty_since=?
+            WHERE date=(SELECT MAX(date) FROM portfolio_snapshot_meta WHERE published_at IS NOT NULL)
+              AND dirty_since IS NULL
+        """, (now,))
+        con.commit()
     finally:
         con.close()
 
