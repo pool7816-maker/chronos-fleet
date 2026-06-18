@@ -751,24 +751,9 @@ if is_tab5:
                     st.dataframe(df_sat.style.map(_color_diff_h, subset=["괴리율"]),
                                  width='stretch', hide_index=True)
 
-                # ── portfolio_holdings 자동 저장 ──────
-                today_str = date.today().isoformat()
-                holdings_list = []
-                for r_raw in holdings_raw:
-                    t, net_qty, avg_buy = r_raw
-                    if net_qty is None or net_qty <= 0 or t == "CASH":
-                        continue
-                    cp  = prices.get(t, avg_buy or 0)
-                    mv  = net_qty * cp if cp else 0
-                    pct = mv / total_val * 100 if total_val > 0 else 0
-                    holdings_list.append({
-                        "ticker":     t,
-                        "weight_pct": round(pct, 2),
-                        "amount_krw": 0,
-                        "memo":       "trades 자동 역산"
-                    })
-                if holdings_list:
-                    save_portfolio_holdings(today_str, holdings_list)
+                # v2026.06.17 Phase A: 페이지 열람 시 portfolio_holdings 자동 저장 제거.
+                # 권위 스냅샷은 스케줄러(collect_all → publish_portfolio_snapshot)만
+                # 발행한다. 페이지는 조회·임시 계산만 ("Streamlit=현황판" 원칙).
             else:
                 st.info("보유 중인 종목이 없습니다.")
         else:

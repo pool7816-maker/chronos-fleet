@@ -192,13 +192,15 @@ def auto_snapshot_portfolio_state(target_date: str | None = None,
             return {"saved": 0, "tickers": [], "total_value_usd": 0,
                     "n_satellite": 0}
 
-        # 2차: 비중·MDD·일변화 등 부수 계산
+        # 2차: 비중·MDD·일변화 등 부수 계산 + 가격 미확보(partial 판정) 추적
         n_sat = 0
+        missing = []
         for ticker, net_qty, avg_buy in held:
             cp = prices.get(ticker)
             # v2026.06.16: None/nan 가격 skip (yfinance nan 가 weight nan 으로
             # 저장돼 holdings/regime 크래시되는 연쇄 차단)
             if cp is None or cp != cp:
+                missing.append(ticker)
                 continue
             mv = net_qty * cp
             weight = mv / total_value * 100
@@ -238,23 +240,25 @@ def auto_snapshot_portfolio_state(target_date: str | None = None,
     finally:
         con.close()
 
-    # ── 4) 일괄 저장 ──
-    saved = save_portfolio_daily_state(target_date, rows)
-
-    # v2026.06.13: portfolio_holdings 도 스케줄러가 권위 저장 (UI 비의존).
-    # 기존엔 04_trades 페이지를 열 때만 저장돼, regime 의 holdings 입력
-    # (QLD 컷로스·적립 max 판정)이 stale 했다 — run_regime 영속 버그와 동일 부류.
-    # 04_trades 와 동일 계산(trades 역산 weight_pct)이라 일관.
-    try:
-        from database import save_portfolio_holdings
-        save_portfolio_holdings(target_date, [
-            {"ticker": r["ticker"], "weight_pct": r["weight_pct"],
-             "amount_krw": 0, "memo": "auto (collect_all 역산)"}
-            for r in rows
-        ])
-    except Exception as _he:
+    # ── 4) 권위 발행 (Phase A) — complete 만 덮고, partial 은 기존 정상 스냅샷 보존 ──
+    holding_rows = [{"ticker": r["ticker"], "weight_pct": r["weight_pct"],
+                     "amount_krw": 0, "memo": "auto (collect_all 역산)"}
+                    for r in rows]
+    if missing:
+        # 일부 가격 미확보 → partial: 09시 정상 데이터를 15시 부분실패가 훼손하지 않도록
+        # 발행하지 않고 시도만 기록 (record_snapshot_attempt).
+        from database import record_snapshot_attempt
+        record_snapshot_attempt(target_date, "partial",
+                                missing_tickers=missing, source="collect_all")
+        saved = 0
         if verbose:
-            print(f"  ⚠️ portfolio_holdings 자동 저장 실패: {_he}")
+            print(f"  ⚠️ partial — 가격 미확보 {missing} → 발행 보류(기존 스냅샷 보존)")
+    else:
+        # complete: daily_state + holdings + meta 를 한 트랜잭션 원자 발행
+        from database import publish_portfolio_snapshot
+        pub = publish_portfolio_snapshot(target_date, rows, holding_rows,
+                                          source="collect_all")
+        saved = pub.get("row_count", 0)
 
     if verbose:
         print(f"  ✅ {saved}/{len(held)}자산 스냅샷 — "
