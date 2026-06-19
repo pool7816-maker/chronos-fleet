@@ -31,13 +31,13 @@ from database import (
 from config import PORTFOLIO_TICKERS
 
 
-def _get_trades_aggregated(con, as_of_date: str | None = None) -> list[tuple]:
+def _get_trades_aggregated(con, as_of_date: str | None = None) -> tuple[list[tuple], list]:
     """
     trades 테이블 → ticker 별 (net_qty, avg_buy_price) **FIFO** 집계
     (Phase B: position_ledger 단일 진실 — 단순평균/청산미초기화 버그 정정). CASH 제외.
 
     Returns:
-        [(ticker, net_qty, avg_cost_usd), ...]  (보유 수량>0 만)
+        ([(ticker, net_qty, avg_cost_usd), ...], errors)  (보유 수량>0 만 / over_sell 등)
     """
     from analyzers.position_ledger import build_positions
     rows = con.execute(
@@ -45,8 +45,9 @@ def _get_trades_aggregated(con, as_of_date: str | None = None) -> list[tuple]:
     trades = [{"id": r[0], "date": r[1], "action": r[2], "ticker": r[3],
                "quantity": r[4], "price": r[5]} for r in rows]
     res = build_positions(trades, as_of_date=as_of_date)
-    return [(tk, p.quantity, p.avg_cost_usd)
+    held = [(tk, p.quantity, p.avg_cost_usd)
             for tk, p in res.positions.items() if p.quantity > 1e-9]
+    return held, res.errors
 
 
 def _get_current_prices(con, target_date: str) -> dict[str, float]:
@@ -123,13 +124,28 @@ def auto_snapshot_portfolio_state(target_date: str | None = None,
     con = get_connection()
     try:
         # ── 1) trades 집계 ──
-        trades_agg = _get_trades_aggregated(con, as_of_date=target_date)
+        trades_agg, fifo_errors = _get_trades_aggregated(con, as_of_date=target_date)
+        # FIFO validation 오류(초과매도 등)는 *데이터 입력 오류* → complete 발행 금지.
+        # 기존 정상 스냅샷을 망가뜨리지 않도록 partial 로 시도만 기록(권위 불변식 ③).
+        if fifo_errors:
+            from database import record_snapshot_attempt
+            record_snapshot_attempt(target_date, "partial",
+                                    error=f"FIFO validation 오류: {fifo_errors}",
+                                    source="collect_all")
+            if verbose:
+                print(f"  ⚠️ FIFO 오류 {fifo_errors} → partial 기록(발행 보류·기존 보존)")
+            return {"saved": 0, "tickers": [], "total_value_usd": 0,
+                    "n_satellite": 0}
         # 보유수량 0 초과만 (CASH 제외)
         held = [(t, nq, ab) for (t, nq, ab) in trades_agg
                 if nq is not None and nq > 0 and t != "CASH"]
         if not held:
+            # 전량 매도(보유 0)도 **정상 상태** → 빈 complete 스냅샷 발행해 dirty 해제.
+            # (조기 return 시 dirty 영구 잔존 + MAX(date) 과거 보유 오인 — 권위 불변식 ①)
+            from database import publish_portfolio_snapshot
+            publish_portfolio_snapshot(target_date, [], [], source="collect_all")
             if verbose:
-                print(f"  ⚠️ 보유 자산 없음 (trades 비어있음 또는 모두 매도)")
+                print(f"  ⚠️ 보유 자산 없음(전량 매도/거래없음) — 빈 권위 스냅샷 발행(dirty 해제)")
             return {"saved": 0, "tickers": [], "total_value_usd": 0,
                     "n_satellite": 0}
 
@@ -177,8 +193,14 @@ def auto_snapshot_portfolio_state(target_date: str | None = None,
             total_value += mv
 
         if total_value <= 0:
+            # 보유는 있으나 가격 전량 미확보 → 청산 아님. partial 기록(기존 스냅샷 보존).
+            from database import record_snapshot_attempt
+            record_snapshot_attempt(target_date, "partial",
+                                    missing_tickers=[t for t, _, _ in held],
+                                    error="총 평가금액 0 — 가격 전량 미확보",
+                                    source="collect_all")
             if verbose:
-                print(f"  ⚠️ 총 평가금액 0 — 스냅샷 abort")
+                print(f"  ⚠️ 총 평가금액 0 — 가격 전량 미확보 → partial(기존 스냅샷 보존)")
             return {"saved": 0, "tickers": [], "total_value_usd": 0,
                     "n_satellite": 0}
 

@@ -621,6 +621,10 @@ if is_tab5:
             "SELECT rowid, date, action, ticker, quantity, price FROM trades").fetchall()
         _res = _bp([{"id": r[0], "date": r[1], "action": r[2], "ticker": r[3],
                      "quantity": r[4], "price": r[5]} for r in _tr])
+        # FIFO validation 오류(초과매도 등) — 조용히 빈/축소 보유로 보이지 않도록 경고(③)
+        if not _res.ok:
+            st.warning(f"⚠️ 매매 데이터 오류(초과매도 등) — 현재 비중이 부정확할 수 있습니다: "
+                       f"{[(e.get('ticker'), e.get('reason')) for e in _res.errors]}")
         holdings_raw = [(tk, p.quantity, p.avg_cost_usd)
                         for tk, p in _res.positions.items() if p.quantity > 1e-9]
 

@@ -79,9 +79,11 @@ def _build_system_context() -> str:
         f"룰: {r.get('active_rule', 'N/A')}"
     )
 
-    # QQQ + VIX
+    # QQQ + VIX  (v2026.06.19 ④: qqq_mdd 키가 존재하되 None 이면 .get 기본값 무효
+    #             → None*100 크래시. or 0 으로 None/누락 모두 0 처리)
+    _qmdd = (r.get("qqq_mdd") or 0) * 100
     parts.append(
-        f"[가격/변동성] QQQ MDD {r.get('qqq_mdd', 0)*100:+.2f}% | "
+        f"[가격/변동성] QQQ MDD {_qmdd:+.2f}% | "
         f"VIX {r.get('vix')} (기상도: {r.get('vix_weather')}) | "
         f"MOVE {r.get('move')} | HY {r.get('hy_spread')}%"
     )
@@ -143,14 +145,16 @@ def _build_system_context() -> str:
     except Exception:
         pass
 
-    # 4분면 좌표 + 선행 좌표
-    if q.get("growth") is not None:
+    # 4분면 좌표 + 선행 좌표  (v2026.06.19 ④: growth 만 가드하고 inflation 은 무가드라
+    #   부분 좌표(inflation=None) 시 :+.2f 크래시 → 둘 다 None 아님 확인)
+    if q.get("growth") is not None and q.get("inflation") is not None:
         parts.append(
             f"[4분면 현재] ({q['growth']:+.2f}, {q['inflation']:+.2f}) "
             f"→ {q.get('quadrant_label', '—')} / Phase: {q.get('phase_primary', '—')}"
         )
         proj = q.get("projected") or {}
-        if proj.get("applied"):
+        if proj.get("applied") and proj.get("growth_proj") is not None \
+                and proj.get("inflation_proj") is not None:
             parts.append(
                 f"[4분면 선행 (6~10주 후)] "
                 f"({proj['growth_proj']:+.2f}, {proj['inflation_proj']:+.2f}) "

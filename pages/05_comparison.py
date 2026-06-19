@@ -60,6 +60,7 @@ def _load_holdings_and_prices():
         _tr = pd.read_sql_query(
             "SELECT rowid AS id, date, action, ticker, quantity, price FROM trades", con)
         _res = _bp(_tr.to_dict("records"))
+        fifo_errors = _res.errors          # ③ over_sell 등 — 캐시 밖 caller 에서 경고
         holdings_raw = pd.DataFrame(
             [(tk, p.quantity, p.avg_cost_usd) for tk, p in _res.positions.items()
              if p.quantity > 1e-9],
@@ -115,12 +116,15 @@ def _load_holdings_and_prices():
                 sat_df = sat_df.dropna(axis=1, how='all')  # 전부 None인 컬럼 제거
                 etf_data = pd.concat([etf_data, sat_df], ignore_index=True)
 
-        return holdings_raw, etf_data, holdings_pct, cash_usd_db, usdkrw_default
+        return holdings_raw, etf_data, holdings_pct, cash_usd_db, usdkrw_default, fifo_errors
     except Exception as e:
         st.error(f"데이터 로드 실패: {e}")
-        return pd.DataFrame(), pd.DataFrame(), pd.DataFrame(), 0.0, 1400.0
+        return pd.DataFrame(), pd.DataFrame(), pd.DataFrame(), 0.0, 1400.0, []
 
-holdings_raw, etf_data, holdings_pct, cash_usd_db, usdkrw_default = _load_holdings_and_prices()
+holdings_raw, etf_data, holdings_pct, cash_usd_db, usdkrw_default, _fifo_errors = _load_holdings_and_prices()
+if _fifo_errors:
+    st.warning(f"⚠️ 매매 데이터 오류(초과매도 등) — 보유/비중이 부정확할 수 있습니다: "
+               f"{[(e.get('ticker'), e.get('reason')) for e in _fifo_errors]}")
 
 qty_map     = {r["ticker"]: r["net_qty"] for _, r in holdings_raw.iterrows()} if not holdings_raw.empty else {}
 avgbuy_map  = {r["ticker"]: r["avg_buy_usd"] for _, r in holdings_raw.iterrows()} if not holdings_raw.empty else {}

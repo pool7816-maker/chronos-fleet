@@ -4148,7 +4148,27 @@ regime holdings 매일 신선.
 - 테스트: `test_snapshot_publish`(15·partial 미손상/트랜잭션 dirty) / `test_holdings_gate`(4) /
   `test_position_ledger`(7 FIFO). 기존 골든/시나리오 픽스처는 snapshot publish 로 게이트 비활성.
 
-### 40.7 잔여 선택 후속 (필수 아님 — churn>이득 검토)
+### 40.7 2차 코드리뷰 경화 — 불변식 누수 4건 (v2026.06.19, Phase A 완결 전 차단)
+> Phase A 완결 선언 직전 리뷰가 **권위 불변식을 실제로 깨는** 누수 4건 적발. 전부
+> 코드로 재현 확인 후 수정 + 회귀 4종 추가(`tests/test_authority_invariants.py`).
+1. **[높음] 전량 매도 계약 단절**: `auto_snapshot` 보유 0 시 `publish` **전에** 조기
+   return → complete/0행 미발행·dirty 영구 잔존. 게다가 `_get_current_holdings` 가
+   권위 메타 아닌 `portfolio_holdings` **MAX(date) 직접 조회** → 매도 후 과거 보유를
+   '현재'로 오인(게이트 경로와 보유값 경로 이원화). **수정**: 보유 0 → `publish([],[])`
+   빈 complete 발행(dirty 해제) / `_get_current_holdings` → `load_authoritative` 단일 경로.
+2. **[높음] dirty 뒤 BUY/SELL 누출**: 게이트가 `current_pct` 항목만 보류 태깅 →
+   "SGOV 전량 QLD 투하"(3단계 풀베팅)·반격 BUY 처럼 current_pct 없는 실행 지시가
+   보류 경고와 함께 **잔존**. **수정**: 태깅에 `action ∈ {BUY,SELL}` 추가(전 매매 보류,
+   WATCH·신호 유지). 회귀: "dirty + 위기 MDD 에서도 BUY/SELL 0건".
+3. **[중간] FIFO 오류 소비처 무시**: `build_positions().errors`(초과매도)를 4소비처가
+   미확인 → 조용히 축소 보유 표시. **수정**: 권위는 partial 기록(complete 금지), TLH
+   unavailable, 04/05 페이지 `st.warning`.
+4. **[중간] AI None 크래시 잔존**: 09 `qqq_mdd`(키 존재+None → `None*100`) + 4분면
+   `inflation`(growth 만 가드) None 크래시. Phase C 는 게이트 문구만 추가했음. **수정**:
+   `r.get("qqq_mdd") or 0` + inflation None 가드.
+- 테스트 293 → **297**.
+
+### 40.8 잔여 선택 후속 (필수 아님 — churn>이득 검토)
 - 공용 `ai_context.py` fmt_num — 보류 권고(이득 작음).
 - DATA_QUALITY 게이트 ↔ portfolio_status 완전 합성 — 현 보유 게이트로 안전가치 확보, 선택.
 - 세금계산 KRW lot ↔ position_ledger DRY 공유 — 법적 민감 코드, 현행 유지 권고.
@@ -4158,4 +4178,5 @@ regime holdings 매일 신선.
 *GitHub: https://github.com/pool7816-maker/chronos-fleet*
 *v2026.06.16 — §39 추가: 인플레 축 21-④b 룰화(r −0.12→+0.85) + 고정 임계 적응형/재보정(SKEW_BRAKE 155/144·§4-2 150·B1 롤링분위수) + health_check 표류 자동감지 + 22-A STLFSI4 정보성(③ 골든보류 백테 기각) + 18-④ ICSA 폐기 + 22-B 노동복합 정보성(백테→단독룰화 부적합). pytest 263. §2 본문(§2-B/§4-2 SKEW 임계 2건) 교체는 사용자 직접 수행 — §39.8 참조.*
 *v2026.06.19 — §40 추가: 포트폴리오 권위 데이터 모델 Phase A→B→C→D — db_session(비삼킴) + 권위 발행 모델(partial 미손상) + 목표비중 폴백 제거 + _save_regime_log 확인 + save_trade 트랜잭션 dirty + 보유 게이트(실행만 보류·신호 유지) + FIFO position_ledger 4소비처 통일 + AI 컨텍스트 gated 노출 + FRED cadence 월간 95일. pytest 293. 설계 전문 docs/PORTFOLIO_AUTHORITY_DESIGN.md.*
+*v2026.06.19 — §40.7 추가: 2차 코드리뷰 경화 4건(전량매도 계약단절·dirty 뒤 BUY/SELL 누출·FIFO 오류 무시·AI None) — 권위 불변식 누수 차단 + 회귀 4종. pytest 297.*
 *매일 09:00 + 15:00 KST 자동 가동 + AtLogOn 5분 지연 (Google Drive 동기화 대기).*

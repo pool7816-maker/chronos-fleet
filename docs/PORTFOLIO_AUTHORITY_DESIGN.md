@@ -91,7 +91,17 @@
 - ✅ **Phase D** (v2026.06.19): `_FRED_CADENCE_OVERRIDE` 느린 월간 6종 95일
   (PCE/JOLTS/CFNAI/RSAFS/UMCSENT/M2SL) — 76일 거짓 WARN 제거.
 - ⬜ DATA_QUALITY 게이트 완전 합성 — 선택 후속(현 보유 게이트로 안전가치 확보됨).
-- 테스트 189 → **293**.
+- ✅ **2차 코드리뷰 경화(v2026.06.19)** — Phase A 완결 선언 전 발견된 불변식 누수 4건:
+  - ① **전량 매도 계약 단절**: `auto_snapshot` 보유 0 시 조기 return → `publish([],[])`로
+    빈 complete 발행(dirty 해제). `_get_current_holdings` 의 `portfolio_holdings`
+    MAX(date) 직접 조회 폐기 → `load_authoritative` 단일 경로(게이트/보유값 일원화).
+  - ② **dirty 뒤 BUY/SELL 누출**: 게이트 태깅을 `current_pct` 만 → **모든 BUY/SELL**
+    포함(3단계 풀베팅 등 current_pct 없는 실행 지시도 보류). WATCH·신호는 유지.
+  - ③ **FIFO 오류 무시**: `build_positions().errors` 를 소비처에서 확인 — 권위는 partial
+    기록, TLH unavailable, 04/05 페이지 경고.
+  - ④ **AI None 크래시**: 09 qqq_mdd(`or 0`) + 4분면 inflation None 가드.
+  - 테스트 +4(`test_authority_invariants.py`: 전량매도·dirty위기 BUY/SELL 0·over_sell partial·None가드).
+- 테스트 189 → **297**.
 Phase A(안전 핵심)부터. **목표비중 폴백 제거 + partial 미손상**이 실질 안전가치 최대.
 A→B→C→D 각 독립 커밋·전체 회귀(266+). 브랜치는 지정 `claude/gallant-allen-cj8j3p`
 (worktree 분리 불요 — 본 환경 단일 브랜치 워크플로우).

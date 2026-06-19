@@ -166,33 +166,21 @@ def _get_hysteresis_triggered_at(indicator: str) -> str | None:
 
 def _get_current_holdings() -> dict:
     """
-    portfolio_holdings 테이블에서 최신 보유 비중을 반환.
+    **권위 스냅샷(load_authoritative_portfolio_snapshot)** 의 보유 비중만 반환.
 
     Returns:
-        {"QLD": 20.0, "RSSB": 20.0, ...} 형태의 딕셔너리
+        {"QLD": 20.0, "RSSB": 20.0, ...} 형태의 딕셔너리 (없으면 {})
+
+    v2026.06.19 권위 불변식 ①: portfolio_holdings 의 `MAX(date)` 직접 조회 폐기.
+    그 경로는 전량 매도 후에도 과거 보유를 '현재'로 오인(발행 안 된 행) → 게이트가
+    보는 권위 메타와 보유값 경로가 갈라진다. 단일 권위 경로로 통일.
+    데이터 없으면 {} (목표 비중 위장 금지). 신선도/dirty 는 holdings_snapshot_status().
     """
     try:
-        con = get_connection()
-        cur = con.execute(
-            """SELECT ticker, weight_pct FROM portfolio_holdings
-               WHERE date = (SELECT MAX(date) FROM portfolio_holdings)"""
-        )
-        rows = cur.fetchall()
-        con.close()
-        # v2026.06.16: None/nan weight 제외 — yfinance nan 가격이 nan weight 로
-        # 저장되면 holdings.get("QLD", 20.0) 가 None 반환(키 존재) → 컷로스 등
-        # `None <= float` 크래시. 유효 숫자만 남겨 .get 기본값이 작동하게.
-        clean = {r[0]: r[1] for r in rows
-                 if r[1] is not None and r[1] == r[1]}   # r1==r1: nan 제외
-        if clean:
-            return clean
+        from database import load_authoritative_portfolio_snapshot
+        return load_authoritative_portfolio_snapshot().get("holdings") or {}
     except Exception:
-        pass
-    # v2026.06.17 Phase A: **목표 비중 폴백 제거**. 보유 데이터 결손 시 '완벽한 목표
-    # 배분을 보유 중'으로 위장하면 컷로스·리밸런싱이 환상 포지션 위에서 판정된다.
-    # 빈 dict 그대로 반환(소비처 .get(default) 가 보수 처리). 권위/신선도 상태는
-    # holdings_snapshot_status() 로 별도 노출 — 비중 기반 지시는 그걸로 게이트.
-    return {}
+        return {}
 
 
 def holdings_snapshot_status() -> dict:
@@ -1668,6 +1656,13 @@ def _judge_tlh_opportunity(qqq_mdd: float | None) -> dict:
             _res = build_positions([{"id": r[0], "date": r[1], "action": r[2],
                                      "ticker": r[3], "quantity": r[4], "price": r[5]}
                                     for r in _tr])
+            # FIFO validation 오류(초과매도 등) → 보유가 신뢰 불가 → TLH 판정 보류(③).
+            if not _res.ok:
+                return {**base,
+                    "label":  "⚠️ TLH 보류 — 매매 데이터 오류",
+                    "reason": f"FIFO validation 오류(초과매도 등): {_res.errors}",
+                    "unavailable": True,
+                }
             holdings = [(tk, p.quantity, p.avg_cost_usd)
                         for tk, p in _res.positions.items() if p.quantity > 1e-9]
 
@@ -4497,9 +4492,13 @@ def run_regime(save: bool = True) -> dict:
     # 필요로 하는 실행 지시**(적립 70/30·컷로스·리밸런싱 등)는 권위 스냅샷이
     # 신선할 때만. dirty/stale/blocked 면 환상 포지션 위 판정을 막기 위해 보류.
     portfolio_status = holdings_snapshot_status()
-    # 보유 의존 자동 태깅: current_pct(현재 비중) 참조 항목 = 신선한 holdings 필요
+    # 보유 의존 자동 태깅(권위 불변식 ②): ① current_pct(현재 비중) 참조 항목,
+    # ② **모든 실제 매매 지시 BUY/SELL** — "SGOV 전량 QLD 투하"(3단계 풀베팅)·반격
+    #    BUY 처럼 current_pct 없어도 현재 보유를 알아야 안전한 실행 지시이므로 보류 대상.
+    #    WATCH·HOLD·신호성 항목은 태깅 안 함(유지).
     for _a in action_items:
-        if isinstance(_a, dict) and "current_pct" in _a:
+        if isinstance(_a, dict) and (
+                "current_pct" in _a or _a.get("action") in ("BUY", "SELL")):
             _a.setdefault("requires_holdings", True)
     if not portfolio_status.get("usable_for_actions"):
         _gr = portfolio_status.get("reason", "권위 스냅샷 미갱신")
