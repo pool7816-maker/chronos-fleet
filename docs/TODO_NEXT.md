@@ -19,7 +19,7 @@
 >   → **앞으로 임계 재보정은 시스템이 먼저 알림** (수동 점검 불요).
 > - 사령관 PC 1회: `rebuild_period_snapshots.py`(인플레 축 21-④b) + `backfill_indicator_history.py` 실행 완료.
 
-> **이 파일 + 인수인계서(docs/handover/chronos_handover_v2026.06.19.md)만 보면 이어서 작업 가능.**
+> **이 파일 + 인수인계서(chronos_handover_v2026.06.19.md (저장소 루트))만 보면 이어서 작업 가능.**
 > 핵심: 코드 미완료 작업 거의 없음. 대부분 "사령관 결정" 또는 "시간/검증 대기".
 
 ---
