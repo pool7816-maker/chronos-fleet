@@ -24,6 +24,12 @@ def _seed_calm(db):
     # QQQ MDD 를 0 으로 결정론적 고정 — _calc_qqq_mdd 의 yfinance 실호출
     # 폴백을 차단 (hermetic 보장: 네트워크/날짜 비의존)
     db.set_qqq_mdd(0.0)
+    # v2026.06.17 Phase A: 권위 스냅샷(빈 보유) 발행 → portfolio_status usable 로
+    # 보유 게이트 비활성화(게이트 자체는 test_snapshot_publish 에서 검증). 보유는
+    # 폴백 없이 {} 유지 — 시장 행동 핀에 영향 없음.
+    import database as _dbm
+    from datetime import date as _date
+    _dbm.publish_portfolio_snapshot(_date.today().isoformat(), [], [])
 
 
 # 고정 핀 — calm 시나리오의 현재(=Phase 13) 판정 결과

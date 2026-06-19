@@ -676,7 +676,10 @@ def _render_phase13_panel(regime: dict):
 def _render_accumulation_panel(regime: dict):
     """💰 §2-A Step 1 70/30 분산 적립 지시서 (Phase 13에서 분리 — v2026.06.12)."""
     accu = regime.get("accumulation_split") or {}
-    if accu.get("available"):
+    if accu.get("gated"):
+        # Phase A: 권위 스냅샷 dirty/stale → 적립 보류 (환상 포지션 위 추천 차단)
+        st.warning(f"⚠️ 적립 지시 보류 — {accu.get('reason', '권위 스냅샷 미갱신')}")
+    elif accu.get("available"):
         st.markdown("#### 💰 적립 지시서 (70/30 분산)")
         r1 = accu.get("rank1") or {}
         r2 = accu.get("rank2") or {}

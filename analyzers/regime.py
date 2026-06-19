@@ -4493,9 +4493,34 @@ def run_regime(save: bool = True) -> dict:
         inflation_special,   # v4.8 옵션 B-④
         bubble_layer1,       # v2026.05.01 옵션 C-②
     )
-    
+
+    # ── Phase A: 보유 데이터 권위/신선도 게이트 ──────────────────────────
+    # 신호(레짐·Crisis·VIX/MOVE 경보·골든·4분면)는 유지하되, **현재 보유 비중을
+    # 필요로 하는 실행 지시**(적립 70/30·컷로스·리밸런싱 등)는 권위 스냅샷이
+    # 신선할 때만. dirty/stale/blocked 면 환상 포지션 위 판정을 막기 위해 보류.
+    portfolio_status = holdings_snapshot_status()
+    # 보유 의존 자동 태깅: current_pct(현재 비중) 참조 항목 = 신선한 holdings 필요
+    for _a in action_items:
+        if isinstance(_a, dict) and "current_pct" in _a:
+            _a.setdefault("requires_holdings", True)
+    if not portfolio_status.get("usable_for_actions"):
+        _gr = portfolio_status.get("reason", "권위 스냅샷 미갱신")
+        accumulation_split = {"gated": True, "blocked_by": "portfolio_snapshot",
+                              "reason": _gr}
+        if isinstance(smart_split_preview, dict):
+            smart_split_preview = {"gated": True, "blocked_by": "portfolio_snapshot",
+                                   "reason": _gr}
+        action_items = [a for a in action_items
+                        if not (isinstance(a, dict) and a.get("requires_holdings"))]
+        action_items.insert(0, {
+            "action": "HOLD", "ticker": None, "priority": -1,
+            "requires_holdings": False, "blocked_by": "portfolio_snapshot",
+            "label": "⚠️ 비중·적립 지시 보류",
+            "reason": f"거래 변경 후 권위 스냅샷 미갱신 — 다음 수집까지 보류 ({_gr})"})
+
     # ── 결과 딕셔너리 ──────────────────────────
     result = {
+        "portfolio_status":  portfolio_status,   # Phase A 권위/신선도 게이트
         "date":              today,
         "priority":          priority,
         "label":             label,
