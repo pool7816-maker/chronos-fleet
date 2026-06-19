@@ -84,9 +84,14 @@
   적립·비중 지시 보류, 신호 유지).
 - ✅ **Phase B 핵심**: position_ledger FIFO 엔진 + 4소비처(portfolio_state·regime TLH·
   04_trades·05_comparison) 통일. 세금계산은 이미 올바른 FIFO라 미변경(선택 DRY 후속).
-- ⬜ **Phase C** AI 컨텍스트(fmt_num·gated 노출 07/09) / **Phase D** FRED cadence /
-  DATA_QUALITY 게이트 완전 합성 — 미세 후속.
-- 테스트 189 → **292**.
+- ✅ **Phase C** (v2026.06.19): 07/09 AI 컨텍스트 게이트 "보류" 노출
+  (스냅샷 dirty/stale 시 비중·적립 실행 지시만 보류, 신호 유지). 09 None 크래시
+  (qqq_mdd/inflation) 가드는 본 세션 선행 처리. shared ai_context.py(fmt_num)는
+  과결합 위험 대비 이득 작아 보류(선택 후속).
+- ✅ **Phase D** (v2026.06.19): `_FRED_CADENCE_OVERRIDE` 느린 월간 6종 95일
+  (PCE/JOLTS/CFNAI/RSAFS/UMCSENT/M2SL) — 76일 거짓 WARN 제거.
+- ⬜ DATA_QUALITY 게이트 완전 합성 — 선택 후속(현 보유 게이트로 안전가치 확보됨).
+- 테스트 189 → **293**.
 Phase A(안전 핵심)부터. **목표비중 폴백 제거 + partial 미손상**이 실질 안전가치 최대.
 A→B→C→D 각 독립 커밋·전체 회귀(266+). 브랜치는 지정 `claude/gallant-allen-cj8j3p`
 (worktree 분리 불요 — 본 환경 단일 브랜치 워크플로우).
