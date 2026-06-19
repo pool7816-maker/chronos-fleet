@@ -4558,7 +4558,7 @@ def run_regime(save: bool = True) -> dict:
     # 히스테리시스 상태 + regime_log 저장 (save=False 면 생략)
     if save:
         save_hysteresis(today, hysteresis)
-        _save_regime_log(result)
+        result["save_ok"] = _save_regime_log(result)
         # Phase 20-② — 스마트 적립 관찰 로그 (현행 vs 미리보기 괴리 축적)
         try:
             from database import save_smart_split_log
@@ -4772,10 +4772,12 @@ def _get_gear_state() -> str:
 # regime_log 저장 (v4.0 확장)
 # ──────────────────────────────────────────────
 
-def _save_regime_log(r: dict) -> None:
+def _save_regime_log(r: dict) -> bool:
     """
-    regime_log 테이블에 오늘 판정 결과를 저장(UPSERT).
+    regime_log 테이블에 오늘 판정 결과를 저장(UPSERT). **성공 여부 반환**.
     SQL에 없는 v4.0 신규 키는 별도 추출해서 바인딩.
+    v2026.06.17 Phase A: 예외를 삼키지 않고 False 반환 → collect_all 이 저장 실패를
+    'success' 로 오보하지 못하게 한다(busy_timeout 은 get_connection 으로 이미 적용).
     """
     try:
         con = get_connection()
@@ -4865,8 +4867,10 @@ def _save_regime_log(r: dict) -> None:
         })
         con.commit()
         con.close()
+        return True
     except Exception as e:
         print(f"[regime] regime_log 저장 실패: {e}")
+        return False
 
 
 # ──────────────────────────────────────────────

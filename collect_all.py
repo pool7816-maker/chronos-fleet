@@ -582,8 +582,12 @@ def collect_all(save_to_db: bool = True) -> dict:
             from analyzers.regime import run_regime as _run_regime
             print(f"\n[레짐 판정 저장]")
             _rg = _run_regime(save=True)
-            print(f"  ✅ regime_log 저장 — {_rg.get('label', '?')} "
-                  f"(priority {_rg.get('priority')})")
+            # v2026.06.17 Phase A: save_ok 확인 — 저장 실패를 'success' 로 오보 금지
+            if _rg.get("save_ok"):
+                print(f"  ✅ regime_log 저장 — {_rg.get('label', '?')} "
+                      f"(priority {_rg.get('priority')})")
+            else:
+                print(f"  ❌ regime_log 저장 실패 — DB 락/오류 ([regime] 로그 확인)")
         except Exception as _e:
             print(f"  ⚠️ 레짐 판정 저장 실패: {_e}")
 

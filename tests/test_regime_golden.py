@@ -91,8 +91,9 @@ def test_run_regime_writes_log_by_default(temp_db):
     """현재 동작 명문화: run_regime() 은 기본적으로 regime_log 를 저장한다."""
     _seed_calm(temp_db)
     assert temp_db.count("regime_log") == 0
-    regime.run_regime()
+    r = regime.run_regime()
     assert temp_db.count("regime_log") == 1
+    assert r.get("save_ok") is True   # v2026.06.17 Phase A: 저장 성공 보고(비삼킴)
 
 
 # ── Phase 14-⑤ 검증: save=False 동치 + 무쓰기 ──────────────────────────
