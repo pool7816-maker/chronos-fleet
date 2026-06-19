@@ -76,6 +76,17 @@
 - `_FRED_CADENCE_OVERRIDE` 시리즈별 발표랙(월간+랙 ~95). (선택: FRED_INDICATORS freq 메타.)
 
 ## 5. 권고
+
+### 구현 현황 (v2026.06.17)
+- ✅ **Phase A 완결** (A-1~6b, 8커밋): db_session+busy_timeout 통일 / 권위 발행 모델
+  (partial 미손상) / auto_snapshot 전환·페이지 자동저장 제거 / 목표비중 폴백 제거 /
+  _save_regime_log 비삼킴 / save_trade+트랜잭션 dirty / **보유 게이트**(dirty 시
+  적립·비중 지시 보류, 신호 유지).
+- ✅ **Phase B 핵심**: position_ledger FIFO 엔진 + 4소비처(portfolio_state·regime TLH·
+  04_trades·05_comparison) 통일. 세금계산은 이미 올바른 FIFO라 미변경(선택 DRY 후속).
+- ⬜ **Phase C** AI 컨텍스트(fmt_num·gated 노출 07/09) / **Phase D** FRED cadence /
+  DATA_QUALITY 게이트 완전 합성 — 미세 후속.
+- 테스트 189 → **292**.
 Phase A(안전 핵심)부터. **목표비중 폴백 제거 + partial 미손상**이 실질 안전가치 최대.
 A→B→C→D 각 독립 커밋·전체 회귀(266+). 브랜치는 지정 `claude/gallant-allen-cj8j3p`
 (worktree 분리 불요 — 본 환경 단일 브랜치 워크플로우).
