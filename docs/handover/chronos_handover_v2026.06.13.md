@@ -4081,8 +4081,81 @@ regime holdings 매일 신선.
    미사용 — "해제: SKEW < 트리거(150) settle 리셋 OR VIX ≥ 25"로 정정 권장.
 (선택) §2-D Crisis Type 에 "STLFSI4 시스템 스트레스 확증축(정보성·룰 미연결)" 한 줄 추가 가능.
 
+## 40. 포트폴리오 권위 데이터 모델 — Phase A→B→C→D (v2026.06.17~19)
+
+> 발단: 코드리뷰 5건(매도 후 잔존 보유/평단 불일치/AI None 크래시/DB 락/FRED 랙).
+> 외부 에이전트가 **"계산 성공 ≠ 권위 발행 성공 — 불완전 결과가 정상 데이터를 덮지
+> 않는다"** 원칙의 정밀 설계 제시 → 정직 비교 후 **골격 채택 + 기존 시스템 통합·
+> right-size·누락 보강**. 위험순 4단계 독립 커밋. 테스트 189 → **293**.
+> 설계 전문: `docs/PORTFOLIO_AUTHORITY_DESIGN.md`.
+
+### 40.1 정직한 비교 (내 1차 설계가 진 부분 — 박제)
+- 매도 잔존: 내 DELETE→INSERT 는 **15시 partial 이 09시 정상을 파괴**하는 역결함 →
+  외부 "partial 은 기존 행 미손상" 채택.
+- 평단: 내 이동평균 → **FIFO lot**(기존 §양도차익 세금계산과 정합) 채택.
+- 보유 폴백: regime 의 **목표비중 위장 폴백**(보유 없을 때 목표비중을 실보유처럼 반환 —
+  리뷰 최대 버그, 내가 놓침) 제거.
+- DB 락: `db_session(BEGIN IMMEDIATE)` + **예외 비삼킴** 채택.
+
+### 40.2 Phase A — 영속 안전 핵심 (`56b7e56` 외 8커밋)
+- **`database.db_session(write=False)`**: get_connection 기반 컨텍스트 매니저.
+  write=True 시 BEGIN IMMEDIATE → commit/rollback, **예외 전파**(비삼킴). regime 25개
+  `sqlite3.connect(DB_PATH)` → `get_connection()` 통일(busy_timeout 일관).
+- **권위 발행 모델**: `portfolio_snapshot_meta`(date PK/status/published_at/
+  published_row_count/last_attempt_at/missing_tickers/error/dirty_since/source) +
+  `migrate_portfolio_snapshot_meta`(init_db 호출).
+  - `publish_portfolio_snapshot()`: **complete 만** 단일 트랜잭션 DELETE→INSERT
+    (daily_state+holdings) + meta UPSERT(dirty_since=NULL).
+  - `record_snapshot_attempt()`: partial/failed 는 meta 만 기록 — **기존 정상 행 미손상**.
+  - `load_authoritative_portfolio_snapshot()`: `WHERE published_at IS NOT NULL`
+    (status='complete' 아님 — partial 이 status 만 뒤집어도 정상 데이터 보존).
+- **`auto_snapshot_portfolio_state`** 가 publish 호출하도록 전환(missing 있으면 partial
+  기록, 없으면 complete 발행). **04_trades 페이지뷰 자동저장 제거**(스케줄러 단일 권위).
+- **목표비중 폴백 제거**: `regime._get_current_holdings` → 보유 없으면 `{}` 그대로(위장 금지).
+- **`_save_regime_log(r)->bool`** 성공 반환 → **collect_all 이 확인**(`save_ok` False 면
+  ✅ 대신 ❌ 출력). run_regime(save=True) 호출자 비삼킴 파급 감사.
+- **`save_trade(con,...)`**(전달 con 단일 INSERT, 6곳 리팩토링) + delete/update_trade 가
+  같은 트랜잭션에서 `mark_portfolio_snapshot_dirty(con=con)` — 거래 변경 즉시 dirty.
+- **보유 게이트**(`holdings_snapshot_status`): dirty/stale(영업일 >2)/미발행 →
+  `usable_for_actions=False`. **보유 의존 실행만 보류**(70/30 적립·smart preview·컷로스·
+  리밸런싱·동적밴드·거품 BUY/SELL — `requires_holdings` 자동태깅: action_item 에
+  `current_pct` 필드 있으면 의존). **신호는 유지**(레짐·Crisis·VIX/MOVE/MDD 경보·골든·
+  패닉·사이클·4분면). gated 시 `accumulation_split={"gated":True,"reason":...}`.
+
+### 40.3 Phase B — FIFO 포지션 원장 (`d59e522` 외)
+- **`analyzers/position_ledger.py`**: `Lot`/`Position`(avg_cost_usd — qty≈0 시 None)/
+  `LedgerResult`/`build_positions(trades, as_of_date)`. date,id ASC → BUY=lot 추가,
+  SELL=FIFO 차감, **완전청산=평단 리셋·재매수=새 lot**, 초과SELL=validation 오류(가격
+  결손 아님 — 입력오류 분리), CASH 분리.
+- **4소비처 통일**: `portfolio_state`(snapshot) / `regime` TLH / `04_trades`(현재비중
+  역산) / `05_comparison`(보유). §양도차익 세금계산(`04_trades:959` KRW buy_queue)은
+  **이미 올바른 FIFO** → 미변경(법적 민감·churn 회피, 선택 DRY 후속).
+
+### 40.4 Phase C — AI 컨텍스트 게이트 노출 (`3da0606`)
+- `07_ai_analysis` / `09_ask` 에 `elif accu.get("gated")` 분기 — 권위 스냅샷 dirty/stale
+  시 "비중·적립 지시 **보류**(신호는 유효)" 명시. 대시보드(01)와 정합.
+- 09_ask None 크래시(qqq_mdd/inflation/bubble Z f-string) 가드는 본 세션 선행 처리.
+- 공용 `ai_context.py`(fmt_num)는 07 분석 vs 09 chat 섹션 요구 상이 → **과결합 위험
+  대비 이득 작아 보류**(선택).
+
+### 40.5 Phase D — FRED cadence 시리즈별 (`3da0606`)
+- `health_check._FRED_CADENCE_OVERRIDE` 느린 월간 6종 **95일**(PCE/JOLTS/CFNAI/RSAFS/
+  UMCSENT/M2SL) — 월초 기준일+발표 랙 ~6주가 76일 임계에 거짓 WARN 격발하던 것 제거.
+
+### 40.6 신규 파일·테이블
+- `analyzers/position_ledger.py`(FIFO 엔진) / `docs/PORTFOLIO_AUTHORITY_DESIGN.md`(설계).
+- 테이블 `portfolio_snapshot_meta`(권위 발행 메타 — 마이그 동반).
+- 테스트: `test_snapshot_publish`(15·partial 미손상/트랜잭션 dirty) / `test_holdings_gate`(4) /
+  `test_position_ledger`(7 FIFO). 기존 골든/시나리오 픽스처는 snapshot publish 로 게이트 비활성.
+
+### 40.7 잔여 선택 후속 (필수 아님 — churn>이득 검토)
+- 공용 `ai_context.py` fmt_num — 보류 권고(이득 작음).
+- DATA_QUALITY 게이트 ↔ portfolio_status 완전 합성 — 현 보유 게이트로 안전가치 확보, 선택.
+- 세금계산 KRW lot ↔ position_ledger DRY 공유 — 법적 민감 코드, 현행 유지 권고.
+
 ---
 *이 문서를 새 대화창에 첨부하면 바로 이어서 작업할 수 있습니다.*
 *GitHub: https://github.com/pool7816-maker/chronos-fleet*
 *v2026.06.16 — §39 추가: 인플레 축 21-④b 룰화(r −0.12→+0.85) + 고정 임계 적응형/재보정(SKEW_BRAKE 155/144·§4-2 150·B1 롤링분위수) + health_check 표류 자동감지 + 22-A STLFSI4 정보성(③ 골든보류 백테 기각) + 18-④ ICSA 폐기 + 22-B 노동복합 정보성(백테→단독룰화 부적합). pytest 263. §2 본문(§2-B/§4-2 SKEW 임계 2건) 교체는 사용자 직접 수행 — §39.8 참조.*
+*v2026.06.19 — §40 추가: 포트폴리오 권위 데이터 모델 Phase A→B→C→D — db_session(비삼킴) + 권위 발행 모델(partial 미손상) + 목표비중 폴백 제거 + _save_regime_log 확인 + save_trade 트랜잭션 dirty + 보유 게이트(실행만 보류·신호 유지) + FIFO position_ledger 4소비처 통일 + AI 컨텍스트 gated 노출 + FRED cadence 월간 95일. pytest 293. 설계 전문 docs/PORTFOLIO_AUTHORITY_DESIGN.md.*
 *매일 09:00 + 15:00 KST 자동 가동 + AtLogOn 5분 지연 (Google Drive 동기화 대기).*
