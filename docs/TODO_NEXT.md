@@ -1,6 +1,14 @@
 # 크로노스 함대 — 남은 작업 (다음 세션 이어가기용)
 
-> 최종 갱신: 2026-06-17 / 브랜치: `claude/gallant-allen-cj8j3p` / 테스트: 263 passed
+> 최종 갱신: 2026-06-19 / 브랜치: `claude/gallant-allen-cj8j3p` / 테스트: 293 passed
+
+> **2026-06-17~19 세션 완료 요약** (인수인계 §40 박제됨 — 포트폴리오 권위 데이터 모델):
+> - Phase A: db_session(예외 비삼킴) + 권위 발행 모델(partial 미손상) + 목표비중 폴백
+>   제거 + `_save_regime_log` 성공확인 + save_trade 트랜잭션 dirty + **보유 게이트**
+>   (스냅샷 dirty/stale 시 비중·적립 실행만 보류, 신호 유지).
+> - Phase B: FIFO `position_ledger` 엔진 + 4소비처 통일(세금계산은 이미 FIFO라 미변경).
+> - Phase C: 07/09 AI 컨텍스트 gated 노출. Phase D: FRED cadence 월간 6종 95일.
+> - 설계 전문 `docs/PORTFOLIO_AUTHORITY_DESIGN.md`. 테스트 263 → **293**.
 
 > **2026-06-16~17 세션 완료 요약** (인수인계 §39 박제됨):
 > - 인플레 축 21-④b 룰화(r −0.12→+0.85) / 22-A STLFSI4 정보성(③ 골든보류 백테 기각)
