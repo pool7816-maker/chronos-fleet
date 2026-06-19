@@ -31,6 +31,7 @@ import json
 from datetime import date, timedelta
 from database import (
     get_connection, save_portfolio_holdings, save_action_log,
+    save_trade, mark_portfolio_snapshot_dirty,
 )
 from config import DB_PATH, PORTFOLIO_TICKERS, TAX_RATE, TAX_DEDUCTION
 
@@ -209,35 +210,24 @@ if is_tab1:
                 con = get_connection()
                 try:
                     # 1. 주식 매매 본거래 기록
-                    con.execute("""
-                        INSERT INTO trades (date, ticker, action, quantity, price, amount_krw, memo)
-                        VALUES (?, ?, ?, ?, ?, ?, ?)
-                    """, (
-                        trade_date.isoformat(), final_ticker, action,
-                        quantity, price_usd, amount_krw, final_memo
-                    ))
+                    save_trade(con, trade_date.isoformat(), final_ticker, action,
+                               quantity, price_usd, amount_krw, final_memo)
 
                     # 2. [자동현금동기화] — 기존 현금 잔고 차감
                     cash_action = "SELL" if action == "BUY" else "BUY"
                     cash_qty_usd = quantity * price_usd
                     auto_cash_memo = f"[자동현금동기화] {final_ticker} {action} ({type_tag})"
-                    con.execute("""
-                        INSERT INTO trades (date, ticker, action, quantity, price, amount_krw, memo)
-                        VALUES (?, 'CASH', ?, ?, 1.0, ?, ?)
-                    """, (
-                        trade_date.isoformat(), cash_action, cash_qty_usd, amount_krw, auto_cash_memo
-                    ))
+                    save_trade(con, trade_date.isoformat(), "CASH", cash_action,
+                               cash_qty_usd, 1.0, amount_krw, auto_cash_memo)
 
                     # 3. 신규 입금 체크 시 → [현금]입금 자동 생성 (BM 트리거)
                     if is_new_deposit and action == "BUY":
-                        con.execute("""
-                            INSERT INTO trades (date, ticker, action, quantity, price, amount_krw, memo)
-                            VALUES (?, 'CASH', 'BUY', ?, 1.0, ?, ?)
-                        """, (
-                            trade_date.isoformat(), cash_qty_usd, amount_krw,
-                            f"[현금]입금 | 신규투자 자동생성 ({final_ticker} {quantity}주)"
-                        ))
+                        save_trade(con, trade_date.isoformat(), "CASH", "BUY",
+                                   cash_qty_usd, 1.0, amount_krw,
+                                   f"[현금]입금 | 신규투자 자동생성 ({final_ticker} {quantity}주)")
 
+                    # Phase A: 거래 변경 → 권위 스냅샷 dirty (같은 트랜잭션 — 롤백 동반)
+                    mark_portfolio_snapshot_dirty(con=con)
                     con.commit()
                 except Exception as _e:
                     con.rollback()
@@ -292,14 +282,9 @@ if is_tab1:
                 usd_val = cash_amount_usd if cash_amount_usd > 0 else cash_amount_krw / cash_fx
                 action_cash = "BUY" if "입금" in cash_type else "SELL"
                 con = get_connection()
-                con.execute("""
-                    INSERT INTO trades (date, ticker, action, quantity, price, amount_krw, memo)
-                    VALUES (?, ?, ?, ?, ?, ?, ?)
-                """, (
-                    cash_date.isoformat(), "CASH", action_cash,
-                    usd_val, 1.0, krw_val,
-                    f"[현금] {cash_type} | {cash_memo}"
-                ))
+                save_trade(con, cash_date.isoformat(), "CASH", action_cash,
+                           usd_val, 1.0, krw_val, f"[현금] {cash_type} | {cash_memo}")
+                mark_portfolio_snapshot_dirty(con=con)   # Phase A
                 con.commit()
                 con.close()
                 _notify(f"✅ 현금 기록 완료: {cash_type} {krw_val:,.0f}원", icon="✅")
@@ -339,23 +324,15 @@ if is_tab1:
             else:
                 con = get_connection()
                 sat_clean_ticker = sat_ticker.strip().upper()
-                con.execute("""
-                    INSERT INTO trades (date, ticker, action, quantity, price, amount_krw, memo)
-                    VALUES (?, ?, ?, ?, ?, ?, ?)
-                """, (
-                    sat_date.isoformat(), sat_clean_ticker, sat_action,
-                    sat_quantity, sat_price, sat_amount_krw,
-                    f"[SATELLITE] {sat_memo}"
-                ))
+                save_trade(con, sat_date.isoformat(), sat_clean_ticker, sat_action,
+                           sat_quantity, sat_price, sat_amount_krw,
+                           f"[SATELLITE] {sat_memo}")
                 sat_cash_action  = "SELL" if sat_action == "BUY" else "BUY"
                 sat_cash_qty_usd = sat_quantity * sat_price
-                con.execute("""
-                    INSERT INTO trades (date, ticker, action, quantity, price, amount_krw, memo)
-                    VALUES (?, 'CASH', ?, ?, 1.0, ?, ?)
-                """, (
-                    sat_date.isoformat(), sat_cash_action, sat_cash_qty_usd, sat_amount_krw,
-                    f"[자동현금동기화] 위성({sat_clean_ticker}) {sat_action}"
-                ))
+                save_trade(con, sat_date.isoformat(), "CASH", sat_cash_action,
+                           sat_cash_qty_usd, 1.0, sat_amount_krw,
+                           f"[자동현금동기화] 위성({sat_clean_ticker}) {sat_action}")
+                mark_portfolio_snapshot_dirty(con=con)   # Phase A
                 con.commit()
                 con.close()
                 _notify(f"✅ 위성 매매 저장: {sat_action} {sat_ticker} {sat_quantity}주 @ ${sat_price}", icon="✅")

@@ -1451,12 +1451,14 @@ def delete_trade(row_id: int):
             
         # 3. 본거래 삭제
         con.execute("DELETE FROM trades WHERE rowid = ?", (row_id,))
+        # v2026.06.17 Phase A: 거래 변경 → 권위 스냅샷 dirty (같은 트랜잭션 — 롤백 동반)
+        mark_portfolio_snapshot_dirty(con=con)
         con.commit()
         con.close()
         return True
     except Exception as e:
         print(f"[database] 매매 기록 삭제 실패: {e}")
-        return False    
+        return False
     
 def update_trade(row_id: int, date_str: str, action: str, ticker: str, quantity: float, price: float, amount_krw: float, memo: str):
     """v4.31: 매매 기록 수정 기능 (메모 포함)"""
@@ -1468,6 +1470,8 @@ def update_trade(row_id: int, date_str: str, action: str, ticker: str, quantity:
             SET date = ?, action = ?, ticker = ?, quantity = ?, price = ?, amount_krw = ?, memo = ?
             WHERE rowid = ?
         """, (date_str, action, ticker, float(quantity), float(price), float(amount_krw), memo, row_id))
+        # v2026.06.17 Phase A: 거래 변경 → 권위 스냅샷 dirty (같은 트랜잭션)
+        mark_portfolio_snapshot_dirty(con=con)
         con.commit()
         con.close()
         return True
@@ -1650,19 +1654,37 @@ def load_authoritative_portfolio_snapshot() -> dict:
         con.close()
 
 
-def mark_portfolio_snapshot_dirty(changed_at: str | None = None) -> None:
-    """거래 변경 시 최신 complete 스냅샷을 dirty 마킹 (재수집 필요 → 비중 기반 지시 보류)."""
+def mark_portfolio_snapshot_dirty(changed_at: str | None = None, con=None) -> None:
+    """거래 변경 시 최신 complete 스냅샷을 dirty 마킹 (재수집 전까지 비중/적립 지시 보류).
+
+    con 제공 시 그 **트랜잭션에 합류**(commit/close 안 함) — 거래 INSERT/DELETE 가
+    롤백되면 dirty 도 함께 롤백되어 원자성 보장. 미제공 시 독립 실행.
+    """
     now = changed_at or _now_kst()
-    con = get_connection()
+    _sql = ("UPDATE portfolio_snapshot_meta SET dirty_since=? "
+            "WHERE date=(SELECT MAX(date) FROM portfolio_snapshot_meta "
+            "            WHERE published_at IS NOT NULL) AND dirty_since IS NULL")
+    if con is not None:
+        con.execute(_sql, (now,))
+        return
+    c = get_connection()
     try:
-        con.execute("""
-            UPDATE portfolio_snapshot_meta SET dirty_since=?
-            WHERE date=(SELECT MAX(date) FROM portfolio_snapshot_meta WHERE published_at IS NOT NULL)
-              AND dirty_since IS NULL
-        """, (now,))
-        con.commit()
+        c.execute(_sql, (now,))
+        c.commit()
     finally:
-        con.close()
+        c.close()
+
+
+def save_trade(con, date_str: str, ticker: str, action: str, quantity: float,
+               price: float, amount_krw: float, memo: str) -> None:
+    """trades 단일 INSERT (전달된 con 트랜잭션 — **commit 안 함**). 페이지의 복합
+    거래(주식 본거래 + [자동현금동기화] 등)를 한 트랜잭션으로 묶고 호출부가
+    mark_portfolio_snapshot_dirty(con=con) 까지 원자 처리하게 한다.
+    """
+    con.execute(
+        "INSERT INTO trades (date, ticker, action, quantity, price, amount_krw, memo) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?)",
+        (date_str, ticker, action, quantity, price, amount_krw, memo))
 
 
 _PDS_COLS = [

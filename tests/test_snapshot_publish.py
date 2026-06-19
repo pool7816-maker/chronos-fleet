@@ -6,6 +6,8 @@
 # (temp_db — 외부 API 무관)
 # ══════════════════════════════════════════════════════════════════════
 
+from datetime import date
+
 import database as db
 
 
@@ -119,3 +121,53 @@ def test_business_days_between():
     assert regime._business_days_between("2026-06-12", "2026-06-15") == 1   # 금→월(주말 제외)
     assert regime._business_days_between("2026-06-17", "2026-06-17") == 0
     assert regime._business_days_between(None, "2026-06-17") is None
+
+
+# ── 거래 변경 → dirty (트랜잭션 원자성) ────────────────────────────────
+
+def test_save_trade_marks_dirty_in_transaction(temp_db):
+    today = date.today().isoformat()
+    db.publish_portfolio_snapshot(today, [_daily("QLD", 100.0)], [_hold("QLD", 100.0)])
+    assert db.load_authoritative_portfolio_snapshot()["dirty"] is False
+    con = db.get_connection()
+    db.save_trade(con, today, "QLD", "BUY", 10, 90, 0, "test")
+    db.mark_portfolio_snapshot_dirty(con=con)
+    con.commit(); con.close()
+    assert db.load_authoritative_portfolio_snapshot()["dirty"] is True
+
+
+def test_trade_rollback_rolls_back_dirty(temp_db):
+    """거래 트랜잭션 롤백 시 dirty 도 함께 롤백(저장 실패 시 dirty 아님)."""
+    today = date.today().isoformat()
+    db.publish_portfolio_snapshot(today, [_daily("QLD", 100.0)], [_hold("QLD", 100.0)])
+    con = db.get_connection()
+    db.save_trade(con, today, "QLD", "BUY", 10, 90, 0, "test")
+    db.mark_portfolio_snapshot_dirty(con=con)
+    con.rollback(); con.close()
+    assert db.load_authoritative_portfolio_snapshot()["dirty"] is False
+    with temp_db.conn() as c:
+        assert c.execute("SELECT COUNT(*) FROM trades").fetchone()[0] == 0
+
+
+def test_complete_clears_dirty_partial_keeps(temp_db):
+    today = date.today().isoformat()
+    db.publish_portfolio_snapshot(today, [_daily("QLD", 100.0)], [_hold("QLD", 100.0)])
+    db.mark_portfolio_snapshot_dirty(today + " 16:00:00")
+    assert db.load_authoritative_portfolio_snapshot()["dirty"] is True
+    db.record_snapshot_attempt(today, "partial", missing_tickers=["RSSB"])
+    assert db.load_authoritative_portfolio_snapshot()["dirty"] is True   # partial 유지
+    db.publish_portfolio_snapshot(today, [_daily("QLD", 100.0)], [_hold("QLD", 100.0)])
+    assert db.load_authoritative_portfolio_snapshot()["dirty"] is False  # complete 해제
+
+
+def test_delete_trade_marks_dirty(temp_db):
+    today = date.today().isoformat()
+    con = db.get_connection()
+    db.save_trade(con, today, "QLD", "BUY", 10, 90, 0, "seed")
+    con.commit()
+    rid = con.execute("SELECT rowid FROM trades LIMIT 1").fetchone()[0]
+    con.close()
+    db.publish_portfolio_snapshot(today, [_daily("QLD", 100.0)], [_hold("QLD", 100.0)])
+    assert db.load_authoritative_portfolio_snapshot()["dirty"] is False
+    db.delete_trade(rid)
+    assert db.load_authoritative_portfolio_snapshot()["dirty"] is True
