@@ -435,6 +435,11 @@ _FRED_CADENCE_OVERRIDE = {
     "GDP": 200, "NCBEILQ027S": 200,
     # Indeed (일간 지수, 발표 랙 큼)
     "INDEED_POSTINGS": 30,
+    # v2026.06.17 Phase D: 월초 기준일 + 발표 랙 ~6주 인 느린 월간 → 95일
+    # (기존 일괄 75일은 정상 발표인데도 76일 거짓 WARN. PCE/JOLTS/CFNAI/RSAFS/
+    #  소비심리/M2 가 해당. 90일 ≈ 2개월치 누락은 잡고 정상 랙은 통과.)
+    "PCE": 95, "JOLTS_OPENINGS": 95, "CFNAI": 95,
+    "RSAFS": 95, "UMCSENT": 95, "M2SL": 95,
 }
 
 

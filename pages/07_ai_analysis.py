@@ -458,6 +458,10 @@ def _build_situation_context() -> str:
                 f"({r1.get('ret_1m', 0):+.2f}%) 70% / "
                 f"2위 {r2.get('ticker', '—')} ({(r2.get('ret_1m') or 0):+.2f}%) 30%"
             )
+        elif accu.get("gated"):
+            # Phase A 게이트: 권위 스냅샷 dirty/stale → 실행 지시만 보류(신호는 유효)
+            ctx += (f"\n- ⚠️ 비중·적립 지시 보류 — {accu.get('reason', '권위 스냅샷 미갱신')}"
+                    f" (레짐·경보·신호는 유효, 보유 의존 실행 지시만 보류)")
         # 선행 좌표 — get_quadrant_snapshot 재호출 (가볍기 때문에 안전)
         try:
             from analyzers.period_analytics import get_quadrant_snapshot as _gqs

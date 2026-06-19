@@ -69,6 +69,13 @@ def test_fred_freshness_covers_new_series():
     assert tmap["WEI"] == 21          # WEI 주간 / STLENI 는 월간(80)
 
 
+def test_slow_monthly_fred_cadence_95():
+    """Phase D: 느린 월간(월초 기준일+발표 랙 ~6주)은 95일 — 76일 거짓 WARN 제거."""
+    tmap = {t[0]: t[2] for t in hc._freshness_targets()}
+    for series in ("PCEPI", "JTSJOL", "CFNAI", "RSAFS", "UMCSENT", "M2SL"):
+        assert tmap.get(series) == 95, f"{series} cadence {tmap.get(series)} != 95"
+
+
 def test_realized_inflation_card_present():
     """대시보드에 실현 인플레/성장 실시간 카드 섹션 존재."""
     dash = _read("pages/01_dashboard.py")

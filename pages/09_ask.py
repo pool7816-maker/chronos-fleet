@@ -125,6 +125,11 @@ def _build_system_context() -> str:
             f"  · §2-A 적립 (70/30): 1위 {r1.get('ticker')} ({r1.get('ret_1m', 0):+.2f}%) "
             f"70% / 2위 {r2.get('ticker', '—')} ({(r2.get('ret_1m') or 0):+.2f}%) 30%"
         )
+    elif accu.get("gated"):
+        # Phase A 게이트: 권위 스냅샷 dirty/stale → 실행 지시만 보류(신호는 유효)
+        parts.append(
+            f"  · ⚠️ 비중·적립 지시 **보류** — {accu.get('reason', '권위 스냅샷 미갱신')} "
+            f"(레짐·경보·신호 판정은 유효, 현재 보유 의존 실행 지시만 보류)")
 
     # Phase 18-③ — 경기 사이클 국면 (정보성, 매매 연결 ❌)
     try:
