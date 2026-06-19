@@ -615,14 +615,14 @@ if is_tab5:
     try:
         con = get_connection()
 
-        cur = con.execute("""
-            SELECT ticker,
-                   SUM(CASE WHEN action='BUY'  THEN quantity ELSE 0 END) -
-                   SUM(CASE WHEN action='SELL' THEN quantity ELSE 0 END) AS net_qty,
-                   AVG(CASE WHEN action='BUY'  THEN price ELSE NULL END) AS avg_buy
-            FROM trades GROUP BY ticker
-        """)
-        holdings_raw = cur.fetchall()
+        # Phase B: FIFO 단일 진실(position_ledger) — 단순평균/청산미초기화 정정. CASH 분리.
+        from analyzers.position_ledger import build_positions as _bp
+        _tr = con.execute(
+            "SELECT rowid, date, action, ticker, quantity, price FROM trades").fetchall()
+        _res = _bp([{"id": r[0], "date": r[1], "action": r[2], "ticker": r[3],
+                     "quantity": r[4], "price": r[5]} for r in _tr])
+        holdings_raw = [(tk, p.quantity, p.avg_cost_usd)
+                        for tk, p in _res.positions.items() if p.quantity > 1e-9]
 
         cur2 = con.execute("""
             SELECT ticker, price FROM portfolio_etf

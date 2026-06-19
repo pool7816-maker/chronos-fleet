@@ -1660,18 +1660,16 @@ def _judge_tlh_opportunity(qqq_mdd: float | None) -> dict:
     # ── 데이터 로드: 보유 평단(trades) + 현재가(portfolio_etf) + 환율 ─────
     try:
         with get_connection() as con:
-            # 티커별 보유 수량 및 평단 (매수 가중 평균, CASH 제외)
-            cur = con.execute("""
-                SELECT ticker,
-                       SUM(CASE WHEN action='BUY'  THEN quantity ELSE 0 END) -
-                       SUM(CASE WHEN action='SELL' THEN quantity ELSE 0 END) AS net_qty,
-                       SUM(CASE WHEN action='BUY'  THEN quantity * price ELSE 0 END) /
-                       NULLIF(SUM(CASE WHEN action='BUY' THEN quantity ELSE 0 END), 0) AS avg_buy_usd
-                  FROM trades
-                 WHERE ticker != 'CASH'
-              GROUP BY ticker
-            """)
-            holdings = cur.fetchall()
+            # 티커별 보유 수량·평단 (Phase B: FIFO 단일 진실 — position_ledger.
+            # 청산 후 원가 미초기화/모듈 불일치 정정. CASH 는 엔진이 분리.)
+            from analyzers.position_ledger import build_positions
+            _tr = con.execute(
+                "SELECT rowid, date, action, ticker, quantity, price FROM trades").fetchall()
+            _res = build_positions([{"id": r[0], "date": r[1], "action": r[2],
+                                     "ticker": r[3], "quantity": r[4], "price": r[5]}
+                                    for r in _tr])
+            holdings = [(tk, p.quantity, p.avg_cost_usd)
+                        for tk, p in _res.positions.items() if p.quantity > 1e-9]
 
             # 최신 portfolio_etf 가격
             cur = con.execute("""

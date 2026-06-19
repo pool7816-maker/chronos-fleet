@@ -55,14 +55,15 @@ def _action_label(ticker: str, current_pct: float, target_pct: float) -> str:
 def _load_holdings_and_prices():
     try:
         con = get_connection()
-        holdings_raw = pd.read_sql_query("""
-            SELECT ticker,
-                   SUM(CASE WHEN action='BUY'  THEN quantity ELSE 0 END) -
-                   SUM(CASE WHEN action='SELL' THEN quantity ELSE 0 END) AS net_qty,
-                   SUM(CASE WHEN action='BUY'  THEN quantity * price ELSE 0 END) /
-                   NULLIF(SUM(CASE WHEN action='BUY' THEN quantity ELSE 0 END), 0) AS avg_buy_usd
-            FROM trades WHERE ticker != 'CASH' GROUP BY ticker
-        """, con)
+        # Phase B: FIFO 단일 진실(position_ledger) — 청산미초기화/모듈 불일치 정정.
+        from analyzers.position_ledger import build_positions as _bp
+        _tr = pd.read_sql_query(
+            "SELECT rowid AS id, date, action, ticker, quantity, price FROM trades", con)
+        _res = _bp(_tr.to_dict("records"))
+        holdings_raw = pd.DataFrame(
+            [(tk, p.quantity, p.avg_cost_usd) for tk, p in _res.positions.items()
+             if p.quantity > 1e-9],
+            columns=["ticker", "net_qty", "avg_buy_usd"])
         etf_data = pd.read_sql_query("""
             SELECT ticker, price, ret_1m, ret_3m, ret_6m, mdd_52w
             FROM portfolio_etf WHERE date = (SELECT MAX(date) FROM portfolio_etf)

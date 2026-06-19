@@ -33,30 +33,20 @@ from config import PORTFOLIO_TICKERS
 
 def _get_trades_aggregated(con, as_of_date: str | None = None) -> list[tuple]:
     """
-    trades 테이블에서 ticker 별 (net_qty, avg_buy_price) 집계.
-    as_of_date 가 주어지면 그 이전 거래만 (회고 모드).
+    trades 테이블 → ticker 별 (net_qty, avg_buy_price) **FIFO** 집계
+    (Phase B: position_ledger 단일 진실 — 단순평균/청산미초기화 버그 정정). CASH 제외.
 
     Returns:
-        [(ticker, net_qty, avg_buy_price), ...]
+        [(ticker, net_qty, avg_cost_usd), ...]  (보유 수량>0 만)
     """
-    if as_of_date:
-        cur = con.execute("""
-            SELECT ticker,
-                   SUM(CASE WHEN action='BUY'  THEN quantity ELSE 0 END) -
-                   SUM(CASE WHEN action='SELL' THEN quantity ELSE 0 END) AS net_qty,
-                   AVG(CASE WHEN action='BUY'  THEN price ELSE NULL END) AS avg_buy
-            FROM trades WHERE date <= ?
-            GROUP BY ticker
-        """, (as_of_date,))
-    else:
-        cur = con.execute("""
-            SELECT ticker,
-                   SUM(CASE WHEN action='BUY'  THEN quantity ELSE 0 END) -
-                   SUM(CASE WHEN action='SELL' THEN quantity ELSE 0 END) AS net_qty,
-                   AVG(CASE WHEN action='BUY'  THEN price ELSE NULL END) AS avg_buy
-            FROM trades GROUP BY ticker
-        """)
-    return cur.fetchall()
+    from analyzers.position_ledger import build_positions
+    rows = con.execute(
+        "SELECT rowid, date, action, ticker, quantity, price FROM trades").fetchall()
+    trades = [{"id": r[0], "date": r[1], "action": r[2], "ticker": r[3],
+               "quantity": r[4], "price": r[5]} for r in rows]
+    res = build_positions(trades, as_of_date=as_of_date)
+    return [(tk, p.quantity, p.avg_cost_usd)
+            for tk, p in res.positions.items() if p.quantity > 1e-9]
 
 
 def _get_current_prices(con, target_date: str) -> dict[str, float]:
