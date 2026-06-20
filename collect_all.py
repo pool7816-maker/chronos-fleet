@@ -12,7 +12,6 @@
 # ══════════════════════════════════════════════════════════════════════
 
 import sys
-import shutil
 import os
 import pytz
 from datetime import datetime
@@ -36,26 +35,47 @@ from config                 import TIMEZONE
 
 
 def _backup_db(today: str) -> None:
-    """
-    DB를 구글 드라이브 backup/ 폴더에 날짜별로 복사하고 30일 초과분을 삭제합니다.
-    """
-    backup_dir = os.path.join(os.path.dirname(DB_PATH), "backup")
-    os.makedirs(backup_dir, exist_ok=True)
-    dest = os.path.join(backup_dir, f"chronos_{today}.db")
-    try:
-        shutil.copy2(DB_PATH, dest)
-        print(f"  [백업] {dest}")
+    """수집 **첫 쓰기 전** 안전 백업(G-2a).
 
-        # 30일 초과 백업 파일 삭제
-        cutoff = sorted([
-            f for f in os.listdir(backup_dir)
-            if f.startswith("chronos_") and f.endswith(".db")
-        ])
-        for old in cutoff[:-30]:
-            os.remove(os.path.join(backup_dir, old))
-            print(f"  [백업 정리] {old} 삭제")
+    - `backup_db.backup_db()` (sqlite backup API) 로 통일 — 실행 중 쓰기에도 일관된
+      스냅샷. `backups/` 단일 경로(기존 `shutil.copy2` → `backup/` 폐기).
+    - 백업 직후 **PRAGMA integrity_check** — 손상 DB 위에 새 데이터를 쌓지 않는다.
+
+    실패 분기:
+      · 백업 폴더 '쓰기' 실패 → config.BACKUP_FAILURE_ABORT 에 따라 중단/계속.
+      · DB 읽기/integrity_check 실패 → **항상 즉시 중단**(SystemExit).
+    """
+    from backup_db import backup_db as _backup_api
+
+    # 1) sqlite backup API (backups/ 통일, ~30일분 보관 = 60개 ≈ 2회/일×30일)
+    try:
+        dest = _backup_api(keep=60)
+        if dest:
+            print(f"  [백업] {dest} (sqlite backup API)")
     except Exception as e:
-        print(f"  [백업 실패] {e}")
+        print(f"  [백업 실패] 폴더 쓰기 실패: {e}")
+        try:
+            from config import BACKUP_FAILURE_ABORT
+        except Exception:
+            BACKUP_FAILURE_ABORT = False
+        if BACKUP_FAILURE_ABORT:
+            print("  [백업] BACKUP_FAILURE_ABORT=True → 수집 중단")
+            raise SystemExit(1)
+        print("  [백업] BACKUP_FAILURE_ABORT=False → 백업 없이 계속")
+
+    # 2) 무결성 점검 — 손상 DB 위 수집 금지(즉시 중단)
+    try:
+        con = get_connection()
+        try:
+            row = con.execute("PRAGMA integrity_check").fetchone()
+        finally:
+            con.close()
+    except Exception as e:
+        print(f"  [백업 중단] DB 읽기 실패 — 수집 중단: {e}")
+        raise SystemExit(1)
+    if not row or str(row[0]).lower() != "ok":
+        print(f"  [백업 중단] integrity_check 실패({row[0] if row else None}) — 수집 중단")
+        raise SystemExit(1)
 
 
 def _export_csv(today: str) -> None:
@@ -514,6 +534,7 @@ def collect_all(save_to_db: bool = True) -> dict:
     if save_to_db:
         print(f"\n{'─'*40}")
         print("[DB 저장 시작]")
+        _backup_db(today)            # G-2a: 첫 쓰기 전 안전 백업 + 무결성 점검
         init_db()
         save_indicators(today, fred_data, yahoo_data, fg_data)
 
@@ -607,9 +628,7 @@ def collect_all(save_to_db: bool = True) -> dict:
     else:
         print("\n[--dry 모드: DB 저장 생략]")
 
-    # ── 8. DB 자동 백업 (30일 보관) ──────────────
-    if save_to_db:
-        _backup_db(today)
+    # ── 8. (백업은 7번 첫 쓰기 전으로 이동 — G-2a) ──
 
     # ── 9. CSV 자동 내보내기 ──────────────────────
     if save_to_db:
