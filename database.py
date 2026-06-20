@@ -203,10 +203,12 @@ def save_indicators(date_str, fred_data, yahoo_data, fg_data):
 
         conn.commit()
         print(f"✅ 시장 지표 저장: {date_str} ({len(rows)}개)")
+        return len(rows)                 # G: 저장 행수 반환(파이프라인 결과)
     except Exception as e:
         try: conn.rollback()
         except Exception: pass
         print(f"❌ 시장 지표 저장 실패: {e}")
+        raise                            # G: 예외 전파(삼키지 않음 — critical 실패 감지)
     finally:
         conn.close()
 
@@ -241,10 +243,12 @@ def save_portfolio(date_str, portfolio_data):
 
         conn.commit()
         print(f"✅ 포트폴리오 저장: {date_str} ({len(portfolio_data)}개)")
+        return len(portfolio_data)       # G: 저장 행수 반환
     except Exception as e:
         try: conn.rollback()
         except Exception: pass
         print(f"❌ 포트폴리오 저장 실패: {e}")
+        raise                            # G: 예외 전파(ETF 저장 실패 → 의존 단계 skip)
     finally:
         conn.close()
 
@@ -296,10 +300,12 @@ def save_qqq_sma(date_str, sma_data):
         ))
         conn.commit()
         print(f"✅ QQQ SMA 저장: {date_str}")
+        return 1                          # G: 저장 행수 반환
     except Exception as e:
         try: conn.rollback()
         except Exception: pass
         print(f"❌ QQQ SMA 저장 실패: {e}")
+        raise                             # G: 예외 전파
     finally:
         conn.close()
 

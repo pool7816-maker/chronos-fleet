@@ -13,7 +13,9 @@
 
 import sys
 import os
+import json
 import pytz
+from dataclasses import dataclass, field, asdict
 from datetime import datetime
 
 from collectors.fred        import fetch_all as fred_fetch_all
@@ -32,6 +34,62 @@ from database import (
 )
 from analyzers.sma          import check_qqq_sma
 from config                 import TIMEZONE
+
+
+# ──────────────────────────────────────────────
+# G: 수집 파이프라인 단계 결과 (명시적 성공/실패 — 거짓 성공 종료 차단)
+# ──────────────────────────────────────────────
+@dataclass
+class StageResult:
+    name: str
+    status: str            # ok | degraded | failed | skipped
+    critical: bool
+    rows_written: int = 0
+    error: str | None = None
+
+
+@dataclass
+class CollectResult:
+    stages: list = field(default_factory=list)
+
+    def run(self, name: str, critical: bool, fn) -> "StageResult":
+        """단계 실행 → StageResult 기록. 예외는 failed 로 잡되 파이프라인은 계속
+        (critical 실패는 ok=False 로 최종 exit code 에 반영)."""
+        try:
+            rows = fn()
+            sr = StageResult(name, "ok", critical, int(rows or 0))
+        except Exception as e:
+            sr = StageResult(name, "failed", critical, 0, str(e))
+            print(f"❌ [{name}] 실패: {e}")
+        self.stages.append(sr)
+        return sr
+
+    def skip(self, name: str, critical: bool, reason: str) -> "StageResult":
+        sr = StageResult(name, "skipped", critical, 0, reason)
+        self.stages.append(sr)
+        print(f"⏭️  [{name}] skip — {reason}")
+        return sr
+
+    @property
+    def ok(self) -> bool:
+        """critical 단계가 하나라도 failed/skipped 면 비정상."""
+        return not any(s.critical and s.status in ("failed", "skipped")
+                       for s in self.stages)
+
+
+def _write_run_log(today: str, result: "CollectResult") -> None:
+    """단계별 결과를 logs/collect_runs/<ts>.json 에 기록 (DB 장애도 남김 — 테이블 보류)."""
+    try:
+        log_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                               "logs", "collect_runs")
+        os.makedirs(log_dir, exist_ok=True)
+        ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+        payload = {"date": today, "ok": result.ok,
+                   "stages": [asdict(s) for s in result.stages]}
+        with open(os.path.join(log_dir, f"{ts}.json"), "w", encoding="utf-8") as f:
+            json.dump(payload, f, ensure_ascii=False, indent=2)
+    except Exception as e:
+        print(f"  [collect_run 로그 기록 실패] {e}")
 
 
 def _backup_db(today: str) -> None:
@@ -531,12 +589,15 @@ def collect_all(save_to_db: bool = True) -> dict:
         print(f"  [QQQ_MDD_3Y] 계산 실패: {_e3y}")
 
     # ── 7. DB 저장 ────────────────────────────────
+    collect_ok = True
     if save_to_db:
         print(f"\n{'─'*40}")
         print("[DB 저장 시작]")
         _backup_db(today)            # G-2a: 첫 쓰기 전 안전 백업 + 무결성 점검
         init_db()
-        save_indicators(today, fred_data, yahoo_data, fg_data)
+        _cr = CollectResult()        # G: 단계별 명시적 성공/실패
+        _cr.run("indicators", critical=True,
+                fn=lambda: save_indicators(today, fred_data, yahoo_data, fg_data))
 
         # Phase 18-② — FRED 관측일 기준 이력 UPSERT (cycle_phase 월간 추세용)
         if cycle_history_rows:
@@ -569,10 +630,13 @@ def collect_all(save_to_db: bool = True) -> dict:
             con.commit()
             con.close()
 
-        save_portfolio(today, portfolio_data)
-        save_put_call(today, cboe_data)
-        save_qqq_sma(today, sma_data)
-        print("[DB 저장 완료]")
+        _etf = _cr.run("portfolio_etf", critical=True,
+                       fn=lambda: save_portfolio(today, portfolio_data))
+        save_put_call(today, cboe_data)         # optional — 기존 swallow 유지
+        _cr.run("qqq_sma", critical=False,
+                fn=lambda: save_qqq_sma(today, sma_data))
+        _etf_ok = (_etf.status == "ok")
+        print("[DB 저장 완료]" if _cr.ok else "[DB 저장 일부 실패]")
 
         # ── v4.8 Phase 8-⑥ 4분면 좌표 일별 스냅샷 자동 저장 ──
         try:
@@ -587,11 +651,15 @@ def collect_all(save_to_db: bool = True) -> dict:
 
         # ── v2026.05.01 Phase 10-B 함대 상태 자동 스냅샷 ──
         # trades 역산 + portfolio_etf 가격 → portfolio_daily_state 일별 INSERT
-        try:
+        # G: ETF 저장 실패 시 가격 없이 스냅샷하면 stale/오류 → dependency_failed skip.
+        def _do_snapshot():
             from analyzers.portfolio_state import auto_snapshot_portfolio_state
-            auto_snapshot_portfolio_state(today, verbose=True)
-        except Exception as _e:
-            print(f"  ⚠️ 함대 상태 스냅샷 실패: {_e}")
+            res = auto_snapshot_portfolio_state(today, verbose=True)
+            return res.get("saved", 0)
+        if _etf_ok:
+            _cr.run("portfolio_snapshot", critical=True, fn=_do_snapshot)
+        else:
+            _cr.skip("portfolio_snapshot", critical=True, reason="dependency_failed: portfolio_etf")
 
         # ── v2026.06.13 레짐 권위 저장 (스케줄러가 영속 — UI 비의존) ──
         # 기존엔 대시보드 run_regime(save=True) 가 매 rerun 마다 regime_log/
@@ -599,18 +667,21 @@ def collect_all(save_to_db: bool = True) -> dict:
         # (b) 대시보드 안 연 날 regime_log 결손(gear_state 사이클 이력 갭).
         # 이제 스케줄러(09/15시)가 권위 저장 → 대시보드는 evaluate_regime(읽기).
         # market_indicators/portfolio_etf/holdings 가 위에서 모두 저장된 뒤 실행.
-        try:
+        # G: ETF 실패 시 regime 도 stale 가격 위 판정 → dependency_failed skip.
+        def _do_regime():
             from analyzers.regime import run_regime as _run_regime
             print(f"\n[레짐 판정 저장]")
             _rg = _run_regime(save=True)
-            # v2026.06.17 Phase A: save_ok 확인 — 저장 실패를 'success' 로 오보 금지
             if _rg.get("save_ok"):
                 print(f"  ✅ regime_log 저장 — {_rg.get('label', '?')} "
                       f"(priority {_rg.get('priority')})")
-            else:
-                print(f"  ❌ regime_log 저장 실패 — DB 락/오류 ([regime] 로그 확인)")
-        except Exception as _e:
-            print(f"  ⚠️ 레짐 판정 저장 실패: {_e}")
+                return 1
+            # save_ok=False → critical 실패로 전파(예외)해 exit code 반영
+            raise RuntimeError("regime_log 저장 실패 — DB 락/오류 ([regime] 로그 확인)")
+        if _etf_ok:
+            _cr.run("regime", critical=True, fn=_do_regime)
+        else:
+            _cr.skip("regime", critical=True, reason="dependency_failed: portfolio_etf")
 
         # ── v2026.05.01 Phase 9-③ 누적 문서 자동 재생성 ──
         # period_document(주/월/분기/연간) 자동 갱신
@@ -625,6 +696,14 @@ def collect_all(save_to_db: bool = True) -> dict:
                   f"/Q{len(out['quarterly'])}/Y{len(out['yearly'])})")
         except Exception as _e:
             print(f"  ⚠️ 누적 문서 재생성 실패: {_e}")
+
+        # G: 단계 결과 로그 + 최종 성공/실패 판정(critical failed/skipped → 비정상)
+        _write_run_log(today, _cr)
+        collect_ok = _cr.ok
+        if not collect_ok:
+            _bad = [f"{s.name}({s.status})" for s in _cr.stages
+                    if s.critical and s.status in ("failed", "skipped")]
+            print(f"\n⚠️ critical 단계 실패/skip: {_bad}")
     else:
         print("\n[--dry 모드: DB 저장 생략]")
 
@@ -635,18 +714,19 @@ def collect_all(save_to_db: bool = True) -> dict:
         _export_csv(today)
 
     print(f"\n{'═'*60}")
-    print("수집 완료")
+    print("수집 완료" if collect_ok else "수집 완료 — ⚠️ critical 단계 실패(비정상 종료)")
     print(f"{'═'*60}")
 
     # 전체 수집 결과를 하나로 합쳐서 반환
     return {
-        "date":      today,
-        "fred":      fred_data,
-        "yahoo":     yahoo_data,
-        "portfolio": portfolio_data,
-        "cboe":      cboe_data,
-        "fg":        fg_data,
-        "sma":       sma_data,
+        "date":       today,
+        "fred":       fred_data,
+        "yahoo":      yahoo_data,
+        "portfolio":  portfolio_data,
+        "cboe":       cboe_data,
+        "fg":         fg_data,
+        "sma":        sma_data,
+        "collect_ok": collect_ok,        # G: critical 성공 여부(exit code 근거)
     }
 
 
@@ -654,4 +734,7 @@ def collect_all(save_to_db: bool = True) -> dict:
 if __name__ == "__main__":
     # --dry 옵션: 수집만 하고 DB 저장 안 함
     dry_run = "--dry" in sys.argv
-    collect_all(save_to_db=not dry_run)
+    _res = collect_all(save_to_db=not dry_run)
+    # G: critical 단계 실패 시 비정상 종료 → run_collect.bat 가 exit code 보존 →
+    #    작업 스케줄러가 '실패'로 기록(거짓 성공 차단).
+    sys.exit(0 if _res.get("collect_ok", True) else 1)

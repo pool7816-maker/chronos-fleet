@@ -11,4 +11,7 @@ if exist venv\Scripts\activate.bat (
 
 rem ── stdout/stderr 를 로그에 함께 기록 (실패 원인 추적용) ──
 python -X utf8 collect_all.py >> logs\collect_log.txt 2>&1
-echo %date% %time% 수집 완료 (exit=%errorlevel%) >> logs\collect_log.txt
+rem ── G: Python exit code 보존 → 작업 스케줄러가 critical 실패를 '실패'로 기록 ──
+set RC=%errorlevel%
+echo %date% %time% 수집 종료 (exit=%RC%) >> logs\collect_log.txt
+exit /b %RC%

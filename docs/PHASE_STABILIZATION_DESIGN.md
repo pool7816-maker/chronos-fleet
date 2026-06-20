@@ -51,7 +51,14 @@ revision 은 **단일 SQLite 파일 내** 동시성만 보장. Google Drive 의 
   · **보정**: "NULL price_asof=검증미완료" strict 모드는 **COALESCE(price_asof,date)**
     로 완화(구행 churn 회피 — date 폴백). price_asof 가 있으면 stale 적발은 그대로 작동
     (today 날짜 + 과거 asof = 캐시 stale 포착).
-- ⬜ G / F / F-2a / F-2b / H
+- ✅ **G**(v2026.06.20): `save_indicators/save_portfolio/save_qqq_sma` 행수 반환 +
+  예외 전파(삼킴 제거). `StageResult(ok/degraded/failed/skipped)`/`CollectResult` —
+  critical(indicators·ETF·snapshot·regime) failed/skipped → `collect_ok=False` →
+  `sys.exit(1)`. **ETF 실패 → snapshot·regime dependency_failed skip**. regime
+  save_ok=False 도 critical 실패로 전파. `run_collect.bat exit /b %RC%`.
+  단계 이력 `logs/collect_runs/*.json`(collection_run 테이블 보류). 회귀 8종
+  (test_collect_pipeline). 314→322.
+- ⬜ F / F-2a / F-2b / H
 
 ### G-2a — 백업 통일 (최우선, 마이그 전 안전망)
 - `collect_all._backup_db` 의 `shutil.copy2` 제거 → **`backup_db.backup_db()`**(sqlite
