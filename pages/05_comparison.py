@@ -69,10 +69,11 @@ def _load_holdings_and_prices():
             SELECT ticker, price, ret_1m, ret_3m, ret_6m, mdd_52w
             FROM portfolio_etf WHERE date = (SELECT MAX(date) FROM portfolio_etf)
         """, con)
-        holdings_pct = pd.read_sql_query("""
-            SELECT ticker, weight_pct FROM portfolio_holdings
-            WHERE date = (SELECT MAX(date) FROM portfolio_holdings)
-        """, con)
+        # Phase E 불변식2: portfolio_holdings MAX(date) 직접 조회 폐기 → 권위 스냅샷
+        from database import load_authoritative_portfolio_snapshot
+        holdings_pct = pd.DataFrame(
+            list((load_authoritative_portfolio_snapshot().get("holdings") or {}).items()),
+            columns=["ticker", "weight_pct"])
         cash_raw = pd.read_sql_query("""
             SELECT
                 SUM(CASE WHEN action='BUY'  THEN quantity ELSE 0 END) -

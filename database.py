@@ -1630,26 +1630,55 @@ def record_snapshot_attempt(date_str: str, status: str,
 
 
 def load_authoritative_portfolio_snapshot() -> dict:
-    """가장 최근 **complete 발행** 스냅샷(holdings + 상태) 반환. 없으면 found=False.
-    목표 비중으로 위장하지 않는다 — 데이터 없으면 빈 holdings + found=False.
+    """가장 최근 **complete 발행** 스냅샷(holdings + daily_rows + 상태) 반환.
+
+    Phase E: 단일 권위 조회 API. **발행(published)과 최신 시도(latest_attempt)를 분리** —
+    D 일 complete 후 D+1 일 partial 실패도 화면에 노출. 목표 비중 위장 금지(없으면
+    found=False + 빈 holdings). price_asof 는 E-2(meta 컬럼) 후 채움 — 현재 None.
+
+    Returns dict: found / date / status / dirty / row_count / holdings / daily_rows /
+        price_asof / integrity_ok / published_status / latest_attempt_status
     """
     con = get_connection()
     try:
-        # published_at IS NOT NULL = complete 발행 이력 존재 (last attempt 가 partial
-        # 이어도 직전 complete 데이터는 보존됨 — status 가 아니라 published_at 로 판별).
-        row = con.execute(
-            "SELECT date, published_at, dirty_since FROM portfolio_snapshot_meta "
+        # 발행: published_at IS NOT NULL = complete 발행 이력 (last attempt 가 partial
+        # 이어도 직전 complete 데이터는 보존 — published_at 로 판별).
+        pub = con.execute(
+            "SELECT date, published_at, dirty_since, published_row_count, status "
+            "FROM portfolio_snapshot_meta "
             "WHERE published_at IS NOT NULL ORDER BY date DESC LIMIT 1").fetchone()
-        if not row:
-            return {"found": False, "date": None, "status": None,
-                    "dirty": False, "holdings": {}}
-        date_str, pub_at, dirty_since = row
+        # 최신 시도(발행 여부 무관) — D+1 partial 노출용.
+        att = con.execute(
+            "SELECT status FROM portfolio_snapshot_meta "
+            "WHERE last_attempt_at IS NOT NULL "
+            "ORDER BY last_attempt_at DESC, date DESC LIMIT 1").fetchone()
+        latest_attempt_status = att[0] if att else None
+
+        if not pub:
+            return {"found": False, "date": None, "status": None, "dirty": False,
+                    "row_count": 0, "holdings": {}, "daily_rows": [],
+                    "price_asof": None, "integrity_ok": True,
+                    "published_status": None,
+                    "latest_attempt_status": latest_attempt_status}
+
+        date_str, pub_at, dirty_since, pub_rowcount, pub_status = pub
         holdings = {r[0]: r[1] for r in con.execute(
             "SELECT ticker, weight_pct FROM portfolio_holdings WHERE date=?",
             (date_str,)).fetchall() if r[1] is not None and r[1] == r[1]}
+        daily_rows = [dict(zip(_PDS_COLS, r)) for r in con.execute(
+            f"SELECT {','.join(_PDS_COLS)} FROM portfolio_daily_state WHERE date=? "
+            "ORDER BY weight_pct DESC", (date_str,)).fetchall()]
+        # 행 정합: 메타 행수 == 실제 daily 행수, 그리고 daily·holdings 둘 다 있으면 집합 일치.
+        daily_tickers = {r["ticker"] for r in daily_rows}
+        integrity_ok = ((pub_rowcount or 0) == len(daily_rows)) and (
+            not daily_rows or not holdings or daily_tickers == set(holdings))
         return {"found": True, "date": date_str, "status": "complete",
                 "dirty": dirty_since is not None, "published_at": pub_at,
-                "holdings": holdings}
+                "row_count": len(daily_rows), "holdings": holdings,
+                "daily_rows": daily_rows, "price_asof": None,
+                "integrity_ok": integrity_ok,
+                "published_status": pub_status,
+                "latest_attempt_status": latest_attempt_status}
     finally:
         con.close()
 
@@ -1730,8 +1759,10 @@ def get_latest_portfolio_state(date_str: str | None = None) -> list[dict]:
         if date_str:
             target_d = date_str
         else:
-            r = con.execute("SELECT MAX(date) FROM portfolio_daily_state").fetchone()
-            target_d = r[0] if r and r[0] else None
+            # Phase E 불변식2: 데이터 테이블 MAX(date) 금지 → 권위 메타 날짜.
+            # (전량 매도 시 빈 권위날짜의 0행을 반환해 과거 보유 부활 차단)
+            auth = load_authoritative_portfolio_snapshot()
+            target_d = auth["date"] if auth.get("found") else None
         if not target_d:
             return []
         rows = con.execute(

@@ -1306,15 +1306,15 @@ with tab_now:
                          and it.get("ticker") not in ("ALL", "방어자산", "수익권자산", "SEMI")]
         if _sell_tickers:
             _pnl_parts = []
-            with sqlite3.connect(DB_PATH) as _c:
-                for _t in _sell_tickers:
-                    _r = _c.execute(
-                        "SELECT pnl_usd, pnl_pct FROM portfolio_daily_state "
-                        "WHERE ticker=? AND date=(SELECT MAX(date) FROM portfolio_daily_state)",
-                        (_t,)).fetchone()
-                    if _r and _r[0] is not None:
-                        # \$ 이스케이프 — SELL 2건 이상이면 $ 쌍이 LaTeX 로 깨짐
-                        _pnl_parts.append(f"{_t} \\${_r[0]:+,.0f} ({_r[1]:+.1f}%)")
+            # Phase E 불변식2: portfolio_daily_state MAX(date) → 권위 스냅샷 daily_rows
+            from database import load_authoritative_portfolio_snapshot as _lap
+            _auth_rows = {r["ticker"]: r for r in _lap().get("daily_rows", [])}
+            for _t in _sell_tickers:
+                _r = _auth_rows.get(_t)
+                if _r and _r.get("pnl_usd") is not None:
+                    # \$ 이스케이프 — SELL 2건 이상이면 $ 쌍이 LaTeX 로 깨짐
+                    _pnl_parts.append(
+                        f"{_t} \\${_r['pnl_usd']:+,.0f} ({(_r.get('pnl_pct') or 0):+.1f}%)")
             if _pnl_parts:
                 _ctx_lines.append("🧾 SELL 예상 실현손익(전량 기준): "
                                   + " / ".join(_pnl_parts))
@@ -1580,12 +1580,10 @@ with tab_now:
         st.subheader("💣 딥바이 탄약")
         try:
             con = sqlite3.connect(DB_PATH)
-            cur = con.execute("""
-                SELECT ticker, weight_pct FROM portfolio_holdings
-                WHERE date = (SELECT MAX(date) FROM portfolio_holdings)
-                AND ticker IN ('EDV','SGOV','KMLM','CTA')
-            """)
-            ammo = {r[0]: r[1] for r in cur.fetchall()}
+            # Phase E 불변식2: portfolio_holdings MAX(date) → 권위 스냅샷 holdings
+            from database import load_authoritative_portfolio_snapshot as _lap
+            _hold = _lap().get("holdings") or {}
+            ammo = {t: _hold[t] for t in ('EDV', 'SGOV', 'KMLM', 'CTA') if t in _hold}
 
             # SGOV 통합 풀 = SGOV 수량 + 달러 현금(CASH) 잔고
             cur2 = con.execute("""

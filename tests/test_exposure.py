@@ -37,10 +37,12 @@ def test_exposure_empty():
 
 
 def test_exposure_includes_dollar_cash(temp_db):
-    """v2026.06.12: 달러현금(trades CASH)이 분모·탄약에 포함."""
-    temp_db.add_daily_state("2026-06-12", [
-        {"ticker": "QLD", "weight_pct": 100.0, "market_value_usd": 9000.0},
-    ])
+    """v2026.06.12: 달러현금(trades CASH)이 분모·탄약에 포함.
+    Phase E: 권위 스냅샷 경로 — add_daily_state 직접 대신 publish 로 메타 동반 발행."""
+    import database as db
+    db.publish_portfolio_snapshot("2026-06-12",
+        [{"ticker": "QLD", "weight_pct": 100.0, "market_value_usd": 9000.0}],
+        [{"ticker": "QLD", "weight_pct": 100.0}])
     with temp_db.conn() as c:
         c.execute("INSERT INTO trades(date,ticker,action,quantity) "
                   "VALUES('2026-06-01','CASH','BUY',1000.0)")

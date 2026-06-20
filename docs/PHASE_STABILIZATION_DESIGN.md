@@ -37,7 +37,11 @@ revision 은 **단일 SQLite 파일 내** 동시성만 보장. Google Drive 의 
 - ✅ **G-2a**(v2026.06.20): `shutil.copy2`→`backup_db.backup_db()`(sqlite API) 통일 +
   첫 쓰기 전 호출 + `PRAGMA integrity_check`(실패 즉시 중단) + `BACKUP_FAILURE_ABORT`
   (폴더쓰기 실패만 적용) + `backups/` 단일 경로. 회귀 7종(test_backup_unify). 297→304.
-- ⬜ E / E-2 / G / F / F-2a / F-2b / H
+- ✅ **E**(v2026.06.20): `load_authoritative_portfolio_snapshot` 확장(발행/시도 분리 +
+  daily_rows + row_count + integrity_ok). MAX(date) 소비처 **6곳** 권위날짜 라우팅
+  (get_latest_portfolio_state·exposure·07·05·대시보드 2곳). 회귀 5종
+  (test_authority_query_api). 304→309.
+- ⬜ E-2 / G / F / F-2a / F-2b / H
 
 ### G-2a — 백업 통일 (최우선, 마이그 전 안전망)
 - `collect_all._backup_db` 의 `shutil.copy2` 제거 → **`backup_db.backup_db()`**(sqlite

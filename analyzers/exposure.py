@@ -19,21 +19,22 @@ from config import EXPOSURE_FACTORS
 
 
 def _load_latest_market_values() -> tuple[dict, str | None]:
-    """portfolio_daily_state 최신일 평가액 {ticker: mv_usd} + 기준일."""
-    con = get_connection()
+    """권위 스냅샷 평가액 {ticker: mv_usd} + 기준일.
+
+    Phase E 불변식2: portfolio_daily_state MAX(date) 직접 조회 폐기 →
+    load_authoritative_portfolio_snapshot 의 daily_rows(전량 매도 시 빈 결과).
+    """
+    from database import load_authoritative_portfolio_snapshot
     try:
-        rows = con.execute("""
-            SELECT ticker, market_value_usd FROM portfolio_daily_state
-            WHERE date = (SELECT MAX(date) FROM portfolio_daily_state)
-              AND market_value_usd IS NOT NULL
-        """).fetchall()
-        d = con.execute(
-            "SELECT MAX(date) FROM portfolio_daily_state").fetchone()
+        auth = load_authoritative_portfolio_snapshot()
     except Exception:
         return {}, None
-    finally:
-        con.close()
-    return {t: float(v) for t, v in rows}, (d[0] if d else None)
+    if not auth.get("found"):
+        return {}, None
+    mv = {r["ticker"]: float(r["market_value_usd"])
+          for r in auth.get("daily_rows", [])
+          if r.get("market_value_usd") is not None}
+    return mv, auth.get("date")
 
 
 def _load_cash_usd() -> float:

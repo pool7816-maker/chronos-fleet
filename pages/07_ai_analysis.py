@@ -194,17 +194,16 @@ def _get_latest_indicators() -> dict:
 
 
 def _get_portfolio_status() -> dict:
-    """portfolio_holdings + portfolio_etf에서 현재 상태 반환."""
-    try:
-        con = get_connection()
-        holdings = {}
-        rows = con.execute("""
-            SELECT ticker, weight_pct FROM portfolio_holdings
-            WHERE date = (SELECT MAX(date) FROM portfolio_holdings)
-        """).fetchall()
-        for r in rows:
-            holdings[r[0]] = r[1]
+    """권위 스냅샷 holdings + portfolio_etf 수익률 반환.
 
+    Phase E 불변식2: portfolio_holdings MAX(date) 직접 조회 폐기 →
+    load_authoritative_portfolio_snapshot (전량 매도 시 빈 holdings).
+    """
+    try:
+        from database import load_authoritative_portfolio_snapshot
+        holdings = dict(load_authoritative_portfolio_snapshot().get("holdings") or {})
+
+        con = get_connection()
         etf_rets = {}
         rows2 = con.execute("""
             SELECT ticker, ret_1m, ret_3m, mdd_52w
