@@ -21,7 +21,7 @@ def test_satellite_price_saved_to_portfolio_etf(temp_db, monkeypatch):
     import database
     monkeypatch.setattr(ps, "get_connection", database.get_connection)
     # 위성 AMD (config 코어 아님) 가짜 가격 주입
-    monkeypatch.setattr(ps, "_get_yfinance_price", lambda t: 200.0)
+    monkeypatch.setattr(ps, "_get_yfinance_price", lambda t: (200.0, "2026-05-08"))
 
     _seed_trade(db=temp_db, date_str="2026-05-08", ticker="AMD", qty=10, price=180.0)
 
@@ -41,7 +41,7 @@ def test_satellite_nan_price_skipped(temp_db, monkeypatch):
     import database
     monkeypatch.setattr(ps, "get_connection", database.get_connection)
     # nan 반환 위성
-    monkeypatch.setattr(ps, "_get_yfinance_price", lambda t: None)  # nan→None 후 동작
+    monkeypatch.setattr(ps, "_get_yfinance_price", lambda t: (None, None))  # nan→None 후 동작
     _seed_trade(db=temp_db, date_str="2026-05-08", ticker="NVDA", qty=10, price=200.0)
     ps.auto_snapshot_portfolio_state(target_date="2026-05-08", verbose=False)
     with temp_db.conn() as c:
@@ -82,10 +82,10 @@ def test_satellite_daily_ret_computed_next_day(temp_db, monkeypatch):
     _seed_trade(db=temp_db, date_str="2026-05-08", ticker="AMD", qty=10, price=180.0)
 
     # D1: 가격 200 저장
-    monkeypatch.setattr(ps, "_get_yfinance_price", lambda t: 200.0)
+    monkeypatch.setattr(ps, "_get_yfinance_price", lambda t: (200.0, "2026-05-08"))
     ps.auto_snapshot_portfolio_state(target_date="2026-05-08", verbose=False)
     # D2: 가격 210 → daily_ret = (210-200)/200 = +5%
-    monkeypatch.setattr(ps, "_get_yfinance_price", lambda t: 210.0)
+    monkeypatch.setattr(ps, "_get_yfinance_price", lambda t: (210.0, "2026-05-09"))
     ps.auto_snapshot_portfolio_state(target_date="2026-05-09", verbose=False)
 
     with temp_db.conn() as c:
@@ -101,7 +101,7 @@ def test_ticker_independent_new_satellite(temp_db, monkeypatch):
     """처음 보는 티커(NEWX)여도 코드 수정 없이 자동 위성 처리·저장."""
     import database
     monkeypatch.setattr(ps, "get_connection", database.get_connection)
-    monkeypatch.setattr(ps, "_get_yfinance_price", lambda t: 50.0)
+    monkeypatch.setattr(ps, "_get_yfinance_price", lambda t: (50.0, "2026-05-08"))
 
     _seed_trade(db=temp_db, date_str="2026-05-08", ticker="NEWX", qty=5, price=48.0)
     res = ps.auto_snapshot_portfolio_state(target_date="2026-05-08", verbose=False)

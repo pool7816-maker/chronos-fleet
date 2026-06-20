@@ -218,7 +218,9 @@ def fetch_portfolio(tickers: list | None = None) -> dict:
             print(f"  {ticker:6s}: ❌ nan — 수집 실패 처리")
             continue
         all_closes[ticker] = closes
-        results[ticker] = {"price": current}
+        # E-2: 실제 마지막 유효 종가일(dropna 후) — stale 캐시/수집 실패 적발용
+        results[ticker] = {"price": current,
+                           "price_asof": closes.index[-1].strftime("%Y-%m-%d")}
 
         # 기간별 수익률 (1개월=21 거래일, 3개월=63 거래일, 6개월=126 거래일)
         for days, label in [(21, "ret_1M"), (63, "ret_3M"), (126, "ret_6M")]:

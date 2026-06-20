@@ -225,8 +225,8 @@ def save_portfolio(date_str, portfolio_data):
                     (date, ticker, price, ret_1m, ret_3m, ret_6m,
                      sma20, sma20_st, sma60, sma60_st,
                      sma120, sma120_st, sma200, sma200_st,
-                     corr_21d, corr_63d, corr_252d, mdd_52w)
-                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                     corr_21d, corr_63d, corr_252d, mdd_52w, price_asof)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
             """, (
                 date_str, ticker,
                 d.get("price"),
@@ -236,7 +236,7 @@ def save_portfolio(date_str, portfolio_data):
                 d.get("sma120"), d.get("sma120_status"),
                 d.get("sma200"), d.get("sma200_status"),
                 d.get("corr_21d"), d.get("corr_63d"), d.get("corr_252d"),
-                d.get("mdd_52w"),
+                d.get("mdd_52w"), d.get("price_asof"),   # E-2: 실제 종가일
             ))
 
         conn.commit()
@@ -655,6 +655,9 @@ def init_new_tables():
     migrate_indexes()
     # v2026.06.17 Phase A: 포트폴리오 권위 스냅샷 발행 메타 (partial 미손상)
     migrate_portfolio_snapshot_meta()
+    # v2026.06.20 E-2: 가격 신선도(price_asof) + 거래 revision CAS
+    migrate_price_asof()
+    migrate_trades_revision()
 
 
 # ──────────────────────────────────────────────
@@ -1561,20 +1564,122 @@ def migrate_portfolio_snapshot_meta():
         con.close()
 
 
+# ──────────────────────────────────────────────
+# E-2 마이그레이션 — price_asof + trades revision (CAS)
+# (광범위 except:pass 금지 — 컬럼/트리거 존재 확인 후 추가, 적용 후 검증)
+# ──────────────────────────────────────────────
+
+def _has_column(con, table: str, col: str) -> bool:
+    return any(r[1] == col for r in con.execute(f"PRAGMA table_info({table})").fetchall())
+
+
+def _has_trigger(con, name: str) -> bool:
+    return con.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='trigger' AND name=?", (name,)
+    ).fetchone() is not None
+
+
+def migrate_price_asof():
+    """portfolio_etf.price_asof (실제 마지막 유효 종가일) + snapshot_meta 에
+    price_asof / source_revision 컬럼 추가. 구행은 NULL 유지(검증 미완료 — 위장 금지)."""
+    con = get_connection()
+    try:
+        if not _has_column(con, "portfolio_etf", "price_asof"):
+            con.execute("ALTER TABLE portfolio_etf ADD COLUMN price_asof TEXT")
+            print("  컬럼 추가: portfolio_etf.price_asof TEXT")
+        if not _has_column(con, "portfolio_snapshot_meta", "price_asof"):
+            con.execute("ALTER TABLE portfolio_snapshot_meta ADD COLUMN price_asof TEXT")
+            print("  컬럼 추가: portfolio_snapshot_meta.price_asof TEXT")
+        if not _has_column(con, "portfolio_snapshot_meta", "source_revision"):
+            con.execute("ALTER TABLE portfolio_snapshot_meta ADD COLUMN source_revision INTEGER")
+            print("  컬럼 추가: portfolio_snapshot_meta.source_revision INTEGER")
+        con.commit()
+        # 적용 검증
+        assert _has_column(con, "portfolio_etf", "price_asof")
+        assert _has_column(con, "portfolio_snapshot_meta", "price_asof")
+        assert _has_column(con, "portfolio_snapshot_meta", "source_revision")
+    finally:
+        con.close()
+
+
+def migrate_trades_revision():
+    """trades 변경(INSERT/UPDATE/DELETE)마다 증가하는 단일행 revision + 트리거.
+    앱 밖 SQL 변경도 즉시 포착(권위 dirty 의 진실). 멀티 PC 는 운영정책(단일 writer)."""
+    con = get_connection()
+    try:
+        con.execute("""
+            CREATE TABLE IF NOT EXISTS trades_revision (
+                id  INTEGER PRIMARY KEY CHECK (id = 1),
+                rev INTEGER NOT NULL DEFAULT 0
+            )
+        """)
+        con.execute("INSERT OR IGNORE INTO trades_revision(id, rev) VALUES (1, 0)")
+        for op in ("INSERT", "UPDATE", "DELETE"):
+            name = f"trades_rev_{op.lower()}"
+            if not _has_trigger(con, name):
+                con.execute(f"""
+                    CREATE TRIGGER {name} AFTER {op} ON trades
+                    BEGIN
+                        UPDATE trades_revision SET rev = rev + 1 WHERE id = 1;
+                    END
+                """)
+                print(f"  트리거 추가: {name}")
+        con.commit()
+        # 적용 검증
+        assert con.execute("SELECT rev FROM trades_revision WHERE id=1").fetchone() is not None
+        for op in ("insert", "update", "delete"):
+            assert _has_trigger(con, f"trades_rev_{op}"), f"트리거 누락: trades_rev_{op}"
+    finally:
+        con.close()
+
+
+def get_trade_revision(con=None) -> int:
+    """현재 trades revision (없으면 0). con 전달 시 그 연결로 조회(트랜잭션 내)."""
+    own = con is None
+    if own:
+        con = get_connection()
+    try:
+        row = con.execute("SELECT rev FROM trades_revision WHERE id=1").fetchone()
+        return int(row[0]) if row and row[0] is not None else 0
+    except Exception:
+        return 0
+    finally:
+        if own:
+            con.close()
+
+
 def _now_kst() -> str:
     return datetime.now(KST).strftime("%Y-%m-%d %H:%M:%S")
 
 
+class _RevisionChanged(Exception):
+    """E-2: 스냅샷 계산 도중 trades revision 이 바뀜 → 발행 거부(롤백)."""
+
+
 def publish_portfolio_snapshot(date_str: str, daily_rows: list[dict],
                                 holding_rows: list[dict],
-                                source: str = "collect_all") -> dict:
+                                source: str = "collect_all",
+                                source_revision: int | None = None,
+                                price_asof: str | None = None,
+                                expected_revision: int | None = None) -> dict:
     """complete 스냅샷 **원자 발행** — 한 트랜잭션에서 해당 날짜 행 DELETE → INSERT →
     meta complete. 빈 포트폴리오(rows=[])도 정상 complete(row_count=0, 날짜 공백).
     partial/failed 은 record_snapshot_attempt 로 — 기존 행 미손상.
+
+    E-2: `expected_revision` 전달 시 발행 트랜잭션 안에서 현재 trades revision 과
+    비교(CAS) — 계산 도중 거래가 바뀌었으면 **발행 거부**(stale 스냅샷이 dirty 를
+    해제하는 것 차단). meta 에 source_revision/price_asof 기록.
+    ⚠️ revision 불일치 partial 기록은 **발행 트랜잭션 종료 후** 새 연결로 —
+       BEGIN IMMEDIATE 자기 데드락(busy_timeout) 회피.
     """
     now = _now_kst()
     try:
         with db_session(write=True) as con:
+            if expected_revision is not None:
+                row = con.execute("SELECT rev FROM trades_revision WHERE id=1").fetchone()
+                rev_now = int(row[0]) if row and row[0] is not None else 0
+                if rev_now != expected_revision:
+                    raise _RevisionChanged()
             con.execute("DELETE FROM portfolio_daily_state WHERE date=?", (date_str,))
             con.execute("DELETE FROM portfolio_holdings WHERE date=?", (date_str,))
             for r in daily_rows:
@@ -1588,16 +1693,23 @@ def publish_portfolio_snapshot(date_str: str, daily_rows: list[dict],
             con.execute("""
                 INSERT INTO portfolio_snapshot_meta
                     (date,status,published_at,published_row_count,last_attempt_at,
-                     missing_tickers,error,dirty_since,source)
-                VALUES (?, 'complete', ?, ?, ?, '[]', NULL, NULL, ?)
+                     missing_tickers,error,dirty_since,source,source_revision,price_asof)
+                VALUES (?, 'complete', ?, ?, ?, '[]', NULL, NULL, ?, ?, ?)
                 ON CONFLICT(date) DO UPDATE SET
                     status='complete', published_at=excluded.published_at,
                     published_row_count=excluded.published_row_count,
                     last_attempt_at=excluded.last_attempt_at,
                     missing_tickers='[]', error=NULL, dirty_since=NULL,
-                    source=excluded.source
-            """, (date_str, now, len(daily_rows), now, source))
+                    source=excluded.source, source_revision=excluded.source_revision,
+                    price_asof=excluded.price_asof
+            """, (date_str, now, len(daily_rows), now, source, source_revision, price_asof))
         return {"status": "complete", "date": date_str, "row_count": len(daily_rows)}
+    except _RevisionChanged:
+        # 트랜잭션 종료(롤백) 후 별도 연결로 기록 — 자기 데드락 회피
+        record_snapshot_attempt(date_str, "partial",
+                                error="trade_revision_changed", source=source)
+        print(f"[database] 발행 거부 — 계산 중 trades revision 변경({date_str})")
+        return {"status": "trade_revision_changed", "date": date_str, "row_count": 0}
     except Exception as e:
         print(f"[database] publish_portfolio_snapshot 실패: {e}")
         record_snapshot_attempt(date_str, "failed", error=str(e), source=source)
@@ -1644,7 +1756,8 @@ def load_authoritative_portfolio_snapshot() -> dict:
         # 발행: published_at IS NOT NULL = complete 발행 이력 (last attempt 가 partial
         # 이어도 직전 complete 데이터는 보존 — published_at 로 판별).
         pub = con.execute(
-            "SELECT date, published_at, dirty_since, published_row_count, status "
+            "SELECT date, published_at, dirty_since, published_row_count, status, "
+            "       source_revision, price_asof "
             "FROM portfolio_snapshot_meta "
             "WHERE published_at IS NOT NULL ORDER BY date DESC LIMIT 1").fetchone()
         # 최신 시도(발행 여부 무관) — D+1 partial 노출용.
@@ -1661,7 +1774,7 @@ def load_authoritative_portfolio_snapshot() -> dict:
                     "published_status": None,
                     "latest_attempt_status": latest_attempt_status}
 
-        date_str, pub_at, dirty_since, pub_rowcount, pub_status = pub
+        date_str, pub_at, dirty_since, pub_rowcount, pub_status, src_rev, price_asof = pub
         holdings = {r[0]: r[1] for r in con.execute(
             "SELECT ticker, weight_pct FROM portfolio_holdings WHERE date=?",
             (date_str,)).fetchall() if r[1] is not None and r[1] == r[1]}
@@ -1672,10 +1785,15 @@ def load_authoritative_portfolio_snapshot() -> dict:
         daily_tickers = {r["ticker"] for r in daily_rows}
         integrity_ok = ((pub_rowcount or 0) == len(daily_rows)) and (
             not daily_rows or not holdings or daily_tickers == set(holdings))
+        # dirty 의 진실(E-2): dirty_since 또는 revision 불일치(앱 밖 SQL 변경 즉시 포착).
+        # src_rev NULL(E-2 이전 발행)이면 revision 비교 생략(dirty_since 만).
+        cur_rev = get_trade_revision(con)
+        dirty = (dirty_since is not None) or (
+            src_rev is not None and src_rev != cur_rev)
         return {"found": True, "date": date_str, "status": "complete",
-                "dirty": dirty_since is not None, "published_at": pub_at,
+                "dirty": dirty, "published_at": pub_at,
                 "row_count": len(daily_rows), "holdings": holdings,
-                "daily_rows": daily_rows, "price_asof": None,
+                "daily_rows": daily_rows, "price_asof": price_asof,
                 "integrity_ok": integrity_ok,
                 "published_status": pub_status,
                 "latest_attempt_status": latest_attempt_status}

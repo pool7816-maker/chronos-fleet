@@ -41,7 +41,17 @@ revision 은 **단일 SQLite 파일 내** 동시성만 보장. Google Drive 의 
   daily_rows + row_count + integrity_ok). MAX(date) 소비처 **6곳** 권위날짜 라우팅
   (get_latest_portfolio_state·exposure·07·05·대시보드 2곳). 회귀 5종
   (test_authority_query_api). 304→309.
-- ⬜ E-2 / G / F / F-2a / F-2b / H
+- ✅ **E-2**(v2026.06.20): 마이그 `migrate_price_asof`(portfolio_etf.price_asof +
+  meta.price_asof/source_revision) + `migrate_trades_revision`(단일행 + INSERT/UPDATE/
+  DELETE 트리거, except:pass 금지·적용 후 검증). 거래 revision **CAS**(publish
+  expected_revision — 계산 중 변경 시 발행 거부·자기데드락 회피 partial). dirty =
+  dirty_since OR source_revision≠current(앱 밖 SQL 변경 즉시 포착). 가격 staleness
+  (PRICE_STALE_MAX_BDAYS=2 영업일 초과 → partial) + fetch_portfolio/yfinance asof 캡처.
+  회귀 5종(test_price_freshness_revision). 309→314.
+  · **보정**: "NULL price_asof=검증미완료" strict 모드는 **COALESCE(price_asof,date)**
+    로 완화(구행 churn 회피 — date 폴백). price_asof 가 있으면 stale 적발은 그대로 작동
+    (today 날짜 + 과거 asof = 캐시 stale 포착).
+- ⬜ G / F / F-2a / F-2b / H
 
 ### G-2a — 백업 통일 (최우선, 마이그 전 안전망)
 - `collect_all._backup_db` 의 `shutil.copy2` 제거 → **`backup_db.backup_db()`**(sqlite

@@ -43,6 +43,11 @@ TIMEZONE = "Asia/Seoul"
 #    (손상 DB 위에 새 데이터를 쌓지 않는다).
 BACKUP_FAILURE_ABORT = False
 
+# 가격 신선도(E-2): 권위 스냅샷 발행 시 가격의 실제 종가일(price_asof)이 기준일 대비
+# 이 영업일수를 넘으면 stale → 해당 종목 partial(미국 ETF 1일 지연 + 주말 여유 = 2).
+# (오탐 확인 시 거래소 공휴일 캘린더 추가)
+PRICE_STALE_MAX_BDAYS = 2
+
 # ──────────────────────────────────────────────
 # FRED 자동 수집 지표
 # keyword  : DB 저장 키 (영문, 공백 없이)

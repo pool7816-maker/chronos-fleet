@@ -50,26 +50,32 @@ def _get_trades_aggregated(con, as_of_date: str | None = None) -> tuple[list[tup
     return held, res.errors
 
 
-def _get_current_prices(con, target_date: str) -> dict[str, float]:
-    """portfolio_etf 에서 target_date 종가 dict."""
+def _get_current_prices(con, target_date: str) -> tuple[dict, dict]:
+    """portfolio_etf 에서 target_date 종가 + 실제 종가일(price_asof).
+
+    Returns (prices, asof): asof = COALESCE(price_asof, date) — 구행(NULL asof)은
+    행 날짜로 폴백(차트 정합). E-2 staleness 판정에 사용.
+    """
     rows = con.execute(
-        "SELECT ticker, price FROM portfolio_etf WHERE date = ?",
-        (target_date,),
+        "SELECT ticker, price, COALESCE(price_asof, date) FROM portfolio_etf "
+        "WHERE date = ?", (target_date,),
     ).fetchall()
     prices = {r[0]: r[1] for r in rows if r[1] is not None}
+    asof = {r[0]: r[2] for r in rows if r[1] is not None}
 
-    # target_date 데이터 없으면 가장 최근 사용
+    # target_date 데이터 없으면 가장 최근 사용(이 경우 asof 가 과거 → staleness 가 적발)
     if not prices:
         rows = con.execute(
-            "SELECT ticker, price FROM portfolio_etf "
+            "SELECT ticker, price, COALESCE(price_asof, date) FROM portfolio_etf "
             "WHERE date = (SELECT MAX(date) FROM portfolio_etf)"
         ).fetchall()
         prices = {r[0]: r[1] for r in rows if r[1] is not None}
-    return prices
+        asof = {r[0]: r[2] for r in rows if r[1] is not None}
+    return prices, asof
 
 
-def _get_yfinance_price(ticker: str) -> Optional[float]:
-    """portfolio_etf 에 없는 위성 ticker 현재가 (yfinance).
+def _get_yfinance_price(ticker: str) -> tuple[Optional[float], Optional[str]]:
+    """위성 ticker 현재가 + 실제 종가일 (yfinance). Returns (price, asof) — 실패 시 (None, None).
 
     v2026.06.16: dropna + nan 가드 — fetch_history 와 동일 버그(레이트리밋 시
     최신 행 NaN)로 GOOGL/ISRG/NVDA 가 nan 으로 portfolio_etf 에 저장되던 것 차단.
@@ -82,10 +88,29 @@ def _get_yfinance_price(ticker: str) -> Optional[float]:
             if not closes.empty:
                 v = float(closes.iloc[-1])
                 if v == v:           # nan 아님
-                    return v
+                    return v, closes.index[-1].strftime("%Y-%m-%d")
     except Exception:
         pass
-    return None
+    return None, None
+
+
+def _bdays_between(d0: str | None, d1: str | None) -> int | None:
+    """d0~d1 사이 영업일 수(주말 제외 근사). 파싱 실패 시 None. E-2 staleness 용."""
+    if not d0 or not d1:
+        return None
+    try:
+        a = date.fromisoformat(str(d0)[:10])
+        b = date.fromisoformat(str(d1)[:10])
+    except ValueError:
+        return None
+    if b <= a:
+        return 0
+    n, cur = 0, a
+    while cur < b:
+        cur += timedelta(days=1)
+        if cur.weekday() < 5:
+            n += 1
+    return n
 
 
 def _get_prev_price(con, ticker: str, target_date: str) -> Optional[float]:
@@ -123,6 +148,11 @@ def auto_snapshot_portfolio_state(target_date: str | None = None,
 
     con = get_connection()
     try:
+        # E-2: 계산 시작 시점 trades revision (발행 트랜잭션에서 CAS 비교 — 계산 중
+        # 거래 변경 시 stale 스냅샷이 dirty 를 해제하지 못하게 발행 거부).
+        from database import get_trade_revision
+        rev0 = get_trade_revision(con)
+
         # ── 1) trades 집계 ──
         trades_agg, fifo_errors = _get_trades_aggregated(con, as_of_date=target_date)
         # FIFO validation 오류(초과매도 등)는 *데이터 입력 오류* → complete 발행 금지.
@@ -143,14 +173,15 @@ def auto_snapshot_portfolio_state(target_date: str | None = None,
             # 전량 매도(보유 0)도 **정상 상태** → 빈 complete 스냅샷 발행해 dirty 해제.
             # (조기 return 시 dirty 영구 잔존 + MAX(date) 과거 보유 오인 — 권위 불변식 ①)
             from database import publish_portfolio_snapshot
-            publish_portfolio_snapshot(target_date, [], [], source="collect_all")
+            publish_portfolio_snapshot(target_date, [], [], source="collect_all",
+                                       source_revision=rev0, expected_revision=rev0)
             if verbose:
                 print(f"  ⚠️ 보유 자산 없음(전량 매도/거래없음) — 빈 권위 스냅샷 발행(dirty 해제)")
             return {"saved": 0, "tickers": [], "total_value_usd": 0,
                     "n_satellite": 0}
 
         # ── 2) portfolio_etf 가격 + 위성 yfinance fallback ──
-        prices = _get_current_prices(con, target_date)
+        prices, price_asof_map = _get_current_prices(con, target_date)
         port_tickers_set = {p["ticker"] for p in PORTFOLIO_TICKERS}
         target_map = {p["ticker"]: p["weight"] * 100 for p in PORTFOLIO_TICKERS}
 
@@ -162,34 +193,52 @@ def auto_snapshot_portfolio_state(target_date: str | None = None,
         #      yfinance 로 새로 받아 덮어쓴다 (daily_ret 0 고정 버그 방지).
         for t, _, _ in held:
             if t not in port_tickers_set:
-                yp = _get_yfinance_price(t)
+                yp, yp_asof = _get_yfinance_price(t)
                 if yp is not None:
                     prices[t] = yp
+                    price_asof_map[t] = yp_asof    # E-2: 실제 종가일
                     try:
                         con.execute(
-                            "INSERT INTO portfolio_etf(date, ticker, price) "
-                            "VALUES(?,?,?) "
-                            "ON CONFLICT(date, ticker) DO UPDATE SET price=excluded.price",
-                            (target_date, t, round(yp, 4)),
+                            "INSERT INTO portfolio_etf(date, ticker, price, price_asof) "
+                            "VALUES(?,?,?,?) "
+                            "ON CONFLICT(date, ticker) DO UPDATE SET "
+                            "price=excluded.price, price_asof=excluded.price_asof",
+                            (target_date, t, round(yp, 4), yp_asof),
                         )
                         con.commit()   # finally: con.close() 전 커밋 (롤백 방지)
                     except Exception as _pe:
                         if verbose:
                             print(f"  ⚠️ {t} portfolio_etf 저장 실패: {_pe}")
                     if verbose:
-                        print(f"  [위성] {t} yfinance: ${yp:.2f} (portfolio_etf 저장)")
+                        print(f"  [위성] {t} yfinance: ${yp:.2f} (asof {yp_asof})")
+
+        # E-2 staleness 사전 판정: 가격 None/nan 또는 asof 가 기준일 대비 임계 초과 →
+        # 발행 제외(partial). 1·2차 루프가 같은 bad_set 을 써 비중 정합 유지.
+        from config import PRICE_STALE_MAX_BDAYS
+        bad_set, asof_used = set(), []
+        for ticker, _nq, _ab in held:
+            cp = prices.get(ticker)
+            if cp is None or cp != cp:
+                bad_set.add(ticker)
+                continue
+            a = price_asof_map.get(ticker)
+            if a is not None and (_bdays_between(a, target_date) or 0) > PRICE_STALE_MAX_BDAYS:
+                bad_set.add(ticker)
+                if verbose:
+                    print(f"  ⚠️ {ticker} 가격 stale (asof {a} > {PRICE_STALE_MAX_BDAYS}영업일) — partial")
+                continue
+            if a is not None:
+                asof_used.append(a)
+        min_asof = min(asof_used) if asof_used else None
 
         # ── 3) 행별 계산 ──
         rows = []
         total_value = 0.0
-        # 1차: 평가금액 합계 산출
+        # 1차: 평가금액 합계 산출 (bad_set = 미확보/nan/stale → 제외)
         for ticker, net_qty, avg_buy in held:
-            cp = prices.get(ticker)
-            if cp is None or cp != cp:        # v2026.06.16: nan(cp!=cp) 도 skip
-                if verbose:
-                    print(f"  ⚠️ {ticker} 가격 미확보 — 스냅샷 skip")
+            if ticker in bad_set:
                 continue
-            mv = net_qty * cp
+            mv = net_qty * prices[ticker]
             total_value += mv
 
         if total_value <= 0:
@@ -204,16 +253,13 @@ def auto_snapshot_portfolio_state(target_date: str | None = None,
             return {"saved": 0, "tickers": [], "total_value_usd": 0,
                     "n_satellite": 0}
 
-        # 2차: 비중·MDD·일변화 등 부수 계산 + 가격 미확보(partial 판정) 추적
+        # 2차: 비중·MDD·일변화 등 부수 계산. bad_set(미확보/nan/stale)은 partial 대상.
         n_sat = 0
-        missing = []
+        missing = sorted(bad_set)
         for ticker, net_qty, avg_buy in held:
-            cp = prices.get(ticker)
-            # v2026.06.16: None/nan 가격 skip (yfinance nan 가 weight nan 으로
-            # 저장돼 holdings/regime 크래시되는 연쇄 차단)
-            if cp is None or cp != cp:
-                missing.append(ticker)
+            if ticker in bad_set:
                 continue
+            cp = prices[ticker]
             mv = net_qty * cp
             weight = mv / total_value * 100
 
@@ -266,11 +312,16 @@ def auto_snapshot_portfolio_state(target_date: str | None = None,
         if verbose:
             print(f"  ⚠️ partial — 가격 미확보 {missing} → 발행 보류(기존 스냅샷 보존)")
     else:
-        # complete: daily_state + holdings + meta 를 한 트랜잭션 원자 발행
+        # complete: daily_state + holdings + meta 를 한 트랜잭션 원자 발행.
+        # E-2: CAS(expected_revision=rev0) — 계산 중 거래 변경 시 발행 거부(partial).
         from database import publish_portfolio_snapshot
         pub = publish_portfolio_snapshot(target_date, rows, holding_rows,
-                                          source="collect_all")
+                                          source="collect_all",
+                                          source_revision=rev0, price_asof=min_asof,
+                                          expected_revision=rev0)
         saved = pub.get("row_count", 0)
+        if verbose and pub.get("status") == "trade_revision_changed":
+            print(f"  ⚠️ 발행 거부 — 계산 중 거래 변경 → partial(기존 스냅샷 보존)")
 
     if verbose:
         print(f"  ✅ {saved}/{len(held)}자산 스냅샷 — "
