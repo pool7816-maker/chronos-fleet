@@ -75,7 +75,18 @@ revision 은 **단일 SQLite 파일 내** 동시성만 보장. Google Drive 의 
 - ⬜ **F-2b**(보류 — 사령관 작업 선행): `tax_shadow_diff.py` 실행 → **증권사 실현손익
   자료 대조**(= 정답) → 신/구 차이 원인 해소 → 그 후 regime._calc_realized_gains/
   04:954/07 을 신규 원장으로 전환. 대조 전 전환 금지.
-- ⬜ H
+- ✅ **H**(v2026.06.20): `analyzers/ai_context.py` 신설 — `finite_or_none`/`fmt_number`
+  (None/NaN/inf 무예외)/`format_etf_perf`/`safe_last_close`(dropna+asof 공용 quote loader).
+  07:273 ETF 수익률·09:240 함대 손익 None/NaN 크래시 → fmt_number. 04/05 위성 yfinance
+  NaN 미필터 → safe_last_close. portfolio_state._get_yfinance_price 도 통일.
+  회귀 5종(test_ai_context). 333→338.
+  · **right-size**: 07/09 전체 컨텍스트 빌더 통째 이전은 churn>이득 → 공용 primitive
+    추출 + 크래시 지점 적용으로 한정(단위 테스트 가능성 확보). dirty/stale 보류는 Phase C 게이트.
+
+---
+## 구현 완료 요약 (v2026.06.20)
+불변식 4 전부 가동, G-2a→E→E-2→G→F→F-2a→H 머지 완료. 테스트 263 → **338**.
+**남은 단 하나**: F-2b(증권사 실현손익 대조 후 세금 소비처 전환) — 사령관 선행 작업.
 
 ### G-2a — 백업 통일 (최우선, 마이그 전 안전망)
 - `collect_all._backup_db` 의 `shutil.copy2` 제거 → **`backup_db.backup_db()`**(sqlite

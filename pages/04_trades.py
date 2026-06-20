@@ -665,15 +665,12 @@ if is_tab5:
             if r[1] and r[1] > 0 and r[0] not in prices and r[0] != "CASH"
         ]
         if _sat_needed:
-            import yfinance as yf
+            from analyzers.ai_context import safe_last_close   # H: dropna+nan 가드 공용
             with st.spinner(f"위성 현재가 조회 중 ({', '.join(_sat_needed)})..."):
                 for _t in _sat_needed:
-                    try:
-                        _h = yf.Ticker(_t).history(period="2d")
-                        if not _h.empty:
-                            prices[_t] = float(_h["Close"].iloc[-1])
-                    except Exception:
-                        pass
+                    _px, _ = safe_last_close(_t, period="2d")
+                    if _px is not None:
+                        prices[_t] = _px
 
         if holdings_raw:
             target_map    = {p["ticker"]: p["weight"] * 100 for p in PORTFOLIO_TICKERS}

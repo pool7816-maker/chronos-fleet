@@ -99,19 +99,16 @@ def _load_holdings_and_prices():
             and r["ticker"] != "CASH"
         ]
         if sat_tickers:
-            import yfinance as yf
+            from analyzers.ai_context import safe_last_close   # H: dropna+nan 가드 공용
             sat_rows = []
             for t in sat_tickers:
-                try:
-                    h = yf.Ticker(t).history(period="2d")
-                    if not h.empty:
-                        sat_rows.append({
-                            "ticker": t,
-                            "price": float(h["Close"].iloc[-1]),
-                            "ret_1m": None, "ret_3m": None, "ret_6m": None, "mdd_52w": None,
-                        })
-                except Exception:
-                    pass
+                _px, _ = safe_last_close(t, period="2d")
+                if _px is not None:
+                    sat_rows.append({
+                        "ticker": t,
+                        "price": _px,
+                        "ret_1m": None, "ret_3m": None, "ret_6m": None, "mdd_52w": None,
+                    })
             if sat_rows:
                 sat_df = pd.DataFrame(sat_rows)
                 sat_df = sat_df.dropna(axis=1, how='all')  # 전부 None인 컬럼 제거

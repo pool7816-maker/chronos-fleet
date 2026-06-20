@@ -25,6 +25,7 @@ from datetime import date, timedelta
 from typing import Optional
 
 from database import get_anthropic_key, get_gemini_key
+from analyzers.ai_context import fmt_number as _fmt   # H: None/NaN 안전 포맷
 
 
 st.set_page_config(page_title="AI 참모", page_icon="💬", layout="wide")
@@ -234,11 +235,11 @@ def _build_fleet_context() -> str:
         for r in top5:
             sat = " (위성)" if r.get("is_satellite") else ""
             parts.append(
-                f"  · {r['ticker']:5s}{sat} 비중 {r.get('weight_pct', 0):.2f}%"
-                f"/{r.get('target_weight_pct', 0):.1f}% "
-                f"(괴리 {r.get('drift_pct', 0):+.2f}%) "
-                f"손익 {r.get('pnl_pct', 0):+.2f}% "
-                f"MDD {(r.get('mdd_from_peak') or 0):+.2f}%"
+                f"  · {r['ticker']:5s}{sat} 비중 {_fmt(r.get('weight_pct'), '.2f', '%')}"
+                f"/{_fmt(r.get('target_weight_pct'), '.1f', '%')} "
+                f"(괴리 {_fmt(r.get('drift_pct'), '+.2f', '%')}) "
+                f"손익 {_fmt(r.get('pnl_pct'), '+.2f', '%')} "
+                f"MDD {_fmt(r.get('mdd_from_peak'), '+.2f', '%')}"
             )
 
     return "\n".join(parts)

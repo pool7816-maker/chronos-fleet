@@ -266,10 +266,12 @@ def _build_situation_context() -> str:
 
 [ETF 수익률 (1M/MDD)]"""
 
+    from analyzers.ai_context import format_etf_perf
     for ticker in ["QLD", "RSSB", "EDV", "KMLM", "CTA", "GDE", "RSSY", "AVUV"]:
         r = portfolio.get("etf_rets", {}).get(ticker)
         if r:
-            ctx += f"\n- {ticker}: 1M {r.get('ret_1m', 0):.1f}% / MDD {r.get('mdd_52w', 0):.1f}%"
+            # H: None/NaN 안전 포맷(ret_1m/mdd_52w None 이어도 N/A — 크래시 차단)
+            ctx += "\n" + format_etf_perf(ticker, r)
 
     # ── v4.7 신규 판정 섹션 (Phase 6-①) ──────────────────────────
     ctx += "\n\n[v4.7 보조 판정]"

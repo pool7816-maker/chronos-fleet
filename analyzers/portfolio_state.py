@@ -75,23 +75,10 @@ def _get_current_prices(con, target_date: str) -> tuple[dict, dict]:
 
 
 def _get_yfinance_price(ticker: str) -> tuple[Optional[float], Optional[str]]:
-    """위성 ticker 현재가 + 실제 종가일 (yfinance). Returns (price, asof) — 실패 시 (None, None).
-
-    v2026.06.16: dropna + nan 가드 — fetch_history 와 동일 버그(레이트리밋 시
-    최신 행 NaN)로 GOOGL/ISRG/NVDA 가 nan 으로 portfolio_etf 에 저장되던 것 차단.
-    """
-    try:
-        import yfinance as yf
-        hist = yf.Ticker(ticker).history(period="5d")
-        if not hist.empty:
-            closes = hist["Close"].dropna()
-            if not closes.empty:
-                v = float(closes.iloc[-1])
-                if v == v:           # nan 아님
-                    return v, closes.index[-1].strftime("%Y-%m-%d")
-    except Exception:
-        pass
-    return None, None
+    """위성 ticker 현재가 + 실제 종가일. H: 공용 safe_last_close 로 통일
+    (dropna + nan 가드). Returns (price, asof) — 실패 시 (None, None)."""
+    from analyzers.ai_context import safe_last_close
+    return safe_last_close(ticker, period="5d")
 
 
 def _bdays_between(d0: str | None, d1: str | None) -> int | None:
