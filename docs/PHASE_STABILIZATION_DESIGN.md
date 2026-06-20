@@ -1,0 +1,166 @@
+# 안정화 Phase 설계 — 권위 모델 완성 + 거래 원장 + 수집 파이프라인 (v2026.06.20)
+
+> 발단: 2차 코드리뷰 8건(전량매도 부활 / stale 가격 complete / 거래·현금 비원자 /
+> 수집 거짓성공 / FIFO 미통합 / None·NaN / 백업 / 파괴 스크립트) → 설계 2왕복 →
+> **외부 보정 12건 반영 후 확정**. 본 문서가 구현 기준(single source).
+> 헌법: 신호 유지·실행만 게이트 / 전략 무변경 / churn>이득 / 각 Phase 독립 커밋+회귀.
+
+---
+
+## 0. 핵심 불변식 (전 Phase가 지키고, 회귀가 못박음)
+1. `complete` 는 **신선한 가격 ∧ 동일 거래 revision ∧ 행 정합** 모두 충족 시만 발행.
+2. 현재 포트폴리오는 **권위 메타 날짜로만** 조회(데이터 테이블 MAX(date) 금지).
+3. 주식 거래 + 자동 현금은 **한 그룹**으로 생성·수정·삭제.
+4. **critical 저장 하나라도 실패 → 수집 비정상 종료**(exit code + 배치 보존).
+
+## 1. 결정 확정 (사령관)
+| 항목 | 결정 | 보정 |
+|---|---|---|
+| revision 동시성 | **채택** | revision 차이를 dirty의 진실로 직접 계산 |
+| 세금 원장 통합 | **shadow 조건부 채택** | 기존 결과가 아니라 **증권사 자료**를 정답으로 |
+| `collection_run` 테이블 | **보류** | `logs/collect_runs/*.json` + exit code 우선 |
+| `price_asof` | **채택** | 구행을 date로 backfill 금지, NULL 정직 유지 |
+
+## 2. 운영 정책 — 단일 writer (멀티 PC 대응, 코드 아님)
+revision 은 **단일 SQLite 파일 내** 동시성만 보장. Google Drive 의 서로 다른 로컬
+복사본 동시 수정은 못 막는다(같은 rev 가능). 따라서:
+- **주 PC만 쓰기 허용** — 작업 스케줄러(`ChronosFleet_Collect`)도 주 PC 한 곳.
+- 보조 PC는 기본 **읽기 전용**. 쓰기 전 Google Drive 동기화 완료 확인.
+- 장기: 주 PC DB 원격 접속 또는 서버 DB 이전(분산 락보다 단일 writer 가 현실적).
+
+---
+
+## 실행 순서 (백업 먼저 — 마이그 보호)
+**G-2a → E → E-2 → G → F → F-2a → F-2b → H**. E·F 는 절대 한 커밋에 안 섞음.
+
+### G-2a — 백업 통일 (최우선, 마이그 전 안전망)
+- `collect_all._backup_db` 의 `shutil.copy2` 제거 → **`backup_db.backup_db()`**(sqlite
+  backup API)를 **첫 쓰기 전** 호출. 직후 `PRAGMA integrity_check`.
+- `backup/` · `backups/` **한 경로로 통일**.
+- 실패 처리 분기:
+  - **DB 읽기/`integrity_check` 실패 → 즉시 수집 중단**(손상 DB 위 작업 금지).
+  - **백업 폴더 쓰기 실패만** `config.BACKUP_FAILURE_ABORT`(기본 False)로 continue/abort.
+- 회귀: collect 소스에 `shutil.copy2(DB_PATH` 부재 + `backup_db(` 호출 / integrity 실패 시 중단.
+
+### E — 권위 조회 단일 API (불변식 2)
+기존 `load_authoritative_portfolio_snapshot()` **확장**(병렬 신설 금지). 외부 `_state`
+API 를 흡수 + **발행/시도 분리**:
+```python
+load_authoritative_portfolio_snapshot() -> {
+  found, date, dirty, row_count, holdings, daily_rows, price_asof, integrity_ok,
+  published_status,      # published_at IS NOT NULL 중 최신
+  latest_attempt_status, # last_attempt_at 기준 최신 (D+1 partial 노출)
+}
+```
+- 메타 두 건 분리 조회: published(발행 최신) + latest_attempt(시도 최신). D complete
+  후 D+1 partial 도 화면에 보이게.
+- `portfolio_snapshot_meta.date` 먼저 → 그 날짜 행만. 빈 complete = `found=True,
+  row_count=0, daily_rows=[], holdings={}`.
+- `integrity_ok`: meta.published_row_count == 실제 daily 행수 == holdings ticker 집합.
+- **소비처 4곳 교체**(holdings/state 만, portfolio_etf 가격 MAX(date)는 유지):
+  `get_latest_portfolio_state`(MAX(date) 폐기) / `exposure` / `07_ai_analysis` /
+  `05_comparison`. `regime._get_current_holdings` 도 통일.
+- 회귀 E: D1 보유 → D2 빈 complete → 4 소비처 전부 빈 포트(부활 0) / integrity 불일치 감지 /
+  D complete + D+1 partial 동시 노출.
+
+### E-2 — 가격 신선도 + revision CAS (불변식 1)
+**스키마(마이그 동반, except:pass 금지 — 적용 후 `PRAGMA table_info`·트리거 검증)**:
+- `portfolio_etf.price_asof TEXT` — yfinance **실제 마지막 유효 종가일**. **구행 NULL 유지**
+  (date 로 backfill 금지). 차트는 NULL 시 date 폴백 허용, **신규 발행은 NULL=검증
+  미완료**로 처리(최초 신규 수집 후 정상 발행 전환).
+- `portfolio_snapshot_meta.price_asof TEXT`(= 보유 중 `min_price_asof`) / `source_revision INTEGER`.
+- `trades_revision(id INTEGER PK CHECK(id=1), rev INTEGER)` 단일행 + trades
+  **INSERT/UPDATE/DELETE 트리거**로 rev 증가(앱 밖 SQL 변경도 즉시 포착).
+
+**dirty 의 진실(보정 ①)**:
+```python
+dirty = (meta.dirty_since is not None) or (meta.source_revision != current_trade_revision)
+```
+권위 조회가 현재 rev 와 발행 rev 를 비교 → 불일치면 dirty(앱 밖 변경 즉시 반영).
+
+**가격 신선도**:
+- `_get_yfinance_price`/collect 가 `history().dropna()` **인덱스 날짜**를 price_asof 로 기록.
+  None/NaN/≤0 → 실패. `_get_current_prices` → 가격별 asof 반환.
+- worst asof 가 `config.PRICE_STALE_MAX_BDAYS`(**우선 2영업일**, 주말=직전 미국 거래일,
+  공휴일 근사 → 오탐 시 거래소 캘린더 추가) 초과 → 해당 ticker `missing` → partial.
+
+**revision CAS(낙관적 락, 보정 ① 자기잠금 회피)**:
+- auto_snapshot 시작 시 `rev0` 기억. publish 트랜잭션 안에서 `rev_now` 재조회 →
+  `rev_now != rev0` 면 **발행 거부**. partial 기록은 **publish 트랜잭션 롤백·종료 후**
+  새 연결로(또는 같은 con 으로 commit 전) — BEGIN IMMEDIATE 자기 데드락 금지.
+  성공 시 `meta.source_revision = rev0`.
+- 회귀 E-2: 과거 가격만 → partial·dirty 유지 / 계산 중 rev 변경 → 발행 거부 /
+  앱 밖 DELETE 후 즉시 dirty=True.
+
+### G — 수집 파이프라인 (불변식 4)
+```python
+StageResult(name, status, critical, rows_written, error)   # status: ok|degraded|failed|skipped
+CollectResult(ok, stages)
+```
+- `save_indicators/save_portfolio/save_qqq_sma` **예외 전파 + 저장행수 반환**.
+- critical = 지표·ETF·권위 스냅샷·regime. optional = 누적문서·CSV.
+- **의존성**: ETF 저장 failed 면 snapshot·regime 은 실행 말고 `skipped(dependency_failed)`.
+- critical failed/skipped → `sys.exit(1)`. `run_collect.bat`: `set RC=%errorlevel%` →
+  `exit /b %RC%`(echo 뒤).
+- 단계 이력은 **`logs/collect_runs/<ts>.json`**(DB 장애도 기록 가능). `collection_run`
+  테이블은 후순위.
+- 회귀 G: critical 실패 시 collect·bat 모두 비정상 종료 / ETF 실패 시 snapshot skip.
+
+### F — 거래·현금 그룹화 (불변식 3)
+**스키마(마이그)**: `trades.trade_group_id TEXT`, `trades.leg_type TEXT`
+(ASSET / AUTO_CASH / EXTERNAL_CASH).
+- **`create_trade_group(con, legs)`** — 가변 leg(자산+자동현금+신규입금 **3-leg** 지원),
+  같은 group_id 원자 저장. `update_trade_group()` — 수량·가격·날짜·action 변경 시
+  AUTO_CASH 재계산. `delete_trade_group()` — 그룹만 삭제(date+amount LIKE 폐기).
+- `04_trades` 6곳 → 그룹 API. **AUTO_CASH UI 편집/삭제 잠금**(주식 행 통해서만).
+- **TWR**(`05_comparison`): memo 정규식 → **`leg_type='EXTERNAL_CASH'` 만** 외부현금흐름.
+- 레거시: 같은 날·금액·CASH·`[자동현금동기화]` 후보가 **유일할 때만** 자동 연결,
+  모호하면 `legacy_unlinked` 보고(삭제 금지). `link_legacy_cash.py --dry/--apply`.
+- 회귀 F: 같은날 같은금액 2건 중 1건만 삭제 / 수정 시 현금 정합 / 3-leg / 레거시 unlinked.
+
+### F-2a — 세금 신규 원장 shadow 검증 (전환 전)
+`position_ledger` 확장:
+- action `BUY/SELL` 만, ticker·ISO날짜·**양수 finite** 수량/가격 검증, CASH 잘못된
+  action 도 error(무음 skip 폐기). lot 에 **USD+KRW 원가** 동시. 매도별
+  `RealizedEvent(date, ticker, qty, realized_krw, realized_usd)`. 초과매도 → 세금 `unavailable`.
+  정렬 `date, id`.
+- **검증(보정 ③ — 기존 결과에 핀 금지)**:
+  1. 손계산 합성 거래 테스트(불균등·부분·청산·재매수·초과·수수료).
+  2. **증권사 실현손익 자료(연도·티커별) 대조** = 정답.
+  3. 신규 vs 기존 `_calc_realized_gains` **차이 진단 출력**.
+  4. 차이 원인 해소 후 전환.
+- 이 단계에선 **즉시 조치만**: `07_ai_analysis:775` 순매매대금(`SELL-BUY amount_krw`) 오류를
+  기존 공용 헬퍼(`regime._calc_realized_gains`)로 교체. 신규 RealizedEvent 는 **shadow**.
+  화면 항상 **"세무신고용 아닌 추정치"**.
+
+### F-2b — 세금 소비처 전환 (증권사 대조 통과 후)
+- 증권사 대조 일치 확인 후 `regime._calc_realized_gains` / `04_trades:954` / `07` 독립
+  계산 제거 → **신규 원장 단일 소비**. 미통과 시 shadow 유지·보고.
+
+### H — UI·AI 경계 (None/NaN 공통화)
+- 공용 `analyzers/ai_context.py`: `finite_or_none(v)` + `fmt_number(v, default="N/A")`.
+  None/NaN/inf **직접 f-string 포맷 금지**. 07/09 컨텍스트 빌더 이전(**단위 테스트 가능**).
+- 공용 quote loader `safe_last_close(ticker)`(dropna+price_asof) → 04·05·portfolio_state 재사용.
+- dirty/stale 시 AI 에 과거 비중을 "현재"로 주지 않고 **보류 사유만**(Phase C 게이트 + 권위 API 연동).
+- 회귀 H: fmt None/NaN/inf 무예외 / 컨텍스트 전 숫자 None 이어도 생성 성공 / quote NaN 필터.
+
+---
+
+## 필수 회귀 테스트 (총괄)
+- D1 보유 → D2 빈 complete 후 **모든 소비처 빈 포트** 반환.
+- 과거 가격만 존재 → **partial·dirty 유지**(complete 발행 안 됨).
+- 계산 중 **trade revision 변경 → 발행 거부**(trade_revision_changed).
+- **앱 밖 SQL 변경 후 즉시 dirty=True**(트리거 rev).
+- 같은 날 같은 금액 2건 중 **1건만 정확 삭제** / 수정 시 자동현금 갱신 / 3-leg.
+- 잘못된 action·음수·NaN·초과매도 **차단**.
+- critical 저장 실패 시 `collect_all` 과 `.bat` **모두 비정상 종료**.
+- AI 컨텍스트 전 숫자 None/NaN 이어도 **예외 없음**.
+- 세금: 손계산 합성 일치 + 증권사 대조 + 신/구 차이 진단.
+
+## 마이그레이션 안전 규칙
+- 광범위 `except: pass` 금지. 적용 후 `PRAGMA table_info` + 트리거 존재 검증.
+- 신규 테이블/컬럼/트리거는 항상 `migrate_*` 동반(init_db 호출). 기존 행 하위호환.
+
+## 비전환 / 보류 (churn>이득)
+- `collection_run` 테이블(JSON 우선) / 세금 전면 전환(증권사 대조 전) /
+  거래소 공휴일 캘린더(2영업일 오탐 확인 후) / 서버 DB 이전(장기).
