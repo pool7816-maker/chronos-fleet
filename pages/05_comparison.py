@@ -363,14 +363,18 @@ def _calc_bm_curve(trades_df: pd.DataFrame, hist_df: pd.DataFrame, bm: dict) -> 
     valid_tickers = [t for t in bm["tickers"].keys() if t in df.columns]
     if not valid_tickers: return None
     
-    # 1. 역발상 필터링: 내부 자금 이동(자동동기화/리밸/리플레이스)이 아닌 순수 입출금만 추출
-    # ⚠️ 방어코드: memo가 None인 경우를 위해 .fillna('') 추가
+    # 1. 외부 현금흐름(입출금)만 추출. F: leg_type='EXTERNAL_CASH' 가 진실.
+    #    레거시(leg_type NULL)는 memo 정규식 폴백(자동동기화/리밸/리플레이스 제외).
     t_df = trades_df.copy()
     t_df['memo'] = t_df['memo'].fillna('')
-    
+    if 'leg_type' not in t_df.columns:
+        t_df['leg_type'] = None
+    _lt = t_df['leg_type']
+    _legacy = _lt.isna() & ~t_df["memo"].str.contains(
+        r"\[자동현금동기화\]|\[REBAL\]|\[REPLACE\]", na=False, regex=True)
     cash_events = t_df[
-        (t_df["ticker"] == "CASH") & 
-        (~t_df["memo"].str.contains(r"\[자동현금동기화\]|\[REBAL\]|\[REPLACE\]", na=False, regex=True))
+        (t_df["ticker"] == "CASH") &
+        ((_lt == "EXTERNAL_CASH") | _legacy)
     ].copy()
     
     if cash_events.empty:
@@ -427,7 +431,7 @@ def _calc_bm_curve(trades_df: pd.DataFrame, hist_df: pd.DataFrame, bm: dict) -> 
 try:
     con = get_connection()
     # 💡 수정: SELECT 명령어에 amount_krw 와 memo 를 추가로 가져오도록 변경
-    trades_all = pd.read_sql_query("SELECT date, ticker, action, quantity, price, amount_krw, memo FROM trades ORDER BY date ASC", con)
+    trades_all = pd.read_sql_query("SELECT date, ticker, action, quantity, price, amount_krw, memo, leg_type FROM trades ORDER BY date ASC", con)
     con.close()
 
     if trades_all.empty:

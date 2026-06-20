@@ -31,7 +31,7 @@ import json
 from datetime import date, timedelta
 from database import (
     get_connection, save_portfolio_holdings, save_action_log,
-    save_trade, mark_portfolio_snapshot_dirty,
+    save_trade, create_trade_group, mark_portfolio_snapshot_dirty,
 )
 from config import DB_PATH, PORTFOLIO_TICKERS, TAX_RATE, TAX_DEDUCTION
 
@@ -209,22 +209,28 @@ if is_tab1:
                 final_memo = f"[{type_tag}] {memo}".strip() if type_tag else memo
                 con = get_connection()
                 try:
-                    # 1. 주식 매매 본거래 기록
-                    save_trade(con, trade_date.isoformat(), final_ticker, action,
-                               quantity, price_usd, amount_krw, final_memo)
-
-                    # 2. [자동현금동기화] — 기존 현금 잔고 차감
+                    # F: 주식 본거래 + 자동현금(+신규입금)을 한 그룹으로 원자 저장
+                    _d = trade_date.isoformat()
                     cash_action = "SELL" if action == "BUY" else "BUY"
                     cash_qty_usd = quantity * price_usd
-                    auto_cash_memo = f"[자동현금동기화] {final_ticker} {action} ({type_tag})"
-                    save_trade(con, trade_date.isoformat(), "CASH", cash_action,
-                               cash_qty_usd, 1.0, amount_krw, auto_cash_memo)
-
-                    # 3. 신규 입금 체크 시 → [현금]입금 자동 생성 (BM 트리거)
+                    _legs = [
+                        {"date": _d, "ticker": final_ticker, "action": action,
+                         "quantity": quantity, "price": price_usd,
+                         "amount_krw": amount_krw, "memo": final_memo, "leg_type": "ASSET"},
+                        {"date": _d, "ticker": "CASH", "action": cash_action,
+                         "quantity": cash_qty_usd, "price": 1.0, "amount_krw": amount_krw,
+                         "memo": f"[자동현금동기화] {final_ticker} {action} ({type_tag})",
+                         "leg_type": "AUTO_CASH"},
+                    ]
+                    # 신규 입금 체크 시 → 외부 현금흐름(EXTERNAL_CASH, TWR 입출금)
                     if is_new_deposit and action == "BUY":
-                        save_trade(con, trade_date.isoformat(), "CASH", "BUY",
-                                   cash_qty_usd, 1.0, amount_krw,
-                                   f"[현금]입금 | 신규투자 자동생성 ({final_ticker} {quantity}주)")
+                        _legs.append(
+                            {"date": _d, "ticker": "CASH", "action": "BUY",
+                             "quantity": cash_qty_usd, "price": 1.0,
+                             "amount_krw": amount_krw,
+                             "memo": f"[현금]입금 | 신규투자 자동생성 ({final_ticker} {quantity}주)",
+                             "leg_type": "EXTERNAL_CASH"})
+                    create_trade_group(con, _legs)
 
                     # Phase A: 거래 변경 → 권위 스냅샷 dirty (같은 트랜잭션 — 롤백 동반)
                     mark_portfolio_snapshot_dirty(con=con)
@@ -282,8 +288,12 @@ if is_tab1:
                 usd_val = cash_amount_usd if cash_amount_usd > 0 else cash_amount_krw / cash_fx
                 action_cash = "BUY" if "입금" in cash_type else "SELL"
                 con = get_connection()
-                save_trade(con, cash_date.isoformat(), "CASH", action_cash,
-                           usd_val, 1.0, krw_val, f"[현금] {cash_type} | {cash_memo}")
+                # F: 순수 입출금 = 외부 현금흐름(EXTERNAL_CASH) — TWR 이 입출금으로 인식
+                create_trade_group(con, [
+                    {"date": cash_date.isoformat(), "ticker": "CASH",
+                     "action": action_cash, "quantity": usd_val, "price": 1.0,
+                     "amount_krw": krw_val, "memo": f"[현금] {cash_type} | {cash_memo}",
+                     "leg_type": "EXTERNAL_CASH"}])
                 mark_portfolio_snapshot_dirty(con=con)   # Phase A
                 con.commit()
                 con.close()
@@ -324,14 +334,20 @@ if is_tab1:
             else:
                 con = get_connection()
                 sat_clean_ticker = sat_ticker.strip().upper()
-                save_trade(con, sat_date.isoformat(), sat_clean_ticker, sat_action,
-                           sat_quantity, sat_price, sat_amount_krw,
-                           f"[SATELLITE] {sat_memo}")
                 sat_cash_action  = "SELL" if sat_action == "BUY" else "BUY"
                 sat_cash_qty_usd = sat_quantity * sat_price
-                save_trade(con, sat_date.isoformat(), "CASH", sat_cash_action,
-                           sat_cash_qty_usd, 1.0, sat_amount_krw,
-                           f"[자동현금동기화] 위성({sat_clean_ticker}) {sat_action}")
+                _sd = sat_date.isoformat()
+                # F: 위성 매매 + 자동현금을 한 그룹으로 원자 저장
+                create_trade_group(con, [
+                    {"date": _sd, "ticker": sat_clean_ticker, "action": sat_action,
+                     "quantity": sat_quantity, "price": sat_price,
+                     "amount_krw": sat_amount_krw, "memo": f"[SATELLITE] {sat_memo}",
+                     "leg_type": "ASSET"},
+                    {"date": _sd, "ticker": "CASH", "action": sat_cash_action,
+                     "quantity": sat_cash_qty_usd, "price": 1.0,
+                     "amount_krw": sat_amount_krw,
+                     "memo": f"[자동현금동기화] 위성({sat_clean_ticker}) {sat_action}",
+                     "leg_type": "AUTO_CASH"}])
                 mark_portfolio_snapshot_dirty(con=con)   # Phase A
                 con.commit()
                 con.close()
@@ -475,7 +491,7 @@ if is_tab1:
 
             con = get_connection()
             df_for_edit = pd.read_sql(
-                f"SELECT rowid AS trade_id, date, action, ticker, quantity, price, amount_krw FROM trades {cp_where_sql} ORDER BY date DESC LIMIT 200",
+                f"SELECT rowid AS trade_id, date, action, ticker, quantity, price, amount_krw, leg_type FROM trades {cp_where_sql} ORDER BY date DESC LIMIT 200",
                 con, params=cp_params if cp_params else None
             )
             con.close()
@@ -500,7 +516,12 @@ if is_tab1:
                 
                 # ✅ CASH(현금) 여부 판별
                 is_cash = (str(target_data['ticker']).upper() == "CASH")
-                
+                # F: 자동현금 leg 직접 편집 잠금 — 짝 주식 거래에서만 수정/삭제
+                is_auto_cash = str(target_data.get('leg_type') or "") == "AUTO_CASH"
+                if is_auto_cash:
+                    st.warning("⚠️ 이 행은 **[자동현금동기화] leg** 입니다. 짝 주식 거래를 "
+                               "수정/삭제하면 자동으로 함께 처리됩니다. (직접 편집·삭제 잠금)")
+
                 col1, col2, col3 = st.columns(3)
                 
                 with col1:
@@ -553,7 +574,8 @@ if is_tab1:
                 col_btn1, col_btn2 = st.columns(2)
                 
                 with col_btn1:
-                    if st.button("💾 위 내용으로 덮어쓰기 (수정)", width='stretch'):
+                    if st.button("💾 위 내용으로 덮어쓰기 (수정)", width='stretch',
+                                 disabled=is_auto_cash):
                         # 최종 메모 생성 (유형 태그 결합)
                         final_memo = f"[{edit_type}] {edit_memo_text}".strip()
 
@@ -567,13 +589,14 @@ if is_tab1:
                 with col_btn2:
                     del_chk = st.checkbox(
                         "삭제 확인 (되돌릴 수 없음)",
-                        key=f"del_trade_confirm_{target_rowid}"
+                        key=f"del_trade_confirm_{target_rowid}",
+                        disabled=is_auto_cash,
                     )
                     if st.button(
                         "🗑️ 영구 삭제",
                         type="primary",
                         width='stretch',
-                        disabled=not del_chk,
+                        disabled=(not del_chk) or is_auto_cash,
                     ):
                         if delete_trade(target_rowid):
                             _notify(f"🗑️ ID {target_rowid} 삭제 완료", icon="⚠️")

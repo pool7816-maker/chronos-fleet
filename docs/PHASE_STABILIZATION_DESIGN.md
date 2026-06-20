@@ -58,7 +58,14 @@ revision 은 **단일 SQLite 파일 내** 동시성만 보장. Google Drive 의 
   save_ok=False 도 critical 실패로 전파. `run_collect.bat exit /b %RC%`.
   단계 이력 `logs/collect_runs/*.json`(collection_run 테이블 보류). 회귀 8종
   (test_collect_pipeline). 314→322.
-- ⬜ F / F-2a / F-2b / H
+- ✅ **F**(v2026.06.20): 마이그 `migrate_trades_grouping`(trade_group_id/leg_type
+  ASSET·AUTO_CASH·EXTERNAL_CASH). `create_trade_group(con, legs)` 원자 저장(3-leg).
+  `delete_trade` 그룹 전체 삭제(레거시는 짝 1건만 — 중복 다중삭제 차단). `update_trade`
+  ASSET 수정 시 AUTO_CASH 재계산. 04_trades 3폼 → 그룹 API + **AUTO_CASH UI 편집/삭제
+  잠금**. 05 TWR memo 정규식 → **leg_type='EXTERNAL_CASH'**(레거시 NULL 은 memo 폴백).
+  `link_legacy_cash.py --dry/--apply`(유일 매칭만 연결·모호는 legacy_unlinked 보고).
+  회귀 6종(test_trade_grouping). 322→328.
+- ⬜ F-2a / F-2b / H
 
 ### G-2a — 백업 통일 (최우선, 마이그 전 안전망)
 - `collect_all._backup_db` 의 `shutil.copy2` 제거 → **`backup_db.backup_db()`**(sqlite

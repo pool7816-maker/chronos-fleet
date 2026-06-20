@@ -4,6 +4,7 @@
 
 import sqlite3
 import os
+import uuid
 from contextlib import contextmanager
 from datetime import datetime
 import pytz
@@ -664,6 +665,8 @@ def init_new_tables():
     # v2026.06.20 E-2: 가격 신선도(price_asof) + 거래 revision CAS
     migrate_price_asof()
     migrate_trades_revision()
+    # v2026.06.20 F: 거래·현금 그룹화 (trade_group_id / leg_type)
+    migrate_trades_grouping()
 
 
 # ──────────────────────────────────────────────
@@ -1437,30 +1440,39 @@ def get_active_tickers() -> list:
         return []    
     
 def delete_trade(row_id: int):
-    """v4.32: 매매 기록 삭제 (rowid 기반) + 연쇄 삭제(Smart Cascading)"""
+    """매매 기록 삭제 (rowid 기반) + 연쇄 삭제.
+
+    F: trade_group_id 가 있으면 **그룹 전체** 삭제(자산+자동현금 원자). 없으면(레거시)
+    기존 date+amount LIKE 폴백 — 단, 같은 날 같은 금액 2건이면 모호하므로 1건만 삭제.
+    """
     try:
-        # (수정) 불필요한 from database import ... 줄 제거
         con = get_connection()
-        
-        # 1. 삭제할 본거래 정보 확인 (날짜, 티커, 금액)
-        cur = con.execute("SELECT date, ticker, amount_krw FROM trades WHERE rowid = ?", (row_id,))
-        target = cur.fetchone()
-        
-        if target:
-            target_date, target_ticker, target_amount = target
-            # 2. 본거래가 CASH가 아닐 때만 [자동현금동기화] 기록을 찾아 동반 삭제
+
+        row = con.execute(
+            "SELECT date, ticker, amount_krw, trade_group_id FROM trades WHERE rowid = ?",
+            (row_id,)).fetchone()
+        if not row:
+            con.close()
+            return False
+        target_date, target_ticker, target_amount, group_id = row
+
+        if group_id:
+            # F: 그룹 전체 원자 삭제(자동현금 leg 동반)
+            con.execute("DELETE FROM trades WHERE trade_group_id = ?", (group_id,))
+        else:
+            # 레거시 폴백: 주식 본거래면 짝 자동현금 1건만 삭제(중복 금액 다중삭제 방지)
             if target_ticker != 'CASH':
-                con.execute("""
-                    DELETE FROM trades 
-                    WHERE date = ? 
-                      AND amount_krw = ? 
-                      AND ticker = 'CASH'
+                pair = con.execute("""
+                    SELECT rowid FROM trades
+                    WHERE date = ? AND amount_krw = ? AND ticker = 'CASH'
                       AND memo LIKE '%[자동현금동기화]%'
-                """, (target_date, target_amount))
-            
-        # 3. 본거래 삭제
-        con.execute("DELETE FROM trades WHERE rowid = ?", (row_id,))
-        # v2026.06.17 Phase A: 거래 변경 → 권위 스냅샷 dirty (같은 트랜잭션 — 롤백 동반)
+                    LIMIT 1
+                """, (target_date, target_amount)).fetchone()
+                if pair:
+                    con.execute("DELETE FROM trades WHERE rowid = ?", (pair[0],))
+            con.execute("DELETE FROM trades WHERE rowid = ?", (row_id,))
+
+        # Phase A: 거래 변경 → 권위 스냅샷 dirty (같은 트랜잭션 — 롤백 동반)
         mark_portfolio_snapshot_dirty(con=con)
         con.commit()
         con.close()
@@ -1470,16 +1482,37 @@ def delete_trade(row_id: int):
         return False
     
 def update_trade(row_id: int, date_str: str, action: str, ticker: str, quantity: float, price: float, amount_krw: float, memo: str):
-    """v4.31: 매매 기록 수정 기능 (메모 포함)"""
+    """매매 기록 수정 (메모 포함).
+
+    F: 그룹의 ASSET leg 를 수정하면 짝 AUTO_CASH leg 도 **재계산**(반대 action,
+    수량=quantity×price USD, 원화=amount_krw). EXTERNAL_CASH/날짜는 자산 날짜에 맞춤.
+    레거시(group 없음)는 본거래만 수정(기존 동작).
+    """
     try:
-        # (v4.7 Phase3②) 자기 모듈 import 제거 — get_connection 은 동일 파일에서 정의됨
         con = get_connection()
+        row = con.execute(
+            "SELECT trade_group_id, leg_type FROM trades WHERE rowid = ?",
+            (row_id,)).fetchone()
+        group_id = row[0] if row else None
+        leg_type = row[1] if row else None
+
         con.execute("""
-            UPDATE trades 
+            UPDATE trades
             SET date = ?, action = ?, ticker = ?, quantity = ?, price = ?, amount_krw = ?, memo = ?
             WHERE rowid = ?
         """, (date_str, action, ticker, float(quantity), float(price), float(amount_krw), memo, row_id))
-        # v2026.06.17 Phase A: 거래 변경 → 권위 스냅샷 dirty (같은 트랜잭션)
+
+        # F: ASSET leg 수정 → 같은 그룹의 AUTO_CASH leg 재계산(현금 잔액 정합)
+        if group_id and leg_type == "ASSET" and ticker != "CASH":
+            cash_action = "SELL" if action == "BUY" else "BUY"
+            cash_qty_usd = float(quantity) * float(price)
+            con.execute("""
+                UPDATE trades
+                SET date = ?, action = ?, quantity = ?, amount_krw = ?
+                WHERE trade_group_id = ? AND leg_type = 'AUTO_CASH'
+            """, (date_str, cash_action, cash_qty_usd, float(amount_krw), group_id))
+
+        # Phase A: 거래 변경 → 권위 스냅샷 dirty (같은 트랜잭션)
         mark_portfolio_snapshot_dirty(con=con)
         con.commit()
         con.close()
@@ -1637,6 +1670,44 @@ def migrate_trades_revision():
             assert _has_trigger(con, f"trades_rev_{op}"), f"트리거 누락: trades_rev_{op}"
     finally:
         con.close()
+
+
+def migrate_trades_grouping():
+    """F: trades 에 trade_group_id / leg_type 추가. 한 매매(주식+자동현금)를 한 그룹으로
+    원자 생성·수정·삭제. 구행은 NULL(레거시) — 하위호환 폴백 유지."""
+    con = get_connection()
+    try:
+        if not _has_column(con, "trades", "trade_group_id"):
+            con.execute("ALTER TABLE trades ADD COLUMN trade_group_id TEXT")
+            print("  컬럼 추가: trades.trade_group_id TEXT")
+        if not _has_column(con, "trades", "leg_type"):
+            # ASSET / AUTO_CASH / EXTERNAL_CASH
+            con.execute("ALTER TABLE trades ADD COLUMN leg_type TEXT")
+            print("  컬럼 추가: trades.leg_type TEXT")
+        con.commit()
+        assert _has_column(con, "trades", "trade_group_id")
+        assert _has_column(con, "trades", "leg_type")
+    finally:
+        con.close()
+
+
+def create_trade_group(con, legs: list[dict]) -> str:
+    """한 매매를 구성하는 leg 들(자산 + 자동현금 [+ 신규입금])을 **같은 group_id** 로
+    원자 저장. 3-leg(자산+자동현금+외부입금)도 지원. **commit 안 함**(호출부가
+    mark_portfolio_snapshot_dirty + commit). 반환: group_id.
+
+    legs[i]: {date, ticker, action, quantity, price, amount_krw, memo, leg_type}
+             leg_type ∈ {ASSET, AUTO_CASH, EXTERNAL_CASH}.
+    """
+    group_id = uuid.uuid4().hex
+    for lg in legs:
+        con.execute(
+            "INSERT INTO trades (date, ticker, action, quantity, price, amount_krw, "
+            "memo, trade_group_id, leg_type) VALUES (?,?,?,?,?,?,?,?,?)",
+            (lg["date"], lg["ticker"], lg["action"], lg.get("quantity"),
+             lg.get("price"), lg.get("amount_krw"), lg.get("memo", ""),
+             group_id, lg.get("leg_type")))
+    return group_id
 
 
 def get_trade_revision(con=None) -> int:
@@ -1829,15 +1900,18 @@ def mark_portfolio_snapshot_dirty(changed_at: str | None = None, con=None) -> No
 
 
 def save_trade(con, date_str: str, ticker: str, action: str, quantity: float,
-               price: float, amount_krw: float, memo: str) -> None:
+               price: float, amount_krw: float, memo: str,
+               group_id: str | None = None, leg_type: str | None = None) -> None:
     """trades 단일 INSERT (전달된 con 트랜잭션 — **commit 안 함**). 페이지의 복합
     거래(주식 본거래 + [자동현금동기화] 등)를 한 트랜잭션으로 묶고 호출부가
     mark_portfolio_snapshot_dirty(con=con) 까지 원자 처리하게 한다.
+    F: group_id/leg_type 선택 — 보통 create_trade_group 경유(직접 호출은 단일 leg).
     """
     con.execute(
-        "INSERT INTO trades (date, ticker, action, quantity, price, amount_krw, memo) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?)",
-        (date_str, ticker, action, quantity, price, amount_krw, memo))
+        "INSERT INTO trades (date, ticker, action, quantity, price, amount_krw, memo, "
+        "trade_group_id, leg_type) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (date_str, ticker, action, quantity, price, amount_krw, memo,
+         group_id, leg_type))
 
 
 _PDS_COLS = [
