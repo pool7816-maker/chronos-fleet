@@ -1,4 +1,4 @@
-# 크로노스 함대 — 개발 인수인계 문서 v2026.06.19
+# 크로노스 함대 — 개발 인수인계 문서 v2026.06.20
 > 새 대화창에서 바로 작업을 이어갈 수 있도록 작성된 완전한 인수인계 문서입니다.
 > v4.2 변경: 전황판 버그 수정 전체 반영 + gear_state 추적 시스템 신설 + 매매달력 연동 개선 + 04_trades 재설계 계획 추가
 > v4.3 변경: 04_trades 매매유형 시스템 + 05_comparison TWR BM + 현금 저장 버튼 + yahoo/database 동적 티커 + Claude 작동 원칙 추가
@@ -4173,10 +4173,61 @@ regime holdings 매일 신선.
 - DATA_QUALITY 게이트 ↔ portfolio_status 완전 합성 — 현 보유 게이트로 안전가치 확보, 선택.
 - 세금계산 KRW lot ↔ position_ledger DRY 공유 — 법적 민감 코드, 현행 유지 권고.
 
+## 41. 안정화 시리즈 — 권위/원장/파이프라인 (v2026.06.20)
+
+> 2차 코드리뷰 8건 → 설계 2왕복 + 외부 보정 12건 → 위험순 단계 머지. 4 불변식 가동.
+> 테스트 297 → **338**. 설계 전문 `docs/PHASE_STABILIZATION_DESIGN.md`.
+
+### 41.1 핵심 불변식 4
+1. `complete` = **신선 가격 ∧ 동일 거래 revision ∧ 행 정합** 일 때만 발행.
+2. 현재 포트폴리오는 **권위 메타 날짜로만** 조회(데이터 테이블 MAX(date) 금지).
+3. 주식 + 자동현금은 **한 그룹**으로 생성·수정·삭제.
+4. **critical 저장 하나라도 실패 → 수집 비정상 종료**.
+
+### 41.2 단계별 (각 독립 커밋·회귀)
+- **G-2a**(`b1551da`): 백업 `shutil.copy2`→`backup_db.backup_db()`(sqlite API, **첫 쓰기 전**)
+  + `PRAGMA integrity_check`(실패 즉시 중단) + `backups/` 통일. `config.BACKUP_FAILURE_ABORT`.
+- **E**(`1499e19`): `load_authoritative_portfolio_snapshot` 확장(발행/시도 분리 + daily_rows +
+  integrity_ok). MAX(date) 소비처 **6곳** 권위날짜 라우팅(get_latest_portfolio_state·exposure·
+  07·05·대시보드 2). → 전량매도 시 과거 보유 부활 차단.
+- **E-2**(`831cb9a`): `portfolio_etf.price_asof`(실제 종가일) + `meta.price_asof/source_revision`
+  + `trades_revision`(단일행 + INSERT/UPDATE/DELETE 트리거). **revision CAS**(publish
+  expected_revision — 계산 중 변경 시 발행 거부, 자기데드락 회피 partial). `dirty =
+  dirty_since OR source_revision≠current`(앱 밖 SQL 변경 즉시 포착). 가격 staleness
+  (`PRICE_STALE_MAX_BDAYS=2` 초과 → partial). fetch_portfolio/yfinance asof 캡처.
+- **G**(`5126757`): save_indicators/save_portfolio/save_qqq_sma **행수 반환 + 예외 전파**.
+  `StageResult(ok/degraded/failed/skipped)`/`CollectResult` — critical(indicators·ETF·snapshot·
+  regime) 실패/skip → `collect_ok=False` → `sys.exit(1)`. **ETF 실패 → snapshot·regime
+  dependency_failed skip**. `run_collect.bat exit /b %RC%`. `logs/collect_runs/*.json`.
+- **F**(`4862bd7`): `trades.trade_group_id/leg_type`(ASSET/AUTO_CASH/EXTERNAL_CASH).
+  `create_trade_group(legs)`(3-leg)·`delete_trade`(그룹 전체)·`update_trade`(ASSET→AUTO_CASH
+  재계산). 04 3폼 그룹화 + **AUTO_CASH UI 잠금**. 05 TWR memo 정규식→`leg_type='EXTERNAL_CASH'`.
+  `link_legacy_cash.py`(유일 매칭만 연결·모호는 legacy_unlinked).
+- **F-2a**(`16cceaf`): position_ledger 입력검증(BUY/SELL·양수 finite·CASH 오action→errors) +
+  KRW lot + `RealizedEvent`(USD+KRW) + `tax_available`. **07:775 순매매대금 오류 → 기존 FIFO
+  `_calc_realized_gains` 교체**(화면 "추정치"). `tax_shadow_diff.py`. **신규 원장은 shadow(미전환)**.
+- **H**(`4a722bf`): `analyzers/ai_context.py`(`finite_or_none`/`fmt_number`/`format_etf_perf`/
+  `safe_last_close`). 07/09 None·NaN 크래시 → fmt_number, 04/05 위성 NaN → safe_last_close.
+
+### 41.3 ⚠️ shadow 대조 결과 — **데이터 정정 필요(F-2b 선행)**
+`tax_shadow_diff.py` 실행(실데이터): `tax_available=False`, **over_sell 15건**
+(TQQQ/SOXL 등 레버리지 위성 — 매도 > 기록된 매수). 연도별 차이(2024 −8,307 / 2025 −796 /
+2026 −57,152원)는 대부분 이 over_sell 처리 차이에서 발생.
+- **원인**: 거래 이력에 **누락된 매수 또는 분할/소수점 오차**(코드 버그 아님 — 원장이 정직하게 적발).
+- **F-2b 선행 작업(사령관)**: TQQQ/SOXL 등 over_sell 종목을 **증권사 자료와 대조**해 누락 매수
+  보정 → `tax_available=True` 확인 → 신/구 차이 원인 해소 → 그 후 세금 소비처
+  (`_calc_realized_gains`/`04:954`/`07`) 신규 원장 전환. **대조 전 전환 금지.**
+
+### 41.4 머지 후 1회 작업(완료/대기)
+- ✅ `link_legacy_cash.py --apply` 실행(자산↔자동현금 8쌍 연결 / 단독 245 / 외부현금 4).
+- ⬜ over_sell 데이터 정정(증권사 대조) → F-2b.
+- ⬜ §2 본문 SKEW 임계(§39.8) — 사령관 직접.
+
 ---
 *이 문서를 새 대화창에 첨부하면 바로 이어서 작업할 수 있습니다.*
 *GitHub: https://github.com/pool7816-maker/chronos-fleet*
 *v2026.06.16 — §39 추가: 인플레 축 21-④b 룰화(r −0.12→+0.85) + 고정 임계 적응형/재보정(SKEW_BRAKE 155/144·§4-2 150·B1 롤링분위수) + health_check 표류 자동감지 + 22-A STLFSI4 정보성(③ 골든보류 백테 기각) + 18-④ ICSA 폐기 + 22-B 노동복합 정보성(백테→단독룰화 부적합). pytest 263. §2 본문(§2-B/§4-2 SKEW 임계 2건) 교체는 사용자 직접 수행 — §39.8 참조.*
 *v2026.06.19 — §40 추가: 포트폴리오 권위 데이터 모델 Phase A→B→C→D — db_session(비삼킴) + 권위 발행 모델(partial 미손상) + 목표비중 폴백 제거 + _save_regime_log 확인 + save_trade 트랜잭션 dirty + 보유 게이트(실행만 보류·신호 유지) + FIFO position_ledger 4소비처 통일 + AI 컨텍스트 gated 노출 + FRED cadence 월간 95일. pytest 293. 설계 전문 docs/PORTFOLIO_AUTHORITY_DESIGN.md.*
 *v2026.06.19 — §40.7 추가: 2차 코드리뷰 경화 4건(전량매도 계약단절·dirty 뒤 BUY/SELL 누출·FIFO 오류 무시·AI None) — 권위 불변식 누수 차단 + 회귀 4종. pytest 297.*
+*v2026.06.20 — §41 추가: 안정화 시리즈(G-2a 백업 sqlite·E 권위 단일조회·E-2 price_asof+revision CAS·G 수집 실패전파/exit code·F 거래그룹 leg_type·F-2a 세금 FIFO USD+KRW shadow·H None/NaN 공통화). 4 불변식 가동. pytest 338. ⚠️ shadow 대조: over_sell 15건(TQQQ/SOXL) — 증권사 대조 후 F-2b 세금 전환(그 전 금지). link_legacy_cash --apply 완료.*
 *매일 09:00 + 15:00 KST 자동 가동 + AtLogOn 5분 지연 (Google Drive 동기화 대기).*
