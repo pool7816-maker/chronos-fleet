@@ -9,9 +9,18 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 
 _EPS = 1e-9
+
+
+def _finite_pos(x) -> bool:
+    """유한 + 양수 여부(NaN/inf/≤0 차단)."""
+    try:
+        return math.isfinite(x) and x > 0
+    except (TypeError, ValueError):
+        return False
 
 
 @dataclass
@@ -20,6 +29,17 @@ class Lot:
     price_usd: float
     trade_date: str = ""
     trade_id: int | None = None
+    price_krw: float | None = None      # F-2a: 단위당 원화 원가(KRW lot — 양도세 정합)
+
+
+@dataclass
+class RealizedEvent:
+    """매도 1건의 실현손익(FIFO). realized_krw 는 매수·매도 양쪽 원화 정보가 있을 때만."""
+    date: str
+    ticker: str
+    quantity: float
+    realized_usd: float
+    realized_krw: float | None = None
 
 
 @dataclass
@@ -28,6 +48,7 @@ class Position:
     quantity: float = 0.0
     remaining_cost_usd: float = 0.0     # 잔여 보유분 원가 합 (USD)
     realized_gain_usd: float = 0.0      # 누적 실현 손익 (FIFO, USD)
+    realized_gain_krw: float = 0.0      # 누적 실현 손익 (FIFO, KRW) — F-2a
     lots: list = field(default_factory=list)
 
     @property
@@ -39,16 +60,34 @@ class Position:
 @dataclass
 class LedgerResult:
     positions: dict          # {ticker: Position}  (CASH 제외)
-    errors: list             # [{ticker, reason, ...}] — over_sell 등
+    errors: list             # [{ticker, reason, ...}] — over_sell/invalid 등
     cash_qty: float = 0.0    # CASH 순증감(현금 원장 — 별도)
+    realized_events: list = field(default_factory=list)   # F-2a: 매도별 실현손익
+    tax_complete: bool = True   # 모든 매도가 KRW 원가까지 추적됨(양도세 산출 가능)
 
     @property
     def ok(self) -> bool:
         return not self.errors
 
+    @property
+    def tax_available(self) -> bool:
+        """세금(양도세) 산출 가능 — 오류 없음 ∧ 모든 매도 KRW 원가 추적."""
+        return self.ok and self.tax_complete
+
     def held(self) -> dict:
         """보유 중(수량>0) 티커만 {ticker: Position}."""
         return {tk: p for tk, p in self.positions.items() if p.quantity > _EPS}
+
+    def realized_krw_by_year(self) -> dict:
+        """연도별 실현손익(KRW) 합계 {year:int -> krw:float} — KRW 미추적 매도는 0 취급."""
+        out: dict = {}
+        for ev in self.realized_events:
+            try:
+                y = int(str(ev.date)[:4])
+            except (ValueError, TypeError):
+                continue
+            out[y] = out.get(y, 0.0) + (ev.realized_krw or 0.0)
+        return out
 
 
 def _sort_key(t: dict):
@@ -56,11 +95,13 @@ def _sort_key(t: dict):
 
 
 def build_positions(trades: list[dict], as_of_date: str | None = None) -> LedgerResult:
-    """trades: [{date, action, ticker, quantity, price, id?}] → LedgerResult.
+    """trades: [{date, action, ticker, quantity, price, amount_krw?, id?}] → LedgerResult.
 
-    규칙: ① date ASC, id ASC ② BUY=lot 추가 ③ SELL=오래된 lot부터 차감(실현손익)
-    ④ 전량 청산 시 lot·원가 완전 제거 ⑤ 재매수는 새 lot 만으로 평단 ⑥ 보유량 초과
-    SELL=errors 기록(보유분까지만 차감, 음수 방지) ⑦ CASH 는 현금 원장(cash_qty)으로 분리.
+    규칙: ① date ASC, id ASC ② BUY=lot 추가 ③ SELL=오래된 lot부터 차감(실현손익
+    USD+KRW) ④ 전량 청산 시 lot·원가 완전 제거 ⑤ 재매수는 새 lot 만으로 평단
+    ⑥ 보유량 초과 SELL=errors ⑦ CASH 는 현금 원장(cash_qty) 분리.
+    F-2a 입력검증: BUY/SELL 만 허용, 양수 finite 수량/가격, CASH 잘못된 action 도 errors
+    (무음 skip 폐기). amount_krw 가 있으면 KRW lot·RealizedEvent 까지 추적(양도세 정합).
     """
     rows = sorted(
         [t for t in trades
@@ -69,40 +110,74 @@ def build_positions(trades: list[dict], as_of_date: str | None = None) -> Ledger
     )
     positions: dict = {}
     errors: list = []
+    realized_events: list = []
     cash_qty = 0.0
+    tax_complete = True
+
+    def _err(tk, reason, t, **extra):
+        errors.append({"ticker": tk, "reason": reason, "date": t.get("date"), **extra})
 
     for t in rows:
         tk = t.get("ticker")
         act = (t.get("action") or "").upper()
-        qty = float(t.get("quantity") or 0)
-        price = float(t.get("price") or 0)
-        if qty <= 0:
-            continue
+        amt_krw = t.get("amount_krw")
+        try:
+            qty = float(t.get("quantity") or 0)
+            price = float(t.get("price") or 0)
+        except (TypeError, ValueError):
+            _err(tk, "invalid_number", t); continue
+
+        if act not in ("BUY", "SELL"):
+            _err(tk, "invalid_action", t, action=t.get("action")); continue
+        if not _finite_pos(qty):
+            _err(tk, "invalid_quantity", t, quantity=t.get("quantity")); continue
+
         if tk == "CASH":
             cash_qty += qty if act == "BUY" else -qty
             continue
 
+        if not _finite_pos(price):
+            _err(tk, "invalid_price", t, price=t.get("price")); continue
+
+        # 단위당 원화 원가(양도세) — amount_krw 가 있을 때만. 없으면 KRW 추적 불가.
+        price_krw = (float(amt_krw) / qty) if (amt_krw not in (None, "") and qty > _EPS) else None
+
         p = positions.setdefault(tk, Position(ticker=tk))
         if act == "BUY":
-            p.lots.append(Lot(qty, price, t.get("date") or "", t.get("id")))
+            p.lots.append(Lot(qty, price, t.get("date") or "", t.get("id"), price_krw))
             p.quantity += qty
             p.remaining_cost_usd += qty * price
-        elif act == "SELL":
+        else:  # SELL
             remaining = qty
+            ev_usd = 0.0
+            ev_krw = 0.0
+            ev_krw_ok = price_krw is not None     # 매도측 원화 정보
             while remaining > _EPS and p.lots:
                 lot = p.lots[0]
                 take = min(remaining, lot.quantity)
                 p.realized_gain_usd += take * (price - lot.price_usd)
+                ev_usd += take * (price - lot.price_usd)
+                if ev_krw_ok and lot.price_krw is not None:
+                    g = take * (price_krw - lot.price_krw)
+                    p.realized_gain_krw += g
+                    ev_krw += g
+                else:
+                    ev_krw_ok = False             # 매수 lot 에 원화 없음 → KRW 불완전
                 p.remaining_cost_usd -= take * lot.price_usd
                 p.quantity -= take
                 lot.quantity -= take
                 remaining -= take
                 if lot.quantity <= _EPS:
                     p.lots.pop(0)
+            sold = qty - remaining
+            if sold > _EPS:
+                if not ev_krw_ok:
+                    tax_complete = False          # 이 매도는 KRW 양도세 산출 불가
+                realized_events.append(RealizedEvent(
+                    date=t.get("date") or "", ticker=tk, quantity=round(sold, 6),
+                    realized_usd=ev_usd, realized_krw=(ev_krw if ev_krw_ok else None)))
             if remaining > _EPS:
-                errors.append({"ticker": tk, "reason": "over_sell",
-                               "excess_qty": round(remaining, 6),
-                               "date": t.get("date")})
+                _err(tk, "over_sell", t, excess_qty=round(remaining, 6))
 
     # 전량 청산(수량≈0) 정리 — 잔여 원가/lot 0 (재매수 시 새 lot 만 반영)
     for p in positions.values():
@@ -111,4 +186,5 @@ def build_positions(trades: list[dict], as_of_date: str | None = None) -> Ledger
             p.remaining_cost_usd = 0.0
             p.lots = []
 
-    return LedgerResult(positions=positions, errors=errors, cash_qty=cash_qty)
+    return LedgerResult(positions=positions, errors=errors, cash_qty=cash_qty,
+                        realized_events=realized_events, tax_complete=tax_complete)

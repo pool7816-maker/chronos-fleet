@@ -766,19 +766,16 @@ with tab1:
 
     # ── ⑤ 세금 최적화 ─────────────────────────
     with st.expander("⑤ 세금 최적화 분석"):
-        st.caption("현재 포지션에서 세금 추수(TLH) 기회를 분석합니다.")
+        st.caption("현재 포지션에서 세금 추수(TLH) 기회를 분석합니다. "
+                   "⚠️ 실현손익은 **추정치**(세무 신고용 아님 — 증권사 자료로 대조).")
         if st.button("💰 세금 최적화 실행", key="btn_tax"):
             with st.spinner("세금 분석 중..."):
                 portfolio    = _get_portfolio_status()
                 current_year = date.today().year
+                # F-2a: 순매매대금(SELL-BUY) 오류 → 기존 FIFO 양도차익 헬퍼로 교체.
                 try:
-                    con      = get_connection()
-                    realized = con.execute("""
-                        SELECT SUM(CASE WHEN action='SELL'
-                               THEN amount_krw ELSE -amount_krw END)
-                        FROM trades WHERE date LIKE ?
-                    """, (f"{current_year}%",)).fetchone()[0] or 0
-                    con.close()
+                    from analyzers.regime import _calc_realized_gains
+                    realized = _calc_realized_gains(current_year).get("realized_krw", 0)
                 except Exception:
                     realized = 0
 

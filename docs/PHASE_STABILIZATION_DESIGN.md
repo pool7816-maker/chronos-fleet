@@ -65,7 +65,17 @@ revision 은 **단일 SQLite 파일 내** 동시성만 보장. Google Drive 의 
   잠금**. 05 TWR memo 정규식 → **leg_type='EXTERNAL_CASH'**(레거시 NULL 은 memo 폴백).
   `link_legacy_cash.py --dry/--apply`(유일 매칭만 연결·모호는 legacy_unlinked 보고).
   회귀 6종(test_trade_grouping). 322→328.
-- ⬜ F-2a / F-2b / H
+- ✅ **F-2a**(v2026.06.20): position_ledger 확장 — 입력검증(BUY/SELL만·양수 finite
+  수량/가격·CASH 오action → errors, 무음 skip 폐기) + KRW lot(`price_krw`) +
+  `RealizedEvent`(USD+KRW) + `tax_available`(오류 없음 ∧ KRW 완전). **07:775 순매매대금
+  오류 → 기존 FIFO `_calc_realized_gains` 로 즉시 교체**(화면 "추정치·세무신고용 아님").
+  `tax_shadow_diff.py`(신규 vs 기존 연도별 차이 진단 — 어느 쪽도 핀 고정 안 함).
+  회귀 5종(test_tax_ledger 손계산 USD+KRW·검증·초과매도). 328→333.
+  · **신규 원장은 shadow** — 소비처 미전환.
+- ⬜ **F-2b**(보류 — 사령관 작업 선행): `tax_shadow_diff.py` 실행 → **증권사 실현손익
+  자료 대조**(= 정답) → 신/구 차이 원인 해소 → 그 후 regime._calc_realized_gains/
+  04:954/07 을 신규 원장으로 전환. 대조 전 전환 금지.
+- ⬜ H
 
 ### G-2a — 백업 통일 (최우선, 마이그 전 안전망)
 - `collect_all._backup_db` 의 `shutil.copy2` 제거 → **`backup_db.backup_db()`**(sqlite
