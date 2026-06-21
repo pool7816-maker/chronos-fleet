@@ -1667,7 +1667,10 @@ with tab_now:
             if v is None:
                 return k
             try:
-                return f"{k}({float(v):.2f})"
+                fv = float(v)
+                # ③b: 소액(구리/금 비율 0.0015 등)이 0.00 으로 가려지지 않게 적응 자릿수
+                spec = ".4f" if 0 < abs(fv) < 1 else ".2f"
+                return f"{k}({format(fv, spec)})"
             except Exception:
                 return k
 

@@ -728,10 +728,19 @@ if is_tab5:
             "SELECT rowid, date, action, ticker, quantity, price FROM trades").fetchall()
         _res = _bp([{"id": r[0], "date": r[1], "action": r[2], "ticker": r[3],
                      "quantity": r[4], "price": r[5]} for r in _tr])
-        # FIFO validation 오류(초과매도 등) — 조용히 빈/축소 보유로 보이지 않도록 경고(③)
-        if not _res.ok:
-            st.warning(f"⚠️ 매매 데이터 오류(초과매도 등) — 현재 비중이 부정확할 수 있습니다: "
-                       f"{[(e.get('ticker'), e.get('reason')) for e in _res.errors]}")
+        # ②: 승인(ledger_exception)된 과거 over_sell 은 닫힌 종목 → 현재 보유 무관 → 경고 억제.
+        #    미승인 over_sell·기타 치명 오류만 경고(S3 게이트와 동일 기준).
+        from database import get_approved_oversell_trade_ids as _appr_os
+        _approved = _appr_os()
+        _unresolved = [e for e in _res.errors
+                       if not (e.get("reason") == "over_sell"
+                               and e.get("trade_id") in _approved)]
+        _appr_cnt = len(_res.errors) - len(_unresolved)
+        if _unresolved:
+            st.warning(f"⚠️ 매매 데이터 오류 — 현재 비중이 부정확할 수 있습니다: "
+                       f"{[(e.get('ticker'), e.get('reason')) for e in _unresolved]}")
+        elif _appr_cnt:
+            st.caption(f"ℹ️ 과거 승인 over_sell {_appr_cnt}건(닫힌 종목) — 현재 보유 비중에는 영향 없음.")
         holdings_raw = [(tk, p.quantity, p.avg_cost_usd)
                         for tk, p in _res.positions.items() if p.quantity > 1e-9]
 
@@ -1105,36 +1114,52 @@ if is_tab5:
                         "실현손익": gain,
                     })
 
-        realized  = sum(r["실현손익"] for r in realized_rows)
-        taxable   = max(0, realized - TAX_DEDUCTION)
-        tax_amount = taxable * TAX_RATE
-        remaining_deduction = max(0, TAX_DEDUCTION - max(0, realized))
+        # ①: 헤드라인은 대시보드와 동일한 새 추정 엔진(_calc_realized_gains) 사용
+        #     (확실분/상한형/경고). 아래 realized_rows 는 종목별 참고 상세로만 유지.
+        from analyzers.regime import _calc_realized_gains
+        _est = _calc_realized_gains(selected_year)
+        _known  = _est.get("known_gain_krw", 0)
+        _upper  = _est.get("upper_gain_krw", 0)
+        _status = _est.get("tax_status", "COMPLETE_INTERNAL_ESTIMATE")
+        _cov    = _est.get("coverage_ratio")
+        _aff    = _est.get("affected_tickers", ())
 
-        st.markdown(f"**{selected_year}년 실현 손익 기준**")
+        taxable   = max(0, _known - TAX_DEDUCTION)
+        tax_amount = taxable * TAX_RATE
+        remaining_deduction = max(0, TAX_DEDUCTION - max(0, _known))
+
+        st.markdown(f"**{selected_year}년 실현 손익 (내부 추정 — 세무신고용 아님)**")
 
         col1, col2, col3 = st.columns(3)
         with col1:
-            color = "🟢" if realized >= 0 else "🔴"
-            st.metric("실현 손익 합계", f"{color} {realized:,.0f}원")
+            color = "🟢" if _known >= 0 else "🔴"
+            st.metric("확실분 실현 손익", f"{color} {_known:,.0f}원")
         with col2:
-            st.metric("예상 세금 (22%)", f"{tax_amount:,.0f}원")
+            st.metric("예상 세금 (22%·확실분)", f"{tax_amount:,.0f}원")
         with col3:
             st.metric("250만원 공제 잔여", f"{remaining_deduction:,.0f}원")
 
+        if _status != "COMPLETE_INTERNAL_ESTIMATE":
+            _cov_s = f"{_cov*100:.1f}%" if _cov is not None else "?"
+            st.warning(
+                f"⚠️ {', '.join(_aff) or '일부'} 취득원가 미확인 — 원가0 가정 상한형 "
+                f"{_upper:,.0f}원 (계산범위 {_cov_s}). 상한형은 실제보다 높을 수 있음. "
+                f"정확치는 증권사 양도소득 자료 — 위 '📋 보유 기준점'에서 보정 가능.")
+
         st.markdown("**📊 연간 공제 한도 소진율**")
-        if realized > 0:
-            progress = min(1.0, realized / TAX_DEDUCTION)
+        if _known > 0:
+            progress = min(1.0, _known / TAX_DEDUCTION)
             st.progress(progress)
-            if realized >= TAX_DEDUCTION:
+            if _known >= TAX_DEDUCTION:
                 st.warning(f"⚠️ 250만원 공제 초과 — 세금 {tax_amount:,.0f}원 발생 예정")
             else:
                 st.info(f"공제 한도까지 {remaining_deduction:,.0f}원 여유 있음")
         else:
             st.progress(0.0)
-            st.info(f"{selected_year}년 실현 손실 {abs(realized):,.0f}원 — 세금 없음")
+            st.info(f"{selected_year}년 실현 손실(확실분) {abs(_known):,.0f}원 — 세금 없음")
 
         if realized_rows:
-            st.markdown(f"**{selected_year}년 실현 손익 상세**")
+            st.markdown(f"**{selected_year}년 실현 손익 상세 (참고 — 종목별 매도, 원가0 기준)**")
             df_r = pd.DataFrame(realized_rows)
 
             def _color_gain(val):
