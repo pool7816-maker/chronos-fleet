@@ -4260,7 +4260,43 @@ regime holdings 매일 신선.
 
 ### 42.3 잔여 (코드 측 필수 없음)
 - ⬜ §2 본문 SKEW 임계(§39.8) — 사령관 직접.
-- 🟡 선택: over_sell EPS(현 1e-9)를 소수점 잔량 무시하도록 상향 검토(승인 부담 ↓) — 미정.
+- ✅ over_sell EPS 잔량 무시 — §43 T1 에서 허용오차(abs/rel/KRW)로 해결.
+
+## 43. 세금 추정 정직화 (T1~T4, v2026.06.21)
+
+> 발단: S3 전역 `tax_available` 이 과거 over_sell(6종) 때문에 **모든 연도·종목 세금
+> 숫자를 숨김**(2024 TQQQ 잔량이 2026 SPY 손익까지 가림). 사령관 "대략이라도 올해
+> 손익 + 증권사와 맞추는 보정 + 환율 거래당시" → 외부 조언(로트·매도조각·basis epoch)
+> 반영. 테스트 360 → **376**.
+
+### 43.1 단계별
+- **T1**(`38fd080`) `analyzers/tax_estimator.py` 신설: `build_tax_estimate(year, trades,
+  checkpoints)`. 로트별 `cost_quality`(EXACT/DERIVED[AUTO_CASH 복원]/UNKNOWN), 매도
+  **조각 분할**(known/unknown-cost/over_sell), over_sell **carry-forward** + basis
+  checkpoint **epoch 종료**, 미세 잔량 **허용오차**(abs 0.01주/rel 0.1%/1000원 →
+  ROUNDING_GAP). 결과 `TaxEstimate(status COMPLETE/PARTIAL/UNAVAILABLE, known_gain/
+  upper_gain/unresolved_proceeds/coverage/affected/issues)`. **종목·연도 비전파**
+  (2025 A 오류가 2026 B 안 가림). 회귀 10종(test_tax_estimator).
+- **T2**(`38fd080`) 표시 전환: `_calc_realized_gains` → tax_estimator 위임(레거시 호환
+  + 신규 필드). 대시보드·07 **숨김 폐기 → "확실분 + (상한형/계산범위/경고)"**. 07 AI
+  구조화 경고(status≠COMPLETE 면 상한형을 확정 손익으로 표현 금지).
+- **T3**(`0527f89`) 증권사 보정: `position_checkpoint` 테이블 + `analyzers/
+  position_checkpoint.py` + 04_trades **"📋 보유 기준점(증권사 보정)"** 폼. zero(보유0)=
+  오염 종료 / opening(N주+취득원가)=누락 매수 복원. 회귀 3종(test_position_checkpoint).
+- **T4**(`b3623ec`) 거래일 환율: `_fx_for_date` — 매매/현금/위성 폼 날짜를 폼 밖으로
+  빼고 환율 기본값을 **거래일 USD/KRW**(date≤거래일 최신)로 자동 갱신(날짜 keyed 위젯).
+  backdated 거래가 오늘 환율로 박히던 함정 해소. 회귀 3종(test_trade_fx_wiring).
+
+### 43.2 사용법 (머지 후)
+- 대시보드 §하단·07 세금 탭: **올해 확실분 + 상한형/계산범위** 표시(사령관 데이터는
+  2026 TMF 0.997주 정도만 material → 대부분 확실분).
+- over_sell 종목 정확화: `04_trades` "📋 보유 기준점"에 증권사 명세 입력
+  (예: "2025-01-01 TQQQ 보유 0" → PARTIAL→COMPLETE). 6종(QQQ·SOXL·SQQQ·TMF·TQQQ·TSLA).
+- 과거 거래 입력: 매매일 선택 시 그날 환율이 자동 기본값(수정 가능).
+
+### 43.3 한계 (정직)
+- 수수료·로그 이전 취득원가는 앱이 모름 → **1원 단위 정확은 증권사 양도소득 자료**.
+  앱은 "대략 + 불확실 종목 표시"가 목적. (F-2b 세금 소비처 전환은 불필요 결론 유지.)
 
 ---
 *이 문서를 새 대화창에 첨부하면 바로 이어서 작업할 수 있습니다.*
@@ -4270,4 +4306,5 @@ regime holdings 매일 신선.
 *v2026.06.19 — §40.7 추가: 2차 코드리뷰 경화 4건(전량매도 계약단절·dirty 뒤 BUY/SELL 누출·FIFO 오류 무시·AI None) — 권위 불변식 누수 차단 + 회귀 4종. pytest 297.*
 *v2026.06.20 — §41 추가: 안정화 시리즈(G-2a 백업 sqlite·E 권위 단일조회·E-2 price_asof+revision CAS·G 수집 실패전파/exit code·F 거래그룹 leg_type·F-2a 세금 FIFO USD+KRW shadow·H None/NaN 공통화). 4 불변식 가동. F-2b 불필요 결론(증권사 자료=세금 정답) + over_sell 비치명 정정(③ 과작동 → 게이트 정상화). pytest 339. link_legacy_cash --apply 완료.*
 *v2026.06.21 — §42 추가: 2차 경화 S1~S4(수집 상태계약·exit code / 권위 무결성+가격 4중 / 승인형 over_sell ledger_exception+세금 unavailable / CRUD db_session). 3차 리뷰 7건 전부 코드로 닫음. pytest 360. approve_oversell --apply 완료(15건/6종 QQQ·SOXL·SQQQ·TMF·TQQQ·TSLA).*
+*v2026.06.21 — §43 추가: 세금 추정 정직화 T1~T4(tax_estimator 로트·매도조각·epoch / 확실분+상한형 표시 / position_checkpoint 증권사 보정 / 거래일 환율 기본값). S3 전역 차단 폐기 — 종목·연도 비전파. pytest 376.*
 *매일 09:00 + 15:00 KST 자동 가동 + AtLogOn 5분 지연 (Google Drive 동기화 대기).*
