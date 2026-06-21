@@ -36,6 +36,13 @@ def test_04_oversell_warning_respects_approval():
     assert "_unresolved" in src and "과거 승인 over_sell" in src
 
 
+# ── ② 05_comparison 도 over_sell 경고 승인 존중 ─────────────────
+def test_05_oversell_warning_respects_approval():
+    src = _read("pages/05_comparison.py")
+    assert "get_approved_oversell_trade_ids" in src, "05 승인 필터 미배선"
+    assert "_unresolved_os" in src and "과거 승인 over_sell" in src
+
+
 # ── ③b 히스테리시스 소액 적응 자릿수 ────────────────────────────
 def test_03b_hysteresis_small_value_precision():
     src = _read("pages/01_dashboard.py")

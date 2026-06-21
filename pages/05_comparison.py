@@ -120,9 +120,17 @@ def _load_holdings_and_prices():
         return pd.DataFrame(), pd.DataFrame(), pd.DataFrame(), 0.0, 1400.0, []
 
 holdings_raw, etf_data, holdings_pct, cash_usd_db, usdkrw_default, _fifo_errors = _load_holdings_and_prices()
-if _fifo_errors:
-    st.warning(f"⚠️ 매매 데이터 오류(초과매도 등) — 보유/비중이 부정확할 수 있습니다: "
-               f"{[(e.get('ticker'), e.get('reason')) for e in _fifo_errors]}")
+# ②: 승인(ledger_exception)된 과거 over_sell(닫힌 종목)은 현재 보유 무관 → 경고 억제.
+from database import get_approved_oversell_trade_ids as _appr_os
+_approved_os = _appr_os()
+_unresolved_os = [e for e in (_fifo_errors or [])
+                  if not (e.get("reason") == "over_sell" and e.get("trade_id") in _approved_os)]
+_appr_os_cnt = len(_fifo_errors or []) - len(_unresolved_os)
+if _unresolved_os:
+    st.warning(f"⚠️ 매매 데이터 오류 — 보유/비중이 부정확할 수 있습니다: "
+               f"{[(e.get('ticker'), e.get('reason')) for e in _unresolved_os]}")
+elif _appr_os_cnt:
+    st.caption(f"ℹ️ 과거 승인 over_sell {_appr_os_cnt}건(닫힌 종목) — 현재 보유 비중에는 영향 없음.")
 
 qty_map     = {r["ticker"]: r["net_qty"] for _, r in holdings_raw.iterrows()} if not holdings_raw.empty else {}
 avgbuy_map  = {r["ticker"]: r["avg_buy_usd"] for _, r in holdings_raw.iterrows()} if not holdings_raw.empty else {}
