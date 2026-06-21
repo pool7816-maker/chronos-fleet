@@ -88,10 +88,23 @@ def test_update_asset_recomputes_autocash(temp_db):
     assert abs(cash[2] - 2_600_000) < 1e-6   # 원화 재계산
 
 
-# ── 레거시(group 없음) 삭제: 짝 1건만 ────────────────────────────
-def test_legacy_delete_removes_single_cash_pair(temp_db):
+# ── S4 레거시 삭제: 유일 후보만 삭제 / 모호(다수)면 자동현금 미삭제 ──────
+def test_legacy_delete_unique_cash_pair(temp_db):
     with temp_db.conn() as c:
-        # 그룹 없이 직접 INSERT(레거시 모사) — 같은 날·금액 자동현금 2건
+        c.execute("INSERT INTO trades(date,ticker,action,quantity,price,amount_krw,memo) "
+                  "VALUES('2026-06-19','CASH','SELL',900,1.0,1170000,'[자동현금동기화]')")
+        c.execute("INSERT INTO trades(date,ticker,action,quantity,price,amount_krw,memo) "
+                  "VALUES('2026-06-19','QLD','BUY',10,90.0,1170000,'[INVEST]')")
+        c.commit()
+        qld_rid = c.execute("SELECT rowid FROM trades WHERE ticker='QLD'").fetchone()[0]
+    assert db.delete_trade(qld_rid) is True
+    assert _count(temp_db, "WHERE ticker='CASH'") == 0   # 유일 후보 → 삭제
+    assert _count(temp_db, "WHERE ticker='QLD'") == 0
+
+
+def test_legacy_delete_ambiguous_keeps_cash(temp_db):
+    """S4: 같은 날·금액 자동현금 2건(모호) → 임의 삭제 금지(자산만 삭제)."""
+    with temp_db.conn() as c:
         for _ in range(2):
             c.execute("INSERT INTO trades(date,ticker,action,quantity,price,amount_krw,memo) "
                       "VALUES('2026-06-19','CASH','SELL',900,1.0,1170000,'[자동현금동기화]')")
@@ -99,10 +112,8 @@ def test_legacy_delete_removes_single_cash_pair(temp_db):
                   "VALUES('2026-06-19','QLD','BUY',10,90.0,1170000,'[INVEST]')")
         c.commit()
         qld_rid = c.execute("SELECT rowid FROM trades WHERE ticker='QLD'").fetchone()[0]
-    assert _count(temp_db, "WHERE ticker='CASH'") == 2
     assert db.delete_trade(qld_rid) is True
-    # 레거시 폴백: 자동현금 '1건만' 삭제(둘 다 삭제하던 버그 차단)
-    assert _count(temp_db, "WHERE ticker='CASH'") == 1
+    assert _count(temp_db, "WHERE ticker='CASH'") == 2   # 모호 → 현금 보존
     assert _count(temp_db, "WHERE ticker='QLD'") == 0
 
 
@@ -136,3 +147,44 @@ def test_legacy_linker_links_unique_and_reports_ambiguous(temp_db):
         ext = c.execute("SELECT leg_type FROM trades WHERE memo LIKE '%[현금] 입금%'").fetchone()[0]
     assert qld_leg == "ASSET" and ext == "EXTERNAL_CASH"
     assert rssb_leg == "ASSET"                        # 자산엔 leg 부여(자체 그룹)
+
+
+# ── S4 CRUD 위생: 없는 row / 잘못된 입력 / AUTO_CASH 1행 보장 ──────
+def test_delete_nonexistent_returns_false(temp_db):
+    assert db.delete_trade(999999) is False
+
+
+def test_update_nonexistent_returns_false(temp_db):
+    assert db.update_trade(999999, "2026-06-19", "BUY", "QLD", 1, 90.0, 1000, "x") is False
+
+
+def test_update_rejects_invalid_input(temp_db):
+    with temp_db.conn() as c:
+        gid = db.create_trade_group(c, _legs("2026-06-19", "QLD", 10, 90.0, 1_170_000))
+        c.commit()
+        rid = c.execute("SELECT rowid FROM trades WHERE ticker='QLD'").fetchone()[0]
+    assert db.update_trade(rid, "2026-06-19", "DIVIDEND", "QLD", 10, 90.0, 1000, "x") is False  # 잘못된 action
+    assert db.update_trade(rid, "2026-06-19", "BUY", "QLD", -5, 90.0, 1000, "x") is False        # 음수 수량
+    assert db.update_trade(rid, "2026-06-19", "BUY", "QLD", 10, 0.0, 1000, "x") is False         # 0 가격
+    # 원본 불변(거부됨)
+    with temp_db.conn() as c:
+        row = c.execute("SELECT action, quantity, price FROM trades WHERE rowid=?", (rid,)).fetchone()
+    assert row == ("BUY", 10, 90.0)
+
+
+def test_update_asset_recompute_requires_single_autocash(temp_db):
+    """AUTO_CASH leg 가 2행이면(비정상) 현금 재계산 생략 — 임의 다중수정 금지."""
+    with temp_db.conn() as c:
+        gid = db.create_trade_group(c, _legs("2026-06-19", "QLD", 10, 90.0, 1_170_000))
+        # 같은 그룹에 AUTO_CASH 한 행 더 강제 삽입(비정상 상태 모사)
+        c.execute("INSERT INTO trades(date,ticker,action,quantity,price,amount_krw,memo,"
+                  "trade_group_id,leg_type) VALUES('2026-06-19','CASH','SELL',900,1.0,"
+                  "1170000,'[자동현금동기화]',?, 'AUTO_CASH')", (gid,))
+        c.commit()
+        rid = c.execute("SELECT rowid FROM trades WHERE ticker='QLD'").fetchone()[0]
+    assert db.update_trade(rid, "2026-06-19", "BUY", "QLD", 20, 100.0, 2_600_000, "x") is True
+    # AUTO_CASH 2행 모두 원래 수량(900) 유지 — 재계산 생략됨
+    with temp_db.conn() as c:
+        qtys = [r[0] for r in c.execute(
+            "SELECT quantity FROM trades WHERE trade_group_id=? AND leg_type='AUTO_CASH'", (gid,)).fetchall()]
+    assert all(abs(q - 900) < 1e-6 for q in qtys)

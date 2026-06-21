@@ -73,7 +73,7 @@ revision 은 **단일 SQLite 파일 내** 동시성만 보장. Google Drive 의 
   회귀 5종(test_tax_ledger 손계산 USD+KRW·검증·초과매도). 328→333.
   · **신규 원장은 shadow** — 소비처 미전환.
 - ❎ **F-2b**(불필요 결론, v2026.06.20): shadow 대조 결과 차이(2024 −8,307/2025 −796/
-  2026 −57,152원)는 전부 **과거 보정 orphan SELL(over_sell, TQQQ/SOXL)** 때문. 실제
+  2026 −57,152원)는 전부 **과거 보정 orphan SELL(over_sell, 6종 QQQ·SOXL·SQQQ·TMF·TQQQ·TSLA)** 때문. 실제
   세금은 **증권사 양도소득 자료가 법적 정답**(앱은 추정치), 07 실손해 버그는 F-2a 에서
   이미 정정, 현재 보유·현금은 클램핑으로 정확 → **두 FIFO DRY 통합 가치 < churn**
   (법적 민감 코드). **세금 소비처 전환 스킵 확정.**
@@ -285,7 +285,7 @@ CollectResult(ok, stages)
   확인". 계산 가능 시만 추정치. **AI 컨텍스트도 숫자 대신 `unavailable`**.
 - 회귀: 신규 over_sell → partial / 승인된 과거 → 발행 / tax_available False 표시·컨텍스트.
 
-## S4 — 거래 CRUD 트랜잭션 경화  (database)
+## S4 — 거래 CRUD 트랜잭션 경화  (database)  ✅ v2026.06.21 (355→360)
 - `delete_trade`·`update_trade` → **`db_session(write=True)`**(자동 rollback/close).
 - 없는 row → **False**. action·수량·가격·leg_type 검증 후에만 변경.
 - ASSET 수정 시 짝 **AUTO_CASH 정확히 1행** 확인(아니면 보고/중단).
@@ -297,3 +297,7 @@ CollectResult(ok, stages)
 `S1 → S2 → S3 → S4`, 각 `py_compile` + 신규 적대적 테스트 + `pytest -m "not live_api"`
 통과 후 master `--ff-only`. **완료 기준 = 기존 339 통과 + 위 실패 경로가 실제 exit1·
 행동 차단되는 것까지** 회귀로 입증.
+
+### 2차 경화 완료 (v2026.06.21)
+S1~S4 전부 머지. 테스트 339 → **360**. 4 데이터 계약(상태/무결성/승인형 over_sell/CRUD) 가동.
+⚠️ 머지 후 1회: `approve_oversell.py --apply`(과거 15건/6종 승인 — QQQ·SOXL·SQQQ·TMF·TQQQ·TSLA).

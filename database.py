@@ -1442,83 +1442,96 @@ def get_active_tickers() -> list:
         print(f"❌ 보유 종목 조회 실패: {e}")
         return []    
     
-def delete_trade(row_id: int):
+def delete_trade(row_id: int) -> bool:
     """매매 기록 삭제 (rowid 기반) + 연쇄 삭제.
 
-    F: trade_group_id 가 있으면 **그룹 전체** 삭제(자산+자동현금 원자). 없으면(레거시)
-    기존 date+amount LIKE 폴백 — 단, 같은 날 같은 금액 2건이면 모호하므로 1건만 삭제.
+    S4: db_session(write=True) — 예외 시 자동 rollback/close. 없는 row → False.
+    F: trade_group_id 있으면 **그룹 전체** 원자 삭제. 레거시(group 없음)는 유일한 짝
+    자동현금만 삭제하고, **후보가 여러 개면 모호 → 자동현금 삭제 금지**(임의 추정 금지).
     """
     try:
-        con = get_connection()
+        with db_session(write=True) as con:
+            row = con.execute(
+                "SELECT date, ticker, amount_krw, trade_group_id FROM trades WHERE rowid = ?",
+                (row_id,)).fetchone()
+            if not row:
+                return False                       # 없는 row
+            target_date, target_ticker, target_amount, group_id = row
 
-        row = con.execute(
-            "SELECT date, ticker, amount_krw, trade_group_id FROM trades WHERE rowid = ?",
-            (row_id,)).fetchone()
-        if not row:
-            con.close()
-            return False
-        target_date, target_ticker, target_amount, group_id = row
+            if group_id:
+                con.execute("DELETE FROM trades WHERE trade_group_id = ?", (group_id,))
+            else:
+                if target_ticker != 'CASH':
+                    cands = con.execute("""
+                        SELECT rowid FROM trades
+                        WHERE date = ? AND amount_krw = ? AND ticker = 'CASH'
+                          AND memo LIKE '%[자동현금동기화]%'
+                    """, (target_date, target_amount)).fetchall()
+                    if len(cands) == 1:
+                        con.execute("DELETE FROM trades WHERE rowid = ?", (cands[0][0],))
+                    elif len(cands) > 1:
+                        print(f"[database] 레거시 현금 후보 {len(cands)}건 모호 — "
+                              f"자동현금 미삭제(자산만 삭제, 현금은 수동 정리)")
+                con.execute("DELETE FROM trades WHERE rowid = ?", (row_id,))
 
-        if group_id:
-            # F: 그룹 전체 원자 삭제(자동현금 leg 동반)
-            con.execute("DELETE FROM trades WHERE trade_group_id = ?", (group_id,))
-        else:
-            # 레거시 폴백: 주식 본거래면 짝 자동현금 1건만 삭제(중복 금액 다중삭제 방지)
-            if target_ticker != 'CASH':
-                pair = con.execute("""
-                    SELECT rowid FROM trades
-                    WHERE date = ? AND amount_krw = ? AND ticker = 'CASH'
-                      AND memo LIKE '%[자동현금동기화]%'
-                    LIMIT 1
-                """, (target_date, target_amount)).fetchone()
-                if pair:
-                    con.execute("DELETE FROM trades WHERE rowid = ?", (pair[0],))
-            con.execute("DELETE FROM trades WHERE rowid = ?", (row_id,))
-
-        # Phase A: 거래 변경 → 권위 스냅샷 dirty (같은 트랜잭션 — 롤백 동반)
-        mark_portfolio_snapshot_dirty(con=con)
-        con.commit()
-        con.close()
+            mark_portfolio_snapshot_dirty(con=con)   # 같은 트랜잭션(롤백 동반)
         return True
     except Exception as e:
         print(f"[database] 매매 기록 삭제 실패: {e}")
         return False
-    
-def update_trade(row_id: int, date_str: str, action: str, ticker: str, quantity: float, price: float, amount_krw: float, memo: str):
+
+
+def update_trade(row_id: int, date_str: str, action: str, ticker: str,
+                 quantity: float, price: float, amount_krw: float, memo: str) -> bool:
     """매매 기록 수정 (메모 포함).
 
-    F: 그룹의 ASSET leg 를 수정하면 짝 AUTO_CASH leg 도 **재계산**(반대 action,
-    수량=quantity×price USD, 원화=amount_krw). EXTERNAL_CASH/날짜는 자산 날짜에 맞춤.
-    레거시(group 없음)는 본거래만 수정(기존 동작).
+    S4: db_session(write=True) — 예외 시 자동 rollback/close. 없는 row → False.
+    입력 검증(action·수량·가격·금액) 통과 후에만 변경. ASSET 수정 시 짝 AUTO_CASH 가
+    **정확히 1행일 때만** 재계산(아니면 생략·보고).
     """
+    action = (action or "").upper()
+    if action not in ("BUY", "SELL"):
+        print(f"[database] update_trade 거부 — 잘못된 action: {action}")
+        return False
     try:
-        con = get_connection()
-        row = con.execute(
-            "SELECT trade_group_id, leg_type FROM trades WHERE rowid = ?",
-            (row_id,)).fetchone()
-        group_id = row[0] if row else None
-        leg_type = row[1] if row else None
+        q = float(quantity); p = float(price); a = float(amount_krw)
+    except (TypeError, ValueError):
+        print("[database] update_trade 거부 — 숫자 변환 실패")
+        return False
+    if not (math.isfinite(q) and q > 0) or not (math.isfinite(p) and p > 0) \
+            or not (math.isfinite(a) and a >= 0):
+        print(f"[database] update_trade 거부 — 비정상 수치(q={q},p={p},a={a})")
+        return False
+    try:
+        with db_session(write=True) as con:
+            row = con.execute(
+                "SELECT trade_group_id, leg_type FROM trades WHERE rowid = ?",
+                (row_id,)).fetchone()
+            if not row:
+                return False                       # 없는 row
+            group_id, leg_type = row[0], row[1]
 
-        con.execute("""
-            UPDATE trades
-            SET date = ?, action = ?, ticker = ?, quantity = ?, price = ?, amount_krw = ?, memo = ?
-            WHERE rowid = ?
-        """, (date_str, action, ticker, float(quantity), float(price), float(amount_krw), memo, row_id))
-
-        # F: ASSET leg 수정 → 같은 그룹의 AUTO_CASH leg 재계산(현금 잔액 정합)
-        if group_id and leg_type == "ASSET" and ticker != "CASH":
-            cash_action = "SELL" if action == "BUY" else "BUY"
-            cash_qty_usd = float(quantity) * float(price)
             con.execute("""
                 UPDATE trades
-                SET date = ?, action = ?, quantity = ?, amount_krw = ?
-                WHERE trade_group_id = ? AND leg_type = 'AUTO_CASH'
-            """, (date_str, cash_action, cash_qty_usd, float(amount_krw), group_id))
+                SET date=?, action=?, ticker=?, quantity=?, price=?, amount_krw=?, memo=?
+                WHERE rowid = ?
+            """, (date_str, action, ticker, q, p, a, memo, row_id))
 
-        # Phase A: 거래 변경 → 권위 스냅샷 dirty (같은 트랜잭션)
-        mark_portfolio_snapshot_dirty(con=con)
-        con.commit()
-        con.close()
+            # F+S4: ASSET leg 수정 → 짝 AUTO_CASH 가 정확히 1행일 때만 재계산
+            if group_id and leg_type == "ASSET" and ticker != "CASH":
+                cnt = con.execute(
+                    "SELECT COUNT(*) FROM trades WHERE trade_group_id=? AND leg_type='AUTO_CASH'",
+                    (group_id,)).fetchone()[0]
+                if cnt == 1:
+                    cash_action = "SELL" if action == "BUY" else "BUY"
+                    con.execute("""
+                        UPDATE trades SET date=?, action=?, quantity=?, amount_krw=?
+                        WHERE trade_group_id=? AND leg_type='AUTO_CASH'
+                    """, (date_str, cash_action, q * p, a, group_id))
+                elif cnt > 1:
+                    print(f"[database] AUTO_CASH leg {cnt}행(≠1) — 현금 재계산 생략(수동 확인)")
+
+            mark_portfolio_snapshot_dirty(con=con)
         return True
     except Exception as e:
         print(f"[database] 매매 기록 수정 실패: {e}")

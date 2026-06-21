@@ -4210,7 +4210,7 @@ regime holdings 매일 신선.
   `safe_last_close`). 07/09 None·NaN 크래시 → fmt_number, 04/05 위성 NaN → safe_last_close.
 
 ### 41.3 shadow 대조 + F-2b **불필요 결론**
-`tax_shadow_diff.py`(실데이터): `tax_available=False`, **over_sell 15건**(TQQQ/SOXL —
+`tax_shadow_diff.py`(실데이터): `tax_available=False`, **over_sell 15건/6종**(QQQ·SOXL·SQQQ·TMF·TQQQ·TSLA —
 과거 보정 orphan SELL). 연도 차이(2024 −8,307/2025 −796/2026 −57,152원)는 전부 이 처리 차이.
 - **F-2b(세금 엔진 전환) 스킵 확정**: ① 실제 세금은 **증권사 양도소득 자료가 법적 정답**
   (앱은 추정치) ② 07 실손해 버그는 F-2a 에서 이미 정정 ③ 현재 보유·현금은 클램핑으로 정확
