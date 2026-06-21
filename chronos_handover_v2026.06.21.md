@@ -1,4 +1,4 @@
-# 크로노스 함대 — 개발 인수인계 문서 v2026.06.20
+# 크로노스 함대 — 개발 인수인계 문서 v2026.06.21
 > 새 대화창에서 바로 작업을 이어갈 수 있도록 작성된 완전한 인수인계 문서입니다.
 > v4.2 변경: 전황판 버그 수정 전체 반영 + gear_state 추적 시스템 신설 + 매매달력 연동 개선 + 04_trades 재설계 계획 추가
 > v4.3 변경: 04_trades 매매유형 시스템 + 05_comparison TWR BM + 현금 저장 버튼 + yahoo/database 동적 티커 + Claude 작동 원칙 추가
@@ -4224,9 +4224,43 @@ regime holdings 매일 신선.
 
 ### 41.5 머지 후 작업 / 잔여
 - ✅ `link_legacy_cash.py --apply`(자산↔자동현금 8쌍 / 단독 245 / 외부현금 4).
-- ✅ over_sell 비치명 정정(코드) — 게이트 정상화. 회귀 339.
+- ✅ over_sell 비치명 정정(코드) — 게이트 정상화. (※ §42 S3 에서 승인제로 재강화)
 - ❎ F-2b — 불필요 결론(증권사 자료가 세금 정답).
 - ⬜ §2 본문 SKEW 임계(§39.8) — 사령관 직접(코드는 이미 반영).
+
+## 42. 2차 경화 — 데이터 성공/실패/사용가능 계약 (S1~S4, v2026.06.21)
+
+> 3차 정밀 리뷰 7건(부분스냅샷 거짓성공 / integrity 누락통과 / over_sell 과대허용 /
+> regime 의존성 ETF만 / 0·음수가격 발행 / 세금숫자 노출 / CRUD 연결누수) → 외부 4커밋
+> 계획과 조합. **전략·룰 무변경, 데이터 계약만 강화.** 테스트 339 → **360**.
+> 설계 전문 `docs/PHASE_STABILIZATION_DESIGN.md`(2차 경화 절).
+
+### 42.1 단계별
+- **S1**(`e8fd6ca`) 수집 상태·의존성: `auto_snapshot` 반환에 **status**(complete[빈 포트
+  포함]/partial/failed/trade_revision_changed). `_do_snapshot` status≠complete → 예외
+  (collect_ok=False → exit1). save_indicators/save_portfolio **0행=실패**. 의존 체인
+  **indicators→ETF→snapshot→regime**(앞 실패 시 뒤 dependency_failed skip). +5 회귀.
+- **S2**(`0b0c250`) 무결성+가격: 공용 `validate_snapshot_rows`(daily·holdings 집합 정확
+  일치·중복/빈 ticker 금지·행수 일치·가격 유한·**보유가>0**·빈 포트는 양쪽 0행만).
+  **발행 전 검증**(불량 complete 거부+기존 보존) + 조회 `integrity_ok` 동일 규칙 +
+  게이트 `integrity_ok=False` 차단. 가격 `isfinite∧>0` **4중**(yahoo·safe_last_close·
+  snapshot·publish). 빈-daily 픽스처 7곳 → `conftest.snap_rows` 정합. +5 회귀.
+- **S3**(`8553287`) 승인형 over_sell: `ledger_exception(trade_id,reason,approved_at,note)`
+  + over_sell 오류에 trade_id. **승인된 것만 비치명, 미승인/신규 over_sell 은 partial 차단**
+  (오타성 초과매도 방지). `_calc_realized_gains` **tax_available** 반환 → 대시보드·07 은
+  False 면 숫자 대신 "산출 불가·증권사 자료 확인". `approve_oversell.py`. +6 회귀.
+- **S4**(`af106f9`) CRUD 위생: delete/update_trade → `db_session`(자동 rollback/close),
+  **없는 row→False**, update 입력검증(action·수량>0·가격>0), ASSET 수정 시 AUTO_CASH
+  **정확 1행만** 재계산, 레거시 현금 후보 **다수면 임의 삭제 금지**. +5 회귀.
+
+### 42.2 머지 후 1회 (완료)
+- ✅ `approve_oversell.py --apply` — 과거 **over_sell 15건/6종** 승인:
+  **QQQ·SOXL·SQQQ·TMF·TQQQ·TSLA**(대부분 소수점 잔량, TQQQ 2024 몇 건은 정수). 승인 후
+  일별 스냅샷 정상 발행. (세금은 승인 무관 tax_available=False — 증권사 자료가 정답)
+
+### 42.3 잔여 (코드 측 필수 없음)
+- ⬜ §2 본문 SKEW 임계(§39.8) — 사령관 직접.
+- 🟡 선택: over_sell EPS(현 1e-9)를 소수점 잔량 무시하도록 상향 검토(승인 부담 ↓) — 미정.
 
 ---
 *이 문서를 새 대화창에 첨부하면 바로 이어서 작업할 수 있습니다.*
@@ -4235,4 +4269,5 @@ regime holdings 매일 신선.
 *v2026.06.19 — §40 추가: 포트폴리오 권위 데이터 모델 Phase A→B→C→D — db_session(비삼킴) + 권위 발행 모델(partial 미손상) + 목표비중 폴백 제거 + _save_regime_log 확인 + save_trade 트랜잭션 dirty + 보유 게이트(실행만 보류·신호 유지) + FIFO position_ledger 4소비처 통일 + AI 컨텍스트 gated 노출 + FRED cadence 월간 95일. pytest 293. 설계 전문 docs/PORTFOLIO_AUTHORITY_DESIGN.md.*
 *v2026.06.19 — §40.7 추가: 2차 코드리뷰 경화 4건(전량매도 계약단절·dirty 뒤 BUY/SELL 누출·FIFO 오류 무시·AI None) — 권위 불변식 누수 차단 + 회귀 4종. pytest 297.*
 *v2026.06.20 — §41 추가: 안정화 시리즈(G-2a 백업 sqlite·E 권위 단일조회·E-2 price_asof+revision CAS·G 수집 실패전파/exit code·F 거래그룹 leg_type·F-2a 세금 FIFO USD+KRW shadow·H None/NaN 공통화). 4 불변식 가동. F-2b 불필요 결론(증권사 자료=세금 정답) + over_sell 비치명 정정(③ 과작동 → 게이트 정상화). pytest 339. link_legacy_cash --apply 완료.*
+*v2026.06.21 — §42 추가: 2차 경화 S1~S4(수집 상태계약·exit code / 권위 무결성+가격 4중 / 승인형 over_sell ledger_exception+세금 unavailable / CRUD db_session). 3차 리뷰 7건 전부 코드로 닫음. pytest 360. approve_oversell --apply 완료(15건/6종 QQQ·SOXL·SQQQ·TMF·TQQQ·TSLA).*
 *매일 09:00 + 15:00 KST 자동 가동 + AtLogOn 5분 지연 (Google Drive 동기화 대기).*

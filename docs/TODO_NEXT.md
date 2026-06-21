@@ -1,10 +1,11 @@
 # 크로노스 함대 — 남은 작업 (다음 세션 이어가기용)
 
-> 최종 갱신: 2026-06-20 / 브랜치: `claude/gallant-allen-cj8j3p` / 테스트: 339 passed
+> 최종 갱신: 2026-06-20 / 브랜치: `claude/gallant-allen-cj8j3p` / 테스트: 360 passed
 
 > **2026-06-20 안정화 시리즈 완료** (인수인계 §41 — 4 불변식): G-2a 백업 sqlite +
 > E 권위 단일조회 + E-2 price_asof/revision CAS + G 수집 실패전파(exit code) +
-> F 거래그룹(leg_type) + F-2a 세금 FIFO USD+KRW(shadow) + H None/NaN 공통화 + over_sell 비치명 정정. 297→339.
+> F 거래그룹(leg_type) + F-2a 세금 FIFO USD+KRW(shadow) + H None/NaN 공통화. 297→339.
+> **2차 경화 S1~S4**(상태계약/무결성+가격4중/승인형 over_sell/CRUD db_session) — 3차 리뷰 7건 닫음. 339→**360**.
 > ⚠️ **F-2b 대기**: tax_shadow_diff over_sell 15건/6종(QQQ·SOXL·SQQQ·TMF·TQQQ·TSLA) → **증권사 대조·데이터 정정**
 >   후 세금 소비처 전환(그 전 금지). `link_legacy_cash --apply` 완료.
 
@@ -35,7 +36,7 @@
 >   → **앞으로 임계 재보정은 시스템이 먼저 알림** (수동 점검 불요).
 > - 사령관 PC 1회: `rebuild_period_snapshots.py`(인플레 축 21-④b) + `backfill_indicator_history.py` 실행 완료.
 
-> **이 파일 + 인수인계서(chronos_handover_v2026.06.20.md (저장소 루트))만 보면 이어서 작업 가능.**
+> **이 파일 + 인수인계서(chronos_handover_v2026.06.21.md (저장소 루트))만 보면 이어서 작업 가능.**
 > 핵심: 코드 미완료 작업 거의 없음. 대부분 "사령관 결정" 또는 "시간/검증 대기".
 
 ---
