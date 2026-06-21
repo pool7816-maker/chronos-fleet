@@ -38,10 +38,8 @@ def test_trade_revision_increments_on_any_change(temp_db):
 def test_out_of_band_change_marks_dirty(temp_db):
     d0 = "2026-06-19"
     rev = db.get_trade_revision()
-    db.publish_portfolio_snapshot(d0,
-        [{"ticker": "QLD", "weight_pct": 100.0, "market_value_usd": 1000.0}],
-        [{"ticker": "QLD", "weight_pct": 100.0}],
-        source_revision=rev)
+    from tests.conftest import snap_rows
+    db.publish_portfolio_snapshot(d0, *snap_rows({"QLD": 100.0}), source_revision=rev)
     assert db.load_authoritative_portfolio_snapshot()["dirty"] is False
     # 앱 밖 직접 SQL 로 거래 추가 → 트리거 revision 증가 → 즉시 dirty
     with temp_db.conn() as c:
@@ -56,10 +54,9 @@ def test_publish_cas_rejects_on_revision_change(temp_db):
     rev0 = db.get_trade_revision()
     # 계산 시작 후 거래가 바뀐 상황을 모사: expected_revision=rev0 인데 실제 rev 는 증가
     _seed_trade(temp_db, "2026-06-19", "QLD", 10, 90.0)       # rev0+1
-    out = db.publish_portfolio_snapshot(d0,
-        [{"ticker": "QLD", "weight_pct": 100.0, "market_value_usd": 1000.0}],
-        [{"ticker": "QLD", "weight_pct": 100.0}],
-        source_revision=rev0, expected_revision=rev0)
+    from tests.conftest import snap_rows
+    out = db.publish_portfolio_snapshot(d0, *snap_rows({"QLD": 100.0}),
+                                        source_revision=rev0, expected_revision=rev0)
     assert out["status"] == "trade_revision_changed"
     # complete 발행 안 됨 → found False(직전 complete 없음)
     assert db.load_authoritative_portfolio_snapshot()["found"] is False

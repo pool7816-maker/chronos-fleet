@@ -22,8 +22,8 @@ def _seed(temp_db):
     temp_db.add_series("PC_EQUITY", [0.6] * 5)
     temp_db.set_qqq_mdd(0.0)
     today = date.today().isoformat()
-    db.publish_portfolio_snapshot(today, [],
-        [{"ticker": "QLD", "weight_pct": 20.0}, {"ticker": "RSSB", "weight_pct": 18.0}])
+    from tests.conftest import snap_rows
+    db.publish_portfolio_snapshot(today, *snap_rows({"QLD": 20.0, "RSSB": 18.0}))
     return today
 
 

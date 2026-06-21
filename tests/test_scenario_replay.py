@@ -104,9 +104,8 @@ def _build_scenario(db, *,
         # Phase A: 같은 보유로 권위 스냅샷 발행 → portfolio_status usable(게이트 비활성).
         import database as _dbm
         from datetime import date as _date
-        _dbm.publish_portfolio_snapshot(
-            _date.today().isoformat(), [],
-            [{"ticker": t, "weight_pct": w} for t, w in _h.items()])
+        from tests.conftest import snap_rows
+        _dbm.publish_portfolio_snapshot(_date.today().isoformat(), *snap_rows(_h))
     if tlt_1m_pct is not None:
         base = 100.0
         cur = base * (1 + tlt_1m_pct / 100)

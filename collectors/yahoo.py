@@ -213,9 +213,9 @@ def fetch_portfolio(tickers: list | None = None) -> dict:
             continue
 
         current = round(float(closes.iloc[-1]), 2)
-        # v2026.06.16: nan 방어 — 미확보 처리 (dropna 후엔 거의 없음)
-        if np.isnan(current):
-            print(f"  {ticker:6s}: ❌ nan — 수집 실패 처리")
+        # v2026.06.16: nan 방어 / S2: 0·음수도 차단 (가격 1차 경계)
+        if not np.isfinite(current) or current <= 0:
+            print(f"  {ticker:6s}: ❌ 비정상 가격({current}) — 수집 실패 처리")
             continue
         all_closes[ticker] = closes
         # E-2: 실제 마지막 유효 종가일(dropna 후) — stale 캐시/수집 실패 적발용

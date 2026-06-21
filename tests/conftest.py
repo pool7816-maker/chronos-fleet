@@ -159,3 +159,13 @@ def temp_db(tmp_path, monkeypatch):
     database.init_new_tables()  # 멱등 (이중 안전)
 
     return DBHelper(db_file)
+
+
+def snap_rows(holdings: dict, price: float = 100.0):
+    """{ticker: weight_pct} → (daily_rows, holding_rows). S2 정합 행(current_price>0)."""
+    daily = [{"ticker": t, "weight_pct": w, "current_price": price,
+              "market_value_usd": round(w * 10.0, 2), "shares": 1.0,
+              "target_weight_pct": w, "is_satellite": 0}
+             for t, w in holdings.items()]
+    hold = [{"ticker": t, "weight_pct": w} for t, w in holdings.items()]
+    return daily, hold

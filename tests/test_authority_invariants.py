@@ -26,8 +26,9 @@ def _add_trade(temp_db, d, ticker, action, qty, price):
 # ── ① 전량 매도 후에도 빈 complete 스냅샷 발행 + dirty 해제 ───────────────
 def test_full_liquidation_publishes_empty_and_clears_dirty(temp_db):
     today = date.today().isoformat()
+    from tests.conftest import snap_rows
     # 직전 정상 보유 발행 → 거래 변경(dirty) 모사
-    db.publish_portfolio_snapshot(today, [], [{"ticker": "AAA", "weight_pct": 100.0}])
+    db.publish_portfolio_snapshot(today, *snap_rows({"AAA": 100.0}))
     db.mark_portfolio_snapshot_dirty(today + " 16:00:00")
     assert db.load_authoritative_portfolio_snapshot()["dirty"] is True
 
@@ -52,8 +53,8 @@ def _seed_crisis(temp_db):
     temp_db.add_series("PC_EQUITY", [1.1] * 5)
     temp_db.set_qqq_mdd(-35.0)            # 3단계 풀베팅(BUY QLD, current_pct 없음) 유발
     today = date.today().isoformat()
-    db.publish_portfolio_snapshot(today, [],
-        [{"ticker": "QLD", "weight_pct": 20.0}, {"ticker": "SGOV", "weight_pct": 30.0}])
+    from tests.conftest import snap_rows
+    db.publish_portfolio_snapshot(today, *snap_rows({"QLD": 20.0, "SGOV": 30.0}))
     return today
 
 

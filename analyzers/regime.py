@@ -199,13 +199,18 @@ def holdings_snapshot_status() -> dict:
         return {"status": "blocked", "usable_for_actions": False,
                 "date": None, "dirty": False, "reason": "권위 스냅샷 발행 이력 없음"}
     age = _business_days_between(auth.get("date"), date.today().isoformat())
-    usable = (not auth.get("dirty")) and (age is not None and age <= 2)
-    return {"status": ("dirty" if auth.get("dirty") else "complete"),
+    integrity_ok = auth.get("integrity_ok", True)
+    # S2: integrity_ok=False(행 정합 깨짐)도 행동 차단 — dirty/stale/발행없음과 동급
+    usable = (not auth.get("dirty")) and (age is not None and age <= 2) and integrity_ok
+    return {"status": ("dirty" if auth.get("dirty")
+                       else ("corrupt" if not integrity_ok else "complete")),
             "usable_for_actions": usable, "date": auth.get("date"),
             "dirty": bool(auth.get("dirty")), "age_business_days": age,
+            "integrity_ok": integrity_ok,
             "reason": ("" if usable else
                        ("거래 변경 후 미재수집(dirty)" if auth.get("dirty")
-                        else f"스냅샷 {age}영업일 경과(>2)"))}
+                        else ("행 정합 깨짐(integrity_ok=False)" if not integrity_ok
+                              else f"스냅샷 {age}영업일 경과(>2)")))}
 
 
 def _business_days_between(d0: str | None, d1: str | None) -> int | None:

@@ -52,7 +52,7 @@ def safe_last_close(ticker: str, period: str = "5d"):
             closes = hist["Close"].dropna()
             if not closes.empty:
                 v = float(closes.iloc[-1])
-                if math.isfinite(v):
+                if math.isfinite(v) and v > 0:      # S2: 0·음수 차단
                     return v, closes.index[-1].strftime("%Y-%m-%d")
     except Exception:
         pass

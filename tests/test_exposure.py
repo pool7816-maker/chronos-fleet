@@ -40,9 +40,10 @@ def test_exposure_includes_dollar_cash(temp_db):
     """v2026.06.12: 달러현금(trades CASH)이 분모·탄약에 포함.
     Phase E: 권위 스냅샷 경로 — add_daily_state 직접 대신 publish 로 메타 동반 발행."""
     import database as db
-    db.publish_portfolio_snapshot("2026-06-12",
-        [{"ticker": "QLD", "weight_pct": 100.0, "market_value_usd": 9000.0}],
-        [{"ticker": "QLD", "weight_pct": 100.0}])
+    from tests.conftest import snap_rows
+    _d, _h = snap_rows({"QLD": 100.0})
+    _d[0]["market_value_usd"] = 9000.0      # 총 $9,000 + CASH $1,000 = $10,000
+    db.publish_portfolio_snapshot("2026-06-12", _d, _h)
     with temp_db.conn() as c:
         c.execute("INSERT INTO trades(date,ticker,action,quantity) "
                   "VALUES('2026-06-01','CASH','BUY',1000.0)")

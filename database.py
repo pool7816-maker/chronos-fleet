@@ -4,6 +4,7 @@
 
 import sqlite3
 import os
+import math
 import uuid
 from contextlib import contextmanager
 from datetime import datetime
@@ -1729,6 +1730,49 @@ def _now_kst() -> str:
     return datetime.now(KST).strftime("%Y-%m-%d %H:%M:%S")
 
 
+def _finite(v) -> bool:
+    try:
+        return math.isfinite(float(v))
+    except (TypeError, ValueError):
+        return False
+
+
+def validate_snapshot_rows(daily_rows: list, holding_rows: list) -> tuple[bool, str | None]:
+    """S2 공용 행 정합 검증 (발행 전 + 조회 integrity 동일 규칙 — 드리프트 방지).
+
+    규칙: ① 빈 포트는 양쪽 0행만 ② 빈/중복 ticker 금지 ③ daily·holdings 집합 정확 일치
+    ④ 행수 일치 ⑤ daily 가격·수량·비중 유한 ⑥ 보유가 > 0.
+    Returns (ok, reason).
+    """
+    d_tk = [r.get("ticker") for r in daily_rows]
+    h_tk = [r.get("ticker") for r in holding_rows]
+    if not daily_rows and not holding_rows:
+        return True, None
+    if not daily_rows or not holding_rows:
+        return False, "한쪽만 비어있음(빈 포트는 양쪽 0행만 허용)"
+    if any(not t for t in d_tk) or any(not t for t in h_tk):
+        return False, "빈 ticker 존재"
+    if len(set(d_tk)) != len(d_tk) or len(set(h_tk)) != len(h_tk):
+        return False, "중복 ticker"
+    if set(d_tk) != set(h_tk):
+        return False, f"daily·holdings 집합 불일치 ({set(d_tk) ^ set(h_tk)})"
+    if len(daily_rows) != len(holding_rows):
+        return False, "행수 불일치"
+    for r in daily_rows:
+        cp = r.get("current_price")
+        if not _finite(cp) or float(cp) <= 0:
+            return False, f"{r.get('ticker')} 가격 비정상({cp})"
+        for f in ("shares", "weight_pct"):
+            v = r.get(f)
+            if v is not None and not _finite(v):
+                return False, f"{r.get('ticker')} {f} 비유한"
+    for r in holding_rows:
+        v = r.get("weight_pct")
+        if v is not None and not _finite(v):
+            return False, f"{r.get('ticker')} weight 비유한"
+    return True, None
+
+
 class _RevisionChanged(Exception):
     """E-2: 스냅샷 계산 도중 trades revision 이 바뀜 → 발행 거부(롤백)."""
 
@@ -1750,6 +1794,13 @@ def publish_portfolio_snapshot(date_str: str, daily_rows: list[dict],
        BEGIN IMMEDIATE 자기 데드락(busy_timeout) 회피.
     """
     now = _now_kst()
+    # S2: 발행 전 행 정합 검증 — 불량 complete 는 쓰지 않고 기존 complete 보존(failed 기록).
+    _ok, _reason = validate_snapshot_rows(daily_rows, holding_rows)
+    if not _ok:
+        print(f"[database] 발행 거부 — 행 정합 실패: {_reason}")
+        record_snapshot_attempt(date_str, "failed",
+                                error=f"validate_snapshot_rows: {_reason}", source=source)
+        return {"status": "failed", "date": date_str, "row_count": 0, "error": _reason}
     try:
         with db_session(write=True) as con:
             if expected_revision is not None:
@@ -1858,10 +1909,10 @@ def load_authoritative_portfolio_snapshot() -> dict:
         daily_rows = [dict(zip(_PDS_COLS, r)) for r in con.execute(
             f"SELECT {','.join(_PDS_COLS)} FROM portfolio_daily_state WHERE date=? "
             "ORDER BY weight_pct DESC", (date_str,)).fetchall()]
-        # 행 정합: 메타 행수 == 실제 daily 행수, 그리고 daily·holdings 둘 다 있으면 집합 일치.
-        daily_tickers = {r["ticker"] for r in daily_rows}
-        integrity_ok = ((pub_rowcount or 0) == len(daily_rows)) and (
-            not daily_rows or not holdings or daily_tickers == set(holdings))
+        # 행 정합: 발행측과 동일한 validate_snapshot_rows + 메타 행수 일치(S2 엄격).
+        _hold_rows = [{"ticker": t, "weight_pct": w} for t, w in holdings.items()]
+        _ig_ok, _ = validate_snapshot_rows(daily_rows, _hold_rows)
+        integrity_ok = _ig_ok and ((pub_rowcount or 0) == len(daily_rows))
         # dirty 의 진실(E-2): dirty_since 또는 revision 불일치(앱 밖 SQL 변경 즉시 포착).
         # src_rev NULL(E-2 이전 발행)이면 revision 비교 생략(dirty_since 만).
         cur_rev = get_trade_revision(con)

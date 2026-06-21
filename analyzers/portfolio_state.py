@@ -210,10 +210,11 @@ def auto_snapshot_portfolio_state(target_date: str | None = None,
         # E-2 staleness 사전 판정: 가격 None/nan 또는 asof 가 기준일 대비 임계 초과 →
         # 발행 제외(partial). 1·2차 루프가 같은 bad_set 을 써 비중 정합 유지.
         from config import PRICE_STALE_MAX_BDAYS
+        from analyzers.ai_context import finite_or_none
         bad_set, asof_used = set(), []
         for ticker, _nq, _ab in held:
-            cp = prices.get(ticker)
-            if cp is None or cp != cp:
+            cp = finite_or_none(prices.get(ticker))    # S2: None/NaN/inf 통합
+            if cp is None or cp <= 0:                   # S2: 0·음수도 차단
                 bad_set.add(ticker)
                 continue
             a = price_asof_map.get(ticker)

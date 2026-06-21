@@ -260,7 +260,7 @@ CollectResult(ok, stages)
 - 회귀: partial/CAS거부/DB실패 → exit1 / 빈 complete → exit0 / indicators·ETF 0행 → 실패 /
   snapshot 실패 후 regime 미실행.
 
-## S2 — 권위 무결성 + 가격 검증  (database / regime / yahoo / ai_context / portfolio_state)
+## S2 — 권위 무결성 + 가격 검증  (database / regime / yahoo / ai_context / portfolio_state)  ✅ v2026.06.21 (344→349)
 - **발행 전 `_validate_snapshot_rows`**(publish 내부): daily·holdings ticker 집합 **정확 일치**,
   중복·빈 ticker 없음, `published_row_count==len(daily)==len(holdings)`, 가격·수량·비중
   **유한**, 보유가 **>0**, 빈 포트는 **양쪽 0행만** 허용. 실패 → 기존 complete 보존 +
