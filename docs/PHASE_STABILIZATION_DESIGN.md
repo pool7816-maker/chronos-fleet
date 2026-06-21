@@ -327,3 +327,19 @@ S1~S4 전부 머지. 테스트 339 → **360**. 4 데이터 계약(상태/무결
   기본값을 **거래일 USD/KRW**(date<=거래일 최신)로 자동 갱신 + 날짜 keyed 위젯. backdated
   거래가 오늘 환율로 박히던 함정 해소. 회귀 3종 소스스캔(test_trade_fx_wiring). 373→376.
 - 테스트 360 → **376**(T1 10 + T3 3 + T4 3).
+
+
+---
+# P2 — 통합 보유 기준점 (보유·평단·세금 한 번에 교정, v2026.06.21)
+
+> 발단: 사령관 "내 실제 보유(수량·평단)가 trades 역산과 다를 때 임의로 고치는 기능".
+> 기존 T3 position_checkpoint(세금만)를 **현재 보유(build_positions)까지 확장**.
+
+- `position_checkpoint.cost_usd` 컬럼 추가(평단 USD/주) + set/load/list 반영.
+- `build_positions(trades, as_of, **checkpoints**)`: 체크포인트 날짜에 종목 FIFO **리셋**
+  + (수량, cost_usd) 시작 로트 주입. **체크포인트 이전 over_sell 은 superseded → 억제**,
+  이후 over_sell 은 유지(실제 오류). 현재보유 소비처 4곳(portfolio_state 스냅샷·regime TLH·
+  04·05)에 checkpoints 전달.
+- 04_trades "📋 보유 기준점" 폼에 **평단(USD/주)** 필드 추가(취득원가₩는 세금용 선택).
+- 효과: "TQQQ 5주 @ $80 (기준일)" 한 번 입력 → 보유·평단·비중·over_sell·세금 **전부 교정**.
+- 회귀 4종(test_position_checkpoint build_positions: opening/blend/zero/post-oversell). 380→384.

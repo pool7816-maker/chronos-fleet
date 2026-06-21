@@ -1656,11 +1656,12 @@ def _judge_tlh_opportunity(qqq_mdd: float | None) -> dict:
             # 티커별 보유 수량·평단 (Phase B: FIFO 단일 진실 — position_ledger.
             # 청산 후 원가 미초기화/모듈 불일치 정정. CASH 는 엔진이 분리.)
             from analyzers.position_ledger import build_positions
+            from analyzers.position_checkpoint import load_checkpoints   # P2 보유 보정
             _tr = con.execute(
                 "SELECT rowid, date, action, ticker, quantity, price FROM trades").fetchall()
             _res = build_positions([{"id": r[0], "date": r[1], "action": r[2],
                                      "ticker": r[3], "quantity": r[4], "price": r[5]}
-                                    for r in _tr])
+                                    for r in _tr], checkpoints=load_checkpoints(con))
             # S3: 승인된 over_sell 만 무해(클램핑) → TLH 계속. 미승인 over_sell·
             # invalid_action/quantity/price 등 치명 오류는 보류.
             from database import get_approved_oversell_trade_ids as _appr

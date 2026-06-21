@@ -40,11 +40,12 @@ def _get_trades_aggregated(con, as_of_date: str | None = None) -> tuple[list[tup
         ([(ticker, net_qty, avg_cost_usd), ...], errors)  (보유 수량>0 만 / over_sell 등)
     """
     from analyzers.position_ledger import build_positions
+    from analyzers.position_checkpoint import load_checkpoints   # P2 보유 보정
     rows = con.execute(
         "SELECT rowid, date, action, ticker, quantity, price FROM trades").fetchall()
     trades = [{"id": r[0], "date": r[1], "action": r[2], "ticker": r[3],
                "quantity": r[4], "price": r[5]} for r in rows]
-    res = build_positions(trades, as_of_date=as_of_date)
+    res = build_positions(trades, as_of_date=as_of_date, checkpoints=load_checkpoints(con))
     held = [(tk, p.quantity, p.avg_cost_usd)
             for tk, p in res.positions.items() if p.quantity > 1e-9]
     return held, res.errors

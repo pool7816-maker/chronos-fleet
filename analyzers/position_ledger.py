@@ -94,7 +94,8 @@ def _sort_key(t: dict):
     return (t.get("date") or "", t.get("id") if t.get("id") is not None else 0)
 
 
-def build_positions(trades: list[dict], as_of_date: str | None = None) -> LedgerResult:
+def build_positions(trades: list[dict], as_of_date: str | None = None,
+                    checkpoints: dict | None = None) -> LedgerResult:
     """trades: [{date, action, ticker, quantity, price, amount_krw?, id?}] → LedgerResult.
 
     규칙: ① date ASC, id ASC ② BUY=lot 추가 ③ SELL=오래된 lot부터 차감(실현손익
@@ -102,12 +103,27 @@ def build_positions(trades: list[dict], as_of_date: str | None = None) -> Ledger
     ⑥ 보유량 초과 SELL=errors ⑦ CASH 는 현금 원장(cash_qty) 분리.
     F-2a 입력검증: BUY/SELL 만 허용, 양수 finite 수량/가격, CASH 잘못된 action 도 errors
     (무음 skip 폐기). amount_krw 가 있으면 KRW lot·RealizedEvent 까지 추적(양도세 정합).
+    P2 checkpoints(보유 보정): {ticker: [{as_of_date, quantity, cost_usd, cost_krw}, ...]} —
+    그 날짜에 종목 FIFO 를 **리셋**하고 (수량, cost_usd) 시작 로트 주입. 체크포인트 이전
+    over_sell 은 superseded → 억제(증권사 기준 보유가 진실).
     """
-    rows = sorted(
-        [t for t in trades
-         if as_of_date is None or (t.get("date") or "") <= as_of_date],
-        key=_sort_key,
-    )
+    checkpoints = checkpoints or {}
+    # 이벤트 스트림: 거래 + 체크포인트 리셋(같은 날 체크포인트 먼저)
+    events = []
+    for t in trades:
+        d = t.get("date") or ""
+        if as_of_date is None or d <= as_of_date:
+            events.append((d, 1, (t.get("id") if t.get("id") is not None else 0), "trade", t))
+    cp_dates: dict = {}
+    for _tk, _cps in checkpoints.items():
+        for _cp in _cps:
+            d = _cp.get("as_of_date") or ""
+            if as_of_date is None or d <= as_of_date:
+                events.append((d, 0, 0, "checkpoint", (_tk, _cp)))
+                if d > cp_dates.get(_tk, ""):
+                    cp_dates[_tk] = d
+    events.sort(key=lambda e: (e[0], e[1], e[2]))
+
     positions: dict = {}
     errors: list = []
     realized_events: list = []
@@ -117,7 +133,26 @@ def build_positions(trades: list[dict], as_of_date: str | None = None) -> Ledger
     def _err(tk, reason, t, **extra):
         errors.append({"ticker": tk, "reason": reason, "date": t.get("date"), **extra})
 
-    for t in rows:
+    for _d, _ord, _id, _kind, _payload in events:
+        if _kind == "checkpoint":
+            _ctk, _cp = _payload
+            p = positions.setdefault(_ctk, Position(ticker=_ctk))
+            p.lots = []                          # 리셋(이전 누락/over_sell 폐기)
+            cq = float(_cp.get("quantity") or 0)
+            _cu = _cp.get("cost_usd")
+            _ck = _cp.get("cost_krw")
+            cpx_usd = float(_cu) if _cu not in (None, "") else 0.0
+            cpx_krw = (float(_ck) / cq) if (_ck not in (None, "") and cq > _EPS) else None
+            if cq > _EPS:
+                p.lots = [Lot(cq, cpx_usd, _d, None, cpx_krw)]
+                p.quantity = cq
+                p.remaining_cost_usd = cq * cpx_usd
+            else:
+                p.quantity = 0.0
+                p.remaining_cost_usd = 0.0
+            continue
+
+        t = _payload
         tk = t.get("ticker")
         act = (t.get("action") or "").upper()
         amt_krw = t.get("amount_krw")
@@ -187,6 +222,13 @@ def build_positions(trades: list[dict], as_of_date: str | None = None) -> Ledger
             p.quantity = 0.0
             p.remaining_cost_usd = 0.0
             p.lots = []
+
+    # P2: 체크포인트 이전 over_sell 은 증권사 기준 보유로 superseded → 억제
+    if cp_dates:
+        errors = [e for e in errors
+                  if not (e.get("reason") == "over_sell"
+                          and cp_dates.get(e.get("ticker"))
+                          and (e.get("date") or "") < cp_dates[e["ticker"]])]
 
     return LedgerResult(positions=positions, errors=errors, cash_qty=cash_qty,
                         realized_events=realized_events, tax_complete=tax_complete)

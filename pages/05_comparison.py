@@ -57,9 +57,10 @@ def _load_holdings_and_prices():
         con = get_connection()
         # Phase B: FIFO 단일 진실(position_ledger) — 청산미초기화/모듈 불일치 정정.
         from analyzers.position_ledger import build_positions as _bp
+        from analyzers.position_checkpoint import load_checkpoints as _lcp   # P2 보유 보정
         _tr = pd.read_sql_query(
             "SELECT rowid AS id, date, action, ticker, quantity, price FROM trades", con)
-        _res = _bp(_tr.to_dict("records"))
+        _res = _bp(_tr.to_dict("records"), checkpoints=_lcp(con))
         fifo_errors = _res.errors          # ③ over_sell 등 — 캐시 밖 caller 에서 경고
         holdings_raw = pd.DataFrame(
             [(tk, p.quantity, p.avg_cost_usd) for tk, p in _res.positions.items()

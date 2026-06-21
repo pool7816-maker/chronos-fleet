@@ -55,3 +55,50 @@ def test_opening_checkpoint_restores_basis(temp_db):
     after = _calc_realized_gains(2026)
     assert after["tax_status"] == "COMPLETE_INTERNAL_ESTIMATE"
     assert abs(after["known_gain_krw"] - 100_000) < 1               # 1,000,000 - 900,000
+
+
+# ── P2: 체크포인트가 현재 보유(build_positions)도 교정 ──────────
+from analyzers.position_ledger import build_positions as _bp
+
+
+def _bt(i, d, act, tk, qty, price):
+    return {"id": i, "date": d, "action": act, "ticker": tk, "quantity": qty, "price": price}
+
+
+def test_checkpoint_opening_fixes_holdings_and_avg():
+    trades = [_bt(1, "2024-01-01", "BUY", "TQQQ", 5, 50),
+              _bt(2, "2024-06-01", "SELL", "TQQQ", 9, 60)]   # over_sell 4
+    cps = {"TQQQ": [{"as_of_date": "2026-01-01", "quantity": 3, "cost_usd": 80, "cost_krw": None}]}
+    res = _bp(trades, checkpoints=cps)
+    p = res.positions["TQQQ"]
+    assert abs(p.quantity - 3) < 1e-9              # 보유 = 체크포인트 수량
+    assert abs(p.avg_cost_usd - 80) < 1e-6         # 평단 = cost_usd
+    assert not any(e["reason"] == "over_sell" for e in res.errors)  # 이전 over_sell 억제
+
+
+def test_checkpoint_then_subsequent_buy_blends_avg():
+    trades = [_bt(1, "2026-01-01", "SELL", "TQQQ", 5, 60),  # over_sell(매수기록 없음)
+              _bt(2, "2026-03-01", "BUY", "TQQQ", 2, 90)]
+    cps = {"TQQQ": [{"as_of_date": "2026-02-01", "quantity": 3, "cost_usd": 80, "cost_krw": None}]}
+    res = _bp(trades, checkpoints=cps)
+    p = res.positions["TQQQ"]
+    assert abs(p.quantity - 5) < 1e-9              # 3(체크포인트) + 2(이후 매수)
+    assert abs(p.avg_cost_usd - 84) < 1e-6         # (3*80 + 2*90)/5
+    assert not any(e["reason"] == "over_sell" for e in res.errors)
+
+
+def test_checkpoint_zero_clears_holdings():
+    trades = [_bt(1, "2024-01-01", "BUY", "TQQQ", 5, 50),
+              _bt(2, "2024-06-01", "SELL", "TQQQ", 9, 60)]
+    cps = {"TQQQ": [{"as_of_date": "2026-01-01", "quantity": 0, "cost_usd": None, "cost_krw": None}]}
+    res = _bp(trades, checkpoints=cps)
+    assert "TQQQ" not in res.held()               # 보유 0
+    assert not any(e["reason"] == "over_sell" for e in res.errors)
+
+
+def test_post_checkpoint_oversell_is_kept():
+    """체크포인트 이후 새 초과매도는 실제 오류 → 유지."""
+    trades = [_bt(1, "2026-03-01", "SELL", "TQQQ", 10, 60)]   # 보유 3주 < 10 매도
+    cps = {"TQQQ": [{"as_of_date": "2026-02-01", "quantity": 3, "cost_usd": 80, "cost_krw": None}]}
+    res = _bp(trades, checkpoints=cps)
+    assert any(e["reason"] == "over_sell" for e in res.errors)

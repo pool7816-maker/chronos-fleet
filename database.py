@@ -1746,8 +1746,13 @@ def migrate_position_checkpoint():
                 PRIMARY KEY (ticker, as_of_date)
             )
         """)
+        # P2: 보유(USD 평단) 교정도 함께 — build_positions 시작 로트 원가
+        if not _has_column(con, "position_checkpoint", "cost_usd"):
+            con.execute("ALTER TABLE position_checkpoint ADD COLUMN cost_usd REAL")
+            print("  컬럼 추가: position_checkpoint.cost_usd REAL")
         con.commit()
         assert _has_column(con, "position_checkpoint", "ticker")
+        assert _has_column(con, "position_checkpoint", "cost_usd")
     finally:
         con.close()
 

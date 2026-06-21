@@ -12,14 +12,14 @@ from __future__ import annotations
 
 
 def load_checkpoints(con=None) -> dict:
-    """{ticker: [{as_of_date, quantity, cost_krw}, ...]} (날짜 오름차순). 실패 시 {}."""
+    """{ticker: [{as_of_date, quantity, cost_krw, cost_usd}, ...]} (날짜 오름차순). 실패 시 {}."""
     from database import get_connection
     own = con is None
     if own:
         con = get_connection()
     try:
         rows = con.execute(
-            "SELECT ticker, as_of_date, quantity, cost_krw FROM position_checkpoint "
+            "SELECT ticker, as_of_date, quantity, cost_krw, cost_usd FROM position_checkpoint "
             "ORDER BY ticker, as_of_date ASC").fetchall()
     except Exception:
         return {}
@@ -27,28 +27,30 @@ def load_checkpoints(con=None) -> dict:
         if own:
             con.close()
     out: dict = {}
-    for tk, d, qty, cost in rows:
+    for tk, d, qty, ck, cu in rows:
         out.setdefault(tk, []).append(
-            {"as_of_date": d, "quantity": qty, "cost_krw": cost})
+            {"as_of_date": d, "quantity": qty, "cost_krw": ck, "cost_usd": cu})
     return out
 
 
 def set_checkpoint(ticker: str, as_of_date: str, quantity: float,
-                   cost_krw: float | None = None, source: str = "manual",
-                   note: str = "") -> bool:
-    """기준점 upsert. quantity=0 이면 zero(오염 종료), >0 이면 opening(원가 권장)."""
+                   cost_krw: float | None = None, cost_usd: float | None = None,
+                   source: str = "manual", note: str = "") -> bool:
+    """기준점 upsert (P2 통합 — 보유+세금).
+    quantity=0 이면 zero(오염 종료), >0 이면 opening(cost_usd=보유 평단/세금 cost_krw 권장)."""
     from database import db_session, _now_kst
     try:
         with db_session(write=True) as con:
             con.execute("""
                 INSERT INTO position_checkpoint
-                    (ticker, as_of_date, quantity, cost_krw, source, note, created_at)
-                VALUES (?,?,?,?,?,?,?)
+                    (ticker, as_of_date, quantity, cost_krw, cost_usd, source, note, created_at)
+                VALUES (?,?,?,?,?,?,?,?)
                 ON CONFLICT(ticker, as_of_date) DO UPDATE SET
                     quantity=excluded.quantity, cost_krw=excluded.cost_krw,
-                    source=excluded.source, note=excluded.note
+                    cost_usd=excluded.cost_usd, source=excluded.source, note=excluded.note
             """, (ticker.strip().upper(), as_of_date, float(quantity),
                   (float(cost_krw) if cost_krw not in (None, "") else None),
+                  (float(cost_usd) if cost_usd not in (None, "") else None),
                   source, note, _now_kst()))
         return True
     except Exception as e:
@@ -74,11 +76,11 @@ def list_checkpoints() -> list[dict]:
     con = get_connection()
     try:
         rows = con.execute(
-            "SELECT ticker, as_of_date, quantity, cost_krw, source, note "
+            "SELECT ticker, as_of_date, quantity, cost_krw, cost_usd, source, note "
             "FROM position_checkpoint ORDER BY as_of_date DESC, ticker ASC").fetchall()
     except Exception:
         return []
     finally:
         con.close()
     return [{"ticker": r[0], "as_of_date": r[1], "quantity": r[2],
-             "cost_krw": r[3], "source": r[4], "note": r[5]} for r in rows]
+             "cost_krw": r[3], "cost_usd": r[4], "source": r[5], "note": r[6]} for r in rows]
