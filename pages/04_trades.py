@@ -108,7 +108,22 @@ if is_tab1:
     except Exception:
         pass
 
-    # ── 대시보드 연동 배너 ───────────────────
+    def _fx_for_date(d) -> float:
+        """T4: 거래일(이하) USD/KRW 기준환율 — backdated 정확도. 없으면 최신(_default_fx)."""
+        try:
+            ds = d.isoformat() if hasattr(d, "isoformat") else str(d)
+            _c = get_connection()
+            _r = _c.execute(
+                "SELECT value FROM market_indicators WHERE keyword='USD/KRW' AND date<=? "
+                "ORDER BY date DESC LIMIT 1", (ds,)).fetchone()
+            _c.close()
+            if _r and _r[0]:
+                return round(float(_r[0]), 0)
+        except Exception:
+            pass
+        return _default_fx
+
+
     prefill = st.session_state.get("trade_prefill", {})
     if prefill:
         st.info(
@@ -151,11 +166,14 @@ if is_tab1:
                  "기존 SGOV/현금 재배치라면 체크 해제.",
         )
 
+    # T4: 매매일은 폼 밖 — 날짜 바꾸면 환율 기본값이 거래일 기준으로 자동 갱신
+    trade_date = st.date_input("매매일", value=date.today(), key="trade_date_main")
+    _fx_main = _fx_for_date(trade_date)
     with st.form("form_trade"):
         col1, col2, col3 = st.columns(3)
 
         with col1:
-            trade_date = st.date_input("매매일", value=date.today())
+            st.caption(f"📅 {trade_date} · 환율 기본값 {_fx_main:,.0f}원/$ (거래일 기준, 수정 가능)")
 
             default_ticker = prefill.get("ticker", ACTIVE_TICKERS[0])
             if default_ticker not in ALL_TICKERS:
@@ -177,7 +195,8 @@ if is_tab1:
 
         with col3:
             price_usd = st.number_input("체결가 (USD)", min_value=0.0, step=0.01, value=0.0)
-            fx_rate   = st.number_input("환율 (원/달러)", min_value=0.0, step=1.0, value=_default_fx)
+            fx_rate   = st.number_input("환율 (원/달러)", min_value=0.0, step=1.0,
+                                        value=_fx_main, key=f"fx_main_{trade_date.isoformat()}")
 
         # 직접 입력 처리
         ticker_custom = ""
@@ -266,14 +285,17 @@ if is_tab1:
     st.subheader("💵 현금 입출금")
     st.caption("원화 → 달러 환전 또는 입출금 기록. trades 테이블에 CASH 티커로 저장됩니다.")
 
+    cash_date = st.date_input("날짜", value=date.today(), key="cash_date")  # T4: 폼 밖
+    _fx_cash = _fx_for_date(cash_date)
     with st.form("form_cash"):
         col1, col2, col3 = st.columns(3)
         with col1:
-            cash_date   = st.date_input("날짜", value=date.today(), key="cash_date")
+            st.caption(f"📅 {cash_date} · 환율 기본값 {_fx_cash:,.0f}원/$ (거래일 기준)")
             cash_type   = st.selectbox("유형", ["입금(원화→달러)", "출금(달러→원화)", "원화 입금", "원화 출금"])
         with col2:
             cash_amount_krw = st.number_input("원화 금액 (원)", min_value=0, step=10000, value=0)
-            cash_fx         = st.number_input("환율", min_value=0.0, step=1.0, value=_default_fx, key="cash_fx")
+            cash_fx         = st.number_input("환율", min_value=0.0, step=1.0,
+                                              value=_fx_cash, key=f"cash_fx_{cash_date.isoformat()}")
         with col3:
             cash_amount_usd = st.number_input("달러 금액 (USD)", min_value=0.0, step=1.0, value=0.0)
             cash_memo       = st.text_input("메모", key="cash_memo")
@@ -309,17 +331,20 @@ if is_tab1:
     st.subheader("🛸 위성 계좌 (Fun) 매매")
     st.caption("개별주/코인 등 위성 계좌 매매. Hard Cap 5% 적용. [SATELLITE] 태그로 구분됩니다.")
 
+    sat_date = st.date_input("날짜", value=date.today(), key="sat_date")    # T4: 폼 밖
+    _fx_sat = _fx_for_date(sat_date)
     with st.form("form_satellite"):
         col1, col2, col3 = st.columns(3)
         with col1:
-            sat_date   = st.date_input("날짜", value=date.today(), key="sat_date")
+            st.caption(f"📅 {sat_date} · 환율 기본값 {_fx_sat:,.0f}원/$ (거래일 기준)")
             sat_ticker = st.text_input("티커 (예: CRWD, ISRG, BTC)", key="sat_ticker")
         with col2:
             sat_action   = st.selectbox("매수/매도", ["BUY", "SELL"], key="sat_action")
             sat_quantity = st.number_input("수량", min_value=0.0, step=0.01, value=0.0, key="sat_qty")
         with col3:
             sat_price = st.number_input("체결가 (USD)", min_value=0.0, step=0.01, value=0.0, key="sat_price")
-            sat_fx    = st.number_input("환율", min_value=0.0, step=1.0, value=_default_fx, key="sat_fx")
+            sat_fx    = st.number_input("환율", min_value=0.0, step=1.0,
+                                        value=_fx_sat, key=f"sat_fx_{sat_date.isoformat()}")
             sat_memo  = st.text_input("메모", key="sat_memo")
 
         sat_amount_krw = sat_quantity * sat_price * sat_fx

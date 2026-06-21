@@ -323,5 +323,7 @@ S1~S4 전부 머지. 테스트 339 → **360**. 4 데이터 계약(상태/무결
 - ✅ **T3**(v2026.06.21): `position_checkpoint` 테이블(보유0/취득원가) + `analyzers/
   position_checkpoint.py`(set/load/delete/list) + 04_trades "📋 보유 기준점(증권사 보정)"
   UI. 엔진 연동 — zero=오염 종료, opening=누락 매수 복원. 회귀 3종(test_position_checkpoint). 370→373.
-- ⬜ **T4**(선택): 거래일 선택 시 그날 USD/KRW 를 환율 기본값으로(backdated 정확도).
-- 테스트 360 → **373**(T1 10 + T3 3).
+- ✅ **T4**(v2026.06.21): `_fx_for_date` — 매매/현금/위성 폼의 날짜를 폼 밖으로 빼고 환율
+  기본값을 **거래일 USD/KRW**(date<=거래일 최신)로 자동 갱신 + 날짜 keyed 위젯. backdated
+  거래가 오늘 환율로 박히던 함정 해소. 회귀 3종 소스스캔(test_trade_fx_wiring). 373→376.
+- 테스트 360 → **376**(T1 10 + T3 3 + T4 3).
