@@ -301,3 +301,26 @@ CollectResult(ok, stages)
 ### 2차 경화 완료 (v2026.06.21)
 S1~S4 전부 머지. 테스트 339 → **360**. 4 데이터 계약(상태/무결성/승인형 over_sell/CRUD) 가동.
 ⚠️ 머지 후 1회: `approve_oversell.py --apply`(과거 15건/6종 승인 — QQQ·SOXL·SQQQ·TMF·TQQQ·TSLA).
+
+---
+# 세금 추정 정직화 (T1~T2, v2026.06.21)
+
+> 발단: S3의 전역 `tax_available`이 과거 6종 over_sell 때문에 **모든 연도·종목 숫자를
+> 숨김**. 사령관 "대략이라도 올해 손익 보고 싶다" + 외부 조언(로트·매도조각·basis epoch).
+
+- ✅ **T1**(`analyzers/tax_estimator.py` 신설): `build_tax_estimate(year, trades, checkpoints)`.
+  - 로트별 `cost_quality`(EXACT/DERIVED[AUTO_CASH 복원]/UNKNOWN), 매도 **조각 분할**
+    (known/unknown-cost/over_sell), over_sell **carry-forward** + **basis checkpoint(T3) epoch
+    종료**. 미세 잔량은 `_material_oversell`(abs/rel/KRW 허용오차)로 ROUNDING_GAP 무시.
+  - 결과 `TaxEstimate(status, known_gain/upper_gain/unresolved_proceeds/coverage/affected/issues)`.
+    status = COMPLETE/PARTIAL/UNAVAILABLE. position_ledger 보유엔진 무관(독립 도메인).
+  - 회귀 10종(test_tax_estimator): 부분 over_sell 분할·매수누락 미도달=known·일부소비 부분
+    unknown·매도누락 미래무오염·zero체크포인트 clean·체크포인트없으면 partial·소수점 rounding·
+    **다른 종목/연도 비전파**·정렬 결정성.
+- ✅ **T2**(표시 전환): `_calc_realized_gains` → tax_estimator 위임(레거시 dict 호환 +
+  tax_status/known/upper/coverage/affected 추가). 대시보드·07 **숨김 폐기 → "확실분 +
+  (상한형/계산범위/경고)"**. 07 AI 에 구조화 경고(상한형을 확정 손익으로 표현 금지).
+- ⬜ **T3**(선택, 사령관 보정): `position_checkpoint` 테이블(보유0/취득원가 기준점) + 입력
+  UI/도구 → over_sell 종목 오염 종료·정확도 복원. 엔진은 이미 checkpoints 인자 수용(연동 대기).
+- ⬜ **T4**(선택): 거래일 선택 시 그날 USD/KRW 를 환율 기본값으로(backdated 정확도).
+- 테스트 360 → **370**.

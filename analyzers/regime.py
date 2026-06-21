@@ -1801,73 +1801,45 @@ def _calc_realized_gains(year: int) -> dict:
         "remaining_deduction": float(TAX_DEDUCTION),
         "row_count":           0,
         "tax_available":       False,    # 조회 실패 시 산출 불가
+        "tax_status":          "UNAVAILABLE",
+        "known_gain_krw":      0.0, "upper_gain_krw": 0.0,
+        "unresolved_proceeds_krw": 0.0, "coverage_ratio": None,
+        "affected_tickers":    (),
     }
+    # T1: 로트·매도조각 단위 추정 엔진(tax_estimator)로 위임. 종목 Boolean 영구차단 폐기.
     try:
-        with get_connection() as con:
-            cur = con.execute("""
-                SELECT ticker, action, quantity, price, amount_krw, date
-                  FROM trades ORDER BY date ASC
-            """)
-            all_trades = cur.fetchall()
+        from analyzers.tax_estimator import build_tax_estimate, load_trades_for_tax
+        try:                                        # T3 체크포인트(있으면 사용)
+            from analyzers.position_checkpoint import load_checkpoints
+            _cps = load_checkpoints()
+        except Exception:
+            _cps = None
+        est = build_tax_estimate(year, load_trades_for_tax(), checkpoints=_cps)
     except Exception as e:
-        print(f"[Warning] trades 조회 실패 ({year}): {e}")
+        print(f"[Warning] tax_estimate 실패 ({year}): {e}")
         return base
 
-    buy_queue = {}
-    realized_total = 0.0
-    row_count = 0
-    over_sell_detected = False     # S3: 매칭 부족 매도 → 세금 산출 불가(tax_available)
-
-    for ticker, action, qty, _price_usd, amount_krw, t_date in all_trades:
-        if ticker == "CASH":
-            continue
-        if not qty or qty <= 0:
-            continue
-        price_per = (amount_krw / qty) if amount_krw else 0.0
-        try:
-            trade_year = int(str(t_date)[:4])
-        except Exception:
-            continue
-
-        if action == "BUY":
-            buy_queue.setdefault(ticker, []).append((qty, price_per))
-
-        elif action == "SELL":
-            if not buy_queue.get(ticker):
-                over_sell_detected = True       # S3: 매수 lot 없는 매도
-                continue
-            sell_total = amount_krw or 0.0
-            cost_total = 0.0
-            remaining  = qty
-            while remaining > 0 and buy_queue.get(ticker):
-                b_qty, b_price = buy_queue[ticker][0]
-                use = min(remaining, b_qty)
-                cost_total += use * b_price
-                remaining  -= use
-                if use == b_qty:
-                    buy_queue[ticker].pop(0)
-                else:
-                    buy_queue[ticker][0] = (b_qty - use, b_price)
-            if remaining > 1e-9:
-                over_sell_detected = True        # S3: 부분 초과매도(매칭 부족)
-            gain = sell_total - cost_total
-            if trade_year == year:
-                realized_total += gain
-                row_count += 1
-
-    taxable = max(0.0, realized_total - TAX_DEDUCTION)
+    known = est.known_gain_krw                     # 확실분 = 신고형 보수값
+    taxable = max(0.0, known - TAX_DEDUCTION)
     tax_amt = taxable * TAX_RATE
-    remaining_deduction = max(0.0, TAX_DEDUCTION - max(0.0, realized_total))
+    remaining_deduction = max(0.0, TAX_DEDUCTION - max(0.0, known))
 
     return {
         "year":                year,
-        "realized_krw":        round(realized_total, 0),
+        "realized_krw":        round(known, 0),     # 호환: 확실분
         "taxable_krw":         round(taxable, 0),
         "tax_krw":             round(tax_amt, 0),
         "remaining_deduction": round(remaining_deduction, 0),
-        "row_count":           row_count,
-        # S3: 초과매도(매칭 부족)면 추정치 신뢰 불가 → 화면은 숫자 대신 '산출 불가'
-        "tax_available":       not over_sell_detected,
+        "row_count":           est.year_sell_count,
+        # 신규(T1): 정직 표시용
+        "tax_status":          est.status,
+        "known_gain_krw":      round(known, 0),
+        "upper_gain_krw":      round(est.upper_gain_krw, 0),
+        "unresolved_proceeds_krw": round(est.unresolved_proceeds_krw, 0),
+        "coverage_ratio":      est.coverage_ratio,
+        "affected_tickers":    est.affected_tickers,
+        # 호환: COMPLETE 일 때만 True (deprecated — tax_status 사용 권장)
+        "tax_available":       est.status == "COMPLETE_INTERNAL_ESTIMATE",
     }
 
 

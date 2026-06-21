@@ -1294,14 +1294,24 @@ with tab_now:
         except Exception:
             _usdkrw = "N/A"
 
-        # S3: 초과매도(tax_available False)면 잘못된 숫자 대신 '산출 불가' 표시
-        if _rg.get("tax_available", True):
-            _tax_line = (f"💰 올해 실현 양도차익 ₩{_rg['realized_krw']:,.0f} · "
+        # T2: 확실분 + (불확실 시 상한형/coverage/경고) — 숨김 폐기, 정직 표시
+        _st = _rg.get("tax_status", "COMPLETE_INTERNAL_ESTIMATE")
+        if _st == "COMPLETE_INTERNAL_ESTIMATE":
+            _tax_line = (f"💰 올해 실현 양도차익(내부 추정) ₩{_rg['known_gain_krw']:,.0f} · "
                          f"과세표준 ₩{_rg['taxable_krw']:,.0f} (예상세 ₩{_rg['tax_krw']:,.0f}) · "
-                         f"공제 잔여 ₩{_rg['remaining_deduction']:,.0f}")
-        else:
-            _tax_line = ("💰 올해 실현 양도차익 — **앱 산출 불가**(초과매도 기록) · "
+                         f"공제 잔여 ₩{_rg['remaining_deduction']:,.0f} "
+                         f"— 수수료 등으로 증권사 자료와 차이 가능")
+        elif _st == "UNAVAILABLE":
+            _tax_line = ("💰 올해 실현 양도차익 — 매도대금 기록 결손으로 **추정 불가** · "
                          "증권사 양도소득 자료 확인")
+        else:  # PARTIAL
+            _cov = _rg.get("coverage_ratio")
+            _cov_s = f"{_cov*100:.1f}%" if _cov is not None else "?"
+            _aff = ", ".join(_rg.get("affected_tickers", ())) or "일부"
+            _tax_line = (f"💰 올해 실현 양도차익 — 확실분 ₩{_rg['known_gain_krw']:,.0f} / "
+                         f"원가0 가정 상한형 ₩{_rg['upper_gain_krw']:,.0f} (계산범위 {_cov_s}) "
+                         f"⚠️ {_aff} 취득원가 미확인 — 상한형은 실제보다 높을 수 있음, "
+                         f"정확치는 증권사 양도소득 자료")
         _ctx_lines = [
             _tax_line,
             f"💱 USD/KRW {_usdkrw} — {_fx_icon} {_fx_label}",

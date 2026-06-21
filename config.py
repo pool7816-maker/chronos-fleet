@@ -48,6 +48,12 @@ BACKUP_FAILURE_ABORT = False
 # (오탐 확인 시 거래소 공휴일 캘린더 추가)
 PRICE_STALE_MAX_BDAYS = 2
 
+# 세금 추정 over_sell 허용오차(T1): 소수점 주식·반올림 잔량은 무시(ROUNDING_GAP),
+# 임계 초과만 실질 초과매도(MATERIAL_OVER_SELL → 불확실 처리).
+TAX_OVERSELL_ABS_QTY = 0.01      # 절대 수량(주)
+TAX_OVERSELL_REL_QTY = 0.001     # 매도수량 대비 비율
+TAX_OVERSELL_KRW     = 1000      # 초과분 원화 평가
+
 # ──────────────────────────────────────────────
 # FRED 자동 수집 지표
 # keyword  : DB 저장 키 (영문, 공백 없이)

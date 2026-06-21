@@ -774,28 +774,34 @@ with tab1:
             with st.spinner("세금 분석 중..."):
                 portfolio    = _get_portfolio_status()
                 current_year = date.today().year
-                # F-2a: 순매매대금(SELL-BUY) 오류 → 기존 FIFO 양도차익 헬퍼로 교체.
-                # S3: 초과매도(tax_available False)면 숫자 대신 unavailable 전달.
+                # T2: 구조화된 세금 추정(확실분/상한형/coverage) — AI 가 확정 손익으로
+                #     오인하지 않도록 status 와 경고를 함께 전달.
                 try:
                     from analyzers.regime import _calc_realized_gains
                     _rgt = _calc_realized_gains(current_year)
-                    _tax_ok = _rgt.get("tax_available", True)
-                    realized = _rgt.get("realized_krw", 0)
                 except Exception:
-                    realized, _tax_ok = 0, False
+                    _rgt = {"tax_status": "UNAVAILABLE", "known_gain_krw": 0,
+                            "upper_gain_krw": 0, "coverage_ratio": None, "affected_tickers": ()}
+                _tax_status = _rgt.get("tax_status", "COMPLETE_INTERNAL_ESTIMATE")
+                _known = _rgt.get("known_gain_krw", 0)
+                _upper = _rgt.get("upper_gain_krw", 0)
+                _cov = _rgt.get("coverage_ratio")
 
                 etf_rets    = portfolio.get("etf_rets", {})
                 loss_assets = {t: r for t, r in etf_rets.items()
                                if r.get("mdd_52w") and r["mdd_52w"] < -5}
 
-                _realized_line = (f"{realized/10000:.0f}만원" if _tax_ok
-                                  else "산출 불가(초과매도 기록 — 증권사 양도소득 자료 확인)")
-                _deduct_line = (f"{max(0, (2_500_000-realized))/10000:.0f}만원" if _tax_ok
-                                else "산출 불가")
                 user_msg = f"""{current_year}년 세금 최적화 분석:
-- 실현 손익 추정: {_realized_line}
-- 250만원 공제 여유: {_deduct_line}
+[TAX ESTIMATE — 내부 추정치, 세무신고용 아님]
+- status: {_tax_status}
+- known_gain_krw(확실분): {_known:,.0f}
+- zero_basis_upper_gain_krw(원가0 가정 상한형): {_upper:,.0f}
+- coverage_ratio: {(_cov if _cov is not None else 'N/A')}
+- affected_tickers(취득원가 미확인): {', '.join(_rgt.get('affected_tickers', ())) or '없음'}
+- 250만원 공제 여유(확실분 기준): {max(0, (2_500_000-_known))/10000:.0f}만원
 - 세율: 22%
+- 규칙: status 가 COMPLETE 가 아니면 상한형을 확정 손익·확정 세액으로 표현하지 말 것.
+        affected_tickers 는 증권사 양도소득 자료 확인 안내. known_gain 만 계산 가능분으로 표현.
 
 손실 포지션 (TLH 후보):
 {json.dumps({t: f"MDD {r.get('mdd_52w',0):.1f}%" for t, r in loss_assets.items()}, ensure_ascii=False)}
