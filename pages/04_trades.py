@@ -385,10 +385,18 @@ if is_tab1:
     # ③-b 보유 기준점 (증권사 보정) — T3
     # ══════════════════════════════════════════
     with st.expander("📋 보유 기준점 (증권사 보정) — 보유·평단·세금 한 번에 교정"):
-        st.caption("증권사 명세 기준 '이 날짜에 N주(평단 $X / 취득원가 ₩C) 보유' 또는 '보유 0'을 "
-                   "입력하면, **현재 보유·평단·비중·over_sell·세금이 한 번에 교정**됩니다. "
-                   "(보유 0 = 그 이전 누락분 정리 / N주+평단 = 누락 매수 복원. 평단 $는 현재 보유, "
-                   "취득원가 ₩는 세금에 사용)")
+        st.markdown(
+            "증권사 명세 기준으로 **실제 보유를 직접 맞추는** 곳입니다. "
+            "입력하면 그 종목의 **보유 수량·평단·비중·over_sell·세금이 한 번에 교정**됩니다."
+        )
+        st.markdown(
+            "- **N주 보유** : 실제로 그 종목을 보유 중일 때. "
+            "`평단(USD/주)`=현재 보유 교정용 · `취득원가₩`=세금용(선택). "
+            "→ 누락 매수·**주식 분할/합병** 보정에 사용.\n"
+            "- **보유 0** : 실제로 안 갖고 있을 때(전량 매도). 그 이전 누락분·over_sell 정리.\n"
+            "- **잘못 입력했으면** : 아래 *등록된 기준점* 목록에서 **🗑 삭제** → 원래 거래 기반 "
+            "계산으로 복귀. (\"보유 0\" 재입력은 삭제가 아니라 \"0주 보유\" 선언이니 주의)"
+        )
         from analyzers.position_checkpoint import (
             set_checkpoint as _set_cp, delete_checkpoint as _del_cp,
             list_checkpoints as _list_cp)
@@ -438,7 +446,7 @@ if is_tab1:
                     + (f" / ₩{_cp['cost_krw']:,.0f}" if _cp.get('cost_krw') else ""))
                 _c1.write(f"**{_cp['ticker']}** · {_cp['as_of_date']} · {_kind}"
                           f"{(' · ' + _cp['note']) if _cp.get('note') else ''}")
-                if _c2.button("삭제", key=f"cp_del_{_cp['ticker']}_{_cp['as_of_date']}"):
+                if _c2.button("🗑 삭제", key=f"cp_del_{_cp['ticker']}_{_cp['as_of_date']}"):
                     _del_cp(_cp["ticker"], _cp["as_of_date"])
                     mark_portfolio_snapshot_dirty()
                     st.rerun()
