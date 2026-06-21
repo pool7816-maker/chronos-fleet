@@ -1656,11 +1656,13 @@ def _judge_tlh_opportunity(qqq_mdd: float | None) -> dict:
             _res = build_positions([{"id": r[0], "date": r[1], "action": r[2],
                                      "ticker": r[3], "quantity": r[4], "price": r[5]}
                                     for r in _tr])
-            # FIFO validation 오류(초과매도 등) → 보유가 신뢰 불가 → TLH 판정 보류(③).
-            if not _res.ok:
+            # over_sell 는 보유 클램핑으로 무해(닫힌/보정 종목) → TLH 계속.
+            # invalid_action/quantity/price 등 치명 오류만 보류(③).
+            _fatal = [e for e in _res.errors if e.get("reason") != "over_sell"]
+            if _fatal:
                 return {**base,
                     "label":  "⚠️ TLH 보류 — 매매 데이터 오류",
-                    "reason": f"FIFO validation 오류(초과매도 등): {_res.errors}",
+                    "reason": f"FIFO 치명 오류: {_fatal}",
                     "unavailable": True,
                 }
             holdings = [(tk, p.quantity, p.avg_cost_usd)

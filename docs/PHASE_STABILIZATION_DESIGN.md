@@ -72,9 +72,15 @@ revision 은 **단일 SQLite 파일 내** 동시성만 보장. Google Drive 의 
   `tax_shadow_diff.py`(신규 vs 기존 연도별 차이 진단 — 어느 쪽도 핀 고정 안 함).
   회귀 5종(test_tax_ledger 손계산 USD+KRW·검증·초과매도). 328→333.
   · **신규 원장은 shadow** — 소비처 미전환.
-- ⬜ **F-2b**(보류 — 사령관 작업 선행): `tax_shadow_diff.py` 실행 → **증권사 실현손익
-  자료 대조**(= 정답) → 신/구 차이 원인 해소 → 그 후 regime._calc_realized_gains/
-  04:954/07 을 신규 원장으로 전환. 대조 전 전환 금지.
+- ❎ **F-2b**(불필요 결론, v2026.06.20): shadow 대조 결과 차이(2024 −8,307/2025 −796/
+  2026 −57,152원)는 전부 **과거 보정 orphan SELL(over_sell, TQQQ/SOXL)** 때문. 실제
+  세금은 **증권사 양도소득 자료가 법적 정답**(앱은 추정치), 07 실손해 버그는 F-2a 에서
+  이미 정정, 현재 보유·현금은 클램핑으로 정확 → **두 FIFO DRY 통합 가치 < churn**
+  (법적 민감 코드). **세금 소비처 전환 스킵 확정.**
+- ✅ **over_sell 비치명 정정**(v2026.06.20): ③ 경화가 실데이터(상존 over_sell)에서
+  일별 complete 스냅샷을 영영 막던 과작동 정정. over_sell 은 현재 보유 무손상(클램핑)
+  → 경고만·발행 계속(auto_snapshot/TLH). invalid_action/quantity/price 등 치명만 보류.
+  세금 `tax_available` 은 그대로 False(증권사 대조 영역). 회귀 +1(339).
 - ✅ **H**(v2026.06.20): `analyzers/ai_context.py` 신설 — `finite_or_none`/`fmt_number`
   (None/NaN/inf 무예외)/`format_etf_perf`/`safe_last_close`(dropna+asof 공용 quote loader).
   07:273 ETF 수익률·09:240 함대 손익 None/NaN 크래시 → fmt_number. 04/05 위성 yfinance

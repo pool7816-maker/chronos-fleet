@@ -4209,19 +4209,24 @@ regime holdings 매일 신선.
 - **H**(`4a722bf`): `analyzers/ai_context.py`(`finite_or_none`/`fmt_number`/`format_etf_perf`/
   `safe_last_close`). 07/09 None·NaN 크래시 → fmt_number, 04/05 위성 NaN → safe_last_close.
 
-### 41.3 ⚠️ shadow 대조 결과 — **데이터 정정 필요(F-2b 선행)**
-`tax_shadow_diff.py` 실행(실데이터): `tax_available=False`, **over_sell 15건**
-(TQQQ/SOXL 등 레버리지 위성 — 매도 > 기록된 매수). 연도별 차이(2024 −8,307 / 2025 −796 /
-2026 −57,152원)는 대부분 이 over_sell 처리 차이에서 발생.
-- **원인**: 거래 이력에 **누락된 매수 또는 분할/소수점 오차**(코드 버그 아님 — 원장이 정직하게 적발).
-- **F-2b 선행 작업(사령관)**: TQQQ/SOXL 등 over_sell 종목을 **증권사 자료와 대조**해 누락 매수
-  보정 → `tax_available=True` 확인 → 신/구 차이 원인 해소 → 그 후 세금 소비처
-  (`_calc_realized_gains`/`04:954`/`07`) 신규 원장 전환. **대조 전 전환 금지.**
+### 41.3 shadow 대조 + F-2b **불필요 결론**
+`tax_shadow_diff.py`(실데이터): `tax_available=False`, **over_sell 15건**(TQQQ/SOXL —
+과거 보정 orphan SELL). 연도 차이(2024 −8,307/2025 −796/2026 −57,152원)는 전부 이 처리 차이.
+- **F-2b(세금 엔진 전환) 스킵 확정**: ① 실제 세금은 **증권사 양도소득 자료가 법적 정답**
+  (앱은 추정치) ② 07 실손해 버그는 F-2a 에서 이미 정정 ③ 현재 보유·현금은 클램핑으로 정확
+  ④ 두 FIFO DRY 통합 가치 < churn(법적 민감). → over_sell 은 신고 무관 과거 artifact.
 
-### 41.4 머지 후 1회 작업(완료/대기)
-- ✅ `link_legacy_cash.py --apply` 실행(자산↔자동현금 8쌍 연결 / 단독 245 / 외부현금 4).
-- ⬜ over_sell 데이터 정정(증권사 대조) → F-2b.
-- ⬜ §2 본문 SKEW 임계(§39.8) — 사령관 직접.
+### 41.4 over_sell 비치명 정정 (③ 과작동 — 중요)
+2차 리뷰 ③("FIFO 오류 → partial")이 실데이터 상존 over_sell 때문에 **일별 complete 스냅샷을
+영영 막아**(권위 게이트 상시 보류). over_sell 은 현재 보유 무손상(클램핑)이므로 **경고만·발행
+계속**으로 정정(auto_snapshot/regime TLH). 치명 오류(invalid_action/quantity/price)만 보류 유지.
+세금 tax_available 은 그대로 False. (04/05 직접 보유 화면은 원래 경고만 — 정상)
+
+### 41.5 머지 후 작업 / 잔여
+- ✅ `link_legacy_cash.py --apply`(자산↔자동현금 8쌍 / 단독 245 / 외부현금 4).
+- ✅ over_sell 비치명 정정(코드) — 게이트 정상화. 회귀 339.
+- ❎ F-2b — 불필요 결론(증권사 자료가 세금 정답).
+- ⬜ §2 본문 SKEW 임계(§39.8) — 사령관 직접(코드는 이미 반영).
 
 ---
 *이 문서를 새 대화창에 첨부하면 바로 이어서 작업할 수 있습니다.*
@@ -4229,5 +4234,5 @@ regime holdings 매일 신선.
 *v2026.06.16 — §39 추가: 인플레 축 21-④b 룰화(r −0.12→+0.85) + 고정 임계 적응형/재보정(SKEW_BRAKE 155/144·§4-2 150·B1 롤링분위수) + health_check 표류 자동감지 + 22-A STLFSI4 정보성(③ 골든보류 백테 기각) + 18-④ ICSA 폐기 + 22-B 노동복합 정보성(백테→단독룰화 부적합). pytest 263. §2 본문(§2-B/§4-2 SKEW 임계 2건) 교체는 사용자 직접 수행 — §39.8 참조.*
 *v2026.06.19 — §40 추가: 포트폴리오 권위 데이터 모델 Phase A→B→C→D — db_session(비삼킴) + 권위 발행 모델(partial 미손상) + 목표비중 폴백 제거 + _save_regime_log 확인 + save_trade 트랜잭션 dirty + 보유 게이트(실행만 보류·신호 유지) + FIFO position_ledger 4소비처 통일 + AI 컨텍스트 gated 노출 + FRED cadence 월간 95일. pytest 293. 설계 전문 docs/PORTFOLIO_AUTHORITY_DESIGN.md.*
 *v2026.06.19 — §40.7 추가: 2차 코드리뷰 경화 4건(전량매도 계약단절·dirty 뒤 BUY/SELL 누출·FIFO 오류 무시·AI None) — 권위 불변식 누수 차단 + 회귀 4종. pytest 297.*
-*v2026.06.20 — §41 추가: 안정화 시리즈(G-2a 백업 sqlite·E 권위 단일조회·E-2 price_asof+revision CAS·G 수집 실패전파/exit code·F 거래그룹 leg_type·F-2a 세금 FIFO USD+KRW shadow·H None/NaN 공통화). 4 불변식 가동. pytest 338. ⚠️ shadow 대조: over_sell 15건(TQQQ/SOXL) — 증권사 대조 후 F-2b 세금 전환(그 전 금지). link_legacy_cash --apply 완료.*
+*v2026.06.20 — §41 추가: 안정화 시리즈(G-2a 백업 sqlite·E 권위 단일조회·E-2 price_asof+revision CAS·G 수집 실패전파/exit code·F 거래그룹 leg_type·F-2a 세금 FIFO USD+KRW shadow·H None/NaN 공통화). 4 불변식 가동. F-2b 불필요 결론(증권사 자료=세금 정답) + over_sell 비치명 정정(③ 과작동 → 게이트 정상화). pytest 339. link_legacy_cash --apply 완료.*
 *매일 09:00 + 15:00 KST 자동 가동 + AtLogOn 5분 지연 (Google Drive 동기화 대기).*

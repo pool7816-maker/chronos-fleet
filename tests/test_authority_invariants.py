@@ -76,15 +76,29 @@ def test_dirty_gate_blocks_all_buy_sell_even_in_crisis(temp_db):
     assert dirty["vix"] == 42.0           # 시장 신호는 유지
 
 
-# ── ③ 초과매도(FIFO 오류) 시 complete 발행 금지(partial 기록) ──────────────
-def test_over_sell_records_partial_not_complete(temp_db):
+# ── ③ over_sell 는 비치명(클램핑) → 발행 계속 ; 치명오류만 partial ──────────
+def test_over_sell_is_nonfatal_still_publishes(temp_db):
+    """과거 보정 orphan SELL(over_sell)은 현재 보유 무손상 → 발행 보류 안 함."""
     today = date.today().isoformat()
     _add_trade(temp_db, today, "AAA", "BUY", 10, 100.0)
-    _add_trade(temp_db, today, "AAA", "SELL", 15, 110.0)   # 5주 초과매도
+    _add_trade(temp_db, today, "AAA", "SELL", 15, 110.0)   # over_sell → AAA net 0(닫힘)
     auto_snapshot_portfolio_state(today, verbose=False)
 
     auth = db.load_authoritative_portfolio_snapshot()
-    assert auth["found"] is False         # complete 발행 안 됨(정상 보존)
+    assert auth["found"] is True          # 비치명 → 발행됨(닫힌 종목, 빈 보유 complete)
+    assert auth["holdings"] == {}
+
+
+def test_fatal_validation_records_partial(temp_db):
+    """invalid_action 등 치명 오류는 보유 오기재 위험 → partial(발행 보류)."""
+    today = date.today().isoformat()
+    with temp_db.conn() as c:
+        c.execute("INSERT INTO trades(date,ticker,action,quantity,price) "
+                  "VALUES(?,?,?,?,?)", (today, "AAA", "DIVIDEND", 10, 100.0))
+    auto_snapshot_portfolio_state(today, verbose=False)
+
+    auth = db.load_authoritative_portfolio_snapshot()
+    assert auth["found"] is False         # complete 발행 안 됨
     with temp_db.conn() as c:
         row = c.execute("SELECT status, published_at FROM portfolio_snapshot_meta "
                         "WHERE date=?", (today,)).fetchone()

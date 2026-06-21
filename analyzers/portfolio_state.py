@@ -142,15 +142,21 @@ def auto_snapshot_portfolio_state(target_date: str | None = None,
 
         # ── 1) trades 집계 ──
         trades_agg, fifo_errors = _get_trades_aggregated(con, as_of_date=target_date)
-        # FIFO validation 오류(초과매도 등)는 *데이터 입력 오류* → complete 발행 금지.
-        # 기존 정상 스냅샷을 망가뜨리지 않도록 partial 로 시도만 기록(권위 불변식 ③).
-        if fifo_errors:
+        # over_sell 는 현재 보유를 손상시키지 않음(클램핑 → 닫힌/보정 종목 0주). 경고만 하고
+        # 발행은 계속(과거 보정 orphan SELL 이 일별 스냅샷을 영영 막던 과경화 정정).
+        # invalid_action/quantity/price 등은 보유 오기재 위험 → 발행 보류(partial).
+        fatal_errors = [e for e in fifo_errors if e.get("reason") != "over_sell"]
+        oversell = [e for e in fifo_errors if e.get("reason") == "over_sell"]
+        if oversell and verbose:
+            print(f"  ⚠️ over_sell {[e.get('ticker') for e in oversell]} "
+                  f"— 닫힌/보정 종목(비치명 경고, 발행 계속). 세금은 tax_available=False")
+        if fatal_errors:
             from database import record_snapshot_attempt
             record_snapshot_attempt(target_date, "partial",
-                                    error=f"FIFO validation 오류: {fifo_errors}",
+                                    error=f"FIFO 치명 오류: {fatal_errors}",
                                     source="collect_all")
             if verbose:
-                print(f"  ⚠️ FIFO 오류 {fifo_errors} → partial 기록(발행 보류·기존 보존)")
+                print(f"  ⚠️ FIFO 치명 오류 {fatal_errors} → partial(발행 보류·기존 보존)")
             return {"saved": 0, "tickers": [], "total_value_usd": 0,
                     "n_satellite": 0}
         # 보유수량 0 초과만 (CASH 제외)
