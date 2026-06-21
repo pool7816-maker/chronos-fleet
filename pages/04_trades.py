@@ -357,6 +357,65 @@ if is_tab1:
     st.markdown("---")
 
     # ══════════════════════════════════════════
+    # ③-b 보유 기준점 (증권사 보정) — T3
+    # ══════════════════════════════════════════
+    with st.expander("📋 보유 기준점 (증권사 보정) — 세금 추정 정확도 복원"):
+        st.caption("증권사 명세 기준 '이 날짜에 N주(취득원가 ₩C) 보유' 또는 '보유 0'을 "
+                   "입력하면, 그 종목의 과거 초과매도(매수기록 누락) 오염이 끝나고 세금 추정이 "
+                   "정확해집니다. (보유 0 = 그 이전 누락분 정리 / N주+원가 = 누락 매수 복원)")
+        from analyzers.position_checkpoint import (
+            set_checkpoint as _set_cp, delete_checkpoint as _del_cp,
+            list_checkpoints as _list_cp)
+
+        cpc1, cpc2, cpc3 = st.columns(3)
+        with cpc1:
+            cp_ticker = st.text_input("티커", key="cp_ticker_in", placeholder="예: TQQQ")
+            cp_date   = st.date_input("기준일", value=date.today(), key="cp_date_in")
+        with cpc2:
+            cp_kind   = st.radio("유형", ["보유 0 (오염 종료)", "N주 보유 (원가 입력)"],
+                                 key="cp_kind_in")
+            cp_qty    = st.number_input("보유 수량", min_value=0.0, step=1.0, value=0.0,
+                                        key="cp_qty_in")
+        with cpc3:
+            cp_cost   = st.number_input("취득원가 총액 (원, N주 보유 시)", min_value=0.0,
+                                        step=10000.0, value=0.0, key="cp_cost_in")
+            cp_note   = st.text_input("메모", key="cp_note_in")
+
+        if st.button("💾 기준점 저장", key="cp_save"):
+            _is_zero = cp_kind.startswith("보유 0")
+            if not cp_ticker.strip():
+                st.error("티커를 입력하세요.")
+            elif (not _is_zero) and (cp_qty <= 0 or cp_cost <= 0):
+                st.error("N주 보유는 수량과 취득원가를 입력하세요.")
+            else:
+                ok = _set_cp(cp_ticker, cp_date.isoformat(),
+                             0.0 if _is_zero else cp_qty,
+                             None if _is_zero else cp_cost,
+                             source="manual_broker", note=cp_note)
+                if ok:
+                    mark_portfolio_snapshot_dirty()   # 세금/추정 재계산 트리거
+                    _notify(f"✅ 기준점 저장: {cp_ticker.upper()} {cp_date}", icon="✅")
+                    st.rerun()
+                else:
+                    st.error("저장 실패")
+
+        _cps = _list_cp()
+        if _cps:
+            st.markdown("##### 등록된 기준점")
+            for _cp in _cps:
+                _c1, _c2 = st.columns([5, 1])
+                _kind = "보유 0" if (_cp["quantity"] or 0) == 0 else \
+                    f"{_cp['quantity']:g}주 @ ₩{(_cp['cost_krw'] or 0):,.0f}"
+                _c1.write(f"**{_cp['ticker']}** · {_cp['as_of_date']} · {_kind}"
+                          f"{(' · ' + _cp['note']) if _cp.get('note') else ''}")
+                if _c2.button("삭제", key=f"cp_del_{_cp['ticker']}_{_cp['as_of_date']}"):
+                    _del_cp(_cp["ticker"], _cp["as_of_date"])
+                    mark_portfolio_snapshot_dirty()
+                    st.rerun()
+
+    st.markdown("---")
+
+    # ══════════════════════════════════════════
     # ④ 매매 기록 테이블
     # ══════════════════════════════════════════
 

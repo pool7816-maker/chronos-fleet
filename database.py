@@ -670,6 +670,8 @@ def init_new_tables():
     migrate_trades_grouping()
     # v2026.06.21 S3: 승인형 over_sell 예외 테이블
     migrate_ledger_exception()
+    # v2026.06.21 T3: 보유 기준점(증권사 보정) — 세금 추정 오염 종료/시작 로트
+    migrate_position_checkpoint()
 
 
 # ──────────────────────────────────────────────
@@ -1723,6 +1725,29 @@ def migrate_ledger_exception():
         """)
         con.commit()
         assert _has_column(con, "ledger_exception", "trade_id")
+    finally:
+        con.close()
+
+
+def migrate_position_checkpoint():
+    """T3: 보유 기준점(증권사 보정). zero(qty=0) → over_sell 오염 종료,
+    opening(qty>0, cost_krw) → 시작 로트 주입(누락 매수 복원 효과)."""
+    con = get_connection()
+    try:
+        con.execute("""
+            CREATE TABLE IF NOT EXISTS position_checkpoint (
+                ticker      TEXT NOT NULL,
+                as_of_date  TEXT NOT NULL,
+                quantity    REAL NOT NULL,
+                cost_krw    REAL,
+                source      TEXT,
+                note        TEXT,
+                created_at  TEXT DEFAULT (datetime('now')),
+                PRIMARY KEY (ticker, as_of_date)
+            )
+        """)
+        con.commit()
+        assert _has_column(con, "position_checkpoint", "ticker")
     finally:
         con.close()
 

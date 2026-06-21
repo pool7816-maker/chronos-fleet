@@ -320,7 +320,8 @@ S1~S4 전부 머지. 테스트 339 → **360**. 4 데이터 계약(상태/무결
 - ✅ **T2**(표시 전환): `_calc_realized_gains` → tax_estimator 위임(레거시 dict 호환 +
   tax_status/known/upper/coverage/affected 추가). 대시보드·07 **숨김 폐기 → "확실분 +
   (상한형/계산범위/경고)"**. 07 AI 에 구조화 경고(상한형을 확정 손익으로 표현 금지).
-- ⬜ **T3**(선택, 사령관 보정): `position_checkpoint` 테이블(보유0/취득원가 기준점) + 입력
-  UI/도구 → over_sell 종목 오염 종료·정확도 복원. 엔진은 이미 checkpoints 인자 수용(연동 대기).
+- ✅ **T3**(v2026.06.21): `position_checkpoint` 테이블(보유0/취득원가) + `analyzers/
+  position_checkpoint.py`(set/load/delete/list) + 04_trades "📋 보유 기준점(증권사 보정)"
+  UI. 엔진 연동 — zero=오염 종료, opening=누락 매수 복원. 회귀 3종(test_position_checkpoint). 370→373.
 - ⬜ **T4**(선택): 거래일 선택 시 그날 USD/KRW 를 환율 기본값으로(backdated 정확도).
-- 테스트 360 → **370**.
+- 테스트 360 → **373**(T1 10 + T3 3).
