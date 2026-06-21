@@ -125,8 +125,10 @@ def auto_snapshot_portfolio_state(target_date: str | None = None,
     오늘(또는 target_date) 함대 상태 자동 스냅샷 → portfolio_daily_state UPSERT.
 
     Returns:
-        {"saved": int, "tickers": list[str], "total_value_usd": float,
-         "n_satellite": int}
+        {"saved": int, "status": str, "tickers": list[str],
+         "total_value_usd": float, "n_satellite": int}
+        status ∈ complete(빈 포트=complete·saved0 포함) / partial / failed /
+                trade_revision_changed  — S1 수집 상태 계약(빈 정상 vs 실패 구별).
     """
     target_date = target_date or date.today().isoformat()
 
@@ -157,8 +159,8 @@ def auto_snapshot_portfolio_state(target_date: str | None = None,
                                     source="collect_all")
             if verbose:
                 print(f"  ⚠️ FIFO 치명 오류 {fatal_errors} → partial(발행 보류·기존 보존)")
-            return {"saved": 0, "tickers": [], "total_value_usd": 0,
-                    "n_satellite": 0}
+            return {"saved": 0, "status": "failed", "tickers": [],
+                    "total_value_usd": 0, "n_satellite": 0}
         # 보유수량 0 초과만 (CASH 제외)
         held = [(t, nq, ab) for (t, nq, ab) in trades_agg
                 if nq is not None and nq > 0 and t != "CASH"]
@@ -166,12 +168,12 @@ def auto_snapshot_portfolio_state(target_date: str | None = None,
             # 전량 매도(보유 0)도 **정상 상태** → 빈 complete 스냅샷 발행해 dirty 해제.
             # (조기 return 시 dirty 영구 잔존 + MAX(date) 과거 보유 오인 — 권위 불변식 ①)
             from database import publish_portfolio_snapshot
-            publish_portfolio_snapshot(target_date, [], [], source="collect_all",
-                                       source_revision=rev0, expected_revision=rev0)
+            pub = publish_portfolio_snapshot(target_date, [], [], source="collect_all",
+                                             source_revision=rev0, expected_revision=rev0)
             if verbose:
                 print(f"  ⚠️ 보유 자산 없음(전량 매도/거래없음) — 빈 권위 스냅샷 발행(dirty 해제)")
-            return {"saved": 0, "tickers": [], "total_value_usd": 0,
-                    "n_satellite": 0}
+            return {"saved": 0, "status": pub.get("status", "failed"), "tickers": [],
+                    "total_value_usd": 0, "n_satellite": 0}
 
         # ── 2) portfolio_etf 가격 + 위성 yfinance fallback ──
         prices, price_asof_map = _get_current_prices(con, target_date)
@@ -243,8 +245,8 @@ def auto_snapshot_portfolio_state(target_date: str | None = None,
                                     source="collect_all")
             if verbose:
                 print(f"  ⚠️ 총 평가금액 0 — 가격 전량 미확보 → partial(기존 스냅샷 보존)")
-            return {"saved": 0, "tickers": [], "total_value_usd": 0,
-                    "n_satellite": 0}
+            return {"saved": 0, "status": "partial", "tickers": [],
+                    "total_value_usd": 0, "n_satellite": 0}
 
         # 2차: 비중·MDD·일변화 등 부수 계산. bad_set(미확보/nan/stale)은 partial 대상.
         n_sat = 0
@@ -302,6 +304,7 @@ def auto_snapshot_portfolio_state(target_date: str | None = None,
         record_snapshot_attempt(target_date, "partial",
                                 missing_tickers=missing, source="collect_all")
         saved = 0
+        status = "partial"
         if verbose:
             print(f"  ⚠️ partial — 가격 미확보 {missing} → 발행 보류(기존 스냅샷 보존)")
     else:
@@ -313,7 +316,8 @@ def auto_snapshot_portfolio_state(target_date: str | None = None,
                                           source_revision=rev0, price_asof=min_asof,
                                           expected_revision=rev0)
         saved = pub.get("row_count", 0)
-        if verbose and pub.get("status") == "trade_revision_changed":
+        status = pub.get("status", "failed")   # complete / trade_revision_changed / failed
+        if verbose and status == "trade_revision_changed":
             print(f"  ⚠️ 발행 거부 — 계산 중 거래 변경 → partial(기존 스냅샷 보존)")
 
     if verbose:
@@ -327,6 +331,7 @@ def auto_snapshot_portfolio_state(target_date: str | None = None,
 
     return {
         "saved": saved,
+        "status": status,
         "tickers": [r["ticker"] for r in rows],
         "total_value_usd": round(total_value, 2),
         "n_satellite": n_sat,

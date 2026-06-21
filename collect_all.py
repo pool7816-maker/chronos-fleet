@@ -596,8 +596,14 @@ def collect_all(save_to_db: bool = True) -> dict:
         _backup_db(today)            # G-2a: 첫 쓰기 전 안전 백업 + 무결성 점검
         init_db()
         _cr = CollectResult()        # G: 단계별 명시적 성공/실패
-        _cr.run("indicators", critical=True,
-                fn=lambda: save_indicators(today, fred_data, yahoo_data, fg_data))
+        # S1: critical 저장이 0행이면 실패(거짓 성공 차단)
+        def _save_ind():
+            n = save_indicators(today, fred_data, yahoo_data, fg_data)
+            if not n:
+                raise RuntimeError("indicators 0행 저장 — 수집 실패")
+            return n
+        _ind = _cr.run("indicators", critical=True, fn=_save_ind)
+        _ind_ok = (_ind.status == "ok")
 
         # Phase 18-② — FRED 관측일 기준 이력 UPSERT (cycle_phase 월간 추세용)
         if cycle_history_rows:
@@ -630,8 +636,12 @@ def collect_all(save_to_db: bool = True) -> dict:
             con.commit()
             con.close()
 
-        _etf = _cr.run("portfolio_etf", critical=True,
-                       fn=lambda: save_portfolio(today, portfolio_data))
+        def _save_etf():
+            n = save_portfolio(today, portfolio_data)
+            if not n:
+                raise RuntimeError("portfolio_etf 0행 저장 — 수집 실패")
+            return n
+        _etf = _cr.run("portfolio_etf", critical=True, fn=_save_etf)
         save_put_call(today, cboe_data)         # optional — 기존 swallow 유지
         _cr.run("qqq_sma", critical=False,
                 fn=lambda: save_qqq_sma(today, sma_data))
@@ -652,14 +662,22 @@ def collect_all(save_to_db: bool = True) -> dict:
         # ── v2026.05.01 Phase 10-B 함대 상태 자동 스냅샷 ──
         # trades 역산 + portfolio_etf 가격 → portfolio_daily_state 일별 INSERT
         # G: ETF 저장 실패 시 가격 없이 스냅샷하면 stale/오류 → dependency_failed skip.
+        # S1: status 계약 — complete(빈 포트 포함)만 성공. partial/failed/CAS거부 → critical 실패.
         def _do_snapshot():
             from analyzers.portfolio_state import auto_snapshot_portfolio_state
             res = auto_snapshot_portfolio_state(today, verbose=True)
+            _st = res.get("status")
+            if _st != "complete":
+                raise RuntimeError(f"snapshot status={_st} (비정상 — 발행 보류/거부)")
             return res.get("saved", 0)
-        if _etf_ok:
-            _cr.run("portfolio_snapshot", critical=True, fn=_do_snapshot)
+        # S1 의존 체인: indicators ∧ ETF 성공해야 snapshot 실행
+        if _ind_ok and _etf_ok:
+            _snap = _cr.run("portfolio_snapshot", critical=True, fn=_do_snapshot)
+            _snap_ok = (_snap.status == "ok")
         else:
-            _cr.skip("portfolio_snapshot", critical=True, reason="dependency_failed: portfolio_etf")
+            _cr.skip("portfolio_snapshot", critical=True,
+                     reason="dependency_failed: indicators/portfolio_etf")
+            _snap_ok = False
 
         # ── v2026.06.13 레짐 권위 저장 (스케줄러가 영속 — UI 비의존) ──
         # 기존엔 대시보드 run_regime(save=True) 가 매 rerun 마다 regime_log/
@@ -678,10 +696,13 @@ def collect_all(save_to_db: bool = True) -> dict:
                 return 1
             # save_ok=False → critical 실패로 전파(예외)해 exit code 반영
             raise RuntimeError("regime_log 저장 실패 — DB 락/오류 ([regime] 로그 확인)")
-        if _etf_ok:
+        # S1 의존 체인: indicators ∧ ETF ∧ complete snapshot 성공해야 regime 실행
+        # (지표/스냅샷 실패 후 stale 위 regime_log 저장 차단)
+        if _ind_ok and _etf_ok and _snap_ok:
             _cr.run("regime", critical=True, fn=_do_regime)
         else:
-            _cr.skip("regime", critical=True, reason="dependency_failed: portfolio_etf")
+            _cr.skip("regime", critical=True,
+                     reason="dependency_failed: indicators/portfolio_etf/snapshot")
 
         # ── v2026.05.01 Phase 9-③ 누적 문서 자동 재생성 ──
         # period_document(주/월/분기/연간) 자동 갱신

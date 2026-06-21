@@ -250,7 +250,7 @@ CollectResult(ok, stages)
 
 ---
 
-## S1 — 수집 상태·의존성 계약  (collect_all / portfolio_state / database)
+## S1 — 수집 상태·의존성 계약  (collect_all / portfolio_state / database)  ✅ v2026.06.21 (339→344)
 - `auto_snapshot_portfolio_state()` 모든 반환에 **`status`**: `complete`(빈 포트=complete·saved0
   포함) / `partial` / `failed` / `trade_revision_changed`.
 - `_do_snapshot`: status≠complete → **raise**(critical 실패).

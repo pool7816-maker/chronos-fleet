@@ -70,11 +70,14 @@ def test_save_portfolio_returns_count(temp_db):
 def test_pipeline_exit_code_and_dependency_skip_wired():
     src = _read("collect_all.py")
     assert 'sys.exit(0 if _res.get("collect_ok"' in src, "exit code 미배선"
-    assert "dependency_failed: portfolio_etf" in src, "ETF 의존 skip 미배선"
+    assert "dependency_failed" in src, "의존 skip 미배선"
     assert '_cr.skip("portfolio_snapshot"' in src
     assert '_cr.skip("regime"' in src
     assert '_cr.run("indicators", critical=True' in src
     assert '_cr.run("portfolio_etf", critical=True' in src
+    # S1: regime 은 indicators ∧ ETF ∧ complete snapshot 의존
+    assert "if _ind_ok and _etf_ok and _snap_ok:" in src, "regime 의존 체인 미배선"
+    assert 'status != "complete"' in src or '_st != "complete"' in src, "snapshot status 계약 미배선"
 
 
 def test_bat_preserves_exit_code():
