@@ -1,10 +1,10 @@
 # 크로노스 함대 — 남은 작업 (다음 세션 이어가기용)
 
-> 최종 갱신: 2026-06-20 / 브랜치: `claude/gallant-allen-cj8j3p` / 테스트: 338 passed
+> 최종 갱신: 2026-06-20 / 브랜치: `claude/gallant-allen-cj8j3p` / 테스트: 339 passed
 
 > **2026-06-20 안정화 시리즈 완료** (인수인계 §41 — 4 불변식): G-2a 백업 sqlite +
 > E 권위 단일조회 + E-2 price_asof/revision CAS + G 수집 실패전파(exit code) +
-> F 거래그룹(leg_type) + F-2a 세금 FIFO USD+KRW(shadow) + H None/NaN 공통화. 297→338.
+> F 거래그룹(leg_type) + F-2a 세금 FIFO USD+KRW(shadow) + H None/NaN 공통화 + over_sell 비치명 정정. 297→339.
 > ⚠️ **F-2b 대기**: tax_shadow_diff over_sell 15건(TQQQ/SOXL) → **증권사 대조·데이터 정정**
 >   후 세금 소비처 전환(그 전 금지). `link_legacy_cash --apply` 완료.
 

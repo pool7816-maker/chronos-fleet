@@ -4176,7 +4176,7 @@ regime holdings 매일 신선.
 ## 41. 안정화 시리즈 — 권위/원장/파이프라인 (v2026.06.20)
 
 > 2차 코드리뷰 8건 → 설계 2왕복 + 외부 보정 12건 → 위험순 단계 머지. 4 불변식 가동.
-> 테스트 297 → **338**. 설계 전문 `docs/PHASE_STABILIZATION_DESIGN.md`.
+> 테스트 297 → **339**. 설계 전문 `docs/PHASE_STABILIZATION_DESIGN.md`.
 
 ### 41.1 핵심 불변식 4
 1. `complete` = **신선 가격 ∧ 동일 거래 revision ∧ 행 정합** 일 때만 발행.
