@@ -225,3 +225,73 @@ CollectResult(ok, stages)
 ## 비전환 / 보류 (churn>이득)
 - `collection_run` 테이블(JSON 우선) / 세금 전면 전환(증권사 대조 전) /
   거래소 공휴일 캘린더(2영업일 오탐 확인 후) / 서버 DB 이전(장기).
+
+---
+# 2차 경화 — 데이터 성공/실패/사용가능 계약 (S1~S4, v2026.06.21)
+
+> 3차 리뷰 7건(부분스냅샷 거짓성공 / integrity 누락통과 / over_sell 과대허용 /
+> regime 의존성 ETF만 / 0·음수가격 발행 / over_sell 세금숫자 / CRUD 연결누수) →
+> 외부 4커밋 계획과 조합. **전략·룰 무변경, 데이터 계약만 강화.** 4 독립 커밋.
+
+## 정직 비교 (외부 4커밋 계획이 내 7건 플랜보다 강한 점 — 수용)
+| 항목 | 내 플랜 | 외부 계획 | 판정 |
+|---|---|---|---|
+| 무결성 | 조회측 integrity_ok만 | **발행 전 validate + 조회측** 이중 | 외부 ✅(나쁜 complete 자체를 안 씀) |
+| over_sell | cutoff 날짜(config) | **ledger_exception 승인 테이블(trade_id)** | 외부 ✅(신규 타이핑오류 정밀 차단·감사) |
+| 가격검증 | snapshot 1곳 | **Yahoo→위성→snapshot→publish 4중** | 외부 ✅(방어 심층) |
+| S4 | db_session·없는row False | **+ AUTO_CASH 정확 1행·레거시 모호 삭제금지·leg 검증** | 외부 ✅ |
+| status | complete/empty/partial/… | **empty=complete+saved0 단순화** | 외부 ✅ |
+
+## right-size (외부 계획에 내가 보강/축소)
+- 발행측 validate ↔ 조회측 integrity 는 **공용 헬퍼 `_validate_snapshot_rows(daily, holdings)`**
+  하나로 — 두 경로 조건 드리프트 방지.
+- `ledger_exception` 채택하되 **4컬럼 최소 유지**, dry-run 보고서 1회 승인 후 운영 무개입.
+- **인수인계 TQQQ/SOXL 표기 → dry-run 실제 ticker(6종)로 정정**(외부 지적 반영).
+
+---
+
+## S1 — 수집 상태·의존성 계약  (collect_all / portfolio_state / database)
+- `auto_snapshot_portfolio_state()` 모든 반환에 **`status`**: `complete`(빈 포트=complete·saved0
+  포함) / `partial` / `failed` / `trade_revision_changed`.
+- `_do_snapshot`: status≠complete → **raise**(critical 실패).
+- `save_indicators`/`save_portfolio`: **실제 저장 행수 반환**, critical 0행 → 실패.
+- 의존 체인 **indicators → ETF → snapshot → regime** 고정. 앞 단계 실패 → 뒤 단계
+  `dependency_failed` skip + 최종 `exit 1`.
+- 회귀: partial/CAS거부/DB실패 → exit1 / 빈 complete → exit0 / indicators·ETF 0행 → 실패 /
+  snapshot 실패 후 regime 미실행.
+
+## S2 — 권위 무결성 + 가격 검증  (database / regime / yahoo / ai_context / portfolio_state)
+- **발행 전 `_validate_snapshot_rows`**(publish 내부): daily·holdings ticker 집합 **정확 일치**,
+  중복·빈 ticker 없음, `published_row_count==len(daily)==len(holdings)`, 가격·수량·비중
+  **유한**, 보유가 **>0**, 빈 포트는 **양쪽 0행만** 허용. 실패 → 기존 complete 보존 +
+  `record_snapshot_attempt(..., "failed")`.
+- **조회측 `integrity_ok`** = 같은 헬퍼. `holdings_snapshot_status()` 차단 조건:
+  `integrity_ok=False ∨ dirty ∨ stale ∨ 발행없음`.
+- **가격 `math.isfinite(p) and p>0` 4중**: ① Yahoo 수집 경계 ② 위성 로더(safe_last_close)
+  ③ snapshot bad_set ④ publish 최종. 0·음수·NaN·inf → partial + `missing_tickers` 기록.
+- 회귀: daily=1·holdings=0 → integrity False·usable False / 가격 0·음수 → partial.
+
+## S3 — 승인형 over_sell + 세금 unavailable  (database / portfolio_state / regime / 01 / 07)
+- 신규 테이블 **`ledger_exception(trade_id, reason, approved_at, note, PK(trade_id,reason))`**
+  + `migrate_*`. FIFO over_sell 오류에 **`trade_id`(오프닝 SELL rowid)** 포함.
+- snapshot/TLH: over_sell 중 **승인(ledger_exception 존재)된 것만 비치명**, 신규·미승인 →
+  **partial 차단**.
+- 기존 over_sell **dry-run 보고서**(`approve_oversell.py --dry/--apply`) → 명시 승인.
+  인수인계 ticker 표기 실제값으로 정정.
+- **세금은 승인 무관 `tax_available=False` 유지**(증권사가 정답).
+- 세금 표시: 원장 오류 or KRW lot 불완전 → 숫자 숨김 + "앱 산출 불가, 증권사 양도소득 자료
+  확인". 계산 가능 시만 추정치. **AI 컨텍스트도 숫자 대신 `unavailable`**.
+- 회귀: 신규 over_sell → partial / 승인된 과거 → 발행 / tax_available False 표시·컨텍스트.
+
+## S4 — 거래 CRUD 트랜잭션 경화  (database)
+- `delete_trade`·`update_trade` → **`db_session(write=True)`**(자동 rollback/close).
+- 없는 row → **False**. action·수량·가격·leg_type 검증 후에만 변경.
+- ASSET 수정 시 짝 **AUTO_CASH 정확히 1행** 확인(아니면 보고/중단).
+- 레거시 현금 후보 **다수면 임의 LIMIT 1 삭제 금지**(자산만 삭제·모호 보고).
+- 거래 변경 + dirty/revision 갱신 **같은 트랜잭션**.
+- 회귀: 없는 row→False / 레거시 다중후보 삭제금지 / ASSET 수정 AUTO_CASH 1행.
+
+## 커밋 순서 & 완료 기준
+`S1 → S2 → S3 → S4`, 각 `py_compile` + 신규 적대적 테스트 + `pytest -m "not live_api"`
+통과 후 master `--ff-only`. **완료 기준 = 기존 339 통과 + 위 실패 경로가 실제 exit1·
+행동 차단되는 것까지** 회귀로 입증.
