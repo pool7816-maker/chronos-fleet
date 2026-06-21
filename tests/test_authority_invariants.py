@@ -77,16 +77,28 @@ def test_dirty_gate_blocks_all_buy_sell_even_in_crisis(temp_db):
     assert dirty["vix"] == 42.0           # 시장 신호는 유지
 
 
-# ── ③ over_sell 는 비치명(클램핑) → 발행 계속 ; 치명오류만 partial ──────────
-def test_over_sell_is_nonfatal_still_publishes(temp_db):
-    """과거 보정 orphan SELL(over_sell)은 현재 보유 무손상 → 발행 보류 안 함."""
+# ── ③ S3 승인형 over_sell: 미승인 차단 / 승인 시 비치명 발행 ──────────────
+def test_unapproved_oversell_blocks_publish(temp_db):
+    """신규/미승인 over_sell(오타성 초과매도)은 partial 차단."""
     today = date.today().isoformat()
     _add_trade(temp_db, today, "AAA", "BUY", 10, 100.0)
-    _add_trade(temp_db, today, "AAA", "SELL", 15, 110.0)   # over_sell → AAA net 0(닫힘)
+    _add_trade(temp_db, today, "AAA", "SELL", 15, 110.0)   # 미승인 over_sell
+    auto_snapshot_portfolio_state(today, verbose=False)
+    assert db.load_authoritative_portfolio_snapshot()["found"] is False   # 차단
+
+
+def test_approved_oversell_publishes(temp_db):
+    """명시 승인(ledger_exception)된 과거 over_sell 만 비치명 → 발행 계속."""
+    today = date.today().isoformat()
+    _add_trade(temp_db, today, "AAA", "BUY", 10, 100.0)
+    _add_trade(temp_db, today, "AAA", "SELL", 15, 110.0)   # over_sell → AAA net 0
+    with temp_db.conn() as c:
+        sell_rid = c.execute("SELECT rowid FROM trades WHERE action='SELL'").fetchone()[0]
+    db.approve_ledger_exception(sell_rid, "over_sell")     # 승인
     auto_snapshot_portfolio_state(today, verbose=False)
 
     auth = db.load_authoritative_portfolio_snapshot()
-    assert auth["found"] is True          # 비치명 → 발행됨(닫힌 종목, 빈 보유 complete)
+    assert auth["found"] is True          # 승인 → 비치명 → 발행(닫힌 종목 빈 보유)
     assert auth["holdings"] == {}
 
 

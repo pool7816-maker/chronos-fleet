@@ -775,19 +775,26 @@ with tab1:
                 portfolio    = _get_portfolio_status()
                 current_year = date.today().year
                 # F-2a: 순매매대금(SELL-BUY) 오류 → 기존 FIFO 양도차익 헬퍼로 교체.
+                # S3: 초과매도(tax_available False)면 숫자 대신 unavailable 전달.
                 try:
                     from analyzers.regime import _calc_realized_gains
-                    realized = _calc_realized_gains(current_year).get("realized_krw", 0)
+                    _rgt = _calc_realized_gains(current_year)
+                    _tax_ok = _rgt.get("tax_available", True)
+                    realized = _rgt.get("realized_krw", 0)
                 except Exception:
-                    realized = 0
+                    realized, _tax_ok = 0, False
 
                 etf_rets    = portfolio.get("etf_rets", {})
                 loss_assets = {t: r for t, r in etf_rets.items()
                                if r.get("mdd_52w") and r["mdd_52w"] < -5}
 
+                _realized_line = (f"{realized/10000:.0f}만원" if _tax_ok
+                                  else "산출 불가(초과매도 기록 — 증권사 양도소득 자료 확인)")
+                _deduct_line = (f"{max(0, (2_500_000-realized))/10000:.0f}만원" if _tax_ok
+                                else "산출 불가")
                 user_msg = f"""{current_year}년 세금 최적화 분석:
-- 실현 손익 추정: {realized/10000:.0f}만원
-- 250만원 공제 여유: {max(0, (2_500_000-realized))/10000:.0f}만원
+- 실현 손익 추정: {_realized_line}
+- 250만원 공제 여유: {_deduct_line}
 - 세율: 22%
 
 손실 포지션 (TLH 후보):

@@ -144,14 +144,17 @@ def auto_snapshot_portfolio_state(target_date: str | None = None,
 
         # ── 1) trades 집계 ──
         trades_agg, fifo_errors = _get_trades_aggregated(con, as_of_date=target_date)
-        # over_sell 는 현재 보유를 손상시키지 않음(클램핑 → 닫힌/보정 종목 0주). 경고만 하고
-        # 발행은 계속(과거 보정 orphan SELL 이 일별 스냅샷을 영영 막던 과경화 정정).
-        # invalid_action/quantity/price 등은 보유 오기재 위험 → 발행 보류(partial).
-        fatal_errors = [e for e in fifo_errors if e.get("reason") != "over_sell"]
+        # S3 승인형 over_sell: 명시 승인(ledger_exception)된 과거 보정 orphan SELL 만
+        # 비치명(클램핑 → 닫힌 종목 0주). **미승인/신규 over_sell 은 partial 차단**
+        # (오늘 입력한 오타성 초과매도 방지). invalid_action 등은 항상 치명.
+        from database import get_approved_oversell_trade_ids
+        _approved = get_approved_oversell_trade_ids()
         oversell = [e for e in fifo_errors if e.get("reason") == "over_sell"]
+        _unapproved = [e for e in oversell if e.get("trade_id") not in _approved]
+        fatal_errors = [e for e in fifo_errors if e.get("reason") != "over_sell"] + _unapproved
         if oversell and verbose:
-            print(f"  ⚠️ over_sell {[e.get('ticker') for e in oversell]} "
-                  f"— 닫힌/보정 종목(비치명 경고, 발행 계속). 세금은 tax_available=False")
+            print(f"  ⚠️ over_sell {len(oversell)}건 (승인 {len(oversell)-len(_unapproved)} / "
+                  f"미승인 {len(_unapproved)}) — 미승인은 partial 차단. 세금 tax_available=False")
         if fatal_errors:
             from database import record_snapshot_attempt
             record_snapshot_attempt(target_date, "partial",

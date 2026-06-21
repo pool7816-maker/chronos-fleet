@@ -177,7 +177,9 @@ def build_positions(trades: list[dict], as_of_date: str | None = None) -> Ledger
                     date=t.get("date") or "", ticker=tk, quantity=round(sold, 6),
                     realized_usd=ev_usd, realized_krw=(ev_krw if ev_krw_ok else None)))
             if remaining > _EPS:
-                _err(tk, "over_sell", t, excess_qty=round(remaining, 6))
+                # S3: 오프닝 SELL 의 trade_id 포함 → ledger_exception 승인 키
+                _err(tk, "over_sell", t, excess_qty=round(remaining, 6),
+                     trade_id=t.get("id"))
 
     # 전량 청산(수량≈0) 정리 — 잔여 원가/lot 0 (재매수 시 새 lot 만 반영)
     for p in positions.values():

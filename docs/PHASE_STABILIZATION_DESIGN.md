@@ -271,7 +271,9 @@ CollectResult(ok, stages)
   ③ snapshot bad_set ④ publish 최종. 0·음수·NaN·inf → partial + `missing_tickers` 기록.
 - 회귀: daily=1·holdings=0 → integrity False·usable False / 가격 0·음수 → partial.
 
-## S3 — 승인형 over_sell + 세금 unavailable  (database / portfolio_state / regime / 01 / 07)
+## S3 — 승인형 over_sell + 세금 unavailable  (database / portfolio_state / regime / 01 / 07)  ✅ v2026.06.21 (349→355)
+> ⚠️ **머지 후 필수 1회**: `approve_oversell.py --dry` → 검토 → `--apply`.
+>   (미실행 시 기존 over_sell 이 미승인 → 일별 스냅샷이 partial 로 막힘)
 - 신규 테이블 **`ledger_exception(trade_id, reason, approved_at, note, PK(trade_id,reason))`**
   + `migrate_*`. FIFO over_sell 오류에 **`trade_id`(오프닝 SELL rowid)** 포함.
 - snapshot/TLH: over_sell 중 **승인(ledger_exception 존재)된 것만 비치명**, 신규·미승인 →

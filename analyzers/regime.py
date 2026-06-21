@@ -1661,9 +1661,12 @@ def _judge_tlh_opportunity(qqq_mdd: float | None) -> dict:
             _res = build_positions([{"id": r[0], "date": r[1], "action": r[2],
                                      "ticker": r[3], "quantity": r[4], "price": r[5]}
                                     for r in _tr])
-            # over_sell 는 보유 클램핑으로 무해(닫힌/보정 종목) → TLH 계속.
-            # invalid_action/quantity/price 등 치명 오류만 보류(③).
-            _fatal = [e for e in _res.errors if e.get("reason") != "over_sell"]
+            # S3: 승인된 over_sell 만 무해(클램핑) → TLH 계속. 미승인 over_sell·
+            # invalid_action/quantity/price 등 치명 오류는 보류.
+            from database import get_approved_oversell_trade_ids as _appr
+            _ap = _appr()
+            _fatal = [e for e in _res.errors
+                      if e.get("reason") != "over_sell" or e.get("trade_id") not in _ap]
             if _fatal:
                 return {**base,
                     "label":  "⚠️ TLH 보류 — 매매 데이터 오류",
@@ -1797,6 +1800,7 @@ def _calc_realized_gains(year: int) -> dict:
         "tax_krw":             0.0,
         "remaining_deduction": float(TAX_DEDUCTION),
         "row_count":           0,
+        "tax_available":       False,    # 조회 실패 시 산출 불가
     }
     try:
         with get_connection() as con:
@@ -1812,6 +1816,7 @@ def _calc_realized_gains(year: int) -> dict:
     buy_queue = {}
     realized_total = 0.0
     row_count = 0
+    over_sell_detected = False     # S3: 매칭 부족 매도 → 세금 산출 불가(tax_available)
 
     for ticker, action, qty, _price_usd, amount_krw, t_date in all_trades:
         if ticker == "CASH":
@@ -1829,6 +1834,7 @@ def _calc_realized_gains(year: int) -> dict:
 
         elif action == "SELL":
             if not buy_queue.get(ticker):
+                over_sell_detected = True       # S3: 매수 lot 없는 매도
                 continue
             sell_total = amount_krw or 0.0
             cost_total = 0.0
@@ -1842,6 +1848,8 @@ def _calc_realized_gains(year: int) -> dict:
                     buy_queue[ticker].pop(0)
                 else:
                     buy_queue[ticker][0] = (b_qty - use, b_price)
+            if remaining > 1e-9:
+                over_sell_detected = True        # S3: 부분 초과매도(매칭 부족)
             gain = sell_total - cost_total
             if trade_year == year:
                 realized_total += gain
@@ -1858,6 +1866,8 @@ def _calc_realized_gains(year: int) -> dict:
         "tax_krw":             round(tax_amt, 0),
         "remaining_deduction": round(remaining_deduction, 0),
         "row_count":           row_count,
+        # S3: 초과매도(매칭 부족)면 추정치 신뢰 불가 → 화면은 숫자 대신 '산출 불가'
+        "tax_available":       not over_sell_detected,
     }
 
 

@@ -668,6 +668,8 @@ def init_new_tables():
     migrate_trades_revision()
     # v2026.06.20 F: 거래·현금 그룹화 (trade_group_id / leg_type)
     migrate_trades_grouping()
+    # v2026.06.21 S3: 승인형 over_sell 예외 테이블
+    migrate_ledger_exception()
 
 
 # ──────────────────────────────────────────────
@@ -1690,6 +1692,54 @@ def migrate_trades_grouping():
         assert _has_column(con, "trades", "leg_type")
     finally:
         con.close()
+
+
+def migrate_ledger_exception():
+    """S3: 승인형 over_sell 예외 테이블. 과거 보정 orphan SELL 을 명시 승인하면
+    보유 스냅샷에서 비치명 처리, 미승인/신규 over_sell 은 partial 차단."""
+    con = get_connection()
+    try:
+        con.execute("""
+            CREATE TABLE IF NOT EXISTS ledger_exception (
+                trade_id    INTEGER NOT NULL,
+                reason      TEXT NOT NULL,
+                approved_at TEXT,
+                note        TEXT,
+                PRIMARY KEY (trade_id, reason)
+            )
+        """)
+        con.commit()
+        assert _has_column(con, "ledger_exception", "trade_id")
+    finally:
+        con.close()
+
+
+def get_approved_oversell_trade_ids(con=None) -> set:
+    """승인된 over_sell 거래 id 집합. ledger_exception(reason='over_sell')."""
+    own = con is None
+    if own:
+        con = get_connection()
+    try:
+        return {r[0] for r in con.execute(
+            "SELECT trade_id FROM ledger_exception WHERE reason='over_sell'").fetchall()}
+    except Exception:
+        return set()
+    finally:
+        if own:
+            con.close()
+
+
+def approve_ledger_exception(trade_id: int, reason: str, note: str = "") -> bool:
+    """예외 1건 승인 기록(멱등). approve_oversell.py 가 사용."""
+    try:
+        with db_session(write=True) as con:
+            con.execute(
+                "INSERT OR IGNORE INTO ledger_exception(trade_id,reason,approved_at,note) "
+                "VALUES(?,?,?,?)", (trade_id, reason, _now_kst(), note))
+        return True
+    except Exception as e:
+        print(f"[database] approve_ledger_exception 실패: {e}")
+        return False
 
 
 def create_trade_group(con, legs: list[dict]) -> str:

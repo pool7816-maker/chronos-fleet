@@ -1294,10 +1294,16 @@ with tab_now:
         except Exception:
             _usdkrw = "N/A"
 
+        # S3: 초과매도(tax_available False)면 잘못된 숫자 대신 '산출 불가' 표시
+        if _rg.get("tax_available", True):
+            _tax_line = (f"💰 올해 실현 양도차익 ₩{_rg['realized_krw']:,.0f} · "
+                         f"과세표준 ₩{_rg['taxable_krw']:,.0f} (예상세 ₩{_rg['tax_krw']:,.0f}) · "
+                         f"공제 잔여 ₩{_rg['remaining_deduction']:,.0f}")
+        else:
+            _tax_line = ("💰 올해 실현 양도차익 — **앱 산출 불가**(초과매도 기록) · "
+                         "증권사 양도소득 자료 확인")
         _ctx_lines = [
-            f"💰 올해 실현 양도차익 ₩{_rg['realized_krw']:,.0f} · "
-            f"과세표준 ₩{_rg['taxable_krw']:,.0f} (예상세 ₩{_rg['tax_krw']:,.0f}) · "
-            f"공제 잔여 ₩{_rg['remaining_deduction']:,.0f}",
+            _tax_line,
             f"💱 USD/KRW {_usdkrw} — {_fx_icon} {_fx_label}",
         ]
         # SELL 지시 항목별 예상 실현손익 (전량 기준 — 부분 매도 시 비례)
