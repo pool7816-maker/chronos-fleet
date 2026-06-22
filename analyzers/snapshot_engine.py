@@ -25,6 +25,8 @@ from __future__ import annotations
 from datetime import date, datetime, timedelta
 from typing import Optional
 
+from numeric_utils import finite_or_none  # N2-c: 집계 경계 NaN/inf 격리
+from analyzers.ai_context import fmt_number  # N2-c: None-안전 마크다운 포맷
 from database import (
     load_period_snapshots, save_period_document, load_period_document,
     get_connection,
@@ -56,14 +58,15 @@ BACKTEST_QUADRANT_DIST = {
 # ──────────────────────────────────────────────────────────────────────
 
 def _safe_avg(vals: list[float]) -> Optional[float]:
-    vals = [v for v in vals if v is not None]
+    # N2-c: 한 행의 NaN/inf 가 sum/len·max 전체를 오염시키던 것 차단(유한값만 집계).
+    vals = [f for f in (finite_or_none(v) for v in vals) if f is not None]
     if not vals:
         return None
     return round(sum(vals) / len(vals), 4)
 
 
 def _safe_max(vals: list[float]) -> Optional[float]:
-    vals = [v for v in vals if v is not None]
+    vals = [f for f in (finite_or_none(v) for v in vals) if f is not None]
     return round(max(vals), 4) if vals else None
 
 
@@ -127,22 +130,35 @@ def _aggregate_fleet_state(start_date: str, end_date: str) -> dict:
             "total_value_start": None, "total_value_end": None,
             "total_value_pct": None, "asset_summary": [],
             "fleet_mdd_min": None, "weight_drift_max": [],
+            "excluded_days": [], "invalid_rows": [],
         }
 
-    # 일별 총 평가
+    # 일별 총 평가 — N2-c complete-day 정책: 그날 한 종목이라도 비유한 mv 면
+    # 그 날짜 전체 제외(오염 종목만 빼면 과소계상 → '잘못된 정상값'). 시작/종료는
+    # 가장 가까운 complete day. 제외/오염 사실은 반환해 문서가 완전 데이터로 위장 못 함.
+    by_day: dict[str, list] = {}
+    for r in rows:
+        by_day.setdefault(r[0], []).append(r)
     daily_total: dict[str, float] = {}
-    for d, _, mv, *_ in rows:
-        if mv is not None:
-            daily_total[d] = daily_total.get(d, 0.0) + mv
-    sorted_days = sorted(daily_total.keys())
-    if not sorted_days:
-        return {"n_days": 0, "asset_summary": []}
+    excluded_days: list = []
+    invalid_rows: list = []
+    for d in sorted(by_day.keys()):
+        mvs, bad = [], False
+        for r in by_day[d]:
+            mv = finite_or_none(r[2])           # market_value_usd
+            if mv is None:
+                bad = True
+                invalid_rows.append({"date": d, "ticker": r[1],
+                                     "field": "market_value_usd", "raw": repr(r[2])})
+            else:
+                mvs.append(mv)
+        if bad:
+            excluded_days.append(d)             # 부분합 금지 — 그날 전체 제외
+            continue
+        daily_total[d] = sum(mvs)
+    sorted_days = sorted(daily_total.keys())    # complete day 만
 
-    tv_start = daily_total[sorted_days[0]]
-    tv_end = daily_total[sorted_days[-1]]
-    tv_pct = ((tv_end - tv_start) / tv_start * 100) if tv_start else None
-
-    # 자산별 집계
+    # 자산별 집계 (자산 평균은 해당 값만 제외 가능 — 부분 격리 OK)
     by_ticker: dict[str, list] = {}
     for r in rows:
         d, t, mv, w, tw, drift, pnl, dret, mdd, sat = r
@@ -151,22 +167,25 @@ def _aggregate_fleet_state(start_date: str, end_date: str) -> dict:
             "pnl": pnl, "daily_ret": dret, "mdd": mdd, "sat": sat,
         })
 
+    def _fin_list(lst, key):
+        return [f for f in (finite_or_none(x[key]) for x in lst) if f is not None]
+
     asset_summary = []
     for t, lst in by_ticker.items():
         lst.sort(key=lambda x: x["date"])
-        weights = [x["weight"] for x in lst if x["weight"] is not None]
-        drifts = [x["drift"] for x in lst if x["drift"] is not None]
-        rets = [x["daily_ret"] for x in lst if x["daily_ret"] is not None]
-        mdds = [x["mdd"] for x in lst if x["mdd"] is not None]
+        weights = _fin_list(lst, "weight")
+        drifts = _fin_list(lst, "drift")
+        rets = _fin_list(lst, "daily_ret")
+        mdds = _fin_list(lst, "mdd")
         last = lst[-1]
         asset_summary.append({
             "ticker": t,
             "weight_avg": round(sum(weights) / len(weights), 2) if weights else None,
-            "weight_end": last["weight"],
-            "target_weight": last["target"],
+            "weight_end": finite_or_none(last["weight"]),
+            "target_weight": finite_or_none(last["target"]),
             "drift_avg": round(sum(drifts) / len(drifts), 2) if drifts else None,
-            "drift_end": last["drift"],
-            "pnl_pct_end": last["pnl"],
+            "drift_end": finite_or_none(last["drift"]),
+            "pnl_pct_end": finite_or_none(last["pnl"]),
             "daily_ret_avg": round(sum(rets) / len(rets), 4) if rets else None,
             "mdd_min": round(min(mdds), 2) if mdds else None,
             "is_satellite": last["sat"],
@@ -192,6 +211,21 @@ def _aggregate_fleet_state(start_date: str, end_date: str) -> dict:
     ]
     fleet_mdd_min = (sum(fleet_mdds) / len(fleet_mdds)) if fleet_mdds else None
 
+    if not sorted_days:
+        # complete day 가 하나도 없음 — 총평가 신뢰 불가(제외 사실은 노출)
+        return {
+            "n_days": 0,
+            "total_value_start": None, "total_value_end": None,
+            "total_value_pct": None, "asset_summary": asset_summary,
+            "fleet_mdd_min": round(fleet_mdd_min, 2) if fleet_mdd_min else None,
+            "weight_drift_max": drift_max_compact,
+            "excluded_days": excluded_days, "invalid_rows": invalid_rows,
+        }
+
+    tv_start = daily_total[sorted_days[0]]
+    tv_end = daily_total[sorted_days[-1]]
+    tv_pct = ((tv_end - tv_start) / tv_start * 100) if tv_start else None
+
     return {
         "n_days":           len(sorted_days),
         "total_value_start": round(tv_start, 2),
@@ -200,6 +234,8 @@ def _aggregate_fleet_state(start_date: str, end_date: str) -> dict:
         "asset_summary":     asset_summary,
         "fleet_mdd_min":     round(fleet_mdd_min, 2) if fleet_mdd_min else None,
         "weight_drift_max":  drift_max_compact,
+        "excluded_days":     excluded_days,
+        "invalid_rows":      invalid_rows,
     }
 
 
@@ -617,17 +653,19 @@ def compute_period_aggregate(start_date: str,
     quadrant_dominant, quadrant_dist = _dominant(quadrant_seq)
     quadrant_changes = _count_transitions(quadrant_seq)
 
-    # 좌표 시작/끝
+    # 좌표 시작/끝 — N2-c: 유한값 기준(NaN/inf 가 growth_end 등에 잔존하던 것 차단).
     def _first_non_none(seq):
         for v in seq:
-            if v is not None:
-                return v
+            f = finite_or_none(v)
+            if f is not None:
+                return f
         return None
 
     def _last_non_none(seq):
         for v in reversed(seq):
-            if v is not None:
-                return v
+            f = finite_or_none(v)
+            if f is not None:
+                return f
         return None
 
     growth_start    = _first_non_none(growth_seq)
@@ -939,6 +977,11 @@ def _build_summary_markdown(doc: dict) -> str:
             )
         if fs.get("fleet_mdd_min") is not None:
             lines.append(f"- 함대 평균 MDD 최저: {fs['fleet_mdd_min']:+.2f}%")
+        # N2-c: complete-day 정책으로 제외된 날짜가 있으면 명시(완전 데이터 위장 방지)
+        if fs.get("excluded_days"):
+            _ex = fs["excluded_days"]
+            lines.append(f"- ⚠️ 데이터 비유한으로 제외된 날: {len(_ex)}일 "
+                         f"({_ex[0]}{'…' if len(_ex) > 1 else ''})")
         # 가장 큰 괴리 TOP 3
         drift_max = fs.get("weight_drift_max") or []
         if drift_max:
@@ -958,10 +1001,12 @@ def _build_summary_markdown(doc: dict) -> str:
                 ret_avg = a.get("daily_ret_avg")
                 mdd = a.get("mdd_min")
                 sat_marker = " (위성)" if a.get("is_satellite") else ""
+                # N2-c: weight_end 등이 비유한→None 강등 가능 → None-안전 포맷(크래시·위장 차단)
                 line = (
                     f"  · {a['ticker']:5s}{sat_marker} "
-                    f"비중 {w:5.2f}%/{tw:>4.1f}% (괴리 {drift:+.2f}%) "
-                    f"손익 {pnl:+.2f}% 일평균 {(ret_avg or 0):+.2f}%"
+                    f"비중 {fmt_number(w, '5.2f')}%/{fmt_number(tw, '>4.1f')}% "
+                    f"(괴리 {fmt_number(drift, '+.2f')}%) "
+                    f"손익 {fmt_number(pnl, '+.2f')}% 일평균 {fmt_number(ret_avg or 0, '+.2f')}%"
                 )
                 if mdd is not None:
                     line += f" MDD {mdd:+.2f}%"

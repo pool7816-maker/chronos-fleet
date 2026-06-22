@@ -1067,10 +1067,12 @@ def save_period_snapshot(date_str: str, snap: dict) -> bool:
         True / False (실패)
     """
     import json as _json
-    growth = snap.get("growth")
-    inflation = snap.get("inflation")
+    # N2-a: 발행측 차단 — 좌표 핵심(growth/inflation)이 비유한이면 저장 보류(기존 정상 행 보존).
+    # 부수 지표는 비유한 시 NULL 강등(행 자체는 살리되 오염값만 제거 — 자기증식 근원 차단).
+    growth = finite_or_none(snap.get("growth"))
+    inflation = finite_or_none(snap.get("inflation"))
     if growth is None or inflation is None:
-        # 좌표 미산출 → 저장 보류
+        # 좌표 미산출/비유한 → 저장 보류
         return False
 
     indicators_used = {
@@ -1080,9 +1082,9 @@ def save_period_snapshot(date_str: str, snap: dict) -> bool:
 
     # v2026.05.01: 거품 Layer 1 결과 추출 (snap에 bubble_layer1 키가 있으면)
     bub = snap.get("bubble_layer1") or {}
-    bubble_z       = bub.get("composite") if isinstance(bub, dict) else None
-    bubble_tier    = bub.get("tier")      if isinstance(bub, dict) else None
-    bubble_qld_max = bub.get("qld_max")   if isinstance(bub, dict) else None
+    bubble_z       = finite_or_none(bub.get("composite")) if isinstance(bub, dict) else None
+    bubble_tier    = bub.get("tier")                      if isinstance(bub, dict) else None
+    bubble_qld_max = finite_or_none(bub.get("qld_max"))   if isinstance(bub, dict) else None
 
     con = get_connection()
     try:
@@ -1118,9 +1120,9 @@ def save_period_snapshot(date_str: str, snap: dict) -> bool:
             snap.get("vol_strength"),
             snap.get("credit_state"),
             snap.get("phase_primary"),
-            snap.get("vix"),
-            snap.get("move"),
-            snap.get("hy"),
+            finite_or_none(snap.get("vix")),
+            finite_or_none(snap.get("move")),
+            finite_or_none(snap.get("hy")),
             _json.dumps(indicators_used, ensure_ascii=False),
             snap.get("n_growth"),
             snap.get("n_inflation"),

@@ -1807,7 +1807,9 @@ def generate_daily_snapshot(target_date: Optional[str] = None,
     # 일관된 시계열 조회 가능 (다른 keyword 와 동일 인터페이스)
     try:
         bub = snap.get("bubble_layer1") or {}
-        bz = bub.get("composite") if isinstance(bub, dict) else None
+        # N2-b: 이 INSERT 는 save_period_snapshot 보다 먼저 실행 → 발행측 차단(N2-a)이
+        # 못 막는 상류 누수. 비유한 bz 는 동기 저장 생략(market_indicators 오염 차단).
+        bz = finite_or_none(bub.get("composite")) if isinstance(bub, dict) else None
         if bz is not None:
             from database import get_connection as _gc
             _con = _gc()
