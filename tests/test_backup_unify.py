@@ -89,7 +89,8 @@ def test_integrity_failure_aborts(monkeypatch):
     import backup_db
     monkeypatch.setattr(backup_db, "backup_db", lambda keep=60: None)
     monkeypatch.setattr(collect_all, "get_connection", lambda: _FakeCon("malformed"))
-    with pytest.raises(SystemExit):
+    # N4: SystemExit(프로세스 종료) 폐기 → CollectionFatalError(Streamlit 보호)
+    with pytest.raises(collect_all.CollectionFatalError):
         collect_all._backup_db("2026-06-20")
 
 

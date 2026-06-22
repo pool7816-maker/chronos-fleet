@@ -75,9 +75,12 @@ def test_pipeline_exit_code_and_dependency_skip_wired():
     assert '_cr.skip("regime"' in src
     assert '_cr.run("indicators", critical=True' in src
     assert '_cr.run("portfolio_etf", critical=True' in src
-    # S1: regime 은 indicators ∧ ETF ∧ complete snapshot 의존
-    assert "if _ind_ok and _etf_ok and _snap_ok:" in src, "regime 의존 체인 미배선"
+    # S1+N4-c: regime 은 indicators ∧ ETF ∧ complete snapshot ∧ aux(SKEW/PC) 의존
+    assert "if _ind_ok and _etf_ok and _snap_ok and _aux_ok:" in src, "regime 의존 체인 미배선"
     assert 'status != "complete"' in src or '_st != "complete"' in src, "snapshot status 계약 미배선"
+    # N4: 치명 예외 승격(프로세스 종료 금지 — Streamlit 보호)
+    assert "class CollectionFatalError" in src, "치명 예외 미정의"
+    assert "raise CollectionFatalError" in src, "치명 예외 승격 미배선"
 
 
 def test_bat_preserves_exit_code():

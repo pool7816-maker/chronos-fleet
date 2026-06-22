@@ -37,6 +37,14 @@ from config                 import TIMEZONE
 
 
 # ──────────────────────────────────────────────
+# N4: 수집 치명 실패 — collect_all 내부에서 sys.exit/SystemExit 대신 이 예외를
+# 던진다(프로세스 종료 금지 → Streamlit 보호). CLI __main__ 이 exit code 로 변환.
+# ──────────────────────────────────────────────
+class CollectionFatalError(Exception):
+    """수집을 더 진행할 수 없는 치명 상태(백업/무결성/프레임 밖 예외)."""
+
+
+# ──────────────────────────────────────────────
 # G: 수집 파이프라인 단계 결과 (명시적 성공/실패 — 거짓 성공 종료 차단)
 # ──────────────────────────────────────────────
 @dataclass
@@ -118,7 +126,7 @@ def _backup_db(today: str) -> None:
             BACKUP_FAILURE_ABORT = False
         if BACKUP_FAILURE_ABORT:
             print("  [백업] BACKUP_FAILURE_ABORT=True → 수집 중단")
-            raise SystemExit(1)
+            raise CollectionFatalError("백업 폴더 쓰기 실패 (BACKUP_FAILURE_ABORT)")
         print("  [백업] BACKUP_FAILURE_ABORT=False → 백업 없이 계속")
 
     # 2) 무결성 점검 — 손상 DB 위 수집 금지(즉시 중단)
@@ -130,10 +138,10 @@ def _backup_db(today: str) -> None:
             con.close()
     except Exception as e:
         print(f"  [백업 중단] DB 읽기 실패 — 수집 중단: {e}")
-        raise SystemExit(1)
+        raise CollectionFatalError(f"DB 읽기 실패: {e}")
     if not row or str(row[0]).lower() != "ok":
         print(f"  [백업 중단] integrity_check 실패({row[0] if row else None}) — 수집 중단")
-        raise SystemExit(1)
+        raise CollectionFatalError(f"integrity_check 실패: {row[0] if row else None}")
 
 
 def _export_csv(today: str) -> None:
@@ -318,17 +326,41 @@ def _backfill_missing_days(missing_dates: list[str]) -> int:
 
 
 def collect_all(save_to_db: bool = True) -> dict:
-    """
-    전체 지표를 수집하고 DB에 저장합니다.
+    """전체 지표 수집·저장 (CLI/Streamlit 공용 진입점).
+
+    N4: 제어흐름 분리 — 본문(_collect_all_body)의 예외는 CollectionFatalError 로
+    승격하고 run log 는 **항상** 남긴다. collect_all 은 **프로세스를 종료하지 않는다**
+    (sys.exit/SystemExit 금지 → Streamlit 보호). CLI 는 __main__ 에서 collect_ok/
+    예외를 exit code 로 변환한다.
 
     Args:
         save_to_db : False이면 수집만 하고 저장하지 않음 (테스트용)
-
     Returns:
-        수집된 전체 데이터 딕셔너리
+        수집된 전체 데이터 딕셔너리(collect_ok 포함)
     """
     kst   = pytz.timezone(TIMEZONE)
     today = datetime.now(kst).strftime("%Y-%m-%d")
+    _cr = CollectResult()
+    try:
+        return _collect_all_body(save_to_db, today, _cr)
+    except CollectionFatalError as e:
+        # 백업/무결성 등 명시적 치명 — run log 에 fatal 단계가 없으면 보강
+        if not any(s.status == "failed" and s.critical for s in _cr.stages):
+            _cr.stages.append(StageResult("fatal", "failed", True, 0, str(e)))
+        raise
+    except Exception as e:
+        # 프레임 밖(예: fetch) 예측 못 한 예외 → 치명으로 승격(사일런트 사망 차단)
+        _cr.stages.append(StageResult("fatal", "failed", True, 0, repr(e)))
+        print(f"❌ 수집 치명 실패(프레임 밖 예외): {e}")
+        raise CollectionFatalError(str(e)) from e
+    finally:
+        if save_to_db:
+            _write_run_log(today, _cr)   # N4: 예외 여부와 무관하게 항상 기록
+
+
+def _collect_all_body(save_to_db: bool, today: str, _cr: "CollectResult") -> dict:
+    """collect_all 본문 — today/_cr 는 래퍼가 주입(항상 run log 보장)."""
+    kst = pytz.timezone(TIMEZONE)
 
     # ── 0-A. (v2026.05.01) PC 비가동 갭 자동 백필 ──
     if save_to_db:
@@ -595,7 +627,7 @@ def collect_all(save_to_db: bool = True) -> dict:
         print("[DB 저장 시작]")
         _backup_db(today)            # G-2a: 첫 쓰기 전 안전 백업 + 무결성 점검
         init_db()
-        _cr = CollectResult()        # G: 단계별 명시적 성공/실패
+        # _cr 은 래퍼(collect_all)가 주입 — 항상 run log 보장(N4)
         # S1: critical 저장이 0행이면 실패(거짓 성공 차단)
         def _save_ind():
             n = save_indicators(today, fred_data, yahoo_data, fg_data)
@@ -606,35 +638,49 @@ def collect_all(save_to_db: bool = True) -> dict:
         _ind_ok = (_ind.status == "ok")
 
         # Phase 18-② — FRED 관측일 기준 이력 UPSERT (cycle_phase 월간 추세용)
-        if cycle_history_rows:
+        # N4: 맨손 executemany → noncritical 단계로 격리(실패해도 파이프라인 계속).
+        def _save_cycle_history():
+            if not cycle_history_rows:
+                return 0
             con = get_connection()
             try:
                 con.executemany(
                     "INSERT OR REPLACE INTO market_indicators (date, keyword, value) "
                     "VALUES (?, ?, ?)", cycle_history_rows)
                 con.commit()
-                print(f"✅ Phase18 관측 이력 backfill: {len(cycle_history_rows)}행")
             finally:
                 con.close()
+            print(f"✅ Phase18 관측 이력 backfill: {len(cycle_history_rows)}행")
+            return len(cycle_history_rows)
+        _cr.run("cycle_history", critical=False, fn=_save_cycle_history)
 
         # SKEW + 풋콜을 market_indicators에도 저장
         # (SKEW: 히스테리시스 판정용 / PC_EQUITY: 역VIX·극단공포 판정 입력 —
         #  v2026.06.12 수정: put_call_history 에만 저장되고 market_indicators 가
         #  끊겨 regime 의 _get("PC_EQUITY")가 47일 stale 이던 버그.
         #  Phase 19-① 신뢰도 게이트가 적발)
-        _mi_rows = []
-        if cboe_data.get("SKEW"):
-            _mi_rows.append((today, "SKEW", cboe_data["SKEW"]))
-        for _pck in ("PC_EQUITY", "PC_TOTAL"):
-            if cboe_data.get(_pck) is not None:
-                _mi_rows.append((today, _pck, cboe_data[_pck]))
-        if _mi_rows:
+        # N4-c: SKEW/PC_EQUITY 는 히스테리시스·매매 판정 입력 → noncritical 이되
+        #  regime 의존성으로 연결(저장 실패 시 stale 값 위 regime 저장 차단).
+        def _save_mi_aux():
+            _mi_rows = []
+            if cboe_data.get("SKEW"):
+                _mi_rows.append((today, "SKEW", cboe_data["SKEW"]))
+            for _pck in ("PC_EQUITY", "PC_TOTAL"):
+                if cboe_data.get(_pck) is not None:
+                    _mi_rows.append((today, _pck, cboe_data[_pck]))
+            if not _mi_rows:
+                return 0
             con = get_connection()
-            con.executemany(
-                "INSERT OR REPLACE INTO market_indicators (date, keyword, value) "
-                "VALUES (?, ?, ?)", _mi_rows)
-            con.commit()
-            con.close()
+            try:
+                con.executemany(
+                    "INSERT OR REPLACE INTO market_indicators (date, keyword, value) "
+                    "VALUES (?, ?, ?)", _mi_rows)
+                con.commit()
+            finally:
+                con.close()
+            return len(_mi_rows)
+        _aux = _cr.run("market_indicators_aux", critical=False, fn=_save_mi_aux)
+        _aux_ok = (_aux.status == "ok")
 
         def _save_etf():
             n = save_portfolio(today, portfolio_data)
@@ -698,11 +744,13 @@ def collect_all(save_to_db: bool = True) -> dict:
             raise RuntimeError("regime_log 저장 실패 — DB 락/오류 ([regime] 로그 확인)")
         # S1 의존 체인: indicators ∧ ETF ∧ complete snapshot 성공해야 regime 실행
         # (지표/스냅샷 실패 후 stale 위 regime_log 저장 차단)
-        if _ind_ok and _etf_ok and _snap_ok:
+        # N4-c: + market_indicators_aux(SKEW/PC_EQUITY) — 보조 저장 실패 시 stale
+        #  값 위 regime 저장 차단(snapshot 은 aux 비의존이라 계속 진행됨).
+        if _ind_ok and _etf_ok and _snap_ok and _aux_ok:
             _cr.run("regime", critical=True, fn=_do_regime)
         else:
             _cr.skip("regime", critical=True,
-                     reason="dependency_failed: indicators/portfolio_etf/snapshot")
+                     reason="dependency_failed: indicators/portfolio_etf/snapshot/aux")
 
         # ── v2026.05.01 Phase 9-③ 누적 문서 자동 재생성 ──
         # period_document(주/월/분기/연간) 자동 갱신
@@ -718,8 +766,8 @@ def collect_all(save_to_db: bool = True) -> dict:
         except Exception as _e:
             print(f"  ⚠️ 누적 문서 재생성 실패: {_e}")
 
-        # G: 단계 결과 로그 + 최종 성공/실패 판정(critical failed/skipped → 비정상)
-        _write_run_log(today, _cr)
+        # G: 최종 성공/실패 판정(critical failed/skipped → 비정상).
+        # N4: run log 는 래퍼(collect_all)의 finally 가 항상 기록(여기선 생략).
         collect_ok = _cr.ok
         if not collect_ok:
             _bad = [f"{s.name}({s.status})" for s in _cr.stages
@@ -755,7 +803,12 @@ def collect_all(save_to_db: bool = True) -> dict:
 if __name__ == "__main__":
     # --dry 옵션: 수집만 하고 DB 저장 안 함
     dry_run = "--dry" in sys.argv
-    _res = collect_all(save_to_db=not dry_run)
+    # N4: 치명 예외는 CLI 경계에서만 exit code 로 변환(collect_all 은 종료 안 함).
+    try:
+        _res = collect_all(save_to_db=not dry_run)
+    except CollectionFatalError as _fe:
+        print(f"❌ 수집 치명 실패 — 종료: {_fe}", file=sys.stderr)
+        _res = {"collect_ok": False}
     # G: critical 단계 실패 시 비정상 종료 → run_collect.bat 가 exit code 보존 →
     #    작업 스케줄러가 '실패'로 기록(거짓 성공 차단).
     sys.exit(0 if _res.get("collect_ok", True) else 1)
