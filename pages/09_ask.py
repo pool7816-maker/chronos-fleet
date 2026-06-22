@@ -74,6 +74,12 @@ def _build_system_context() -> str:
 
     parts = [f"=== 시스템 전황 ({r.get('date', 'N/A')}) ==="]
 
+    # N3 fail-closed: 판정 신뢰도 노출 — AI 참모가 보류 상태를 인지하도록.
+    if r.get("actions_usable") is False:
+        parts.append(
+            f"[⚠️ 판정 신뢰도] 일부 판정 실패(fail-closed): "
+            f"{', '.join(r.get('degraded_judges') or [])} — 매매 지시 보류됨")
+
     # 레짐
     parts.append(
         f"[레짐] {r.get('label', 'N/A')} (우선순위 {r.get('priority')}) | "

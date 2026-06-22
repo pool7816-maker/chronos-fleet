@@ -4116,6 +4116,49 @@ def _classify_crisis_type(qqq_mdd: float | None) -> dict:
     }
 
 
+# ──────────────────────────────────────────────────────────────────────
+# N3: action_affecting judge fail-closed 기본값 (판정 실패 시 위험회피=미발동).
+# 모든 gated 플래그를 inactive 로 둬 _build_action_items 가 BUY/SELL·직접 키 접근을
+# 전부 건너뛰게 한다(KeyError 차단). 실제 BUY/SELL 제거·권위 저장 거부는 run_regime 후단.
+# ──────────────────────────────────────────────────────────────────────
+def _fc_hourglass() -> dict:
+    return {"active": False, "release": False, "emergency_release": False,
+            "reason": "판정 실패 — 미발동(fail-closed)", "label": "⚠️ 모래시계 판정 실패"}
+
+
+def _fc_whipsaw() -> dict:
+    return {"active": False, "just_released": False,
+            "reason": "판정 실패 — 미발동(fail-closed)", "label": "⚠️ 휩소 필터 판정 실패"}
+
+
+def _fc_move_band() -> dict:
+    return {"band": "stable", "active": False, "release": False,
+            "reason": "판정 실패 — 미발동(fail-closed)", "label": "⚠️ MOVE 밴드 판정 실패"}
+
+
+def _fc_inflation_special() -> dict:
+    return {"stage": "off", "reason": "판정 실패 — 미발동(fail-closed)",
+            "label": "⚠️ 인플레 특수 판정 실패"}
+
+
+def _fc_factor_rotation() -> dict:
+    try:
+        cur = (get_current_factor_position() or {}).get("position") or "AVUV"
+    except Exception:
+        cur = "AVUV"
+    return {"switch_needed": False, "gray_zone": False, "war_block": False,
+            "override": False, "current_position": cur, "target_position": cur,
+            "reason": "판정 실패 — 현상 유지(fail-closed)",
+            "label": f"⚠️ 팩터 순환 판정 실패 — {cur} 유지"}
+
+
+def _fc_bubble() -> dict:
+    return {"stage": "error", "composite": None, "tier": "오류", "tier_emoji": "⚪",
+            "qld_max": 0.40, "components": [], "n_used": 0,
+            "label": "⚪ 거품 판정 실패 — QLD 40% 안전 폴백",
+            "reason": "판정 실패(fail-closed)"}
+
+
 # ──────────────────────────────────────────────
 # 레짐 판정 메인
 # ──────────────────────────────────────────────
@@ -4368,12 +4411,28 @@ def run_regime(save: bool = True) -> dict:
     # action_log에서 최근 기어 상태 조회 (없으면 standby)
     gear_state = _get_gear_state()
 
+    # ── N3: 판정 격리(fail-closed) — action_affecting judge 예외 시 위험회피 기본값.
+    # 단일 판정 크래시가 run_regime 전체(→ 전황판)를 죽이던 cascade 차단. 실패는
+    # _degraded 에 누적 → 후단에서 BUY/SELL 제거 + actions_usable=False + 권위 저장 거부.
+    _degraded: list = []
+
+    def _safe(name, grade, fn, default_factory):
+        try:
+            return fn()
+        except Exception as _je:
+            _degraded.append((name, grade))
+            print(f"⚠️ regime: {name} 판정 실패 — {_je}")
+            return default_factory()
+
     # ── ★ v4.7: 모래시계 규칙 판정 (§4-A) ─────
-    hourglass = _judge_hourglass(qqq_mdd, holdings)
+    hourglass = _safe("hourglass", "action_affecting",
+                      lambda: _judge_hourglass(qqq_mdd, holdings), _fc_hourglass)
     hysteresis["HOURGLASS"] = "ACTIVE" if hourglass["active"] else "INACTIVE"
 
     # ── ★ v4.7: 휩소 방지 필터 판정 (§3-B) ─────
-    whipsaw = _judge_whipsaw_filter(vix, sma20_days, gear_state, qqq_mdd)
+    whipsaw = _safe("whipsaw", "action_affecting",
+                    lambda: _judge_whipsaw_filter(vix, sma20_days, gear_state, qqq_mdd),
+                    _fc_whipsaw)
     hysteresis["WHIPSAW_FILTER"] = "ACTIVE" if whipsaw["active"] else "INACTIVE"
 
     # ── ★ v4.7 Phase4-①: 상시 세금 추수 판정 (§2-F) ─────
@@ -4390,7 +4449,8 @@ def run_regime(save: bool = True) -> dict:
 
     # ── ★ v4.7: MOVE 중간 단계 판정 (§4-1) ─────
     tlt_1m    = _get_tlt_1m()
-    move_band = _judge_move_band(move, tlt_1m, holdings)
+    move_band = _safe("move_band", "action_affecting",
+                      lambda: _judge_move_band(move, tlt_1m, holdings), _fc_move_band)
     # 히스테리시스: caution/trigger/trigger_hold/extreme 상태를 ACTIVE로 기록
     # (release/stable만 INACTIVE)
     move_active = move_band["band"] not in ("stable",) and not move_band.get("release")
@@ -4440,9 +4500,11 @@ def run_regime(save: bool = True) -> dict:
     _tlt_1m_pct = _get_tlt_1m()                 # % 단위 반환
     _tlt_1m  = (_tlt_1m_pct / 100.0) if _tlt_1m_pct is not None else None
 
-    inflation_special = _judge_inflation_special(
-        _t10yie, _wti_1m, _spy_1m, _tlt_1m, _gld_1m, _kmlm_1m,
-    )
+    inflation_special = _safe(
+        "inflation_special", "action_affecting",
+        lambda: _judge_inflation_special(
+            _t10yie, _wti_1m, _spy_1m, _tlt_1m, _gld_1m, _kmlm_1m),
+        _fc_inflation_special)
     hysteresis["INFLATION_SPECIAL"] = (
         "ACTIVE" if inflation_special["stage"] != "off" else "INACTIVE"
     )
@@ -4452,6 +4514,7 @@ def run_regime(save: bool = True) -> dict:
         from analyzers.bubble_zscore import judge_bubble_layer1
         bubble_daily = judge_bubble_layer1()
     except Exception as _be:
+        _degraded.append(("bubble", "action_affecting"))   # N3: 거품 판정 실패 추적
         bubble_daily = {
             "stage": "error", "composite": None, "tier": "오류",
             "tier_emoji": "⚪", "qld_max": 0.40, "components": [],
@@ -4461,15 +4524,20 @@ def run_regime(save: bool = True) -> dict:
     # v2026.06.13 정합 수정: **매매 격발(QLD 상한)은 매월 1일 '정식' 값 사용**
     # (옵션 D 의도 — 인수인계 "정식 = AI 컨텍스트 + 매매 격발 사용".
     #  기존엔 일별 정보성 값이 상한·SELL 에 직결돼 패널 문구와 모순)
-    bubble_layer1 = _get_official_bubble(fallback=bubble_daily)
+    bubble_layer1 = _safe("bubble", "action_affecting",
+                          lambda: _get_official_bubble(fallback=bubble_daily), _fc_bubble)
     hysteresis["BUBBLE_LAYER1"] = (
         "ACTIVE" if (bubble_layer1.get("qld_max") or 0.40) < 0.40 else "INACTIVE"
     )
 
     # ── ★ v4.7: 팩터 순환 기동 판정 (§2-H) — priority 결정 후 실행 ──
-    factor_rotation = _judge_factor_rotation(priority, today)
-    # 스위칭 발동 시 factor_position 테이블 갱신 (switched_at = 오늘; save=False 면 생략)
-    if save:
+    factor_rotation = _safe("factor_rotation", "action_affecting",
+                            lambda: _judge_factor_rotation(priority, today),
+                            _fc_factor_rotation)
+    _fr_degraded = any(n == "factor_rotation" for n, _g in _degraded)
+    # 스위칭 발동 시 factor_position 테이블 갱신 (switched_at = 오늘; save=False 면 생략).
+    # N3: 판정 실패 시 추측 포지션을 영속화하지 않음(fail-closed) — 저장 건너뜀.
+    if save and not _fr_degraded:
         if factor_rotation["switch_needed"]:
             save_factor_position(
                 today,
@@ -4534,6 +4602,19 @@ def run_regime(save: bool = True) -> dict:
             "label": "⚠️ 비중·적립 지시 보류",
             "reason": f"거래 변경 후 권위 스냅샷 미갱신 — 다음 수집까지 보류 ({_gr})"})
 
+    # ── N3 fail-closed: action_affecting judge 가 하나라도 degraded 면 불완전 판정 →
+    #    모든 BUY/SELL 제거 + actions_usable=False(권위 저장은 후단에서 거부). ──
+    _aa_degraded = sorted({n for n, g in _degraded if g == "action_affecting"})
+    actions_usable = not _aa_degraded
+    if _aa_degraded:
+        action_items = [a for a in action_items
+                        if not (isinstance(a, dict) and a.get("action") in ("BUY", "SELL"))]
+        action_items.insert(0, {
+            "action": "HOLD", "ticker": None, "priority": -1,
+            "requires_holdings": False, "blocked_by": "judge_degraded",
+            "label": "⚠️ 일부 판정 실패 — 매매 지시 보류",
+            "reason": f"판정 실패: {', '.join(_aa_degraded)} — fail-closed(매수/매도 제거·집행 보류)"})
+
     # ── 결과 딕셔너리 ──────────────────────────
     result = {
         "portfolio_status":  portfolio_status,   # Phase A 권위/신선도 게이트
@@ -4594,18 +4675,27 @@ def run_regime(save: bool = True) -> dict:
         "data_quality":      data_quality,       # Phase 19-① 신뢰도 게이트
         "action_items":      action_items,
         "hysteresis":        hysteresis,
+        "degraded_judges":   _aa_degraded,        # N3: 실패한 action_affecting 판정 목록
+        "actions_usable":    actions_usable,      # N3: 매매 지시 신뢰 가능 여부(fail-closed)
     }
 
     # 히스테리시스 상태 + regime_log 저장 (save=False 면 생략)
     if save:
-        save_hysteresis(today, hysteresis)
-        result["save_ok"] = _save_regime_log(result)
-        # Phase 20-② — 스마트 적립 관찰 로그 (현행 vs 미리보기 괴리 축적)
-        try:
-            from database import save_smart_split_log
-            save_smart_split_log(today, accumulation_split, smart_split_preview)
-        except Exception as _ssl_e:
-            print(f"  ⚠️ smart_split_log 저장 실패: {_ssl_e}")
+        if not actions_usable:
+            # N3 fail-closed: 불완전 판정을 권위 로그로 박제하지 않음(히스테리시스 포함 보류).
+            result["save_ok"] = False
+            result["save_refused"] = (
+                f"action_affecting 판정 실패({', '.join(_aa_degraded)}) — 권위 저장 거부")
+            print(f"⚠️ regime: 권위 저장 거부(fail-closed) — {_aa_degraded}")
+        else:
+            save_hysteresis(today, hysteresis)
+            result["save_ok"] = _save_regime_log(result)
+            # Phase 20-② — 스마트 적립 관찰 로그 (현행 vs 미리보기 괴리 축적)
+            try:
+                from database import save_smart_split_log
+                save_smart_split_log(today, accumulation_split, smart_split_preview)
+            except Exception as _ssl_e:
+                print(f"  ⚠️ smart_split_log 저장 실패: {_ssl_e}")
 
     return result
 

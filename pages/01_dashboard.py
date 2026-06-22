@@ -1046,6 +1046,13 @@ st.markdown("---")
 with st.spinner("레짐 판정 중..."):
     regime = evaluate_regime()
 
+# N3 fail-closed: action 판정 일부 실패 시 매매 지시 보류 상태를 명확히 경고.
+if regime.get("actions_usable") is False:
+    st.error(
+        "⚠️ 일부 판정 실패로 매매 지시가 **보류**되었습니다 (fail-closed): "
+        + ", ".join(regime.get("degraded_judges") or [])
+        + " — 데이터/로그 확인 후 재수집을 권장합니다.")
+
 # 자주 쓰는 값 추출
 priority     = regime["priority"]
 label        = regime["label"]
