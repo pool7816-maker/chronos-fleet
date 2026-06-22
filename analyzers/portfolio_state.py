@@ -25,6 +25,7 @@ from __future__ import annotations
 from datetime import date, timedelta
 from typing import Optional
 
+from numeric_utils import finite_or_none  # N1: 읽기 경계 NaN/inf 차단
 from database import (
     get_connection, save_portfolio_daily_state,
 )
@@ -108,7 +109,7 @@ def _get_prev_price(con, ticker: str, target_date: str) -> Optional[float]:
         "ORDER BY date DESC LIMIT 1",
         (ticker, target_date),
     ).fetchone()
-    return r[0] if r and r[0] else None
+    return finite_or_none(r[0]) if (r and r[0]) else None   # N1: 비유한 강등
 
 
 def _get_peak_252d(con, ticker: str, target_date: str) -> Optional[float]:
@@ -117,7 +118,7 @@ def _get_peak_252d(con, ticker: str, target_date: str) -> Optional[float]:
         SELECT MAX(price) FROM portfolio_etf
         WHERE ticker = ? AND date <= ? AND date >= date(?, '-365 days')
     """, (ticker, target_date, target_date)).fetchone()
-    return r[0] if r and r[0] else None
+    return finite_or_none(r[0]) if (r and r[0]) else None   # N1: 비유한 강등
 
 
 def auto_snapshot_portfolio_state(target_date: str | None = None,

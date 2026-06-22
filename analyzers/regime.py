@@ -23,6 +23,7 @@
 import sqlite3
 import json
 from datetime import date, timedelta
+from numeric_utils import finite_or_none  # N1: 읽기 경계 NaN/inf 차단
 from database import (
     DB_PATH, get_connection, db_session, save_hysteresis,
     get_current_factor_position, save_factor_position,
@@ -70,8 +71,10 @@ def _get_latest(keyword: str, limit: int = 1, business_days_only: bool = False) 
                 f"ORDER BY date DESC LIMIT ?",
                 (keyword, limit)
             )
-            # 결과가 (value,) 형태의 튜플 리스트이므로 float만 추출
-            return [float(row[0]) for row in cur.fetchall()]
+            # 결과가 (value,) 형태의 튜플 리스트이므로 float만 추출.
+            # N1: NaN/inf 는 None 처럼 강등(드롭) — `nan>=threshold→False` 위장 차단.
+            return [f for f in (finite_or_none(row[0]) for row in cur.fetchall())
+                    if f is not None]
     except Exception as e:
         print(f"[DB Error] {keyword} 조회 실패: {e}")
         return []
@@ -2141,19 +2144,23 @@ def _calc_qqq_mdd() -> float | None:
             """)
             row = cur.fetchone()
         if row is not None:
-            db_date, db_mdd_pct = row[0], float(row[1])
-            # 스테일 체크: DB 값이 7일 이내인지 확인
-            try:
-                from datetime import datetime, date as _d
-                db_dt = datetime.strptime(db_date, "%Y-%m-%d").date()
-                age_days = (_d.today() - db_dt).days
-            except Exception:
-                age_days = 0  # 파싱 실패 시 캐시 신선한 것으로 간주
-            if age_days <= 7:
-                # portfolio_etf.mdd_52w 는 % 단위이므로 /100 → ratio
-                return round(db_mdd_pct / 100.0, 4)
+            db_date = row[0]
+            db_mdd_pct = finite_or_none(row[1])   # N1: 비유한이면 None → yfinance 폴백
+            if db_mdd_pct is None:
+                print(f"[Warning] portfolio_etf QQQ mdd_52w 비유한 값 — yfinance 폴백")
             else:
-                print(f"[Info] portfolio_etf QQQ mdd_52w 스테일 ({db_date}, {age_days}일 경과) — yfinance 폴백")
+                # 스테일 체크: DB 값이 7일 이내인지 확인
+                try:
+                    from datetime import datetime, date as _d
+                    db_dt = datetime.strptime(db_date, "%Y-%m-%d").date()
+                    age_days = (_d.today() - db_dt).days
+                except Exception:
+                    age_days = 0  # 파싱 실패 시 캐시 신선한 것으로 간주
+                if age_days <= 7:
+                    # portfolio_etf.mdd_52w 는 % 단위이므로 /100 → ratio
+                    return round(db_mdd_pct / 100.0, 4)
+                else:
+                    print(f"[Info] portfolio_etf QQQ mdd_52w 스테일 ({db_date}, {age_days}일 경과) — yfinance 폴백")
     except Exception as e:
         print(f"[Warning] portfolio_etf 조회 실패: {e}")
 
@@ -3175,6 +3182,25 @@ def _assess_data_quality() -> dict:
         except Exception:
             return None
 
+    def _latest_nonfinite(keyword: str) -> bool:
+        """N1-c: 최신 비-NULL 값이 비유한(NaN/inf)인가 — 날짜는 신선해도 값이 죽은 경우.
+        `value IS NOT NULL` 만으로는 NaN 이 '신선'으로 위장하므로 값 자체를 검사."""
+        try:
+            with get_connection() as con:
+                if keyword == "QQQ_PRICE":
+                    row = con.execute(
+                        "SELECT price FROM portfolio_etf "
+                        "WHERE ticker='QQQ' AND price IS NOT NULL "
+                        "ORDER BY date DESC LIMIT 1").fetchone()
+                else:
+                    row = con.execute(
+                        "SELECT value FROM market_indicators "
+                        "WHERE keyword=? AND value IS NOT NULL "
+                        "ORDER BY date DESC LIMIT 1", (keyword,)).fetchone()
+            return row is not None and finite_or_none(row[0]) is None
+        except Exception:
+            return False
+
     detail = {}
     stale_critical, stale_core = [], []
     for tier, bucket in (("critical", stale_critical), ("core", stale_core)):
@@ -3183,6 +3209,9 @@ def _assess_data_quality() -> dict:
             detail[kw] = age
             if age is None or age > max_age:
                 bucket.append(f"{kw}({'없음' if age is None else f'{age}일'})")
+            elif _latest_nonfinite(kw):
+                # 날짜는 신선하나 최신 값이 NaN/inf — 격발 무력화 위험(정체와 동급)
+                bucket.append(f"{kw}(비유한 값)")
 
     # 값 정체(flatline) 감지 — 날짜는 신선하나 값이 N영업일 연속 동일.
     # (MOVE/USSLIND 클래스: 수집 성공처럼 보이나 죽은 값 → 격발 무력화)

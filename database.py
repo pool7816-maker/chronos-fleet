@@ -9,6 +9,7 @@ import uuid
 from contextlib import contextmanager
 from datetime import datetime
 import pytz
+from numeric_utils import finite_or_none  # N1: 중립 leaf — finite 경계 헬퍼
 
 # 구글 드라이브 DB 경로 (동기화용)
 # 드라이브 문자가 컴퓨터마다 다를 수 있으므로 자동 탐색
@@ -1824,10 +1825,8 @@ def _now_kst() -> str:
 
 
 def _finite(v) -> bool:
-    try:
-        return math.isfinite(float(v))
-    except (TypeError, ValueError):
-        return False
+    """N1: 중립 헬퍼 위임(numeric_utils.is_finite)."""
+    return finite_or_none(v) is not None
 
 
 def validate_snapshot_rows(daily_rows: list, holding_rows: list) -> tuple[bool, str | None]:

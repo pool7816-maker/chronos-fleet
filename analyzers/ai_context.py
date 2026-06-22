@@ -9,14 +9,9 @@ from __future__ import annotations
 
 import math
 
-
-def finite_or_none(v):
-    """유한 숫자면 float, 아니면(None/NaN/inf/비수치) None."""
-    try:
-        f = float(v)
-    except (TypeError, ValueError):
-        return None
-    return f if math.isfinite(f) else None
+# N1: finite_or_none 은 중립 leaf 모듈 numeric_utils 로 이전.
+# 기존 `from analyzers.ai_context import finite_or_none` 경로 보존을 위해 재-export.
+from numeric_utils import finite_or_none  # noqa: F401
 
 
 def fmt_number(v, spec: str = "", suffix: str = "", default: str = "N/A") -> str:

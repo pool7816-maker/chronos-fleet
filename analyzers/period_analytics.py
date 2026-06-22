@@ -23,6 +23,7 @@
 
 from datetime import date, datetime, timedelta
 from typing import Optional
+from numeric_utils import finite_or_none  # N1: 읽기 경계 NaN/inf 차단
 from database import get_connection
 
 
@@ -1048,7 +1049,9 @@ def _score_value(value, thresholds, scores):
     """값을 임계 구간 점수로 매핑.
     thresholds=[t1, t2, t3] / scores=[s0, s1, s2, s3]
     value < t1: s0 / t1<=value<t2: s1 / t2<=value<t3: s2 / value>=t3: s3"""
-    if value is None:
+    # N1: NaN 은 `nan<t` 가 전부 False → 마지막 scores[3](최고 구간)으로 둔갑.
+    # 비유한은 None 으로 강등(점수 미산출) — 조용한 최고구간 오분류 차단.
+    if finite_or_none(value) is None:
         return None
     if value < thresholds[0]:
         return scores[0]
@@ -1075,7 +1078,7 @@ def _get_latest_value(keyword: str, target_date: Optional[str] = None) -> Option
                 WHERE keyword=?
                 ORDER BY date DESC LIMIT 1
             """, (keyword,)).fetchone()
-        return row[0] if row else None
+        return finite_or_none(row[0]) if row else None   # N1: 비유한 강등
     except Exception:
         return None
     finally:
@@ -1095,7 +1098,7 @@ def _get_avg_value(keyword: str, start_date: str, end_date: str) -> Optional[flo
             WHERE keyword=? AND date >= ? AND date <= ?
               AND strftime('%w', date) NOT IN ('0','6')
         """, (keyword, start_date, end_date)).fetchone()
-        return row[0] if row else None
+        return finite_or_none(row[0]) if row else None   # N1: AVG 결과 비유한 강등
     except Exception:
         return None
     finally:
