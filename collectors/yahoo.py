@@ -19,6 +19,7 @@
 import numpy as np
 import yfinance as yf
 import pandas as pd
+from datetime import date, timedelta
 from config import (
     MARKET_TICKERS,
     PORTFOLIO_TICKERS,
@@ -26,6 +27,22 @@ from config import (
     VIX_MA_PERIOD,
     CORR_BENCHMARK_EXCLUDED,
 )
+
+# 소스(yfinance) 종가일이 이 영업일수보다 더 지연되면 stale 경고.
+# US→KST 정상 1영업일 지연 + 주말 여유 → 3 초과(=4영업일~)만 경고(false alarm 회피).
+MARKET_STALE_BDAYS = 3
+
+
+def _business_days_lag(asof: date, ref: date) -> int:
+    """asof(소스 종가일) ~ ref(수집일) 사이 영업일 수(월~금). 음수면 0."""
+    if asof >= ref:
+        return 0
+    n, cur = 0, asof
+    while cur < ref:
+        cur += timedelta(days=1)
+        if cur.weekday() < 5:
+            n += 1
+    return n
 
 
 def fetch_history(ticker: str, period: str = "1y") -> pd.Series | None:
@@ -99,6 +116,19 @@ def fetch_market() -> dict:
             results[keyword] = {"price": price, "daily": daily}
             print(f"  {label_kr:15s} ({keyword}): {price}  ({daily:+.4f})")
 
+            # ── 소스 종가일(asof) stale 직접 점검 (v2026.06.25) ──────────
+            # yfinance 가 갱신 안 된 과거 종가를 반복 반환하면(예: ^MOVE 고정)
+            # DB 날짜는 today 로 신선해 보이나 값이 동결된다. 소스 인덱스 날짜로
+            # 직접 적발 — flatline 게이트(값 비교)의 '소스측' 직접 증거를 run log 에 남김.
+            try:
+                _asof = closes.index[-1].date()
+                _lag = _business_days_lag(_asof, date.today())
+                if _lag > MARKET_STALE_BDAYS:
+                    print(f"  ⚠️ {label_kr} ({keyword}) 소스 종가일 {_asof.isoformat()} — "
+                          f"{_lag}영업일 stale (값 {price} 동결 가능, yfinance 상류 지연)")
+            except Exception:
+                pass
+
             # ── WTI 이상값 필터 ──────────────────
             # 선물 롤오버 시점에 일시적으로 비정상 스파이크 발생 가능
             # 실제 WTI 가격이 $20 미만이거나 $200 초과인 경우는 없음
@@ -159,6 +189,10 @@ def fetch_market() -> dict:
         ("HYG",  "HYG"),
     ]
     print("\n  [주간/월간 수익률]")
+    # ⚠️ WTI 는 CL=F(선물 프런트먼스) — iloc[-22] 가 다른 만기계약이면 롤오버
+    #    불연속으로 1M 수익률이 과대/과소될 수 있음(예: 표시 -27.6%). GLD/DXY/CPER/HYG
+    #    는 ETF/현물이라 무관. WTI_1M 영향도는 낮음(4분면 w=0.05, INFLATION_SPECIAL
+    #    트리거는 +15%↑ 방향). 실제 급락 신호를 가리지 않도록 필터는 두지 않음(표시 주의).
     for keyword, ticker in return_targets:
         closes = fetch_history(ticker, "35d")
         if closes is not None and len(closes) >= 22:

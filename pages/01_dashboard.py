@@ -2459,7 +2459,7 @@ with tab_now:
             # v2026.06.13: USSLIND(발표 중단) 카드 제거 → M2 통화량으로 대체
             ("M2 통화량", _g("M2SL"), "{:,.0f}B", "na", "레벨 — 추세 참고 (YoY 후속)"),
             ("기대인플레10Y", _g("T10YIE"), "{:.2f}%", _band_two(_g("T10YIE"), 1.5, 1.0, 2.5, 3.0), "정상1.5~2.5%"),
-            ("실질금리10Y", _g("DFII10"), "{:.2f}%", _band(_g("DFII10"), 2.5, 3.0), "정상<2.5% (주식부담↑)"),
+            ("실질금리10Y(TIPS)", _g("DFII10"), "{:.2f}%", _band(_g("DFII10"), 2.5, 3.0), "정상<2.5% · FRED TIPS 실측(시장지표 '실질금리(파생)'=TNX−기대인플레)"),
             ("구리/금 3M", _g("COPPER_GOLD_3M_CHG"), "{:+.2f}%", "na",
              (f"성장(↑)vs안전(↓) · 비율 {_g('COPPER_GOLD_RATIO'):.4f}"
               if _g("COPPER_GOLD_RATIO") else "성장(↑)vs안전(↓)")),
@@ -2784,7 +2784,7 @@ with tab_now:
             ("Fear & Greed", indicators.get("GRID"),       "normal",              None),
             ("SKEW",         indicators.get("SKEW") or _get_skew_from_pc(), _state("SKEW"), None),
             ("10Y 금리",      indicators.get("TNX"),        _state("TNX"),        None),
-            ("실질금리",      indicators.get("REAL_RATE"),  "normal",             None),
+            ("실질금리(파생)", indicators.get("REAL_RATE"),  "normal",             None),
         ]
 
         # 2행 4열
