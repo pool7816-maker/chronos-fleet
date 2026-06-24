@@ -499,7 +499,10 @@ DATA_QUALITY = {
     #  에서 'blocked' 격상(stale 값이 today 로 저장돼 날짜게이트 무력화되는 사각지대).
     #  PC_EQUITY(CBOE 스크랩 — 47일 stale 전례) 값-동결 방어 추가(core → degraded).
     "flatline_days": 4,
-    "flatline_watch": ["VIX", "MOVE", "TLT", "SKEW", "VIX3M", "PC_EQUITY"],
+    # QQQ_SPY_30D_CHANGE(v2026.06.25): Crisis Type 2 판별 입력(일간 derived) — 동결 시
+    #  Crisis 오분류 위험 → core 동결 감시(degraded).
+    "flatline_watch": ["VIX", "MOVE", "TLT", "SKEW", "VIX3M", "PC_EQUITY",
+                       "QQQ_SPY_30D_CHANGE"],
 }
 
 # ──────────────────────────────────────────────

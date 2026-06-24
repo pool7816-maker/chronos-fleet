@@ -19,12 +19,14 @@ from analyzers import period_analytics as pa
 
 
 def _seed_calm(db):
-    db.add_series("VIX", [15] * 10)
-    db.add_series("MOVE", [90] * 10)
-    db.add_series("SKEW", [125] * 10)
+    _n = lambda b, k: [round(b + 0.001 * i, 4) for i in range(k)]
+    db.add_series("VIX", _n(15, 10))
+    db.add_series("MOVE", _n(90, 10))
+    db.add_series("SKEW", _n(125, 10))
+    db.add_series("VIX3M", _n(16, 10))     # v2026.06.25 critical 게이트 편입
     db.add_series("HY_SPREAD", [3.0] * 5)
     db.add_series("FEAR_GREED", [55] * 5)
-    db.add_series("PC_EQUITY", [0.6] * 5)
+    db.add_series("PC_EQUITY", _n(0.6, 5))
     db.set_qqq_mdd(0.0)
     import database as _dbm
     from datetime import date as _date

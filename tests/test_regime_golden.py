@@ -15,12 +15,16 @@ from analyzers import regime
 
 def _seed_calm(db):
     """calm 시장 고정 시나리오 (탐색으로 핀 값 확정)."""
-    db.add_series("VIX", [15] * 10)
-    db.add_series("MOVE", [90] * 10)
-    db.add_series("SKEW", [125] * 10)
+    # v2026.06.25: flatline_watch 지표는 미세 변동으로 시딩(최신값=핀 보존, 값-동결
+    #  오격발 회피). VIX3M 은 critical 게이트 편입분(ratio>1 → vix_term 미격발).
+    _n = lambda b, k: [round(b + 0.001 * i, 4) for i in range(k)]
+    db.add_series("VIX", _n(15, 10))
+    db.add_series("MOVE", _n(90, 10))
+    db.add_series("SKEW", _n(125, 10))
+    db.add_series("VIX3M", _n(16, 10))
     db.add_series("HY_SPREAD", [3.0] * 5)
     db.add_series("FEAR_GREED", [55] * 5)
-    db.add_series("PC_EQUITY", [0.6] * 5)
+    db.add_series("PC_EQUITY", _n(0.6, 5))
     # QQQ MDD 를 0 으로 결정론적 고정 — _calc_qqq_mdd 의 yfinance 실호출
     # 폴백을 차단 (hermetic 보장: 네트워크/날짜 비의존)
     db.set_qqq_mdd(0.0)
