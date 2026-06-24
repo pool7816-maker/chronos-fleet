@@ -1,5 +1,11 @@
 # Cascade 내성 강화 설계서 (구현 보류 — 검토/박제용)
 
+> **구현 완료 (2026-06-22) — 전체 411 passed.** N1~N5 전 단계 구현·검증 완료.
+> 커밋: N1 `246ff58` · N2 `fe6ea4b` · N3 `d181fed` · N4 `6889b4b` · N5(적대적 통합).
+> 신규 테스트: test_cascade_n1_finite(7)·n2_finite(5)·n3_failclosed(4)·n4_collect(6)·n5_adversarial(5).
+> 신규 모듈: numeric_utils.py(중립 leaf). 정상 입력 동작 불변(골든 마스터 회귀 0).
+
+
 > 단일 데이터 1개가 어긋났을 때 전체 판정·집계가 통째로 무너지던(=세금 over_sell 케이스와
 > 동형) cascade를 막는다. **핵심 계약**: "NaN을 None으로 바꾸는 것"이 목적이 아니라,
 > **"그 None 때문에 어떤 행동까지 중단할 것인가"를 계약으로 박는 것**이 목적이다.
