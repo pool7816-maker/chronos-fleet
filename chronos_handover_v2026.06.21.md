@@ -4376,6 +4376,46 @@ regime holdings 매일 신선.
   데이터품질 게이트가 가시화하므로 의도된 안전 방향.
 
 ---
+
+## 45. 신선도 게이트 강화 — MOVE 사건 전수 차단 (v2026.06.25)
+
+> 발단: 대시보드 점검에서 **MOVE 가 4영업일 65.39 고정**(신선도 게이트가 적발). 원인은
+> 코드 버그가 아니라 **`^MOVE` yfinance 상류 stale**(`config.py:493` 동종 전례). 핵심
+> 사각지대: **stale 값이 today 날짜로 저장돼 날짜게이트가 무력화**되고 값-동결(flatline)
+> 게이트만 잡는데, critical 지표 동결이 mild degraded 로만 떠 채권발작 격발 누락 위험.
+> → 전수 감사(트리거-입력 지표 × 소스 × 커버리지)로 MOVE-급 형제 갭 일괄 차단. pytest 419.
+
+### 45.1 단계별
+- **MOVE 진단·소스경고**(`bca4809`): 코드 버그 아님 확정. `collectors/yahoo.fetch_market`
+  에 **소스 종가일(`closes.index[-1]`) 영업일 지연 >3 경고**(run log) — 값-동결만 보던
+  flatline 에 '소스측' 직접 증거 추가(저장 동작 무변경 — 회귀/연속성 무파괴).
+- **실질금리 라벨 구분**(`bca4809`): 시장지표 "실질금리(파생)"(=TNX−기대인플레, REAL_RATE)
+  vs 거시종합 "실질금리10Y(TIPS)"(FRED DFII10 실측) — 같은 라벨 혼동 해소.
+- **WTI 1M 롤 주의**(`bca4809`): WTI=`CL=F`(선물 프런트먼스) 롤오버 불연속으로 −27.6% 등
+  과대 가능 주석(GLD/DXY ETF 무관). 영향 낮음(4분면 w0.05·트리거 +15%↑) — 실제 급락 신호
+  안 가리게 필터 미도입.
+- **신선도 등급 정합**(`84028d7`): ① **VIX3M(`^VIX3M`) → DATA_QUALITY critical(2)** —
+  `^VIX/^MOVE/^VIX3M` 독점지수 셋 중 유일하게 날짜게이트 부재였음(Layer 0 vix_term 입력).
+  ② **PC_EQUITY(CBOE 스크랩 — 47일 stale 전례) → flatline_watch**. ③ **critical-tier
+  (VIX/MOVE/VIX3M) flatline → blocked 격상**(core[SKEW/TLT/PC_EQUITY]은 degraded) —
+  값 동결 심각도를 지표 등급에 정합.
+- **Tier 2 + 위생**(`a246f4a`): QQQ_SPY_30D_CHANGE(Crisis Type 2 입력) flatline 편입 +
+  골든/n3/n5 calm 시드 미세변동화(최신값 핀 보존, 픽스처 blocked 아티팩트 제거).
+
+### 45.2 전수 감사 결론 (커버리지 매트릭스)
+- **갭 아님(의도적 제외)**: SAHM/ICSA/NFCI/INDEED(주간·월간 — 같은 값 정상),
+  VXN/RUT/NDX/INX/DXY(트리거 비입력 — grep 0매치), T10YIE/STLFSI4/BUFFETT(FRED 발표주기 —
+  날짜게이트 적합·flatline 부적합).
+- **보류(향후 thoroughness)**: 모든 시장지표에 소스 종가일(`price_asof`) 컬럼 저장 →
+  날짜게이트가 write-date 대신 source-date 사용(동결 즉시 적발, DB 마이그레이션 필요).
+
+### 45.3 핵심 계약 / 안전
+- `data_quality` 레벨은 **순수 정보성**(배너 — priority/label/매매 미게이팅, `regime.py:4190/4675`
+  검증). **룰·격발 임계 전부 무변경**. 신선도 가시화 강화만.
+- 동결 동작: VIX/MOVE/VIX3M 날짜 stale·값 동결 → 🚫 blocked("집행 전 수동 확인 필수"),
+  SKEW/TLT/PC_EQUITY/QQQ_SPY_30D 동결 → 🟡 degraded.
+
+---
 *이 문서를 새 대화창에 첨부하면 바로 이어서 작업할 수 있습니다.*
 *GitHub: https://github.com/pool7816-maker/chronos-fleet*
 *v2026.06.16 — §39 추가: 인플레 축 21-④b 룰화(r −0.12→+0.85) + 고정 임계 적응형/재보정(SKEW_BRAKE 155/144·§4-2 150·B1 롤링분위수) + health_check 표류 자동감지 + 22-A STLFSI4 정보성(③ 골든보류 백테 기각) + 18-④ ICSA 폐기 + 22-B 노동복합 정보성(백테→단독룰화 부적합). pytest 263. §2 본문(§2-B/§4-2 SKEW 임계 2건) 교체는 사용자 직접 수행 — §39.8 참조.*
@@ -4386,4 +4426,5 @@ regime holdings 매일 신선.
 *v2026.06.21 — §43 추가: 세금 추정 정직화 T1~T4(tax_estimator 로트·매도조각·epoch / 확실분+상한형 표시 / position_checkpoint 증권사 보정 / 거래일 환율 기본값). S3 전역 차단 폐기 — 종목·연도 비전파. pytest 376.*
 *v2026.06.21 — §43.5 추가: 보유 기준점 P2(build_positions checkpoint 통합 — 보유·평단 교정·이전 over_sell superseded) + 04/05 패널 일관성 ①②③(세금 T2 통일·over_sell 승인존중·자릿수) + 캡션 가독성. pytest 384.*
 *v2026.06.22 — §44 추가: Cascade 내성 N1~N5 — "단일 결측/오염→전체붕괴" 차단. fail-closed 3등급 계약(읽기경계 finite sanitize[numeric_utils 신설] / period_snapshot 발행차단+함대 complete-day / judge fail-closed[6종 보수기본값·BUY-SELL 제거·권위저장거부] / collect 종료금지[CollectionFatalError]+항상 run log+aux→regime 의존 / 적대적 종단 봉쇄). 정상 입력 동작 불변(골든 회귀 0). pytest 411. 설계 docs/CASCADE_HARDENING_DESIGN.md.*
+*v2026.06.25 — §45 추가: 신선도 게이트 강화(MOVE 사건 전수 차단). MOVE=^MOVE yfinance 상류 stale 진단(코드 버그 아님) + 소스 종가일 경고 / 실질금리 라벨 파생vsTIPS 구분 / WTI CL=F 롤 주의 / VIX3M(^독점지수) critical 편입 + PC_EQUITY·QQQ_SPY_30D flatline + critical 동결→blocked 격상. data_quality 순수 정보성(룰 무변경). 전수 감사로 형제 갭 일괄. pytest 419.*
 *매일 09:00 + 15:00 KST 자동 가동 + AtLogOn 5분 지연 (Google Drive 동기화 대기).*
