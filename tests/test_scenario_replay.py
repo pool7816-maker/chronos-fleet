@@ -73,8 +73,11 @@ def _build_scenario(db, *,
         db.add_series("VIX", vix or [15] * 10)
     db.add_series("MOVE", move or [90] * 10)
     db.add_series("SKEW", skew or [125] * 10)
+    # v2026.06.25: VIX3M critical 게이트 편입 + PC_EQUITY flatline_watch 편입 →
+    #  변동 시리즈로 시딩(게이트 기본 fresh·flatline 오격발 회피).
+    db.add_series("VIX3M", _nudge([16.5] * 10))
     db.add_series("HY_SPREAD", [hy] * 5)
-    db.add_series("PC_EQUITY", [0.6] * 5)
+    db.add_series("PC_EQUITY", _nudge([0.6] * 5))
     db.add_series("SAHM_RULE", [sahm] * 5)
     db.add_series("ICSA", [210_000] * 5)
     db.add_series("GRID", [50] * 5)

@@ -94,7 +94,7 @@ def test_get_avg_value_drops_nonfinite_result(temp_db):
 # ── 데이터품질: 신선하나 비유한인 값 적발(N1-c) ────────────────
 def _seed_all_fresh(temp_db):
     from datetime import date
-    for kw in ("VIX", "MOVE", "SKEW", "HY_SPREAD", "PC_EQUITY", "SAHM_RULE", "ICSA"):
+    for kw in ("VIX", "MOVE", "VIX3M", "SKEW", "HY_SPREAD", "PC_EQUITY", "SAHM_RULE", "ICSA"):
         temp_db.add_indicator(kw, 1.0)
     with temp_db.conn() as c:
         c.execute("INSERT OR REPLACE INTO portfolio_etf(date,ticker,price) "

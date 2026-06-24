@@ -3215,16 +3215,19 @@ def _assess_data_quality() -> dict:
 
     # 값 정체(flatline) 감지 — 날짜는 신선하나 값이 N영업일 연속 동일.
     # (MOVE/USSLIND 클래스: 수집 성공처럼 보이나 죽은 값 → 격발 무력화)
+    # v2026.06.25 — critical-tier(VIX/MOVE/VIX3M) 동결은 stale 값이 today 로 저장돼
+    #  날짜게이트가 무력화되는 사각지대 → blocked 격상. core(SKEW/TLT/PC_EQUITY)는 degraded.
     fl_days = DQ.get("flatline_days", 4)
+    _critical_kws = set(DQ.get("critical", {}).keys())
     flatlined = []
     for kw in DQ.get("flatline_watch", []):
         vals = _get_latest(kw, fl_days, business_days_only=True)
         if len(vals) >= fl_days and len(set(vals)) == 1:
             # 이미 날짜 stale 로 잡힌 키는 중복 제외
             if not any(s.startswith(f"{kw}(") for s in stale_critical + stale_core):
-                flatlined.append(f"{kw}(정체 {fl_days}일 — 값 {vals[0]:g} 고정)")
-    # 정체는 core 취급 (수동 데이터 점검 유도 — 자동 차단 아님)
-    stale_core = stale_core + flatlined
+                _msg = f"{kw}(정체 {fl_days}일 — 값 {vals[0]:g} 고정)"
+                flatlined.append(_msg)
+                (stale_critical if kw in _critical_kws else stale_core).append(_msg)
 
     if stale_critical:
         level = "blocked"

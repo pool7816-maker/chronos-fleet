@@ -482,6 +482,8 @@ DATA_QUALITY = {
     "critical": {
         "VIX": 2, "MOVE": 2,            # market_indicators 수집행 기준
         "QQQ_PRICE": 2,                 # portfolio_etf QQQ 최신 행 기준
+        "VIX3M": 2,                     # v2026.06.25 — ^VIX3M(MOVE 동일 독점지수
+                                        # stale 클래스). Layer 0 vix_term 입력.
     },
     # CORE — 룰 입력 보조. 1개 stale → 'degraded' / 2개 이상 → 'hold_new_buys'
     "core": {
@@ -493,8 +495,11 @@ DATA_QUALITY = {
     # (MOVE 사건: ^MOVE 가 yfinance 에서 갱신 안 돼 69.45 고정 — 날짜는
     #  매일 신선하나 값이 죽어 채권 발작 격발이 무력화. USSLIND 와 동일 클래스)
     # 주간/월간 지표(ICSA/SAHM 등)는 같은 값 복제가 정상이라 제외.
+    # v2026.06.25 — critical-tier(VIX/MOVE/VIX3M) flatline 은 _assess_data_quality
+    #  에서 'blocked' 격상(stale 값이 today 로 저장돼 날짜게이트 무력화되는 사각지대).
+    #  PC_EQUITY(CBOE 스크랩 — 47일 stale 전례) 값-동결 방어 추가(core → degraded).
     "flatline_days": 4,
-    "flatline_watch": ["VIX", "MOVE", "TLT", "SKEW", "VIX3M"],
+    "flatline_watch": ["VIX", "MOVE", "TLT", "SKEW", "VIX3M", "PC_EQUITY"],
 }
 
 # ──────────────────────────────────────────────

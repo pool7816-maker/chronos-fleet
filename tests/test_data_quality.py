@@ -20,8 +20,8 @@ def _bd_ago(n: int) -> str:
 
 def _seed_all_fresh(temp_db):
     """critical + core 전부 오늘자 시딩."""
-    for kw in ("VIX", "MOVE", "SKEW", "HY_SPREAD", "PC_EQUITY",
-               "SAHM_RULE", "ICSA"):
+    for kw in ("VIX", "MOVE", "VIX3M", "SKEW", "HY_SPREAD", "PC_EQUITY",
+               "SAHM_RULE", "ICSA"):       # VIX3M: v2026.06.25 critical 편입
         temp_db.add_indicator(kw, 1.0)
     with temp_db.conn() as c:
         c.execute("INSERT OR REPLACE INTO portfolio_etf(date,ticker,price) "
@@ -98,12 +98,14 @@ def _seed_flat(temp_db, keyword, value, n_bdays):
 
 
 def test_flatline_move_detected(temp_db):
-    """MOVE 가 4영업일 연속 69.45 고정 → 정체 감지 (날짜는 신선)."""
+    """MOVE 가 4영업일 연속 69.45 고정 → 정체 감지 (날짜는 신선).
+    v2026.06.25: MOVE 는 critical-tier → 동결은 blocked 격상(날짜게이트 무력화 사각지대)."""
     _seed_all_fresh(temp_db)
     _seed_flat(temp_db, "MOVE", 69.45, 4)
     out = regime._assess_data_quality()
     assert any("MOVE" in s and "정체" in s for s in out["flatlined"]), out
-    assert out["level"] in ("degraded", "hold_new_buys")
+    assert out["level"] == "blocked"
+    assert any("MOVE" in s and "정체" in s for s in out["stale_critical"]), out
 
 
 def test_flatline_normal_when_varying(temp_db):
@@ -130,3 +132,36 @@ def test_flatline_excludes_weekly_indicators(temp_db):
     _seed_flat(temp_db, "ICSA", 229000, 4)
     out = regime._assess_data_quality()
     assert not any("ICSA" in s for s in out.get("flatlined", []))
+
+
+# ── v2026.06.25 VIX3M critical 편입 + critical flatline→blocked 격상 ──────
+def test_vix3m_date_stale_blocked(temp_db):
+    """VIX3M(^독점지수 — MOVE 동일 stale 클래스) 날짜 stale → blocked."""
+    _seed_all_fresh(temp_db)
+    with temp_db.conn() as c:
+        c.execute("DELETE FROM market_indicators WHERE keyword='VIX3M'")
+    temp_db.add_indicator("VIX3M", 16.5, _bd_ago(4))   # 4영업일 전(>2) → stale
+    out = regime._assess_data_quality()
+    assert out["level"] == "blocked", out
+    assert any("VIX3M" in s for s in out["stale_critical"]), out
+
+
+def test_vix3m_flatline_blocked(temp_db):
+    """VIX3M 값 4영업일 동결 → critical-tier flatline → blocked."""
+    _seed_all_fresh(temp_db)
+    _seed_flat(temp_db, "VIX3M", 16.5, 4)
+    out = regime._assess_data_quality()
+    assert any("VIX3M" in s and "정체" in s for s in out["flatlined"]), out
+    assert out["level"] == "blocked", out
+    assert any("VIX3M" in s for s in out["stale_critical"]), out
+
+
+def test_pc_equity_flatline_degraded_not_blocked(temp_db):
+    """PC_EQUITY(core·CBOE 스크랩) 값 동결 → degraded(blocked 아님 — critical 아님)."""
+    _seed_all_fresh(temp_db)
+    _seed_flat(temp_db, "PC_EQUITY", 0.62, 4)
+    out = regime._assess_data_quality()
+    assert any("PC_EQUITY" in s and "정체" in s for s in out["flatlined"]), out
+    assert any("PC_EQUITY" in s for s in out["stale_core"]), out
+    assert not any("PC_EQUITY" in s for s in out["stale_critical"]), out
+    assert out["level"] in ("degraded", "hold_new_buys"), out
