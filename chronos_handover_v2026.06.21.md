@@ -4299,6 +4299,83 @@ regime holdings 매일 신선.
   앱은 "대략 + 불확실 종목 표시"가 목적. (F-2b 세금 소비처 전환은 불필요 결론 유지.)
 
 ---
+
+## 43.5 보유 기준점 P2 + 패널 일관성 (①②③, v2026.06.21 후반)
+
+> §43 T3 의 `position_checkpoint` 를 **현재 보유(build_positions)까지** 확장 + 화면 검증에서
+> 나온 표시 불일치 3건. 테스트 376 → **384**.
+
+- **P2**(`1f619f0`) `build_positions(trades, as_of, checkpoints)` 이벤트 스트림 통합:
+  체크포인트 날짜에 FIFO **리셋 + 시작 로트(cost_usd/cost_krw) 주입** → 보유·평단을
+  증권사 기준으로 교정, 그 이전 over_sell 은 **superseded(억제)**, 이후 over_sell 은
+  실제 오류로 유지. 4소비처(regime/portfolio_state/04/05) 일관. 회귀 4종.
+- **①**(`1f6ac97`) 04_trades 세금 패널 → `_calc_realized_gains`(T2) 통일 — 대시보드/04/07
+  동일 숫자(확실분+상한형). **②** 04/05 over_sell 경고가 승인(ledger_exception) 존중.
+  **③** 히스테리시스 소수 표시 자릿수(|v|<1 → 0.4f).
+- **캡션**(`25a41ff`) "📋 보유 기준점" 폼 가독성 정리 + 삭제(🗑)·보유 0 안내 명시.
+
+---
+
+## 44. Cascade 내성 강화 (N1~N5, v2026.06.22)
+
+> 발단: §43 세금 케이스(단일 over_sell → 전 연도·종목 세금 숨김)와 **동형**의 "단일 데이터
+> 1개 어긋남 → 전체 판정/집계 붕괴(cascade)" 취약점을 코드베이스 전반에서 적출·차단.
+> 사령관 핵심 계약: **"NaN→None 변환이 아니라, 그 None 때문에 어떤 행동까지 멈출지를
+> 계약으로 박는 것"**(fail-open 금지). 적대적 조사(수집/집계/판정 3영역 병렬) → 설계 →
+> 사령관 5대 보강(fail-closed) 반영. 테스트 384 → **411**. 설계 전문
+> `docs/CASCADE_HARDENING_DESIGN.md`.
+
+### 44.0 등급 계약 (모든 sanitize 지점이 묶이는 3등급)
+- **informational**: 패널만 degraded, 집계·저장 계속.
+- **action_affecting**: 보수 기본값(미발동=위험회피) + `actions_usable=False` + 권위 저장
+  거부 + collect exit 1.
+- **authoritative_input**: 발행 차단(기존 정상값 보존) + `excluded_days`/`invalid_rows` 노출.
+- 위협 모델 **실측**: SQLite 는 NaN 을 **NULL 로 강제**(저장 불가) / **inf 는 보존** /
+  NULL 행에 `float(None)` → **TypeError 로 키워드 전체 이력 소실**(단일 NULL = cascade).
+
+### 44.1 단계별
+- **N1**(`246ff58`) 읽기 경계 finite sanitize: 중립 leaf **`numeric_utils.py`**(finite_or_none
+  / is_finite / sanitize[기록형]) — `ai_context`/`database` **재-export**(계층 역전 해소,
+  기존 import 경로 보존). `regime._get_latest`(NULL/inf 행 격리 — float(None) 전체소실 버그
+  교정)·`_calc_qqq_mdd`·`_assess_data_quality`(신선하나 비유한 값 적발) /
+  `period_analytics._score_value`(NaN 이 `nan<t`=False 로 **최고구간 둔갑**하던 것 차단)·
+  `_get_latest_value`·`_get_avg_value` / `portfolio_state` 전일가·고점. 회귀 7종.
+- **N2**(`fe6ea4b`) 발행 차단 + 함대 complete-day: `save_period_snapshot`(좌표 비유한 보류 /
+  vix·move·hy·bubble NULL 강등) + **BUBBLE_Z 동기 저장 누수**(save_period_snapshot 보다 먼저
+  실행되는 INSERT) 차단 + `snapshot_engine` `_safe_avg/_max`·`_first/_last_non_none` finite +
+  `_aggregate_fleet_state` **그날 한 종목이라도 비유한 mv → 그 날짜 전체 제외**(오염 종목만
+  빼면 과소계상=잘못된 정상값)·`excluded_days`/`invalid_rows` 반환 + 마크다운 None-안전. 회귀 5종.
+- **N3**(`d181fed`) judge fail-closed: `_safe` 격리 래퍼 + 6개 action_affecting judge 보수
+  기본값(hourglass/whipsaw/move_band/inflation_special/factor_rotation/bubble — 모든 gated
+  플래그 inactive → `_build_action_items` 직접 키 접근·BUY/SELL 건너뜀, KeyError 차단). 판정
+  크래시 시 **BUY/SELL 제거 + actions_usable=False + 권위 저장 거부 + factor_position
+  미영속화**. 핵심 레짐(priority/label/qqq_mdd) 생존 → 전황판 다운 방지. 01/09 degraded
+  배너. 회귀 4종.
+- **N4**(`6889b4b`) collect 제어흐름: `collect_all`(래퍼)→`_collect_all_body`(본문). 예외 →
+  **`CollectionFatalError` 승격**(sys.exit/SystemExit 금지 → Streamlit 보호) — CLI exit 1 /
+  Streamlit `st.error` 후 프로세스 유지. `_cr` 을 수집 전 생성 + **`finally` run log 항상**
+  (fetch 등 프레임 밖 예외도 fatal 단계로 가시화 — 사일런트 사망 차단). `market_indicators_aux`
+  (SKEW/PC) noncritical 이되 **regime 의존(_aux_ok)** — stale 값 위 regime 저장 차단(snapshot 은
+  aux 비의존이라 계속). N3 의 `save_ok=False` 가 기존 `_do_regime` 경로로 exit 1 자동 전파. 회귀 6종.
+- **N5**(`8977746`) 적대적 통합: inf 1개가 **모든 읽기 경계 교차 일관 강등** / **종단 봉쇄**
+  (오염 SKEW=inf → run_regime 결과 트리 **NaN/inf 0개**[`_all_floats_finite`] + 핵심 생존 +
+  데이터품질 가시화 + graceful 저장 — 판정 크래시 아니므로 fail-closed 아님) / **CLI vs
+  Streamlit 경계 차이**(동일 CollectionFatalError → exit 1 vs 프로세스 유지) / fetch 단계
+  예외 run log. 회귀 5종.
+
+### 44.2 사용법 (머지 후)
+- **정상 데이터는 동작 불변**(골든 마스터 회귀 0 — 바이트 단위 동일). 평시엔 보이는 변화 없음.
+- 오염 발생 시: 전황판/AI 참모에 **degraded 경고**, 누적 문서에 **"제외된 날 N일"**,
+  collect run log(`logs/collect_runs/<ts>.json`)에 fatal/실패 단계 기록.
+- 신규 헬퍼: `from numeric_utils import finite_or_none` — None/NaN/inf → None(유한만 통과).
+
+### 44.3 한계 (정직)
+- N3 격리는 명시된 **6개 action_affecting judge** 대상. 그 외 판정(semi/cutloss/reverse_vix
+  등)은 기존 `float | None` 시그니처 + None-가드에 의존(추가 격리는 후속 — 정상 입력 무차이).
+- 읽기 경계 degradation 은 "데이터 없음"으로 보수 강등(폴백으로 과거 유효값 소급 안 함) —
+  데이터품질 게이트가 가시화하므로 의도된 안전 방향.
+
+---
 *이 문서를 새 대화창에 첨부하면 바로 이어서 작업할 수 있습니다.*
 *GitHub: https://github.com/pool7816-maker/chronos-fleet*
 *v2026.06.16 — §39 추가: 인플레 축 21-④b 룰화(r −0.12→+0.85) + 고정 임계 적응형/재보정(SKEW_BRAKE 155/144·§4-2 150·B1 롤링분위수) + health_check 표류 자동감지 + 22-A STLFSI4 정보성(③ 골든보류 백테 기각) + 18-④ ICSA 폐기 + 22-B 노동복합 정보성(백테→단독룰화 부적합). pytest 263. §2 본문(§2-B/§4-2 SKEW 임계 2건) 교체는 사용자 직접 수행 — §39.8 참조.*
@@ -4307,4 +4384,6 @@ regime holdings 매일 신선.
 *v2026.06.20 — §41 추가: 안정화 시리즈(G-2a 백업 sqlite·E 권위 단일조회·E-2 price_asof+revision CAS·G 수집 실패전파/exit code·F 거래그룹 leg_type·F-2a 세금 FIFO USD+KRW shadow·H None/NaN 공통화). 4 불변식 가동. F-2b 불필요 결론(증권사 자료=세금 정답) + over_sell 비치명 정정(③ 과작동 → 게이트 정상화). pytest 339. link_legacy_cash --apply 완료.*
 *v2026.06.21 — §42 추가: 2차 경화 S1~S4(수집 상태계약·exit code / 권위 무결성+가격 4중 / 승인형 over_sell ledger_exception+세금 unavailable / CRUD db_session). 3차 리뷰 7건 전부 코드로 닫음. pytest 360. approve_oversell --apply 완료(15건/6종 QQQ·SOXL·SQQQ·TMF·TQQQ·TSLA).*
 *v2026.06.21 — §43 추가: 세금 추정 정직화 T1~T4(tax_estimator 로트·매도조각·epoch / 확실분+상한형 표시 / position_checkpoint 증권사 보정 / 거래일 환율 기본값). S3 전역 차단 폐기 — 종목·연도 비전파. pytest 376.*
+*v2026.06.21 — §43.5 추가: 보유 기준점 P2(build_positions checkpoint 통합 — 보유·평단 교정·이전 over_sell superseded) + 04/05 패널 일관성 ①②③(세금 T2 통일·over_sell 승인존중·자릿수) + 캡션 가독성. pytest 384.*
+*v2026.06.22 — §44 추가: Cascade 내성 N1~N5 — "단일 결측/오염→전체붕괴" 차단. fail-closed 3등급 계약(읽기경계 finite sanitize[numeric_utils 신설] / period_snapshot 발행차단+함대 complete-day / judge fail-closed[6종 보수기본값·BUY-SELL 제거·권위저장거부] / collect 종료금지[CollectionFatalError]+항상 run log+aux→regime 의존 / 적대적 종단 봉쇄). 정상 입력 동작 불변(골든 회귀 0). pytest 411. 설계 docs/CASCADE_HARDENING_DESIGN.md.*
 *매일 09:00 + 15:00 KST 자동 가동 + AtLogOn 5분 지연 (Google Drive 동기화 대기).*
