@@ -61,27 +61,32 @@ def fetch_history(ticker: str, period: str = "1y") -> pd.Series | None:
         이렇게 해야 서로 다른 티커의 인덱스를 intersection()으로
         안전하게 교차할 수 있습니다.
     """
-    try:
-        t    = yf.Ticker(ticker)
-        hist = t.history(period=period)
-        if hist.empty:
-            return None
-        closes = hist["Close"]
-        # ── timezone 제거 — date 레벨만 사용 ──────
-        # yfinance는 timezone-aware DatetimeIndex를 반환하는데,
-        # 티커마다 시간대가 다를 수 있어 intersection()이 실패할 수 있음.
-        # normalize()로 시간 부분을 00:00:00으로 통일 후 tz_localize(None)으로 제거.
-        closes.index = closes.index.normalize().tz_localize(None)
-        # v2026.06.16: NaN 행 제거 — yfinance 가 레이트리밋/부분실패 시 hist 가
-        # 비어있지 않으나 최신 행이 NaN 인 경우가 잦다. dropna 로 마지막 '실값'
-        # 종가만 남겨 nan 이 price/daily 로 전파(전체 연쇄 크래시)되는 것 차단.
-        closes = closes.dropna()
-        if closes.empty:
-            return None
-        return closes
-    except Exception as e:
-        print(f"  [Yahoo] 수집 오류 ({ticker}): {e}")
-        return None
+    # M1 v2026.06.26: 재시도(^MOVE 등 일시적 빈/실패 다수 해소) — 빈/예외 시
+    #  최대 3회, 1·2초 백오프(실패한 티커에서만 지연 — 정상은 1회로 통과).
+    import time
+    last_err = None
+    for _attempt in range(3):
+        try:
+            t    = yf.Ticker(ticker)
+            hist = t.history(period=period)
+            if not hist.empty:
+                closes = hist["Close"]
+                # ── timezone 제거 — date 레벨만 사용 ──────
+                # yfinance는 timezone-aware DatetimeIndex를 반환하는데,
+                # 티커마다 시간대가 다를 수 있어 intersection()이 실패할 수 있음.
+                closes.index = closes.index.normalize().tz_localize(None)
+                # v2026.06.16: NaN 행 제거 — yfinance 부분실패 시 최신 행이 NaN 인
+                # 경우가 잦다. dropna 로 마지막 '실값' 종가만 남김(연쇄 크래시 차단).
+                closes = closes.dropna()
+                if not closes.empty:
+                    return closes
+        except Exception as e:
+            last_err = e
+        if _attempt < 2:
+            time.sleep(1.0 * (_attempt + 1))   # 1s → 2s 백오프
+    if last_err:
+        print(f"  [Yahoo] 수집 오류 ({ticker}): {last_err} (재시도 3회 후)")
+    return None
 
 
 def fetch_market() -> dict:
@@ -113,21 +118,25 @@ def fetch_market() -> dict:
                 results[keyword] = {"price": None, "daily": None}
                 print(f"  ⚠️ {label_kr} ({keyword}): nan — 미확보 처리")
                 continue
-            results[keyword] = {"price": price, "daily": daily}
-            print(f"  {label_kr:15s} ({keyword}): {price}  ({daily:+.4f})")
 
-            # ── 소스 종가일(asof) stale 직접 점검 (v2026.06.25) ──────────
-            # yfinance 가 갱신 안 된 과거 종가를 반복 반환하면(예: ^MOVE 고정)
-            # DB 날짜는 today 로 신선해 보이나 값이 동결된다. 소스 인덱스 날짜로
-            # 직접 적발 — flatline 게이트(값 비교)의 '소스측' 직접 증거를 run log 에 남김.
+            # ── M1 v2026.06.26: 소스 종가일(asof) stale → 저장 스킵 ──────────
+            # yfinance 가 갱신 안 된 과거 종가를 반복 반환하면(예: ^MOVE 고정), DB 날짜를
+            # today 로 위장 저장하지 않는다(stale-as-fresh 금지). 미저장 시 최신 행이
+            # 실제(오래된) 날짜를 유지 → critical 날짜게이트가 정상 blocked 발동.
+            # 정상 US→KST 1영업일 지연은 통과(MARKET_STALE_BDAYS 초과만 스킵).
             try:
                 _asof = closes.index[-1].date()
                 _lag = _business_days_lag(_asof, date.today())
-                if _lag > MARKET_STALE_BDAYS:
-                    print(f"  ⚠️ {label_kr} ({keyword}) 소스 종가일 {_asof.isoformat()} — "
-                          f"{_lag}영업일 stale (값 {price} 동결 가능, yfinance 상류 지연)")
             except Exception:
-                pass
+                _asof, _lag = None, 0
+            if _lag > MARKET_STALE_BDAYS:
+                results[keyword] = {"price": None, "daily": None}
+                print(f"  ⚠️ {label_kr} ({keyword}) 소스 종가일 {_asof} — {_lag}영업일 "
+                      f"stale → 저장 스킵(stale-as-fresh 금지, 날짜게이트가 blocked 처리)")
+                continue
+
+            results[keyword] = {"price": price, "daily": daily}
+            print(f"  {label_kr:15s} ({keyword}): {price}  ({daily:+.4f})")
 
             # ── WTI 이상값 필터 ──────────────────
             # 선물 롤오버 시점에 일시적으로 비정상 스파이크 발생 가능
