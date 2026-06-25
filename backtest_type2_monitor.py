@@ -66,11 +66,12 @@ def type2_signal(semi, conc_pct):
     return "없음"
 
 
-def evaluate(rows: list[tuple]):
-    """rows: [(signal, fwd_mdd), ...] → 신호별 사건률/평균MDD/lift. fwd_mdd None 제외."""
+def evaluate(rows: list[tuple], event_mdd: float = EVENT_MDD):
+    """rows: [(signal, fwd_mdd), ...] → 신호별 사건률/평균MDD/lift. fwd_mdd None 제외.
+    event_mdd: 사건 정의 임계(기본 -10%) — 강건성 스윕에서 가변."""
     rows = [(s, m) for s, m in rows if m is not None]
     base_n = len(rows)
-    base_event = sum(1 for _, m in rows if m <= EVENT_MDD)
+    base_event = sum(1 for _, m in rows if m <= event_mdd)
     base_rate = base_event / base_n if base_n else None
     out = {"base_rate": round(base_rate, 3) if base_rate is not None else None,
            "base_n": base_n, "signals": {}}
@@ -79,10 +80,10 @@ def evaluate(rows: list[tuple]):
         if not sub:
             out["signals"][sig] = {"n": 0}
             continue
-        ev = sum(1 for m in sub if m <= EVENT_MDD)
+        ev = sum(1 for m in sub if m <= event_mdd)
         rate = ev / len(sub)
         out["signals"][sig] = {
-            "n": len(sub), "event_rate": round(rate, 3),
+            "n": len(sub), "events": ev, "event_rate": round(rate, 3),
             "avg_fwd_mdd": round(sum(sub) / len(sub), 2),
             "worst": round(min(sub), 2),
             "lift": round(rate / base_rate, 2) if base_rate else None,
@@ -125,19 +126,38 @@ def main(argv: list[str]) -> int:
     qqq_spy = [qqq_m[mo] / spy_m[mo] for mo in months]     # 집중도 비율
     qqq_lvl = [qqq_m[mo] for mo in months]
 
-    rows = []
+    # 신호(없음/관찰/경계)는 지평·임계 무관 — 1회만 산출
+    signals = []
     counts = {"없음": 0, "관찰": 0, "경계": 0}
     for i in range(len(months)):
         c3 = pct_change(soxx_spy, i, 3)
         c6 = pct_change(soxx_spy, i, 6)
         conc = trailing_pctrank(qqq_spy, i, CONC_WINDOW)
         sig = type2_signal(semi_label(c3, c6), conc)
+        signals.append(sig)
         counts[sig] += 1
-        fmdd = forward_mdd(qqq_lvl, i, FWD_MONTHS)
-        rows.append((sig, fmdd))
-
-    res = evaluate(rows)
     print(f"  신호 분포: 없음 {counts['없음']} / 관찰 {counts['관찰']} / 경계 {counts['경계']}")
+
+    # ── 강건성 스윕 (지평 × MDD 임계) — 경계 lift 가 스펙 전반 안정적인지 ──
+    if "--sweep" in argv:
+        horizons, thrs = (1, 2, 3), (-7.0, -10.0, -15.0)
+        print("\n  [강건성 스윕 — 경계 lift (괄호=사건수 ev, 검정력 단서)]")
+        print("   지평 \\ MDD   " + "   ".join(f"{int(t):>4}%" for t in thrs))
+        for H in horizons:
+            fm = [forward_mdd(qqq_lvl, i, H) for i in range(len(months))]
+            cells = []
+            for T in thrs:
+                s = evaluate(list(zip(signals, fm)), event_mdd=T)["signals"]["경계"]
+                lift = s.get("lift")
+                cells.append(f"{(lift if lift is not None else 0):>4} (ev{s.get('events', 0)})")
+            print(f"   {H}개월       " + "   ".join(cells))
+        print("\n  ※ 전 스펙 lift>1 + ev 충분 → 약하지만 진짜 / 한 스펙만 → 운·취약.")
+        print("    (정보성 — 통과해도 룰화 전까지 매매 격발 미연결)")
+        return 0
+
+    # ── 단일 스펙 (기본 H=2, MDD≤-10%) ──
+    fm = [forward_mdd(qqq_lvl, i, FWD_MONTHS) for i in range(len(months))]
+    res = evaluate(list(zip(signals, fm)))
     print(f"\n  기준선(무조건): 향후 {FWD_MONTHS}개월 QQQ MDD ≤ {EVENT_MDD}% 사건률 "
           f"= {res['base_rate']} (n={res['base_n']})")
     print(f"\n  [신호별 — 사건률 / 평균 향후MDD / 최악 / lift(=사건률/기준선)]")
@@ -149,7 +169,7 @@ def main(argv: list[str]) -> int:
         else:
             print(f"   {sig}: 표본 없음")
     print(f"\n  ※ lift>1 = 무작위보다 드로다운 선행. 단 n 작으면 검정력 낮음 — 정직 판단.")
-    print(f"    (정보성 — 통과해도 룰화 전까지 매매 격발 미연결)")
+    print(f"    (정보성 — 통과해도 룰화 전까지 매매 격발 미연결)  · 강건성: --sweep")
     return 0
 
 
