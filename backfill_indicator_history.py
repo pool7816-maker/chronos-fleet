@@ -177,6 +177,17 @@ def main(argv: list[str]) -> int:
     except Exception as e:
         print(f"  COPPER_GOLD_RATIO 실패: {e}")
 
+    # 3-b) SOXX_SPY_RATIO — SOXX / SPY (라이브 동일 공식 round 4) — Type 2 선행
+    #      모니터 1층(반도체 리더십). 백필 후 collect_all 1회면 3M/6M 변화율 산출.
+    try:
+        soxx = _fetch_yf_closes("SOXX")
+        spy = _fetch_yf_closes("SPY")
+        _sx_rows = [(d, round(soxx[d] / spy[d], 4))
+                    for d in sorted(set(soxx) & set(spy)) if spy[d] and spy[d] > 0]
+        _backfill_one("SOXX_SPY_RATIO", _sx_rows, dry)
+    except Exception as e:
+        print(f"  SOXX_SPY_RATIO 실패: {e}")
+
     # 4) UMCSENT, 5) T5YIE — FRED (라이브와 동일 시리즈)
     for kw in ("UMCSENT", "T5YIE"):
         try:
