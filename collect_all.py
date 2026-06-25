@@ -470,6 +470,27 @@ def _collect_all_body(save_to_db: bool, today: str, _cr: "CollectResult") -> dic
         except Exception as _e3m:
             print(f"  [RSP_SPY_3M_CHANGE] 계산 실패: {_e3m}")
 
+    # ── SOXX/SPY 비율 (반도체 리더십 — Type 2 선행 모니터 1층: 시장 nowcast) ──
+    # v2026.06.25 정보성 — 시장이 '기대'하는 AI capex. 격발 미연결.
+    soxx_p = yahoo_data.get("SOXX", {}).get("price") if isinstance(yahoo_data.get("SOXX"), dict) else None
+    if soxx_p and spy_p:
+        soxx_spy = round(soxx_p / spy_p, 4)
+        yahoo_data["SOXX_SPY_RATIO"] = {"price": soxx_spy, "daily": None}
+        try:
+            from analyzers.bubble_zscore import _get_monthly_history
+            _sx_ext = list(_get_monthly_history("SOXX_SPY_RATIO", max_months=9))
+            if not _sx_ext or _sx_ext[-1] != soxx_spy:
+                _sx_ext.append(soxx_spy)   # 현재 월 값 합류 (RSP_SPY 와 동일 패턴)
+            for _lbl, _n in (("SOXX_SPY_3M_CHANGE", 4), ("SOXX_SPY_6M_CHANGE", 7)):
+                if len(_sx_ext) >= _n and _sx_ext[-_n] > 0:
+                    _chg = round((_sx_ext[-1] / _sx_ext[-_n] - 1) * 100, 2)
+                    yahoo_data[_lbl] = {"price": _chg, "daily": None}
+            print(f"  SOXX/SPY 비율 {soxx_spy} "
+                  f"(3M {yahoo_data.get('SOXX_SPY_3M_CHANGE', {}).get('price')} / "
+                  f"6M {yahoo_data.get('SOXX_SPY_6M_CHANGE', {}).get('price')})")
+        except Exception as _esx:
+            print(f"  [SOXX_SPY change] 계산 실패: {_esx}")
+
     # ── 5-E. (v2026.05.27 Phase 13-①) QQQ/SPY 30거래일 비율 변화율 ──
     # Crisis Type Classifier — Type 2 TechSolo 판별 (QQQ/SPY 30d < -3%)
     try:
@@ -582,6 +603,42 @@ def _collect_all_body(save_to_db: bool, today: str, _cr: "CollectResult") -> dic
             fred_data[kw_d] = ser[0][1]
             cycle_history_rows += [(d, kw_d, v) for d, v in ser]
             print(f"  {kw_d}: {ser[0][1]:+.2f} (이력 {len(ser)}점)")
+
+        # ── 유동성 모멘텀 (M2 임펄스) — Phase L1 정보성 (격발 미연결) ──
+        # M2_YOY + M2_6M_ANN(6개월 연율) + M2_YOY_IMPULSE_3M(가속/감속, 3M 평활).
+        try:
+            from collectors.fred import annualized_change
+            _m2 = fetch_observations(_series_of.get("M2SL", "M2SL"), limit=26)
+            _m2_yoy = yoy_series(_m2)                          # months=12 (월간)
+            if _m2_yoy:
+                fred_data["M2_YOY"] = _m2_yoy[0][1]
+                cycle_history_rows += [(d, "M2_YOY", v) for d, v in _m2_yoy]
+                if len(_m2_yoy) >= 4:                          # 임펄스 = 현 YoY − 3M 전 YoY
+                    fred_data["M2_YOY_IMPULSE_3M"] = round(_m2_yoy[0][1] - _m2_yoy[3][1], 2)
+            _ann6 = annualized_change(_m2, periods=6, gap_range=(150, 210), ppy=2)
+            if _ann6 is not None:
+                fred_data["M2_6M_ANN"] = _ann6
+            print(f"  M2 모멘텀: YoY {fred_data.get('M2_YOY')} / "
+                  f"6M연율 {fred_data.get('M2_6M_ANN')} / 임펄스3M {fred_data.get('M2_YOY_IMPULSE_3M')}")
+        except Exception as _em2:
+            print(f"  [M2 모멘텀] 계산 실패: {_em2}")
+
+        # ── 실물 capex 확인 (분기 — Type 2 선행 모니터 2층) 정보성 ──
+        # A679RC1Q027SBEA 정보처리 장비+SW(명목). YoY=4분기 lag(gap 330~400일), QoQ 연율.
+        try:
+            from collectors.fred import annualized_change
+            _cx = fetch_observations(_series_of.get("CAPEX_INFO_EQUIP_SW", "A679RC1Q027SBEA"), limit=10)
+            _cx_yoy = yoy_series(_cx, months=4)                # 분기 4칸 = 1년
+            if _cx_yoy:
+                fred_data["CAPEX_INFO_EQUIP_SW_YOY"] = _cx_yoy[0][1]
+                cycle_history_rows += [(d, "CAPEX_INFO_EQUIP_SW_YOY", v) for d, v in _cx_yoy]
+            _cx_qoq = annualized_change(_cx, periods=1, gap_range=(80, 100), ppy=4)
+            if _cx_qoq is not None:
+                fred_data["CAPEX_INFO_EQUIP_SW_QOQ_ANN"] = _cx_qoq
+            print(f"  실물 capex(정보처리 장비+SW): YoY {fred_data.get('CAPEX_INFO_EQUIP_SW_YOY')} / "
+                  f"QoQ연율 {fred_data.get('CAPEX_INFO_EQUIP_SW_QOQ_ANN')}")
+        except Exception as _ecx:
+            print(f"  [실물 capex] 계산 실패: {_ecx}")
     except Exception as _e_cd:
         print(f"  [Phase18-② derived] 계산 실패: {_e_cd}")
 

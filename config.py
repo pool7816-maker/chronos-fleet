@@ -88,6 +88,11 @@ FRED_INDICATORS = [
     #    성장 점수에 들어가던 것을 INDPRO_YOY 로 교체 (Phase 18-⓪ 설계 경로).
     # {"keyword": "USSLIND",   "series": "USSLIND",        "limit": 1, "label_kr": "미국 경기선행지수(필라델피아 연준)"},
     {"keyword": "M2SL",      "series": "M2SL",           "limit": 1, "label_kr": "M2 통화량"},
+    # ── v2026.06.25 Type 2 선행 모니터 2층: 실물 capex 확인 (분기) ──
+    # A679RC1Q027SBEA = Private fixed investment in information processing equipment & software
+    # (명목·current-dollar). YoY=4분기 lag / QoQ 연율 derived 는 collect_all 에서 계산.
+    # ⚠️ 정보성 — 격발 미연결. 실질(chained) 대응 시리즈는 백테 단계에서 확정.
+    {"keyword": "CAPEX_INFO_EQUIP_SW", "series": "A679RC1Q027SBEA", "limit": 1, "label_kr": "정보처리 장비+SW 투자(명목·분기)"},
     # ── v4.7 Phase 7① 임금 인플레 (월간) ────────
     # FRBATLWGT3MMAUMHWGO = Atlanta Fed Wage Growth Tracker, 3M MA, Unweighted Median Hourly Wage Growth, Overall
     # 인플레-임금 나선 감지(MANUAL_RADAR_THRESHOLDS["ATLANTA_WAGE"].inflation_spiral=4.5) 자동 판정용

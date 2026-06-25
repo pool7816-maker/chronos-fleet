@@ -109,6 +109,31 @@ def rolling_mean_series(series: list[tuple[str, float]],
     return out
 
 
+def annualized_change(observations: list[tuple[str, float]], periods: int,
+                      gap_range: tuple[int, int], ppy: float) -> float | None:
+    """obs[0](최신) vs obs[periods] 의 **연율화 변화율(%)**.
+
+    ((new/old) ** ppy − 1) × 100. ppy = 1년당 구간 수(예: 6개월 구간 → 2, 분기 → 4).
+    gap_range=(min,max)일 로 결측/비정상 갭 차단(최신순 가정). 비유효 시 None.
+      · M2 6개월 연율:  periods=6, gap_range=(150,210), ppy=2
+      · capex 분기 연율: periods=1, gap_range=(80,100),  ppy=4
+    """
+    from datetime import datetime as _dt
+    if len(observations) <= periods:
+        return None
+    d_new, v_new = observations[0]
+    d_old, v_old = observations[periods]
+    try:
+        gap = (_dt.strptime(d_new[:10], "%Y-%m-%d")
+               - _dt.strptime(d_old[:10], "%Y-%m-%d")).days
+    except (ValueError, TypeError):
+        return None
+    lo, hi = gap_range
+    if not (lo <= gap <= hi) or v_old <= 0 or v_new <= 0:
+        return None
+    return round(((v_new / v_old) ** ppy - 1) * 100, 2)
+
+
 def fetch_one(series_id: str, limit: int = 1) -> float | None:
     """
     FRED API에서 단일 시리즈 최신값을 가져옵니다.
