@@ -181,6 +181,18 @@ def _build_system_context() -> str:
             f"QLD 상한 {(bub.get('qld_max') or 0)*100:.0f}%"
         )
 
+    # Type 2 선행 모니터 (유동성·AI capex — 정보성, 격발 미연결)
+    try:
+        from analyzers.liquidity_capex import assess_liquidity_capex
+        _lc = assess_liquidity_capex()
+        parts.append(
+            f"[유동성·capex(정보성)] 유동성모멘텀={_lc['liquidity']['label']} / "
+            f"반도체리더십={_lc['semi']['label']}(1층) / "
+            f"실물capex={_lc['capex']['label']}(2층 분기) / "
+            f"Type2 선행경보={_lc['type2_lead']['label']} — {_lc['type2_lead']['reason']}")
+    except Exception:
+        pass
+
     # 액션 아이템
     ai = r.get("action_items", [])
     if ai:

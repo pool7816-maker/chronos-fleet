@@ -672,6 +672,29 @@ def _render_phase13_panel(regime: dict):
         else:
             st.caption(f"VIX+MOVE 동시방어: {vm.get('label', '—')}")
 
+    # ── Type 2 선행 모니터 (유동성·민간 AI capex — 정보성, 격발 미연결) ──
+    # 시장(1층 nowcast: SOXX/SPY) vs 실물(2층 분기 후행: FRED capex) 괴리 + 집중도.
+    try:
+        from analyzers.liquidity_capex import assess_liquidity_capex
+        _lc = assess_liquidity_capex()
+        _t2 = _lc["type2_lead"]
+        _emoji = {"경계": "🔴", "관찰": "🟡", "없음": "🟢"}.get(_t2["label"], "⚪")
+        with st.expander(f"🛰️ Type 2 선행 모니터 (유동성·AI capex) — {_emoji} {_t2['label']}",
+                         expanded=False):
+            st.caption("정보성 · 격발 미연결 — 시장(1층 nowcast) vs 실물(2층 분기 후행) 괴리 + 집중도")
+            _liq, _semi, _cap = _lc["liquidity"], _lc["semi"], _lc["capex"]
+            _asof = f" · as-of {_cap['asof']}(분기 후행)" if _cap.get("asof") else ""
+            st.markdown(
+                f"- **유동성 모멘텀**: {_liq['label']} · {_liq['reason']}\n"
+                f"- **반도체 리더십**(1층 시장): {_semi['label']} · {_semi['reason']}\n"
+                f"- **실물 capex 확인**(2층 분기): {_cap['label']} · {_cap['reason']}{_asof}\n"
+                f"- **Type 2 선행경보**: {_emoji} {_t2['label']} — {_t2['reason']}")
+            if _t2["label"] == "경계":
+                st.warning("⚠️ 시장·실물·집중 3중 확인 — AI-capex 피로 가능. "
+                           "백테(Phase 3) 전이라 정보성 관찰만(매매 격발 X).")
+    except Exception as _elc:
+        st.caption(f"Type 2 선행 모니터 — 산출 보류 ({_elc})")
+
 
 def _render_accumulation_panel(regime: dict):
     """💰 §2-A Step 1 70/30 분산 적립 지시서 (Phase 13에서 분리 — v2026.06.12)."""
