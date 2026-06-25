@@ -60,6 +60,22 @@ def test_capex_yoy_rejects_bad_gap():
 
 
 # ── M2 임펄스 산식(현 YoY − 3M 전 YoY) — 평활 가속/감속 ──────────
+def test_monthly_change_pct_month_anchored():
+    # 현재월 중복 append off-by-one 차단 — 월-앵커로 정확한 N개월 전 월말 비교
+    import sqlite3
+    from datetime import date
+    from collect_all import _monthly_change_pct
+    c = sqlite3.connect(":memory:")
+    c.execute("CREATE TABLE market_indicators(date TEXT, keyword TEXT, value REAL)")
+    for d, v in [("2025-12-31", 0.44), ("2026-03-31", 0.50), ("2026-06-26", 0.84)]:
+        c.execute("INSERT INTO market_indicators VALUES(?,?,?)", (d, "K", v))
+    ref = date(2026, 6, 26)
+    assert _monthly_change_pct(c, "K", 0.84, 3, _today=ref) == round((0.84 / 0.50 - 1) * 100, 2)
+    assert _monthly_change_pct(c, "K", 0.84, 6, _today=ref) == round((0.84 / 0.44 - 1) * 100, 2)
+    assert _monthly_change_pct(c, "K", 0.84, 99, _today=ref) is None   # 결측월
+    assert _monthly_change_pct(c, "K", 0.0, 3, _today=ref) is None     # 0 현재값
+
+
 def test_m2_impulse_arithmetic():
     # collect_all 인라인 산식 재현: yoy 최신순에서 [0]−[3]
     yoy = [("2026-06", 5.0), ("2026-05", 4.6), ("2026-04", 4.3), ("2026-03", 4.0)]

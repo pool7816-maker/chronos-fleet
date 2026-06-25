@@ -325,6 +325,33 @@ def _backfill_missing_days(missing_dates: list[str]) -> int:
     return saved
 
 
+def _monthly_change_pct(con, keyword: str, current_val: float, months: int,
+                        _today=None) -> float | None:
+    """현재값 대비 `months`개월 전 '그 달 마지막값' 변화율(%). 월-앵커.
+
+    현재 월 값을 append 하다 중복돼 윈도우가 한 칸 짧아지던 off-by-one 차단.
+    Python 월 산술(SQLite '-N months' 의 월말 오버플로 회피). _today 는 테스트 주입용.
+    """
+    from datetime import date as _date
+    t = _today or _date.today()
+    mo = t.month - months
+    y = t.year
+    while mo <= 0:
+        mo += 12
+        y -= 1
+    ym = f"{y:04d}-{mo:02d}"
+    try:
+        row = con.execute(
+            "SELECT value FROM market_indicators WHERE keyword=? AND value IS NOT NULL "
+            "AND strftime('%Y-%m', date)=? ORDER BY date DESC LIMIT 1",
+            (keyword, ym)).fetchone()
+    except Exception:
+        return None
+    if not row or not row[0] or row[0] <= 0 or current_val <= 0:
+        return None
+    return round((current_val / row[0] - 1) * 100, 2)
+
+
 def collect_all(save_to_db: bool = True) -> dict:
     """전체 지표 수집·저장 (CLI/Streamlit 공용 진입점).
 
@@ -477,14 +504,16 @@ def _collect_all_body(save_to_db: bool, today: str, _cr: "CollectResult") -> dic
         soxx_spy = round(soxx_p / spy_p, 4)
         yahoo_data["SOXX_SPY_RATIO"] = {"price": soxx_spy, "daily": None}
         try:
-            from analyzers.bubble_zscore import _get_monthly_history
-            _sx_ext = list(_get_monthly_history("SOXX_SPY_RATIO", max_months=9))
-            if not _sx_ext or _sx_ext[-1] != soxx_spy:
-                _sx_ext.append(soxx_spy)   # 현재 월 값 합류 (RSP_SPY 와 동일 패턴)
-            for _lbl, _n in (("SOXX_SPY_3M_CHANGE", 4), ("SOXX_SPY_6M_CHANGE", 7)):
-                if len(_sx_ext) >= _n and _sx_ext[-_n] > 0:
-                    _chg = round((_sx_ext[-1] / _sx_ext[-_n] - 1) * 100, 2)
-                    yahoo_data[_lbl] = {"price": _chg, "daily": None}
+            # v2026.06.26: 월-앵커 변화율(현재 월 중복 append 로 윈도우가 한 칸 짧아지던
+            #  off-by-one 차단 — SOXX 처럼 빠른 비율에서 노출됨). 현재값=live soxx_spy.
+            _con = get_connection()
+            try:
+                for _lbl, _m in (("SOXX_SPY_3M_CHANGE", 3), ("SOXX_SPY_6M_CHANGE", 6)):
+                    _chg = _monthly_change_pct(_con, "SOXX_SPY_RATIO", soxx_spy, _m)
+                    if _chg is not None:
+                        yahoo_data[_lbl] = {"price": _chg, "daily": None}
+            finally:
+                _con.close()
             print(f"  SOXX/SPY 비율 {soxx_spy} "
                   f"(3M {yahoo_data.get('SOXX_SPY_3M_CHANGE', {}).get('price')} / "
                   f"6M {yahoo_data.get('SOXX_SPY_6M_CHANGE', {}).get('price')})")
