@@ -2066,6 +2066,19 @@ with tab_now:
                 f"TLT 1M: **{tlt_txt}** | "
                 f"RSSB: **{cur_rssb:.1f}%** → 목표 **{tgt_rssb:.0f}%**"
             )
+            # ── M3-lite: ^MOVE stale/미수집 시 거친 추정(정보성·격발 부적합) ──
+            # 백테상 트리거 부적합(MOVE≥115 적중 0.53) → 격발엔 안 쓰고 '깜깜이' 방지 참고만.
+            _dq = regime.get("data_quality") or {}
+            _move_bad = any("MOVE" in s for s in
+                            (_dq.get("stale_critical", []) + (_dq.get("flatlined") or [])))
+            if _move_bad:
+                try:
+                    from analyzers.bond_vol_proxy import estimate_bond_vol
+                    _bv = estimate_bond_vol()
+                    if _bv:
+                        st.caption(f"⚠️ ^MOVE 수집 불안정 — {_bv['label']}")
+                except Exception:
+                    pass
             # 밴드 게이지 (0~160 범위 시각화)
             if move_val is not None:
                 progress_pct = min(1.0, max(0.0, move_val / 160.0))
