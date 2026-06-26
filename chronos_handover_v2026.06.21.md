@@ -4416,6 +4416,47 @@ regime holdings 매일 신선.
   SKEW/TLT/PC_EQUITY/QQQ_SPY_30D 동결 → 🟡 degraded.
 
 ---
+
+## 46. 유동성·민간 capex 모니터 + ^MOVE 강건화 (v2026.06.26)
+
+> 발단: MV=PY 유동성 논의 + "2026 유동성 엔진이 공공(연준)→민간(빅테크 AI capex)으로
+> 이동"이라는 사령관 관찰. 회의적 1차 필터로 **MV=PY 룰화는 기각**(항등식·후행), 단
+> *측정 가능한 모멘텀 + capex 엔진 특성화*는 정보성 가치 → 헌법(수집→정보성→백테→룰화)대로
+> 구현. 동시에 ^MOVE 만성 불안정을 M1~M3-lite 로 처리. pytest 458.
+
+### 46.1 유동성·Type 2 선행 모니터 (L1 수집 / L2 정보성)
+- **L1 derived**(`collect_all`·`collectors/fred.annualized_change`): M2_YOY / M2_6M_ANN /
+  M2_YOY_IMPULSE_3M(3M 평활 가속·감속) — M2SL 빈칸("YoY 후속") 채움. SOXX_SPY_RATIO +
+  3M/6M_CHANGE(반도체 리더십 — 1층 시장). CAPEX_INFO_EQUIP_SW(FRED **A679RC1Q027SBEA** 명목)
+  YoY(4분기 lag)/QoQ_ann(2층 실물·분기 후행). ⚠️명목이라 인플레 배경 대조.
+- **L2 라벨러**(`analyzers/liquidity_capex.py`, streamlit-free·매매 미연결): 유동성모멘텀
+  (가속/감속/혼조) · 반도체리더십(강화/약화/피로/축적중) · 실물capex(확장/둔화/미확인 +asof) ·
+  **Type2 선행경보(없음/관찰/경계 — 괴리 매트릭스: 시장×실물×집중, 실물 후행 비대칭 반영)**.
+  거처: Crisis Type 패널 인접 expander + 09_ask AI 컨텍스트.
+- **off-by-one 수정**(`_monthly_change_pct` 월-앵커): SOXX 백필이 노출한 현재월 중복 append
+  버그(3M이 실제 2M였음) 교정. SOXX 실값 3M+66%/6M+90%(반도체 극단 리딩 — capex +18.7% 정합).
+- **백필**(`backfill_indicator_history` SOXX_SPY_RATIO 2001~, INSERT OR IGNORE): 반도체
+  리더십 즉시 가용(수개월 대기 불필요).
+
+### 46.2 백테 결론 (헌법 — 정보성에서 검증)
+- **Type 2 모니터**(`backtest_type2_monitor.py` 2001~2026, 시장 1층): 경계 후 2~3개월
+  −7% QQQ 드로다운 **~45%(lift~2)**, horizon 단조 강화(노이즈 아님 입증). **단 군집·소수
+  에피소드·정밀도 부족 → 룰화 부적합, 정보성 유지**(라벨에 검증 캡션 박제). 관찰=무신호(lift<1).
+- **^MOVE 프록시**(`backtest_move_proxy.py` 2002~): ^TNX 실현변동성 r=0.83이나 **MOVE≥115
+  적중 0.53(동전던지기) → 트리거 부적합 기각**(STLFSI4 패턴). M3-lite 정보성 추정만.
+
+### 46.3 ^MOVE 강건화 (M1~M3-lite)
+- **M1**(`collectors/yahoo`): 재시도 3회 + **stale-as-fresh 금지**(소스 종가일 >3영업일
+  지연이면 저장 스킵 → critical 날짜게이트 정상 blocked). 만성 ^MOVE 깜깜이를 정직하게.
+- **M2**: 백테로 프록시 트리거 부적합 판명(위).
+- **M3-lite**(`analyzers/bond_vol_proxy`): ^MOVE 깜깜이 시 ^TNX 실현변동성으로 거친 추정
+  (평온/주의/높음 — 격발 부적합·참고). 트리거(§4-3/밴드)는 ^MOVE 신선 시만.
+
+### 46.4 경계 (불변)
+- 전부 **정보성 — 매매 격발 미연결**(백테 미통과 시 룰화 안 함). §2 본문 미편집.
+- 4분면에 유동성 축 신설 금지(이중계상). 명목 capex 발표지연(빈티지)은 정밀 백테 시 필수.
+
+---
 *이 문서를 새 대화창에 첨부하면 바로 이어서 작업할 수 있습니다.*
 *GitHub: https://github.com/pool7816-maker/chronos-fleet*
 *v2026.06.16 — §39 추가: 인플레 축 21-④b 룰화(r −0.12→+0.85) + 고정 임계 적응형/재보정(SKEW_BRAKE 155/144·§4-2 150·B1 롤링분위수) + health_check 표류 자동감지 + 22-A STLFSI4 정보성(③ 골든보류 백테 기각) + 18-④ ICSA 폐기 + 22-B 노동복합 정보성(백테→단독룰화 부적합). pytest 263. §2 본문(§2-B/§4-2 SKEW 임계 2건) 교체는 사용자 직접 수행 — §39.8 참조.*
@@ -4427,4 +4468,5 @@ regime holdings 매일 신선.
 *v2026.06.21 — §43.5 추가: 보유 기준점 P2(build_positions checkpoint 통합 — 보유·평단 교정·이전 over_sell superseded) + 04/05 패널 일관성 ①②③(세금 T2 통일·over_sell 승인존중·자릿수) + 캡션 가독성. pytest 384.*
 *v2026.06.22 — §44 추가: Cascade 내성 N1~N5 — "단일 결측/오염→전체붕괴" 차단. fail-closed 3등급 계약(읽기경계 finite sanitize[numeric_utils 신설] / period_snapshot 발행차단+함대 complete-day / judge fail-closed[6종 보수기본값·BUY-SELL 제거·권위저장거부] / collect 종료금지[CollectionFatalError]+항상 run log+aux→regime 의존 / 적대적 종단 봉쇄). 정상 입력 동작 불변(골든 회귀 0). pytest 411. 설계 docs/CASCADE_HARDENING_DESIGN.md.*
 *v2026.06.25 — §45 추가: 신선도 게이트 강화(MOVE 사건 전수 차단). MOVE=^MOVE yfinance 상류 stale 진단(코드 버그 아님) + 소스 종가일 경고 / 실질금리 라벨 파생vsTIPS 구분 / WTI CL=F 롤 주의 / VIX3M(^독점지수) critical 편입 + PC_EQUITY·QQQ_SPY_30D flatline + critical 동결→blocked 격상. data_quality 순수 정보성(룰 무변경). 전수 감사로 형제 갭 일괄. pytest 419.*
+*v2026.06.26 — §46 추가: 유동성·민간 capex 모니터(L1 derived M2임펄스/SOXX_SPY/A679 capex + L2 라벨러 Type2 선행경보 괴리매트릭스) + SOXX 백필·off-by-one 월앵커 + ^MOVE 강건화 M1(재시도+stale스킵)~M3-lite(거친추정). 백테: Type2 경계 lift~2(정보성 유효·룰화 부적합) / MOVE 프록시 적중 0.53(트리거 기각). 전부 정보성·격발 미연결. pytest 458.*
 *매일 09:00 + 15:00 KST 자동 가동 + AtLogOn 5분 지연 (Google Drive 동기화 대기).*

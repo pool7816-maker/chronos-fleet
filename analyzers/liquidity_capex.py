@@ -70,6 +70,15 @@ def _label_capex(yoy, qoq_ann):
     return "둔화", f"capex YoY {yoy:+.1f}% (약함)"
 
 
+# 백테(backtest_type2_monitor, 2001~2026, 시장 1층) 검증 맥락 — 과신/무시 방지 정보성.
+# 경계: horizon 단조 lift(1mo 약→3mo 강), -7%/3mo 시 사건률 ~45%(lift~2). 관찰: lift<1 무신호.
+_T2_CALIB = {
+    "경계": "백테(2001~): 경계 후 2~3개월 −7% 드로다운 ~45%(lift~2) · 군집·소수라 룰화 부적합·정보성",
+    "관찰": "백테: 예측력 낮음(lift<1) — 경계만 신뢰",
+    "없음": "",
+}
+
+
 def _type2_lead(semi_label, capex_label, bubble_z, qqq_spy_30d):
     """괴리 매트릭스(시장 1층 × 실물 2층 × 집중) → 없음/관찰/경계.
 
@@ -124,5 +133,6 @@ def assess_liquidity_capex(con=None) -> dict:
         "capex":      {"label": cap_l, "reason": cap_r,
                        "yoy": cx_yoy, "qoq_ann": cx_qoq, "asof": cx_asof},
         "type2_lead": {"label": t2_l, "reason": t2_r,
+                       "calib": _T2_CALIB.get(t2_l, ""),
                        "bubble_z": bubble_z, "qqq_spy_30d": qqq_spy_30d},
     }

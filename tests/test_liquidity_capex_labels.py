@@ -79,7 +79,15 @@ def test_type2_alert_full_combo(temp_db):
     # 시장 피로 + 실물 둔화 + 집중 고점 → 경계(확정 피로)
     _seed(temp_db, BUBBLE_Z=0.70, SOXX_SPY_3M_CHANGE=-3.0, SOXX_SPY_6M_CHANGE=-2.0,
           CAPEX_INFO_EQUIP_SW_YOY=-2.0, QQQ_SPY_30D_CHANGE=-4.0)
-    assert lc.assess_liquidity_capex()["type2_lead"]["label"] == "경계"
+    out = lc.assess_liquidity_capex()["type2_lead"]
+    assert out["label"] == "경계"
+    assert "백테" in out["calib"]                  # 검증 맥락 캡션
+
+
+def test_type2_calib_present_per_label(temp_db):
+    # 없음/관찰/경계 각 라벨에 calib 키 존재(없음은 빈 문자열)
+    _seed(temp_db, BUBBLE_Z=0.10)                  # 집중 정상 → 없음
+    assert lc.assess_liquidity_capex()["type2_lead"]["calib"] == ""
 
 
 def test_type2_watch_real_leads_market_lags(temp_db):

@@ -189,7 +189,8 @@ def _build_system_context() -> str:
             f"[유동성·capex(정보성)] 유동성모멘텀={_lc['liquidity']['label']} / "
             f"반도체리더십={_lc['semi']['label']}(1층) / "
             f"실물capex={_lc['capex']['label']}(2층 분기) / "
-            f"Type2 선행경보={_lc['type2_lead']['label']} — {_lc['type2_lead']['reason']}")
+            f"Type2 선행경보={_lc['type2_lead']['label']} — {_lc['type2_lead']['reason']}"
+            + (f" [{_lc['type2_lead']['calib']}]" if _lc['type2_lead'].get('calib') else ""))
     except Exception:
         pass
 
