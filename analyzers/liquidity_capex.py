@@ -22,6 +22,7 @@ M2_IMPULSE_ACCEL = 0.3      # 임펄스 > +0.3 → 가속 / < −0.3 → 감속 
 CAPEX_EXPAND_YOY = 3.0      # 실물 capex YoY > 3% → 확장(인플레 감안 보수)
 BUBBLE_HIGH_Z = 0.39       # 거품 Z ≥ 0.39(주의) → 집중 고점권(NDX/SPY 포함)
 QQQ_SPY_WEAK = 0.0         # QQQ/SPY 30d < 0 → 빅테크 약화
+CAPEX_STALE_DAYS = 210     # 분기+발표지연 정상 ~180d → 초과(>210)면 관측 노후(발표지연/중단 가능)
 
 
 def _latest(con, keyword):
@@ -70,10 +71,13 @@ def _label_capex(yoy, qoq_ann):
     return "둔화", f"capex YoY {yoy:+.1f}% (약함)"
 
 
-# 백테(backtest_type2_monitor, 2001~2026, 시장 1층) 검증 맥락 — 과신/무시 방지 정보성.
-# 경계: horizon 단조 lift(1mo 약→3mo 강), -7%/3mo 시 사건률 ~45%(lift~2). 관찰: lift<1 무신호.
+# 백테(backtest_type2_monitor) 검증 맥락 — 과신/무시 방지 정보성.
+# ⚠️ 백테는 **시장 1층 근사**(집중고점=QQQ/SPY 분위수 + SOXX/SPY 피로, capex 2층 제외)이고
+#    드로다운은 **월말 종가 기준** forward downside(일중 MDD 아님). 운영 '경계'는 +실물capex
+#    3중이라 더 엄격 → 백테 수치는 상한 근사. horizon 단조 lift(1mo 약→3mo 강), -7%/3mo ~45%(lift~2).
 _T2_CALIB = {
-    "경계": "백테(2001~): 경계 후 2~3개월 −7% 드로다운 ~45%(lift~2) · 군집·소수라 룰화 부적합·정보성",
+    "경계": ("백테(시장 1층 근사·월말종가, 2001~): 집중고점+반도체피로 후 2~3개월 −7% "
+            "드로다운 ~45%(lift~2). 운영 경계는 +실물capex 확인이라 더 엄격 · 정보성·룰화 부적합"),
     "관찰": "백테: 예측력 낮음(lift<1) — 경계만 신뢰",
     "없음": "",
 }
@@ -123,6 +127,16 @@ def assess_liquidity_capex(con=None) -> dict:
     liq_l, liq_r = _label_liquidity(impulse, m2_yoy, ann6)
     semi_l, semi_r = _label_semi(chg_3m, chg_6m)
     cap_l, cap_r = _label_capex(cx_yoy, cx_qoq)
+    # P3: capex 관측 노후(>210일 — 분기+발표지연 정상치 초과) → 미확인 강등(신선도 철학 정합)
+    if cx_asof:
+        from datetime import date as _date
+        try:
+            _age = (_date.today() - _date.fromisoformat(cx_asof)).days
+            if _age > CAPEX_STALE_DAYS:
+                cap_l = "미확인"
+                cap_r = f"capex 관측 오래됨({cx_asof}, {_age}일 — 발표 지연/중단 가능)"
+        except (ValueError, TypeError):
+            pass
     t2_l, t2_r = _type2_lead(semi_l, cap_l, bubble_z, qqq_spy_30d)
 
     return {

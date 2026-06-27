@@ -634,7 +634,8 @@ def _collect_all_body(save_to_db: bool, today: str, _cr: "CollectResult") -> dic
             print(f"  {kw_d}: {ser[0][1]:+.2f} (이력 {len(ser)}점)")
 
         # ── 유동성 모멘텀 (M2 임펄스) — Phase L1 정보성 (격발 미연결) ──
-        # M2_YOY + M2_6M_ANN(6개월 연율) + M2_YOY_IMPULSE_3M(가속/감속, 3M 평활).
+        # M2_YOY + M2_6M_ANN(6개월 연율) + M2_YOY_IMPULSE_3M(= 현 YoY − 3개월 전 YoY,
+        # 즉 '3개월 변화'. 가속/감속 부호. 평활 아님 — 단순 3개월 차).
         try:
             from collectors.fred import annualized_change
             _m2 = fetch_observations(_series_of.get("M2SL", "M2SL"), limit=26)

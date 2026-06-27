@@ -60,6 +60,15 @@ def test_capex_unavailable(temp_db):
     assert lc.assess_liquidity_capex()["capex"]["label"] == "미확인"
 
 
+def test_capex_stale_observation_downgraded(temp_db):
+    # P3: 관측이 >210일 오래되면 미확인 강등(발표 지연/중단)
+    from datetime import date, timedelta
+    old = (date.today() - timedelta(days=240)).isoformat()
+    temp_db.add_indicator("CAPEX_INFO_EQUIP_SW_YOY", 18.0, old)
+    out = lc.assess_liquidity_capex()["capex"]
+    assert out["label"] == "미확인" and "오래됨" in out["reason"]
+
+
 # ── Type 2 선행경보 (괴리 매트릭스) ─────────────────────────────
 def test_type2_none_when_concentration_normal(temp_db):
     # 집중 정상(거품 낮음) → 시장이 꺾여도 경보 없음

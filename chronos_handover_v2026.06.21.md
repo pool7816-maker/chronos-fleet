@@ -4426,7 +4426,7 @@ regime holdings 매일 신선.
 
 ### 46.1 유동성·Type 2 선행 모니터 (L1 수집 / L2 정보성)
 - **L1 derived**(`collect_all`·`collectors/fred.annualized_change`): M2_YOY / M2_6M_ANN /
-  M2_YOY_IMPULSE_3M(3M 평활 가속·감속) — M2SL 빈칸("YoY 후속") 채움. SOXX_SPY_RATIO +
+  M2_YOY_IMPULSE_3M(= 현 YoY − 3개월 전 YoY, '3개월 변화'·평활 아님) — M2SL 빈칸 채움. SOXX_SPY_RATIO +
   3M/6M_CHANGE(반도체 리더십 — 1층 시장). CAPEX_INFO_EQUIP_SW(FRED **A679RC1Q027SBEA** 명목)
   YoY(4분기 lag)/QoQ_ann(2층 실물·분기 후행). ⚠️명목이라 인플레 배경 대조.
 - **L2 라벨러**(`analyzers/liquidity_capex.py`, streamlit-free·매매 미연결): 유동성모멘텀
@@ -4439,9 +4439,11 @@ regime holdings 매일 신선.
   리더십 즉시 가용(수개월 대기 불필요).
 
 ### 46.2 백테 결론 (헌법 — 정보성에서 검증)
-- **Type 2 모니터**(`backtest_type2_monitor.py` 2001~2026, 시장 1층): 경계 후 2~3개월
-  −7% QQQ 드로다운 **~45%(lift~2)**, horizon 단조 강화(노이즈 아님 입증). **단 군집·소수
-  에피소드·정밀도 부족 → 룰화 부적합, 정보성 유지**(라벨에 검증 캡션 박제). 관찰=무신호(lift<1).
+- **Type 2 모니터**(`backtest_type2_monitor.py` 2001~2026, **시장 1층 근사·월말종가 기준**):
+  집중고점(QQQ/SPY 분위수)+반도체피로 후 2~3개월 −7% QQQ 드로다운 **~45%(lift~2)**, horizon
+  단조 강화(노이즈 아님 입증). ⚠️ **운영 '경계'는 +실물capex 3중이라 더 엄격 → 백테는 상한
+  근사**. 일중 MDD 아닌 월말종가 forward downside(과소측정 가능). **군집·소수 에피소드·정밀도
+  부족 → 룰화 부적합, 정보성 유지**. 관찰=무신호(lift<1). (정밀화: 운영 라벨 그대로 daily MDD 백테 — 후속)
 - **^MOVE 프록시**(`backtest_move_proxy.py` 2002~): ^TNX 실현변동성 r=0.83이나 **MOVE≥115
   적중 0.53(동전던지기) → 트리거 부적합 기각**(STLFSI4 패턴). M3-lite 정보성 추정만.
 
