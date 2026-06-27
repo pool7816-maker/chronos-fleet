@@ -691,9 +691,8 @@ def _render_phase13_panel(regime: dict):
                 f"- **Type 2 선행경보**: {_emoji} {_t2['label']} — {_t2['reason']}"
                 + (f"\n  · {_t2['calib']}" if _t2.get("calib") else ""))
             if _t2["label"] == "경계":
-                st.warning("⚠️ 시장·실물·집중 3중 확인 — AI-capex 피로 가능. "
-                           "참고: 시장 1층 근사·월말종가 백테 2~3개월 −7% 드로다운 ~45%(lift~2) — "
-                           "운영 경계는 더 엄격. 정보성 관찰만(매매 격발 X).")
+                st.warning("⚠️ 시장·실물·집중 3중 확인 — AI-capex 피로 가능. 정보성 관찰만(매매 격발 X)."
+                           + (f"\n\n{_t2['calib']}" if _t2.get("calib") else ""))
     except Exception as _elc:
         st.caption(f"Type 2 선행 모니터 — 산출 보류 ({_elc})")
 

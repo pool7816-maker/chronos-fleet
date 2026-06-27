@@ -255,9 +255,14 @@ _CAD_DAILY_KW = {
     "HY_IG_SPREAD", "REAL_RATE", "COPPER_GOLD_RATIO", "NDX_SPY_RATIO",
     "RSP_SPY_RATIO", "VIX_TERM_RATIO", "USDKRW_ZSCORE", "ERP",
     "SP500_EARNINGS_YIELD", "QQQ_SPY_30D_CHANGE",
+    # v2026.06.27 L1 — 반도체 리더십(일간 Yahoo derived): 죽은 ratio 조기 적발
+    "SOXX_SPY_RATIO", "SOXX_SPY_3M_CHANGE", "SOXX_SPY_6M_CHANGE",
 }
 _CAD_WEEKLY_KW = {"ICSA", "NFCI_LEVERAGE", "CONT_CLAIMS", "INDEED_POSTINGS"}
-_CAD_QUARTER_KW = {"GDP", "NCBEILQ027S", "BUFFETT_INDICATOR"}
+# v2026.06.27 L1 — capex(분기 FRED): 분기 내 값 동결은 정상 → 분기 cadence
+_CAD_QUARTER_KW = {"GDP", "NCBEILQ027S", "BUFFETT_INDICATOR",
+                   "CAPEX_INFO_EQUIP_SW", "CAPEX_INFO_EQUIP_SW_YOY",
+                   "CAPEX_INFO_EQUIP_SW_QOQ_ANN"}
 # 그 외(월간 FRED + derived + 수동 서베이)는 기본 MONTHLY
 
 
@@ -440,6 +445,11 @@ _FRED_CADENCE_OVERRIDE = {
     #  소비심리/M2 가 해당. 90일 ≈ 2개월치 누락은 잡고 정상 랙은 통과.)
     "PCE": 95, "JOLTS_OPENINGS": 95, "CFNAI": 95,
     "RSAFS": 95, "UMCSENT": 95, "M2SL": 95,
+    # v2026.06.27 L1 — capex(BEA 분기, 발표 랙 ~1분기): GDP 계열과 동일 200일.
+    "CAPEX_INFO_EQUIP_SW": 200, "CAPEX_INFO_EQUIP_SW_YOY": 200,
+    "CAPEX_INFO_EQUIP_SW_QOQ_ANN": 200,
+    # M2 derived(월간) — M2SL 과 동일 95일.
+    "M2_YOY": 95, "M2_6M_ANN": 95, "M2_YOY_IMPULSE_3M": 95,
 }
 
 

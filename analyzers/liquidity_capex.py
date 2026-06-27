@@ -25,12 +25,22 @@ QQQ_SPY_WEAK = 0.0         # QQQ/SPY 30d < 0 → 빅테크 약화
 CAPEX_STALE_DAYS = 210     # 분기+발표지연 정상 ~180d → 초과(>210)면 관측 노후(발표지연/중단 가능)
 
 
-def _latest(con, keyword):
-    """market_indicators 최신 (value, date). 비유한·없음 → (None, date|None)."""
-    row = con.execute(
-        "SELECT value, date FROM market_indicators "
-        "WHERE keyword=? AND value IS NOT NULL ORDER BY date DESC LIMIT 1",
-        (keyword,)).fetchone()
+def _latest(con, keyword, min_age_days=0):
+    """market_indicators 최신 (value, date). 비유한·없음 → (None, date|None).
+
+    min_age_days>0: 최근 수집일 duplicate 를 제외하고 그만큼 오래된 행만 — 분기 FRED
+    (capex)는 수집일에도 중복 저장돼 최신날짜가 '수집일'이 되는 것 차단 → 실제 관측일 표시.
+    """
+    if min_age_days:
+        row = con.execute(
+            "SELECT value, date FROM market_indicators WHERE keyword=? AND value IS NOT NULL "
+            "AND date <= date('now', ?) ORDER BY date DESC LIMIT 1",
+            (keyword, f"-{min_age_days} days")).fetchone()
+    else:
+        row = con.execute(
+            "SELECT value, date FROM market_indicators "
+            "WHERE keyword=? AND value IS NOT NULL ORDER BY date DESC LIMIT 1",
+            (keyword,)).fetchone()
     if not row:
         return None, None
     return finite_or_none(row[0]), row[1]
@@ -116,7 +126,8 @@ def assess_liquidity_capex(con=None) -> dict:
         ann6, _ = _latest(con, "M2_6M_ANN")
         chg_3m, _ = _latest(con, "SOXX_SPY_3M_CHANGE")
         chg_6m, _ = _latest(con, "SOXX_SPY_6M_CHANGE")
-        cx_yoy, cx_asof = _latest(con, "CAPEX_INFO_EQUIP_SW_YOY")
+        # capex(분기): 수집일 duplicate 제외 → 실제 FRED 관측일(분기말)을 asof 로.
+        cx_yoy, cx_asof = _latest(con, "CAPEX_INFO_EQUIP_SW_YOY", min_age_days=35)
         cx_qoq, _ = _latest(con, "CAPEX_INFO_EQUIP_SW_QOQ_ANN")
         bubble_z, _ = _latest(con, "BUBBLE_Z")
         qqq_spy_30d, _ = _latest(con, "QQQ_SPY_30D_CHANGE")

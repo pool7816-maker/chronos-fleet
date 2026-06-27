@@ -8,8 +8,15 @@ from analyzers import liquidity_capex as lc
 
 
 def _seed(temp_db, **kw):
+    # capex YoY 는 분기 FRED — 실제 관측일(과거)로 시딩(라벨러 min_age=35 가 수집일 dup 제외).
+    from datetime import date, timedelta
+    capex_obs = (date.today() - timedelta(days=100)).isoformat()
     for k, v in kw.items():
-        if v is not None:
+        if v is None:
+            continue
+        if k == "CAPEX_INFO_EQUIP_SW_YOY":
+            temp_db.add_indicator(k, v, capex_obs)
+        else:
             temp_db.add_indicator(k, v)
 
 
@@ -67,6 +74,17 @@ def test_capex_stale_observation_downgraded(temp_db):
     temp_db.add_indicator("CAPEX_INFO_EQUIP_SW_YOY", 18.0, old)
     out = lc.assess_liquidity_capex()["capex"]
     assert out["label"] == "미확인" and "오래됨" in out["reason"]
+
+
+def test_capex_asof_excludes_collection_dup(temp_db):
+    # P1a: 수집일 dup 가 있어도 asof 는 실제 FRED 관측일(분기말)을 가리켜야
+    from datetime import date, timedelta
+    obs = (date.today() - timedelta(days=100)).isoformat()
+    temp_db.add_indicator("CAPEX_INFO_EQUIP_SW_YOY", 18.0, obs)   # 실제 관측일
+    temp_db.add_indicator("CAPEX_INFO_EQUIP_SW_YOY", 18.0)        # 오늘 수집 dup
+    out = lc.assess_liquidity_capex()["capex"]
+    assert out["asof"] == obs                                     # 오늘 아닌 관측일
+    assert out["label"] == "확장"
 
 
 # ── Type 2 선행경보 (괴리 매트릭스) ─────────────────────────────
