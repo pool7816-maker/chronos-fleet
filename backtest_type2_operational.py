@@ -5,9 +5,10 @@
 # (bubble_z 집중 + SOXX/SPY 피로 + 실물 capex 2층 + QQQ/SPY 30d) 재현하고 **일간 QQQ
 # 경로의 진짜 forward MDD**로 평가. capex 는 발표지연(point-in-time lag) 적용.
 #
-# ⚠️ 정직: bubble_z 이력이 backfill_bubble_5y 로 ~5년뿐 → 윈도 짧고 드로다운 사건 소수
-#    (2022 중심). 통계가 아니라 **사례연구** — 검정력 한계 명시. capex(A679)도 이력 제한.
-#    DB(market_indicators) 의 BUBBLE_Z·CAPEX 이력 + yfinance 일간가 필요 — 로컬 실행.
+# ⚠️ 정직: BUBBLE_Z 합성치 이력은 **실제 DB 길이대로** 판정(backfill_bubble_5y 는 컴포넌트만
+#    채우고 합성치는 매일 forward 만 쌓임 → 현재 ~수개월일 수 있음). 운영 표본 < MIN_MONTHS 면
+#    '검정 불가'로 내림(하드코딩 가정 금지). capex(A679)도 이력 제한. DB(BUBBLE_Z·CAPEX) +
+#    yfinance 일간가 필요 — 로컬 실행.
 #
 # 사용: python -X utf8 backtest_type2_operational.py
 # ══════════════════════════════════════════════════════════════════════
@@ -17,6 +18,7 @@ import sys
 FWD_MONTHS = 2
 EVENT_MDD = -10.0
 CAPEX_LAG_DAYS = 150     # BEA 분기 발표지연 ≈ 분기말+1분기 → point-in-time 가드
+MIN_MONTHS = 24          # 운영 표본 < 24개월이면 '검정 불가'(통계 의미 없음)
 
 
 def asof(series: list[tuple], target: str, lag_days: int = 0):
@@ -153,9 +155,19 @@ def main(argv: list[str]) -> int:
         counts[sig] += 1
         rows.append((sig, daily_forward_mdd(qdates, qqq, anchor_date, horizon_td)))
 
-    res = evaluate(rows)
-    print(f"\n  운영 라벨 표본(bubble_z 가용 월): {sum(counts.values())}")
+    n_sample = sum(counts.values())
+    print(f"\n  운영 라벨 표본(bubble_z 가용 월): {n_sample}")
     print(f"  신호 분포: 없음 {counts['없음']} / 관찰 {counts['관찰']} / 경계 {counts['경계']}")
+
+    # 검정 불가 게이트 — 실제 이력 기준(하드코딩 '~5년' 폐기, 정직)
+    if n_sample < MIN_MONTHS:
+        print(f"\n  ⚠️ **검정 불가** — 운영 표본 {n_sample}개월 < 최소 {MIN_MONTHS} "
+              f"(BUBBLE_Z 이력 {bz[0][0]}~{bz[-1][0]}, {len(bz)}점뿐).")
+        print(f"    → backfill_bubble_5y.py 실행 + BUBBLE_Z 합성치 다년 축적 후 재실행 필요.")
+        print(f"    (현재 최선 증거는 시장 1층 근사 백테 backtest_type2_monitor.py)")
+        return 0
+
+    res = evaluate(rows)
     print(f"  기준선: 향후 {FWD_MONTHS}개월 일간 QQQ MDD ≤ {EVENT_MDD}% "
           f"사건률 {res['base_rate']} (n={res['base_n']})")
     print(f"\n  [신호별 — 사건률 / 평균 향후MDD / 최악 / lift]")
@@ -166,7 +178,7 @@ def main(argv: list[str]) -> int:
                   f"평균MDD {s['avg_fwd_mdd']}% · 최악 {s['worst']}% · **lift {s['lift']}**")
         else:
             print(f"   {sig}: 표본 없음")
-    print(f"\n  ※ bubble_z ~5년 → 사건 소수(검정력 낮음). 통계 아닌 사례연구로 읽을 것.")
+    print(f"\n  ※ BUBBLE_Z 이력 {len(bz)}점({bz[0][0]}~{bz[-1][0]}) — 사건 소수면 사례연구로 읽을 것.")
     print(f"    (정보성 — 룰화 전까지 매매 격발 미연결)")
     return 0
 

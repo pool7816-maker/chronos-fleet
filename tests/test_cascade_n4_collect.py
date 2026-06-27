@@ -16,7 +16,7 @@ def test_body_exception_promoted_to_fatal(monkeypatch):
     def _boom(*a, **k):
         raise RuntimeError("프레임 밖 폭발")
     monkeypatch.setattr(ca, "_collect_all_body", _boom)
-    monkeypatch.setattr(ca, "_write_run_log", lambda t, cr: None)
+    monkeypatch.setattr(ca, "_write_run_log", lambda t, cr, **k: None)
     with pytest.raises(ca.CollectionFatalError):
         ca.collect_all(save_to_db=True)
 
@@ -27,7 +27,7 @@ def test_runlog_always_written_on_fatal(monkeypatch):
     def _boom(*a, **k):
         raise RuntimeError("프레임 밖 폭발")
     monkeypatch.setattr(ca, "_collect_all_body", _boom)
-    monkeypatch.setattr(ca, "_write_run_log", lambda t, cr: captured.update(cr=cr))
+    monkeypatch.setattr(ca, "_write_run_log", lambda t, cr, **k: captured.update(cr=cr))
     with pytest.raises(ca.CollectionFatalError):
         ca.collect_all(save_to_db=True)
     cr = captured["cr"]
@@ -41,7 +41,7 @@ def test_explicit_fatal_preserved_not_double_wrapped(monkeypatch):
     def _fatal(*a, **k):
         raise ca.CollectionFatalError("백업 무결성 실패")
     monkeypatch.setattr(ca, "_collect_all_body", _fatal)
-    monkeypatch.setattr(ca, "_write_run_log", lambda t, cr: captured.update(cr=cr))
+    monkeypatch.setattr(ca, "_write_run_log", lambda t, cr, **k: captured.update(cr=cr))
     with pytest.raises(ca.CollectionFatalError) as ei:
         ca.collect_all(save_to_db=True)
     assert "백업 무결성 실패" in str(ei.value)        # 이중 wrap 아님
@@ -54,7 +54,7 @@ def test_runlog_skipped_when_dry(monkeypatch):
     def _boom(*a, **k):
         raise RuntimeError("x")
     monkeypatch.setattr(ca, "_collect_all_body", _boom)
-    monkeypatch.setattr(ca, "_write_run_log", lambda t, cr: calls.__setitem__("log", calls["log"] + 1))
+    monkeypatch.setattr(ca, "_write_run_log", lambda t, cr, **k: calls.__setitem__("log", calls["log"] + 1))
     with pytest.raises(ca.CollectionFatalError):
         ca.collect_all(save_to_db=False)
     assert calls["log"] == 0
@@ -81,7 +81,7 @@ def test_normal_body_result_passthrough(monkeypatch):
     monkeypatch.setattr(ca, "_collect_all_body",
                         lambda s, t, cr: {"collect_ok": True, "date": t})
     logged = {}
-    monkeypatch.setattr(ca, "_write_run_log", lambda t, cr: logged.update(done=True))
+    monkeypatch.setattr(ca, "_write_run_log", lambda t, cr, **k: logged.update(done=True))
     out = ca.collect_all(save_to_db=True)
     assert out["collect_ok"] is True
     assert logged.get("done") is True

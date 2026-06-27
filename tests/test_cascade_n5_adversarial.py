@@ -86,7 +86,7 @@ def test_cli_vs_streamlit_divergence(monkeypatch):
     def _boom(*a, **k):
         raise RuntimeError("동일 치명")
     monkeypatch.setattr(ca, "_collect_all_body", _boom)
-    monkeypatch.setattr(ca, "_write_run_log", lambda t, cr: None)
+    monkeypatch.setattr(ca, "_write_run_log", lambda t, cr, **k: None)
 
     # CLI 경계: 예외 → exit code 1 (__main__ 계약 재현)
     def _cli_exit():
@@ -111,7 +111,7 @@ def test_collect_all_raises_fatal_not_systemexit(monkeypatch):
     """collect_all 은 SystemExit 가 아닌 CollectionFatalError 만 던진다(Streamlit 보호)."""
     monkeypatch.setattr(ca, "_collect_all_body",
                         lambda *a, **k: (_ for _ in ()).throw(RuntimeError("x")))
-    monkeypatch.setattr(ca, "_write_run_log", lambda t, cr: None)
+    monkeypatch.setattr(ca, "_write_run_log", lambda t, cr, **k: None)
     with pytest.raises(ca.CollectionFatalError):
         ca.collect_all(save_to_db=True)
 
@@ -119,7 +119,7 @@ def test_collect_all_raises_fatal_not_systemexit(monkeypatch):
 # ── 4) fetch 단계(백업 이전·_cr 프레임 밖) 예외도 run log 에 남음 ──
 def test_fetch_stage_failure_still_writes_runlog(temp_db, monkeypatch):
     captured = {}
-    monkeypatch.setattr(ca, "_write_run_log", lambda t, cr: captured.update(cr=cr))
+    monkeypatch.setattr(ca, "_write_run_log", lambda t, cr, **k: captured.update(cr=cr))
 
     def _fetch_boom():
         raise RuntimeError("FRED 수집 폭발(프레임 밖)")

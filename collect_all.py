@@ -85,14 +85,29 @@ class CollectResult:
                        for s in self.stages)
 
 
-def _write_run_log(today: str, result: "CollectResult") -> None:
-    """단계별 결과를 logs/collect_runs/<ts>.json 에 기록 (DB 장애도 남김 — 테이블 보류)."""
+def _write_run_log(today: str, result: "CollectResult",
+                   started_at: str | None = None) -> None:
+    """단계별 결과를 logs/collect_runs/<ts>.json 에 기록 (DB 장애도 남김 — 테이블 보류).
+
+    v2026.06.27: 최상위 관측성 — started_at/finished_at/duration_sec/exit_code 추가
+    (장기 운영에서 '언제 끝났고 얼마나 걸렸나' 추적)."""
     try:
         log_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                                "logs", "collect_runs")
         os.makedirs(log_dir, exist_ok=True)
-        ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+        now = datetime.now()
+        ts = now.strftime("%Y%m%d_%H%M%S")
+        finished_at = now.strftime("%Y-%m-%d %H:%M:%S")
+        dur = None
+        if started_at:
+            try:
+                dur = round((now - datetime.strptime(
+                    started_at, "%Y-%m-%d %H:%M:%S")).total_seconds(), 1)
+            except (ValueError, TypeError):
+                dur = None
         payload = {"date": today, "ok": result.ok,
+                   "started_at": started_at, "finished_at": finished_at,
+                   "duration_sec": dur, "exit_code": 0 if result.ok else 1,
                    "stages": [asdict(s) for s in result.stages]}
         with open(os.path.join(log_dir, f"{ts}.json"), "w", encoding="utf-8") as f:
             json.dump(payload, f, ensure_ascii=False, indent=2)
@@ -367,6 +382,7 @@ def collect_all(save_to_db: bool = True) -> dict:
     """
     kst   = pytz.timezone(TIMEZONE)
     today = datetime.now(kst).strftime("%Y-%m-%d")
+    _started = datetime.now().strftime("%Y-%m-%d %H:%M:%S")   # run log 관측성
     _cr = CollectResult()
     try:
         return _collect_all_body(save_to_db, today, _cr)
@@ -382,7 +398,7 @@ def collect_all(save_to_db: bool = True) -> dict:
         raise CollectionFatalError(str(e)) from e
     finally:
         if save_to_db:
-            _write_run_log(today, _cr)   # N4: 예외 여부와 무관하게 항상 기록
+            _write_run_log(today, _cr, started_at=_started)   # N4: 항상 기록 + 타이밍
 
 
 def _collect_all_body(save_to_db: bool, today: str, _cr: "CollectResult") -> dict:

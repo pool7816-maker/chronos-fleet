@@ -33,7 +33,7 @@ from database import (
     get_connection, save_portfolio_holdings, save_action_log,
     save_trade, create_trade_group, mark_portfolio_snapshot_dirty,
 )
-from config import DB_PATH, PORTFOLIO_TICKERS, TAX_RATE, TAX_DEDUCTION
+from config import PORTFOLIO_TICKERS, TAX_RATE, TAX_DEDUCTION  # DB_PATH 미사용 제거(권위=database.DB_PATH)
 
 # Phase 11: 투자일지/방송아카이브/리뷰결산 모두 pages/08_review_journal.py 로 이동.
 # 관련 상수(BROADCAST_*, VERDICT_*, KIP_TAGS) 와 trade_journal/broadcast_log

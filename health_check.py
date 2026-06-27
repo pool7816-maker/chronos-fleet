@@ -250,7 +250,9 @@ _CADENCE_DAILY, _CADENCE_WEEKLY, _CADENCE_MONTHLY, _CADENCE_QUARTER = 6, 12, 45,
 _CAD_DAILY_KW = {
     "VIX", "VIX3M", "VXN", "MOVE", "TNX", "NDX", "INX", "RUT", "IWM", "AGG",
     "SOXX", "USD/KRW", "DXY", "GLD", "CPER", "TLT", "WTI", "HYG", "SKEW",
-    "PC_EQUITY", "PC_TOTAL", "PC_INDEX", "GRID", "VIX_MA5", "HY_SPREAD",
+    # PC_INDEX 제거(v2026.06.27): put_call_history 에만 있고 market_indicators 미저장 →
+    #  cadence 감시 대상 아님(거짓 WARN). 트리거 입력은 PC_EQUITY 뿐.
+    "PC_EQUITY", "PC_TOTAL", "GRID", "VIX_MA5", "HY_SPREAD",
     "IG_SPREAD", "STLFSI4", "T10Y2Y", "T10YIE", "T5YIE", "DFII10",
     "HY_IG_SPREAD", "REAL_RATE", "COPPER_GOLD_RATIO", "NDX_SPY_RATIO",
     "RSP_SPY_RATIO", "VIX_TERM_RATIO", "USDKRW_ZSCORE", "ERP",
