@@ -4463,6 +4463,25 @@ regime holdings 매일 신선.
 - 전부 **정보성 — 매매 격발 미연결**(백테 미통과 시 룰화 안 함). §2 본문 미편집.
 - 4분면에 유동성 축 신설 금지(이중계상). 명목 capex 발표지연(빈티지)은 정밀 백테 시 필수.
 
+### 46.5 리뷰 경화 (사령관 3회 리뷰 — 정직성·관측성, v2026.06.27)
+- **capex as-of 정직화**(P1, 핵심): collect_all 이 CAPEX_YOY 를 수집일+관측일 둘 다 저장 →
+  라벨러가 수집일을 asof 로 읽어 실제 분기 관측일(2026-01-01)을 가리던 버그.
+  `liquidity_capex._latest(min_age_days=35)` 로 **수집일 dup 제외 → 실제 관측일 표시**.
+  이로써 capex >210일 stale 강등(미확인)도 비로소 작동(기존엔 today 라 age 0).
+- **health_check cadence 배선**(P2): SOXX_SPY_RATIO/3M/6M → daily(죽은 ratio 조기적발),
+  CAPEX_*(raw/YoY/QoQ) → quarterly+FRED override 200일(정상 분기랙 거짓 WARN 방지),
+  M2_* → 95일. PC_INDEX 제거(market_indicators 미저장 — put_call_history 만).
+- **백테 정직화**: 캡션 "시장 1층 근사·월말종가 기준·운영 경계는 더 엄격" 명시(과신 차단,
+  warning 도 calib 재사용). backtest_type2_operational 하드코딩 "~5년" 폐기 → 실제 이력
+  길이 출력 + 표본 < MIN_MONTHS(24) 면 "검정 불가". M2 임펄스 "3M 평활"→"3개월 변화" 정정.
+- **관측성·정합**: collect run log 에 started_at/finished_at/duration_sec/exit_code 추가.
+  04_trades 미사용 config.DB_PATH import 제거(권위=database.DB_PATH 단일).
+
+### 46.6 보류·후속 (의도적)
+- **BUBBLE_Z 합성 백필**: P4 운영 라벨 직접 백테 enabling(현재 합성치 ~2개월뿐). 단 2022
+  단일 사건이라 통계 의미 약함 → bubble_z 다년 축적 후 재시도.
+- **운영 관찰**: capex(+18.7% 강) vs 시장 약화 괴리 초입 — SOXX/SPY 꺾이면 경보 관찰→경계.
+
 ---
 *이 문서를 새 대화창에 첨부하면 바로 이어서 작업할 수 있습니다.*
 *GitHub: https://github.com/pool7816-maker/chronos-fleet*
@@ -4476,4 +4495,5 @@ regime holdings 매일 신선.
 *v2026.06.22 — §44 추가: Cascade 내성 N1~N5 — "단일 결측/오염→전체붕괴" 차단. fail-closed 3등급 계약(읽기경계 finite sanitize[numeric_utils 신설] / period_snapshot 발행차단+함대 complete-day / judge fail-closed[6종 보수기본값·BUY-SELL 제거·권위저장거부] / collect 종료금지[CollectionFatalError]+항상 run log+aux→regime 의존 / 적대적 종단 봉쇄). 정상 입력 동작 불변(골든 회귀 0). pytest 411. 설계 docs/CASCADE_HARDENING_DESIGN.md.*
 *v2026.06.25 — §45 추가: 신선도 게이트 강화(MOVE 사건 전수 차단). MOVE=^MOVE yfinance 상류 stale 진단(코드 버그 아님) + 소스 종가일 경고 / 실질금리 라벨 파생vsTIPS 구분 / WTI CL=F 롤 주의 / VIX3M(^독점지수) critical 편입 + PC_EQUITY·QQQ_SPY_30D flatline + critical 동결→blocked 격상. data_quality 순수 정보성(룰 무변경). 전수 감사로 형제 갭 일괄. pytest 419.*
 *v2026.06.26 — §46 추가: 유동성·민간 capex 모니터(L1 derived M2임펄스/SOXX_SPY/A679 capex + L2 라벨러 Type2 선행경보 괴리매트릭스) + SOXX 백필·off-by-one 월앵커 + ^MOVE 강건화 M1(재시도+stale스킵)~M3-lite(거친추정). 백테: Type2 경계 lift~2(정보성 유효·룰화 부적합) / MOVE 프록시 적중 0.53(트리거 기각). 전부 정보성·격발 미연결. pytest 458.*
+*v2026.06.27 — §46.5/46.6 추가: 사령관 3회 리뷰 경화 — capex as-of 정직화(min_age=35 수집일dup 제외→실제 분기 관측일) + health_check cadence 배선(SOXX daily·capex quarterly 200·M2 95·PC_INDEX 제거) + 백테 정직화(시장1층 근사·월말종가 명시·검정불가 게이트·M2 '3개월 변화') + run log 관측성(started/duration/exit) + DB_PATH 미사용 import 제거. P4 운영 직접 백테=BUBBLE_Z 이력 부족으로 불가(후속). pytest 464.*
 *매일 09:00 + 15:00 KST 자동 가동 + AtLogOn 5분 지연 (Google Drive 동기화 대기).*
