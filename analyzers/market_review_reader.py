@@ -218,6 +218,14 @@ def _candidate_files(folder: str, base_name: str) -> list[str]:
         f_norm = os.path.splitext(f)[0].replace(" ", "").replace("_", "").lower()
         if base_norm in f_norm:
             out.append(os.path.join(folder, f))
+    # v2026.06.27: 같은 기간에 여러 파일(.txt/.docx·수정본·Drive 충돌사본)이 있어도
+    # find_*[0] 이 **가장 최근 수정본**을 읽도록 mtime 내림차순 정렬(최신값 보장).
+    def _mtime(p):
+        try:
+            return os.path.getmtime(p)
+        except OSError:
+            return 0.0
+    out.sort(key=_mtime, reverse=True)
     return out
 
 
