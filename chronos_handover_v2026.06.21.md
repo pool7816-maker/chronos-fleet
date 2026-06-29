@@ -207,7 +207,7 @@ GAS (구글 시트)              Python + Streamlit
         미반영(QLD 같은 고변동 자산에 70% 집중 위험) ② 자산 간 상관 미반영
         (1·2위가 고상관이면 '가짜 분산'). 향후 변동성 역가중 + 상관 페널티로
         진화 예정 (§33 Phase 16 설계 / 데이터 252일 축적 후 백테 검증하고 전환).
-   ※ VIX가 VIX_WEATHER["caution"](현재 25) 이상 시 Step 0·1 즉각 중지
+   ※ VIX가 VIX_WEATHER["caution"](현재 26) 이상 시 Step 0·1 즉각 중지
 ```
 
 #### §2-B. 자본 투사 및 집행 (Capital Projection)
@@ -218,8 +218,8 @@ GAS (구글 시트)              Python + Streamlit
   Heavy  (30% 이상):   6개월 분할 (월 16%)
 
 ⚠️ SKEW 감속 장치 (Medium/Heavy 전용):
-  SKEW ≥ 145 → 해당 월 투입분 50% 축소, 축소분 SGOV 비축
-  SKEW < 130 복귀 시 정상 복귀, 비축분 다음 투입에 합산
+  SKEW ≥ 155 → 해당 월 투입분 50% 축소, 축소분 SGOV 비축
+  SKEW < 144 복귀 시 정상 복귀, 비축분 다음 투입에 합산
   ※ MDD -20% 가속 진입 옵션 발동 시 SKEW 감속 즉시 무효화
 
 SGOV 통합 풀: 분할 대기금, 딥바이 실탄, 모래시계 비축금, 듀얼 모멘텀 파킹금 등
@@ -755,7 +755,7 @@ MOVE ≥ 115 AND TLT 1M 마이너스: 발동 → RSSB 20%→15% 즉시 축소.
 #### §4-2. SKEW Divergence Auto-Action
 ```
 발동 조건 (AND, 3일 안착):
-  1. SKEW Index ≥ 140
+  1. SKEW Index ≥ 150
   2. VIX < 20 (꼬리위험 발산: 평온해 보이나 꼬리 두꺼움)
 
 행동:
@@ -763,10 +763,10 @@ MOVE ≥ 115 AND TLT 1M 마이너스: 발동 → RSSB 20%→15% 즉시 축소.
   2. QLD 컷로스 임계값 일시 강화: 60일선 → 20일선으로 타이트닝
   3. 신규 적립금 50% SGOV 파킹
 
-해제: SKEW < 130 안착 OR VIX ≥ 25 진입
+해제: SKEW < 트리거(150) settle 리셋 OR VIX ≥ 25 진입
 
 논리:
-  SKEW가 140 이상인데 VIX가 낮은 상황 = 시장이 평온해 보이지만 OTM 풋
+  SKEW가 150 이상인데 VIX가 낮은 상황 = 시장이 평온해 보이지만 OTM 풋
   보호 수요가 강한 상태 = 대형 투자자의 꼬리 헤지 진행 중.
   단독 VIX 룰과 달리 휩쏘 거의 없는 검증된 시그널.
 ```
@@ -4482,6 +4482,37 @@ regime holdings 매일 신선.
   단일 사건이라 통계 의미 약함 → bubble_z 다년 축적 후 재시도.
 - **운영 관찰**: capex(+18.7% 강) vs 시장 약화 괴리 초입 — SOXX/SPY 꺾이면 경보 관찰→경계.
 
+## 47. §2 본문 임계 정합 + 판정 트리거 전수 점검 (v2026.06.29)
+
+방법론 본문(§2)·인수인계서·시트 트리거가 **현재 코드(최신 기준)와 맞물리는지** 전수 점검하고,
+구식 표기를 코드값으로 정합. **코드가 단일 진실원천(SSOT)** — 본문/시트가 코드에 맞춤.
+
+### 47.1 §2 본문 임계 정합 적용 (§39.8 미결 완료)
+v2026.06.16 재보정(§39) 이후 본문이 구 임계를 그대로 두던 2+1건을 코드값으로 교체:
+- **§2-B SKEW 감속**: `SKEW ≥ 145 / SKEW < 130 복귀` → **`≥ 155 / < 144 복귀`** (`SKEW_BRAKE`)
+- **§4-2 SKEW Divergence**: `SKEW Index ≥ 140 … 해제 SKEW < 130 안착` → **`≥ 150`**, 해제는
+  settle 기반(트리거 미달 자동 해소)으로 `해제: SKEW < 트리거(150) settle 리셋 OR VIX ≥ 25`
+- **§2-A VIX 주석**: `VIX_WEATHER["caution"](현재 25)` → **`(현재 26)`** (코드 caution=26)
+- ⚠️ 이력 섹션(§9 v4.0 config / §28.8 v2026.05.22 / §30.4 Phase 13 / §39.8 변경기록 /
+  완료✅ 로그)은 **날짜 박힌 과거 상태**라 보존(위조 금지). 정합 대상은 §2 현재 본문뿐.
+
+### 47.2 코드측 노후 표기 정정 (커밋 `7230937`)
+`regime.py _judge_skew_brake` 독스트링·주석이 동작은 `cfg=SKEW_BRAKE`(155/144) 참조라 정상이나
+prose 만 구 145/130 을 현재인 양 서술 → 155/144 + config 단일출처 명시. py_compile + 테스트 통과.
+
+### 47.3 판정 트리거 전수 점검 (시트 ↔ 코드, 정보성 — 코드=최신)
+대시보드 트리거 표를 코드 임계와 행별 대조. 같은 지표가 목적별로 여러 dict에 분산
+(`BUFFER_INDICATORS` 표시 / `VIX_WEATHER`·`LAYER0/1` 격발 / `MACRO`·`SENTIMENT` 8-Phase /
+`bubble_zscore` 거품)되며, 표의 상당수는 **GAS/시트 전용(미배선)**임을 확인.
+- **일치(유지)**: BUBBLE_Z 0.39/0.65/1.26 · BUFFETT 160/200/220 · ERP · REAL_RATE · HY_IG ·
+  TNX(적응형) · T10Y2Y · STLFSI4 · RSP/SPY절대값 · 조기경보 5종 · QQQ_SMA120.
+- **시트 수정 권고(코드가 최신)**: VIX 경계 28→**26** · SAHM 0.30/0.50(0.1 단계 없음) ·
+  T10YIE 2.7/3.0 · UMCSENT 55/60(적응형) · COPPER_GOLD(0.0018 없음) · PC_EQUITY 0.75/0.90 ·
+  ISM 50/47/44(55 없음) · BofA_FMS 3.5 · ATL_WAGE 4.5 · HY_SPREAD 4.0/5.0+Layer1 6.0 ·
+  ICSA 260/280K · T5YIE 2.3/2.5/2.8 · PPIACO ≤6 · Bull-Bear ±30.
+- **시트 전용/미배선**: PC_TOTAL · PC_INDEX(코드 제거됨) · MA5_* · IG_SPREAD(판정 미배선) ·
+  BEI_SPREAD · UUP · QQQ200이격/IEF/RSP이격 · PHILLY_LEI(코드엔 PHILLY_FED_MFG만).
+
 ---
 *이 문서를 새 대화창에 첨부하면 바로 이어서 작업할 수 있습니다.*
 *GitHub: https://github.com/pool7816-maker/chronos-fleet*
@@ -4496,4 +4527,5 @@ regime holdings 매일 신선.
 *v2026.06.25 — §45 추가: 신선도 게이트 강화(MOVE 사건 전수 차단). MOVE=^MOVE yfinance 상류 stale 진단(코드 버그 아님) + 소스 종가일 경고 / 실질금리 라벨 파생vsTIPS 구분 / WTI CL=F 롤 주의 / VIX3M(^독점지수) critical 편입 + PC_EQUITY·QQQ_SPY_30D flatline + critical 동결→blocked 격상. data_quality 순수 정보성(룰 무변경). 전수 감사로 형제 갭 일괄. pytest 419.*
 *v2026.06.26 — §46 추가: 유동성·민간 capex 모니터(L1 derived M2임펄스/SOXX_SPY/A679 capex + L2 라벨러 Type2 선행경보 괴리매트릭스) + SOXX 백필·off-by-one 월앵커 + ^MOVE 강건화 M1(재시도+stale스킵)~M3-lite(거친추정). 백테: Type2 경계 lift~2(정보성 유효·룰화 부적합) / MOVE 프록시 적중 0.53(트리거 기각). 전부 정보성·격발 미연결. pytest 458.*
 *v2026.06.27 — §46.5/46.6 추가: 사령관 3회 리뷰 경화 — capex as-of 정직화(min_age=35 수집일dup 제외→실제 분기 관측일) + health_check cadence 배선(SOXX daily·capex quarterly 200·M2 95·PC_INDEX 제거) + 백테 정직화(시장1층 근사·월말종가 명시·검정불가 게이트·M2 '3개월 변화') + run log 관측성(started/duration/exit) + DB_PATH 미사용 import 제거. P4 운영 직접 백테=BUBBLE_Z 이력 부족으로 불가(후속). pytest 464.*
+*v2026.06.29 — §47 추가: §2 본문 임계 정합 적용(§39.8 미결 완료 — §2-B SKEW 155/144·§4-2 SKEW 150·VIX caution 26) + regime.py 독스트링 정정(`7230937`) + 판정 트리거 전수 점검(시트↔코드, 코드=최신·정보성). 이력 섹션은 보존. §2 본문 교체 더 이상 사용자 수동 불필요.*
 *매일 09:00 + 15:00 KST 자동 가동 + AtLogOn 5분 지연 (Google Drive 동기화 대기).*
