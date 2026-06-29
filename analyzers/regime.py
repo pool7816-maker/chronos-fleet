@@ -848,9 +848,9 @@ def _judge_skew_brake(skew: float | None, qqq_mdd: float | None) -> dict:
     """
     SKEW 감속 장치 발동 여부를 판정한다.
 
-    방법론 §2-B:
-      - SKEW ≥ 145 진입 → 해당 월 Medium/Heavy 투입분 50% 축소, 축소분 SGOV 비축
-      - SKEW < 130 복귀 → 정상 복귀, 비축분 다음 투입에 합산
+    방법론 §2-B (임계값은 config.SKEW_BRAKE — v2026.06.16 재보정 155/144):
+      - SKEW ≥ trigger(155) 진입 → 해당 월 Medium/Heavy 투입분 50% 축소, 축소분 SGOV 비축
+      - SKEW < release(144) 복귀 → 정상 복귀, 비축분 다음 투입에 합산
       - MDD -20% 가속 진입 시 SKEW 감속 즉시 무효화
 
     자체 히스테리시스 키 'SKEW_BRAKE'를 hysteresis_state 테이블에 저장.
@@ -889,7 +889,7 @@ def _judge_skew_brake(skew: float | None, qqq_mdd: float | None) -> dict:
 
     prev = _get_hysteresis("SKEW_BRAKE")
 
-    # 히스테리시스: ACTIVE 상태면 release(130)까지 유지, INACTIVE면 trigger(145) 돌파 시 진입
+    # 히스테리시스: ACTIVE 상태면 release(144)까지 유지, INACTIVE면 trigger(155) 돌파 시 진입
     if prev == "ACTIVE":
         still_active = skew >= cfg["release"]
     else:
@@ -897,7 +897,7 @@ def _judge_skew_brake(skew: float | None, qqq_mdd: float | None) -> dict:
 
     if still_active:
         # v2026.06.12: 신규 돌파(≥trigger)와 히스테리시스 유지(release~trigger)
-        # 라벨 구분 — 유지 중인데 "143 ≥ 145"로 거짓 표기되던 문제 수정
+        # 라벨 구분 — 유지 중인데 "(release~trigger 값) ≥ trigger"로 거짓 표기되던 문제 수정
         if skew >= cfg["trigger"]:
             _state_txt = f"SKEW {skew:.1f} ≥ {cfg['trigger']} 돌파"
         else:
