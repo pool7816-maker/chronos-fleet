@@ -86,6 +86,10 @@ REGISTRY = [
     ("상관 판정 기준",                    "CORR_RULES", ""),
     ("비히클 건전성 (P25-Q3)",           "VEHICLE_MONITOR",
      "AUM/거래대금 월 1회 감시"),
+    ("반사실 그림자 원장 (P23)",          "SHADOW_LEDGER",
+     "B0/B1 그림자 + 귀속 지평 — 관찰 전용"),
+    ("룰 계보 (P23)",                    "RULE_TAXONOMY",
+     "rule_attribution.rule_id 단일 공급원"),
     ("8-Phase 레짐 타깃 (LAYER2)",       "REGIME_PHASES",
      "정보성 — 반기 리뷰 (§22-D)"),
 ]

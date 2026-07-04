@@ -4618,6 +4618,17 @@ def run_regime(save: bool = True) -> dict:
             "label": "⚠️ 일부 판정 실패 — 매매 지시 보류",
             "reason": f"판정 실패: {', '.join(_aa_degraded)} — fail-closed(매수/매도 제거·집행 보류)"})
 
+    # ── P23: 룰 계보 태깅 (사후 분류 — regime 판정 무영향, 실패 무시) ──
+    try:
+        from analyzers.shadow_portfolio import classify_rule_id as _clf_rule
+        for _it in action_items:
+            if isinstance(_it, dict) and "rule_id" not in _it:
+                _rid = _clf_rule(_it)
+                if _rid:
+                    _it["rule_id"] = _rid
+    except Exception as _e:
+        print(f"[regime] rule_id 태깅 실패(무시): {_e}")
+
     # ── 결과 딕셔너리 ──────────────────────────
     result = {
         "portfolio_status":  portfolio_status,   # Phase A 권위/신선도 게이트
@@ -4699,6 +4710,12 @@ def run_regime(save: bool = True) -> dict:
                 save_smart_split_log(today, accumulation_split, smart_split_preview)
             except Exception as _ssl_e:
                 print(f"  ⚠️ smart_split_log 저장 실패: {_ssl_e}")
+            # P23 — 룰 격발 귀속 원장 (에피소드 단위, 관찰 전용 — 격발 미연결)
+            try:
+                from analyzers.shadow_portfolio import record_attributions
+                record_attributions(today, action_items)
+            except Exception as _ra_e:
+                print(f"  ⚠️ rule_attribution 기록 실패: {_ra_e}")
 
     return result
 

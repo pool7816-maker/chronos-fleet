@@ -673,6 +673,8 @@ def init_new_tables():
     migrate_ledger_exception()
     # v2026.06.21 T3: 보유 기준점(증권사 보정) — 세금 추정 오염 종료/시작 로트
     migrate_position_checkpoint()
+    # v2026.07.04 P23: 반사실 그림자 원장 3종 (관찰 전용)
+    migrate_shadow_ledger()
 
 
 # ──────────────────────────────────────────────
@@ -2552,3 +2554,146 @@ def record_writer_stamp(db_path: str | None = None) -> None:
         os.replace(tmp, path)     # 원자적 교체 — 반쯤 쓰인 스탬프 방지
     except Exception as e:
         print(f"[database] writer 스탬프 기록 실패(무시): {e}")
+
+
+# ──────────────────────────────────────────────
+# P23: 반사실 그림자 원장 — 스키마 + CRUD (관찰 전용, 격발 미연결)
+# ──────────────────────────────────────────────
+
+def migrate_shadow_ledger():
+    """P23 테이블 3종 생성 (이미 있으면 무시)."""
+    con = get_connection()
+    try:
+        con.executescript("""
+            -- 그림자 포트폴리오 일별 상태 (B0_hold / B1_band)
+            CREATE TABLE IF NOT EXISTS shadow_portfolio_state (
+                date              TEXT NOT NULL,
+                variant           TEXT NOT NULL
+                                  CHECK(variant IN ('B0_hold','B1_band')),
+                ticker            TEXT NOT NULL,
+                shares            REAL,
+                price             REAL,      -- portfolio_daily_state 재사용 (재호출 금지)
+                market_value_usd  REAL,
+                weight_pct        REAL,
+                stale_price       INTEGER DEFAULT 0,   -- 전일가 이월 시 1
+                created_at        TEXT DEFAULT (datetime('now','localtime')),
+                UNIQUE(date, variant, ticker)
+            );
+
+            -- 현금흐름 미러 로그 (flow_delay_bd 지연 누적 조정 방식 — 자기 치유)
+            CREATE TABLE IF NOT EXISTS shadow_cashflow_log (
+                date            TEXT NOT NULL,
+                variant         TEXT NOT NULL,
+                inflow_usd      REAL,        -- 그 날 미러한 순유입 (음수=인출)
+                allocation_json TEXT,        -- 배분 내역 or D0_seed 메타
+                UNIQUE(date, variant)
+            );
+
+            -- 룰 격발 귀속 원장 (에피소드 단위 — 지속 발동은 last_seen 만 갱신)
+            CREATE TABLE IF NOT EXISTS rule_attribution (
+                id               INTEGER PRIMARY KEY AUTOINCREMENT,
+                fired_date       TEXT NOT NULL,
+                last_seen_date   TEXT,
+                rule_id          TEXT NOT NULL,   -- config.RULE_TAXONOMY 키
+                action           TEXT,            -- BUY/SELL/WATCH/HOLD
+                ticker           TEXT,
+                delta_weight_pct REAL,            -- target-current (%p, 산정 불가 NULL)
+                replaced_ticker  TEXT DEFAULT 'SGOV',
+                executed         INTEGER DEFAULT 0,   -- action_log 대조 (후속 배선)
+                pnl_30d_pctp     REAL,            -- Δw×(r_t − r_repl) 1차 근사
+                pnl_90d_pctp     REAL,
+                status           TEXT DEFAULT 'open',
+                created_at       TEXT DEFAULT (datetime('now','localtime'))
+            );
+            CREATE INDEX IF NOT EXISTS idx_rule_attr_open
+                ON rule_attribution(status, rule_id);
+        """)
+        con.commit()
+    finally:
+        con.close()
+
+
+def save_shadow_state(date_str: str, variant: str, rows: list[dict]) -> bool:
+    """그림자 일별 상태 UPSERT (rows: ticker/shares/price/… dict 목록)."""
+    con = get_connection()
+    try:
+        for r in rows:
+            con.execute(
+                """INSERT OR REPLACE INTO shadow_portfolio_state
+                   (date, variant, ticker, shares, price, market_value_usd,
+                    weight_pct, stale_price)
+                   VALUES (?,?,?,?,?,?,?,?)""",
+                (date_str, variant, r["ticker"], r.get("shares"),
+                 r.get("price"), r.get("market_value_usd"),
+                 r.get("weight_pct"), int(r.get("stale_price", 0))))
+        con.commit()
+        return True
+    except Exception as e:
+        try: con.rollback()
+        except Exception: pass
+        print(f"[database] shadow_portfolio_state 저장 실패: {e}")
+        return False
+    finally:
+        con.close()
+
+
+def save_shadow_cashflow(date_str: str, variant: str,
+                         inflow_usd: float, allocation_json: str) -> None:
+    con = get_connection()
+    try:
+        con.execute(
+            "INSERT OR REPLACE INTO shadow_cashflow_log VALUES (?,?,?,?)",
+            (date_str, variant, inflow_usd, allocation_json))
+        con.commit()
+    except Exception as e:
+        print(f"[database] shadow_cashflow_log 저장 실패: {e}")
+    finally:
+        con.close()
+
+
+def upsert_rule_attribution(fired_date: str, rule_id: str, action: str | None,
+                            ticker: str | None, delta_weight_pct: float | None,
+                            episode_gap_days: int = 11) -> str:
+    """룰 격발 기록 — 에피소드 단위.
+
+    같은 (rule_id, ticker) 의 최근 행 last_seen 이 episode_gap_days(달력일 —
+    영업일 7 ≈ 달력 11) 이내면 지속 발동으로 보고 last_seen 만 갱신,
+    아니면 새 에피소드 INSERT. 반환: "continued" / "new".
+    """
+    con = get_connection()
+    try:
+        row = con.execute(
+            """SELECT id, COALESCE(last_seen_date, fired_date)
+               FROM rule_attribution
+               WHERE rule_id = ? AND COALESCE(ticker,'') = COALESCE(?,'')
+               ORDER BY fired_date DESC, id DESC LIMIT 1""",
+            (rule_id, ticker)).fetchone()
+        if row:
+            try:
+                from datetime import date as _d
+                gap = (_d.fromisoformat(fired_date)
+                       - _d.fromisoformat(row[1][:10])).days
+            except ValueError:
+                gap = 10 ** 6
+            if 0 <= gap <= episode_gap_days:
+                con.execute(
+                    "UPDATE rule_attribution SET last_seen_date = ? WHERE id = ?",
+                    (fired_date, row[0]))
+                con.commit()
+                return "continued"
+        con.execute(
+            """INSERT INTO rule_attribution
+               (fired_date, last_seen_date, rule_id, action, ticker,
+                delta_weight_pct)
+               VALUES (?,?,?,?,?,?)""",
+            (fired_date, fired_date, rule_id, action, ticker,
+             finite_or_none(delta_weight_pct)))
+        con.commit()
+        return "new"
+    except Exception as e:
+        try: con.rollback()
+        except Exception: pass
+        print(f"[database] rule_attribution 기록 실패: {e}")
+        return "error"
+    finally:
+        con.close()

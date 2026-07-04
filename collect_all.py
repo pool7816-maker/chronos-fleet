@@ -858,6 +858,23 @@ def _collect_all_body(save_to_db: bool, today: str, _cr: "CollectResult") -> dic
             _cr.skip("regime", critical=True,
                      reason="dependency_failed: indicators/portfolio_etf/snapshot/aux")
 
+        # ── P23: 반사실 그림자 원장 (관찰 전용 — non-critical, 수집 비차단) ──
+        # 스냅샷 가격 재사용이라 snapshot 성공에 의존. 발행 차단(N2 계약)은
+        # 로그만 — 다음 수집이 자기 치유 (누적 조정 현금흐름 미러).
+        def _do_shadow():
+            from analyzers.shadow_portfolio import step_shadow, mature_attributions
+            print(f"\n[P23 그림자 원장]")
+            res = step_shadow(today, verbose=True)
+            mature_attributions(today, verbose=True)
+            if res.get("blocked"):
+                print(f"  ⚠️ 발행 차단: {res['blocked']}")
+            return res.get("published", 0)
+        if _ind_ok and _etf_ok and _snap_ok:
+            _cr.run("shadow_ledger", critical=False, fn=_do_shadow)
+        else:
+            _cr.skip("shadow_ledger", critical=False,
+                     reason="dependency_failed: indicators/portfolio_etf/snapshot")
+
         # ── v2026.05.01 Phase 9-③ 누적 문서 자동 재생성 ──
         # period_document(주/월/분기/연간) 자동 갱신
         try:

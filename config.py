@@ -233,6 +233,41 @@ PORTFOLIO_TICKERS = [
 ]
 
 # ──────────────────────────────────────────────
+# P23: 반사실 그림자 원장 (결재 2026-07-04 — 관찰 전용, 신규 격발 룰 0)
+# ──────────────────────────────────────────────
+# "룰 없는 크로노스" 그림자 2종을 일별 병행 기록 → 룰 체계 전체의 실측 알파.
+# B0_hold: 적립=목표비중 매수, 매도/리밸 없음 (완전 무개입 하한 대조군)
+# B1_band: B0 + 밴드(min/max) 이탈 시 목표비중 복귀 (룰 없는 크로노스)
+SHADOW_LEDGER = {
+    "variants":       ("B0_hold", "B1_band"),
+    "flow_delay_bd":  5,    # 현금흐름 미러 지연(영업일) — TLH/리밸 왕복 상쇄 창
+    "stale_max_bd":   2,    # 가격 이월 허용 영업일 — 초과 시 그 날 발행 차단(N2 계약)
+    "horizons_bd":    (30, 90),   # 룰 귀속 지평 (영업일)
+    "episode_gap_bd": 7,    # 같은 룰 무발동 이 영업일 초과 후 재격발 = 새 에피소드
+}
+
+# 룰 계보 단일 공급원 — rule_attribution.rule_id 는 여기 키만 허용.
+# 분류는 analyzers/shadow_portfolio.classify_rule_id (action_items 사후 태깅 —
+# regime.py 무손상). WATCH 류는 Δw 없이 발동 횟수만 집계.
+RULE_TAXONOMY = {
+    "QLD_CUTLOSS_1":  "§2-E 컷로스 1차 (QQQ 60일선 붕괴)",
+    "QLD_CUTLOSS_2":  "§2-E 컷로스 2차 (QQQ 120일선 붕괴)",
+    "QLD_HARD_CAP":   "§2-E QLD 실효 상한 복귀 (거품 Z/모래시계/컷로스 min)",
+    "REVERSE_VIX":    "역 VIX 오버슈팅 수확",
+    "SEMI_SIGNAL":    "준 숏 SEMI 신호 (§22-C)",
+    "SKEW_BRAKE":     "§2-B SKEW 감속",
+    "MOVE_OVERRIDE":  "§4-1 MOVE 밴드 (RSSB 관리)",
+    "HOURGLASS":      "§4-A 모래시계 (발동·해제 포함)",
+    "FACTOR_ROT":     "§2-H 팩터 순환 AVUV↔QUAL",
+    "DEEPBUY_SELL":   "§2-D 타깃 매도 (위기 알파 수확)",
+    "GEAR_SCOUT":     "§2-D 선발대 (매도금 40% QQQ)",
+    "GEAR_MAIN1":     "§2-D 본대 1차 격발",
+    "GEAR_MAIN2":     "§2-D 본대 2차 격발",
+    "BAND_REBALANCE": "§2-C #2 평시 밴드 복귀 (§4순위)",
+    "VIX_STORM":      "§3-A VIX 태풍 신규 매수 중지 (정보성)",
+}
+
+# ──────────────────────────────────────────────
 # P25-Q3: 비히클(펀드) 건전성 모니터 (결재 2026-07-04)
 # ──────────────────────────────────────────────
 # 코어 8 중 목표 위기(2000/2008/2020) 실존 이력이 있는 펀드는 QLD/EDV/AVUV 뿐.

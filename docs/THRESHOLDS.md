@@ -532,6 +532,38 @@
 | aum_fail_musd | 25 |
 | volume_warn_musd | 0.5 |
 
+## 반사실 그림자 원장 (P23) — `SHADOW_LEDGER`
+*B0/B1 그림자 + 귀속 지평 — 관찰 전용*
+
+| 키 | 값 |
+|---|---|
+| variants | `('B0_hold', 'B1_band')` |
+| flow_delay_bd | 5 |
+| stale_max_bd | 2 |
+| horizons_bd | `(30, 90)` |
+| episode_gap_bd | 7 |
+
+## 룰 계보 (P23) — `RULE_TAXONOMY`
+*rule_attribution.rule_id 단일 공급원*
+
+| 키 | 값 |
+|---|---|
+| QLD_CUTLOSS_1 | §2-E 컷로스 1차 (QQQ 60일선 붕괴) |
+| QLD_CUTLOSS_2 | §2-E 컷로스 2차 (QQQ 120일선 붕괴) |
+| QLD_HARD_CAP | §2-E QLD 실효 상한 복귀 (거품 Z/모래시계/컷로스 min) |
+| REVERSE_VIX | 역 VIX 오버슈팅 수확 |
+| SEMI_SIGNAL | 준 숏 SEMI 신호 (§22-C) |
+| SKEW_BRAKE | §2-B SKEW 감속 |
+| MOVE_OVERRIDE | §4-1 MOVE 밴드 (RSSB 관리) |
+| HOURGLASS | §4-A 모래시계 (발동·해제 포함) |
+| FACTOR_ROT | §2-H 팩터 순환 AVUV↔QUAL |
+| DEEPBUY_SELL | §2-D 타깃 매도 (위기 알파 수확) |
+| GEAR_SCOUT | §2-D 선발대 (매도금 40% QQQ) |
+| GEAR_MAIN1 | §2-D 본대 1차 격발 |
+| GEAR_MAIN2 | §2-D 본대 2차 격발 |
+| BAND_REBALANCE | §2-C #2 평시 밴드 복귀 (§4순위) |
+| VIX_STORM | §3-A VIX 태풍 신규 매수 중지 (정보성) |
+
 ## 8-Phase 레짐 타깃 (LAYER2) — `REGIME_PHASES`
 *정보성 — 반기 리뷰 (§22-D)*
 
