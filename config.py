@@ -197,24 +197,30 @@ PORTFOLIO_TICKERS = [
     # max_inflation_pre: §INFLATION_SPECIAL 6-a 사전 경보 (T10YIE>2.5% AND WTI 1M>+15%)
     # max_inflation_full: §INFLATION_SPECIAL 6-b 본 발동 (SPY+TLT 1M↓ AND GLD/KMLM 1M+)
     # max_hourglass: §HOURGLASS 모래시계 활성 시 RSSY 15% / QLD 15%
+    # fallback: P25-Q3 폐지·유동성 위기 시 대체 후보 (결재 2026-07-04 —
+    #           health_check 비히클 모니터 표시용, 자동 매매 연결 ❌)
     {"ticker": "QLD",  "weight": 0.20, "min": 0.15, "max": 0.40,
      "max_hourglass": 0.15, "survival": 0.05, "label_kr": "나스닥 2x 레버리지"},
     {"ticker": "RSSB", "weight": 0.20, "min": 0.16, "max": 0.25,
-     "survival": 0.10, "label_kr": "주식+채권 스태킹"},
+     "survival": 0.10, "label_kr": "주식+채권 스태킹",
+     "fallback": "NTSX + 채권 보완"},
     {"ticker": "EDV",  "weight": 0.10, "min": 0.07, "max": 0.14,
-     "survival": 0.05, "label_kr": "초장기 국채"},
+     "survival": 0.05, "label_kr": "초장기 국채", "fallback": "ZROZ"},
     {"ticker": "RSSY", "weight": 0.10, "min": 0.07, "max": 0.14,
-     "max_hourglass": 0.15, "survival": 0.05, "label_kr": "캐리"},
+     "max_hourglass": 0.15, "survival": 0.05, "label_kr": "캐리",
+     "fallback": "제거 + RSSB 증액"},
     {"ticker": "KMLM", "weight": 0.10, "min": 0.07, "max": 0.14,
      "max_inflation_pre": 0.17, "max_inflation_full": 0.20,
-     "survival": 0.05, "label_kr": "추세추종"},
+     "survival": 0.05, "label_kr": "추세추종", "fallback": "CTA 일원화"},
     {"ticker": "CTA",  "weight": 0.10, "min": 0.07, "max": 0.14,
-     "survival": 0.05, "label_kr": "추세추종+캐리"},
+     "survival": 0.05, "label_kr": "추세추종+캐리", "fallback": "KMLM 일원화"},
     {"ticker": "GDE",  "weight": 0.10, "min": 0.07, "max": 0.14,
      "max_inflation_pre": 0.17, "max_inflation_full": 0.20,
-     "survival": 0.05, "label_kr": "주식+금"},
+     "survival": 0.05, "label_kr": "주식+금",
+     "fallback": "GLD+SPY 9:9 수동 스태킹"},
     {"ticker": "AVUV", "weight": 0.10, "min": 0.07, "max": 0.14,
-     "survival": 0.05, "label_kr": "소형가치주"},
+     "survival": 0.05, "label_kr": "소형가치주",
+     "fallback": "DFSV (2순위 VBR)"},
     # 모니터링 전용 (비중 0)
     {"ticker": "QQQ",  "weight": 0.00, "label_kr": "나스닥 100"},
     {"ticker": "QQQM",  "weight": 0.00, "label_kr": "나스닥 1배수 (QQQ 대체용)"},    
@@ -225,6 +231,18 @@ PORTFOLIO_TICKERS = [
     # 과거 portfolio_etf 누적 데이터는 보존됨. trades에 매도 기록 그대로.
     {"ticker": "QUAL", "weight": 0.00, "label_kr": "대형우량주"},
 ]
+
+# ──────────────────────────────────────────────
+# P25-Q3: 비히클(펀드) 건전성 모니터 (결재 2026-07-04)
+# ──────────────────────────────────────────────
+# 코어 8 중 목표 위기(2000/2008/2020) 실존 이력이 있는 펀드는 QLD/EDV/AVUV 뿐.
+# 신생 스태킹 ETF·단일 매니저 펀드의 폐지/유동성 리스크를 월 1회 감시.
+# 정보성 — 격발 미연결. WARN/FAIL 은 health_check 출력만.
+VEHICLE_MONITOR = {
+    "aum_warn_musd":    50,    # AUM $50M 미달 → [WARN]
+    "aum_fail_musd":    25,    # AUM $25M 미달 → [FAIL] (폐지 리스크 실질화)
+    "volume_warn_musd": 0.5,   # 20일 평균 거래대금 $0.5M/일 미달 → [WARN]
+}
 
 # 자산별 SPY 롤링 상관계수 판정 기준
 CORR_RULES = {

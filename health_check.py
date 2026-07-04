@@ -658,6 +658,114 @@ def check_threshold_drift(db_path: str | None):
         con.close()
 
 
+# ── P25-Q3: 비히클(펀드) 건전성 — AUM/유동성 월 1회 (결재 2026-07-04) ──
+
+def _vehicle_verdict(ticker: str, aum_musd: float | None,
+                     vol_musd: float | None, cfg: dict,
+                     fallback: str | None = None) -> tuple[str, str]:
+    """AUM/거래대금 → (level, msg). 순수 함수 (P25-Q3).
+
+    level ∈ {"ok","warn","fail"}. 조회 실패(None)는 warn — 정보성 감시라
+    fail-closed 하지 않는다 (수집 차단 금지).
+    """
+    fb = f" → 대체: {fallback}" if fallback else ""
+    if aum_musd is None:
+        return "warn", f"{ticker}: AUM 확인 불가 (yfinance 조회 실패)"
+    if aum_musd < cfg["aum_fail_musd"]:
+        return "fail", (f"{ticker}: AUM ${aum_musd:,.0f}M < "
+                        f"${cfg['aum_fail_musd']}M — 폐지 리스크 실질화{fb}")
+    if aum_musd < cfg["aum_warn_musd"]:
+        return "warn", (f"{ticker}: AUM ${aum_musd:,.0f}M < "
+                        f"${cfg['aum_warn_musd']}M — 추이 관찰{fb}")
+    if vol_musd is not None and vol_musd < cfg["volume_warn_musd"]:
+        return "warn", (f"{ticker}: 20일 평균 거래대금 ${vol_musd:.2f}M/일 — "
+                        f"유동성 주의{fb}")
+    vol_txt = f" / 거래대금 ${vol_musd:.1f}M일" if vol_musd is not None else ""
+    return "ok", f"{ticker}: AUM ${aum_musd:,.0f}M{vol_txt}"
+
+
+def _fetch_vehicle_stats(ticker: str) -> dict:
+    """yfinance 로 AUM(totalAssets)·20일 평균 거래대금 조회 (네트워크)."""
+    aum = vol = None
+    try:
+        import yfinance as yf
+        t = yf.Ticker(ticker)
+        try:
+            info = t.info or {}
+            raw = info.get("totalAssets")
+            if raw:
+                aum = raw / 1e6
+        except Exception:
+            pass
+        try:
+            h = t.history(period="2mo")
+            if h is not None and len(h) >= 5:
+                vol = float((h["Close"] * h["Volume"]).tail(20).mean()) / 1e6
+        except Exception:
+            pass
+    except Exception:
+        pass
+    return {"aum_musd": aum, "vol_musd": vol}
+
+
+def _vehicle_cache_path(db_path: str) -> str:
+    return os.path.join(os.path.dirname(db_path), "vehicle_check.json")
+
+
+def check_vehicle_health(db_path: str | None, fetch=None):
+    """P25-Q3: 코어 8자산 AUM/유동성 월 1회 점검 + fallback 표시.
+
+    네트워크 조회는 월 1회만 (<db옆>/vehicle_check.json 캐시) —
+    같은 달 재실행은 캐시 수치로 재판정만 (WARN/FAIL 이 달 내내 보이도록).
+    """
+    import json
+    _section("비히클 건전성 (P25-Q3, 월 1회)")
+    if not db_path:
+        _warn("DB 경로 미확정 — 비히클 점검 생략")
+        return
+    try:
+        from config import PORTFOLIO_TICKERS, VEHICLE_MONITOR
+    except Exception as e:
+        _warn(f"config 로드 실패: {e}")
+        return
+    core = [t for t in PORTFOLIO_TICKERS if t.get("weight", 0) > 0]
+
+    cache_path = _vehicle_cache_path(db_path)
+    month = datetime.now().strftime("%Y-%m")
+    cached = None
+    try:
+        if os.path.exists(cache_path):
+            with open(cache_path, encoding="utf-8") as f:
+                cached = json.load(f)
+    except Exception:
+        cached = None
+
+    if cached and cached.get("month") == month:
+        stats = cached.get("stats", {})
+        src = f"캐시({month} 조회분)"
+    else:
+        fetch = fetch or _fetch_vehicle_stats
+        stats = {t["ticker"]: fetch(t["ticker"]) for t in core}
+        try:
+            tmp = cache_path + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump({"month": month, "stats": stats},
+                          f, ensure_ascii=False)
+            os.replace(tmp, cache_path)
+        except Exception as e:
+            print(f"  (캐시 저장 실패 — 무시: {e})")
+        src = "신규 조회"
+
+    print(f"  기준: AUM WARN<${VEHICLE_MONITOR['aum_warn_musd']}M / "
+          f"FAIL<${VEHICLE_MONITOR['aum_fail_musd']}M — {src}")
+    for t in core:
+        s = stats.get(t["ticker"], {})
+        level, msg = _vehicle_verdict(
+            t["ticker"], s.get("aum_musd"), s.get("vol_musd"),
+            VEHICLE_MONITOR, t.get("fallback"))
+        {"ok": _ok, "warn": _warn, "fail": _fail}[level](msg)
+
+
 def main() -> int:
     print("═" * 50)
     print("  크로노스 함대 — 시스템 점검 (health_check)")
@@ -673,6 +781,7 @@ def main() -> int:
     check_manual_freshness(db_path)
     check_fred_observation_freshness()
     check_threshold_drift(db_path)
+    check_vehicle_health(db_path)
 
     _section("요약")
     print(f"  OK={_counts['OK']}  WARN={_counts['WARN']}  FAIL={_counts['FAIL']}")
