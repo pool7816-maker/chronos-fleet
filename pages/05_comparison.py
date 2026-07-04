@@ -718,3 +718,88 @@ try:
                        "전체 지표를 보려면: `pip install quantstats`")
 except Exception as e:
     st.warning(f"성과 리포트 로드 실패: {e}")
+
+# ══════════════════════════════════════════════════════════════════════
+# P23 — 반사실 그림자 (룰 없는 크로노스 vs 실제 함대)
+# 관찰 전용 — 격발 미연결. 실제 함대와의 괴리 = §2~§4 전술 룰의 순기여.
+# ══════════════════════════════════════════════════════════════════════
+
+st.markdown("---")
+st.subheader("🕯️ 반사실 그림자 — 룰 없는 크로노스 (P23)")
+st.caption(
+    "🎯 **목적: 룰 체계 전체의 실측 알파** — 같은 현금흐름으로 "
+    "B0(무개입 buy&hold)/B1(밴드 리밸만) 그림자를 병행 기록. "
+    "실제 함대와의 괴리가 전술 룰의 순기여. D0 시딩일부터 forward 축적 "
+    "(소급 없음 — 결재 2026-07-04)."
+)
+
+try:
+    from analyzers.shadow_portfolio import (
+        load_shadow_curves, compute_rule_pnl_summary,
+    )
+    from analyzers.performance import (
+        load_fleet_returns as _sh_fleet_loader,
+        cumulative as _sh_cumulative,
+    )
+    import pandas as _sh_pd
+
+    _sh = load_shadow_curves()
+    if _sh.empty or len(_sh) < 2:
+        st.info("그림자 데이터 축적 대기 중 — D0 시딩 후 다음 수집부터 곡선이 "
+                "그려집니다 (collect_all shadow_ledger 스테이지).")
+    else:
+        _sh_fleet = _sh_fleet_loader(scope="core", normalize=True)
+        _sh_all = _sh_pd.concat(
+            [_sh_fleet.rename("fleet"), _sh], axis=1, join="inner").dropna()
+        if len(_sh_all) < 2:
+            st.info("함대·그림자 공통 구간 대기 중.")
+        else:
+            _sh_cum = _sh_cumulative(_sh_all, base=100.0)
+            _sh_names = {"fleet": "🚀 실제 함대(코어)",
+                         "B0_hold": "🕯️ B0 무개입",
+                         "B1_band": "🕯️ B1 밴드만"}
+            _sh_fig = go.Figure()
+            for _c in _sh_cum.columns:
+                _sh_fig.add_trace(go.Scatter(
+                    x=_sh_cum.index, y=_sh_cum[_c],
+                    name=_sh_names.get(_c, _c),
+                    line=dict(width=3 if _c == "fleet" else 1.5,
+                              dash=None if _c == "fleet" else "dot"),
+                ))
+            _sh_fig.update_layout(
+                title=f"실제 vs 그림자 누적 (시작=100, 공통 {len(_sh_all)}일)",
+                height=380, hovermode="x unified",
+                yaxis_title="성장지수", margin=dict(t=40, b=20),
+            )
+            st.plotly_chart(_sh_fig, width='stretch')
+            _sh_last = _sh_cum.iloc[-1]
+            _sh_cols = st.columns(len(_sh_cum.columns))
+            for _i, _c in enumerate(_sh_cum.columns):
+                _sh_cols[_i].metric(
+                    _sh_names.get(_c, _c), f"{_sh_last[_c] - 100:+.2f}%")
+            if "B1_band" in _sh_last:
+                _gap = _sh_last.get("fleet", 100) - _sh_last["B1_band"]
+                st.caption(f"**룰 순기여 (실제 − B1)**: {_gap:+.2f}%p — "
+                           f"공통 구간 기준. 126일 미만이면 노이즈 우세 (참고만).")
+
+    # ── 룰 P&L 귀속 표 (미시층 — 전체 기간) ──
+    _rp = compute_rule_pnl_summary()
+    if _rp.get("available"):
+        st.markdown("##### ⚖️ 룰 P&L 귀속 (에피소드 단위)")
+        _rp_rows = []
+        for _r in _rp["rules"]:
+            _rp_rows.append({
+                "룰": _r["label"],
+                "에피소드": _r["episodes"],
+                "측정완료": _r["measured"],
+                "30d 합(%p)": _r["sum_pnl_30"] if _r["measured"] else None,
+                "90d 합(%p)": _r["sum_pnl_90"] if _r["measured"] else None,
+                "표본": "OK" if _r["sample_ok"] else "⚠️ n<5",
+            })
+        st.dataframe(_sh_pd.DataFrame(_rp_rows), hide_index=True,
+                     width='stretch')
+        st.caption(f"※ {_rp['caption']} / WATCH 류는 횟수만 집계(unpriceable)")
+    else:
+        st.caption("룰 격발 기록 대기 중 — 첫 격발부터 에피소드가 쌓입니다.")
+except Exception as _sh_e:
+    st.warning(f"그림자 원장 로드 실패: {_sh_e}")

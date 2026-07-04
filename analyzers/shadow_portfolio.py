@@ -441,3 +441,84 @@ def mature_attributions(target_date: str | None = None,
     if verbose and any(out.values()):
         print(f"  [shadow] 귀속 성숙: {out}")
     return out
+
+
+# ──────────────────────────────────────────────
+# 23-④ 노출용 집계 — 05_comparison 곡선 + 분기 문서 룰 P&L
+# ──────────────────────────────────────────────
+
+def load_shadow_curves():
+    """그림자 일별 flow-조정 수익률 (pd.DataFrame — 컬럼: B0_hold/B1_band).
+
+    r(d) = (V(d) − inflow(d)) / V(d−1) − 1  — 유입/인출이 수익률로 왜곡되지
+    않도록 조정 (performance.load_fleet_returns 와 비교 가능한 시계열).
+    """
+    import pandas as pd
+    con = get_connection()
+    try:
+        df = pd.read_sql_query(
+            """SELECT date, variant, SUM(market_value_usd) AS total
+               FROM shadow_portfolio_state
+               GROUP BY date, variant ORDER BY date""", con)
+        fl = pd.read_sql_query(
+            """SELECT date, variant, COALESCE(inflow_usd, 0) AS inflow
+               FROM shadow_cashflow_log""", con)
+    finally:
+        con.close()
+    if df.empty:
+        return pd.DataFrame()
+    out = {}
+    for v, g in df.groupby("variant"):
+        tot = g.set_index("date")["total"].sort_index()
+        infl = (fl[fl["variant"] == v].set_index("date")["inflow"]
+                if not fl.empty else pd.Series(dtype=float))
+        flow = infl.reindex(tot.index).fillna(0.0)
+        r = (tot - flow) / tot.shift(1) - 1.0
+        out[v] = r.dropna()
+    return pd.DataFrame(out).dropna(how="all")
+
+
+def compute_rule_pnl_summary(start_date: str | None = None,
+                             end_date: str | None = None) -> dict:
+    """rule_attribution 집계 — 분기 문서(se["rule_pnl"]) / UI 공용.
+
+    검정불가 게이트: 룰당 measured n<5 → sample_ok=False ("표본 부족" 라벨,
+    수치는 참고 표시). ⚠️ pnl 은 1차 근사 — 캡션 표기 의무.
+    """
+    con = get_connection()
+    try:
+        sql = ("SELECT rule_id, delta_weight_pct, pnl_30d_pctp, pnl_90d_pctp, "
+               "status FROM rule_attribution")
+        args: list = []
+        if start_date and end_date:
+            sql += " WHERE fired_date BETWEEN ? AND ?"
+            args = [start_date, end_date]
+        rows = con.execute(sql, args).fetchall()
+    finally:
+        con.close()
+    if not rows:
+        return {"available": False, "n": 0}
+    agg: dict = {}
+    for rid, delta, p30, p90, status in rows:
+        a = agg.setdefault(rid, {
+            "rule_id": rid, "label": RULE_TAXONOMY.get(rid, rid),
+            "episodes": 0, "measured": 0, "unpriceable": 0,
+            "sum_pnl_30": 0.0, "sum_pnl_90": 0.0})
+        a["episodes"] += 1
+        if status == "unpriceable":
+            a["unpriceable"] += 1
+        if p30 is not None:
+            a["measured"] += 1
+            a["sum_pnl_30"] += p30
+        if p90 is not None:
+            a["sum_pnl_90"] += p90
+    rules = []
+    for a in agg.values():
+        a["sample_ok"] = a["measured"] >= 5
+        a["sum_pnl_30"] = round(a["sum_pnl_30"], 3)
+        a["sum_pnl_90"] = round(a["sum_pnl_90"], 3)
+        rules.append(a)
+    rules.sort(key=lambda x: (-abs(x["sum_pnl_90"]), -x["episodes"]))
+    return {"available": True, "n": len(rows), "rules": rules,
+            "caption": ("1차 근사 — Δw×(자산−SGOV 상대수익). 경로 재구성 아님, "
+                        "룰 연쇄/부분 이행 미반영")}

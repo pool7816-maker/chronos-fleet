@@ -770,6 +770,12 @@ def compute_period_aggregate(start_date: str,
             se["smart_split_obs"] = compute_smart_split_observation(
                 start_date, end_date
             )
+            # P23 — 룰 격발 P&L 귀속 (반사실 원장 미시층 — 분기 룰 재판 재료)
+            try:
+                from analyzers.shadow_portfolio import compute_rule_pnl_summary
+                se["rule_pnl"] = compute_rule_pnl_summary(start_date, end_date)
+            except Exception:
+                se["rule_pnl"] = {"available": False, "n": 0}
 
         # 9-⑦ 연간: 8-Phase 전이 매트릭스
         if period_type == "yearly":
@@ -1114,6 +1120,19 @@ def _build_summary_markdown(doc: dict) -> str:
         lines.append("- 분류 가이드: 자주발동+유효→유지 / 자주발동+무효(휩소)→임계 수정 "
                      "/ 미발동+생존보험(§4-3·컷로스2차·SEMI)→유지 / 미발동+의미불명→제거 후보 "
                      "/ 충돌 잦음→우선순위 재정의")
+
+    # ── P23 — 룰 격발 P&L 귀속 (반사실 원장) ──
+    rp = (se or {}).get("rule_pnl") or {}
+    if rp.get("available"):
+        lines.append("")
+        lines.append("### ⚖️ 룰 P&L 귀속 (P23 — 분기 룰 재판 재료)")
+        for r in rp.get("rules", []):
+            tag = "" if r.get("sample_ok") else " ⚠️표본부족(n<5)"
+            pnl = (f"30d {r['sum_pnl_30']:+.2f}%p / 90d {r['sum_pnl_90']:+.2f}%p"
+                   if r.get("measured") else "측정 대기")
+            lines.append(f"  · {r['label']}: 에피소드 {r['episodes']}회 — "
+                         f"{pnl}{tag}")
+        lines.append(f"- ※ {rp.get('caption', '')}")
 
     # ── Phase 20-② — 스마트 적립 관찰 통계 ──
     so = (se or {}).get("smart_split_obs") or {}

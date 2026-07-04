@@ -294,3 +294,57 @@ def test_watch_unpriceable_closure(temp_db):
     finally:
         con.close()
     assert st == "unpriceable"
+
+
+# ── ⑧ 23-④ 노출 집계 — 곡선 로더 + 룰 P&L 요약 ─────────────────────
+
+def test_load_shadow_curves_flow_adjusted(temp_db):
+    """유입 $1,200 이 수익률로 왜곡되지 않음 — flow 조정 후 r=0."""
+    d0, d1 = _bd(1), _bd(0)
+    with temp_db.conn() as c:
+        for tk in CORE:
+            c.execute("""INSERT INTO shadow_portfolio_state
+                         (date,variant,ticker,shares,price,market_value_usd,
+                          weight_pct) VALUES (?,?,?,?,?,?,?)""",
+                      (d0, "B0_hold", tk, 1, 100, 12_500, 12.5))
+            c.execute("""INSERT INTO shadow_portfolio_state
+                         (date,variant,ticker,shares,price,market_value_usd,
+                          weight_pct) VALUES (?,?,?,?,?,?,?)""",
+                      (d1, "B0_hold", tk, 1, 100, 12_650, 12.5))
+        c.execute("INSERT INTO shadow_cashflow_log VALUES (?,?,?,?)",
+                  (d1, "B0_hold", 1200.0, "{}"))
+    from analyzers.shadow_portfolio import load_shadow_curves
+    curves = load_shadow_curves()
+    # V0=100k, V1=101.2k, flow 1.2k → r = (101200-1200)/100000 - 1 = 0
+    assert curves.loc[d1, "B0_hold"] == pytest.approx(0.0, abs=1e-9)
+
+
+def test_rule_pnl_summary_gating(temp_db):
+    """룰 P&L 요약 — 집계 + 표본 부족(n<5) 게이트."""
+    from analyzers.shadow_portfolio import compute_rule_pnl_summary
+    assert compute_rule_pnl_summary()["available"] is False
+    with temp_db.conn() as c:
+        for i, (p30, p90) in enumerate([(0.5, 0.8), (-0.2, -0.1)]):
+            c.execute(
+                """INSERT INTO rule_attribution
+                   (fired_date, rule_id, action, ticker, delta_weight_pct,
+                    pnl_30d_pctp, pnl_90d_pctp, status)
+                   VALUES (?,?,?,?,?,?,?, 'measured_90')""",
+                (f"2026-0{i+1}-05", "QLD_CUTLOSS_1", "SELL", "QLD",
+                 -10.0, p30, p90))
+        c.execute("""INSERT INTO rule_attribution
+                     (fired_date, rule_id, action, ticker, status)
+                     VALUES ('2026-03-05', 'SKEW_BRAKE', 'WATCH', '적립',
+                             'unpriceable')""")
+    out = compute_rule_pnl_summary()
+    assert out["available"] and len(out["rules"]) == 2
+    cut = next(r for r in out["rules"] if r["rule_id"] == "QLD_CUTLOSS_1")
+    assert cut["episodes"] == 2 and cut["measured"] == 2
+    assert cut["sum_pnl_30"] == pytest.approx(0.3)
+    assert cut["sum_pnl_90"] == pytest.approx(0.7)
+    assert cut["sample_ok"] is False                    # n=2 < 5 → 표본 부족
+    brake = next(r for r in out["rules"] if r["rule_id"] == "SKEW_BRAKE")
+    assert brake["unpriceable"] == 1 and brake["measured"] == 0
+    # 기간 필터 (분기 문서 경로)
+    q1 = compute_rule_pnl_summary("2026-01-01", "2026-01-31")
+    assert q1["n"] == 1
