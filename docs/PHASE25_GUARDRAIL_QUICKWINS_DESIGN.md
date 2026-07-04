@@ -60,9 +60,19 @@ jobs:
 
 **설계**:
 1. config `PORTFOLIO_TICKERS` 에 필드 2종 추가 (무파괴):
-   `"aum_floor_musd": 50` (미달 [WARN], 절반 미달 [FAIL]) / `"fallback": "대체후보"`
-   — 대체 후보 예시(사령관 결재): RSSB→(NTSX), RSSY→(제거+RSSB 증액), GDE→(GLD+SPY
-   수동 스태킹), CTA→KMLM 일원화, KMLM→CTA 일원화, AVUV→AVDV/VBR.
+   `"aum_floor_musd": 50` (미달 [WARN], 절반(25) 미달 [FAIL]) / `"fallback": "대체후보"`
+   — ✅ **대체 후보 결재 완료 (2026-07-04)**:
+
+   | 코어 | fallback (1순위) | 비고 |
+   |---|---|---|
+   | RSSB | NTSX + 채권 보완 | 스태킹 계열 유일 대체 — 완전 동등물 없음 |
+   | RSSY | 제거 + RSSB 증액 | 캐리 단독 대체물 부재 — 무리하게 채우지 않음 |
+   | GDE | GLD+SPY 수동 스태킹 (9:9) | 수동이지만 정확한 복제 |
+   | CTA | KMLM 일원화 | 추세추종 상호 백업 |
+   | KMLM | CTA 일원화 | 〃 |
+   | EDV | ZROZ | STRIPS — 듀레이션 최근접 |
+   | AVUV | DFSV (2순위 VBR) | 팩터 근접 우선, 유동성 차선 |
+   | QLD | (없음) | AUM 수십억 달러 — 폐지 리스크 사실상 0 |
 2. `health_check.py` **월 1회** 점검 (`check_vehicle_health`, 매월 첫 실행일):
    yfinance `fund_data`/info 로 totalAssets + 20일 평균 거래대금 조회 →
    임계 미달 시 [WARN/FAIL] + fallback 후보 표시. 조회 실패는 [WARN]("확인 불가")
@@ -123,5 +133,8 @@ jobs:
 | Q4 | 종이 프로토콜 | 시스템+위기 동시 불능 시 재량 폭주 | 1h |
 | Q5 | 임계표 자동화 | §47류 수동 정합 재발 | 3h |
 
-합계 ~11h. **사령관 결재 필요 항목**: Q3 fallback 후보 표 / Q4 문안 확정 /
-Q1 동기화 여유 상수(기본 30분).
+합계 ~11h.
+
+> ✅ **결재 완료 (2026-07-04)**: Q3 fallback 표(§Q3) + AUM floor 50/25 M USD /
+> Q4 문안 초안 4규칙 그대로 확정 (규칙 5 추가 금지 — 1페이지가 요건) /
+> Q1 동기화 여유 30분.

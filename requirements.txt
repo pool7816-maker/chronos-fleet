@@ -19,7 +19,7 @@ Jinja2==3.1.6
 jsonschema==4.26.0
 jsonschema-specifications==2025.9.1
 MarkupSafe==3.0.3
-multitasking==0.0.12
+multitasking==0.0.13
 narwhals==2.18.1
 numpy==2.4.4
 packaging==26.0

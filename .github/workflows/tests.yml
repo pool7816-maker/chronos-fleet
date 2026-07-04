@@ -1,0 +1,23 @@
+# ══════════════════════════════════════════════════════════════════════
+# tests.yml — Phase 25-Q2 CI 회귀 안전망
+#
+# push/PR 마다 hermetic 테스트(pytest -m "not live_api") 실행.
+# conftest temp_db 가 임시 SQLite 로 DB_PATH 를 패치하므로 G드라이브 DB·
+# 네트워크 없이 전체 회귀가 돈다 (로컬 "pytest 안 돌리고 커밋" 경로 차단).
+# ══════════════════════════════════════════════════════════════════════
+name: tests
+
+on: [push, pull_request]
+
+jobs:
+  pytest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - run: python -m pytest -m "not live_api" -q
