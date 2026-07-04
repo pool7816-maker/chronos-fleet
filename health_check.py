@@ -658,6 +658,31 @@ def check_threshold_drift(db_path: str | None):
         con.close()
 
 
+# ── P25-Q5: 임계표 문서 정합 — config 변경 후 재생성 잊음 적발 ──────
+
+def check_thresholds_doc(repo_dir: str | None = None):
+    """docs/THRESHOLDS.md 가 config.py 보다 오래됐으면 [WARN].
+
+    재생성 자체는 수동(python gen_threshold_table.py) — 자동 커밋 없음.
+    """
+    _section("임계표 문서 정합 (P25-Q5)")
+    repo = repo_dir or os.path.dirname(os.path.abspath(__file__))
+    cfg = os.path.join(repo, "config.py")
+    doc = os.path.join(repo, "docs", "THRESHOLDS.md")
+    if not os.path.exists(cfg):
+        _warn("config.py 미발견 — 점검 생략")
+        return
+    if not os.path.exists(doc):
+        _warn("docs/THRESHOLDS.md 없음 — python -X utf8 gen_threshold_table.py 로 생성")
+        return
+    # 60초 여유: git clone/checkout 직후 mtime 동시성 오탐 방지
+    if os.path.getmtime(cfg) > os.path.getmtime(doc) + 60:
+        _warn("config.py 가 임계표(docs/THRESHOLDS.md)보다 새로움 — "
+              "python -X utf8 gen_threshold_table.py 재생성 필요")
+    else:
+        _ok("임계표 문서 최신 (config 변경 이후 재생성됨)")
+
+
 # ── P25-Q3: 비히클(펀드) 건전성 — AUM/유동성 월 1회 (결재 2026-07-04) ──
 
 def _vehicle_verdict(ticker: str, aum_musd: float | None,
@@ -781,6 +806,7 @@ def main() -> int:
     check_manual_freshness(db_path)
     check_fred_observation_freshness()
     check_threshold_drift(db_path)
+    check_thresholds_doc()
     check_vehicle_health(db_path)
 
     _section("요약")

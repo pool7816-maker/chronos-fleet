@@ -1,0 +1,632 @@
+# 크로노스 함대 — 유효 임계값 표 (자동 생성)
+
+> ⚠️ **이 파일은 `gen_threshold_table.py` 가 config.py 에서 생성한다 — 직접 수정 금지.**
+> 코드(config.py)가 단일 진실원천(§47). 인수인계서 §2 본문과 다르면 이 표가 맞다.
+> 적응형 지표(SKEW/TNX/UMCSENT 등 BUFFER 계열)는 런타임 롤링 3년 분위수가 기본 임계를 덮어쓴다 (§39 — 여기 값은 base).
+
+## §2-D MDD 딥바이 단계 — `MDD_LEVELS`
+*QQQ 52주 MDD 격발 사다리*
+
+| 키 | 값 |
+|---|---|
+| level1 | -0.1 |
+| level_alert | -0.15 |
+| level2 | -0.2 |
+| level3 | -0.3 |
+
+## §3-A VIX 기상도 — `VIX_WEATHER`
+*순항/경계/주의/태풍 (Layer 0 교차 판정)*
+
+| 키 | 값 |
+|---|---|
+| cruise | 20 |
+| caution | 26 |
+| danger | 38 |
+| emergency | 48 |
+
+## Annex D Layer 0 조기경보 — `LAYER0_THRESHOLDS`
+*ICSA/NFCI/VIX텀/Indeed — 2개 이상 활성*
+
+| 키 | 값 |
+|---|---|
+| icsa.trigger_pct | 0.15 |
+| icsa.trigger_abs | 260000 |
+| icsa.release_pct | 0.08 |
+| icsa.release_abs | 240000 |
+| nfci_leverage.trigger | 0 |
+| nfci_leverage.trigger_weeks | 3 |
+| nfci_leverage.release | -0.2 |
+| nfci_leverage.release_weeks | 2 |
+| vix_term.trigger | 1 |
+| vix_term.trigger_days | 5 |
+| vix_term.release | 1.05 |
+| vix_term.release_days | 3 |
+| indeed.trigger_yoy | -0.1 |
+| indeed.release_yoy | -0.05 |
+| active_threshold | 2 |
+
+## Annex D Layer 1 확정판정 — `LAYER1_THRESHOLDS`
+*샴룰/HY/MOVE/QQQ_SMA120 — 2개 이상 Red*
+
+| 키 | 값 |
+|---|---|
+| sahm.trigger | 0.5 |
+| sahm.release | 0.3 |
+| hy.trigger | 6 |
+| hy.release | 5 |
+| move.trigger | 130 |
+| move.release | 110 |
+| qqq_sma120.trigger_days | 5 |
+| qqq_sma120.release_days | 10 |
+| active_threshold | 2 |
+
+## §2-D Crisis Type 분류 — `CRISIS_TYPE_THRESHOLDS`
+*Type 1/2/3 판별 임계*
+
+| 키 | 값 |
+|---|---|
+| qqq_mdd_trigger | -0.1 |
+| type1_spy_mdd | -0.1 |
+| type1_iwm_mdd | -0.1 |
+| type2_qqq_mdd | -0.15 |
+| type2_spy_mdd_max | -0.1 |
+| type2_qqq_spy_30d | -0.03 |
+| boundary_margin | 0.015 |
+
+## §2-E QLD 컷로스 — `QLD_CUTLOSS`
+*평시 30/20 · 경계 25/15 (Layer 0 연동)*
+
+| 키 | 값 |
+|---|---|
+| trigger_sma60.from_pct | 40 |
+| trigger_sma60.to_pct | 30 |
+| trigger_sma120.from_pct | 30 |
+| trigger_sma120.to_pct | 20 |
+| min_apply_pct | 20 |
+| let_run_max_pct | 40 |
+
+## 컷로스 모드 임계 — `CUTLOSS_THRESHOLDS`
+*peacetime/guarded 상한*
+
+| 키 | 값 |
+|---|---|
+| peacetime.tier1 | 0.3 |
+| peacetime.tier2 | 0.2 |
+| peacetime.no_cut_below | 0.2 |
+| guarded.tier1 | 0.25 |
+| guarded.tier2 | 0.15 |
+| guarded.no_cut_below | 0.15 |
+
+## §4-1 MOVE 밴드 (RSSB 관리) — `MOVE_THRESHOLDS`
+*105/115 — Layer 1 의 130과 독립*
+
+| 키 | 값 |
+|---|---|
+| release | 100 |
+| stable | 105 |
+| caution | 115 |
+| trigger | 115 |
+| extreme | 140 |
+| rssb_target_on_trigger | 15 |
+| rssb_target_normal | 20 |
+
+## 샴룰 밴드 — `SAHM_THRESHOLDS`
+
+| 키 | 값 |
+|---|---|
+| normal | 0.1 |
+| watch | 0.25 |
+| caution | 0.5 |
+| recession | 0.5 |
+
+## HY 스프레드 밴드 — `HY_THRESHOLDS`
+
+| 키 | 값 |
+|---|---|
+| stable | 3.5 |
+| watch | 4.5 |
+| caution | 5 |
+| danger | 6 |
+
+## 신호등 판정 (샴+HY) — `MACRO_LIGHT_RULES`
+*Green/Yellow/Yellow심화/Red*
+
+| 키 | 값 |
+|---|---|
+| green.sahm_max | 0.25 |
+| green.hy_max | 3.5 |
+| green.desc | 샴룰 < 0.25 AND HY < 3.5% |
+| yellow.sahm_range | `(0.25, 0.5)` |
+| yellow.hy_range | `(3.5, 6.0)` |
+| yellow.desc | 샴룰 0.25~0.5 OR HY 3.5~6.0% |
+| yellow_deep.hy_range | `(5.0, 6.0)` |
+| yellow_deep.sahm_max | 0.5 |
+| yellow_deep.desc | HY 5.0~6.0% AND 샴룰 < 0.5 → 선발대 40%→20% |
+| yellow_deep.scout_pct | 0.2 |
+| red.sahm_min | 0.5 |
+| red.hy_min | 6 |
+| red.desc | 샴룰 ≥ 0.5 OR HY ≥ 6.0% → Red 단독 발동 |
+
+## §4-2 SKEW Divergence — `SKEW_DIVERGENCE`
+*SKEW≥150 + VIX<20, 3일 안착*
+
+| 키 | 값 |
+|---|---|
+| skew_trigger | 150 |
+| vix_max | 20 |
+| settle_days | 3 |
+| skew_release | 130 |
+| vix_release | 25 |
+
+## §4-3 VIX+MOVE Joint Defense — `VIX_MOVE_JOINT`
+*VIX>30 + MOVE>115, 60일 파킹*
+
+| 키 | 값 |
+|---|---|
+| vix_trigger | 30 |
+| move_trigger | 115 |
+| settle_days | 3 |
+| auto_release_days | 60 |
+| vix_early_release | 25 |
+| move_early_release | 110 |
+| qld_reduce_pct | 0.5 |
+
+## §2-B SKEW 감속 — `SKEW_BRAKE`
+*155 감속 / 144 복귀 (적응형 재보정 §39)*
+
+| 키 | 값 |
+|---|---|
+| trigger | 155 |
+| release | 144 |
+| reduction_rate | 0.5 |
+
+## 역 VIX 트리거 — `REVERSE_VIX`
+*VIX>40 단독 or VIX>35+PC_EQUITY MA5*
+
+| 키 | 값 |
+|---|---|
+| vix_solo | 40 |
+| vix_combo | 35 |
+| pc_equity_ma5 | 0.85 |
+| extra_sell_pct | 15 |
+
+## 극단 공포 합류 — `EXTREME_FEAR`
+*F&G + Bull-Bear + VIX 동시*
+
+| 키 | 값 |
+|---|---|
+| fear_greed_max | 20 |
+| bull_bear_max | -30 |
+| vix_min | 30 |
+
+## 패닉 해소 격발 — `PANIC_RELEASE`
+*선행 패닉 전제 Bullish Re-entry*
+
+| 키 | 값 |
+|---|---|
+| vix_threshold | 26 |
+| settle_days | 3 |
+| fast_track_mdd | -0.1 |
+| prior_vix_spike | 26 |
+| prior_mdd | -0.1 |
+| prior_lookback | 20 |
+
+## 위기 알파 골든 시그널 — `GOLDEN_SIGNAL`
+*VIX<26 + MDD<-10% + Type1·2*
+
+| 키 | 값 |
+|---|---|
+| vix_max | 26 |
+| mdd_max | -0.1 |
+| qld_inject_pct | 0.5 |
+| allowed_types | `('Type1_Systemic', 'Type2_TechSolo')` |
+
+## 재격발 규칙 — `REFIRING_RULE`
+
+| 키 | 값 |
+|---|---|
+| second_trigger.sma | 60 |
+| second_trigger.vix_max | 30 |
+| extreme_exception.fear_greed_max | 20 |
+| extreme_exception.vix_min | 45 |
+
+## §3-B 휩소 방지 필터 — `WHIPSAW_FILTER`
+
+| 키 | 값 |
+|---|---|
+| trigger.vix_reentry | 35 |
+| trigger.gear_required | `['scout_qqq', 'main_qqq', 'main_qld']` |
+| release.vix_max | 35 |
+| release.sma20_days | 3 |
+
+## §4-A 모래시계 — `HOURGLASS`
+*200일선 6개월 + MDD -20%*
+
+| 키 | 값 |
+|---|---|
+| trigger.mdd_min | -0.2 |
+| trigger.sma200_months | 6 |
+| action_internal.qld_reduce | 0.05 |
+| action_internal.qld_min_apply | 0.15 |
+| action_internal.rssy_increase | 0.15 |
+| release.desc | QQQ 주간 종가 200일선 상향 돌파 안착 |
+| release.action | RSSY 5% 원복 매도 + SGOV 전량 QLD 융단 폭격 + 평시 복귀 |
+| emergency_release_mdd | -0.3 |
+
+## 인플레 특수 기동 (6-a/6-b) — `INFLATION_SPECIAL`
+*KMLM/GDE 17→20% 확장*
+
+| 키 | 값 |
+|---|---|
+| t10yie_trigger | 2.5 |
+| wti_1m_trigger | 0.15 |
+| t10yie_release | 2.3 |
+| wti_1m_release | 0.05 |
+| pre_expand | 0.17 |
+| full_expand | 0.2 |
+
+## §2-H 팩터 순환 — `FACTOR_ROTATION`
+*AVUV↔QUAL (HY 4.5/4.0 + 모멘텀)*
+
+| 키 | 값 |
+|---|---|
+| qual_entry.hy_min | 4.5 |
+| qual_entry.avuv_underperform_m | 3 |
+| qual_entry.avuv_underperform_m2 | 6 |
+| qual_entry.action | AVUV → QUAL 스위칭 |
+| avuv_entry.hy_max | 4 |
+| avuv_entry.avuv_outperform_m | 3 |
+| avuv_entry.avuv_outperform_m2 | 6 |
+| avuv_entry.rsp_spy_rising_m | 3 |
+| avuv_entry.action | QUAL → AVUV 재진입 |
+| min_hold_months | 2 |
+| gray_zone_hy_min | 4 |
+| gray_zone_hy_max | 4.5 |
+
+## 준 숏 SEMI 신호 — `SEMI_SIGNALS`
+
+| 키 | 값 |
+|---|---|
+| signal1.vix_min | 40 |
+| signal1.qqq_sma | 60 |
+| signal1.kmlm_max | 0.2 |
+| signal1.label | 신호1 — VIX>40+QQQ60일선↓ → KMLM Max20% |
+| signal2.sahm_min | 0.5 |
+| signal2.gde_kmlm_max | 0.25 |
+| signal2.label | 신호2 — 샴룰≥0.5 → GDE+KMLM Max25% |
+| signal3.move_min | 130 |
+| signal3.hy_min | 5 |
+| signal3.rssb_reduce | 0.1 |
+| signal3.edv_max | 0.2 |
+| signal3.label | 신호3 — MOVE≥130+HY≥5% → RSSB10%축소+EDV Max20% |
+
+## §2-A 적립 분배 — `ACCUMULATION_SPLIT`
+*70/30 승자 보급*
+
+| 키 | 값 |
+|---|---|
+| rank1_pct | 0.7 |
+| rank2_pct | 0.3 |
+
+## 스마트 적립 (관찰) — `SMART_ACCUMULATION`
+*변동성 역가중 미리보기 — mode=momentum 고정*
+
+| 키 | 값 |
+|---|---|
+| mode | momentum |
+| vol_window | 63 |
+| corr_window | 60 |
+| lambda_corr | 3 |
+| min_days | 60 |
+
+## §2-F 상시 TLH — `TLH_CONFIG`
+
+| 키 | 값 |
+|---|---|
+| threshold_pct | 0.005 |
+| threshold_krw_floor | 2500000 |
+| war_mdd | -0.1 |
+| exclude_tickers | `('CASH', 'SGOV')` |
+
+## §2-C#5 연말 TLH — `YEAR_END_TLH`
+
+| 키 | 값 |
+|---|---|
+| alert_month | 12 |
+| recommended_day | 20 |
+| final_day | 31 |
+
+## §2-D 위기 알파 모니터링 — `CRISIS_ALPHA`
+
+| 키 | 값 |
+|---|---|
+| tickers | `['KMLM', 'CTA', 'EDV']` |
+| alpha_threshold_1m | 0 |
+| alpha_threshold_3m | 5 |
+
+## 시스템 스트레스 (22-A 정보성) — `SYSTEMIC_STRESS_THRESHOLDS`
+
+| 키 | 값 |
+|---|---|
+| confirm | 1 |
+| low | 0.5 |
+
+## 노동 악화 복합 (22-B 정보성) — `LABOR_DETERIORATION`
+
+| 키 | 값 |
+|---|---|
+| nfp_3m_weak | 100 |
+| unrate_elevated | 4.5 |
+| jolts_weak | 7000 |
+| cont_claims_high | 1900000 |
+| warn_count | 2 |
+| alert_count | 3 |
+
+## 기어 상태 — `GEAR_STATES`
+*standby/scout/main (사이클 시효 GEAR_CYCLE_GRACE_DAYS)*
+
+| 키 | 값 |
+|---|---|
+| standby | ⚙️ 대기(Standby)  — 딥바이 미발동 평시 |
+| scout_qqq | 🛡️ 선발대(Scout)  — QQQ 1배수 매수 완료, 본대 대기 |
+| main_qqq | ⚔️ 본대1차(Main1) — SGOV 절반 QQQ 투하 완료 |
+| main_qld | 🚀 본대2차(Main2) — 잔여 SGOV QLD 최종 투하 완료 |
+
+## 8-Phase 거시 임계 — `MACRO_THRESHOLDS`
+
+| 키 | 값 |
+|---|---|
+| ICSA.normal | 230 |
+| ICSA.caution | 260 |
+| ICSA.danger | 280 |
+| DFII10.loose | 0 |
+| DFII10.neutral | 1.5 |
+| DFII10.tight | 2 |
+| PPIACO.normal | 2 |
+| PPIACO.caution | 4 |
+| PPIACO.danger | 6 |
+| T10YIE.anchor | 2.5 |
+| T10YIE.caution | 2.7 |
+| T10YIE.danger | 3 |
+| T5YIE.anchor | 2.3 |
+| T5YIE.caution | 2.5 |
+| T5YIE.danger | 2.8 |
+| T10Y2Y.inversion | 0 |
+| T10Y2Y.normal | 0.5 |
+
+## 심리 지표 임계 — `SENTIMENT_THRESHOLDS`
+
+| 키 | 값 |
+|---|---|
+| BULL_BEAR.extreme_bull | 30 |
+| BULL_BEAR.extreme_bear | -30 |
+| BofA_FMS_CASH.contrarian_buy | 5 |
+| BofA_FMS_CASH.neutral_lo | 4 |
+| BofA_FMS_CASH.neutral_hi | 5 |
+| BofA_FMS_CASH.overheating | 3.5 |
+| ISM_MANUFACTURING.expansion | 50 |
+| ISM_MANUFACTURING.contraction | 47 |
+| ISM_MANUFACTURING.recession | 44 |
+| ISM_SERVICES.expansion | 50 |
+| ISM_SERVICES.contraction | 47 |
+| NY_FED_EMPIRE.contraction | 0 |
+| NY_FED_EMPIRE.shock | -10 |
+| NY_FED_EMPIRE.expansion | 10 |
+| PHILLY_FED_MFG.contraction | 0 |
+| PHILLY_FED_MFG.shock | -10 |
+| PHILLY_FED_MFG.expansion | 10 |
+| CFNAI.recession | -0.7 |
+| CFNAI.below_avg | 0 |
+| CFNAI.above_avg | 0.3 |
+| CREDIT_CARD_DELINQUENCY.caution | 3.5 |
+| CREDIT_CARD_DELINQUENCY.danger | 5 |
+| BUFFETT_INDICATOR.overvalued | 180 |
+| ATLANTA_WAGE.inflation_spiral | 4.5 |
+| NFIB.slowdown | 95 |
+| NFIB.contraction | 90 |
+| UMCSENT.danger | 55 |
+| UMCSENT.normal | 60 |
+
+## 실질 위험노출 계수 (19-②) — `EXPOSURE_FACTORS`
+*실질β/듀레이션 — 정보성 카드*
+
+| 키 | 값 |
+|---|---|
+| QLD.beta | 2 |
+| QLD.gross | 2 |
+| QLD.dur | 0 |
+| QLD.gold | 0 |
+| QLD.trend | 0 |
+| QLD.cash | 0 |
+| RSSB.beta | 1 |
+| RSSB.gross | 2 |
+| RSSB.dur | 6 |
+| RSSB.gold | 0 |
+| RSSB.trend | 0 |
+| RSSB.cash | 0 |
+| RSSY.beta | 1 |
+| RSSY.gross | 2 |
+| RSSY.dur | 0 |
+| RSSY.gold | 0 |
+| RSSY.trend | 0 |
+| RSSY.cash | 0 |
+| GDE.beta | 0.9 |
+| GDE.gross | 1.8 |
+| GDE.dur | 0 |
+| GDE.gold | 0.9 |
+| GDE.trend | 0 |
+| GDE.cash | 0 |
+| EDV.beta | 0 |
+| EDV.gross | 1 |
+| EDV.dur | 24 |
+| EDV.gold | 0 |
+| EDV.trend | 0 |
+| EDV.cash | 0 |
+| KMLM.beta | 0 |
+| KMLM.gross | 1 |
+| KMLM.dur | 0 |
+| KMLM.gold | 0 |
+| KMLM.trend | 1 |
+| KMLM.cash | 0 |
+| CTA.beta | 0 |
+| CTA.gross | 1 |
+| CTA.dur | 0 |
+| CTA.gold | 0 |
+| CTA.trend | 1 |
+| CTA.cash | 0 |
+| AVUV.beta | 1.1 |
+| AVUV.gross | 1 |
+| AVUV.dur | 0 |
+| AVUV.gold | 0 |
+| AVUV.trend | 0 |
+| AVUV.cash | 0 |
+| SGOV.beta | 0 |
+| SGOV.gross | 1 |
+| SGOV.dur | 0.1 |
+| SGOV.gold | 0 |
+| SGOV.trend | 0 |
+| SGOV.cash | 1 |
+| _DEFAULT.beta | 1 |
+| _DEFAULT.gross | 1 |
+| _DEFAULT.dur | 0 |
+| _DEFAULT.gold | 0 |
+| _DEFAULT.trend | 0 |
+| _DEFAULT.cash | 0 |
+
+## 데이터 신뢰도 게이트 (19-①) — `DATA_QUALITY`
+*ok/degraded/hold_new_buys/blocked*
+
+| 키 | 값 |
+|---|---|
+| critical.VIX | 2 |
+| critical.MOVE | 2 |
+| critical.QQQ_PRICE | 2 |
+| critical.VIX3M | 2 |
+| core.SKEW | 3 |
+| core.HY_SPREAD | 4 |
+| core.PC_EQUITY | 4 |
+| core.SAHM_RULE | 40 |
+| core.ICSA | 12 |
+| flatline_days | 4 |
+| flatline_watch | `['VIX', 'MOVE', 'TLT', 'SKEW', 'VIX3M', 'PC_EQUITY', 'QQQ_SPY_30D_CHANGE']` |
+
+## 상관 판정 기준 — `CORR_RULES`
+
+| 키 | 값 |
+|---|---|
+| stacking.normal | `(0.4, 0.85)` |
+| stacking.caution | `(0.85, 0.9)` |
+| stacking.danger_hi | 0.9 |
+| stacking.danger_lo | 0.4 |
+| alternative.normal_max | 0.2 |
+| alternative.caution | `(0.2, 0.4)` |
+| alternative.danger_hi | 0.4 |
+| regime_dependent.note | 레짐 판단 필요 — 단순 수치 기준 없음 |
+
+## 비히클 건전성 (P25-Q3) — `VEHICLE_MONITOR`
+*AUM/거래대금 월 1회 감시*
+
+| 키 | 값 |
+|---|---|
+| aum_warn_musd | 50 |
+| aum_fail_musd | 25 |
+| volume_warn_musd | 0.5 |
+
+## 8-Phase 레짐 타깃 (LAYER2) — `REGIME_PHASES`
+*정보성 — 반기 리뷰 (§22-D)*
+
+| 키 | 값 |
+|---|---|
+| early_recovery.label | ① 초기 회복 (Early Recovery) |
+| early_recovery.weights.QLD | 0.25 |
+| early_recovery.weights.RSSB | 0.18 |
+| early_recovery.weights.EDV | 0.07 |
+| early_recovery.weights.CTA | 0.1 |
+| early_recovery.weights.KMLM | 0.07 |
+| early_recovery.weights.RSSY | 0.08 |
+| early_recovery.weights.GDE | 0.08 |
+| early_recovery.weights.AVUV | 0.17 |
+| early_recovery.triggers | `['ISM 제조 49→51 반등', 'INDPRO_YOY 반등', 'QQQ 200일선 상향']` |
+| cruising_bull.label | ② 순항 확장 (Cruising Bull) |
+| cruising_bull.weights.QLD | 0.2 |
+| cruising_bull.weights.RSSB | 0.2 |
+| cruising_bull.weights.EDV | 0.1 |
+| cruising_bull.weights.CTA | 0.1 |
+| cruising_bull.weights.KMLM | 0.1 |
+| cruising_bull.weights.RSSY | 0.1 |
+| cruising_bull.weights.GDE | 0.1 |
+| cruising_bull.weights.AVUV | 0.1 |
+| cruising_bull.triggers | `['VIX 15~20', 'HY 3~4%', '샴룰 < 0.1']` |
+| overheating_warning.label | ③ 과열 경계 (Overheating Warning) |
+| overheating_warning.weights.QLD | 0.2 |
+| overheating_warning.weights.RSSB | 0.18 |
+| overheating_warning.weights.EDV | 0.08 |
+| overheating_warning.weights.CTA | 0.1 |
+| overheating_warning.weights.KMLM | 0.13 |
+| overheating_warning.weights.RSSY | 0.1 |
+| overheating_warning.weights.GDE | 0.13 |
+| overheating_warning.weights.AVUV | 0.08 |
+| overheating_warning.triggers | `['AAII Bull-Bear +30% 이상', 'BofA FMS 현금 3.5% 이하']` |
+| inflation_early.label | ④ 인플레 초입 (Inflation Early) |
+| inflation_early.weights.QLD | 0.15 |
+| inflation_early.weights.RSSB | 0.17 |
+| inflation_early.weights.EDV | 0.06 |
+| inflation_early.weights.CTA | 0.12 |
+| inflation_early.weights.KMLM | 0.15 |
+| inflation_early.weights.RSSY | 0.1 |
+| inflation_early.weights.GDE | 0.15 |
+| inflation_early.weights.AVUV | 0.1 |
+| inflation_early.triggers | `['PPI 4% 돌파', 'WTI 1M +10~15%', 'TLT·SPY 동반 1M 마이너스']` |
+| inflation_entrenched.label | ⑤ 인플레 심화 (Inflation Entrenched) |
+| inflation_entrenched.weights.QLD | 0.12 |
+| inflation_entrenched.weights.RSSB | 0.12 |
+| inflation_entrenched.weights.EDV | 0.05 |
+| inflation_entrenched.weights.CTA | 0.13 |
+| inflation_entrenched.weights.KMLM | 0.2 |
+| inflation_entrenched.weights.RSSY | 0.1 |
+| inflation_entrenched.weights.GDE | 0.2 |
+| inflation_entrenched.weights.AVUV | 0.08 |
+| inflation_entrenched.triggers | `['DFII10 2.0% 돌파', 'BEI 2.7% 이상', 'MOVE 115 발동']` |
+| stagflation_early.label | ⑥ 스태그 초입 (Stagflation Early) ← 2026.04 현재 |
+| stagflation_early.weights.QLD | 0.15 |
+| stagflation_early.weights.RSSB | 0.15 |
+| stagflation_early.weights.EDV | 0.08 |
+| stagflation_early.weights.CTA | 0.12 |
+| stagflation_early.weights.KMLM | 0.18 |
+| stagflation_early.weights.RSSY | 0.12 |
+| stagflation_early.weights.GDE | 0.15 |
+| stagflation_early.weights.AVUV | 0.05 |
+| stagflation_early.triggers | `['WTI +15% 충격', 'ISM 제조 50~53 둔화', 'HY 3~4% 안정']` |
+| stagflation_deep.label | ⑦ 스태그 심화 (Stagflation Deep) |
+| stagflation_deep.weights.QLD | 0.1 |
+| stagflation_deep.weights.RSSB | 0.1 |
+| stagflation_deep.weights.EDV | 0.08 |
+| stagflation_deep.weights.CTA | 0.15 |
+| stagflation_deep.weights.KMLM | 0.2 |
+| stagflation_deep.weights.RSSY | 0.12 |
+| stagflation_deep.weights.GDE | 0.18 |
+| stagflation_deep.weights.AVUV | 0.07 |
+| stagflation_deep.triggers | `['ICSA 280K 이상', 'HY 4.0% 이상', 'ISM 47 이하']` |
+| recession.label | ⑧ 침체 확정 (Deflation/Recession) |
+| recession.weights.QLD | 0.1 |
+| recession.weights.RSSB | 0.12 |
+| recession.weights.EDV | 0.2 |
+| recession.weights.CTA | 0.15 |
+| recession.weights.KMLM | 0.12 |
+| recession.weights.RSSY | 0.08 |
+| recession.weights.GDE | 0.12 |
+| recession.weights.AVUV | 0.11 |
+| recession.triggers | `['샴룰 0.5 이상', 'HY 5.0% 이상', 'INDPRO_YOY 음수 지속']` |
+
+## 스칼라 상수
+
+| 상수 | 값 |
+|---|---|
+| QQQ_SMA_PERIOD | 20 |
+| QQQ_CONSEC_REQUIRED | 3 |
+| VIX_CRUSH_THRESHOLD | 25 |
+| GEAR_CYCLE_GRACE_DAYS | 30 |
+| PRICE_STALE_MAX_BDAYS | 2 |
+| DB_SYNC_GRACE_MIN | 30 |
+| TAX_RATE | 0.22 |
+| TAX_DEDUCTION | 2500000 |

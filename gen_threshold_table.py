@@ -1,0 +1,175 @@
+# ══════════════════════════════════════════════════════════════════════
+# gen_threshold_table.py — P25-Q5 임계표 자동 생성 (코드=SSOT 의 문서 반영)
+#
+# config.py 의 룰/임계 상수를 markdown 표로 docs/THRESHOLDS.md 에 생성한다.
+# §47류 "문서-코드 수동 정합" 작업의 영구 종결 장치 — 인수인계 §2 본문에는
+# 표를 직접 넣지 않고(이력 보존 원칙) 이 파일을 참조한다.
+#
+# 사용법:
+#   python -X utf8 gen_threshold_table.py          # docs/THRESHOLDS.md 생성
+#   python -X utf8 gen_threshold_table.py --stdout # 화면 출력만
+#
+# ⚠️ 출력은 결정적(타임스탬프 없음) — 같은 config 이면 같은 파일.
+#    config 변경 후 재생성 잊으면 health_check 가 mtime 비교로 [WARN].
+# ══════════════════════════════════════════════════════════════════════
+
+import os
+import sys
+
+import config
+
+
+# 생성 대상 레지스트리 — (섹션 제목, config 상수명, 한줄 설명)
+# ⚠️ config 에 *_THRESHOLDS / *_RULES 등 룰 상수를 신설하면 여기에도 등록해야
+#    한다 — tests/test_threshold_table.py 커버리지 가드가 누락을 적발한다.
+REGISTRY = [
+    ("§2-D MDD 딥바이 단계",            "MDD_LEVELS",
+     "QQQ 52주 MDD 격발 사다리"),
+    ("§3-A VIX 기상도",                 "VIX_WEATHER",
+     "순항/경계/주의/태풍 (Layer 0 교차 판정)"),
+    ("Annex D Layer 0 조기경보",        "LAYER0_THRESHOLDS",
+     "ICSA/NFCI/VIX텀/Indeed — 2개 이상 활성"),
+    ("Annex D Layer 1 확정판정",        "LAYER1_THRESHOLDS",
+     "샴룰/HY/MOVE/QQQ_SMA120 — 2개 이상 Red"),
+    ("§2-D Crisis Type 분류",           "CRISIS_TYPE_THRESHOLDS",
+     "Type 1/2/3 판별 임계"),
+    ("§2-E QLD 컷로스",                 "QLD_CUTLOSS",
+     "평시 30/20 · 경계 25/15 (Layer 0 연동)"),
+    ("컷로스 모드 임계",                 "CUTLOSS_THRESHOLDS",
+     "peacetime/guarded 상한"),
+    ("§4-1 MOVE 밴드 (RSSB 관리)",      "MOVE_THRESHOLDS",
+     "105/115 — Layer 1 의 130과 독립"),
+    ("샴룰 밴드",                        "SAHM_THRESHOLDS", ""),
+    ("HY 스프레드 밴드",                 "HY_THRESHOLDS", ""),
+    ("신호등 판정 (샴+HY)",              "MACRO_LIGHT_RULES",
+     "Green/Yellow/Yellow심화/Red"),
+    ("§4-2 SKEW Divergence",            "SKEW_DIVERGENCE",
+     "SKEW≥150 + VIX<20, 3일 안착"),
+    ("§4-3 VIX+MOVE Joint Defense",     "VIX_MOVE_JOINT",
+     "VIX>30 + MOVE>115, 60일 파킹"),
+    ("§2-B SKEW 감속",                  "SKEW_BRAKE",
+     "155 감속 / 144 복귀 (적응형 재보정 §39)"),
+    ("역 VIX 트리거",                    "REVERSE_VIX",
+     "VIX>40 단독 or VIX>35+PC_EQUITY MA5"),
+    ("극단 공포 합류",                   "EXTREME_FEAR",
+     "F&G + Bull-Bear + VIX 동시"),
+    ("패닉 해소 격발",                   "PANIC_RELEASE",
+     "선행 패닉 전제 Bullish Re-entry"),
+    ("위기 알파 골든 시그널",             "GOLDEN_SIGNAL",
+     "VIX<26 + MDD<-10% + Type1·2"),
+    ("재격발 규칙",                      "REFIRING_RULE", ""),
+    ("§3-B 휩소 방지 필터",              "WHIPSAW_FILTER", ""),
+    ("§4-A 모래시계",                    "HOURGLASS",
+     "200일선 6개월 + MDD -20%"),
+    ("인플레 특수 기동 (6-a/6-b)",       "INFLATION_SPECIAL",
+     "KMLM/GDE 17→20% 확장"),
+    ("§2-H 팩터 순환",                   "FACTOR_ROTATION",
+     "AVUV↔QUAL (HY 4.5/4.0 + 모멘텀)"),
+    ("준 숏 SEMI 신호",                  "SEMI_SIGNALS", ""),
+    ("§2-A 적립 분배",                   "ACCUMULATION_SPLIT",
+     "70/30 승자 보급"),
+    ("스마트 적립 (관찰)",               "SMART_ACCUMULATION",
+     "변동성 역가중 미리보기 — mode=momentum 고정"),
+    ("§2-F 상시 TLH",                    "TLH_CONFIG", ""),
+    ("§2-C#5 연말 TLH",                  "YEAR_END_TLH", ""),
+    ("§2-D 위기 알파 모니터링",           "CRISIS_ALPHA", ""),
+    ("시스템 스트레스 (22-A 정보성)",     "SYSTEMIC_STRESS_THRESHOLDS", ""),
+    ("노동 악화 복합 (22-B 정보성)",      "LABOR_DETERIORATION", ""),
+    ("기어 상태",                        "GEAR_STATES",
+     "standby/scout/main (사이클 시효 GEAR_CYCLE_GRACE_DAYS)"),
+    ("8-Phase 거시 임계",                "MACRO_THRESHOLDS", ""),
+    ("심리 지표 임계",                    "SENTIMENT_THRESHOLDS", ""),
+    ("실질 위험노출 계수 (19-②)",        "EXPOSURE_FACTORS",
+     "실질β/듀레이션 — 정보성 카드"),
+    ("데이터 신뢰도 게이트 (19-①)",      "DATA_QUALITY",
+     "ok/degraded/hold_new_buys/blocked"),
+    ("상관 판정 기준",                    "CORR_RULES", ""),
+    ("비히클 건전성 (P25-Q3)",           "VEHICLE_MONITOR",
+     "AUM/거래대금 월 1회 감시"),
+    ("8-Phase 레짐 타깃 (LAYER2)",       "REGIME_PHASES",
+     "정보성 — 반기 리뷰 (§22-D)"),
+]
+
+# 스칼라 단독 상수 (표 하단 한 줄씩)
+SCALARS = [
+    "QQQ_SMA_PERIOD", "QQQ_CONSEC_REQUIRED", "VIX_CRUSH_THRESHOLD",
+    "GEAR_CYCLE_GRACE_DAYS", "PRICE_STALE_MAX_BDAYS", "DB_SYNC_GRACE_MIN",
+    "TAX_RATE", "TAX_DEDUCTION",
+]
+
+
+def _fmt(v) -> str:
+    """값 → 셀 문자열. 리스트/튜플은 압축 repr."""
+    if isinstance(v, float):
+        return f"{v:g}"
+    if isinstance(v, (list, tuple)):
+        return "`" + repr(v) + "`"
+    return str(v)
+
+
+def _flatten(d: dict, prefix: str = "") -> list[tuple[str, str]]:
+    """중첩 dict → (점 경로, 값) 행. 결정적 순서(삽입 순서 유지)."""
+    rows = []
+    for k, v in d.items():
+        key = f"{prefix}{k}"
+        if isinstance(v, dict):
+            rows.extend(_flatten(v, key + "."))
+        else:
+            rows.append((key, _fmt(v)))
+    return rows
+
+
+def build_markdown() -> str:
+    out = [
+        "# 크로노스 함대 — 유효 임계값 표 (자동 생성)",
+        "",
+        "> ⚠️ **이 파일은 `gen_threshold_table.py` 가 config.py 에서 생성한다 — "
+        "직접 수정 금지.**",
+        "> 코드(config.py)가 단일 진실원천(§47). 인수인계서 §2 본문과 다르면 "
+        "이 표가 맞다.",
+        "> 적응형 지표(SKEW/TNX/UMCSENT 등 BUFFER 계열)는 런타임 롤링 3년 "
+        "분위수가 기본 임계를 덮어쓴다 (§39 — 여기 값은 base).",
+        "",
+    ]
+    for title, name, desc in REGISTRY:
+        val = getattr(config, name, None)
+        out.append(f"## {title} — `{name}`")
+        if desc:
+            out.append(f"*{desc}*")
+        out.append("")
+        if not isinstance(val, dict):
+            out.append(f"⚠️ config 에 `{name}` dict 없음 — 레지스트리 정리 필요")
+            out.append("")
+            continue
+        out.append("| 키 | 값 |")
+        out.append("|---|---|")
+        for k, v in _flatten(val):
+            out.append(f"| {k} | {v} |")
+        out.append("")
+
+    out.append("## 스칼라 상수")
+    out.append("")
+    out.append("| 상수 | 값 |")
+    out.append("|---|---|")
+    for name in SCALARS:
+        out.append(f"| {name} | {_fmt(getattr(config, name, '⚠️ 없음'))} |")
+    out.append("")
+    return "\n".join(out)
+
+
+def main() -> int:
+    md = build_markdown()
+    if "--stdout" in sys.argv:
+        print(md)
+        return 0
+    repo = os.path.dirname(os.path.abspath(__file__))
+    path = os.path.join(repo, "docs", "THRESHOLDS.md")
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
+        f.write(md)
+    print(f"[gen_threshold_table] 생성 완료: {path} "
+          f"({len(REGISTRY)}표 + 스칼라 {len(SCALARS)})")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
