@@ -1,6 +1,34 @@
 # 크로노스 함대 — 남은 작업 (다음 세션 이어가기용)
 
-> 최종 갱신: 2026-06-20 / 브랜치: `claude/gallant-allen-cj8j3p` / 테스트: 376 passed
+> 최종 갱신: 2026-07-04 / 브랜치: `claude/investment-strategy-analysis-tudzkd` / 테스트: **534 passed**
+
+> **2026-07-04 업그레이드 시리즈 완료** (설계+구현 — 신규 격발 룰 0):
+> 종합 진단 `docs/STRATEGY_REVIEW_v2026.07.04.md` (강점 9·약점 W1~W9·U1~U8) →
+> **P25 퀵윈 Q1~Q5**(CI + DB 무결성 3종/writer 스탬프 + 비히클 AUM 모니터·fallback
+> + `docs/EMERGENCY_PROTOCOL.md` + 임계표 자동생성 `gen_threshold_table.py`) →
+> **P23 반사실 그림자 원장**(B0/B1 그림자 + 현금흐름 미러 + RULE_TAXONOMY 귀속
+> 30/90d + 05_comparison 곡선 + 분기 룰 P&L — `analyzers/shadow_portfolio.py`) →
+> **P24 S9 하니스**(`backtest_secular_bear.py` — 왕복 분쇄기 검증 + 최후탄창 3×2).
+> 설계서: docs/PHASE23·24·25_*_DESIGN.md (결재값 박제 완료). 376→534.
+
+## 🔴 즉시 확인 (2026-07-04 이후 — 사령관 PC)
+
+1. **머지 + 첫 수집** (D0 그림자 시딩 자동):
+   ```
+   git fetch origin claude/investment-strategy-analysis-tudzkd
+   git merge origin/claude/investment-strategy-analysis-tudzkd --ff-only
+   .\venv\Scripts\python.exe -X utf8 collect_all.py     # [P23 그림자 원장] D0 시딩 확인
+   .\venv\Scripts\python.exe -X utf8 health_check.py    # Q1/Q3/Q5 신규 점검 첫 실행
+   ```
+2. **GitHub Actions 첫 그린런 확인** (push 후 Actions 탭 — pytest not live_api)
+3. **`docs/EMERGENCY_PROTOCOL.md` 인쇄** → 책상 (Q4 완결 조건)
+4. **P24 S9 실데이터 실행** (FRED 키 필요 — 결과를 §7 채택 기준과 대조):
+   ```
+   .\venv\Scripts\python.exe -X utf8 backtest_secular_bear.py --grid
+   ```
+   → 결과 확인 후 24-④ S9a/S9b 시나리오 리플레이 핀 증류 (다음 세션)
+
+
 
 > **2026-06-20 안정화 시리즈 완료** (인수인계 §41 — 4 불변식): G-2a 백업 sqlite +
 > E 권위 단일조회 + E-2 price_asof/revision CAS + G 수집 실패전파(exit code) +
