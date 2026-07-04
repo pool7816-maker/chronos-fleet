@@ -80,6 +80,87 @@ def check_paths():
     return DB_DATABASE
 
 
+def _writer_stamp_verdict(stamp: dict | None, now: datetime, hostname: str,
+                          grace_min: int) -> tuple[str, str]:
+    """기록자 스탬프 교차 점검 (순수 함수 — P25-Q1).
+
+    반환 (level, msg) — level ∈ {"ok", "warn"}.
+    다른 호스트가 grace_min 분 이내(또는 미래 시각 = 시계 왜곡)에 기록했으면
+    warn: Drive 동기화 미완 상태에서 이 PC 가 쓰면 파일 포크 위험.
+    """
+    if not stamp or not stamp.get("hostname"):
+        return "ok", "writer 스탬프 없음 (첫 수집 전 — 다음 수집부터 기록)"
+    host = stamp["hostname"]
+    if host == hostname:
+        return "ok", f"마지막 기록자 = 현재 PC ({host})"
+    try:
+        wrote = datetime.strptime(stamp.get("written_at", ""),
+                                  "%Y-%m-%d %H:%M:%S")
+        age_min = (now - wrote).total_seconds() / 60.0
+    except (ValueError, TypeError):
+        return "warn", (f"다른 PC({host}) 기록 — 시각 파싱 불가. "
+                        f"Drive 동기화 완료 확인 후 작업 권장")
+    if age_min < grace_min:
+        return "warn", (f"다른 PC({host})가 {max(age_min, 0):.0f}분 전 기록 — "
+                        f"Drive 동기화 완료 확인 후 작업 (여유 {grace_min}분)")
+    return "ok", f"마지막 기록자 {host} ({age_min / 60:.1f}시간 전 — 여유 충분)"
+
+
+def check_db_integrity(db_path: str | None):
+    """P25-Q1: 부패(quick_check) / 멀티 PC 교차 기록 / 저널 잔존물.
+
+    수집 경로는 백업 직후 integrity_check 가 이미 지킨다(§41 G-2a) —
+    여기는 **수동 실행 PC**(작업 시작 전 노트북 등)의 사전 점검용.
+    """
+    _section("DB 무결성 (P25-Q1)")
+    if not db_path or not os.path.exists(db_path):
+        _warn("DB 파일 없음 — 무결성 점검 생략")
+        return
+
+    # ① PRAGMA quick_check — 부패 조기 적발
+    try:
+        con = sqlite3.connect(db_path)
+        try:
+            row = con.execute("PRAGMA quick_check").fetchone()
+        finally:
+            con.close()
+        if row and row[0] == "ok":
+            _ok("PRAGMA quick_check: ok")
+        else:
+            _fail(f"PRAGMA quick_check 실패: {row[0] if row else None} — "
+                  f"backup_db 최근본 복원 검토")
+    except Exception as e:
+        _fail(f"quick_check 실행 불가(파일 손상 의심): {e}")
+
+    # ② 기록자 스탬프 — 동기화 지연 중 교차 실행 적발
+    try:
+        import json
+        import socket
+        from config import DB_SYNC_GRACE_MIN
+        from database import writer_stamp_path
+        spath = writer_stamp_path(db_path)
+        stamp = None
+        if os.path.exists(spath):
+            with open(spath, encoding="utf-8") as f:
+                stamp = json.load(f)
+        level, msg = _writer_stamp_verdict(
+            stamp, datetime.now(), socket.gethostname(), DB_SYNC_GRACE_MIN)
+        (_ok if level == "ok" else _warn)(msg)
+    except Exception as e:
+        _warn(f"writer 스탬프 점검 불가: {e}")
+
+    # ③ 저널 잔존물 — 쓰기 중이거나 비정상 종료 흔적
+    residue = [os.path.basename(p)
+               for p in (db_path + "-journal", db_path + "-wal",
+                         db_path + "-shm")
+               if os.path.exists(p)]
+    if residue:
+        _warn(f"저널 잔존물 감지: {residue} — 다른 프로세스가 쓰는 중이거나 "
+              f"비정상 종료 흔적 (Streamlit/수집 프로세스 확인)")
+    else:
+        _ok("저널 잔존물 없음 (-journal/-wal/-shm)")
+
+
 def check_secrets(db_path: str | None):
     _section("secrets / API 키")
     if not db_path:
@@ -584,6 +665,7 @@ def main() -> int:
     print("═" * 50)
 
     db_path = check_paths()
+    check_db_integrity(db_path)
     check_secrets(db_path)
     check_schema(db_path)
     check_freshness(db_path)

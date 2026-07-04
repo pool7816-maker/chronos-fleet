@@ -2520,3 +2520,35 @@ def delete_period_document(period_type: str, period_key: str) -> bool:
         return False
     finally:
         con.close()
+
+# ──────────────────────────────────────────────
+# P25-Q1: DB 기록자 스탬프 (멀티 PC Drive 포크 조기 적발)
+# ──────────────────────────────────────────────
+
+def writer_stamp_path(db_path: str | None = None) -> str:
+    """기록자 스탬프 파일 경로 — DB 본체 옆 <DB>.writer.json."""
+    return (db_path or DB_PATH) + ".writer.json"
+
+
+def record_writer_stamp(db_path: str | None = None) -> None:
+    """수집(스케줄러 권위 쓰기) 종료 시 '마지막 기록자' 스탬프 기록.
+
+    health_check 가 "다른 PC가 방금 기록(동기화 미완 가능성)" 을 [WARN] 하는
+    근거 데이터. 정보성 — 실패해도 수집을 막지 않는다.
+    """
+    import json
+    import socket
+    path = writer_stamp_path(db_path)
+    target = db_path or DB_PATH
+    try:
+        payload = {
+            "hostname":   socket.gethostname(),
+            "written_at": datetime.now(KST).strftime("%Y-%m-%d %H:%M:%S"),
+            "db_size":    os.path.getsize(target) if os.path.exists(target) else None,
+        }
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(payload, f, ensure_ascii=False)
+        os.replace(tmp, path)     # 원자적 교체 — 반쯤 쓰인 스탬프 방지
+    except Exception as e:
+        print(f"[database] writer 스탬프 기록 실패(무시): {e}")

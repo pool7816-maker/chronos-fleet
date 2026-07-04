@@ -48,6 +48,11 @@ BACKUP_FAILURE_ABORT = False
 # (오탐 확인 시 거래소 공휴일 캘린더 추가)
 PRICE_STALE_MAX_BDAYS = 2
 
+# DB 기록자 스탬프(P25-Q1): 수집(스케줄러 권위 쓰기) 종료 시 <DB>.writer.json 에
+# 호스트를 남기고, health_check 가 "다른 PC가 이 분수 이내에 기록" 상태를 [WARN]
+# (구글 드라이브 동기화 지연 중 양쪽 실행 → 파일 포크 조기 적발. 결재 2026-07-04).
+DB_SYNC_GRACE_MIN = 30
+
 # 세금 추정 over_sell 허용오차(T1): 소수점 주식·반올림 잔량은 무시(ROUNDING_GAP),
 # 임계 초과만 실질 초과매도(MATERIAL_OVER_SELL → 불확실 처리).
 TAX_OVERSELL_ABS_QTY = 0.01      # 절대 수량(주)

@@ -399,6 +399,9 @@ def collect_all(save_to_db: bool = True) -> dict:
     finally:
         if save_to_db:
             _write_run_log(today, _cr, started_at=_started)   # N4: 항상 기록 + 타이밍
+            # P25-Q1: 마지막 기록자 스탬프 (health_check 멀티 PC 교차 점검 근거)
+            from database import record_writer_stamp
+            record_writer_stamp()
 
 
 def _collect_all_body(save_to_db: bool, today: str, _cr: "CollectResult") -> dict:
