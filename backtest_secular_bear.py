@@ -334,9 +334,13 @@ def _yf_close(ticker: str, start: str, end: str, retries: int = 2):
             h = yf.Ticker(ticker).history(start=start, end=end,
                                           auto_adjust=True)
             if h is not None and len(h) > 0:
-                s = h["Close"].copy()
-                s.index = s.index.tz_localize(None).normalize()
-                return s
+                # 행은 있는데 Close 전부 NaN 인 유령 응답 방어 (레이트리밋 변종)
+                s = h["Close"].dropna()
+                if len(s) > 0:
+                    s = s.copy()
+                    s.index = s.index.tz_localize(None).normalize()
+                    return s
+                last_err = f"{len(h)}행 전부 Close NaN"
         except Exception as e:
             last_err = repr(e)[:120]
         if attempt < retries:
@@ -376,10 +380,19 @@ def _fetch(window: tuple[str, str]):
     fr = {}
     for sid in ("BAMLH0A0HYM2", "SAHMREALTIME", "FEDFUNDS"):
         ser = fred.get_series(sid, observation_start=start)
-        if ser is None or len(ser) == 0:
+        if ser is None or len(ser.dropna()) == 0:
             raise RuntimeError(f"FRED {sid} 빈 응답 — API 키/네트워크 확인")
+        ser = ser.dropna()
         ser.index = pd.to_datetime(ser.index).normalize()
         fr[sid] = ser
+
+    # 소스별 가시성 — 병합 실패 시 어느 소스가 범인인지 즉시 판별
+    for tk, s in px.items():
+        print(f"    {tk:14s}: {len(s):5d}행 "
+              f"{s.index[0].date()} ~ {s.index[-1].date()}")
+    for sid, s in fr.items():
+        print(f"    {sid:14s}: {len(s):5d}행 "
+              f"{s.index[0].date()} ~ {s.index[-1].date()}")
 
     idx = px["QQQ"].index
     df = pd.DataFrame({"qqq": px["QQQ"]})
@@ -392,12 +405,15 @@ def _fetch(window: tuple[str, str]):
         df[col] = fr[sid].reindex(idx, method="ffill")
 
     core = ["qqq", "vix", "hy", "sahm", "ffr"]
+    n_raw = len(df)
+    nonnull = {c: int(df[c].notna().sum()) for c in df.columns}   # dropna 전!
     df[core] = df[core].ffill()
     df = df.dropna(subset=core)
     if len(df) < 250:
-        na = {c: int(df[c].isna().sum()) for c in df.columns}
         raise RuntimeError(
-            f"정렬 후 {len(df)}행 (<250 — SMA 형성 불가). 소스별 NaN: {na}")
+            f"정렬 후 {len(df)}행 (원시 {n_raw}행, <250 — SMA 형성 불가). "
+            f"컬럼별 유효값: {nonnull} — 유효 0/극소인 컬럼이 범인 "
+            f"(위 소스별 행수·기간과 대조)")
     if missing:
         print(f"  ⚠️ 선택 소스 미가용(계속 진행): {missing}"
               + (" — 방어뭉치 무수익 보수 가정" if "VUSTX" in missing else ""))
