@@ -377,14 +377,38 @@ def _fetch(window: tuple[str, str]):
             f"몇 분 후 재시도 (수집 09/15시와 겹치면 회피)")
 
     fred = Fred(api_key=get_fred_key())
-    fr = {}
-    for sid in ("BAMLH0A0HYM2", "SAHMREALTIME", "FEDFUNDS"):
+
+    def _fred(sid: str):
         ser = fred.get_series(sid, observation_start=start)
         if ser is None or len(ser.dropna()) == 0:
             raise RuntimeError(f"FRED {sid} 빈 응답 — API 키/네트워크 확인")
         ser = ser.dropna()
         ser.index = pd.to_datetime(ser.index).normalize()
-        fr[sid] = ser
+        return ser
+
+    fr = {sid: _fred(sid)
+          for sid in ("BAMLH0A0HYM2", "SAHMREALTIME", "FEDFUNDS")}
+
+    # ── HY 이력 축소 대응 (2026-07 적발: ICE BofA 시리즈가 FRED 에서
+    #    최근 ~3년만 제공 — observation_start 무시가 아니라 이력 자체 부재).
+    #    윈도 미커버 시 BAA10Y(무디스 Baa−10Y, 1986~ 일별)를 중첩 구간
+    #    선형 회귀로 보정한 프록시 사용. ⚠️ 보정은 최근 관계를 과거에 적용
+    #    하는 근사 — point-in-time 아님, 캡션 의무. ──
+    hy = fr["BAMLH0A0HYM2"]
+    if hy.index.min() > pd.Timestamp(start) + pd.Timedelta(days=45):
+        import numpy as np
+        baa = _fred("BAA10Y")
+        ov = pd.concat([hy.rename("hy"), baa.rename("baa")], axis=1).dropna()
+        if len(ov) < 100:
+            raise RuntimeError(
+                f"HY 이력 {hy.index.min().date()}~ 뿐 + BAA10Y 중첩 "
+                f"{len(ov)}일 (<100) — 보정 불가")
+        b, a = np.polyfit(ov["baa"], ov["hy"], 1)
+        r = float(ov["hy"].corr(ov["baa"]))
+        fr["BAMLH0A0HYM2"] = (a + b * baa).clip(lower=0.0)
+        print(f"  ⚠️ HY 프록시: BAMLH0A0HYM2 이력 {hy.index.min().date()}~ 만 "
+              f"제공 → BAA10Y 선형 보정 (중첩 {len(ov)}일, r={r:.2f}, "
+              f"HY≈{a:.2f}+{b:.2f}×BAA10Y) — 신호등 판정 근사")
 
     # 소스별 가시성 — 병합 실패 시 어느 소스가 범인인지 즉시 판별
     for tk, s in px.items():

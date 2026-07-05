@@ -41,7 +41,7 @@
 | QQQ 일별 | yfinance (1999-03-10 상장) | ✅ | 그대로 |
 | SPY / ^RUT(IWM 대용) | yfinance 1993~ / 1987~ | ✅ | Crisis Type 분류 입력 |
 | ^VIX | yfinance 1990~ | ✅ | 기상도·기어·재격발 |
-| HY 스프레드 | FRED BAMLH0A0HYM2 1996-12~ | ✅ | 신호등(샴룰과 함께) |
+| HY 스프레드 | FRED BAMLH0A0HYM2 | ⚠️ **최근 ~3년만** (2026-07 실행에서 적발 — ICE 라이선스 축소 제공) | **BAA10Y(1986~) 선형 보정 프록시** — 중첩 구간 회귀, 계수·r 실행 시 캡션. point-in-time 아님(근사) |
 | 샴룰 | FRED SAHMREALTIME | ✅ | 신호등 앵커 |
 | ICSA / NFCILEVERAGE | FRED 1967~ / 1971~ | ✅ | Layer 0 ①② |
 | FEDFUNDS | FRED | ✅ | QLD 합성 드래그 |
