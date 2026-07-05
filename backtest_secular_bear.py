@@ -320,37 +320,98 @@ def simulate(dates: list[str], qqq: list[float], vix: list[float],
 # 라이브 러너 (사령관 PC — 네트워크)
 # ──────────────────────────────────────────────────────────────────────
 
-def _fetch(window: tuple[str, str]):
-    """yfinance + FRED 로 정렬된 입력 배열 구성 (QQQ 영업일 기준 ffill)."""
-    import pandas as pd
+def _yf_close(ticker: str, start: str, end: str, retries: int = 2):
+    """단일 티커 종가 시리즈 — 재시도 + tz 정규화. 실패 시 None (호출부 진단).
+
+    yfinance 레이트리밋이 빈 DataFrame 으로 조용히 나타나는 사건(M1 전례)을
+    소스별로 격리 — '어느 티커가 죽었는지' 를 반드시 말하게 한다.
+    """
+    import time
     import yfinance as yf
+    last_err = "빈 응답"
+    for attempt in range(retries + 1):
+        try:
+            h = yf.Ticker(ticker).history(start=start, end=end,
+                                          auto_adjust=True)
+            if h is not None and len(h) > 0:
+                s = h["Close"].copy()
+                s.index = s.index.tz_localize(None).normalize()
+                return s
+        except Exception as e:
+            last_err = repr(e)[:120]
+        if attempt < retries:
+            time.sleep(5 * (attempt + 1))     # 레이트리밋 백오프
+    print(f"  ⚠️ {ticker}: yfinance {retries + 1}회 실패 ({last_err})")
+    return None
+
+
+def _fetch(window: tuple[str, str]):
+    """yfinance + FRED 정렬 입력 (QQQ 영업일 기준 ffill).
+
+    필수: QQQ/^VIX + FRED 3종 — 실패 시 원인 명시 RuntimeError.
+    선택: SPY/^RUT/VUSTX — 실패해도 진행 (VUSTX 미가용이면 방어뭉치
+    무수익 보수 가정으로 강등, 캡션 출력).
+    """
+    import pandas as pd
     from database import get_fred_key
     from fredapi import Fred
 
     start, end = window
-    px = {}
-    for tk in ("QQQ", "SPY", "^RUT", "^VIX", "VUSTX"):
-        h = yf.Ticker(tk).history(start=start, end=end, auto_adjust=True)
-        px[tk] = h["Close"]
+    required = ("QQQ", "^VIX")
+    optional = ("SPY", "^RUT", "VUSTX")
+    px, missing = {}, []
+    for tk in required + optional:
+        s = _yf_close(tk, start, end)
+        if s is None:
+            missing.append(tk)
+        else:
+            px[tk] = s
+    fatal = [t for t in required if t in missing]
+    if fatal:
+        raise RuntimeError(
+            f"필수 시세 실패: {fatal} — yfinance 레이트리밋 가능성 큼. "
+            f"몇 분 후 재시도 (수집 09/15시와 겹치면 회피)")
+
     fred = Fred(api_key=get_fred_key())
-    fr = {s: fred.get_series(s, observation_start=start)
-          for s in ("BAMLH0A0HYM2", "SAHMREALTIME", "FEDFUNDS")}
+    fr = {}
+    for sid in ("BAMLH0A0HYM2", "SAHMREALTIME", "FEDFUNDS"):
+        ser = fred.get_series(sid, observation_start=start)
+        if ser is None or len(ser) == 0:
+            raise RuntimeError(f"FRED {sid} 빈 응답 — API 키/네트워크 확인")
+        ser.index = pd.to_datetime(ser.index).normalize()
+        fr[sid] = ser
+
     idx = px["QQQ"].index
-    df = pd.DataFrame({
-        "qqq": px["QQQ"], "spy": px["SPY"], "rut": px["^RUT"],
-        "vix": px["^VIX"], "dfn": px["VUSTX"],
-    }).reindex(idx)
-    for k, s in (("hy", fr["BAMLH0A0HYM2"]), ("sahm", fr["SAHMREALTIME"]),
-                 ("ffr", fr["FEDFUNDS"])):
-        s.index = s.index.tz_localize(idx.tz) if idx.tz else s.index
-        df[k] = s.reindex(idx, method="ffill")
-    df = df.ffill().dropna()
+    df = pd.DataFrame({"qqq": px["QQQ"]})
+    df["vix"] = px["^VIX"].reindex(idx, method="ffill")
+    for col, tk in (("spy", "SPY"), ("rut", "^RUT"), ("dfn", "VUSTX")):
+        if tk in px:
+            df[col] = px[tk].reindex(idx, method="ffill")
+    for col, sid in (("hy", "BAMLH0A0HYM2"), ("sahm", "SAHMREALTIME"),
+                     ("ffr", "FEDFUNDS")):
+        df[col] = fr[sid].reindex(idx, method="ffill")
+
+    core = ["qqq", "vix", "hy", "sahm", "ffr"]
+    df[core] = df[core].ffill()
+    df = df.dropna(subset=core)
+    if len(df) < 250:
+        na = {c: int(df[c].isna().sum()) for c in df.columns}
+        raise RuntimeError(
+            f"정렬 후 {len(df)}행 (<250 — SMA 형성 불가). 소스별 NaN: {na}")
+    if missing:
+        print(f"  ⚠️ 선택 소스 미가용(계속 진행): {missing}"
+              + (" — 방어뭉치 무수익 보수 가정" if "VUSTX" in missing else ""))
     dates = [d.strftime("%Y-%m-%d") for d in df.index]
     return dates, df
 
 
 def run_window(name: str, grid: bool) -> list[SimResult]:
     dates, df = _fetch(WINDOWS[name])
+    print(f"  데이터: {len(dates)}영업일 ({dates[0]} ~ {dates[-1]})")
+    # VUSTX 미가용/부분 결측이면 무수익 보수 가정 (dfn=None)
+    dfn = None
+    if "dfn" in df.columns and not df["dfn"].isna().any():
+        dfn = list(df["dfn"])
     combos = ([(r, m) for r in RESERVE_GRID for m in RELEASE_GRID]
               if grid else [(0.0, "sma200_weekly")])
     out = []
@@ -358,7 +419,7 @@ def run_window(name: str, grid: bool) -> list[SimResult]:
         p = SimParams(reserve_frac=r, reserve_release=m)
         res = simulate(dates, list(df["qqq"]), list(df["vix"]),
                        list(df["hy"]), list(df["sahm"]), list(df["ffr"]),
-                       dfn=list(df["dfn"]), params=p)
+                       dfn=dfn, params=p)
         out.append(res)
     return out
 
