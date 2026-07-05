@@ -32,6 +32,24 @@ WINDOWS = {
     "S2_2022":   ("2021-06-01", "2023-06-30"),
 }
 
+# ── P24-⑤ 탄창 재심사 라운드 — 아웃오브샘플 검증 구간 (결재 2026-07-04) ──
+# S9/S1/S2 는 "경로 MDD 편익" 가설 형성에 사용됨(in-sample) → 재심사는
+# 미사용 구간에서만. 기준(§12)은 OOS 실행 **전** 사전 결재 — 사후 이동 금지.
+WINDOWS_OOS = {
+    "O1_gfc":    ("2007-06-01", "2009-12-31"),   # 금융위기 -50%
+    "O2_euro11": ("2011-01-01", "2012-06-30"),   # 유럽 재정위기 -16%
+    "O3_1516":   ("2015-05-01", "2016-12-31"),   # 위안화/유가 쇼크
+    "O4_2018":   ("2018-01-01", "2019-12-31"),   # Q4 급락 -23% + V자
+}
+
+# 사전 결재 채택 기준 (경로 MDD 축 — 2026-07-04 확정, OOS 실행 전):
+#   1. OOS 4구간 R30 경로 MDD 개선 평균 ≥ +0.5%p
+#   2. OOS 어느 구간도 최종 자산 비용 > 1.0%p 금지
+#   3. OOS 어느 구간도 경로 MDD 악화 > 0.2%p 금지
+#   → 3개 모두 충족 시에만 채택 검토(사령관 결재), 아니면 종결.
+MDD_ROUND_CRITERIA = {"avg_mdd_gain_pp": 0.5, "max_final_cost_pp": 1.0,
+                      "max_mdd_worsen_pp": 0.2}
+
 # 최후 탄창 격자 (결재 2026-07-04 — 3×2, 세 구간 의무 병기)
 RESERVE_GRID = [0.0, 0.2, 0.3]
 RELEASE_GRID = ["sma200_weekly", "sma60_120_both"]
@@ -446,9 +464,63 @@ def _fetch(window: tuple[str, str]):
 
 
 def run_window(name: str, grid: bool) -> list[SimResult]:
-    dates, df = _fetch(WINDOWS[name])
+    return run_window_named(WINDOWS[name], grid)
+
+
+def run_mdd_round() -> int:
+    """P24-⑤ 탄창 재심사 — OOS 4구간 × 6변형, 경로 MDD 축 기준 자동 대조."""
+    print("═" * 70)
+    print("  P24-⑤ 탄창 재심사 (경로 MDD 축 — OOS 전용, 기준 사전 결재)")
+    print(f"  기준: 평균 MDD 개선 ≥ +{MDD_ROUND_CRITERIA['avg_mdd_gain_pp']}%p / "
+          f"최종 비용 ≤ {MDD_ROUND_CRITERIA['max_final_cost_pp']}%p / "
+          f"MDD 악화 ≤ {MDD_ROUND_CRITERIA['max_mdd_worsen_pp']}%p")
+    print("═" * 70)
+    # 변형별 OOS 집계: {variant: [(win, d_final_pp, d_mdd_pp)]}
+    agg: dict = {}
+    for name, win in WINDOWS_OOS.items():
+        print(f"\n── {name} {win} " + "─" * 30)
+        try:
+            results = run_window_named(win, grid=True)
+        except Exception as e:
+            print(f"  ❌ 실패: {e}")
+            return 1
+        base = next(r for r in results if r.variant.startswith("R0%"))
+        for r in results:
+            d_final = round(r.final_total - base.final_total, 2)
+            d_mdd = round((r.path_mdd - base.path_mdd) * 100, 2)  # +면 MDD 개선
+            print(f"  [{r.variant}] 최종 {r.final_total:,.1f} "
+                  f"(Δ{d_final:+.1f}) | 경로MDD {r.path_mdd:.1%} "
+                  f"(Δ{d_mdd:+.2f}%p) | 왕복 {r.round_trips}")
+            if not r.variant.startswith("R0%"):
+                agg.setdefault(r.variant, []).append((name, d_final, d_mdd))
+
+    print("\n" + "═" * 70)
+    print("  기준 대조 (변형별 — OOS 4구간)")
+    c = MDD_ROUND_CRITERIA
+    any_pass = False
+    for variant, rows in agg.items():
+        avg_gain = sum(d for _, _, d in rows) / len(rows)
+        worst_cost = min(df for _, df, _ in rows)          # 음수 = 비용
+        worst_worsen = min(d for _, _, d in rows)          # 음수 = MDD 악화
+        ok1 = avg_gain >= c["avg_mdd_gain_pp"]
+        ok2 = worst_cost >= -c["max_final_cost_pp"]
+        ok3 = worst_worsen >= -c["max_mdd_worsen_pp"]
+        verdict = "✅ 채택 검토 (사령관 결재)" if (ok1 and ok2 and ok3) \
+            else "❌ 미충족 → 종결"
+        any_pass = any_pass or (ok1 and ok2 and ok3)
+        print(f"  [{variant}] MDD개선 평균 {avg_gain:+.2f}%p"
+              f"({'✅' if ok1 else '❌'}) | 최악 최종비용 {worst_cost:+.2f}%p"
+              f"({'✅' if ok2 else '❌'}) | 최악 MDD악화 {worst_worsen:+.2f}%p"
+              f"({'✅' if ok3 else '❌'}) → {verdict}")
+    if not any_pass:
+        print("  → 전 변형 미충족: 탄창 룰 최종 기각 (경로 MDD 축 포함, 정보성 박제)")
+    return 0
+
+
+def run_window_named(win: tuple[str, str], grid: bool) -> list[SimResult]:
+    """윈도 튜플 직접 실행 (run_window 의 이름 비의존 버전)."""
+    dates, df = _fetch(win)
     print(f"  데이터: {len(dates)}영업일 ({dates[0]} ~ {dates[-1]})")
-    # VUSTX 미가용/부분 결측이면 무수익 보수 가정 (dfn=None)
     dfn = None
     if "dfn" in df.columns and not df["dfn"].isna().any():
         dfn = list(df["dfn"])
@@ -457,14 +529,15 @@ def run_window(name: str, grid: bool) -> list[SimResult]:
     out = []
     for r, m in combos:
         p = SimParams(reserve_frac=r, reserve_release=m)
-        res = simulate(dates, list(df["qqq"]), list(df["vix"]),
-                       list(df["hy"]), list(df["sahm"]), list(df["ffr"]),
-                       dfn=dfn, params=p)
-        out.append(res)
+        out.append(simulate(dates, list(df["qqq"]), list(df["vix"]),
+                            list(df["hy"]), list(df["sahm"]), list(df["ffr"]),
+                            dfn=dfn, params=p))
     return out
 
 
 def main() -> int:
+    if "--mdd-round" in sys.argv:
+        return run_mdd_round()
     grid = "--grid" in sys.argv
     print("═" * 70)
     print("  P24 — S9 세속 약세장 리플레이 (룰 서브셋 근사 — 캡션 필독)")

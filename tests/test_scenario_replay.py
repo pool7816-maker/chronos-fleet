@@ -291,3 +291,75 @@ def test_s7_boundary_instability(temp_db):
     assert cs["type"] == "Type3_Mixed"                     # 분류는 하드 룰 유지
     assert cs["boundary_alert"] is True, cs
     assert any("SPY" in d for d in cs["boundary_detail"])
+
+
+# ──────────────────────────────────────────────────────────────────────
+# S9b — 모래시계 × -30% 오버라이드 상호작용 (P24 실증의 운영 코드 핀)
+#
+# P24 S9 리플레이 실증(2026-07-04): 세속 약세장에서는 200일선 6개월 조건이
+# 성숙할 때쯤 MDD 가 이미 -30% 이하 → 긴급 해제가 신규 발동을 선점 →
+# §4-A 는 사실상 발동하지 못한다. 이 상호작용을 운영 코드(run_regime) 수준
+# 핀으로 고정 — 이후 리팩토링이 우선순위를 바꾸면 즉시 적발.
+# (사령관 결정란 A: 재설계 결정 시 이 핀을 새 기대값으로 갱신하는 것이 절차.)
+# ──────────────────────────────────────────────────────────────────────
+
+def _seed_sma200_breakdown(db, n_bd: int, mdd_pct: float):
+    """QQQ portfolio_etf 에 n_bd 영업일 연속 sma200_st '⚠️ 붕괴' 이력 시딩.
+
+    _qqq_sma200_consec_below_days 가 영업일 행만 세므로 주말 제외.
+    최신(오늘) 행에 mdd_52w 포함 — _build_scenario 의 오늘 행을 REPLACE.
+    """
+    from datetime import date as _date, timedelta
+    d, rows = _date.today(), []
+    while len(rows) < n_bd:
+        if d.weekday() < 5:
+            rows.append(d.isoformat())
+        d -= timedelta(days=1)
+    with db.conn() as c:
+        for i, dt in enumerate(rows):
+            c.execute(
+                "INSERT OR REPLACE INTO portfolio_etf"
+                "(date,ticker,price,mdd_52w,sma20_st,sma60_st,sma120_st,"
+                "sma200_st) VALUES(?,?,?,?,?,?,?,?)",
+                (dt, "QQQ", 100.0, mdd_pct if i == 0 else None,
+                 "⚠️ 붕괴", "⚠️ 붕괴", "⚠️ 붕괴", "⚠️ 붕괴"))
+
+
+def test_s9b_hourglass_neutralized_by_override(temp_db):
+    """모래시계 조건 완성(126일+ & MDD≤-20%) + MDD -32% 동시 →
+    긴급 해제가 선점, active 는 절대 True 가 되지 않는다."""
+    _build_scenario(
+        temp_db,
+        vix=[35, 34, 33, 32, 31, 30, 29, 28, 27, 26],
+        hy=5.0, qqq_mdd_pct=-32.0,
+        spy_prices=[100, 70], iwm_series=[68, 80, 100],   # Type 1 계열
+        qqq_spy_30d=-2.0, qld_pct=20.0,
+    )
+    _seed_sma200_breakdown(temp_db, n_bd=135, mdd_pct=-32.0)
+
+    r = regime.run_regime(save=False)
+    hg = r["hourglass"]
+    assert hg["consec_below_days"] >= hg["required_days"], hg   # 조건은 성숙
+    assert hg["emergency_release"] is True, hg                  # 오버라이드 선점
+    assert hg["active"] is False, hg                            # §4-A 미발동 핀
+    # 모래시계가 매수를 막지 않음 — 3단계 딥바이 지시가 살아있다
+    assert not any("모래시계" in (a.get("reason") or "")
+                   and a.get("action") == "SELL"
+                   for a in r["action_items"] if isinstance(a, dict))
+
+
+def test_s9b_hourglass_activates_without_override(temp_db):
+    """대조 핀: 같은 이력에서 MDD -25% (오버라이드 미달) → 정상 신규 발동."""
+    _build_scenario(
+        temp_db,
+        vix=[28, 27, 27, 26, 26, 25, 25, 24, 24, 23],
+        hy=4.0, qqq_mdd_pct=-25.0,
+        spy_prices=[100, 78], iwm_series=[75, 85, 100],
+        qqq_spy_30d=-2.0, qld_pct=20.0,
+    )
+    _seed_sma200_breakdown(temp_db, n_bd=135, mdd_pct=-25.0)
+
+    r = regime.run_regime(save=False)
+    hg = r["hourglass"]
+    assert hg["emergency_release"] is False, hg
+    assert hg["active"] is True, hg                 # 유효 영역에선 정상 작동

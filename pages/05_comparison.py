@@ -781,6 +781,11 @@ try:
                 _gap = _sh_last.get("fleet", 100) - _sh_last["B1_band"]
                 st.caption(f"**룰 순기여 (실제 − B1)**: {_gap:+.2f}%p — "
                            f"공통 구간 기준. 126일 미만이면 노이즈 우세 (참고만).")
+            # P24-⑤ 결정: 경로 MDD 를 공식 관찰 축으로 병기 (2026-07-04)
+            _sh_dd = (_sh_cum / _sh_cum.cummax() - 1.0).min() * 100
+            st.caption("**경로 MDD (공통 구간)**: " + " / ".join(
+                f"{_sh_names.get(_c, _c)} {_sh_dd[_c]:.2f}%"
+                for _c in _sh_cum.columns))
 
     # ── 룰 P&L 귀속 표 (미시층 — 전체 기간) ──
     _rp = compute_rule_pnl_summary()

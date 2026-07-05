@@ -32,9 +32,19 @@
 | A | **모래시계 무력화 상호작용** | S9 실증: §4-A 가 세속 약세장에서 가동 2일 만에 -30% 오버라이드로 해제 — 의도면 현상 유지, 아니면 트리거 재설계(별도 백테) |
 | B | **U8 계좌 분리 추적** | "U8 시작" 지시만 있으면 설계 착수 (연금 900만 소진율 자동화) |
 
+## 🔴 즉시 (2026-07-04 후반 — 사령관 PC)
+
+5. **P24-⑤ 탄창 재심사 OOS 실행** (경로 MDD 축 — 기준 사전 결재 완료, PHASE24 §12):
+   ```
+   git fetch origin claude/investment-strategy-analysis-tudzkd
+   git merge origin/claude/investment-strategy-analysis-tudzkd --ff-only
+   .\venv\Scripts\python.exe -X utf8 backtest_secular_bear.py --mdd-round
+   ```
+   → 출력의 자동 기준 대조 결과를 세션에 붙여넣기 (채택 검토 or 최종 기각 박제)
+
 ## 🟡 다음 세션 후보
 
-- 24-④ run_regime 수준 S9a/S9b 핀 증류 (하니스 수준 핀은 test_secular_bear ④ 완료)
+- ✅ 24-④ S9b run_regime 핀 2종 완료 (2026-07-04 후반 — 무력화+대조, 첫 실행 통과)
 - GDP_NOWCAST 94일 소스 확인 / M2_YOY·CAPEX YoY cadence 허용치 / PC_INDEX 고아 정리
 
 
