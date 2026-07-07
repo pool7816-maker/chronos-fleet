@@ -16,6 +16,15 @@ from config import FRED_INDICATORS
 from database import get_fred_key
 
 
+def _redact(msg: str) -> str:
+    """예외/URL 문자열의 api_key 값 마스킹 — 로그 키 노출 방지 (감사 2026-07-05 A-1).
+
+    requests 예외 str() 에 전체 URL(api_key 포함)이 들어가므로 print 전 필수.
+    """
+    key = get_fred_key()
+    return msg.replace(key, "***") if key else msg
+
+
 def _get_with_retry(url: str, retries: int = 3, delay: int = 3) -> requests.Response:
     """500 서버 오류 시 최대 retries회 재시도"""
     for attempt in range(retries):
@@ -57,7 +66,7 @@ def fetch_observations(series_id: str, limit: int = 14) -> list[tuple[str, float
             if o["value"] not in (".", "")
         ]
     except Exception as e:
-        print(f"  [FRED] 관측 이력 수집 실패 ({series_id}): {e}")
+        print(f"  [FRED] 관측 이력 수집 실패 ({series_id}): {_redact(str(e))}")
         return []
 
 
@@ -177,13 +186,13 @@ def fetch_one(series_id: str, limit: int = 1) -> float | None:
         print(f"  [FRED] 타임아웃: {series_id}")
         return None
     except requests.exceptions.HTTPError as e:
-        print(f"  [FRED] HTTP 오류 ({series_id}): {e}")
+        print(f"  [FRED] HTTP 오류 ({series_id}): {_redact(str(e))}")
         return None
     except requests.exceptions.RequestException as e:
-        print(f"  [FRED] 네트워크 오류 ({series_id}): {e}")
+        print(f"  [FRED] 네트워크 오류 ({series_id}): {_redact(str(e))}")
         return None
     except (KeyError, ValueError, IndexError) as e:
-        print(f"  [FRED] 파싱 오류 ({series_id}): {e}")
+        print(f"  [FRED] 파싱 오류 ({series_id}): {_redact(str(e))}")
         return None
 
 
@@ -226,7 +235,7 @@ def fetch_history(series_id: str, days: int = 10) -> dict:
                 continue
         return out
     except Exception as e:
-        print(f"  [FRED history] {series_id} 오류: {e}")
+        print(f"  [FRED history] {series_id} 오류: {_redact(str(e))}")
         return {}
 
 
