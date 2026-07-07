@@ -170,7 +170,8 @@ def _cum_flow_usd(con, upto_date: str) -> float:
                  - COALESCE(SUM(CASE WHEN action='SELL' THEN quantity*price END),0)
             FROM trades
             WHERE date <= ? AND ticker IN ({q})
-              AND quantity IS NOT NULL AND price IS NOT NULL""",
+              AND quantity IS NOT NULL AND price IS NOT NULL
+              AND COALESCE(leg_type, '') != 'DIVIDEND'""",
         (upto_date, *sorted(core))).fetchone()
     return float(row[0] or 0.0)
 

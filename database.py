@@ -2697,3 +2697,53 @@ def upsert_rule_attribution(fired_date: str, rule_id: str, action: str | None,
         return "error"
     finally:
         con.close()
+
+
+# ──────────────────────────────────────────────
+# R2 (2026-07-05): 배당/분배금 기록 — §2-G 금융소득 종합과세 감시
+# ──────────────────────────────────────────────
+
+def save_dividend(date_str: str, source_ticker: str, amount_usd: float,
+                  fx_rate: float | None, memo: str = "") -> bool:
+    """배당/분배금 입금 — CASH BUY + leg_type='DIVIDEND'.
+
+    현금 원장에 자연 유입(포지션/FIFO 무영향), 그림자 미러 제외.
+    memo 규약 '[배당] {ticker}' — get_dividend_summary 가 파싱.
+    """
+    con = get_connection()
+    try:
+        con.execute(
+            "INSERT INTO trades (date, ticker, action, quantity, price, "
+            "amount_krw, memo, leg_type) VALUES (?,?,?,?,?,?,?,?)",
+            (date_str, "CASH", "BUY", float(amount_usd), 1.0,
+             float(amount_usd) * float(fx_rate) if fx_rate else None,
+             f"[배당] {source_ticker} {memo}".strip(), "DIVIDEND"))
+        con.commit()
+        return True
+    except Exception as e:
+        try: con.rollback()
+        except Exception: pass
+        print(f"[database] 배당 기록 실패: {e}")
+        return False
+
+
+def get_dividend_summary(year: int) -> dict:
+    """연간 배당 합계 + 원천별 분해 (§2-G 한도 2,000만 대비 소진율 카드용)."""
+    con = get_connection()
+    try:
+        rows = con.execute(
+            "SELECT amount_krw, memo FROM trades "
+            "WHERE leg_type = 'DIVIDEND' AND date LIKE ?",
+            (f"{year}-%",)).fetchall()
+    finally:
+        con.close()
+    total = 0.0
+    by_src: dict = {}
+    for krw, memo in rows:
+        v = float(krw) if krw is not None else 0.0
+        total += v
+        parts = (memo or "").split(" ")
+        src = parts[1] if len(parts) >= 2 and parts[0] == "[배당]" else "?"
+        by_src[src] = by_src.get(src, 0.0) + v
+    return {"year": year, "total_krw": round(total),
+            "by_source": by_src, "n": len(rows)}

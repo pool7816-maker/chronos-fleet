@@ -311,6 +311,43 @@ if st.button("💾 달러 현금 저장", key="cash_save_btn"):
         except Exception as e:
             st.error(f"저장 실패: {e}")
 
+# ── R2 (2026-07-05): 배당/분배금 기록 — §2-G 금융소득 종합과세 감시 ──
+with st.expander("💵 배당/분배금 기록 (§2-G 한도 감시)"):
+    from config import DIVIDEND_TAX_LIMIT_KRW
+    from database import save_dividend, get_dividend_summary
+    _dv1, _dv2, _dv3, _dv4 = st.columns(4)
+    with _dv1:
+        _dv_tk = st.text_input("원천 티커", value="KMLM", key="dv_tk")
+    with _dv2:
+        _dv_amt = st.number_input("금액 (USD)", min_value=0.0, step=10.0,
+                                  key="dv_amt")
+    with _dv3:
+        _dv_date = st.date_input("입금일", value=date.today(), key="dv_date")
+    with _dv4:
+        _dv_fx = st.number_input("환율 (원/달러)", min_value=0.0,
+                                 value=usdkrw_default, key="dv_fx")
+    if st.button("💾 배당 기록", key="dv_save"):
+        if _dv_amt <= 0:
+            st.warning("금액을 입력하세요")
+        elif save_dividend(_dv_date.isoformat(), _dv_tk.strip().upper(),
+                           _dv_amt, _dv_fx):
+            st.cache_data.clear()
+            st.success(f"✅ 배당 기록: {_dv_tk.upper()} ${_dv_amt:,.2f}")
+            st.rerun()
+        else:
+            st.error("저장 실패 — 콘솔 확인")
+    _ds = get_dividend_summary(date.today().year)
+    _dv_pct = _ds["total_krw"] / DIVIDEND_TAX_LIMIT_KRW * 100
+    st.metric(f"{_ds['year']}년 배당 합계 (§2-G 한도 2,000만원)",
+              f"{_ds['total_krw']:,.0f}원", f"소진율 {_dv_pct:.1f}%",
+              delta_color="inverse" if _dv_pct >= 75 else "off")
+    if _ds["by_source"]:
+        st.caption("원천별: " + " / ".join(
+            f"{k} {v:,.0f}원" for k, v in
+            sorted(_ds["by_source"].items(), key=lambda x: -x[1])))
+    st.caption("현금 원장 자동 유입 (CASH BUY·leg_type=DIVIDEND) — "
+               "포지션/FIFO 무영향 · 그림자 미러 제외")
+
 st.markdown("---")
 
 

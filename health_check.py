@@ -683,6 +683,64 @@ def check_thresholds_doc(repo_dir: str | None = None):
         _ok("임계표 문서 최신 (config 변경 이후 재생성됨)")
 
 
+# ── R4 (2026-07-05): 분할/병합 의심 감지 — FIFO 로트 오염 조기 경보 ──
+
+def _split_suspect_ratio(prev: float | None, cur: float | None) -> bool:
+    """하루 가격비가 분할/병합 패턴(≈1/2·1/3·1/4 또는 2·3·4배)인지 (순수).
+
+    허용 오차 ±10% — 레버리지 ETF 도 하루 ±45% 자연 변동은 사실상 불가,
+    당일 거래 없음 조건과 결합해 오탐 차단.
+    """
+    if not prev or not cur or prev <= 0 or cur <= 0:
+        return False
+    r = cur / prev
+    for k in (2.0, 3.0, 4.0):
+        if abs(r - 1.0 / k) <= 0.10 / k or abs(r - k) <= 0.10 * k:
+            return True
+    return False
+
+
+def check_split_suspect(db_path: str | None, lookback_rows: int = 11):
+    """최근 ~10영업일 내 분할/병합 의심 — 큰 하루 가격비 + 당일 거래 없음.
+
+    감지만 (자동 보정 없음 — 증권사 통지가 진실). 적발 시
+    position_checkpoint 보정 안내 (F-2b over_sell 원인 후보이기도 함).
+    """
+    _section("분할/병합 의심 (R4)")
+    if not db_path or not os.path.exists(db_path):
+        _warn("DB 없음 — 점검 생략")
+        return
+    try:
+        con = sqlite3.connect(db_path)
+        try:
+            tickers = [r[0] for r in con.execute(
+                "SELECT DISTINCT ticker FROM portfolio_etf")]
+            hits = []
+            for tk in tickers:
+                rows = con.execute(
+                    "SELECT date, price FROM portfolio_etf WHERE ticker=? "
+                    "AND price IS NOT NULL ORDER BY date DESC LIMIT ?",
+                    (tk, lookback_rows)).fetchall()
+                for (d1, p1), (_d0, p0) in zip(rows[:-1], rows[1:]):
+                    if _split_suspect_ratio(p0, p1):
+                        traded = con.execute(
+                            "SELECT COUNT(*) FROM trades WHERE ticker=? "
+                            "AND date=?", (tk, d1)).fetchone()[0]
+                        if not traded:
+                            hits.append((tk, d1, p0, p1))
+        finally:
+            con.close()
+    except Exception as e:
+        _warn(f"분할 의심 점검 불가: {e}")
+        return
+    if hits:
+        for tk, d, p0, p1 in hits:
+            _warn(f"{tk} {d}: {p0:.2f}→{p1:.2f} (거래 없음) — 분할/병합 의심. "
+                  f"증권사 통지 확인 후 position_checkpoint 보정 필요")
+    else:
+        _ok(f"최근 {lookback_rows - 1}일 분할/병합 의심 없음 ({len(tickers)}티커)")
+
+
 # ── P25-Q3: 비히클(펀드) 건전성 — AUM/유동성 월 1회 (결재 2026-07-04) ──
 
 def _vehicle_verdict(ticker: str, aum_musd: float | None,
@@ -807,6 +865,7 @@ def main() -> int:
     check_fred_observation_freshness()
     check_threshold_drift(db_path)
     check_thresholds_doc()
+    check_split_suspect(db_path)
     check_vehicle_health(db_path)
 
     _section("요약")
