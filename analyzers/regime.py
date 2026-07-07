@@ -1169,6 +1169,7 @@ def _qqq_sma200_consec_below_days() -> int:
             WHERE ticker='QQQ'
               AND strftime('%w', date) NOT IN ('0','6')
             ORDER BY date DESC
+            LIMIT 260
         """)
         rows = cur.fetchall()
         con.close()
