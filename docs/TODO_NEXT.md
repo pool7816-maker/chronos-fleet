@@ -44,6 +44,8 @@
 
 ## 🟡 다음 세션 후보
 
+- 🔴 **감사 A-3: 판정 테스트 공백 5종 핀 작성** (역VIX/극단공포/탄약스냅샷/연말TLH/위기알파 — 격발 룰 3종 포함, SYSTEM_AUDIT_v2026.07.05.md)
+
 - ✅ 24-④ S9b run_regime 핀 2종 완료 (2026-07-04 후반 — 무력화+대조, 첫 실행 통과)
 - GDP_NOWCAST 94일 소스 확인 / M2_YOY·CAPEX YoY cadence 허용치 / PC_INDEX 고아 정리
 
