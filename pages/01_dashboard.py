@@ -1373,7 +1373,9 @@ with tab_now:
                 _ctx_lines.append("🧾 SELL 예상 실현손익(전량 기준): "
                                   + " / ".join(_pnl_parts))
         if date.today().month == 12:
-            _ctx_lines.append("⚠️ 12월 매도 — 연말 TLH 패널(§2-C #5)과 교차 확인")
+            _ctx_lines.append("⚠️ 12월 매도 — 연말 TLH 패널(§2-C #5)과 교차 확인 · "
+                              "과세연도 귀속은 결제일(T+2) 기준 — 12/26경 이후 "
+                              "체결분은 익년 귀속 가능 (실질 마감 = 마지막 결제 가능일)")
         # R3/R6 (2026-07-05): 실사용 정직화 — 결제 지연 + gross 한계 명시
         _ctx_lines.append("⏱️ 매도 대금 T+2 결제 — '즉시 재투입' 지시는 결제일 기준 집행")
         _ctx_lines.append("ℹ️ 손익·세금은 체결가 기준(gross) — 수수료·배당 원천징수 미반영")
