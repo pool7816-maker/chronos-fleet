@@ -266,14 +266,20 @@ with col1:
     st.markdown(f"<div style='font-size: 0.82rem; color: #444;'>{info_html}</div>", unsafe_allow_html=True)
 
 with col2:
-    krw_cash = st.number_input("원화 현금 (원)", min_value=0, step=100000, key="cash_krw")
+    # R1(2026-07-05): min_value 제거 — 미수/증거금으로 현금이 음수인 실사용 허용.
+    # (기존 min_value=0 + value=DB잔고 조합은 잔고 음수 시 Streamlit 예외로
+    #  페이지 전체 크래시 — 실사용 적발.)
+    krw_cash = st.number_input("원화 현금 (원)", step=100000, key="cash_krw")
 with col3:
-    usd_cash  = st.number_input("달러 현금 (USD)", min_value=0.0, step=100.0, value=float(cash_usd_db), key="cash_usd")
+    usd_cash  = st.number_input("달러 현금 (USD)", step=100.0, value=float(cash_usd_db), key="cash_usd")
     fx_rate   = st.number_input("환율 (원/달러)", min_value=0.0, step=1.0, value=usdkrw_default, key="cash_fx")
 
 # 합계 계산 및 출력
 total_cash_krw = krw_cash + (usd_cash + sgov_usd) * fx_rate
-if total_cash_krw > 0 or sgov_qty > 0:
+if usd_cash < 0 or krw_cash < 0:
+    st.caption("⚠️ 현금 음수 — 미수/증거금 상태 (실사용 정상 — R1 허용). "
+               "통합 풀·실질 탄약 계산에 음수 그대로 반영됩니다.")
+if total_cash_krw != 0 or sgov_qty > 0:
     st.markdown(f"#### 💰 현금 합계: <span style='color:#007bff;'>{total_cash_krw:,.0f}원</span>", unsafe_allow_html=True)
     
     # 하단 상세 내역 (소수점 2자리 유지 및 색상 통일)

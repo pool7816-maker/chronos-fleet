@@ -45,7 +45,9 @@ def _load_cash_usd() -> float:
             SELECT SUM(CASE WHEN action='BUY' THEN quantity ELSE -quantity END)
             FROM trades WHERE ticker='CASH'
         """).fetchone()
-        return max(float(row[0] or 0.0), 0.0)
+        # R1b(2026-07-05): max(…,0) 클램프 제거 — 미수(음수 현금)를 0으로
+        # 올리면 실질 탄약이 과대 표시(공격 여력 과대평가 방향 왜곡).
+        return float(row[0] or 0.0)
     except Exception:
         return 0.0
     finally:
