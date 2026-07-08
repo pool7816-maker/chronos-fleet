@@ -104,7 +104,7 @@ FRED_INDICATORS = [
     {"keyword": "ATLANTA_WAGE", "series": "FRBATLWGT3MMAUMHWGO", "limit": 1, "label_kr": "애틀란타 임금 추적기"},
     # P28-M4 (2026-07-05): Fed 순유동성 원천 3종 — NET_LIQUIDITY 파생용 (정보성)
     {"keyword": "FED_WALCL", "series": "WALCL", "limit": 1, "label_kr": "Fed 총자산 (백만$)"},
-    {"keyword": "FED_TGA", "series": "WTREGEN", "limit": 1, "label_kr": "재무부 TGA (십억$)"},
+    {"keyword": "FED_TGA", "series": "WTREGEN", "limit": 1, "label_kr": "재무부 TGA (백만$)"},
     {"keyword": "FED_RRP", "series": "RRPONTSYD", "limit": 1, "label_kr": "역레포 RRP (십억$)"},
     # ── v4.7 Phase 7② 제조업 선행 트라이앵글 (월간) ──
     # ISM 공식치는 수동 입력 유지. 본 3종은 ISM 발표 1~2주 전 추세 사전 포착용 (Diffusion Index, 기준 0)

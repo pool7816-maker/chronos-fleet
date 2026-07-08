@@ -598,8 +598,10 @@ def _collect_all_body(save_to_db: bool, today: str, _cr: "CollectResult") -> dic
         _rrp = (fred_data.get("FED_RRP") or {}).get("value") \
             if isinstance(fred_data.get("FED_RRP"), dict) else fred_data.get("FED_RRP")
         if all(v is not None for v in (_walcl, _tga, _rrp)):
-            # 단위 정합: WALCL 백만$ → /1000 십억$. TGA/RRP 는 십억$.
-            _net_liq = round(float(_walcl) / 1000.0 - float(_tga) - float(_rrp), 1)
+            # 단위 정합 (2026-07-08 실측 정정): WALCL·TGA 는 백만$ → /1000,
+            # RRP(RRPONTSYD)만 십억$. 첫 실행이 -873,517 오류값 적발 → 수정.
+            _net_liq = round(float(_walcl) / 1000.0 - float(_tga) / 1000.0
+                             - float(_rrp), 1)
             fred_data["NET_LIQUIDITY"] = _net_liq
             print(f"  Fed 순유동성 (십억$)        (NET_LIQUIDITY): {_net_liq:,.0f}")
     except Exception as _e_nl:

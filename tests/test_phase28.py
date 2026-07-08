@@ -86,7 +86,10 @@ def test_reconcile_detects_all_diff_kinds():
 # ── M4: 순유동성 단위 정합 핀 ───────────────────────────────────────
 
 def test_net_liquidity_units():
-    """WALCL(백만$)/1000 − TGA(십억$) − RRP(십억$) — 단위 혼합 정합 핀."""
-    walcl_musd, tga_busd, rrp_busd = 7_200_000.0, 750.0, 450.0
-    net = round(walcl_musd / 1000.0 - tga_busd - rrp_busd, 1)
-    assert net == pytest.approx(6000.0)       # 7.2조 − 0.75조 − 0.45조 = 6.0조$
+    """WALCL(백만$)/1000 − TGA(백만$)/1000 − RRP(십억$) — 실측 정정 핀.
+
+    2026-07-08 첫 실행이 TGA 단위 오가정(십억$)을 -873,517 오류값으로 적발 —
+    FRED WTREGEN 은 백만$ (실측 880,237 = $880.2B)."""
+    walcl_musd, tga_musd, rrp_busd = 6_724_564.0, 880_237.0, 4.484
+    net = round(walcl_musd / 1000.0 - tga_musd / 1000.0 - rrp_busd, 1)
+    assert net == pytest.approx(5839.8, abs=0.1)   # ≈ $5.84T (실측일 재현)
