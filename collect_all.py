@@ -589,6 +589,22 @@ def _collect_all_body(save_to_db: bool, today: str, _cr: "CollectResult") -> dic
     except Exception as _e_vt:
         print(f"  [VIX_TERM_RATIO] 계산 실패: {_e_vt}")
 
+    # ── P28-M4: Fed 순유동성 (WALCL/1000 − TGA − RRP, 십억$ — 정보성) ──
+    try:
+        _walcl = (fred_data.get("FED_WALCL") or {}).get("value") \
+            if isinstance(fred_data.get("FED_WALCL"), dict) else fred_data.get("FED_WALCL")
+        _tga = (fred_data.get("FED_TGA") or {}).get("value") \
+            if isinstance(fred_data.get("FED_TGA"), dict) else fred_data.get("FED_TGA")
+        _rrp = (fred_data.get("FED_RRP") or {}).get("value") \
+            if isinstance(fred_data.get("FED_RRP"), dict) else fred_data.get("FED_RRP")
+        if all(v is not None for v in (_walcl, _tga, _rrp)):
+            # 단위 정합: WALCL 백만$ → /1000 십억$. TGA/RRP 는 십억$.
+            _net_liq = round(float(_walcl) / 1000.0 - float(_tga) - float(_rrp), 1)
+            fred_data["NET_LIQUIDITY"] = _net_liq
+            print(f"  Fed 순유동성 (십억$)        (NET_LIQUIDITY): {_net_liq:,.0f}")
+    except Exception as _e_nl:
+        print(f"  [NET_LIQUIDITY] 계산 실패: {_e_nl}")
+
     # ── 5-F. (Phase 18-②) 동행·노동 방향성 derived + 관측 이력 backfill ──
     # 레벨로는 판정 불가한 지표(Phase 17 회색 카드)를 YoY/3M 증분으로 변환.
     # FRED 관측일 기준 이력도 backfill → cycle_phase(18-③) 월간 추세 즉시 가용
@@ -874,6 +890,12 @@ def _collect_all_body(save_to_db: bool, today: str, _cr: "CollectResult") -> dic
         else:
             _cr.skip("shadow_ledger", critical=False,
                      reason="dependency_failed: indicators/portfolio_etf/snapshot")
+
+        # ── P28-M1: 텔레그램 판정 전환 푸시 (전환 시에만 — non-critical) ──
+        def _do_notify():
+            from notify import notify_regime_transitions
+            return 1 if notify_regime_transitions().get("sent") else 0
+        _cr.run("notify_transition", critical=False, fn=_do_notify)
 
         # ── v2026.05.01 Phase 9-③ 누적 문서 자동 재생성 ──
         # period_document(주/월/분기/연간) 자동 갱신

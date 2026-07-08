@@ -1307,6 +1307,31 @@ with tab_now:
 
     st.subheader("📋 매매 지시서")
 
+    # ── P28-M3: 주요 이벤트 캘린더 (정보성 — 집행 타이밍 참고, 격발 미연결) ──
+    try:
+        from config import MACRO_EVENTS_FOMC, MACRO_EVENT_CPI_DAY
+        from datetime import timedelta as _td
+        _ev_today = date.today()
+        _ev_week = [_ev_today + _td(days=i) for i in range(8)]
+        _ev_hits = []
+        for _fd in MACRO_EVENTS_FOMC:                       # 수동 기입 (연 1회)
+            try:
+                _d = date.fromisoformat(_fd)
+                if _d in _ev_week:
+                    _ev_hits.append(f"FOMC D-{(_d - _ev_today).days}")
+            except ValueError:
+                pass
+        for _d in _ev_week:                                 # 규칙 기반 근사
+            if _d.weekday() == 4 and _d.day <= 7:           # 첫 금요일
+                _ev_hits.append(f"고용보고서(NFP) D-{(_d - _ev_today).days}")
+            if _d.day == MACRO_EVENT_CPI_DAY:
+                _ev_hits.append(f"CPI(근사 ±2일) D-{(_d - _ev_today).days}")
+        if _ev_hits:
+            st.caption("📅 이번 주 주요 이벤트: " + " · ".join(_ev_hits)
+                       + "  — 집행 타이밍 참고 (NFP/CPI 는 규칙 기반 근사)")
+    except Exception:
+        pass
+
     # Phase 19-① 데이터 신뢰도 게이트 배너 — 지시 차단이 아닌 수동 확인 강제
     _dq_gate = regime.get("data_quality") or {}
     _dq_level = _dq_gate.get("level", "ok")

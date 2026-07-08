@@ -102,6 +102,10 @@ FRED_INDICATORS = [
     # FRBATLWGT3MMAUMHWGO = Atlanta Fed Wage Growth Tracker, 3M MA, Unweighted Median Hourly Wage Growth, Overall
     # 인플레-임금 나선 감지(MANUAL_RADAR_THRESHOLDS["ATLANTA_WAGE"].inflation_spiral=4.5) 자동 판정용
     {"keyword": "ATLANTA_WAGE", "series": "FRBATLWGT3MMAUMHWGO", "limit": 1, "label_kr": "애틀란타 임금 추적기"},
+    # P28-M4 (2026-07-05): Fed 순유동성 원천 3종 — NET_LIQUIDITY 파생용 (정보성)
+    {"keyword": "FED_WALCL", "series": "WALCL", "limit": 1, "label_kr": "Fed 총자산 (백만$)"},
+    {"keyword": "FED_TGA", "series": "WTREGEN", "limit": 1, "label_kr": "재무부 TGA (십억$)"},
+    {"keyword": "FED_RRP", "series": "RRPONTSYD", "limit": 1, "label_kr": "역레포 RRP (십억$)"},
     # ── v4.7 Phase 7② 제조업 선행 트라이앵글 (월간) ──
     # ISM 공식치는 수동 입력 유지. 본 3종은 ISM 발표 1~2주 전 추세 사전 포착용 (Diffusion Index, 기준 0)
     # NY Fed Empire State: 매월 15일경 발표
@@ -266,6 +270,16 @@ RULE_TAXONOMY = {
     "BAND_REBALANCE": "§2-C #2 평시 밴드 복귀 (§4순위)",
     "VIX_STORM":      "§3-A VIX 태풍 신규 매수 중지 (정보성)",
 }
+
+# ──────────────────────────────────────────────
+# P28-M3: 주요 이벤트 캘린더 (정보성 — 지시서 위 캡션, 격발 미연결)
+# ──────────────────────────────────────────────
+# NFP(매월 첫 금요일)·CPI(대략 매월 10~13일)는 규칙 기반 자동 근사.
+# FOMC 는 8회/년 수동 기입 (연 1회 갱신 — Fed 홈페이지 일정 확인).
+MACRO_EVENTS_FOMC = [
+    # "2026-07-29", "2026-09-17", ...  ← 사령관 기입 (YYYY-MM-DD, 회의 2일차)
+]
+MACRO_EVENT_CPI_DAY = 12   # CPI 발표 근사일 (매월 — ±2일 표시)
 
 # ──────────────────────────────────────────────
 # P25-Q3: 비히클(펀드) 건전성 모니터 (결재 2026-07-04)
