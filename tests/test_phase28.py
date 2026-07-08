@@ -93,3 +93,53 @@ def test_net_liquidity_units():
     walcl_musd, tga_musd, rrp_busd = 6_724_564.0, 880_237.0, 4.484
     net = round(walcl_musd / 1000.0 - tga_musd / 1000.0 - rrp_busd, 1)
     assert net == pytest.approx(5839.8, abs=0.1)   # ≈ $5.84T (실측일 재현)
+
+
+# ── 2026-07-08 일괄 정비: FOMC 리마인더 / R7 휴장일 / cadence / orphan ──
+
+def test_fomc_verdict_states():
+    from datetime import date as d
+    import health_check as hc
+    dates = ["2026-07-29", "2026-09-16", "2026-10-28", "2026-12-09"]
+    lv, msg = hc._fomc_calendar_verdict(dates, d(2026, 7, 8))
+    assert lv == "ok" and "2026-07-29" in msg              # 잔여 충분
+    lv, _ = hc._fomc_calendar_verdict(dates, d(2026, 11, 1))
+    assert lv == "warn"                                    # 마지막까지 <60일
+    lv, _ = hc._fomc_calendar_verdict(dates, d(2027, 1, 5))
+    assert lv == "warn"                                    # 소진
+    assert hc._fomc_calendar_verdict([], d(2026, 7, 8))[0] == "warn"
+
+
+def test_bdays_skip_market_holiday():
+    """R7: 2026-07-03(금, 독립기념일 대체휴장) 은 영업일 아님."""
+    from analyzers.portfolio_state import _bdays_between
+    # 목(7/2) → 월(7/6): 금요일이 휴장이라 영업일 1 (월요일만)
+    assert _bdays_between("2026-07-02", "2026-07-06") == 1
+    # 평상시 목→월 = 2 (금+월) — 휴장 없는 주로 대조
+    assert _bdays_between("2026-07-09", "2026-07-13") == 2
+
+
+def test_cadence_overrides():
+    import health_check as hc
+    assert hc._cadence_limit("M2_YOY") == 75               # 발표랙 실측 반영
+    assert hc._cadence_limit("CAPEX_INFO_EQUIP_SW_YOY") == 200
+    assert hc._cadence_limit("VIX") == hc._CADENCE_DAILY   # 기존 무영향
+
+
+def test_orphan_cleanup_dry_and_apply(temp_db, monkeypatch):
+    import cleanup_orphan_keywords as co
+    with temp_db.conn() as c:
+        c.execute("INSERT INTO market_indicators (date,keyword,value) "
+                  "VALUES ('2026-01-01','TEDRATE',0.09)")
+        c.execute("INSERT INTO market_indicators (date,keyword,value) "
+                  "VALUES ('2026-01-01','USSLIND',1.5)")
+        c.execute("INSERT INTO market_indicators (date,keyword,value) "
+                  "VALUES ('2026-07-08','VIX',16.1)")      # 비대상 보존 확인
+    rows = dict(co.preview())
+    assert rows["TEDRATE"] == 1 and rows["USSLIND"] == 1
+    monkeypatch.setattr("backup_db.backup_db", lambda keep=60: "(test-skip)")
+    assert co.apply_cleanup() == 2
+    assert dict(co.preview())["TEDRATE"] == 0
+    with temp_db.conn() as c:
+        assert c.execute("SELECT COUNT(*) FROM market_indicators "
+                         "WHERE keyword='VIX'").fetchone()[0] == 1

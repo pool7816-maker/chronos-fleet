@@ -349,7 +349,18 @@ _CAD_QUARTER_KW = {"GDP", "NCBEILQ027S", "BUFFETT_INDICATOR",
 # 그 외(월간 FRED + derived + 수동 서베이)는 기본 MONTHLY
 
 
+# 2026-07-08 정비: 발표랙 실측 반영 개별 허용치 (동결 WARN 오탐 해소)
+#   M2 계열: M2SL 발표랙(~4주) + 월 유지(31일) → 최악 ~60일 정상 → 75
+#   CAPEX YoY: BEA 분기 발표랙 → 실측 184일 정상 → 200 (FRED override 와 정합)
+_CAD_VALUE_OVERRIDE = {
+    "M2_YOY": 75, "M2_6M_ANN": 75, "M2_IMPULSE_3M": 75,
+    "CAPEX_INFO_EQUIP_SW_YOY": 200, "CAPEX_INFO_EQUIP_SW_QOQ_ANN": 200,
+}
+
+
 def _cadence_limit(keyword: str) -> int:
+    if keyword in _CAD_VALUE_OVERRIDE:
+        return _CAD_VALUE_OVERRIDE[keyword]
     if keyword in _CAD_DAILY_KW:
         return _CADENCE_DAILY
     if keyword in _CAD_WEEKLY_KW:
@@ -515,7 +526,7 @@ _FRED_CADENCE_OVERRIDE = {
     # 주간
     "ICSA": 21, "NFCI_LEVERAGE": 21, "CONT_CLAIMS": 21,
     "WEI": 21,                           # 주간 경제활동지수
-    "GDP_NOWCAST": 80,                   # STLENI — 실측상 월간 갱신(주간 아님) → 월간 허용
+    "GDP_NOWCAST": 120,                  # 관측일이 분기 앵커로 정체 (실측 94d 사례) → 120
     # 일간 (영업일 발표)
     "HY_SPREAD": 12, "IG_SPREAD": 12, "T10Y2Y": 12, "T10YIE": 12,
     "T5YIE": 12, "DFII10": 12, "STLFSI4": 12,
@@ -681,6 +692,32 @@ def check_thresholds_doc(repo_dir: str | None = None):
               "python -X utf8 gen_threshold_table.py 재생성 필요")
     else:
         _ok("임계표 문서 최신 (config 변경 이후 재생성됨)")
+
+
+# ── 2026-07-08: FOMC 일정 소진 알림 — 연 1회 기입의 "자동 리마인더" ──
+
+def _fomc_calendar_verdict(dates: list, today) -> tuple[str, str]:
+    """(level, msg) — 순수 함수. 잔여 일정 <60일 또는 소진 시 warn."""
+    from datetime import date as _d
+    future = sorted(x for x in dates if x >= today.isoformat())
+    if not future:
+        return "warn", ("FOMC 일정 소진 — config MACRO_EVENTS_FOMC 에 다음 "
+                        "일정 기입 필요 (연 1회, Fed 홈페이지 캘린더)")
+    days_left = (_d.fromisoformat(max(dates)) - today).days
+    if days_left < 60:
+        return "warn", (f"FOMC 마지막 일정까지 {days_left}일 — 내년 일정 기입 "
+                        f"시점 (config MACRO_EVENTS_FOMC)")
+    return "ok", f"FOMC 일정 {len(future)}건 대기 (다음: {future[0]})"
+
+
+def check_fomc_calendar():
+    _section("FOMC 일정 (반자동 — 소진 시 알림)")
+    try:
+        from config import MACRO_EVENTS_FOMC
+        level, msg = _fomc_calendar_verdict(MACRO_EVENTS_FOMC, date.today())
+        (_ok if level == "ok" else _warn)(msg)
+    except Exception as e:
+        _warn(f"FOMC 일정 점검 불가: {e}")
 
 
 # ── R4 (2026-07-05): 분할/병합 의심 감지 — FIFO 로트 오염 조기 경보 ──
@@ -865,6 +902,7 @@ def main() -> int:
     check_fred_observation_freshness()
     check_threshold_drift(db_path)
     check_thresholds_doc()
+    check_fomc_calendar()
     check_split_suspect(db_path)
     check_vehicle_health(db_path)
 

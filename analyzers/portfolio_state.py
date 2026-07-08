@@ -94,10 +94,15 @@ def _bdays_between(d0: str | None, d1: str | None) -> int | None:
         return None
     if b <= a:
         return 0
+    # R7 (2026-07-08): 휴장일 제외 — 공휴일 낀 주 price_asof stale 오탐 방지
+    try:
+        from config import US_MARKET_HOLIDAYS as _hol
+    except Exception:
+        _hol = set()
     n, cur = 0, a
     while cur < b:
         cur += timedelta(days=1)
-        if cur.weekday() < 5:
+        if cur.weekday() < 5 and cur.isoformat() not in _hol:
             n += 1
     return n
 

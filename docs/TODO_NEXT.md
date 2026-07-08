@@ -21,7 +21,7 @@
    .\venv\Scripts\python.exe -X utf8 health_check.py    # Q1/Q3/Q5 신규 점검 첫 실행
    ```
 2. **GitHub Actions 첫 그린런 확인** (push 후 Actions 탭 — pytest not live_api)
-3. **`docs/EMERGENCY_PROTOCOL.md` 인쇄** → 책상 (Q4 완결 조건)
+3. ✅ **EMERGENCY_PROTOCOL 인쇄 완료 (2026-07-08)** — Q4 완결
 4. ✅ **P24 S9 실행 완료 (2026-07-04)** — **최후 탄창 미채택 / 분쇄기 가설 기각**
    (S9 왕복 1·정적 대비 114%). 상세·한계: PHASE24 설계서 §11 / 인수인계 §48.6.
 
@@ -30,7 +30,7 @@
 | # | 항목 | 내용 |
 |---|---|---|
 | A | ✅ **모래시계 — 현상 유지 확정** (2026-07-04 사령관) | 재설계 안 함. S9b run_regime 핀 2종이 현행 상호작용을 회귀로 보호. 공식 기록은 §4-A 실증 주석(문안 반영 대기) |
-| B | **U8 계좌 분리 추적** | "U8 시작" 지시만 있으면 설계 착수 (연금 900만 소진율 자동화) |
+| B | ❌ **U8/Phase 26 폐기 (2026-07-08 사령관)** | ISA 미사용 확정 — 설계서 보존, 필요 시 §3 재활성 |
 
 ## 🔴 즉시 (2026-07-04 후반 — 사령관 PC)
 
@@ -50,7 +50,7 @@
 - ✅ **감사 A-3 완료 (2026-07-05)** — 판정 공백 5종 핀 12개 (test_judge_gaps.py, 전부 통과 — 방법론 일치 확인)
 
 - ✅ 24-④ S9b run_regime 핀 2종 완료 (2026-07-04 후반 — 무력화+대조, 첫 실행 통과)
-- GDP_NOWCAST 94일 소스 확인 / M2_YOY·CAPEX YoY cadence 허용치 / PC_INDEX 고아 정리
+- ✅ **경미 정비 일괄 완료 (2026-07-08)** — GDP_NOWCAST 허용 120(관측일 분기앵커) / M2·CAPEX cadence override / orphan 9종 정리 스크립트(`cleanup_orphan_keywords.py` — **사령관 PC 1회 실행**: dry 확인 후 --apply) + R7 휴장일 + FOMC 기입·리마인더
 
 
 
