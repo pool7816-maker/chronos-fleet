@@ -279,6 +279,27 @@ total_cash_krw = krw_cash + (usd_cash + sgov_usd) * fx_rate
 if usd_cash < 0 or krw_cash < 0:
     st.caption("⚠️ 현금 음수 — 미수/증거금 상태 (실사용 정상 — R1 허용). "
                "통합 풀·실질 탄약 계산에 음수 그대로 반영됩니다.")
+
+# ── P29-K4: 평시 탄약 하한 캡션 (정보성 — 전시/기어 진행 중 침묵) ──
+try:
+    from analyzers.exposure import (
+        compute_exposure as _k4_ce, ammo_floor_verdict as _k4_afv,
+    )
+    _k4_exp = _k4_ce()
+    if _k4_exp.get("available"):
+        _k4_con = get_connection()
+        try:
+            _k4_row = _k4_con.execute(
+                "SELECT qqq_mdd, gear_state FROM regime_log "
+                "ORDER BY date DESC LIMIT 1").fetchone()
+        finally:
+            _k4_con.close()
+        if _k4_row:
+            _k4 = _k4_afv(_k4_exp["cash_pct"], _k4_row[0], _k4_row[1])
+            if _k4 and _k4["warn"]:
+                st.warning(_k4["msg"])
+except Exception:
+    pass
 if total_cash_krw != 0 or sgov_qty > 0:
     st.markdown(f"#### 💰 현금 합계: <span style='color:#007bff;'>{total_cash_krw:,.0f}원</span>", unsafe_allow_html=True)
     

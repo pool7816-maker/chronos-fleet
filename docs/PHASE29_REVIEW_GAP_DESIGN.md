@@ -175,7 +175,11 @@ cold 분열 체제"가 크로노스 4분면에선 혼합 점수 하나로 뭉개
 | # | 항목 | 결재 |
 |---|---|---|
 | 0 | ✅ K0 RSSB 20% 유지 (2026-07-09 사령관 결재 — 본 문서로 박제) | 확정 |
-| 1 | K1 집행 원장 (rule_attribution.executed 배선 + 빨간 배너) | 대기 |
-| 2 | K2 상관 배선 + **RSSY 그룹 정정(alternative→stacking)** + RSST 제거 | 대기 |
-| 3 | K3 인플레 분열 캡션 (divergence_min 0.6) | 대기 |
-| 4 | K4 평시 탄약 하한 캡션 (min 5%) | 대기 |
+| 1 | ✅ K1 집행 원장 (2026-07-09 구현) — analyzers/execution_ledger.py + collect_all 스테이지 + 대시보드 배너 + 05 집행률 표. 핀 10종 | 완료 |
+| 2 | ✅ K2 상관 배선 (2026-07-09 구현) — health_check check_correlation_health + 2분기 연속 자동 등재. RSSY→stacking + RSST 제거 + **QLD/AVUV→equity_core**(주식 본대 — 고상관 정상, 같은 오탐 방지 원리로 구현 중 확장). 핀 9종 | 완료 |
+| 3 | ✅ K3 인플레 분열 캡션 (2026-07-09 구현) — subgroup 태그 + decompose_inflation_axis + 4분면 카드 캡션 (축 v2 가중 회귀 핀 포함). 핀 7종 | 완료 |
+| 4 | ✅ K4 평시 탄약 하한 캡션 (2026-07-09 구현) — exposure.ammo_floor_verdict + 대시보드/현금 섹션. 전시·기어 침묵 핀 포함 5종 | 완료 |
+
+**구현 합계 (2026-07-09)**: 신규 핀 31종 (570 → 601). 전 항목 정보성 — 신규
+격발 룰 0, 자동 매매 연결 ❌, fail-open. 임계표에 신규 상수 4종 등재
+(EXECUTION_LEDGER/CORR_GROUP/INFLATION_SPLIT/AMMO_FLOOR).

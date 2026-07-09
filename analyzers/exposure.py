@@ -125,6 +125,34 @@ def compute_exposure(weights: dict | None = None,
     }
 
 
+def ammo_floor_verdict(cash_pct: float | None, qqq_mdd: float | None,
+                       gear_state: str | None) -> dict | None:
+    """P29-K4: 평시 탄약 하한 판정 (정보성 캡션 전용 — 격발 룰 아님).
+
+    평시(qqq_mdd > MDD level1(-10%) AND gear standby)에만 판정.
+    딥바이 사다리/기어 사이클 진행 중 탄약 소진은 정상 작동 → 무조건 None.
+    qqq_mdd 는 decimal(-0.12 = -12%), cash_pct 는 % 단위 (compute_exposure).
+    반환 {"warn": bool, "msg": str} 또는 None(침묵 — 전시/판정 불가).
+    """
+    from config import AMMO_FLOOR, MDD_LEVELS
+    if cash_pct is None or qqq_mdd is None:
+        return None
+    if qqq_mdd <= MDD_LEVELS["level1"]:
+        return None                      # 전시 — 탄약 투하가 정상
+    if (gear_state or "standby") != "standby":
+        return None                      # 기어 사이클 진행 중
+    floor_pct = AMMO_FLOOR["min_pct"] * 100.0
+    if cash_pct >= floor_pct:
+        return {"warn": False,
+                "msg": f"평시 탄약 {cash_pct:.1f}% ≥ 하한 {floor_pct:.0f}% "
+                       f"(§2-B 통합 풀)"}
+    msg = (f"🟡 평시 탄약 {cash_pct:.1f}% < {floor_pct:.0f}% — 기동력 저하 "
+           f"(§2-B 통합 풀 · 정보성, 격발 아님)")
+    if cash_pct < 0:
+        msg += " ⚠️ 미수/증거금 상태 (음수 실탄)"
+    return {"warn": True, "msg": msg}
+
+
 def fleet_volatility_63d() -> float | None:
     """함대 63거래일 연율 변동성 (%) — Phase 15 게이팅 재사용. 부족 시 None."""
     try:

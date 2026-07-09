@@ -564,6 +564,44 @@
 | BAND_REBALANCE | §2-C #2 평시 밴드 복귀 (§4순위) |
 | VIX_STORM | §3-A VIX 태풍 신규 매수 중지 (정보성) |
 
+## 집행 원장 (P29-K1) — `EXECUTION_LEDGER`
+*지시↔trades 대조 — 매칭 윈도/추상 티커 (정보성)*
+
+| 키 | 값 |
+|---|---|
+| match_window_bd | 5 |
+| banner_max | 3 |
+| abstract_tickers.방어자산 | `['EDV', 'KMLM', 'CTA', 'GDE']` |
+| abstract_tickers.수익권자산 | CORE |
+
+## 상관 판정 그룹 (P29-K2) — `CORR_GROUP`
+*CORR_RULES 밴드 적용 그룹 — equity_core 는 판정 제외*
+
+| 키 | 값 |
+|---|---|
+| RSSB | stacking |
+| GDE | stacking |
+| RSSY | stacking |
+| KMLM | alternative |
+| CTA | alternative |
+| EDV | regime_dependent |
+| QLD | equity_core |
+| AVUV | equity_core |
+
+## 인플레 분열 캡션 (P29-K3) — `INFLATION_SPLIT`
+*실현/기대 서브 점수 괴리 표시 전용 — 축 v2 불변*
+
+| 키 | 값 |
+|---|---|
+| divergence_min | 0.6 |
+
+## 평시 탄약 하한 (P29-K4) — `AMMO_FLOOR`
+*정보성 캡션 — 전시/기어 진행 중 침묵*
+
+| 키 | 값 |
+|---|---|
+| min_pct | 0.05 |
+
 ## 8-Phase 레짐 타깃 (LAYER2) — `REGIME_PHASES`
 *정보성 — 반기 리뷰 (§22-D)*
 

@@ -988,30 +988,36 @@ INDICATOR_SCORE_RULES = {
     # → 실현 인플레(CPI/PCE YoY) 편입 + PPIACO 레벨→YoY · WTI 레벨→1M 충격.
     #   (이전 레벨 스펙은 backtest_inflation_axis.OLD_INFLATION_SPEC 에 동결 보존)
     # 실현 인플레 (신설 — '지금 물가가 몇 %' 직접 측정)
+    # P29-K3: subgroup 태그는 실현/기대 분해 표시 전용 메타 — 점수 계산 무영향.
     "CPI_YOY": {
         "axis": "inflation", "weight": 0.20, "inverse": False,
+        "subgroup": "realized",
         "thresholds": [2.0, 3.0, 4.0],
         "scores":     [-1.0, -0.3, +0.3, +1.0],
     },
     "PCE_YOY": {
         "axis": "inflation", "weight": 0.10, "inverse": False,
+        "subgroup": "realized",
         "thresholds": [2.0, 2.5, 3.5],    # 연준 목표 2% 중심
         "scores":     [-1.0, -0.3, +0.3, +1.0],
     },
     # 기대 인플레 (브레이크이븐 — 가중 축소 0.45→0.25)
     "T5YIE": {
         "axis": "inflation", "weight": 0.15, "inverse": False,
+        "subgroup": "expected",
         "thresholds": [1.5, 2.0, 2.7],
         "scores":     [-1.0, -0.3, +0.3, +1.0],
     },
     "T10YIE": {
         "axis": "inflation", "weight": 0.10, "inverse": False,
+        "subgroup": "expected",
         "thresholds": [1.5, 2.0, 2.7],
         "scores":     [-1.0, -0.3, +0.3, +1.0],
     },
     # 투입가격 (PPIACO 레벨→YoY 전환[고착 해소], WTI 레벨→1M decimal 충격)
     "PPIACO_YOY": {
         "axis": "inflation", "weight": 0.10, "inverse": False,
+        "subgroup": "realized",
         "thresholds": [0.0, 3.0, 6.0],
         "scores":     [-1.0, -0.3, +0.3, +1.0],
     },
@@ -1211,6 +1217,42 @@ def compute_inflation_score(
         "score": score_norm,
         "components": components,
         "n_used": len(components),
+    }
+
+
+def decompose_inflation_axis(inflation_result: dict | None) -> Optional[dict]:
+    """P29-K3: 인플레 축 실현/기대 서브그룹 분해 (표시 전용 — 축 점수 불변).
+
+    코요리 Q2 '실현 hot vs 기대 cold 분열 체제'가 혼합 점수 하나로 뭉개지는
+    것을 가시화. compute_inflation_score 의 components 를 subgroup 태그
+    (realized: CPI/PCE/PPIACO YoY, expected: T5YIE/T10YIE)별 가중 재정규화.
+    서브 점수는 -1~+1 (혼합 축 -3~+3 과 다른 스케일 — 캡션에 명시).
+    어느 한쪽 서브그룹 지표 전멸 시 None (fail-open — 캡션 생략).
+    """
+    comps = (inflation_result or {}).get("components") or []
+    acc = {"realized": [0.0, 0.0], "expected": [0.0, 0.0]}   # [가중합, 가중치합]
+    for c in comps:
+        g = INDICATOR_SCORE_RULES.get(c.get("keyword"), {}).get("subgroup")
+        if g in acc:
+            acc[g][0] += c["score"] * c["weight"]
+            acc[g][1] += c["weight"]
+    if not (acc["realized"][1] > 0 and acc["expected"][1] > 0):
+        return None
+    realized = acc["realized"][0] / acc["realized"][1]
+    expected = acc["expected"][0] / acc["expected"][1]
+    divergence = realized - expected
+    try:
+        from config import INFLATION_SPLIT
+        min_div = INFLATION_SPLIT["divergence_min"]
+    except Exception:
+        min_div = 0.6
+    split = abs(divergence) >= min_div
+    label = None
+    if split:
+        label = "실현 hot · 기대 cold" if divergence > 0 else "기대 hot · 실현 cold"
+    return {
+        "realized": round(realized, 3), "expected": round(expected, 3),
+        "divergence": round(divergence, 3), "split": split, "label": label,
     }
 
 

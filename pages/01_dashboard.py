@@ -392,6 +392,29 @@ def render_quadrant_panel(target_date=None, period_avg=None, period_label="현�
             f"※ 사용 지표: 성장 {snap['n_growth']}개 / 인플레 {snap['n_inflation']}개"
         )
 
+        # ── P29-K3: 인플레 실현/기대 분해 (표시 전용 — 축 점수 불변) ──
+        # 코요리 Q2 '실현 hot vs 기대 cold' 분열이 혼합 점수로 뭉개지는 것을
+        # 가시화. 서브 점수는 -1~+1 (혼합 축 -3~+3 과 다른 스케일). fail-open.
+        try:
+            from analyzers.period_analytics import (
+                compute_inflation_score as _k3_cis,
+                decompose_inflation_axis as _k3_dia,
+            )
+            _sp = _k3_dia(_k3_cis(target_date=target_date, period_avg=period_avg))
+            if _sp and _sp["split"]:
+                st.caption(
+                    f"🌡️ **인플레 분해**: 실현 {_sp['realized']:+.2f} / "
+                    f"기대 {_sp['expected']:+.2f} → **분열 체제** "
+                    f"({_sp['label']}) — 사분면 라벨은 혼합 점수 기준 "
+                    f"(-1~+1 스케일)")
+            elif _sp:
+                st.caption(
+                    f"🌡️ 인플레 분해: 실현 {_sp['realized']:+.2f} / "
+                    f"기대 {_sp['expected']:+.2f} — 정합 "
+                    f"(Δ{abs(_sp['divergence']):.2f}, -1~+1 스케일)")
+        except Exception:
+            pass
+
         # ── (Phase 8-⑧) 궤적 추세 속도 + 경계 임박 알림 ──
         if velocity and velocity.get("avg_distance") is not None:
             st.markdown("---")
@@ -1929,6 +1952,14 @@ with tab_now:
                 st.caption("※ config.EXPOSURE_FACTORS 정적 추정 — 격발 룰 미연결. "
                            "명목 비중이 아니라 '지금 실제로 얼마나 공격적인가'를 본다."
                            + _cash_note)
+                # ── P29-K4: 평시 탄약 하한 (정보성 — 전시/기어 중 침묵) ──
+                try:
+                    from analyzers.exposure import ammo_floor_verdict as _afv
+                    _af = _afv(_exp2["cash_pct"], qqq_mdd, gear_state)
+                    if _af and _af["warn"]:
+                        st.warning(_af["msg"])
+                except Exception:
+                    pass
             else:
                 st.caption(f"노출 계산 불가: {_exp2.get('reason', '')}")
         except Exception as _ee:
