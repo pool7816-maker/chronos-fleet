@@ -893,6 +893,16 @@ def _collect_all_body(save_to_db: bool, today: str, _cr: "CollectResult") -> dic
             _cr.skip("shadow_ledger", critical=False,
                      reason="dependency_failed: indicators/portfolio_etf/snapshot")
 
+        # ── P29-K1: 집행 원장 (정보성 — non-critical, 수집 비차단) ──
+        # rule_attribution BUY/SELL 에피소드 ↔ trades 대조 (executed 배선).
+        # regime 저장(에피소드 갱신) 이후 실행 — 당일 지시까지 대조 대상.
+        def _do_execution_ledger():
+            from analyzers.execution_ledger import run_execution_ledger
+            print(f"\n[P29 집행 원장]")
+            res = run_execution_ledger(today, verbose=True)
+            return res.get("matched", 0)
+        _cr.run("execution_ledger", critical=False, fn=_do_execution_ledger)
+
         # ── P28-M1: 텔레그램 판정 전환 푸시 (전환 시에만 — non-critical) ──
         def _do_notify():
             from notify import notify_regime_transitions

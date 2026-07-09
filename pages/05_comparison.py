@@ -849,5 +849,19 @@ try:
         st.caption(f"※ {_rp['caption']} / WATCH 류는 횟수만 집계(unpriceable)")
     else:
         st.caption("룰 격발 기록 대기 중 — 첫 격발부터 에피소드가 쌓입니다.")
+
+    # ── P29-K1: 룰 발동 대비 집행률 (분기 룰 재판 표 '집행' 열) ──
+    from analyzers.execution_ledger import execution_rate_summary as _ers
+    _ex_rows = _ers()
+    if _ex_rows:
+        st.markdown("##### 📋 집행 원장 — 룰 발동 대비 집행률 (P29-K1)")
+        st.dataframe(_sh_pd.DataFrame([{
+            "룰": _r["label"],
+            "지시(BUY/SELL) 에피소드": _r["episodes"],
+            "이행": _r["executed"],
+            "미이행 확정(lapsed)": _r["lapsed"],
+        } for _r in _ex_rows]), hide_index=True, width='stretch')
+        st.caption("※ 이행 = 매칭 윈도(5영업일) 내 동일 방향 매매 기록 존재 — "
+                   "수량 미검증(부분 집행도 인정) / 정보성 (자동 매매 연결 ❌)")
 except Exception as _sh_e:
     st.warning(f"그림자 원장 로드 실패: {_sh_e}")

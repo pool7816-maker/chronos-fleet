@@ -1084,6 +1084,27 @@ if regime.get("actions_usable") is False:
         + ", ".join(regime.get("degraded_judges") or [])
         + " — 데이터/로그 확인 후 재수집을 권장합니다.")
 
+# ── P29-K1: 미이행 지시 빨간 배너 (읽기 전용 — 대조는 스케줄러가 수행) ──
+# overdue = 매칭 윈도 초과 + 신호 지속 중인 BUY/SELL 지시. 코요리 Q2 리뷰
+# '데일리 빨간 플래그' 이식 — 정보성 (자동 매매 연결 ❌, fail-open).
+try:
+    from analyzers.execution_ledger import pending_directives as _pd_exec
+    from config import EXECUTION_LEDGER as _EL
+    _overdue = [d for d in _pd_exec() if d["state"] == "overdue"]
+    if _overdue:
+        _lines = [
+            f"- {d['label']} — **{d['ticker']} {d['action']}** "
+            f"(발행 {d['fired_date']}, 경과 {d['elapsed_bd']}영업일)"
+            for d in _overdue[:_EL.get("banner_max", 3)]]
+        _more = (f"\n\n(외 {len(_overdue) - len(_lines)}건)"
+                 if len(_overdue) > len(_lines) else "")
+        st.error(
+            f"🚨 **미이행 지시 {len(_overdue)}건** — 신호 지속 중인데 "
+            f"매매 기록이 없습니다 (§집행 원장):\n\n"
+            + "\n".join(_lines) + _more)
+except Exception:
+    pass
+
 # 자주 쓰는 값 추출
 priority     = regime["priority"]
 label        = regime["label"]
