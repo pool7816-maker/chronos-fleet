@@ -673,6 +673,138 @@ def check_threshold_drift(db_path: str | None):
 
 # ── P25-Q5: 임계표 문서 정합 — config 변경 후 재생성 잊음 적발 ──────
 
+# ── P29-K2: 자산 상관 판정 (CORR_RULES 배선 — 결재 2026-07-09) ─────────
+# 코요리 Q2 리뷰 이식: RSSB 1Y 0.957 을 수동 리뷰가 아닌 자동 판정으로 적발.
+# corr_252d/63d 는 매일 수집돼 있으나(2026-04-03) 판정 미배선이던 것을 배선.
+# 정보성 — 격발 미연결. '2분기 연속 caution 이상 → 축소 후보 자동 등재'.
+
+_CORR_QE_LOOKBACK_SQL = "-10 days"   # 분기말 직전 마지막 관측 탐색 범위
+
+
+def _corr_verdict(corr_1y, corr_3m, group) -> tuple[str | None, str]:
+    """CORR_RULES 밴드 판정 (순수 — 05_comparison 재사용).
+
+    반환 (level, msg): level ∈ 'ok'/'info'/'warn'/None(판정 불가).
+    1Y 단독 격발 금지 원칙: warn 이라도 3M 이 정상 밴드면 '관찰 우선' 병기.
+    """
+    from config import CORR_RULES
+    if corr_1y is None or group not in ("stacking", "alternative"):
+        return (None, "")
+    r = CORR_RULES[group]
+
+    def _note_3m(normal_lo: float, normal_hi: float) -> str:
+        if corr_3m is None:
+            return ""
+        if normal_lo <= corr_3m < normal_hi:
+            return f" (단기 3M {corr_3m:+.2f} 정상 — 1Y 단독, 관찰 우선)"
+        return f" (3M {corr_3m:+.2f})"
+
+    if group == "stacking":
+        lo, hi = r["normal"]
+        if corr_1y >= r["danger_hi"]:
+            return ("warn", f"1Y {corr_1y:+.3f} ≥ {r['danger_hi']} — 주식 동조 "
+                            f"위험(축소 검토)" + _note_3m(lo, hi))
+        if corr_1y >= r["caution"][0]:
+            return ("info", f"1Y {corr_1y:+.3f} caution "
+                            f"({r['caution'][0]}~{r['danger_hi']}) — 관찰"
+                            + _note_3m(lo, hi))
+        if corr_1y < r["danger_lo"]:
+            return ("warn", f"1Y {corr_1y:+.3f} < {r['danger_lo']} — 스태킹 "
+                            f"디커플 변질 의심" + _note_3m(lo, hi))
+        return ("ok", f"1Y {corr_1y:+.3f} 정상 ({lo}~{r['caution'][0]})")
+    # alternative
+    if corr_1y >= r["danger_hi"]:
+        return ("warn", f"1Y {corr_1y:+.3f} ≥ {r['danger_hi']} — 대체자산 "
+                        f"주식화" + _note_3m(-1.0, r["normal_max"]))
+    if corr_1y >= r["normal_max"]:
+        return ("info", f"1Y {corr_1y:+.3f} caution "
+                        f"({r['normal_max']}~{r['danger_hi']}) — 관찰")
+    return ("ok", f"1Y {corr_1y:+.3f} 정상 (<{r['normal_max']})")
+
+
+def _corr_caution_floor(group: str) -> float | None:
+    from config import CORR_RULES
+    if group == "stacking":
+        return CORR_RULES["stacking"]["caution"][0]
+    if group == "alternative":
+        return CORR_RULES["alternative"]["normal_max"]
+    return None
+
+
+def _last_quarter_ends(as_of, n: int = 2) -> list[str]:
+    """as_of 이전(미포함) 최근 분기말 n개 — 최신순 ISO."""
+    ends = []
+    for yy in (as_of.year, as_of.year - 1):
+        for mm, dd in ((3, 31), (6, 30), (9, 30), (12, 31)):
+            d = date(yy, mm, dd)
+            if d < as_of:
+                ends.append(d)
+    ends.sort(reverse=True)
+    return [d.isoformat() for d in ends[:n]]
+
+
+def _quarter_end_corr(con, ticker: str, qe_iso: str) -> float | None:
+    row = con.execute(
+        "SELECT corr_252d FROM portfolio_etf WHERE ticker=? "
+        "AND corr_252d IS NOT NULL AND date <= ? "
+        f"AND date >= date(?, '{_CORR_QE_LOOKBACK_SQL}') "
+        "ORDER BY date DESC LIMIT 1", (ticker, qe_iso, qe_iso)).fetchone()
+    return float(row[0]) if row and row[0] is not None else None
+
+
+def check_correlation_health(db_path: str | None):
+    """SPY 롤링 상관 판정 (P29-K2).
+
+    - equity_core(QLD/AVUV): 판정 제외 — 주식 본대는 고상관이 정상
+    - regime_dependent(EDV): 수치 단독 판정 없음 — 참고 표시만
+    - stacking/alternative: CORR_RULES 밴드 + 2분기말 연속 caution 이상이면
+      '축소 후보 자동 등재' WARN (코요리 규약 이식)
+    - 데이터 없는 자산은 침묵 (검정불가 게이트)
+    """
+    _section("자산 상관 판정 (P29-K2 — SPY 롤링)")
+    if not (db_path and os.path.exists(db_path)):
+        _warn("DB 경로 없음 — 상관 판정 생략")
+        return
+    from config import CORR_GROUP
+    try:
+        con = sqlite3.connect(db_path)
+        qes = _last_quarter_ends(date.today(), 2)
+        seen = 0
+        for t, grp in CORR_GROUP.items():
+            if grp == "equity_core":
+                continue
+            row = con.execute(
+                "SELECT corr_252d, corr_63d FROM portfolio_etf "
+                "WHERE ticker=? AND corr_252d IS NOT NULL "
+                "ORDER BY date DESC LIMIT 1", (t,)).fetchone()
+            if not row:
+                continue
+            seen += 1
+            c1y = float(row[0])
+            c3m = float(row[1]) if row[1] is not None else None
+            if grp == "regime_dependent":
+                _ok(f"{t}: 1Y {c1y:+.3f} — 레짐 의존 (수치 단독 판정 없음, 참고)")
+                continue
+            level, msg = _corr_verdict(c1y, c3m, grp)
+            if level == "warn":
+                _warn(f"{t}: {msg}")
+            elif level is not None:
+                _ok(f"{t}: {msg}")
+            # 2분기말 연속 caution 이상 → 축소 후보 자동 등재
+            floor = _corr_caution_floor(grp)
+            vals = [_quarter_end_corr(con, t, qe) for qe in qes]
+            if floor is not None and None not in vals \
+                    and all(v >= floor for v in vals):
+                _warn(f"{t}: 분기말 1Y 상관 {vals[1]:+.3f} → {vals[0]:+.3f} — "
+                      f"2분기 연속 caution 이상 → 축소 후보 자동 등재 "
+                      f"(분기 리뷰 결정란 대상)")
+        if not seen:
+            _ok("상관 이력 축적 대기 — 데이터 쌓이면 자동 판정 활성")
+        con.close()
+    except Exception as e:
+        _warn(f"상관 판정 실패: {e}")
+
+
 def check_thresholds_doc(repo_dir: str | None = None):
     """docs/THRESHOLDS.md 가 config.py 보다 오래됐으면 [WARN].
 
@@ -903,6 +1035,7 @@ def main() -> int:
     check_manual_freshness(db_path)
     check_fred_observation_freshness()
     check_threshold_drift(db_path)
+    check_correlation_health(db_path)
     check_thresholds_doc()
     check_fomc_calendar()
     check_split_suspect(db_path)

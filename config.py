@@ -341,16 +341,20 @@ CORR_RULES = {
     },
 }
 
+# P29-K2 (결재 2026-07-09) 판정 그룹 정정:
+#   RSSY: alternative → stacking (주식 100%+캐리 스태킹 — 정상 ≤0.20 밴드는
+#         상시 오탐. stacking 0.40~0.85 정상이 상품 구조 정합)
+#   QLD/AVUV: stacking → equity_core (주식 본대 — 고상관이 정상, 판정 제외)
+#   RSST: 제거 (2026-05-05 CTA 교체 완료 — 죽은 티커)
 CORR_GROUP = {
     "RSSB": "stacking",
     "GDE":  "stacking",
-    "RSST": "stacking",
+    "RSSY": "stacking",
     "KMLM": "alternative",
-    "RSSY": "alternative",
     "CTA":  "alternative",
     "EDV":  "regime_dependent",
-    "QLD":  "stacking",
-    "AVUV": "stacking",
+    "QLD":  "equity_core",
+    "AVUV": "equity_core",
 }
 
 # ──────────────────────────────────────────────

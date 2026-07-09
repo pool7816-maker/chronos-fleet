@@ -639,6 +639,26 @@ try:
                 return ""
             styled_corr = corr_df.style.map(_color_corr, subset=["21일", "63일", "252일"]).format("{:.3f}", subset=["21일", "63일", "252일"]).set_properties(**{"text-align": "center"})
             st.dataframe(styled_corr, width='stretch', hide_index=True)
+
+            # ── P29-K2: CORR_RULES 밴드 판정 (health_check 와 동일 회로) ──
+            try:
+                from health_check import _corr_verdict as _cv
+                from config import CORR_GROUP as _CG
+                _cv_lines = []
+                for _, _r in corr_df.iterrows():
+                    _grp = _CG.get(_r["티커"])
+                    _lv, _msg = _cv(_r["252일"], _r["63일"], _grp)
+                    if _lv == "warn":
+                        _cv_lines.append(f"🔴 **{_r['티커']}**: {_msg}")
+                    elif _lv == "info":
+                        _cv_lines.append(f"🟡 {_r['티커']}: {_msg}")
+                if _cv_lines:
+                    st.markdown("\n".join(f"- {l}" for l in _cv_lines))
+                st.caption("판정 기준 = config.CORR_RULES (1Y 정본) — 2분기 "
+                           "연속 caution 이상이면 health_check 가 '축소 후보 "
+                           "자동 등재' WARN (P29-K2, 정보성)")
+            except Exception:
+                pass
 except Exception as e:
     st.error(f"상관계수 로드 실패: {e}")
 
