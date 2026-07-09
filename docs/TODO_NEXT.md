@@ -1,6 +1,16 @@
 # 크로노스 함대 — 남은 작업 (다음 세션 이어가기용)
 
-> 최종 갱신: 2026-07-04 / 브랜치: `claude/investment-strategy-analysis-tudzkd` / 테스트: **534 passed**
+> 최종 갱신: 2026-07-09 / 브랜치: `claude/investment-strategy-analysis-tudzkd` / 테스트: **601 passed**
+
+> **2026-07-05~09 완료** (인수인계 §49 박제): 전수 감사(A-1 FRED 키 마스킹 +
+> A-3 judge 핀 12종) → P27 실사용 강건화(R1 미수 크래시·R2 배당 §2-G·R4 분할
+> 감지·R7 휴장일) → P28 상용 격차(M1 텔레그램 전환 푸시·M4 순유동성·M2 CSV
+> 대사·M3 이벤트 캘린더 — M5/M6/M7 비채택 종결, Phase 26 폐기) → 정비(orphan
+> 10종 삭제·PC_INDEX 종결·FOMC 반자동·health_check OK=93/WARN=1) →
+> **P29 코요리 Q2 리뷰 격차 이식** (K0 RSSB 20% 유지 결재 / K1 집행 원장
+> [미이행 빨간 배너] / K2 상관 배선 [RSSB 0.957 자동 적발 + 축소 후보 자동
+> 등재] / K3 인플레 분열 캡션 / K4 평시 탄약 하한 — 채택 불가 4건 박제,
+> 신규 격발 룰 0). 설계서: docs/PHASE29_REVIEW_GAP_DESIGN.md. 536→601.
 
 > **2026-07-04 업그레이드 시리즈 완료** (설계+구현 — 신규 격발 룰 0):
 > 종합 진단 `docs/STRATEGY_REVIEW_v2026.07.04.md` (강점 9·약점 W1~W9·U1~U8) →
@@ -10,6 +20,22 @@
 > 30/90d + 05_comparison 곡선 + 분기 룰 P&L — `analyzers/shadow_portfolio.py`) →
 > **P24 S9 하니스**(`backtest_secular_bear.py` — 왕복 분쇄기 검증 + 최후탄창 3×2).
 > 설계서: docs/PHASE23·24·25_*_DESIGN.md (결재값 박제 완료). 376→534.
+
+## 🔴 즉시 확인 (2026-07-09 — P29 머지, 사령관 PC)
+
+```
+git fetch origin claude/investment-strategy-analysis-tudzkd
+git merge origin/claude/investment-strategy-analysis-tudzkd --ff-only
+.\venv\Scripts\python.exe -X utf8 -m pytest -m "not live_api" -q
+.\venv\Scripts\python.exe -X utf8 health_check.py
+git push origin master
+```
+- health_check 에 "자산 상관 판정" 신규 섹션 — **RSSB 1Y ~0.957 즉시 WARN 정상**
+  (코요리 수동 적발의 자동화). 총 WARN 2건(설계상 DB_PATH + RSSB)이 목표 상태.
+- '2분기 연속 자동 등재'는 분기말 상관 이력 2개 필요 — 9월말부터 본격 활성.
+- 집행 원장 대조는 다음 collect_all 부터 자동. 컷로스/딥바이 지시 5영업일
+  미집행 시 대시보드 최상단 빨간 배너.
+- Streamlit 재시작 + Ctrl+Shift+R: 4분면 카드 🌡️ 인플레 분해 캡션 확인.
 
 ## 🔴 즉시 확인 (2026-07-04 이후 — 사령관 PC)
 
@@ -89,7 +115,7 @@
 >   → **앞으로 임계 재보정은 시스템이 먼저 알림** (수동 점검 불요).
 > - 사령관 PC 1회: `rebuild_period_snapshots.py`(인플레 축 21-④b) + `backfill_indicator_history.py` 실행 완료.
 
-> **이 파일 + 인수인계서(chronos_handover_v2026.07.05.md (저장소 루트))만 보면 이어서 작업 가능.**
+> **이 파일 + 인수인계서(chronos_handover_v2026.07.09.md (저장소 루트))만 보면 이어서 작업 가능.**
 > 핵심: 코드 미완료 작업 거의 없음. 대부분 "사령관 결정" 또는 "시간/검증 대기".
 
 ---
@@ -125,7 +151,7 @@
 | 1 | ✅ **Phase 21-④b 인플레 축 룰화 완료** (본 세션) | 백테 r −0.12→+0.85 → 사령관 승인 → 생산 축 v2 교체. **남은 건 PC 재계산 1회(🔴 0번)** | — | PHASE21 §7 |
 | 2 | ✅ **18-④ ICSA 회복 폐기 확정** (v2026.06.16) | 백테 기각 → 정보성 표시·`_judge_icsa_recovery`·config 제거, 백테 도구만 보존 | — | PHASE18 §18-④ |
 | 3 | **EXPOSURE_FACTORS 수치 승인** | 기본값(AVUV β1.1/RSSB dur 6yr/GDE 0.9) | 감각과 다르면 config 한 줄 조정 | PHASE19 결정란 |
-| 4 | **WTI 레벨 → WTI_1M 전환** | 인플레 축에 레벨로 | 인플레 충격 신호로 개선 (소규모 룰 변경) | PHASE21 결정란 |
+| 4 | ✅ **WTI 레벨 → WTI_1M 전환** (Phase 21-④b 룰화에 포함 완료) | 인플레 축 v2 가 WTI_1M(1M 충격) 채택·레벨 제거 — 별도 결정 불요 | — | PHASE21 결정란 |
 | 5 | **Truflation/Cleveland 일별 나우캐스트** | FRED 월간분으로 80% 커버 | 일별 실시간 원하면 유료/통합 (후순위) | PHASE21 §1 |
 
 ---

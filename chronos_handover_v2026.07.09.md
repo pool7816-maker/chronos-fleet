@@ -1,4 +1,4 @@
-# 크로노스 함대 — 개발 인수인계 문서 v2026.07.05
+# 크로노스 함대 — 개발 인수인계 문서 v2026.07.09
 > 새 대화창에서 바로 작업을 이어갈 수 있도록 작성된 완전한 인수인계 문서입니다.
 > v4.2 변경: 전황판 버그 수정 전체 반영 + gear_state 추적 시스템 신설 + 매매달력 연동 개선 + 04_trades 재설계 계획 추가
 > v4.3 변경: 04_trades 매매유형 시스템 + 05_comparison TWR BM + 현금 저장 버튼 + yahoo/database 동적 티커 + Claude 작동 원칙 추가
@@ -21,7 +21,8 @@
 > v2026.06.13c (2026-06-13 심야): **아키텍처 정합 — 데이터 영속을 UI 의존에서 스케줄러 권위로.** 외부 조언(Streamlit thin/Core thick) 평가: 핵심 엔진 분리는 이미 ~80% 완료(analyzers 7모듈 streamlit-free/181 테스트). 조언이 옳게 짚은 유일한 실제 결함 = **대시보드 run_regime(save=True) 가 매 rerun DB 쓰기** → ① collect_all 이 권위 저장 (run_regime(save=True) 1줄 추가) ② 대시보드는 evaluate_regime(읽기 전용). 부수효과로 **regime_log/hysteresis/scenario/factor/ammo/early_warning/smart_split 7종 영속이 한꺼번에 UI 비의존화**. + 동종 버그 사냥: **portfolio_holdings**(regime QLD컷로스·적립max 입력)도 04_trades 페이지 열 때만 저장되던 것 → auto_snapshot 권위 저장(8번째). + **신선도 4층 배선 적대적 검증**(통합 11종 — 죽은값 주입 시 실제 WARN 방출 입증, 명목 구현 아님). **신규 §38.** pytest 181 passed.  
 > v2026.07.04 (2026-07-04): **전략 종합 진단 + 업그레이드 시리즈 P23/P24/P25 — 신규 격발 룰 0.** 외부 관점 종합 리뷰(`docs/STRATEGY_REVIEW_v2026.07.04.md` — 강점 9·약점 W1~W9·업그레이드 U1~U8) → 설계 3부 박제·결재(`docs/PHASE23·24·25_*_DESIGN.md`) → 전량 구현. **P25 퀵윈 Q1~Q5**: GitHub Actions CI(`.github/workflows/tests.yml` + multitasking 0.0.13 핀) / DB 무결성 3종(quick_check·writer 스탬프 30분·저널 잔존물) / 비히클 AUM 모니터(WARN<\$50M·FAIL<\$25M + fallback 7종, 월 1회 캐시) / `docs/EMERGENCY_PROTOCOL.md`(인쇄 1페이지) / 임계표 자동 생성(`gen_threshold_table.py` → `docs/THRESHOLDS.md` 41표 + mtime 표류 WARN + 레지스트리 누락 가드). **P23 반사실 그림자 원장**: `analyzers/shadow_portfolio.py` — B0_hold/B1_band "룰 없는 크로노스" 일별 병행(D0 자동 시딩·가격 재사용·stale 2bd 차단) + 현금흐름 미러(5영업일 지연 누적 조정 — TLH 왕복 상쇄·자기 치유) + RULE_TAXONOMY 룰 귀속(에피소드 단위, 30/90d Δw×상대수익 1차 근사, WATCH 는 횟수만) + 05_comparison 🕯️ 곡선·룰 순기여(실제−B1) + 분기 문서 ⚖️ 룰 P&L(n<5 표본부족 게이트). regime.py 는 삽입 2점(태깅+기록, try 격리)만 — 골든/리플레이 핀 전부 유지. **P24 S9 하니스**: `backtest_secular_bear.py` — 2000~02 딥바이-컷로스 왕복 분쇄기 검증(임계 전부 config 파생) + 최후 탄창 3×2 격자 × S9/2020/2022 의무 병기 + 채택 기준 사전 결재(왕복≥3 & <정적70% / 개선≥+10%p / V자 비용≤3%p). 테스트 작성이 시뮬 버그 2건(모래시계 플래핑·탄창 재격리) 적발·수정. **신규 §48 추가.** pytest 467→**534**.
 > v2026.07.05 (2026-07-05): **S9 실행·판정 완결 + 방법론 주석 반영 + U8 설계.** S9 리플레이 실행(분쇄기 가설 기각 — 왕복 1회·정적 대비 114%) → 탄창 재심사 OOS 4구간(경로 MDD 축, 기준 사전 결재) **전 변형 미충족 — 양 축 최종 기각·재론 종결** (in-sample 인공물 확정, §22-E). 모래시계 **현상 유지 확정**(결정란 A) + §4-A 실증 주석 반영 + S9b run_regime 핀 2종(무력화+대조). 경로 MDD 공식 관찰 축 채택(05_comparison 병기). FRED ICE 계열 ~3년 롤링 제공 적발(BAA10Y 보정 프록시 r=0.60). **Phase 26 U8 계좌 분리 추적 설계 박제**(결재: ISA 만기일 대기). pytest **536**.
-> 마지막 업데이트: 2026-07-05
+> v2026.07.09 (2026-07-09): **전수 감사 + 실사용·상용 강건화 + 코요리 격차 이식 — 신규 격발 룰 0.** **감사**(`docs/SYSTEM_AUDIT_v2026.07.05.md`): A-1 FRED api_key 로그 노출 마스킹(보안) + A-2 LIMIT 정정 + A-3 극단 국면 judge 5종 핀 12개(버그 0 — 방법론 일치). **P27 실사용**(R1~R7): 현금 음수(미수) 크래시 수정 + exposure 클램프 제거 / 배당 leg_type='DIVIDEND' + §2-G 2,000만 소진율 카드 + 연도 자동 리셋 핀 / T+2·gross 캡션 / 분할·병합 감지 / US 휴장일 테이블. **P28 상용**(M1~M7): 텔레그램 판정 전환 푸시(notify.py — GAS 봇 보완, 토큰 노출 사고 → 재발급 절차) / 순유동성 NET_LIQUIDITY(단위 실측 정정) / reconcile_trades CSV 대사 / 이벤트 캘린더(FOMC 연 1회 기입 + 소진<60일 자동 리마인더 — 반자동 결재) — M5 COT/M6 중국/M7 어닝 비채택 종결 + **Phase 26(U8 ISA) 폐기**. **정비**: orphan 10종 삭제(PC_INDEX 원인 확정 — market_indicators 레거시, 정본 put_call_history) + cadence override + 임계표 달력 상수. **P29 코요리 Q2 리뷰 격차 이식**(`docs/PHASE29_REVIEW_GAP_DESIGN.md`): K0 RSSB 20% 유지 결재(코요리 −5%p 비준 미채택 — 위성 변동 사유, 근거는 자동 감시 이관) / K1 집행 원장(rule_attribution.executed 배선 — 미이행 overdue 빨간 배너 + lapsed 박제 + 집행률 표) / K2 상관 배선(미배선 CORR_RULES 활성 — RSSB 1Y 0.957 자동 적발 + 분기말 2연속 '축소 후보 자동 등재' + RSSY/QLD/AVUV 그룹 정정) / K3 인플레 실현·기대 분열 캡션(축 v2 불변) / K4 평시 탄약 하한(전시·기어 침묵) — 채택 불가 4건 박제(SKEW 145/멜트업 Top/제4축/기대 우선). **신규 §49 추가.** pytest 536→**601**.
+> 마지막 업데이트: 2026-07-09
 
 
 ---
@@ -4622,6 +4623,86 @@ Actions 첫 그린런 ③ EMERGENCY_PROTOCOL 인쇄 ④ S9 --grid 실데이터 �
   탄창 룰 양 축 최종 기각**. S9 -2%p 편익은 in-sample 인공물 확정 — OOS 설계가
   과최적화를 정확히 차단. 상세: PHASE24 §12. pytest 536.
 
+## §49. 전수 감사 + 실사용·상용 강건화 + 코요리 격차 이식 (2026-07-05 ~ 07-09)
+
+### 49.1 전수 감사 (docs/SYSTEM_AUDIT_v2026.07.05.md)
+- collectors/pages/analyzers + judge↔테스트 매트릭스 전수 대조.
+- **A-1 (보안)**: FRED api_key 가 requests 예외 문자열의 URL 로 로그 노출 →
+  `collectors/fred.py` `_redact` 마스킹 5지점. **A-2**: `_qqq_sma200_consec_below_days`
+  LIMIT 260 정정. **A-3**: 극단 국면 전용 judge 5종(역VIX/극단공포/탄약 스냅샷/
+  연말 TLH/위기 알파) 테스트 공백 → 핀 12종(`tests/test_judge_gaps.py`) —
+  **버그 0, 방법론 일치 확인** (공백은 커버리지였지 결함이 아니었음을 박제).
+
+### 49.2 P27 실사용 강건화 (R1~R7 — docs/PHASE27_REAL_WORLD_ROBUSTNESS_DESIGN.md)
+- **R1 (실사용 크래시 — 사령관 적발)**: 현금 미수(음수) 시 05_comparison
+  `min_value=0` 조합이 페이지 전체 사망 → min_value 제거 + 미수 캡션(허용+가시화).
+  `exposure._load_cash_usd` max(…,0) 클램프 제거 — 음수 실탄 정직 반영.
+- **R2 배당**: `save_dividend`(CASH BUY + leg_type='DIVIDEND' + memo "[배당]") +
+  05 입력 폼 + **§2-G 금융소득 2,000만 한도 소진율 카드** + 그림자 현금흐름
+  미러 제외. **연도 자동 리셋 핀**(`get_dividend_summary(year)` — LIKE 'YYYY-%').
+  세금 연도 스코프 전수 검증(FIFO 실현 당해연도/지시서 today.year) + T+2
+  결제일 과세연도 귀속 캡션.
+- R3/R6 캡션(매도 대금 T+2 / 수수료·원천징수 미반영 gross), R4 분할·병합
+  감지(health_check — 분할비 패턴 ±10% + 당일 무거래 → WARN, 자동 보정 없음),
+  R7 미국 휴장일(`US_MARKET_HOLIDAYS` 연 1회 갱신 — `_bdays_between` 제외).
+  R5 원화 원장은 Phase 26 폐기로 독립 결재 필요 상태로 보류.
+
+### 49.3 P28 상용·매크로 격차 (M1~M7 — docs/PHASE28_COMMERCIAL_GAP_DESIGN.md)
+- **M1 텔레그램 판정 전환 푸시**: `notify.py` — regime_log 전환(신호등/기어/
+  시나리오/컷로스/우선순위 + 골든/패닉/SKEW다이버전스/VIX·MOVE 플래그) 시에만
+  1통. 기존 GAS 시트 봇과 보완 관계(같은 봇/채팅방, 발신 판정만 Python 이관).
+  **보안 사건**: 사령관 공유 GAS 코드에 실토큰/FRED 키 노출 → BotFather 재발급
+  + secrets.json 만 (코드/저장소 기록 금지 재확인).
+- **M4 순유동성**: NET_LIQUIDITY = WALCL/1000 − TGA/1000 − RRP (백만$→십억$
+  단위 사건을 사령관 실행 출력 -873,517 이 적발 → 실측 5,839.8 로 핀 정정).
+- M2 `reconcile_trades.py`(증권사 CSV 대사 — 보고 전용), M3 이벤트 캘린더
+  (NFP 첫 금요일/CPI≈12일/FOMC config 4건 + 잔여<60일 health_check 리마인더 —
+  완전 자동 스크래핑 비채택, 반자동 결재). M5 COT/M6 중국/M7 어닝 비채택 종결.
+- **Phase 26(U8 ISA 계좌 분리) 폐기** — 사령관 해당 계좌 미사용 확정.
+
+### 49.4 정비 (2026-07-08~09)
+- orphan 키워드 10종 정리(`cleanup_orphan_keywords.py` — 181행 + PC_INDEX 13행
+  삭제 완료, 백업 보존). **PC_INDEX 91일 동결 원인 확정**: market_indicators
+  쪽은 활성 기록자 없는 레거시(정본 = put_call_history, 격발 입력은 PC_EQUITY 뿐).
+- cadence override(M2 계열 75일/CAPEX YoY 200일/GDP_NOWCAST 120일 — 발표랙
+  실측), 임계표 달력 상수 3종 등재 + `_fmt` set 정렬(결정성 버그 수정).
+- 도달 상태: **health_check OK=93 / WARN=1(설계상 config.DB_PATH) / FAIL=0**.
+
+### 49.5 P29 코요리 격차 이식 (docs/PHASE29_REVIEW_GAP_DESIGN.md)
+독립 CSV 시스템(코요리 CIO)의 2026 Q2 분기 리뷰를 코드베이스와 전수 대조 —
+리뷰 개정 6건 중 3건은 기존 구현(캡 전용 원칙/내부 폭 계층/이벤트 윈도우)으로
+확인, 진짜 격차 4건만 이식. **전부 정보성 — 신규 격발 룰 0, fail-open.**
+- **K0 (사령관 결재 2026-07-09)**: 코요리 "RSSB −5%p 집행 비준" **미채택 —
+  20% 유지**. 사유: 위성 비중이 있다 없다 하므로 코어 목표는 안정 기준선 유지.
+  근거 데이터(1Y 상관)는 K2 자동 감시로 이관 — 크로노스 밴드가 실계좌 정본.
+- **K1 집행 원장** (`analyzers/execution_ledger.py`): P23 이 예비해 둔
+  `rule_attribution.executed` 컬럼 후속 배선. BUY/SELL 에피소드 ↔ trades 대조
+  (5영업일 윈도·휴장 제외·배당/CASH/AUTO_CASH 제외·"방어자산"류 추상 티커
+  그룹 매칭) → pending / **overdue(신호 지속+미집행 — 대시보드 빨간 배너)** /
+  **lapsed(신호 소멸까지 미집행 — 박제)**. 05_comparison 룰별 집행률 표(분기
+  룰 재판 '집행' 열). 코요리 최대 교훈("패배 셋 모두 집행의 문제 — 진입은
+  기계적, 출구는 재량")의 감시 장치화.
+- **K2 상관 판정 배선** (health_check `check_correlation_health`): 2026-04-03
+  정의 후 **미배선이던 CORR_RULES 활성화** — corr_252d/63d(기수집) 밴드 판정 +
+  분기말 2연속 caution 이상 → "축소 후보 자동 등재" WARN + 1Y 단독 격발 금지
+  병기(3M 정상 시 '관찰 우선'). **CORR_GROUP 정정**: RSSY alternative→stacking
+  (상시 오탐 방지) / QLD·AVUV→equity_core(주식 본대 판정 제외) / RSST 제거.
+  RSSB 1Y 0.957(코요리 수동 적발)이 이제 자동 WARN.
+- **K3 인플레 실현/기대 분열 캡션**: INDICATOR_SCORE_RULES subgroup 태그
+  (realized: CPI/PCE/PPIACO YoY · expected: T5YIE/T10YIE — 점수 계산 무영향) +
+  `decompose_inflation_axis`(-1~+1 가중 재정규화) → 4분면 카드 "분열 체제"
+  캡션. **축 v2(백테 r=+0.85) 불변** — 가중 회귀 핀으로 고정.
+- **K4 평시 탄약 하한**: `exposure.ammo_floor_verdict` — 평시(MDD>-10% AND
+  gear standby) 한정 탄약<5% 캡션. **전시/기어 진행 중 무조건 침묵**(탄약
+  소진 = 정상 작동). 미수 시 R1 문구 병기.
+- **채택 불가 박제 4건** (재론 방지 — PHASE29 표): SKEW 145 자동 컷로스
+  타이트닝(격발 룰 — S9 식 백테 관문 필수, 탄창 OOS 소멸 전례로 사전 확률
+  낮음) / 멜트업 Top 3방향 매도 트리거(Top 예측 매도는 설계 외 + NFP 컨센서스
+  데이터 부재) / 시나리오 트리 제4축(방법론 외 — 가격·변동성 반응 경로가
+  커버) / 기대 우선 축 재설계(백테 기확정 — K3 분해 표시로 대체).
+- 신규 핀 31종(집행 매칭/3분류/상관 밴드/2분기 등재/분해 산식/축 회귀/탄약
+  침묵). pytest 536→**601**. 임계표 45표+스칼라 12.
+
 ---
 *이 문서를 새 대화창에 첨부하면 바로 이어서 작업할 수 있습니다.*
 *GitHub: https://github.com/pool7816-maker/chronos-fleet*
@@ -4640,3 +4721,5 @@ Actions 첫 그린런 ③ EMERGENCY_PROTOCOL 인쇄 ④ S9 --grid 실데이터 �
 *매일 09:00 + 15:00 KST 자동 가동 + AtLogOn 5분 지연 (Google Drive 동기화 대기).**v2026.07.04 — §48 추가: 전략 종합 진단(STRATEGY_REVIEW — 강점 9·약점 W1~W9·U1~U8) + P25 퀵윈 Q1~Q5(CI/DB 무결성 3종/비히클 모니터/비상 프로토콜/임계표 자동생성) + P23 반사실 그림자 원장(B0·B1 + 현금흐름 미러 + RULE_TAXONOMY 귀속 30/90d + 05_comparison·분기 문서) + P24 S9 하니스(왕복 분쇄기 검증 + 최후탄창 3×2 — 채택 기준 사전 결재, 실행은 사령관 PC). 신규 격발 룰 0. regime.py 삽입 2점 — 골든/리플레이 핀 전부 유지. pytest 467→534.*
 
 *v2026.07.05 — S9 실행·OOS 재심사 완결(탄창 양 축 기각) + §4-A 주석·§22-E 반영 + S9b 핀 + Phase 26 U8 설계. pytest 536.*
+
+*v2026.07.09 — §49 추가: 전수 감사(A-1 FRED 키 마스킹 + A-3 judge 핀 12종) + P27 실사용(R1 미수 크래시~R7 휴장일 + 배당 §2-G 연도 리셋) + P28 상용(M1 텔레그램 전환 푸시·M4 순유동성·M3 이벤트 반자동 — M5/M6/M7 종결) + 정비(orphan 10종·PC_INDEX 종결·health OK=93/WARN=1) + P29 코요리 격차 이식(K0 RSSB 20% 유지 결재 / K1 집행 원장 / K2 상관 배선·그룹 정정 / K3 분열 캡션 / K4 탄약 하한 — 채택 불가 4건 박제). Phase 26 폐기. pytest 601.*
