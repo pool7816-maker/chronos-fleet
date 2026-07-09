@@ -99,13 +99,17 @@ SCALARS = [
     "QQQ_SMA_PERIOD", "QQQ_CONSEC_REQUIRED", "VIX_CRUSH_THRESHOLD",
     "GEAR_CYCLE_GRACE_DAYS", "PRICE_STALE_MAX_BDAYS", "DB_SYNC_GRACE_MIN",
     "TAX_RATE", "TAX_DEDUCTION", "DIVIDEND_TAX_LIMIT_KRW",
+    # 달력 상수 (연 1회 수동 갱신 — health_check 가 소진/신선도 감시)
+    "MACRO_EVENTS_FOMC", "MACRO_EVENT_CPI_DAY", "US_MARKET_HOLIDAYS",
 ]
 
 
 def _fmt(v) -> str:
-    """값 → 셀 문자열. 리스트/튜플은 압축 repr."""
+    """값 → 셀 문자열. 리스트/튜플은 압축 repr, set 은 정렬(결정성)."""
     if isinstance(v, float):
         return f"{v:g}"
+    if isinstance(v, (set, frozenset)):
+        return "`" + repr(sorted(v)) + "`"
     if isinstance(v, (list, tuple)):
         return "`" + repr(v) + "`"
     return str(v)

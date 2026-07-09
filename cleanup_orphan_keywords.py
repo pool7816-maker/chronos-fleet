@@ -20,6 +20,10 @@ ORPHAN_KEYWORDS = [
     "USSLIND",             # 발표 중단 (2020-02 — INDPRO_YOY 로 교체)
     # 수동 지표의 market_indicators 옛 복사본 (정본 = manual_indicators)
     "ISM_MANUFACTURING", "ISM_SERVICES", "Bull-Bear Spread", "BofA_FMS_CASH",
+    # §47 미배선 확정 — 정본은 put_call_history (save_put_call).
+    # market_indicators 쪽은 활성 기록자 없는 레거시 행만 잔존 (트리거 입력은
+    # PC_EQUITY 뿐 — v2026.06.27 cadence 제거 주석 참조).
+    "PC_INDEX",
 ]
 
 

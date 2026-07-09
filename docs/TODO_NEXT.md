@@ -134,8 +134,8 @@
 
 | 항목 | 비고 |
 |---|---|
-| **orphan 키워드 9종 DB 정리** | ATL_WAGE/BEI_SPREAD/TNX_MONTHEND/TEDRATE/USSLIND + market_indicators 의 ISM·Bull-Bear·BofA 옛 복사본. 읽기 미사용·무해. 백업 후 DELETE 스크립트 |
-| **PC_INDEX 값 정체 (69일)** | 풋콜 지수만 정체 (PC_EQUITY/PC_TOTAL 은 정상 변동). CBOE 수집 경로 확인 — 격발 미사용이라 경미 |
+| ✅ **orphan 키워드 DB 정리** (2026-07-08 완료) | `cleanup_orphan_keywords.py --apply` 로 9종 181행 삭제(백업 보존). PC_INDEX 도 orphan 편입(10종) — 재적용 1회 필요 |
+| ✅ **PC_INDEX 값 정체** (2026-07-09 종결) | 원인 확정: market_indicators 쪽은 활성 기록자 없는 레거시 행(정본 = put_call_history, 격발 입력은 PC_EQUITY 뿐). orphan 목록 편입 + cadence 감시 제외 — `--apply` 1회로 행 삭제 |
 | **period_document NoneType 포맷 취약** | 06-16 nan 때 weekly/monthly 문서 생성이 None 하나에 전체 크래시. nan 근본수정으로 트리거는 막혔으나, _build_summary_markdown 의 :.1f 포맷 None 가드가 근본 견고화 (선택) |
 | **yfinance 레이트리밋 완화** | nan 빈도 줄이려면 호출 간 지연 or nan 티커 재시도. 09/15 이중 수집 + 견고화로 충분 — 선택 |
 | **인수인계서 §39 박제** | Phase 21 + yfinance nan 수정 (다음 인수인계 갱신 시) |

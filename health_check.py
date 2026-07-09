@@ -428,6 +428,8 @@ def check_value_cadence(db_path: str | None):
         "ATL_WAGE", "BEI_SPREAD", "TNX_MONTHEND", "USSLIND", "TEDRATE",
         # 수동으로 이관됐으나 market_indicators 옛 복사본이 남은 것
         "ISM_MANUFACTURING", "ISM_SERVICES", "Bull-Bear Spread", "BofA_FMS_CASH",
+        # 정본 = put_call_history — market_indicators 쪽은 기록자 없는 레거시
+        "PC_INDEX",
     }
     skip = _fred_kw | _backfill_derived | _orphan_legacy
 
