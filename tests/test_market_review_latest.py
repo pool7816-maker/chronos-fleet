@@ -115,6 +115,27 @@ def test_legacy_root_layout_still_works(tmp_path, monkeypatch):
     assert wv and wv["content"] == "구배치 W3"
 
 
+# ── v2026.07.12: 언더스코어 파일명 (7월부터 '_' 명명 전환 실측) ──
+
+def test_underscore_weekly_and_daily_names(tmp_path, monkeypatch):
+    """2026년_7월_2주차.md 처럼 '_' 구분 파일명도 목록·읽기 모두 인식."""
+    monkeypatch.setattr(mr, "MARKET_REVIEW_ROOT", str(tmp_path))
+    m = tmp_path / "2026" / "2026.07"
+    (m / "2주차").mkdir(parents=True)
+    (m / "2026년_7월_1주차.md").write_text("W1 언더스코어", encoding="utf-8")
+    (m / "2026년_7월_2주차.md").write_text("W2 언더스코어", encoding="utf-8")
+    (m / "2주차" / "2026년_7월_10일.md").write_text("D10", encoding="utf-8")
+
+    assert mr.list_available_weeklies(2026, 7) == [1, 2]
+    assert mr.list_recent_weeklies(n=1) == [(2026, 7, 2)]   # 최신이 [0]
+    wv = mr.find_weekly_review_by_month(2026, 7, 2)
+    assert wv and wv["content"] == "W2 언더스코어"
+    from datetime import date as _d
+    assert _d(2026, 7, 10) in mr.list_available_dailies(2026, 7)
+    dv = mr.find_daily_review(_d(2026, 7, 10))
+    assert dv and dv["content"] == "D10"
+
+
 # ── v2026.07.09: 늦은 마운트 자기 치유 (Streamlit 이 드라이브보다 먼저 뜸) ──
 
 def test_is_available_self_heals_late_mount(tmp_path, monkeypatch):

@@ -531,7 +531,8 @@ def list_available_dailies(year: int, month: int) -> list[date]:
     if not month_folder:
         return []
 
-    pattern = re.compile(rf"{year}년\s*{month}월\s*(\d{{1,2}})일")
+    # v2026.07.12: 구분자 공백/언더스코어 모두 허용 (7월부터 '_' 명명 실측)
+    pattern = re.compile(rf"{year}년[\s_]*{month}월[\s_]*(\d{{1,2}})일")
     found_days: set[int] = set()
     for root, _, files in os.walk(month_folder):
         for f in files:
@@ -563,7 +564,9 @@ def list_available_weeklies(year: int, month: int) -> list[int]:
     month_folder = _month_folder(year, month)
     if not month_folder:
         return []
-    pattern = re.compile(rf"{year}년\s*{month}월\s*(\d)주차")
+    # v2026.07.12: 구분자 공백/언더스코어 모두 허용 (2026년_7월_2주차.md 실측 —
+    # 파일 매칭(_candidate_files)은 이미 무구분자 정규화라 목록 정규식만 병목)
+    pattern = re.compile(rf"{year}년[\s_]*{month}월[\s_]*(\d)주차")
     found = set()
     for f in os.listdir(month_folder):
         if f.startswith("~$"):
