@@ -71,6 +71,50 @@ def test_quarterly_none_when_absent(tmp_path, monkeypatch):
     assert mr.find_quarterly_review(2026, 3) is None
 
 
+# ── v2026.07.09b: 연도 폴더 배치 (사령관 드라이브 재편 실측 재현) ──
+# 실측 구조: ROOT/2026/2026.07/… + ROOT/2026/2026년_2분기_분기리뷰.md
+
+def _seed_new_layout(tmp_path):
+    y = tmp_path / "2026"
+    m = y / "2026.07"
+    m.mkdir(parents=True)
+    (m / "2026년 7월 1주차.txt").write_text("주간 W1", encoding="utf-8")
+    (m / "2026년_7월_월간리뷰.txt").write_text("월간 7월", encoding="utf-8")
+    (y / "2026년_2분기_분기리뷰.md").write_text("코요리 Q2", encoding="utf-8")
+    (tmp_path / "00. 시장 분석 폼").mkdir()          # 비연도 폴더 무시 확인
+    return tmp_path
+
+
+def test_year_layer_layout_discovery(tmp_path, monkeypatch):
+    monkeypatch.setattr(mr, "MARKET_REVIEW_ROOT", str(_seed_new_layout(tmp_path)))
+    assert mr.list_available_years() == [2026]
+    assert mr.list_available_weeklies(2026, 7) == [1]
+    wv = mr.find_weekly_review_by_month(2026, 7, 1)
+    assert wv and wv["content"] == "주간 W1"
+    mv = mr.find_monthly_review(2026, 7)
+    assert mv and mv["content"] == "월간 7월"
+    assert mr.list_recent_weeklies(n=2) == [(2026, 7, 1)]
+
+
+def test_quarterly_in_year_folder_actual_filename(tmp_path, monkeypatch):
+    """실사용 파일명(YYYY년_N분기_분기리뷰.md) + 연도 폴더 위치 발견."""
+    monkeypatch.setattr(mr, "MARKET_REVIEW_ROOT", str(_seed_new_layout(tmp_path)))
+    rv = mr.find_quarterly_review(2026, 2)
+    assert rv is not None and rv["content"] == "코요리 Q2"
+    assert mr.list_recent_quarterlies(n=1) == [(2026, 2)]
+
+
+def test_legacy_root_layout_still_works(tmp_path, monkeypatch):
+    """구 배치(루트 직속 YYYY.MM) 병행 지원 — 과거 이력 회귀 방지."""
+    monkeypatch.setattr(mr, "MARKET_REVIEW_ROOT", str(tmp_path))
+    m = tmp_path / "2026.05"
+    m.mkdir()
+    (m / "2026년 5월 3주차.txt").write_text("구배치 W3", encoding="utf-8")
+    assert mr.list_available_years() == [2026]
+    wv = mr.find_weekly_review_by_month(2026, 5, 3)
+    assert wv and wv["content"] == "구배치 W3"
+
+
 # ── v2026.07.09: 늦은 마운트 자기 치유 (Streamlit 이 드라이브보다 먼저 뜸) ──
 
 def test_is_available_self_heals_late_mount(tmp_path, monkeypatch):

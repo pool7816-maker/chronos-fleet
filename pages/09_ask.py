@@ -632,14 +632,16 @@ if use_journal:
                         if not _yrs:
                             st.caption(
                                 "→ 월 폴더 이름이 `YYYY.MM`(예: `2026.07`) "
-                                "형식이어야 인식됩니다. 다른 형식(예: `2026년 "
-                                "7월`)은 못 찾습니다.")
+                                "형식이어야 인식됩니다 — 루트 직속 또는 연도 "
+                                "폴더(`2026/`) 하위 모두 지원. 다른 형식(예: "
+                                "`2026년 7월`)은 못 찾습니다.")
                         else:
                             st.caption(
                                 "→ 파일명 규약: 주간 `YYYY년 M월 N주차`, 월간 "
-                                "`YYYY년_M월_월간리뷰`, 분기 `YYYY년 N분기리뷰`"
-                                "(루트/월 폴더), 일별 `YYYY년 M월 DD일`(월 폴더 "
-                                "또는 `N 주차/` 하위). .txt/.docx/.md 만 인식.")
+                                "`YYYY년_M월_월간리뷰`, 분기 `YYYY년_N분기_"
+                                "분기리뷰`(연도 폴더/루트/월 폴더), 일별 "
+                                "`YYYY년 M월 DD일`(월 폴더 또는 `N 주차/` 하위). "
+                                ".txt/.docx/.md 만 인식.")
                 except Exception as _de:
                     st.warning(f"진단 실패: {_de}")
         if st.session_state.get("ask_ctx_cached") is not None:

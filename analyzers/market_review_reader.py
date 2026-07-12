@@ -8,12 +8,15 @@
 #   파일로 저장된 그대로 시스템에 가져와 표시·AI 컨텍스트 주입.
 #
 # 구조 (G:/내 드라이브/시장 상황 분석/):
-#   00. 작성 예시 폼/         (양식 9개)
-#   YYYY.MM/                  월별 폴더
-#     YYYY년 M월 N주차.txt|docx    (주간 리뷰)
-#     YYYY년_M월_월간리뷰.docx     (월간 리뷰)
-#     N 주차/                       (일별 리뷰 폴더)
-#       YYYY년 M월 DD일.txt|docx
+#   00. 시장 분석 폼/          (양식)
+#   YYYY/                      연도 폴더 (v2026.07.09 사령관 드라이브 재편)
+#     YYYY년_N분기_분기리뷰.md      (분기 리뷰 — 연도 폴더 직속)
+#     YYYY.MM/                 월별 폴더
+#       YYYY년 M월 N주차.txt|docx    (주간 리뷰)
+#       YYYY년_M월_월간리뷰.docx     (월간 리뷰)
+#       N 주차/                       (일별 리뷰 폴더)
+#         YYYY년 M월 DD일.txt|docx
+#   (구 배치 — 루트 직속 YYYY.MM — 도 병행 지원)
 #
 # 멀티 PC 호환:
 #   Windows G/H/I 드라이브 + macOS Cloud Storage + Linux WSL 자동 탐색.
@@ -208,6 +211,23 @@ def _file_meta(path: str) -> dict:
 # 일별/주간/월간 리뷰 매칭
 # ──────────────────────────────────────────────────────────────────────
 
+def _month_folder(year: int, month: int) -> Optional[str]:
+    """월 폴더(YYYY.MM) 경로 해석 — 두 배치 지원.
+
+    v2026.07.09 사령관 드라이브 재편: 월 폴더가 연도 폴더(YYYY/) 하위로 이동.
+      ① {ROOT}/{YYYY}/{YYYY.MM}  (신 — 연도 폴더 하위, 우선)
+      ② {ROOT}/{YYYY.MM}         (구 — 루트 직속, 과거 이력 호환)
+    """
+    if not MARKET_REVIEW_ROOT:
+        return None
+    name = f"{year}.{month:02d}"
+    for p in (os.path.join(MARKET_REVIEW_ROOT, str(year), name),
+              os.path.join(MARKET_REVIEW_ROOT, name)):
+        if os.path.isdir(p):
+            return p
+    return None
+
+
 def _candidate_files(folder: str, base_name: str) -> list[str]:
     """
     folder 안에서 base_name 으로 시작하는 .txt 또는 .docx 파일 후보.
@@ -259,8 +279,8 @@ def find_daily_review(d: date) -> Optional[dict]:
     if not MARKET_REVIEW_ROOT:
         return None
 
-    month_folder = os.path.join(MARKET_REVIEW_ROOT, d.strftime("%Y.%m"))
-    if not os.path.isdir(month_folder):
+    month_folder = _month_folder(d.year, d.month)
+    if not month_folder:
         return None
 
     # base name (주간 폴더 이름은 'N 주차' 형태이고 어느 주차인지 모르므로 모두 검색)
@@ -351,8 +371,8 @@ def find_weekly_review(year: int, kor_week: int) -> Optional[dict]:
     # 모든 월 폴더 순회 (year 일치)
     found = None
     for m in range(1, 13):
-        month_folder = os.path.join(MARKET_REVIEW_ROOT, f"{year}.{m:02d}")
-        if not os.path.isdir(month_folder):
+        month_folder = _month_folder(year, m)
+        if not month_folder:
             continue
         # 주간 파일 명: "YYYY년 M월 N주차.txt|docx"
         base = f"{year}년 {m}월 {kor_week}주차"
@@ -390,8 +410,8 @@ def find_weekly_review_by_month(year: int, month: int,
     """
     if not MARKET_REVIEW_ROOT:
         return None
-    month_folder = os.path.join(MARKET_REVIEW_ROOT, f"{year}.{month:02d}")
-    if not os.path.isdir(month_folder):
+    month_folder = _month_folder(year, month)
+    if not month_folder:
         return None
     base = f"{year}년 {month}월 {kor_week}주차"
     files = _candidate_files(month_folder, base)
@@ -426,8 +446,8 @@ def find_monthly_review(year: int, month: int) -> Optional[dict]:
     """
     if not MARKET_REVIEW_ROOT:
         return None
-    month_folder = os.path.join(MARKET_REVIEW_ROOT, f"{year}.{month:02d}")
-    if not os.path.isdir(month_folder):
+    month_folder = _month_folder(year, month)
+    if not month_folder:
         return None
 
     # 후보 base name (공백 vs 언더스코어 차이)
@@ -472,14 +492,16 @@ def find_quarterly_review(year: int, quarter: int) -> Optional[dict]:
         f"{year}년_{quarter}분기리뷰",
         f"{year}년 Q{quarter} 리뷰",
         f"{year}년 {quarter}분기 리뷰",
+        # 실사용 파일명 (드라이브 실측 2026-07-09: 2026년_2분기_분기리뷰.md)
+        f"{year}년_{quarter}분기_분기리뷰",
     ]
-    # 탐색 폴더: root 직속 우선 → 해당 연도 월 폴더(YYYY.MM) 순회
+    # 탐색 폴더: root 직속 → 연도 폴더(YYYY/ — 실사용 위치) → 월 폴더 순회
     # (v2026.07.09 수정: 독스트링의 '월 폴더 후보'가 코드에 미구현이던 것 —
-    #  분기말 월 폴더에 넣은 분기 리뷰를 못 찾던 결함)
-    folders = [MARKET_REVIEW_ROOT] + [
-        os.path.join(MARKET_REVIEW_ROOT, f"{year}.{m:02d}")
-        for m in range(12, 0, -1)
-    ]
+    #  분기말 월 폴더에 넣은 분기 리뷰를 못 찾던 결함 + 연도 폴더 배치 지원)
+    folders = [MARKET_REVIEW_ROOT,
+               os.path.join(MARKET_REVIEW_ROOT, str(year))]
+    folders += [p for m in range(12, 0, -1)
+                if (p := _month_folder(year, m))]
     for folder in folders:
         for base in bases:
             files = _candidate_files(folder, base)
@@ -505,10 +527,8 @@ def find_quarterly_review(year: int, quarter: int) -> Optional[dict]:
 
 def list_available_dailies(year: int, month: int) -> list[date]:
     """해당 월 일별 리뷰 작성된 날짜 리스트 (date 객체 오름차순)."""
-    if not MARKET_REVIEW_ROOT:
-        return []
-    month_folder = os.path.join(MARKET_REVIEW_ROOT, f"{year}.{month:02d}")
-    if not os.path.isdir(month_folder):
+    month_folder = _month_folder(year, month)
+    if not month_folder:
         return []
 
     pattern = re.compile(rf"{year}년\s*{month}월\s*(\d{{1,2}})일")
@@ -540,10 +560,8 @@ def list_available_dailies(year: int, month: int) -> list[date]:
 
 def list_available_weeklies(year: int, month: int) -> list[int]:
     """해당 월 주간 리뷰 작성된 주차 리스트 (1~6)."""
-    if not MARKET_REVIEW_ROOT:
-        return []
-    month_folder = os.path.join(MARKET_REVIEW_ROOT, f"{year}.{month:02d}")
-    if not os.path.isdir(month_folder):
+    month_folder = _month_folder(year, month)
+    if not month_folder:
         return []
     pattern = re.compile(rf"{year}년\s*{month}월\s*(\d)주차")
     found = set()
@@ -576,18 +594,34 @@ def list_available_monthlies(year: int) -> list[int]:
 
 
 def list_available_years() -> list[int]:
-    """월 폴더가 존재하는 연도 리스트 (오름차순)."""
+    """월 폴더가 존재하는 연도 리스트 (오름차순) — 두 배치 지원.
+
+    ① 루트 직속 YYYY.MM (구) ② 연도 폴더 YYYY/ 내부에 YYYY.MM (신).
+    """
     if not MARKET_REVIEW_ROOT:
         return []
-    pattern = re.compile(r"^(\d{4})\.\d{2}$")
+    pat_month = re.compile(r"^(\d{4})\.\d{2}$")
+    pat_year = re.compile(r"^(\d{4})$")
     years = set()
     try:
         for d in os.listdir(MARKET_REVIEW_ROOT):
-            if not os.path.isdir(os.path.join(MARKET_REVIEW_ROOT, d)):
+            full = os.path.join(MARKET_REVIEW_ROOT, d)
+            if not os.path.isdir(full):
                 continue
-            m = pattern.match(d)
+            m = pat_month.match(d)
             if m:
                 years.add(int(m.group(1)))
+                continue
+            y = pat_year.match(d)
+            if y:
+                # 연도 폴더 — 내부에 YYYY.MM 월 폴더가 실존할 때만 인정 (오탐 방지)
+                try:
+                    if any(pat_month.match(s)
+                           and os.path.isdir(os.path.join(full, s))
+                           for s in os.listdir(full)):
+                        years.add(int(y.group(1)))
+                except Exception:
+                    pass
     except Exception:
         pass
     return sorted(years)
