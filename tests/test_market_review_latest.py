@@ -37,3 +37,35 @@ def test_candidate_files_ignores_temp_and_nonmatch(tmp_path):
 
 def test_candidate_files_empty_when_no_folder(tmp_path):
     assert mr._candidate_files(str(tmp_path / "없는폴더"), "x") == []
+
+
+# ── v2026.07.09: 분기 리뷰 월 폴더 탐색 (독스트링-코드 불일치 수정 핀) ──
+
+def test_quarterly_found_in_month_folder(tmp_path, monkeypatch):
+    """분기말 월 폴더(YYYY.MM)에 넣은 분기 리뷰도 찾아야 한다."""
+    monkeypatch.setattr(mr, "MARKET_REVIEW_ROOT", str(tmp_path))
+    mdir = tmp_path / "2026.07"
+    mdir.mkdir()
+    (mdir / "2026년 2분기리뷰.txt").write_text("Q2 회고", encoding="utf-8")
+    rv = mr.find_quarterly_review(2026, 2)
+    assert rv is not None and rv["content"] == "Q2 회고"
+    assert rv["quarter"] == 2
+    # list_recent_quarterlies 도 같은 경로로 발견
+    assert mr.list_recent_quarterlies(n=1) == [(2026, 2)]
+
+
+def test_quarterly_root_takes_priority(tmp_path, monkeypatch):
+    """root 직속과 월 폴더에 모두 있으면 root 우선 (기존 규약 유지)."""
+    monkeypatch.setattr(mr, "MARKET_REVIEW_ROOT", str(tmp_path))
+    (tmp_path / "2026년 2분기리뷰.txt").write_text("root본", encoding="utf-8")
+    mdir = tmp_path / "2026.06"
+    mdir.mkdir()
+    (mdir / "2026년 2분기리뷰.txt").write_text("월폴더본", encoding="utf-8")
+    rv = mr.find_quarterly_review(2026, 2)
+    assert rv is not None and rv["content"] == "root본"
+
+
+def test_quarterly_none_when_absent(tmp_path, monkeypatch):
+    monkeypatch.setattr(mr, "MARKET_REVIEW_ROOT", str(tmp_path))
+    (tmp_path / "2026.07").mkdir()
+    assert mr.find_quarterly_review(2026, 3) is None

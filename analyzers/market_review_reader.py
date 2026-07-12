@@ -463,23 +463,31 @@ def find_quarterly_review(year: int, quarter: int) -> Optional[dict]:
         f"{year}년 {quarter}분기리뷰",
         f"{year}년_{quarter}분기리뷰",
         f"{year}년 Q{quarter} 리뷰",
+        f"{year}년 {quarter}분기 리뷰",
     ]
-    # root 직속 우선
-    for base in bases:
-        files = _candidate_files(MARKET_REVIEW_ROOT, base)
-        if files:
-            path = files[0]
-            content = _read_any(path)
-            if content is not None:
-                meta = _file_meta(path)
-                return {
-                    "year":    year,
-                    "quarter": quarter,
-                    "path":    path,
-                    "content": content,
-                    "ext":     meta.get("ext"),
-                    "size":    meta.get("size"),
-                }
+    # 탐색 폴더: root 직속 우선 → 해당 연도 월 폴더(YYYY.MM) 순회
+    # (v2026.07.09 수정: 독스트링의 '월 폴더 후보'가 코드에 미구현이던 것 —
+    #  분기말 월 폴더에 넣은 분기 리뷰를 못 찾던 결함)
+    folders = [MARKET_REVIEW_ROOT] + [
+        os.path.join(MARKET_REVIEW_ROOT, f"{year}.{m:02d}")
+        for m in range(12, 0, -1)
+    ]
+    for folder in folders:
+        for base in bases:
+            files = _candidate_files(folder, base)
+            if files:
+                path = files[0]
+                content = _read_any(path)
+                if content is not None:
+                    meta = _file_meta(path)
+                    return {
+                        "year":    year,
+                        "quarter": quarter,
+                        "path":    path,
+                        "content": content,
+                        "ext":     meta.get("ext"),
+                        "size":    meta.get("size"),
+                    }
     return None
 
 

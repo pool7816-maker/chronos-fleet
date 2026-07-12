@@ -20,8 +20,9 @@
 #   ☑ 일지: 최근 7일 일별 + 현재 주차 주간 + 가장 최근 월간 (G드라이브)
 # ══════════════════════════════════════════════════════════════════════
 
+import os
 import streamlit as st
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from typing import Optional
 
 from database import get_anthropic_key, get_gemini_key
@@ -264,11 +265,31 @@ def _build_fleet_context() -> str:
     return "\n".join(parts)
 
 
+def _journal_src(kind: str, label: str, rv: dict, cap_key: str) -> dict:
+    """(P29 후속) 주입 자료 1건의 출처 메타 — '정확히 뭘 읽었나' 가시화용."""
+    path = rv.get("path") or ""
+    try:
+        mtime = datetime.fromtimestamp(os.path.getmtime(path)) \
+            .strftime("%Y-%m-%d %H:%M")
+    except Exception:
+        mtime = "?"
+    n_chars = len(rv.get("content") or "")
+    cap = _JOURNAL_CAP[cap_key]
+    return {
+        "종류": kind,
+        "기간": label,
+        "파일": os.path.basename(path) or "?",
+        "수정시각": mtime,
+        "주입 분량": (f"{min(n_chars, cap):,}자"
+                    + (f" (절단 — 원문 {n_chars:,}자)" if n_chars > cap else " (전문)")),
+    }
+
+
 def _build_journal_context(include_daily: bool = False,
                             n_daily: int = 7,
                             n_weekly: int = 4,
                             n_monthly: int = 3,
-                            n_quarterly: int = 1) -> str:
+                            n_quarterly: int = 1) -> tuple[str, list[dict]]:
     """
     (v2026.05.22 Phase 12-C 보강) G드라이브 사령관 작성 일지 종류별 선택.
 
@@ -280,6 +301,9 @@ def _build_journal_context(include_daily: bool = False,
         n_quarterly   : 분기 최근 N개
 
     각 개수 0 이면 해당 종류 미포함.
+    Returns:
+        (컨텍스트 텍스트, 출처 목록) — 출처는 실제로 주입된 파일 단위
+        (경로/수정시각/절단 여부). 미리보기·주입 확인 UI 가 함께 사용.
     """
     try:
         from analyzers.market_review_reader import (
@@ -290,13 +314,14 @@ def _build_journal_context(include_daily: bool = False,
             list_recent_quarterlies,
         )
     except Exception as e:
-        return f"[일지 컨텍스트 로드 실패: {e}]"
+        return f"[일지 컨텍스트 로드 실패: {e}]", []
 
     if not is_available():
-        return "[일지] G드라이브 미연결"
+        return "[일지] G드라이브 미연결", []
 
     today = date.today()
     parts = ["=== 사령관 작성 일지 (G드라이브) ==="]
+    sources: list[dict] = []
     any_found = False
 
     # ── 일별 (선택) — 기본 OFF ──
@@ -308,6 +333,7 @@ def _build_journal_context(include_daily: bool = False,
             rv = find_daily_review(d)
             if rv and rv.get("content"):
                 parts.append(f"\n--- {d.isoformat()} ---\n{rv['content'][:_JOURNAL_CAP['daily']]}")
+                sources.append(_journal_src("일별", d.isoformat(), rv, "daily"))
                 found += 1
         if found == 0:
             parts.append(f"(최근 {n_daily}일 작성 일지 없음)")
@@ -324,6 +350,8 @@ def _build_journal_context(include_daily: bool = False,
                 parts.append(
                     f"\n--- {y}년 {m}월 {w}주차 ---\n{wv['content'][:_JOURNAL_CAP['weekly']]}"
                 )
+                sources.append(
+                    _journal_src("주간", f"{y}년 {m}월 {w}주차", wv, "weekly"))
                 any_found = True
         if not weeklies:
             parts.append("(작성된 주간 리뷰 없음)")
@@ -338,6 +366,7 @@ def _build_journal_context(include_daily: bool = False,
                 parts.append(
                     f"\n--- {y}.{m:02d} 월간 ---\n{rv['content'][:_JOURNAL_CAP['monthly']]}"
                 )
+                sources.append(_journal_src("월간", f"{y}.{m:02d}", rv, "monthly"))
                 any_found = True
         if not monthlies:
             parts.append("(작성된 월간 리뷰 없음)")
@@ -352,6 +381,7 @@ def _build_journal_context(include_daily: bool = False,
                 parts.append(
                     f"\n--- {y}년 Q{q} ---\n{rv['content'][:_JOURNAL_CAP['quarterly']]}"
                 )
+                sources.append(_journal_src("분기", f"{y}년 Q{q}", rv, "quarterly"))
                 any_found = True
         if not quarterlies:
             parts.append("(작성된 분기 리뷰 없음)")
@@ -359,14 +389,16 @@ def _build_journal_context(include_daily: bool = False,
     if not any_found:
         parts.append("\n⚠️ 선택된 종류에 작성된 리뷰가 하나도 없습니다.")
 
-    return "\n".join(parts)
+    return "\n".join(parts), sources
 
 
 def _build_full_context(use_system: bool, use_fleet: bool,
                          use_journal: bool,
-                         journal_opts: Optional[dict] = None) -> str:
-    """체크박스 옵션에 따라 컨텍스트 조합."""
+                         journal_opts: Optional[dict] = None
+                         ) -> tuple[str, list[dict]]:
+    """체크박스 옵션에 따라 컨텍스트 조합. 반환: (텍스트, 일지 출처 목록)."""
     parts = []
+    j_sources: list[dict] = []
     if use_system:
         parts.append(_build_system_context())
     if use_fleet:
@@ -374,8 +406,9 @@ def _build_full_context(use_system: bool, use_fleet: bool,
     if use_journal:
         if journal_opts is None:
             journal_opts = {}
-        parts.append(_build_journal_context(**journal_opts))
-    return "\n\n".join(parts) if parts else "(컨텍스트 비활성)"
+        j_text, j_sources = _build_journal_context(**journal_opts)
+        parts.append(j_text)
+    return ("\n\n".join(parts) if parts else "(컨텍스트 비활성)"), j_sources
 
 
 # ──────────────────────────────────────────────────────────────────────
@@ -487,6 +520,8 @@ if "ask_messages" not in st.session_state:
     st.session_state.ask_messages = []
 if "ask_ctx_cached" not in st.session_state:
     st.session_state.ask_ctx_cached = None    # 첫 질문 시 1회 빌드 후 캐시
+if "ask_ctx_sources" not in st.session_state:
+    st.session_state.ask_ctx_sources = []     # 주입된 일지 출처 (가시화)
 
 # 사용 가능한 모델 동적 필터 (API 키 없으면 비표시) — ai_models 레지스트리 기반
 _available_models = _available_labels(bool(get_anthropic_key()), bool(get_gemini_key()))
@@ -519,6 +554,7 @@ with ctrl_col3:
                   help="대화 + 컨텍스트 캐시 모두 초기화"):
         st.session_state.ask_messages = []
         st.session_state.ask_ctx_cached = None
+        st.session_state.ask_ctx_sources = []
         st.rerun()
 
 # ── 일지 세부 옵션 (use_journal=True 시만) ──
@@ -563,6 +599,26 @@ if use_journal:
             "응답 max 4000 토큰 (Opus 4.8)."
         )
 
+        # ── (P29 후속) 참조 자료 미리보기 — '정확히 뭘 읽는지' 사전 확인 ──
+        if st.button("🔍 지금 참조될 자료 확인", key="ask_j_preview",
+                      help="현재 세부 선택 기준으로 실제 읽힐 파일 목록을 "
+                           "G드라이브에서 스캔합니다 (질문 전 확인용)"):
+            with st.spinner("G드라이브 일지 스캔 중..."):
+                _, _prev_src = _build_journal_context(**journal_opts)
+            if _prev_src:
+                st.dataframe(_prev_src, hide_index=True, width="stretch")
+                st.caption(f"총 {len(_prev_src)}건 — 각 종류 안에서 최신 기간부터, "
+                           "같은 기간에 파일이 여러 개면 **가장 최근 수정본**이 "
+                           "선택됩니다 (mtime 내림차순).")
+            else:
+                st.warning("참조 가능한 일지가 없습니다 — G드라이브 연결/작성 "
+                           "여부를 확인하세요.")
+        if st.session_state.get("ask_ctx_cached") is not None:
+            st.caption("⚠️ 이미 대화가 진행 중 — 컨텍스트는 **첫 질문 시점에 "
+                       "1회 캐시**되어 위 옵션 변경이나 새로 작성한 일지는 "
+                       "반영되지 않습니다. 🗑️ 초기화 후 다시 질문하면 최신 "
+                       "기준으로 재주입됩니다.")
+
 st.markdown("---")
 
 # ── 대화 영역 ──
@@ -577,11 +633,12 @@ if user_q:
     # 컨텍스트는 첫 질문 시 1회만 빌드 (Multi-turn 시 재사용)
     if st.session_state.ask_ctx_cached is None:
         with st.spinner("📊 시스템 컨텍스트 수집 중..."):
-            ctx_text = _build_full_context(
+            ctx_text, ctx_sources = _build_full_context(
                 use_system, use_fleet, use_journal,
                 journal_opts=journal_opts,
             )
             st.session_state.ask_ctx_cached = ctx_text
+            st.session_state.ask_ctx_sources = ctx_sources
 
     # user 메시지에 컨텍스트 prepend (첫 질문에만)
     is_first = (len(st.session_state.ask_messages) == 0)
@@ -638,10 +695,19 @@ if st.session_state.ask_messages:
         n_user = sum(1 for m in st.session_state.ask_messages if m["role"] == "user")
         n_ai   = sum(1 for m in st.session_state.ask_messages if m["role"] == "assistant")
         ctx_size = len(st.session_state.ask_ctx_cached or "")
+        _n_src = len(st.session_state.get("ask_ctx_sources") or [])
         st.caption(
             f"💬 대화: 사령관 {n_user}회 / AI {n_ai}회 | "
-            f"컨텍스트: {ctx_size:,} 자 (캐시됨)"
+            f"컨텍스트: {ctx_size:,} 자 (첫 질문 시점 캐시) | 일지 {_n_src}건 주입"
         )
+
+    # ── (P29 후속) 이 대화에 실제 주입된 일지 출처 ──
+    _src = st.session_state.get("ask_ctx_sources") or []
+    if _src:
+        with st.expander(f"📎 이 대화에 주입된 일지 {len(_src)}건 (첫 질문 시점 기준)",
+                          expanded=False):
+            st.dataframe(_src, hide_index=True, width="stretch")
+            st.caption("새 일지/옵션 변경 반영은 🗑️ 초기화 후 다음 첫 질문부터.")
 
 # ── 빈 상태 안내 ──
 if not st.session_state.ask_messages:
