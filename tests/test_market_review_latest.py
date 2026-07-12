@@ -136,6 +136,29 @@ def test_underscore_weekly_and_daily_names(tmp_path, monkeypatch):
     assert dv and dv["content"] == "D10"
 
 
+# ── v2026.07.12: 절단 방식 — 머리+꼬리 보존 (결론부 유실 방지) ──
+
+def test_clip_under_cap_lossless():
+    assert mr.clip_text_preserve_tail("짧은 리뷰", 100) == "짧은 리뷰"
+
+
+def test_clip_over_cap_preserves_head_and_tail():
+    text = ("서두판정" + "중" * 30_000 + "말미결론")
+    out = mr.clip_text_preserve_tail(text, 1_000)
+    assert out.startswith("서두판정")          # 머리 보존
+    assert out.endswith("말미결론")            # 결론부(꼬리) 보존 — 기존엔 유실
+    assert "중간" in out and "생략" in out     # 생략 고지 마커
+    # 본문 보존량 = cap (마커 제외) — 앞 60% + 뒤 40%
+    assert out.index("생략") < len(out) * 0.8
+
+
+def test_clip_ratio_split():
+    text = "A" * 600 + "B" * 9_000 + "C" * 400
+    out = mr.clip_text_preserve_tail(text, 1_000, head_ratio=0.6)
+    assert out[:600] == "A" * 600              # 앞 60% = A 구간 그대로
+    assert out[-400:] == "C" * 400             # 뒤 40% = C 구간 그대로
+
+
 # ── v2026.07.09: 늦은 마운트 자기 치유 (Streamlit 이 드라이브보다 먼저 뜸) ──
 
 def test_is_available_self_heals_late_mount(tmp_path, monkeypatch):

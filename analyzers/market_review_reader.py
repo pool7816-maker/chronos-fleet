@@ -521,6 +521,26 @@ def find_quarterly_review(year: int, quarter: int) -> Optional[dict]:
     return None
 
 
+def clip_text_preserve_tail(text: str, cap: int,
+                             head_ratio: float = 0.6) -> str:
+    """안전 상한 절단 — 초과 시 머리+꼬리 보존 (v2026.07.12).
+
+    기존 head-only 절단(text[:cap])은 문서 말미를 통째로 버렸는데,
+    실측 리뷰 구조(코요리 포함)는 결론·사령관 보고·시스템 업데이트가
+    전부 후반부에 온다 → 초과분은 '중간'을 생략하고 앞 60% + 뒤 40%를
+    보존, 생략 사실을 마커로 AI 에게 고지한다. cap 이하는 무손실 통과.
+    """
+    if len(text) <= cap:
+        return text
+    head = int(cap * head_ratio)
+    tail = cap - head
+    omitted = len(text) - cap
+    return (text[:head]
+            + f"\n\n[... 중간 {omitted:,}자 생략 (안전 상한 {cap:,}자 초과 — "
+              f"앞 {head:,}자 + 결론부 뒤 {tail:,}자 보존) ...]\n\n"
+            + text[-tail:])
+
+
 # ──────────────────────────────────────────────────────────────────────
 # 리스트 조회 (UI 셀렉터/타임라인용)
 # ──────────────────────────────────────────────────────────────────────

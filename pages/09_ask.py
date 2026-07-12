@@ -49,10 +49,13 @@ from ai_models import (
     parse_gemini_text as _parse_gemini,
 )
 
-# 일지 컨텍스트 절단 상한 (v2026.05.30 — 전문 포함).
-# 실측 최대(주간 ~12K/월간 ~14K)를 충분히 덮는 안전 상한.
-# 사실상 전문이 들어가며, 비정상적으로 거대한 파일만 방어한다.
-_JOURNAL_CAP = {"daily": 8000, "weekly": 16000, "monthly": 22000, "quarterly": 22000}
+# 일지 컨텍스트 절단 상한 (v2026.05.30 — 전문 포함 / v2026.07.12 상향).
+# 실측 갱신(코요리 md 전환): 주간 22~25K / 월간 ~14K / 분기 ~16K / 일별 ~11K
+# → 정상 리뷰가 매번 잘리지 않도록 상한 재보정. 사실상 전문이 들어가며,
+# 비정상적으로 거대한 파일만 방어. 초과 시 head-only 가 아니라
+# 머리+꼬리 보존(clip_text_preserve_tail — 결론부가 말미인 실측 구조 반영).
+_JOURNAL_CAP = {"daily": 12000, "weekly": 28000, "monthly": 24000,
+                "quarterly": 24000}
 
 
 # ──────────────────────────────────────────────────────────────────────
@@ -281,7 +284,8 @@ def _journal_src(kind: str, label: str, rv: dict, cap_key: str) -> dict:
         "파일": os.path.basename(path) or "?",
         "수정시각": mtime,
         "주입 분량": (f"{min(n_chars, cap):,}자"
-                    + (f" (절단 — 원문 {n_chars:,}자)" if n_chars > cap else " (전문)")),
+                    + (f" (중간 생략 — 원문 {n_chars:,}자, 머리+결론부 보존)"
+                       if n_chars > cap else " (전문)")),
     }
 
 
@@ -312,6 +316,7 @@ def _build_journal_context(include_daily: bool = False,
             find_quarterly_review,
             list_recent_weeklies, list_recent_monthlies,
             list_recent_quarterlies,
+            clip_text_preserve_tail as _clip,
         )
     except Exception as e:
         return f"[일지 컨텍스트 로드 실패: {e}]", []
@@ -332,7 +337,8 @@ def _build_journal_context(include_daily: bool = False,
             d = today - timedelta(days=delta)
             rv = find_daily_review(d)
             if rv and rv.get("content"):
-                parts.append(f"\n--- {d.isoformat()} ---\n{rv['content'][:_JOURNAL_CAP['daily']]}")
+                parts.append(f"\n--- {d.isoformat()} ---\n"
+                             f"{_clip(rv['content'], _JOURNAL_CAP['daily'])}")
                 sources.append(_journal_src("일별", d.isoformat(), rv, "daily"))
                 found += 1
         if found == 0:
@@ -348,7 +354,8 @@ def _build_journal_context(include_daily: bool = False,
             wv = find_weekly_review_by_month(y, m, w)
             if wv and wv.get("content"):
                 parts.append(
-                    f"\n--- {y}년 {m}월 {w}주차 ---\n{wv['content'][:_JOURNAL_CAP['weekly']]}"
+                    f"\n--- {y}년 {m}월 {w}주차 ---\n"
+                    f"{_clip(wv['content'], _JOURNAL_CAP['weekly'])}"
                 )
                 sources.append(
                     _journal_src("주간", f"{y}년 {m}월 {w}주차", wv, "weekly"))
@@ -364,7 +371,8 @@ def _build_journal_context(include_daily: bool = False,
             rv = find_monthly_review(y, m)
             if rv and rv.get("content"):
                 parts.append(
-                    f"\n--- {y}.{m:02d} 월간 ---\n{rv['content'][:_JOURNAL_CAP['monthly']]}"
+                    f"\n--- {y}.{m:02d} 월간 ---\n"
+                    f"{_clip(rv['content'], _JOURNAL_CAP['monthly'])}"
                 )
                 sources.append(_journal_src("월간", f"{y}.{m:02d}", rv, "monthly"))
                 any_found = True
@@ -379,7 +387,8 @@ def _build_journal_context(include_daily: bool = False,
             rv = find_quarterly_review(y, q)
             if rv and rv.get("content"):
                 parts.append(
-                    f"\n--- {y}년 Q{q} ---\n{rv['content'][:_JOURNAL_CAP['quarterly']]}"
+                    f"\n--- {y}년 Q{q} ---\n"
+                    f"{_clip(rv['content'], _JOURNAL_CAP['quarterly'])}"
                 )
                 sources.append(_journal_src("분기", f"{y}년 Q{q}", rv, "quarterly"))
                 any_found = True
@@ -594,9 +603,10 @@ if use_journal:
             "n_quarterly":   int(n_quarterly) if j_quarterly else 0,
         }
         st.caption(
-            "📚 일지 전문 포함 — 안전 상한 일간 8000 / 주간 16000 / 월간 22000 / "
-            "분기 22000자 (비정상적으로 큰 파일만 방어, 정상 리뷰는 전문 주입). "
-            "응답 max 4000 토큰 (Opus 4.8)."
+            "📚 일지 전문 포함 — 안전 상한 일간 12,000 / 주간 28,000 / 월간 "
+            "24,000 / 분기 24,000자 (실측 재보정 v2026.07.12 — 정상 리뷰는 "
+            "전문 주입). 상한 초과 시 head-only 가 아니라 **앞 60% + 결론부 "
+            "뒤 40% 보존**(중간 생략 마커로 AI 에 고지). 응답 max 4000 토큰."
         )
 
         # ── (P29 후속) 참조 자료 미리보기 — '정확히 뭘 읽는지' 사전 확인 ──
