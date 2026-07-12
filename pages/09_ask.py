@@ -611,8 +611,37 @@ if use_journal:
                            "같은 기간에 파일이 여러 개면 **가장 최근 수정본**이 "
                            "선택됩니다 (mtime 내림차순).")
             else:
-                st.warning("참조 가능한 일지가 없습니다 — G드라이브 연결/작성 "
-                           "여부를 확인하세요.")
+                # ── 원인 진단 (미연결 vs 폴더 인식 vs 파일명 규약) ──
+                try:
+                    from analyzers import market_review_reader as _mr
+                    if not _mr.is_available():
+                        st.error(
+                            "❌ **G드라이브 '시장 상황 분석' 폴더 미연결.**\n\n"
+                            "탐색 후보: `G:/H:/I:/J:\\내 드라이브(또는 My Drive)"
+                            "\\시장 상황 분석`. Google Drive 동기화 실행 여부와 "
+                            "폴더 이름(공백 포함 정확히 `시장 상황 분석`)을 "
+                            "확인하세요. 드라이브가 늦게 마운트된 경우 이 버튼을 "
+                            "다시 누르면 재탐색합니다.")
+                    else:
+                        _yrs = _mr.list_available_years()
+                        st.warning("연결은 됐지만 선택된 종류에서 읽을 파일을 "
+                                   "찾지 못했습니다.")
+                        st.caption(f"연결 폴더: `{_mr.MARKET_REVIEW_ROOT}` | "
+                                   f"인식된 연도(YYYY.MM 월 폴더 기준): "
+                                   f"{_yrs if _yrs else '없음'}")
+                        if not _yrs:
+                            st.caption(
+                                "→ 월 폴더 이름이 `YYYY.MM`(예: `2026.07`) "
+                                "형식이어야 인식됩니다. 다른 형식(예: `2026년 "
+                                "7월`)은 못 찾습니다.")
+                        else:
+                            st.caption(
+                                "→ 파일명 규약: 주간 `YYYY년 M월 N주차`, 월간 "
+                                "`YYYY년_M월_월간리뷰`, 분기 `YYYY년 N분기리뷰`"
+                                "(루트/월 폴더), 일별 `YYYY년 M월 DD일`(월 폴더 "
+                                "또는 `N 주차/` 하위). .txt/.docx/.md 만 인식.")
+                except Exception as _de:
+                    st.warning(f"진단 실패: {_de}")
         if st.session_state.get("ask_ctx_cached") is not None:
             st.caption("⚠️ 이미 대화가 진행 중 — 컨텍스트는 **첫 질문 시점에 "
                        "1회 캐시**되어 위 옵션 변경이나 새로 작성한 일지는 "

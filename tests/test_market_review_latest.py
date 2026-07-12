@@ -69,3 +69,19 @@ def test_quarterly_none_when_absent(tmp_path, monkeypatch):
     monkeypatch.setattr(mr, "MARKET_REVIEW_ROOT", str(tmp_path))
     (tmp_path / "2026.07").mkdir()
     assert mr.find_quarterly_review(2026, 3) is None
+
+
+# ── v2026.07.09: 늦은 마운트 자기 치유 (Streamlit 이 드라이브보다 먼저 뜸) ──
+
+def test_is_available_self_heals_late_mount(tmp_path, monkeypatch):
+    """모듈 로드 시 미연결(None)이어도 is_available() 호출 시 재탐색."""
+    monkeypatch.setattr(mr, "MARKET_REVIEW_ROOT", None)
+    monkeypatch.setattr(mr, "_find_market_review_root", lambda: str(tmp_path))
+    assert mr.is_available() is True
+    assert mr.MARKET_REVIEW_ROOT == str(tmp_path)   # 이후 find_* 도 치유된 ROOT 사용
+
+
+def test_is_available_false_when_truly_unmounted(monkeypatch):
+    monkeypatch.setattr(mr, "MARKET_REVIEW_ROOT", None)
+    monkeypatch.setattr(mr, "_find_market_review_root", lambda: None)
+    assert mr.is_available() is False

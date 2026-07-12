@@ -102,7 +102,15 @@ MARKET_REVIEW_ROOT: Optional[str] = _find_market_review_root()
 
 
 def is_available() -> bool:
-    """폴더 연결 여부 확인."""
+    """폴더 연결 여부 확인.
+
+    v2026.07.09: ROOT 가 None 이면 매 호출 재탐색(자기 치유) — Streamlit 이
+    Google Drive 마운트보다 먼저 뜨면 모듈 로드 시 1회 캐시가 프로세스
+    수명 내내 '미연결'로 남던 문제. 성공 후에는 기존 캐시 유지.
+    """
+    global MARKET_REVIEW_ROOT
+    if MARKET_REVIEW_ROOT is None:
+        MARKET_REVIEW_ROOT = _find_market_review_root()
     return MARKET_REVIEW_ROOT is not None
 
 
