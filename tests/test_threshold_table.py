@@ -97,3 +97,18 @@ def test_doc_missing_warn(tmp_path):
     d = _run_counts(hc.check_thresholds_doc,
                     _fake_repo(tmp_path, cfg_age=10, doc_age=None))
     assert d["WARN"] == 1
+
+
+# ── v2026.07.12: AI 컨텍스트용 방법론 다이제스트 (09_ask '방법론' 주입) ──
+
+def test_methodology_digest_exists_with_anchors():
+    """다이제스트 실존 + 핵심 앵커 — 09_ask 가 임계표와 함께 주입하는 파일."""
+    repo = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    path = os.path.join(repo, "docs", "METHODOLOGY_DIGEST.md")
+    assert os.path.exists(path), "docs/METHODOLOGY_DIGEST.md 없음"
+    with open(path, encoding="utf-8") as f:
+        txt = f.read()
+    assert 2_000 < len(txt) < 12_000          # 주입 상한(12K) 내 실질 분량
+    for anchor in ("절대 헌법", "딥바이", "컷로스", "SGOV 통합 풀",
+                   "THRESHOLDS.md", "매도는 즉시, 매수는 확인 후"):
+        assert anchor in txt, f"다이제스트 핵심 앵커 누락: {anchor}"

@@ -15,9 +15,10 @@
 #   "QLD 매도해야 할 시점인가?"
 #
 # 컨텍스트 자동 주입 (체크박스 on/off):
+#   ☑ 방법론: METHODOLOGY_DIGEST(구조·의도) + THRESHOLDS(수치 정본) — v2026.07.12
 #   ☑ 시스템: 레짐 + 4분면 + Annex D Layer 0/1 + 거품
 #   ☑ 함대: portfolio_daily_state 최신
-#   ☑ 일지: 최근 7일 일별 + 현재 주차 주간 + 가장 최근 월간 (G드라이브)
+#   ☑ 일지: 주간/월간/분기 최근 N개 (+선택 일별) — G드라이브
 # ══════════════════════════════════════════════════════════════════════
 
 import os
@@ -215,6 +216,32 @@ def _build_system_context() -> str:
     return "\n".join(parts)
 
 
+def _build_methodology_context() -> str:
+    """투자 방법론 (v2026.07.12) — 다이제스트(구조·의도) + 임계표(수치 정본).
+
+    METHODOLOGY_DIGEST.md: 우선순위 계층·프로토콜 의도 요약 (사령관 편집 가능)
+    THRESHOLDS.md:         config 자동 생성 수치 표 (코드=단일 진실원천)
+    둘 다 repo docs/ 에서 읽는다 — G드라이브 무관, 항상 코드와 동버전.
+    """
+    repo = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    parts = ["=== 투자 방법론 (크로노스 함대) ==="]
+    try:
+        from analyzers.market_review_reader import clip_text_preserve_tail as _mclip
+    except Exception:
+        def _mclip(t, cap):
+            return t[:cap]
+    for name, cap in (("METHODOLOGY_DIGEST.md", 12_000),
+                      ("THRESHOLDS.md", 26_000)):
+        path = os.path.join(repo, "docs", name)
+        try:
+            with open(path, encoding="utf-8") as f:
+                txt = f.read()
+            parts.append(f"\n--- {name} ---\n{_mclip(txt, cap)}")
+        except Exception as e:
+            parts.append(f"\n--- {name} 로드 실패: {e} ---")
+    return "\n".join(parts)
+
+
 def _build_fleet_context() -> str:
     """portfolio_daily_state 최신 함대 상태."""
     try:
@@ -407,11 +434,14 @@ def _build_journal_context(include_daily: bool = False,
 
 def _build_full_context(use_system: bool, use_fleet: bool,
                          use_journal: bool,
-                         journal_opts: Optional[dict] = None
+                         journal_opts: Optional[dict] = None,
+                         use_method: bool = False,
                          ) -> tuple[str, list[dict]]:
     """체크박스 옵션에 따라 컨텍스트 조합. 반환: (텍스트, 일지 출처 목록)."""
     parts = []
     j_sources: list[dict] = []
+    if use_method:
+        parts.append(_build_methodology_context())   # 방법론 먼저 — 판정 준거
     if use_system:
         parts.append(_build_system_context())
     if use_fleet:
@@ -429,8 +459,9 @@ def _build_full_context(use_system: bool, use_fleet: bool,
 # ──────────────────────────────────────────────────────────────────────
 
 SYSTEM_PROMPT = """당신은 크로노스 함대 투자 시스템의 AI 참모입니다.
-사령관이 자유롭게 묻는 질문에 답하되, 시스템 데이터(레짐/4분면/Layer 0·1/
-함대/일지)를 모두 참조하여 정밀한 한국어 markdown 응답을 생성합니다.
+사령관이 자유롭게 묻는 질문에 답하되, 주입된 컨텍스트(투자 방법론 다이제스트
++임계표/레짐/4분면/Layer 0·1/함대/일지)를 모두 참조하여 정밀한 한국어
+markdown 응답을 생성합니다. 수치 인용은 임계표(THRESHOLDS.md)가 정본입니다.
 
 핵심 원칙:
 1. 시스템 판정과 절대 헌법(0~4순위)은 절대 훼손 X — 무조건 따라야 함
@@ -584,7 +615,12 @@ with ctrl_col1:
     )
 with ctrl_col2:
     st.write("**컨텍스트 자동 주입**")
-    sub_c1, sub_c2, sub_c3 = st.columns(3)
+    sub_c0, sub_c1, sub_c2, sub_c3 = st.columns(4)
+    with sub_c0:
+        use_method = st.checkbox("☑ 방법론", value=True, key="ask_ctx_method",
+                                   help="투자 방법론 다이제스트(우선순위 계층·"
+                                        "프로토콜 의도) + 임계표(수치 정본 — "
+                                        "config 자동 생성)")
     with sub_c1:
         use_system = st.checkbox("☑ 시스템", value=True, key="ask_ctx_sys",
                                    help="레짐 + 4분면 + Layer 0/1 + 거품")
@@ -713,6 +749,7 @@ if user_q:
             ctx_text, ctx_sources = _build_full_context(
                 use_system, use_fleet, use_journal,
                 journal_opts=journal_opts,
+                use_method=use_method,
             )
             st.session_state.ask_ctx_cached = ctx_text
             st.session_state.ask_ctx_sources = ctx_sources
