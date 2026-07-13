@@ -8,9 +8,10 @@
 # ⚠️ api_id 는 반드시 각 공급자 공식 문서 기준으로 확인할 것:
 #   Anthropic: https://docs.anthropic.com/en/docs/about-claude/models/overview
 #   Gemini:    https://ai.google.dev/gemini-api/docs/models/gemini
+#   OpenAI:    https://platform.openai.com/docs/models
 #
 # 메모: Anthropic 호출은 모델 key 를 그대로 "model" 로 전송하므로
-#       claude 모델은 key == api_id 다. Gemini 만 별도 api_id 가 필요.
+#       claude 모델은 key == api_id 다. Gemini/OpenAI 는 별도 api_id.
 # ══════════════════════════════════════════════
 
 AI_MODELS = {
@@ -34,10 +35,25 @@ AI_MODELS = {
         "api_id":   "gemini-3.1-pro-preview",
         "label":    "💎 Gemini 3.1 Pro (정확)",
     },
+    # v2026.07.12 — ChatGPT 5.6 Luna/Sol (사령관 요청).
+    # ⚠️ api_id 미검증(세션 내 웹 확인 불가) — 사령관 PC 스모크로 실제 ID 확인:
+    #   python -X utf8 list_openai_models.py
+    # ID 가 다르면 아래 api_id 두 줄만 고치면 3개 페이지 전부 반영된다.
+    "gpt-luna": {
+        "provider": "openai",
+        "api_id":   "gpt-5.6-luna",
+        "label":    "🌙 ChatGPT 5.6 Luna (OpenAI)",
+    },
+    "gpt-sol": {
+        "provider": "openai",
+        "api_id":   "gpt-5.6-sol",
+        "label":    "☀️ ChatGPT 5.6 Sol (OpenAI)",
+    },
 }
 
 # UI 셀렉트박스 표시 순서
-ORDER = ["claude-opus-4-8", "claude-sonnet-4-6", "gemini-flash", "gemini-pro"]
+ORDER = ["claude-opus-4-8", "claude-sonnet-4-6", "gemini-flash", "gemini-pro",
+         "gpt-luna", "gpt-sol"]
 
 # ── 파생 매핑 (기존 페이지 변수명 호환) ─────────────────────────────
 MODEL_LABELS  = {k: AI_MODELS[k]["label"] for k in ORDER}
@@ -45,6 +61,9 @@ GEMINI_KEYS   = {k for k, v in AI_MODELS.items() if v["provider"] == "gemini"}
 GEMINI_ID_MAP = {k: v["api_id"] for k, v in AI_MODELS.items()
                  if v["provider"] == "gemini"}
 ANTHROPIC_KEYS = [k for k in ORDER if AI_MODELS[k]["provider"] == "anthropic"]
+OPENAI_KEYS   = {k for k, v in AI_MODELS.items() if v["provider"] == "openai"}
+OPENAI_ID_MAP = {k: v["api_id"] for k, v in AI_MODELS.items()
+                 if v["provider"] == "openai"}
 
 
 def api_id(model_key: str) -> str:
@@ -56,13 +75,19 @@ def is_gemini(model_key: str) -> bool:
     return model_key in GEMINI_KEYS
 
 
-def available_labels(has_anthropic: bool, has_gemini: bool) -> dict:
+def is_openai(model_key: str) -> bool:
+    return model_key in OPENAI_KEYS
+
+
+def available_labels(has_anthropic: bool, has_gemini: bool,
+                     has_openai: bool = False) -> dict:
     """보유한 API 키에 맞춰 필터링한 {key: label} (ORDER 순)."""
     out = {}
     for k in ORDER:
         prov = AI_MODELS[k]["provider"]
         if (prov == "anthropic" and has_anthropic) or \
-           (prov == "gemini" and has_gemini):
+           (prov == "gemini" and has_gemini) or \
+           (prov == "openai" and has_openai):
             out[k] = AI_MODELS[k]["label"]
     return out
 
@@ -80,6 +105,54 @@ GEMINI_THINKING_HEADROOM = 4096
 def gemini_generation_config(answer_tokens: int) -> dict:
     """Gemini generationConfig — 답변용 토큰 + thinking 여유분."""
     return {"maxOutputTokens": int(answer_tokens) + GEMINI_THINKING_HEADROOM}
+
+
+# ══════════════════════════════════════════════
+# OpenAI 호출 보조 (v2026.07.12 — ChatGPT 5.6 Luna/Sol)
+# ──────────────────────────────────────────────
+# chat.completions 규격. GPT-5.x 는 max_tokens 대신 max_completion_tokens
+# 를 요구한다 (reasoning 계열부터의 API 변경).
+OPENAI_CHAT_URL = "https://api.openai.com/v1/chat/completions"
+
+
+def openai_payload(model_key: str, system_prompt: str,
+                   messages: list, answer_tokens: int) -> dict:
+    """OpenAI chat.completions 페이로드 — system + multi-turn messages.
+
+    messages: [{"role": "user"|"assistant", "content": str}, ...]
+    """
+    return {
+        "model": api_id(model_key),
+        "max_completion_tokens": int(answer_tokens),
+        "messages": ([{"role": "system", "content": system_prompt}]
+                     + list(messages)),
+    }
+
+
+def parse_openai_text(resp_json: dict) -> str:
+    """OpenAI chat.completions 응답에서 본문을 안전하게 추출.
+
+    - 오류/빈 응답/잘림(finish_reason=length)을 사람이 읽을 메시지로 반환
+    - 모델 ID 오류(404 계열 error.message)도 그대로 노출 — api_id 정정 유도
+    """
+    if not isinstance(resp_json, dict):
+        return "⚠️ OpenAI 응답 형식 오류"
+    err = (resp_json.get("error") or {}).get("message")
+    if err:
+        return (f"⚠️ OpenAI 오류: {err}\n"
+                "(모델 ID 오류라면 ai_models.py 의 gpt-* api_id 를 실제 ID 로 "
+                "정정 — python -X utf8 list_openai_models.py 로 확인)")
+    choices = resp_json.get("choices") or []
+    if not choices:
+        return "⚠️ OpenAI 빈 응답 (choices 없음)"
+    msg = (choices[0].get("message") or {})
+    text = (msg.get("content") or "").strip()
+    if not text:
+        return (f"⚠️ OpenAI 빈 응답 "
+                f"(finish_reason={choices[0].get('finish_reason')})")
+    if choices[0].get("finish_reason") == "length":
+        text += "\n\n…(출력이 토큰 한도에서 잘렸습니다 — 한도를 늘려 재시도)"
+    return text
 
 
 def parse_gemini_text(resp_json: dict) -> str:

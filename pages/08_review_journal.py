@@ -206,9 +206,13 @@ from ai_models import (
     MODEL_LABELS as _MODEL_OPTIONS,
     GEMINI_KEYS as _GEMINI_MODELS,
     GEMINI_ID_MAP as _GEMINI_ID_MAP,
+    OPENAI_KEYS as _OPENAI_MODELS,
+    OPENAI_CHAT_URL as _OPENAI_URL,
     available_labels as _available_labels,
     gemini_generation_config as _gemini_gen_cfg,
     parse_gemini_text as _parse_gemini,
+    openai_payload as _openai_payload,
+    parse_openai_text as _parse_openai,
 )
 
 
@@ -218,9 +222,9 @@ def _run_ai_review(period_type: str, period_key: str,
     """
     AI 통합 회고 호출 (requests 직접 호출 — anthropic 의존성 X).
     """
+    # v2026.07.12: 키 검사는 공급자 분기 안에서 — Claude 키 없이도
+    # Gemini/OpenAI 모델은 사용 가능해야 한다 (기존엔 anthropic 키 전역 게이트).
     api_key = get_anthropic_key()
-    if not api_key:
-        return "❌ ANTHROPIC_API_KEY 가 secrets.json 에 없습니다."
 
     period_label_map = {
         "monthly":   "월간",
@@ -278,6 +282,27 @@ def _run_ai_review(period_type: str, period_key: str,
 
     try:
         import requests
+        # OpenAI 분기 (v2026.07.12 — ChatGPT 5.6 Luna/Sol)
+        if model in _OPENAI_MODELS:
+            from database import get_openai_key
+            okey = get_openai_key()
+            if not okey:
+                return "❌ OPENAI_API_KEY 가 secrets.json 에 없습니다."
+            resp = requests.post(
+                _OPENAI_URL,
+                headers={"Authorization": f"Bearer {okey}",
+                         "content-type": "application/json"},
+                json=_openai_payload(
+                    model, SYSTEM_PROMPT,
+                    [{"role": "user", "content": user_msg}], 4000),
+                timeout=120,
+            )
+            try:
+                return _parse_openai(resp.json())
+            except ValueError:
+                resp.raise_for_status()
+                return "⚠️ OpenAI 응답 파싱 실패"
+
         # Gemini 분기 (v2026.05.27 Phase 13 보강)
         if model in _GEMINI_MODELS:
             gkey = get_gemini_key()
@@ -296,6 +321,8 @@ def _run_ai_review(period_type: str, period_key: str,
             return _parse_gemini(resp.json())
 
         # Claude (Anthropic)
+        if not api_key:
+            return "❌ ANTHROPIC_API_KEY 가 secrets.json 에 없습니다."
         headers = {
             "x-api-key":         api_key,
             "anthropic-version": "2023-06-01",
@@ -418,7 +445,9 @@ def _render_settle_block(period_type: str, period_key: str,
     )
 
     # 사용 가능한 모델 동적 필터 — ai_models 레지스트리 기반
-    _available = _available_labels(bool(get_anthropic_key()), bool(get_gemini_key()))
+    from database import get_openai_key as _gok
+    _available = _available_labels(bool(get_anthropic_key()),
+                                   bool(get_gemini_key()), bool(_gok()))
     if not _available:
         _available = {"none": "❌ API 키 없음"}
 

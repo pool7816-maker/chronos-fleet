@@ -193,6 +193,16 @@ def check_secrets(db_path: str | None):
     else:
         _warn("GEMINI_API_KEY 없음 — Gemini AI 분석 비활성")
 
+    # v2026.07.12: OpenAI 는 선택 키 — 없어도 WARN 아님 (ChatGPT 모델만 비표시)
+    try:
+        from database import get_openai_key
+        if get_openai_key():
+            _ok("OPENAI_API_KEY 존재 (ChatGPT Luna/Sol 활성)")
+        else:
+            _ok("ⓘ OPENAI_API_KEY 미설정 — 선택 (ChatGPT 모델 비표시, 기입 시 자동 활성)")
+    except Exception:
+        pass
+
 
 # 시스템이 의존하는 핵심 테이블 (없으면 init 필요)
 _CRITICAL_TABLES = ["regime_log", "market_indicators", "portfolio_etf"]

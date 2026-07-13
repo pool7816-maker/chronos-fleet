@@ -22,16 +22,19 @@ import pandas as pd
 import streamlit as st
 from datetime import date, timedelta
 
-from database import DB_PATH, get_connection, get_anthropic_key, get_gemini_key
+from database import (DB_PATH, get_connection, get_anthropic_key,
+                      get_gemini_key, get_openai_key)
 
 st.title("🤖 AI 분석 + 정보 장교실")
 
 # ── API 키 확인 ───────────────────────────────
 ANTHROPIC_API_KEY = get_anthropic_key()
 GEMINI_API_KEY    = get_gemini_key()
+OPENAI_API_KEY    = get_openai_key()
 
-if not ANTHROPIC_API_KEY and not GEMINI_API_KEY:
-    st.error("⚠️ API 키가 없습니다. secrets.json에 ANTHROPIC_API_KEY 또는 GEMINI_API_KEY를 입력해주세요.")
+if not ANTHROPIC_API_KEY and not GEMINI_API_KEY and not OPENAI_API_KEY:
+    st.error("⚠️ API 키가 없습니다. secrets.json에 ANTHROPIC_API_KEY / "
+             "GEMINI_API_KEY / OPENAI_API_KEY 중 하나를 입력해주세요.")
     st.stop()
 
 tab1, tab2 = st.tabs([
@@ -48,17 +51,39 @@ tab1, tab2 = st.tabs([
 from ai_models import (
     GEMINI_KEYS as _GEMINI_MODELS,
     GEMINI_ID_MAP as _GEMINI_ID_MAP,
+    OPENAI_KEYS as _OPENAI_MODELS,
+    OPENAI_CHAT_URL as _OPENAI_URL,
     available_labels as _available_labels,
     gemini_generation_config as _gemini_gen_cfg,
     parse_gemini_text as _parse_gemini,
+    openai_payload as _openai_payload,
+    parse_openai_text as _parse_openai,
 )
 
 def _call_ai(system_prompt: str, user_prompt: str,
              model: str = "claude-opus-4-8",
              max_tokens: int = 4000) -> str:
-    """Claude 또는 Gemini API 통합 호출."""
+    """Claude / Gemini / OpenAI API 통합 호출."""
     try:
-        if model in _GEMINI_MODELS:
+        if model in _OPENAI_MODELS:
+            # ── OpenAI (v2026.07.12 — ChatGPT 5.6 Luna/Sol) ──
+            if not OPENAI_API_KEY:
+                return "⚠️ OPENAI_API_KEY가 없습니다. secrets.json을 확인해주세요."
+            resp = requests.post(
+                _OPENAI_URL,
+                headers={"Authorization": f"Bearer {OPENAI_API_KEY}",
+                         "content-type": "application/json"},
+                json=_openai_payload(
+                    model, system_prompt,
+                    [{"role": "user", "content": user_prompt}], max_tokens),
+                timeout=60,
+            )
+            try:
+                return _parse_openai(resp.json())   # 4xx 도 error.message 노출
+            except ValueError:
+                resp.raise_for_status()
+                return "⚠️ OpenAI 응답 파싱 실패"
+        elif model in _GEMINI_MODELS:
             # ── Gemini ──────────────────────────────
             if not GEMINI_API_KEY:
                 return "⚠️ GEMINI_API_KEY가 없습니다. secrets.json을 확인해주세요."
@@ -624,7 +649,9 @@ with tab1:
     st.caption("현재 DB 데이터를 기반으로 Claude가 실시간 분석을 제공합니다.")
 
     # 모델 목록은 ai_models 레지스트리에서 (API 키 보유분만)
-    _MODEL_LABELS  = _available_labels(bool(ANTHROPIC_API_KEY), bool(GEMINI_API_KEY))
+    _MODEL_LABELS  = _available_labels(bool(ANTHROPIC_API_KEY),
+                                       bool(GEMINI_API_KEY),
+                                       bool(OPENAI_API_KEY))
     _MODEL_OPTIONS = list(_MODEL_LABELS.keys())
 
     model_choice = st.selectbox(

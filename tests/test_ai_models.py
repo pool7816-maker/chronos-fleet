@@ -6,8 +6,10 @@
 
 from ai_models import (
     AI_MODELS, MODEL_LABELS, GEMINI_KEYS, GEMINI_ID_MAP,
-    api_id, is_gemini, available_labels,
+    OPENAI_KEYS, OPENAI_ID_MAP,
+    api_id, is_gemini, is_openai, available_labels,
     gemini_generation_config, parse_gemini_text, GEMINI_THINKING_HEADROOM,
+    openai_payload, parse_openai_text,
 )
 
 
@@ -29,12 +31,58 @@ def test_gemini_classification():
 
 
 def test_available_labels_filter():
-    both = available_labels(True, True)
+    both = available_labels(True, True)          # openai 기본 False — 하위 호환
     assert list(both.keys()) == [
         "claude-opus-4-8", "claude-sonnet-4-6", "gemini-flash", "gemini-pro"]
     assert set(available_labels(True, False)) == {"claude-opus-4-8", "claude-sonnet-4-6"}
     assert set(available_labels(False, True)) == {"gemini-flash", "gemini-pro"}
     assert available_labels(False, False) == {}
+
+
+# ── OpenAI (v2026.07.12 — ChatGPT 5.6 Luna/Sol) ─────────────────────────
+
+def test_openai_classification():
+    assert is_openai("gpt-luna") and is_openai("gpt-sol")
+    assert not is_openai("claude-opus-4-8") and not is_openai("gemini-pro")
+    assert OPENAI_KEYS == {"gpt-luna", "gpt-sol"}
+    assert set(OPENAI_ID_MAP) == {"gpt-luna", "gpt-sol"}
+    # api_id 는 미검증 상태 — 실 ID 확정 시 이 핀도 함께 갱신 (레지스트리 계약)
+    assert api_id("gpt-luna") == OPENAI_ID_MAP["gpt-luna"]
+
+
+def test_available_labels_openai_flag():
+    all3 = available_labels(True, True, True)
+    assert list(all3.keys())[-2:] == ["gpt-luna", "gpt-sol"]   # ORDER 말미
+    only_oai = available_labels(False, False, True)
+    assert set(only_oai) == {"gpt-luna", "gpt-sol"}
+
+
+def test_openai_payload_contract():
+    msgs = [{"role": "user", "content": "질문"},
+            {"role": "assistant", "content": "답"},
+            {"role": "user", "content": "재질문"}]
+    p = openai_payload("gpt-luna", "시스템", msgs, 4000)
+    assert p["model"] == OPENAI_ID_MAP["gpt-luna"]
+    assert p["max_completion_tokens"] == 4000          # GPT-5.x 규격 (max_tokens ❌)
+    assert p["messages"][0] == {"role": "system", "content": "시스템"}
+    assert p["messages"][1:] == msgs                    # multi-turn 순서 보존
+
+
+def test_parse_openai_normal_and_length():
+    j = {"choices": [{"finish_reason": "stop",
+                       "message": {"content": "분석."}}]}
+    assert parse_openai_text(j) == "분석."
+    j2 = {"choices": [{"finish_reason": "length",
+                        "message": {"content": "잘림"}}]}
+    assert "잘렸" in parse_openai_text(j2)
+
+
+def test_parse_openai_error_and_empty():
+    out = parse_openai_text({"error": {"message": "model not found"}})
+    assert "model not found" in out and "api_id" in out   # 정정 경로 안내
+    assert parse_openai_text({"choices": []}).startswith("⚠️")
+    assert parse_openai_text(
+        {"choices": [{"message": {"content": ""}}]}).startswith("⚠️")
 
 
 def test_labels_cover_all_models():

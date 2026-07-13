@@ -25,7 +25,7 @@ import streamlit as st
 from datetime import date, datetime, timedelta
 from typing import Optional
 
-from database import get_anthropic_key, get_gemini_key
+from database import get_anthropic_key, get_gemini_key, get_openai_key
 from analyzers.ai_context import fmt_number as _fmt   # H: None/NaN 안전 포맷
 
 
@@ -44,9 +44,13 @@ from ai_models import (
     MODEL_LABELS as _MODEL_OPTIONS,
     GEMINI_KEYS as _GEMINI_MODELS,
     GEMINI_ID_MAP as _GEMINI_ID_MAP,
+    OPENAI_KEYS as _OPENAI_MODELS,
+    OPENAI_CHAT_URL as _OPENAI_URL,
     available_labels as _available_labels,
     gemini_generation_config as _gemini_gen_cfg,
     parse_gemini_text as _parse_gemini,
+    openai_payload as _openai_payload,
+    parse_openai_text as _parse_openai,
 )
 
 # 일지 컨텍스트 절단 상한 (v2026.05.30 — 전문 포함 / v2026.07.12 상향).
@@ -470,13 +474,43 @@ def _call_gemini_chat(messages: list, model: str,
         return f"❌ Gemini API 호출 실패: {e}"
 
 
+def _call_openai_chat(messages: list, model: str,
+                       max_tokens: int = 4000) -> str:
+    """OpenAI API multi-turn 호출 (v2026.07.12 — ChatGPT 5.6 Luna/Sol)."""
+    api_key = get_openai_key()
+    if not api_key:
+        return "❌ OPENAI_API_KEY 가 secrets.json 에 없습니다."
+    try:
+        import requests
+        resp = requests.post(
+            _OPENAI_URL,
+            headers={"Authorization": f"Bearer {api_key}",
+                     "content-type": "application/json"},
+            json=_openai_payload(model, SYSTEM_PROMPT, messages, max_tokens),
+            timeout=120,
+        )
+        # 4xx 도 본문에 error.message 가 오므로 raise 전에 파싱 시도
+        try:
+            data = resp.json()
+        except ValueError:
+            resp.raise_for_status()
+            return "⚠️ OpenAI 응답 파싱 실패"
+        return _parse_openai(data)
+    except requests.exceptions.Timeout:
+        return "⚠️ OpenAI API 타임아웃 (120초 초과)."
+    except Exception as e:
+        return f"❌ OpenAI API 호출 실패: {e}"
+
+
 def _call_claude_chat(messages: list, model: str,
                        max_tokens: int = 4000) -> str:
     """
-    AI multi-turn 호출 — Claude 또는 Gemini 모델 자동 분기.
+    AI multi-turn 호출 — Claude / Gemini / OpenAI 모델 자동 분기.
     """
     if model in _GEMINI_MODELS:
         return _call_gemini_chat(messages, model, max_tokens)
+    if model in _OPENAI_MODELS:
+        return _call_openai_chat(messages, model, max_tokens)
 
     # Claude (Anthropic API)
     api_key = get_anthropic_key()
@@ -533,7 +567,9 @@ if "ask_ctx_sources" not in st.session_state:
     st.session_state.ask_ctx_sources = []     # 주입된 일지 출처 (가시화)
 
 # 사용 가능한 모델 동적 필터 (API 키 없으면 비표시) — ai_models 레지스트리 기반
-_available_models = _available_labels(bool(get_anthropic_key()), bool(get_gemini_key()))
+_available_models = _available_labels(bool(get_anthropic_key()),
+                                      bool(get_gemini_key()),
+                                      bool(get_openai_key()))
 if not _available_models:
     _available_models = {"none": "❌ API 키 없음 (secrets.json 확인)"}
 

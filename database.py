@@ -1408,6 +1408,19 @@ def get_gemini_key() -> str | None:
         return None
 
 
+def get_openai_key() -> str | None:
+    """secrets.json에서 OpenAI API 키를 읽어 반환 (v2026.07.12 — ChatGPT)."""
+    try:
+        secrets_path = os.path.join(os.path.dirname(DB_PATH), "secrets.json")
+        if os.path.exists(secrets_path):
+            import json
+            with open(secrets_path, encoding="utf-8") as f:
+                s = json.load(f)
+            return s.get("OPENAI_API_KEY") or None
+    except Exception:
+        return None
+
+
 def get_fred_key() -> str | None:
     """secrets.json에서 FRED API 키를 읽어 반환."""
     try:
