@@ -163,6 +163,46 @@ def build_markdown() -> str:
             out.append(f"| {k} | {v} |")
         out.append("")
 
+    # ── 특수 표 ① 자산별 밴드·특수 캡 (PORTFOLIO_TICKERS 코어 — list 라 별도 렌더) ──
+    # v2026.07.12: QLD '각 상황별 상한' 질문(AI 참모)이 임계표 공백 적발 —
+    # 평시 max(Let Run 상한)·모래시계 캡·인플레 특수 캡·생존선을 표로 박제.
+    out.append("## 자산별 밴드·특수 캡 — `PORTFOLIO_TICKERS` (코어)")
+    out.append("*weight=목표 / min·max=평시 밴드 / survival=§0 절대 생존선 / "
+               "특수 캡(모래시계·인플레)은 해당 룰 활성 시 max 를 대체*")
+    out.append("")
+    out.append("| 티커 | 목표 | min | max | 모래시계 max | 인플레 6-a | 인플레 6-b | 생존선 |")
+    out.append("|---|---|---|---|---|---|---|---|")
+    for t in config.PORTFOLIO_TICKERS:
+        if not t.get("weight"):
+            continue
+
+        def _pct(key, _t=t):
+            v = _t.get(key)
+            return f"{v * 100:.0f}%" if isinstance(v, (int, float)) else "—"
+
+        out.append(f"| {t['ticker']} | {_pct('weight')} | {_pct('min')} | "
+                   f"{_pct('max')} | {_pct('max_hourglass')} | "
+                   f"{_pct('max_inflation_pre')} | {_pct('max_inflation_full')} | "
+                   f"{_pct('survival')} |")
+    out.append("")
+
+    # ── 특수 표 ② §2-E 거품 Z → QLD 상한 (SSOT = analyzers/bubble_zscore) ──
+    try:
+        from analyzers.bubble_zscore import ZSCORE_TIERS_B
+        out.append("## §2-E 거품 Z → QLD 상한 — `ZSCORE_TIERS_B` (정식 단계 B)")
+        out.append("*매월 1일 정식 Z 값이 QLD 실효 상한을 결정 (일별 변동 미적용 — 옵션 D). "
+                   "실효 상한 = min(평시 max, 거품 캡, 모래시계 캡, 컷로스 to_pct, §4-3 축소)*")
+        out.append("")
+        out.append("| Composite Z (미만) | 단계 | QLD 상한 |")
+        out.append("|---|---|---|")
+        for thr, tier, qmax, _emoji in ZSCORE_TIERS_B:
+            thr_s = "∞" if thr == float("inf") else f"{thr:g}"
+            out.append(f"| {thr_s} | {tier} | {qmax * 100:.0f}% |")
+        out.append("")
+    except Exception as e:
+        out.append(f"⚠️ 거품 Z 티어 로드 실패: {e}")
+        out.append("")
+
     out.append("## 스칼라 상수")
     out.append("")
     out.append("| 상수 | 값 |")

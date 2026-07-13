@@ -49,6 +49,19 @@ def test_markdown_reflects_config_values():
     assert "직접 수정 금지" in md            # 헤더 경고
 
 
+def test_markdown_special_tables():
+    """v2026.07.12: 자산 밴드 + 거품 Z→QLD 상한 특수 표 (AI 참모 공백 적발분)."""
+    md = build_markdown()
+    # 자산 밴드 — QLD 평시 max 40% / 모래시계 15% / 생존선 5%
+    assert "PORTFOLIO_TICKERS" in md
+    assert "| QLD | 20% | 15% | 40% | 15% |" in md
+    # 거품 Z 티어 — bubble_zscore SSOT 그대로
+    assert "ZSCORE_TIERS_B" in md
+    assert "| 0.65 | 주의 | 38% |" in md
+    assert "| ∞ | 거품정점 | 30% |" in md
+    assert "실효 상한 = min(" in md          # 사다리 규칙 명문
+
+
 def test_flatten_nested():
     from gen_threshold_table import _flatten
     rows = dict(_flatten({"a": {"b": 1, "c": {"d": 2.5}}, "e": [1, 2]}))
