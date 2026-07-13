@@ -36,9 +36,9 @@ AI_MODELS = {
         "label":    "💎 Gemini 3.1 Pro (정확)",
     },
     # v2026.07.12 — ChatGPT 5.6 Luna/Sol (사령관 요청).
-    # ⚠️ api_id 미검증(세션 내 웹 확인 불가) — 사령관 PC 스모크로 실제 ID 확인:
-    #   python -X utf8 list_openai_models.py
-    # ID 가 다르면 아래 api_id 두 줄만 고치면 3개 페이지 전부 반영된다.
+    # api_id 실 API 확인 완료 (2026-07-12 list_openai_models.py 스모크 —
+    # /v1/models 존재 ✅✅). 같은 계열로 gpt-5.6-terra 도 계정에 존재 (미등록).
+    # 향후 ID 변경 시 아래 두 줄만 고치면 3개 페이지 전부 반영된다.
     "gpt-luna": {
         "provider": "openai",
         "api_id":   "gpt-5.6-luna",
