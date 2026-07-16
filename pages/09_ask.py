@@ -557,7 +557,7 @@ SYSTEM_PROMPT = """당신은 크로노스 함대 투자 시스템의 AI 참모�
 
 
 def _call_gemini_chat(messages: list, model: str,
-                       max_tokens: int = 4000) -> str:
+                       max_tokens: int = 8000) -> str:
     """Gemini API multi-turn 호출."""
     api_key = get_gemini_key()
     if not api_key:
@@ -587,7 +587,7 @@ def _call_gemini_chat(messages: list, model: str,
 
 
 def _call_openai_chat(messages: list, model: str,
-                       max_tokens: int = 4000) -> str:
+                       max_tokens: int = 8000) -> str:
     """OpenAI API multi-turn 호출 (v2026.07.12 — ChatGPT 5.6 Luna/Sol)."""
     api_key = get_openai_key()
     if not api_key:
@@ -615,7 +615,7 @@ def _call_openai_chat(messages: list, model: str,
 
 
 def _call_claude_chat(messages: list, model: str,
-                       max_tokens: int = 4000) -> str:
+                       max_tokens: int = 8000) -> str:
     """
     AI multi-turn 호출 — Claude / Gemini / OpenAI 모델 자동 분기.
     """
@@ -767,7 +767,8 @@ if use_journal or use_trades:
                 "📚 일지 전문 포함 — 안전 상한 일간 12,000 / 주간 28,000 / 월간 "
                 "24,000 / 분기 24,000자 (실측 재보정 v2026.07.12 — 정상 리뷰는 "
                 "전문 주입). 상한 초과 시 head-only 가 아니라 **앞 60% + 결론부 "
-                "뒤 40% 보존**(중간 생략 마커로 AI 에 고지). 응답 max 4000 토큰. "
+                "뒤 40% 보존**(중간 생략 마커로 AI 에 고지). 응답 max 8000 토큰"
+                "(v2026.07.16 상향). "
                 f"컨텍스트 **총예산 {_CTX_BUDGET_CHARS:,}자** — 초과 시 오래된 "
                 "일지부터 자동 감축(감축 내역은 📄 상세와 AI 컨텍스트에 고지)."
             )
