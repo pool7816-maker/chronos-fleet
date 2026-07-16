@@ -1,6 +1,17 @@
 # 크로노스 함대 — 남은 작업 (다음 세션 이어가기용)
 
-> 최종 갱신: 2026-07-09 / 브랜치: `claude/investment-strategy-analysis-tudzkd` / 테스트: **601 passed**
+> 최종 갱신: 2026-07-16 / 브랜치: `claude/investment-strategy-analysis-tudzkd` / 테스트: **630 passed**
+
+> **2026-07-09 저녁~07-16 완료** (인수인계 §50 박제 — AI 참모 대개편 ①~⑩ +
+> ChatGPT 확장): 일지 참조 가시화(🔍 사전/📄 사후 상세+전문 뷰어) → 드라이브
+> 재편 대응(연도 폴더·언더스코어·분기 실파일명 — **코요리 리뷰 자동 편입**) →
+> 늦은 마운트 자기 치유 → 절단 머리+결론부 보존/상한 재보정(주간 28K) →
+> **방법론 2층 주입**(METHODOLOGY_DIGEST+THRESHOLDS — 4번째 체크박스) →
+> QLD 상한 사다리 특수 표 2종(자산 밴드/거품 Z 티어 + 실효 상한=min 명문) →
+> **일지 위계 '⚖️ 관점 차이'**(정본=크로노스, 실사용 검증 합격) → 매매
+> 컨텍스트(실체결 N건, 5번째 체크박스) → **총예산 150K자 자동 감축** +
+> **ChatGPT 5.6 Luna/Sol**(openai 공급자, list_openai_models 스모크 ✅).
+> health 새 기준선 **OK=97 / WARN=4** (OPENAI 키 표시 +1). 601→630.
 
 > **2026-07-05~09 완료** (인수인계 §49 박제): 전수 감사(A-1 FRED 키 마스킹 +
 > A-3 judge 핀 12종) → P27 실사용 강건화(R1 미수 크래시·R2 배당 §2-G·R4 분할
@@ -21,7 +32,22 @@
 > **P24 S9 하니스**(`backtest_secular_bear.py` — 왕복 분쇄기 검증 + 최후탄창 3×2).
 > 설계서: docs/PHASE23·24·25_*_DESIGN.md (결재값 박제 완료). 376→534.
 
-## 🔴 즉시 확인 (2026-07-09 — P29 머지, 사령관 PC)
+## 🔴 즉시 확인 (2026-07-16 — 참모⑨⑩+문서 머지, 사령관 PC)
+
+```
+git fetch origin claude/investment-strategy-analysis-tudzkd
+git merge origin/claude/investment-strategy-analysis-tudzkd --ff-only
+git push origin master
+```
+- Streamlit **완전 재시작**(Ctrl+C — 모듈 캐시) → AI 참모 🗑️ 초기화 →
+  🔍(매매 30건+일지 표) / 질문 후 📄(섹션 구성·전문 뷰어·예산 감축 표) 확인.
+- 인수인계서 드라이브 최신화:
+  `Copy-Item "D:\chronos-fleet\chronos_handover_v2026.07.16.md" "G:\내 드라이브\GitHub for Desktop\" -Force`
+  (구 07.09본 삭제는 선택)
+- **Bull-Bear 주간 입력** (마지막 7/2 — 2주 경과, 곧 신선도 WARN).
+- (선택) METHODOLOGY_DIGEST.md 검수 / gpt-5.6-terra 등록 여부.
+
+## 🔴 즉시 확인 (2026-07-09 — P29 머지, 사령관 PC) — ✅ 완료 (첫 가동 실측 §49.6)
 
 ```
 git fetch origin claude/investment-strategy-analysis-tudzkd
@@ -115,7 +141,7 @@ git push origin master
 >   → **앞으로 임계 재보정은 시스템이 먼저 알림** (수동 점검 불요).
 > - 사령관 PC 1회: `rebuild_period_snapshots.py`(인플레 축 21-④b) + `backfill_indicator_history.py` 실행 완료.
 
-> **이 파일 + 인수인계서(chronos_handover_v2026.07.09.md (저장소 루트))만 보면 이어서 작업 가능.**
+> **이 파일 + 인수인계서(chronos_handover_v2026.07.16.md (저장소 루트))만 보면 이어서 작업 가능.**
 > 핵심: 코드 미완료 작업 거의 없음. 대부분 "사령관 결정" 또는 "시간/검증 대기".
 
 ---
