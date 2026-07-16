@@ -123,5 +123,6 @@ def test_methodology_digest_exists_with_anchors():
         txt = f.read()
     assert 2_000 < len(txt) < 12_000          # 주입 상한(12K) 내 실질 분량
     for anchor in ("절대 헌법", "딥바이", "컷로스", "SGOV 통합 풀",
-                   "THRESHOLDS.md", "매도는 즉시, 매수는 확인 후"):
+                   "THRESHOLDS.md", "매도는 즉시, 매수는 확인 후",
+                   "관점 차이", "실효 상한"):   # 일지 위계 + QLD 사다리
         assert anchor in txt, f"다이제스트 핵심 앵커 누락: {anchor}"
