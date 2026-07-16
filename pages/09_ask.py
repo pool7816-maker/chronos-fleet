@@ -56,6 +56,12 @@ from ai_models import (
     parse_openai_text as _parse_openai,
 )
 
+# 컨텍스트 총예산 (v2026.07.16) — Claude 입력 한도(200K 토큰) 방어.
+# 실측: 전 항목 ON + 일지 전문이면 최대 ~19만 자 → 한국어 토큰 환산 시 턱밑.
+# 초과 시 오래된 일지부터 자동 감축 (일별→주간→월간→분기, 각 종류 내 오래된
+# 것 먼저 — ai_context.apply_context_budget). 감축 내역은 AI·UI 양쪽 고지.
+_CTX_BUDGET_CHARS = 150_000
+
 # 일지 컨텍스트 절단 상한 (v2026.05.30 — 전문 포함 / v2026.07.12 상향).
 # 실측 갱신(코요리 md 전환): 주간 22~25K / 월간 ~14K / 분기 ~16K / 일별 ~11K
 # → 정상 리뷰가 매번 잘리지 않도록 상한 재보정. 사실상 전문이 들어가며,
@@ -326,7 +332,8 @@ def _build_journal_context(include_daily: bool = False,
                             n_daily: int = 7,
                             n_weekly: int = 4,
                             n_monthly: int = 3,
-                            n_quarterly: int = 1) -> tuple[str, list[dict]]:
+                            n_quarterly: int = 1
+                            ) -> tuple[str, list[dict], list]:
     """
     (v2026.05.22 Phase 12-C 보강) G드라이브 사령관 작성 일지 종류별 선택.
 
@@ -339,8 +346,10 @@ def _build_journal_context(include_daily: bool = False,
 
     각 개수 0 이면 해당 종류 미포함.
     Returns:
-        (컨텍스트 텍스트, 출처 목록) — 출처는 실제로 주입된 파일 단위
-        (경로/수정시각/절단 여부). 미리보기·주입 확인 UI 가 함께 사용.
+        (텍스트, 출처 목록, items) — items 는 예산 감축용 구조:
+        ("fixed", str) 스캐폴드 | ("block", {drop_rank, text, src}) 리뷰 1건.
+        drop_rank = (종류 우선순위 일별0→주간1→월간2→분기3, -최신순 인덱스)
+        — 예산 초과 시 낮은 순부터 제외 (ai_context.apply_context_budget).
     """
     try:
         from analyzers.market_review_reader import (
@@ -352,92 +361,96 @@ def _build_journal_context(include_daily: bool = False,
             clip_text_preserve_tail as _clip,
         )
     except Exception as e:
-        return f"[일지 컨텍스트 로드 실패: {e}]", []
+        return f"[일지 컨텍스트 로드 실패: {e}]", [], []
 
     if not is_available():
-        return "[일지] G드라이브 미연결", []
+        return "[일지] G드라이브 미연결", [], []
 
     today = date.today()
-    parts = [
-        "=== 사령관 작성 일지 (G드라이브) ===",
+    items: list = [("fixed",
+        "=== 사령관 작성 일지 (G드라이브) ===\n"
         "⚠️ [위계 고지] 아래 일지는 크로노스와 별개의 독립 시스템(코요리 CIO 등)"
         "이 산출한 참고 자료다. 여기 담긴 한도·비중·조언은 크로노스 룰의 정본이"
         " 아니며, 시스템 판정·임계표와 다르면 시스템이 우선한다. 차이가 있으면"
-        " '⚖️ 관점 차이'로 병기할 것 (섞거나 평균 금지).",
-    ]
-    sources: list[dict] = []
+        " '⚖️ 관점 차이'로 병기할 것 (섞거나 평균 금지).")]
     any_found = False
+
+    def _block(kind_rank: int, idx: int, kind: str, label: str,
+               rv: dict, cap_key: str, body: str):
+        items.append(("block", {
+            "drop_rank": (kind_rank, -idx),
+            "text": body,
+            "src": _journal_src(kind, label, rv, cap_key),
+        }))
 
     # ── 일별 (선택) — 기본 OFF ──
     if include_daily and n_daily > 0:
-        parts.append(f"\n[최근 {n_daily}일 일별 리뷰]")
+        items.append(("fixed", f"\n[최근 {n_daily}일 일별 리뷰]"))
         found = 0
         for delta in range(n_daily):
             d = today - timedelta(days=delta)
             rv = find_daily_review(d)
             if rv and rv.get("content"):
-                parts.append(f"\n--- {d.isoformat()} ---\n"
-                             f"{_clip(rv['content'], _JOURNAL_CAP['daily'])}")
-                sources.append(_journal_src("일별", d.isoformat(), rv, "daily"))
+                _block(0, delta, "일별", d.isoformat(), rv, "daily",
+                       f"\n--- {d.isoformat()} ---\n"
+                       f"{_clip(rv['content'], _JOURNAL_CAP['daily'])}")
                 found += 1
         if found == 0:
-            parts.append(f"(최근 {n_daily}일 작성 일지 없음)")
+            items.append(("fixed", f"(최근 {n_daily}일 작성 일지 없음)"))
         else:
             any_found = True
 
     # ── 주간 최근 N개 ──
     if n_weekly > 0:
         weeklies = list_recent_weeklies(n=n_weekly)
-        parts.append(f"\n[주간 리뷰 최근 {n_weekly}개 (실제 {len(weeklies)}건)]")
-        for y, m, w in weeklies:
+        items.append(("fixed",
+                      f"\n[주간 리뷰 최근 {n_weekly}개 (실제 {len(weeklies)}건)]"))
+        for i, (y, m, w) in enumerate(weeklies):
             wv = find_weekly_review_by_month(y, m, w)
             if wv and wv.get("content"):
-                parts.append(
-                    f"\n--- {y}년 {m}월 {w}주차 ---\n"
-                    f"{_clip(wv['content'], _JOURNAL_CAP['weekly'])}"
-                )
-                sources.append(
-                    _journal_src("주간", f"{y}년 {m}월 {w}주차", wv, "weekly"))
+                _block(1, i, "주간", f"{y}년 {m}월 {w}주차", wv, "weekly",
+                       f"\n--- {y}년 {m}월 {w}주차 ---\n"
+                       f"{_clip(wv['content'], _JOURNAL_CAP['weekly'])}")
                 any_found = True
         if not weeklies:
-            parts.append("(작성된 주간 리뷰 없음)")
+            items.append(("fixed", "(작성된 주간 리뷰 없음)"))
 
     # ── 월간 최근 N개 ──
     if n_monthly > 0:
         monthlies = list_recent_monthlies(n=n_monthly)
-        parts.append(f"\n[월간 리뷰 최근 {n_monthly}개 (실제 {len(monthlies)}건)]")
-        for y, m in monthlies:
+        items.append(("fixed",
+                      f"\n[월간 리뷰 최근 {n_monthly}개 (실제 {len(monthlies)}건)]"))
+        for i, (y, m) in enumerate(monthlies):
             rv = find_monthly_review(y, m)
             if rv and rv.get("content"):
-                parts.append(
-                    f"\n--- {y}.{m:02d} 월간 ---\n"
-                    f"{_clip(rv['content'], _JOURNAL_CAP['monthly'])}"
-                )
-                sources.append(_journal_src("월간", f"{y}.{m:02d}", rv, "monthly"))
+                _block(2, i, "월간", f"{y}.{m:02d}", rv, "monthly",
+                       f"\n--- {y}.{m:02d} 월간 ---\n"
+                       f"{_clip(rv['content'], _JOURNAL_CAP['monthly'])}")
                 any_found = True
         if not monthlies:
-            parts.append("(작성된 월간 리뷰 없음)")
+            items.append(("fixed", "(작성된 월간 리뷰 없음)"))
 
     # ── 분기 최근 N개 ──
     if n_quarterly > 0:
         quarterlies = list_recent_quarterlies(n=n_quarterly)
-        parts.append(f"\n[분기 리뷰 최근 {n_quarterly}개 (실제 {len(quarterlies)}건)]")
-        for y, q in quarterlies:
+        items.append(("fixed",
+                      f"\n[분기 리뷰 최근 {n_quarterly}개 (실제 {len(quarterlies)}건)]"))
+        for i, (y, q) in enumerate(quarterlies):
             rv = find_quarterly_review(y, q)
             if rv and rv.get("content"):
-                parts.append(
-                    f"\n--- {y}년 Q{q} ---\n"
-                    f"{_clip(rv['content'], _JOURNAL_CAP['quarterly'])}"
-                )
-                sources.append(_journal_src("분기", f"{y}년 Q{q}", rv, "quarterly"))
+                _block(3, i, "분기", f"{y}년 Q{q}", rv, "quarterly",
+                       f"\n--- {y}년 Q{q} ---\n"
+                       f"{_clip(rv['content'], _JOURNAL_CAP['quarterly'])}")
                 any_found = True
         if not quarterlies:
-            parts.append("(작성된 분기 리뷰 없음)")
+            items.append(("fixed", "(작성된 분기 리뷰 없음)"))
 
     if not any_found:
-        parts.append("\n⚠️ 선택된 종류에 작성된 리뷰가 하나도 없습니다.")
+        items.append(("fixed", "\n⚠️ 선택된 종류에 작성된 리뷰가 하나도 없습니다."))
 
-    return "\n".join(parts), sources
+    text = "\n".join(t if k == "fixed" else t["text"] for k, t in items)
+    sources = [t["src"] for k, t in items if k == "block"]
+    return text, sources, items
 
 
 def _build_full_context(use_system: bool, use_fleet: bool,
@@ -467,17 +480,49 @@ def _build_full_context(use_system: bool, use_fleet: bool,
         from analyzers.ai_context import build_trades_context
         t_text, t_records = build_trades_context(int(n_trades))
         sections.append((f"매매 기록(최근 {len(t_records)}건)", t_text))
+    j_items: list = []
     if use_journal:
         if journal_opts is None:
             journal_opts = {}
-        j_text, j_sources = _build_journal_context(**journal_opts)
+        j_text, j_sources, j_items = _build_journal_context(**journal_opts)
         sections.append(("일지(독립 시스템 — 참고)", j_text))
     text = ("\n\n".join(t for _, t in sections)
             if sections else "(컨텍스트 비활성)")
+
+    # ── 예산 집행 (v2026.07.16): 초과분만큼 오래된 일지 블록부터 제외 ──
+    budget_dropped: list[dict] = []
+    if len(text) > _CTX_BUDGET_CHARS and j_items:
+        from analyzers.ai_context import apply_context_budget
+        blocks = [t for k, t in j_items if k == "block"]
+        fixed_chars = len(text) - sum(len(b["text"]) for b in blocks)
+        kept, dropped = apply_context_budget(
+            blocks, fixed_chars, _CTX_BUDGET_CHARS)
+        if dropped:
+            kept_ids = {id(b) for b in kept}
+            drop_note = ("\n⚠️ [예산 감축] 컨텍스트 예산 "
+                         f"{_CTX_BUDGET_CHARS:,}자 초과로 오래된 일지 "
+                         f"{len(dropped)}건 자동 제외: "
+                         + ", ".join(f"{b['src']['종류']} {b['src']['기간']}"
+                                     for b in dropped))
+            rebuilt = []
+            for k, t in j_items:
+                if k == "fixed":
+                    rebuilt.append(t)
+                elif id(t) in kept_ids:
+                    rebuilt.append(t["text"])
+            # 감축 고지를 위계 배너 바로 뒤(스캐폴드 첫 줄 다음)에 삽입
+            rebuilt.insert(1, drop_note)
+            j_text = "\n".join(rebuilt)
+            sections[-1] = ("일지(독립 시스템 — 참고, 예산 감축)", j_text)
+            j_sources = [b["src"] for b in kept]
+            budget_dropped = [b["src"] for b in dropped]
+            text = "\n\n".join(t for _, t in sections)
+
     meta = {
         "sections": [{"섹션": n, "분량(자)": f"{len(t):,}"} for n, t in sections],
         "journal_sources": j_sources,
         "trade_records": t_records,
+        "budget_dropped": budget_dropped,
     }
     return text, meta
 
@@ -722,7 +767,9 @@ if use_journal or use_trades:
                 "📚 일지 전문 포함 — 안전 상한 일간 12,000 / 주간 28,000 / 월간 "
                 "24,000 / 분기 24,000자 (실측 재보정 v2026.07.12 — 정상 리뷰는 "
                 "전문 주입). 상한 초과 시 head-only 가 아니라 **앞 60% + 결론부 "
-                "뒤 40% 보존**(중간 생략 마커로 AI 에 고지). 응답 max 4000 토큰."
+                "뒤 40% 보존**(중간 생략 마커로 AI 에 고지). 응답 max 4000 토큰. "
+                f"컨텍스트 **총예산 {_CTX_BUDGET_CHARS:,}자** — 초과 시 오래된 "
+                "일지부터 자동 감축(감축 내역은 📄 상세와 AI 컨텍스트에 고지)."
             )
         if use_trades:
             n_trades = st.number_input(
@@ -738,7 +785,7 @@ if use_journal or use_trades:
             _prev_src, _prev_tr = [], []
             with st.spinner("일지·매매 스캔 중..."):
                 if use_journal:
-                    _, _prev_src = _build_journal_context(**journal_opts)
+                    _, _prev_src, _ = _build_journal_context(**journal_opts)
                 if use_trades:
                     from analyzers.ai_context import build_trades_context as _btc
                     _, _prev_tr = _btc(int(n_trades))
@@ -895,6 +942,11 @@ if st.session_state.ask_messages:
             if _tr:
                 st.markdown(f"**🧾 매매 기록 ({len(_tr)}건)**")
                 st.dataframe(_tr, hide_index=True, width="stretch")
+            _bd = _meta.get("budget_dropped") or []
+            if _bd:
+                st.markdown(f"**✂️ 예산 감축으로 제외된 일지 ({len(_bd)}건)** — "
+                            f"총예산 {_CTX_BUDGET_CHARS:,}자 초과분, 오래된 순")
+                st.dataframe(_bd, hide_index=True, width="stretch")
             st.markdown("**전문 — AI 가 받은 그대로**")
             st.text_area("주입 컨텍스트 전문",
                          st.session_state.ask_ctx_cached or "",

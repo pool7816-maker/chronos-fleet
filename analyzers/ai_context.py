@@ -73,6 +73,37 @@ def build_trades_context(n_trades: int = 30) -> tuple[str, list[dict]]:
     return "\n".join(parts), records
 
 
+def apply_context_budget(blocks: list[dict], fixed_chars: int,
+                          budget_chars: int) -> tuple[list[dict], list[dict]]:
+    """AI 컨텍스트 예산 집행 (v2026.07.16 — 09_ask 입력 한도 방어).
+
+    총량(fixed + 블록 합)이 예산을 넘으면 drop_rank **오름차순**(낮을수록
+    먼저 제외)으로 블록을 제거해 예산 이하로 맞춘다. kept 는 원래 순서 유지.
+
+    blocks: [{"drop_rank": tuple, "text": str, ...}]
+      drop_rank 규약(09_ask 일지): (종류 우선순위, -최신순 인덱스) —
+      일별(0)→주간(1)→월간(2)→분기(3) 순으로, 각 종류 안에서 오래된 것 먼저.
+    반환: (kept, dropped)
+    """
+    total = fixed_chars + sum(len(b.get("text") or "") for b in blocks)
+    if total <= budget_chars or not blocks:
+        return list(blocks), []
+    overflow = total - budget_chars
+    order = sorted(range(len(blocks)),
+                   key=lambda i: blocks[i].get("drop_rank", (0, 0)))
+    dropped_idx: set[int] = set()
+    dropped: list[dict] = []          # 제외 순서(오래된 순) 그대로 — 고지용
+    freed = 0
+    for i in order:
+        if freed >= overflow:
+            break
+        dropped_idx.add(i)
+        dropped.append(blocks[i])
+        freed += len(blocks[i].get("text") or "")
+    kept = [b for i, b in enumerate(blocks) if i not in dropped_idx]
+    return kept, dropped
+
+
 def format_etf_perf(ticker: str, row: dict | None) -> str:
     """ETF 수익률 1줄 컨텍스트 — 값이 None/NaN 이어도 예외 없이 생성(N/A)."""
     row = row or {}
