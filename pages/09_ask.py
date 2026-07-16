@@ -18,7 +18,9 @@
 #   ☑ 방법론: METHODOLOGY_DIGEST(구조·의도) + THRESHOLDS(수치 정본) — v2026.07.12
 #   ☑ 시스템: 레짐 + 4분면 + Annex D Layer 0/1 + 거품
 #   ☑ 함대: portfolio_daily_state 최신
+#   ☑ 매매: trades 실체결 최근 N건 (v2026.07.12 — ai_context.build_trades_context)
 #   ☑ 일지: 주간/월간/분기 최근 N개 (+선택 일별) — G드라이브
+# 주입 가시화: 🔍 사전 미리보기(일지+매매) + 📄 사후 상세(섹션/출처/전문/다운로드)
 # ══════════════════════════════════════════════════════════════════════
 
 import os
@@ -442,22 +444,42 @@ def _build_full_context(use_system: bool, use_fleet: bool,
                          use_journal: bool,
                          journal_opts: Optional[dict] = None,
                          use_method: bool = False,
-                         ) -> tuple[str, list[dict]]:
-    """체크박스 옵션에 따라 컨텍스트 조합. 반환: (텍스트, 일지 출처 목록)."""
-    parts = []
+                         use_trades: bool = False,
+                         n_trades: int = 30,
+                         ) -> tuple[str, dict]:
+    """체크박스 옵션에 따라 컨텍스트 조합.
+
+    반환: (텍스트, meta) — meta 는 주입 가시화용:
+      sections        [{섹션, 분량(자)}]   (조합 순서 그대로)
+      journal_sources [{종류, 기간, 파일, 수정시각, 주입 분량}]
+      trade_records   [{날짜, 티커, 방향, 수량, 단가, 메모}]
+    """
+    sections: list[tuple[str, str]] = []
     j_sources: list[dict] = []
+    t_records: list[dict] = []
     if use_method:
-        parts.append(_build_methodology_context())   # 방법론 먼저 — 판정 준거
+        sections.append(("방법론(다이제스트+임계표)", _build_methodology_context()))
     if use_system:
-        parts.append(_build_system_context())
+        sections.append(("시스템(레짐/4분면/L0·L1/거품)", _build_system_context()))
     if use_fleet:
-        parts.append(_build_fleet_context())
+        sections.append(("함대(보유 현황)", _build_fleet_context()))
+    if use_trades:
+        from analyzers.ai_context import build_trades_context
+        t_text, t_records = build_trades_context(int(n_trades))
+        sections.append((f"매매 기록(최근 {len(t_records)}건)", t_text))
     if use_journal:
         if journal_opts is None:
             journal_opts = {}
         j_text, j_sources = _build_journal_context(**journal_opts)
-        parts.append(j_text)
-    return ("\n\n".join(parts) if parts else "(컨텍스트 비활성)"), j_sources
+        sections.append(("일지(독립 시스템 — 참고)", j_text))
+    text = ("\n\n".join(t for _, t in sections)
+            if sections else "(컨텍스트 비활성)")
+    meta = {
+        "sections": [{"섹션": n, "분량(자)": f"{len(t):,}"} for n, t in sections],
+        "journal_sources": j_sources,
+        "trade_records": t_records,
+    }
+    return text, meta
 
 
 # ──────────────────────────────────────────────────────────────────────
@@ -466,8 +488,9 @@ def _build_full_context(use_system: bool, use_fleet: bool,
 
 SYSTEM_PROMPT = """당신은 크로노스 함대 투자 시스템의 AI 참모입니다.
 사령관이 자유롭게 묻는 질문에 답하되, 주입된 컨텍스트(투자 방법론 다이제스트
-+임계표/레짐/4분면/Layer 0·1/함대/일지)를 모두 참조하여 정밀한 한국어
-markdown 응답을 생성합니다. 수치 인용은 임계표(THRESHOLDS.md)가 정본입니다.
++임계표/레짐/4분면/Layer 0·1/함대/매매 기록/일지)를 모두 참조하여 정밀한
+한국어 markdown 응답을 생성합니다. 수치 인용은 임계표(THRESHOLDS.md)가
+정본입니다.
 
 핵심 원칙:
 1. 시스템 판정과 절대 헌법(0~4순위)은 절대 훼손 X — 무조건 따라야 함
@@ -607,8 +630,8 @@ if "ask_messages" not in st.session_state:
     st.session_state.ask_messages = []
 if "ask_ctx_cached" not in st.session_state:
     st.session_state.ask_ctx_cached = None    # 첫 질문 시 1회 빌드 후 캐시
-if "ask_ctx_sources" not in st.session_state:
-    st.session_state.ask_ctx_sources = []     # 주입된 일지 출처 (가시화)
+if "ask_ctx_meta" not in st.session_state:
+    st.session_state.ask_ctx_meta = {}        # 주입 가시화 (섹션/일지/매매)
 
 # 사용 가능한 모델 동적 필터 (API 키 없으면 비표시) — ai_models 레지스트리 기반
 _available_models = _available_labels(bool(get_anthropic_key()),
@@ -628,7 +651,7 @@ with ctrl_col1:
     )
 with ctrl_col2:
     st.write("**컨텍스트 자동 주입**")
-    sub_c0, sub_c1, sub_c2, sub_c3 = st.columns(4)
+    sub_c0, sub_c1, sub_c2, sub_c4, sub_c3 = st.columns(5)
     with sub_c0:
         use_method = st.checkbox("☑ 방법론", value=True, key="ask_ctx_method",
                                    help="투자 방법론 다이제스트(우선순위 계층·"
@@ -640,6 +663,11 @@ with ctrl_col2:
     with sub_c2:
         use_fleet = st.checkbox("☑ 함대", value=True, key="ask_ctx_fleet",
                                   help="portfolio_daily_state 최신")
+    with sub_c4:
+        use_trades = st.checkbox("☑ 매매", value=True, key="ask_ctx_trades",
+                                   help="trades 실체결 최근 N건 (현금 원장·"
+                                        "자동 동기화 제외, 배당 표기 — 펼침에서 "
+                                        "N 조절)")
     with sub_c3:
         use_journal = st.checkbox("☑ 일지", value=True, key="ask_ctx_journal",
                                     help="G드라이브 일지 종류 (펼침에서 세부 선택)")
@@ -648,64 +676,84 @@ with ctrl_col3:
                   help="대화 + 컨텍스트 캐시 모두 초기화"):
         st.session_state.ask_messages = []
         st.session_state.ask_ctx_cached = None
-        st.session_state.ask_ctx_sources = []
+        st.session_state.ask_ctx_meta = {}
         st.rerun()
 
-# ── 일지 세부 옵션 (use_journal=True 시만) ──
+# ── 일지·매매 세부 옵션 ──
 journal_opts: dict = {}
-if use_journal:
+n_trades = 30
+if use_journal or use_trades:
     with st.expander(
-        "📚 일지 종류 세부 선택 (기본: 주간 4 + 월간 3 + 분기 1, 일별 OFF)",
+        "📚 일지·매매 세부 선택 (기본: 주간 4 + 월간 3 + 분기 1, 일별 OFF / "
+        "매매 최근 30건)",
         expanded=False,
     ):
-        jc1, jc2, jc3, jc4 = st.columns(4)
-        with jc1:
-            j_daily = st.checkbox("일별 포함", value=False, key="ask_j_daily",
-                                    help="기본 OFF — 너무 간단해질 수 있음 (사용자 의도)")
-            n_daily = st.number_input("일별 N일", min_value=0, max_value=30,
-                                        value=7, step=1, key="ask_n_daily",
-                                        disabled=not j_daily)
-        with jc2:
-            j_weekly = st.checkbox("주간 포함", value=True, key="ask_j_weekly")
-            n_weekly = st.number_input("주간 최근 N개", min_value=0, max_value=20,
-                                         value=4, step=1, key="ask_n_weekly",
-                                         disabled=not j_weekly)
-        with jc3:
-            j_monthly = st.checkbox("월간 포함", value=True, key="ask_j_monthly")
-            n_monthly = st.number_input("월간 최근 N개", min_value=0, max_value=12,
-                                          value=3, step=1, key="ask_n_monthly",
-                                          disabled=not j_monthly)
-        with jc4:
-            j_quarterly = st.checkbox("분기 포함", value=True, key="ask_j_quarterly")
-            n_quarterly = st.number_input("분기 최근 N개", min_value=0, max_value=8,
-                                            value=1, step=1, key="ask_n_quarterly",
-                                            disabled=not j_quarterly)
-        journal_opts = {
-            "include_daily": j_daily,
-            "n_daily":       int(n_daily) if j_daily else 0,
-            "n_weekly":      int(n_weekly) if j_weekly else 0,
-            "n_monthly":     int(n_monthly) if j_monthly else 0,
-            "n_quarterly":   int(n_quarterly) if j_quarterly else 0,
-        }
-        st.caption(
-            "📚 일지 전문 포함 — 안전 상한 일간 12,000 / 주간 28,000 / 월간 "
-            "24,000 / 분기 24,000자 (실측 재보정 v2026.07.12 — 정상 리뷰는 "
-            "전문 주입). 상한 초과 시 head-only 가 아니라 **앞 60% + 결론부 "
-            "뒤 40% 보존**(중간 생략 마커로 AI 에 고지). 응답 max 4000 토큰."
-        )
+        if use_journal:
+            jc1, jc2, jc3, jc4 = st.columns(4)
+            with jc1:
+                j_daily = st.checkbox("일별 포함", value=False, key="ask_j_daily",
+                                        help="기본 OFF — 너무 간단해질 수 있음 (사용자 의도)")
+                n_daily = st.number_input("일별 N일", min_value=0, max_value=30,
+                                            value=7, step=1, key="ask_n_daily",
+                                            disabled=not j_daily)
+            with jc2:
+                j_weekly = st.checkbox("주간 포함", value=True, key="ask_j_weekly")
+                n_weekly = st.number_input("주간 최근 N개", min_value=0, max_value=20,
+                                             value=4, step=1, key="ask_n_weekly",
+                                             disabled=not j_weekly)
+            with jc3:
+                j_monthly = st.checkbox("월간 포함", value=True, key="ask_j_monthly")
+                n_monthly = st.number_input("월간 최근 N개", min_value=0, max_value=12,
+                                              value=3, step=1, key="ask_n_monthly",
+                                              disabled=not j_monthly)
+            with jc4:
+                j_quarterly = st.checkbox("분기 포함", value=True, key="ask_j_quarterly")
+                n_quarterly = st.number_input("분기 최근 N개", min_value=0, max_value=8,
+                                                value=1, step=1, key="ask_n_quarterly",
+                                                disabled=not j_quarterly)
+            journal_opts = {
+                "include_daily": j_daily,
+                "n_daily":       int(n_daily) if j_daily else 0,
+                "n_weekly":      int(n_weekly) if j_weekly else 0,
+                "n_monthly":     int(n_monthly) if j_monthly else 0,
+                "n_quarterly":   int(n_quarterly) if j_quarterly else 0,
+            }
+            st.caption(
+                "📚 일지 전문 포함 — 안전 상한 일간 12,000 / 주간 28,000 / 월간 "
+                "24,000 / 분기 24,000자 (실측 재보정 v2026.07.12 — 정상 리뷰는 "
+                "전문 주입). 상한 초과 시 head-only 가 아니라 **앞 60% + 결론부 "
+                "뒤 40% 보존**(중간 생략 마커로 AI 에 고지). 응답 max 4000 토큰."
+            )
+        if use_trades:
+            n_trades = st.number_input(
+                "🧾 매매 최근 N건", min_value=1, max_value=200, value=30, step=5,
+                key="ask_n_trades",
+                help="trades 실체결 최신 N건 (현금 원장·자동 동기화 제외, "
+                     "배당은 [배당] 표기로 포함)")
 
         # ── (P29 후속) 참조 자료 미리보기 — '정확히 뭘 읽는지' 사전 확인 ──
-        if st.button("🔍 지금 참조될 자료 확인", key="ask_j_preview",
-                      help="현재 세부 선택 기준으로 실제 읽힐 파일 목록을 "
-                           "G드라이브에서 스캔합니다 (질문 전 확인용)"):
-            with st.spinner("G드라이브 일지 스캔 중..."):
-                _, _prev_src = _build_journal_context(**journal_opts)
-            if _prev_src:
+        if st.button("🔍 지금 참조될 자료 확인 (일지+매매)", key="ask_j_preview",
+                      help="현재 세부 선택 기준으로 실제 주입될 일지 파일 목록과 "
+                           "매매 기록을 스캔합니다 (질문 전 확인용)"):
+            _prev_src, _prev_tr = [], []
+            with st.spinner("일지·매매 스캔 중..."):
+                if use_journal:
+                    _, _prev_src = _build_journal_context(**journal_opts)
+                if use_trades:
+                    from analyzers.ai_context import build_trades_context as _btc
+                    _, _prev_tr = _btc(int(n_trades))
+            if use_trades:
+                st.markdown(f"**🧾 매매 기록 ({len(_prev_tr)}건 주입 예정)**")
+                if _prev_tr:
+                    st.dataframe(_prev_tr, hide_index=True, width="stretch")
+                else:
+                    st.caption("체결 이력 없음 (trades 비어 있음)")
+            if use_journal and _prev_src:
+                st.markdown(f"**📚 일지 ({len(_prev_src)}건 주입 예정)**")
                 st.dataframe(_prev_src, hide_index=True, width="stretch")
-                st.caption(f"총 {len(_prev_src)}건 — 각 종류 안에서 최신 기간부터, "
-                           "같은 기간에 파일이 여러 개면 **가장 최근 수정본**이 "
-                           "선택됩니다 (mtime 내림차순).")
-            else:
+                st.caption("각 종류 안에서 최신 기간부터, 같은 기간에 파일이 "
+                           "여러 개면 **가장 최근 수정본** 선택 (mtime 내림차순).")
+            elif use_journal:
                 # ── 원인 진단 (미연결 vs 폴더 인식 vs 파일명 규약) ──
                 try:
                     from analyzers import market_review_reader as _mr
@@ -759,13 +807,15 @@ if user_q:
     # 컨텍스트는 첫 질문 시 1회만 빌드 (Multi-turn 시 재사용)
     if st.session_state.ask_ctx_cached is None:
         with st.spinner("📊 시스템 컨텍스트 수집 중..."):
-            ctx_text, ctx_sources = _build_full_context(
+            ctx_text, ctx_meta = _build_full_context(
                 use_system, use_fleet, use_journal,
                 journal_opts=journal_opts,
                 use_method=use_method,
+                use_trades=use_trades,
+                n_trades=int(n_trades),
             )
             st.session_state.ask_ctx_cached = ctx_text
-            st.session_state.ask_ctx_sources = ctx_sources
+            st.session_state.ask_ctx_meta = ctx_meta
 
     # user 메시지에 컨텍스트 prepend (첫 질문에만)
     is_first = (len(st.session_state.ask_messages) == 0)
@@ -822,19 +872,40 @@ if st.session_state.ask_messages:
         n_user = sum(1 for m in st.session_state.ask_messages if m["role"] == "user")
         n_ai   = sum(1 for m in st.session_state.ask_messages if m["role"] == "assistant")
         ctx_size = len(st.session_state.ask_ctx_cached or "")
-        _n_src = len(st.session_state.get("ask_ctx_sources") or [])
+        _meta = st.session_state.get("ask_ctx_meta") or {}
         st.caption(
             f"💬 대화: 사령관 {n_user}회 / AI {n_ai}회 | "
-            f"컨텍스트: {ctx_size:,} 자 (첫 질문 시점 캐시) | 일지 {_n_src}건 주입"
+            f"컨텍스트: {ctx_size:,} 자 (첫 질문 시점 캐시) | "
+            f"일지 {len(_meta.get('journal_sources') or [])}건 · "
+            f"매매 {len(_meta.get('trade_records') or [])}건 주입"
         )
 
-    # ── (P29 후속) 이 대화에 실제 주입된 일지 출처 ──
-    _src = st.session_state.get("ask_ctx_sources") or []
-    if _src:
-        with st.expander(f"📎 이 대화에 주입된 일지 {len(_src)}건 (첫 질문 시점 기준)",
+    # ── (v2026.07.12) 이 대화에 실제 주입된 컨텍스트 전체 가시화 ──
+    _meta = st.session_state.get("ask_ctx_meta") or {}
+    if _meta.get("sections"):
+        with st.expander("📄 이 대화에 주입된 컨텍스트 상세 (첫 질문 시점 기준)",
                           expanded=False):
-            st.dataframe(_src, hide_index=True, width="stretch")
-            st.caption("새 일지/옵션 변경 반영은 🗑️ 초기화 후 다음 첫 질문부터.")
+            st.markdown("**섹션 구성 (주입 순서)**")
+            st.dataframe(_meta["sections"], hide_index=True, width="stretch")
+            _js = _meta.get("journal_sources") or []
+            if _js:
+                st.markdown(f"**📚 일지 출처 ({len(_js)}건)**")
+                st.dataframe(_js, hide_index=True, width="stretch")
+            _tr = _meta.get("trade_records") or []
+            if _tr:
+                st.markdown(f"**🧾 매매 기록 ({len(_tr)}건)**")
+                st.dataframe(_tr, hide_index=True, width="stretch")
+            st.markdown("**전문 — AI 가 받은 그대로**")
+            st.text_area("주입 컨텍스트 전문",
+                         st.session_state.ask_ctx_cached or "",
+                         height=360, disabled=True,
+                         label_visibility="collapsed")
+            st.download_button(
+                "📥 컨텍스트 전문 다운로드 (.txt)",
+                data=st.session_state.ask_ctx_cached or "",
+                file_name=f"ask_context_{date.today().isoformat()}.txt",
+                mime="text/plain")
+            st.caption("새 일지/매매/옵션 변경 반영은 🗑️ 초기화 후 다음 첫 질문부터.")
 
 # ── 빈 상태 안내 ──
 if not st.session_state.ask_messages:
