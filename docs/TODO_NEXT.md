@@ -41,6 +41,21 @@
 > **P24 S9 하니스**(`backtest_secular_bear.py` — 왕복 분쇄기 검증 + 최후탄창 3×2).
 > 설계서: docs/PHASE23·24·25_*_DESIGN.md (결재값 박제 완료). 376→534.
 
+## 🔴 즉시 확인 (2026-07-19 후반 — 참모 격차 보수 머지, 사령관 PC)
+
+```
+git fetch origin claude/investment-strategy-analysis-tudzkd
+git merge origin/claude/investment-strategy-analysis-tudzkd --ff-only
+git push origin master
+```
+- Streamlit **완전 재시작** → 💬 AI 참모 🗑️ 초기화(캐시) → 질문 후 📄 주입
+  상세에서 시스템 섹션에 [기어/격발 진행]/[집행 원장 🚨]/[실질 위험노출]/
+  [보조 판정 상태]/[세금·환율]/[히스테리시스]/[거래량 확인] 신규 블록 확인.
+- 검증 질문 추천: "지금 격발까지 뭐가 남았고 미이행 지시 있어?" — 참모가
+  RSSB BUY 미이행 + 20일선 0/3일 + 탄약 0.4% 를 스스로 인용하면 합격.
+- (같이 포함) 거래량 verdict 방향 중립화 정정(`507f561`) — 하회 중 급증은
+  "매도 압력일 수 있음"으로 표시.
+
 ## 🔴 즉시 확인 (2026-07-19 — PHASE30 머지, 사령관 PC)
 
 ```

@@ -16,7 +16,9 @@
 #
 # 컨텍스트 자동 주입 (체크박스 on/off):
 #   ☑ 방법론: METHODOLOGY_DIGEST(구조·의도) + THRESHOLDS(수치 정본) — v2026.07.12
-#   ☑ 시스템: 레짐 + 4분면 + Annex D Layer 0/1 + 거품
+#   ☑ 시스템: 레짐 + 기어/격발 진행 + 4분면 + Annex D Layer 0/1 + 거품(정식/일별)
+#            + 집행 원장(K1) + 실질 노출·탄약(19-②/K4) + 보조 판정 12종
+#            + 세금·환율(19-③) + 히스테리시스 + 거래량(PHASE30) — v2026.07.19 확장
 #   ☑ 함대: portfolio_daily_state 최신
 #   ☑ 매매: trades 실체결 최근 N건 (v2026.07.12 — ai_context.build_trades_context)
 #   ☑ 일지: 주간/월간/분기 최근 N개 (+선택 일별) — G드라이브
@@ -76,7 +78,13 @@ _JOURNAL_CAP = {"daily": 12000, "weekly": 28000, "monthly": 24000,
 # ──────────────────────────────────────────────────────────────────────
 
 def _build_system_context() -> str:
-    """레짐 + 4분면 + Annex D Layer 0/1 + 거품 + 액션 아이템."""
+    """레짐 + 4분면 + Annex D Layer 0/1 + 거품 + 액션 아이템.
+
+    v2026.07.19 참모 격차 보수: 07_ai 대비·대시보드 대비 판단 누락 봉합 —
+    기어/격발 진행(A1) + 집행 원장(A2) + 실질 노출·탄약(A3) + 보조 판정
+    상태(A4) + 세금·환율(A5) + 히스테리시스/거래량/Layer1 상세(B).
+    각 블록 fail-open (실패 시 해당 블록만 생략 — R1 교훈).
+    """
     try:
         from analyzers.regime import run_regime
         from analyzers.period_analytics import get_quadrant_snapshot
@@ -96,12 +104,35 @@ def _build_system_context() -> str:
         parts.append(
             f"[⚠️ 판정 신뢰도] 일부 판정 실패(fail-closed): "
             f"{', '.join(r.get('degraded_judges') or [])} — 매매 지시 보류됨")
+    # Phase 19-① 데이터 신뢰도 게이트 (ok 아닐 때만 — 수동 확인 강제 인지)
+    _dq = r.get("data_quality") or {}
+    if _dq.get("level") and _dq.get("level") != "ok":
+        parts.append(
+            f"[⚠️ 데이터 신뢰도] {_dq['level']} — "
+            f"{_dq.get('reason') or _dq.get('label') or '입력 신선도 저하'}")
 
     # 레짐
     parts.append(
         f"[레짐] {r.get('label', 'N/A')} (우선순위 {r.get('priority')}) | "
         f"룰: {r.get('active_rule', 'N/A')}"
     )
+
+    # (A1) 기어·신호등·격발 진행 — §2-D 2단 기어의 현재 위치와 남은 조건
+    try:
+        from config import MDD_LEVELS
+        _sma20d = r.get("qqq_sma20_days", 0) or 0
+        parts.append(
+            f"[기어/격발 진행] 기어: {r.get('gear_state', 'standby')} | "
+            f"거시 신호등: {r.get('macro_light', 'N/A')} | "
+            f"20일선 안착 {_sma20d}/3일 ({r.get('qqq_sma20_status', '—')}) | "
+            f"60일선: {r.get('qqq_sma60_status', '—')}")
+        _qm = r.get("qqq_mdd")
+        if _qm is not None and _qm > MDD_LEVELS["level1"]:
+            parts.append(
+                f"  · 딥바이 1단계({MDD_LEVELS['level1']*100:.0f}%)까지 "
+                f"{(_qm - MDD_LEVELS['level1'])*100:.1f}%p 남음 (QQQ MDD 기준)")
+    except Exception:
+        pass
 
     # QQQ + VIX  (v2026.06.19 ④: qqq_mdd 키가 존재하되 None 이면 .get 기본값 무효
     #             → None*100 크래시. or 0 으로 None/누락 모두 0 처리)
@@ -127,7 +158,16 @@ def _build_system_context() -> str:
         f"  · VIX텀: {l0.get('vix_term', {}).get('reason', '—')}\n"
         f"  · Indeed: {l0.get('indeed', {}).get('reason', '—')}"
     )
-    parts.append(f"[Layer 1] {l1.get('label', '—')}")
+    parts.append(
+        f"[Layer 1] {l1.get('label', '—')}\n"
+        f"  · Sahm {l1.get('sahm', {}).get('value')} "
+        f"(격발 {l1.get('sahm', {}).get('triggered')}) | "
+        f"HY {l1.get('hy', {}).get('value')} "
+        f"({l1.get('hy', {}).get('triggered')}) | "
+        f"MOVE {l1.get('move', {}).get('value')} "
+        f"({l1.get('move', {}).get('triggered')}) | "
+        f"SMA120 {l1.get('qqq_sma120', {}).get('value')} "
+        f"({l1.get('qqq_sma120', {}).get('triggered')})")
 
     # v2026.05.27 Phase 13 — Crisis Type + §4-2/§4-3 + 골든 + 70/30
     cs = r.get("crisis_scenario") or {}
@@ -195,8 +235,15 @@ def _build_system_context() -> str:
         parts.append(
             f"[§2-E 거품 상한] {bub.get('tier', '—')} "
             f"(Composite Z={_bz_str}) | "
-            f"QLD 상한 {(bub.get('qld_max') or 0)*100:.0f}%"
+            f"QLD 상한 {(bub.get('qld_max') or 0)*100:.0f}% | "
+            f"기준: {bub.get('source', '정식(매월 1일)')}"
         )
+        # 정식 vs 오늘 일별 괴리 시 명시 — "일별론 정상인데?" 혼선 방지
+        _bd = r.get("bubble_daily") or {}
+        if _bd.get("tier") and _bd.get("tier") != bub.get("tier"):
+            parts.append(
+                f"  · 오늘 일별 추정: {_bd['tier']} — 격발 기준은 정식값 "
+                f"(일별은 정보성, 매월 1일 갱신)")
 
     # Type 2 선행 모니터 (유동성·AI capex — 정보성, 격발 미연결)
     try:
@@ -208,6 +255,132 @@ def _build_system_context() -> str:
             f"실물capex={_lc['capex']['label']}(2층 분기) / "
             f"Type2 선행경보={_lc['type2_lead']['label']} — {_lc['type2_lead']['reason']}"
             + (f" [{_lc['type2_lead']['calib']}]" if _lc['type2_lead'].get('calib') else ""))
+    except Exception:
+        pass
+
+    # (A3) 실질 위험노출 + 평시 탄약 (19-② + P29-K4) — "지금 얼마나 공격적인가"
+    try:
+        from analyzers.exposure import compute_exposure, ammo_floor_verdict
+        _ex = compute_exposure()
+        if _ex.get("available"):
+            parts.append(
+                f"[실질 위험노출 (19-② 정보성)] 실질 주식β {_ex['equity_beta']:.2f} | "
+                f"총노출 {_ex['gross']:.2f}x | 듀레이션 {_ex['duration_yr']:.1f}yr | "
+                f"금 {_ex['gold_pct']:.1f}% | 추세추종 {_ex['trend_pct']:.1f}% | "
+                f"탄약(SGOV+달러현금) {_ex['cash_pct']:.1f}%")
+            _af = ammo_floor_verdict(_ex.get("cash_pct"), r.get("qqq_mdd"),
+                                     r.get("gear_state"))
+            if _af and _af.get("warn"):
+                parts.append(f"  · {_af['msg']}")
+    except Exception:
+        pass
+
+    # (A2) 집행 원장 (P29-K1) — 지시가 실체결로 이어졌는지 (미이행 가시화)
+    try:
+        from analyzers.execution_ledger import pending_directives
+        _pend = pending_directives()
+        _over = [d for d in _pend if d.get("state") == "overdue"]
+        _wait = [d for d in _pend if d.get("state") == "pending"]
+        if _over:
+            parts.append(
+                f"[집행 원장 🚨] 미이행 지시 {len(_over)}건 — 신호 지속 중인데 "
+                f"매매 기록 없음 (판단이 아닌 집행의 문제 감시):")
+            for d in _over[:3]:
+                parts.append(
+                    f"  · {d.get('label') or d.get('rule_id')} — "
+                    f"{d.get('ticker')} {d.get('action')} "
+                    f"(발행 {d.get('fired_date')}, 경과 {d.get('elapsed_bd')}영업일)")
+        elif _wait:
+            parts.append(f"[집행 원장] 집행 대기 {len(_wait)}건 (매칭 윈도 5영업일 내)")
+        else:
+            parts.append("[집행 원장] 미이행 지시 없음")
+    except Exception:
+        pass
+
+    # (A4) 보조 판정 상태 — §룰별 현재 label (룰 문맥 질문 즉답용)
+    try:
+        _judges = [
+            ("§2-E 컷로스", r.get("cutloss")),
+            ("§2-B SKEW 감속", r.get("skew_brake")),
+            ("§4-A 모래시계", r.get("hourglass")),
+            ("§3-B 휩소 필터", r.get("whipsaw")),
+            ("§4-1 MOVE 밴드", r.get("move_band")),
+            ("§2-H 팩터 순환", r.get("factor_rotation")),
+            ("§INFLATION 특수", r.get("inflation_special")),
+            ("§2-F 상시 TLH", r.get("tlh")),
+            ("§2-C#5 연말 TLH", r.get("year_end_tlh")),
+            ("역VIX 트리거", r.get("reverse_vix")),
+            ("§2-B Yellow 스냅샷", r.get("ammo_snapshot")),
+        ]
+        _jl = [f"  · {name}: {j.get('label')}" for name, j in _judges
+               if isinstance(j, dict) and j.get("label")]
+        if _jl:
+            parts.append("[보조 판정 상태]")
+            parts.extend(_jl)
+        _ca = r.get("crisis_alpha") or {}
+        if _ca.get("assets"):
+            _cal = " ".join(
+                f"{a.get('ticker')}{a.get('readiness_icon', '')}"
+                for a in _ca["assets"])
+            parts.append(
+                f"  · §2-D 위기 알파: {_ca.get('stage_label') or _ca.get('label', '—')} "
+                f"— {_cal} (✅=수확 가능)")
+        _semi = r.get("semi_signals") or {}
+        parts.append(
+            "  · 준 숏 SEMI: "
+            + (", ".join(_semi["active"]) + " 발동"
+               if _semi.get("active") else "3종 모두 미발동"))
+    except Exception:
+        pass
+
+    # (A5) 세금·환율 (Phase 19-③ 이식) — 매매 조언의 세금·환전 맥락
+    try:
+        from analyzers.regime import _calc_realized_gains
+        from analyzers.exposure import fx_zone
+        _yr = int(str(r.get("date", ""))[:4] or date.today().year)
+        _rg = _calc_realized_gains(_yr)
+        if _rg.get("tax_available"):
+            parts.append(
+                f"[세금·환율] 올해 실현손익(확실분) "
+                f"{_rg['realized_krw']/10000:+,.0f}만원 | "
+                f"250만 공제 잔여 {_rg['remaining_deduction']/10000:,.0f}만원")
+        else:
+            parts.append("[세금·환율] 실현손익 산출 불가 (원가 미확인분 존재)")
+        _fz = fx_zone(r.get("usdkrw_zscore"))
+        parts.append(f"  · USD/KRW: {_fz[0]} {_fz[1]}")
+    except Exception:
+        pass
+
+    # (B) 히스테리시스 ACTIVE 목록 — 발동 배경 설명용
+    try:
+        _hyst = r.get("hysteresis") or {}
+        _act = sorted(k for k, v in _hyst.items() if v == "ACTIVE")
+        parts.append("[히스테리시스] ACTIVE: "
+                     + (", ".join(_act) if _act else "없음"))
+    except Exception:
+        pass
+
+    # (B) PHASE30-T2 거래량 확인 (정보성 — 격발 무연결)
+    try:
+        import sqlite3
+        from database import DB_PATH
+        with sqlite3.connect(DB_PATH) as _cv:
+            _vz_row = _cv.execute(
+                "SELECT value FROM market_indicators WHERE keyword='QQQ_VOL_Z' "
+                "ORDER BY date DESC LIMIT 1").fetchone()
+            _rv_row = _cv.execute(
+                "SELECT value FROM market_indicators WHERE keyword='QQQ_RV20' "
+                "ORDER BY date DESC LIMIT 1").fetchone()
+        if _vz_row and _vz_row[0] is not None:
+            from analyzers.volume_confirm import volume_z_verdict
+            _vd = volume_z_verdict(_vz_row[0])
+            if _vd:
+                _line = (f"[거래량 확인 (PHASE30 정보성)] QQQ robust z "
+                         f"{_vz_row[0]:+.2f} — {_vd[0]} {_vd[1]}")
+                if _rv_row and _rv_row[0] is not None:
+                    _line += f" | 20일 실현변동성 {_rv_row[0]:.1f}% (연율)"
+                _line += " · 격발 판정과 무관"
+                parts.append(_line)
     except Exception:
         pass
 
@@ -553,7 +726,11 @@ SYSTEM_PROMPT = """당신은 크로노스 함대 투자 시스템의 AI 참모�
    기준으로 답하라. 일지와 시스템이 다른 값·방향을 말하면(예: QLD 한도
    시스템 38% vs 일지 35%) 무시하거나 섞거나 평균 내지 말고 **"⚖️ 관점 차이"**
    블록으로 병기하라: `시스템: X (정본)` vs `일지: Y (참고 — 독립 시스템)`
-   + 차이 원인 추정 1줄. 관점 차이 자체가 사령관에게 유용한 정보다."""
+   + 차이 원인 추정 1줄. 관점 차이 자체가 사령관에게 유용한 정보다.
+9. [v2026.07.19 집행·노출] [집행 원장 🚨] 미이행 지시가 있으면 매매 관련 답변에서
+   **최우선으로 언급**하라 (판단이 아닌 집행이 문제인 상태). [실질 위험노출]의
+   β/총노출/탄약은 "지금 얼마나 공격적인가" 질문의 정답 데이터다 — 명목 비중과
+   구분해 인용하라. [거래량 확인]은 정보성(격발 무연결)임을 항상 밝혀라."""
 
 
 def _call_gemini_chat(messages: list, model: str,
@@ -704,7 +881,10 @@ with ctrl_col2:
                                         "config 자동 생성)")
     with sub_c1:
         use_system = st.checkbox("☑ 시스템", value=True, key="ask_ctx_sys",
-                                   help="레짐 + 4분면 + Layer 0/1 + 거품")
+                                   help="레짐 + 기어/격발 진행 + 4분면 + "
+                                        "Layer 0/1 + 거품 + 집행 원장 + "
+                                        "실질 노출·탄약 + 보조 판정 12종 + "
+                                        "세금·환율 (v2026.07.19 확장)")
     with sub_c2:
         use_fleet = st.checkbox("☑ 함대", value=True, key="ask_ctx_fleet",
                                   help="portfolio_daily_state 최신")
