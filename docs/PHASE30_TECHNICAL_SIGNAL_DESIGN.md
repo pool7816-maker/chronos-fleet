@@ -42,8 +42,12 @@
     MAD=0(동결 시계열)도 None — 죽은 데이터에 z 를 만들지 않는다.
   - `realized_vol_20d_pct(closes)` — 최근 20 일간 로그수익률 표준편차 연율화(%).
     ②(VRP) 보류분의 선행 준비물 — T2 의 부산물로 계산만 해 둔다.
-  - `volume_z_verdict(z)` — 🟢 확인 동반(z≥+1.0) / ⚪ 보통 / 🟡 거래량
+  - `volume_z_verdict(z)` — 🟢 거래량 급증(z≥+1.0) / ⚪ 보통 / 🟡 거래량
     공백(z≤−0.5). 임계는 config.VOLUME_CONFIRM (정보성 — 격발 아님).
+    **첫 가동 정정(2026-07-19)**: 라벨은 방향 중립 — "돌파 신뢰" 해석은
+    표시 지점에서 20일선 안착 여부와 결합(안착 중 급증=돌파 신뢰 보조 /
+    **하회 중 급증=매도 압력일 수 있음**). 첫 실전 출력(하락일 z +1.31에
+    '돌파 신뢰' 오표시)에서 적발.
 - **수집**: collectors/yahoo.py `fetch_ohlcv`(Close+Volume, 재시도 동일) 신설
   → collect_all 6-C 에서 QQQ 6mo 1회 호출로 `QQQ_VOL_Z` + `QQQ_RV20` 산출 →
   market_indicators 저장. non-critical (실패 시 수집 계속).

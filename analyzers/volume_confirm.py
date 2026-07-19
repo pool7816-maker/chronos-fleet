@@ -84,13 +84,18 @@ def realized_vol_20d_pct(closes: list[float] | None,
 
 
 def volume_z_verdict(z: float | None) -> tuple[str, str] | None:
-    """z → (아이콘, 라벨). 정보성 3계층 — None 이면 None (캡션 생략 경로)."""
+    """z → (아이콘, 라벨). 정보성 3계층 — None 이면 None (캡션 생략 경로).
+
+    v2026.07.19 첫 가동 정정: 라벨은 **방향 중립**(거래량 크기만) — "돌파
+    신뢰" 류 상승 문맥 해석은 표시 지점에서 20일선 안착 여부와 결합해야
+    한다 (하회 중 급증은 매도 압력 쪽 신호 — 첫 실전 출력에서 적발).
+    """
     if z is None:
         return None
     if z >= VOLUME_CONFIRM["confirm_z"]:
-        return ("🟢", "확인 동반 — 돌파 신뢰 보조")
+        return ("🟢", "거래량 급증")
     if z <= VOLUME_CONFIRM["hollow_z"]:
-        return ("🟡", "거래량 공백 — 가짜 돌파 주의")
+        return ("🟡", "거래량 공백")
     return ("⚪", "보통")
 
 

@@ -4817,9 +4817,11 @@ Actions 첫 그린런 ③ EMERGENCY_PROTOCOL 인쇄 ④ S9 --grid 실데이터 �
 - collect_all 6-C: `QQQ_VOL_Z` + `QQQ_RV20`(20일 실현변동성 연율%) 일별 저장
   (non-critical). health_check cadence daily 편입. config `VOLUME_CONFIRM`
   (60/40/+1.0/−0.5) — 임계표 등록.
-- 01_dashboard 격발 현황판 "1차 장전" 아래 캡션: 🟢 확인 동반 / ⚪ 보통 /
-  🟡 거래량 공백. **격발 판정 무연결** — §2-D 필터 승격은 독립 백테 + OOS
-  관문 4조(설계서에 사전 박제) 통과 후에만. 관찰 1~2분기 선행.
+- 01_dashboard 격발 현황판 "1차 장전" 아래 캡션: 🟢 급증 / ⚪ 보통 / 🟡 공백
+  + 20일선 문맥 해석(안착 중 급증=돌파 신뢰 보조 / 하회 중 급증=매도 압력일
+  수 있음 — **첫 가동에서 방향 오표시 적발·정정**, 라벨 방향 중립화).
+  **격발 판정 무연결** — §2-D 필터 승격은 독립 백테 + OOS 관문 4조(설계서에
+  사전 박제) 통과 후에만. 관찰 1~2분기 선행.
 
 ### 51.4 T3 룰 발동 통계 월별 축 (계절성 자기진단 — 축소 채택)
 - compute_rule_activation_stats `monthly` 축(월별 신규 전환/ACTIVE/Phase13) +

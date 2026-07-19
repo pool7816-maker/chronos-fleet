@@ -1603,10 +1603,22 @@ with tab_now:
                 from analyzers.volume_confirm import volume_z_verdict
                 _vd = volume_z_verdict(_rz[0])
                 if _vd:
+                    # v2026.07.19 정정 — 해석은 20일선 문맥과 결합 (방향 중립화):
+                    # 안착 진행/완료 중 급증만 '돌파 신뢰 보조'. 하회 중 급증은
+                    # 매도 압력 쪽 신호(첫 실전 출력에서 오표시 적발).
+                    # 계층 판정은 verdict 아이콘 재사용 — config 임계 중복 금지.
+                    if _vd[0] == "🟢":
+                        _ctx = ("돌파 신뢰 보조" if consec >= 1
+                                else "하회 중 급증 — 매도 압력일 수 있음")
+                    elif _vd[0] == "🟡":
+                        _ctx = ("가짜 돌파 주의" if consec >= 1
+                                else "관망 거래량")
+                    else:
+                        _ctx = "특이 없음"
                     st.caption(
                         f"🔎 거래량 확인(정보성): robust z {_rz[0]:+.2f} — "
-                        f"{_vd[0]} {_vd[1]} · 격발 판정과 무관 (승격은 백테 "
-                        f"관문 후, PHASE30 설계서)")
+                        f"{_vd[0]} {_vd[1]} · {_ctx} · 격발 판정과 무관 "
+                        f"(승격은 백테 관문 후, PHASE30 설계서)")
         except Exception:
             pass
 
