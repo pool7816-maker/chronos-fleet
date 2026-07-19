@@ -89,6 +89,30 @@ def fetch_history(ticker: str, period: str = "1y") -> pd.Series | None:
     return None
 
 
+def fetch_ohlcv(ticker: str, period: str = "6mo") -> pd.DataFrame | None:
+    """Close+Volume 시계열 (PHASE30-T2 거래량 확인용). fetch_history 와 동일한
+    재시도·normalize·dropna 규약 — Volume 이 0(휴장 잔행)인 행도 제거한다."""
+    import time
+    last_err = None
+    for _attempt in range(3):
+        try:
+            hist = yf.Ticker(ticker).history(period=period)
+            if not hist.empty and {"Close", "Volume"} <= set(hist.columns):
+                df = hist[["Close", "Volume"]].copy()
+                df.index = df.index.normalize().tz_localize(None)
+                df = df.dropna()
+                df = df[df["Volume"] > 0]
+                if not df.empty:
+                    return df
+        except Exception as e:
+            last_err = e
+        if _attempt < 2:
+            time.sleep(1.0 * (_attempt + 1))
+    if last_err:
+        print(f"  [Yahoo] OHLCV 수집 오류 ({ticker}): {last_err} (재시도 3회 후)")
+    return None
+
+
 def fetch_market() -> dict:
     """
     config.py의 MARKET_TICKERS 기반으로 시장 지표를 수집합니다.

@@ -1592,6 +1592,24 @@ with tab_now:
         st.markdown(_stage_row("🔵", "1차 격발 장전 (20일선 3일 안착)",
                                 f"현재 {consec}/3일 — {sma_status}", sma20_done))
 
+        # PHASE30-T2 — 거래량 확인 캡션 (정보성, 격발 무연결 — 실패 시 생략)
+        try:
+            with sqlite3.connect(DB_PATH) as _cv:
+                _rz = _cv.execute(
+                    "SELECT value, date FROM market_indicators "
+                    "WHERE keyword='QQQ_VOL_Z' ORDER BY date DESC LIMIT 1"
+                ).fetchone()
+            if _rz and _rz[0] is not None:
+                from analyzers.volume_confirm import volume_z_verdict
+                _vd = volume_z_verdict(_rz[0])
+                if _vd:
+                    st.caption(
+                        f"🔎 거래량 확인(정보성): robust z {_rz[0]:+.2f} — "
+                        f"{_vd[0]} {_vd[1]} · 격발 판정과 무관 (승격은 백테 "
+                        f"관문 후, PHASE30 설계서)")
+        except Exception:
+            pass
+
         # 2차 격발 조건 (60일선 돌파 안정 + VIX < 30)
         sma60_status = regime.get("qqq_sma60_status", "데이터 없음")
         vix_val = regime.get("vix", 99.0)

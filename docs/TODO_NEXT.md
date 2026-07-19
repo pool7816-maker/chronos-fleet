@@ -1,6 +1,15 @@
 # 크로노스 함대 — 남은 작업 (다음 세션 이어가기용)
 
-> 최종 갱신: 2026-07-16 / 브랜치: `claude/investment-strategy-analysis-tudzkd` / 테스트: **630 passed**
+> 최종 갱신: 2026-07-19 / 브랜치: `claude/investment-strategy-analysis-tudzkd` / 테스트: **639 passed**
+
+> **2026-07-19 완료** (인수인계 §51 박제 — PHASE30 백찬규 강의 외부 제안 이식):
+> 제안 검증(격차 3건 사실 / Protocol 02/03 부재·리플레이 재활용 불가 정정) →
+> T1 위성 1등 체크리스트(§31.10+04_trades 캡션) → **T2 QQQ 거래량 robust z**
+> (`analyzers/volume_confirm.py` 로그+중앙값/MAD — 만기 스파이크 불변 핀 /
+> QQQ_VOL_Z·QQQ_RV20 일별 수집 / 대시보드 격발 현황판 캡션 — **격발 무연결**,
+> 승격 관문 4조 사전 박제) → T3 룰 통계 월별 축(동월 표본≥3 유보 라벨) →
+> **VRP 보류**(VXN−RV20 ↔ VIX_TERM_RATIO 일치율 실측 후 재결재).
+> 설계서: docs/PHASE30_TECHNICAL_SIGNAL_DESIGN.md. 630→639.
 
 > **2026-07-09 저녁~07-16 완료** (인수인계 §50 박제 — AI 참모 대개편 ①~⑩ +
 > ChatGPT 확장): 일지 참조 가시화(🔍 사전/📄 사후 상세+전문 뷰어) → 드라이브
@@ -31,6 +40,23 @@
 > 30/90d + 05_comparison 곡선 + 분기 룰 P&L — `analyzers/shadow_portfolio.py`) →
 > **P24 S9 하니스**(`backtest_secular_bear.py` — 왕복 분쇄기 검증 + 최후탄창 3×2).
 > 설계서: docs/PHASE23·24·25_*_DESIGN.md (결재값 박제 완료). 376→534.
+
+## 🔴 즉시 확인 (2026-07-19 — PHASE30 머지, 사령관 PC)
+
+```
+git fetch origin claude/investment-strategy-analysis-tudzkd
+git merge origin/claude/investment-strategy-analysis-tudzkd --ff-only
+.\venv\Scripts\python.exe -X utf8 -m pytest -m "not live_api" -q
+.\venv\Scripts\python.exe -X utf8 collect_all.py
+git push origin master
+```
+- collect_all 출력에 `QQQ 거래량 z (robust)` + `QQQ 20일 실현변동성` 신규 2줄 확인.
+- Streamlit **완전 재시작**(모듈 캐시) → 대시보드 격발 현황판 "1차 장전" 아래
+  🔎 거래량 확인 캡션 / 04_trades 위성 섹션 🥇 체크 캡션 확인.
+- health_check: QQQ_VOL_Z/QQQ_RV20 는 첫 수집 전이라 일시 WARN 가능 — 수집
+  1회 후 소멸이 정상.
+- 인수인계서 드라이브 최신화:
+  `Copy-Item "D:\chronos-fleet\chronos_handover_v2026.07.16.md" "G:\내 드라이브\GitHub for Desktop\" -Force`
 
 ## 🔴 즉시 확인 (2026-07-16 — 참모⑨⑩+문서 머지, 사령관 PC)
 

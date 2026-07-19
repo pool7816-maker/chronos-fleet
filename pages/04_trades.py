@@ -330,6 +330,9 @@ if is_tab1:
 
     st.subheader("🛸 위성 계좌 (Fun) 매매")
     st.caption("개별주/코인 등 위성 계좌 매매. Hard Cap 5% 적용. [SATELLITE] 태그로 구분됩니다.")
+    # PHASE30-T1 — 위성 1등 원칙 체크 (정성 2줄, 입력 강제 아님 — 메모 기록 권장)
+    st.caption("🥇 편입 전 체크: ① 그 테마의 **대장(1등)**인가 — 아니라면 왜 차선인가? "
+               "② 유동성·수수료·추적 구조는 확인했는가? → 답을 매수 메모에 한 줄 기록")
 
     sat_date = st.date_input("날짜", value=date.today(), key="sat_date")    # T4: 폼 밖
     _fx_sat = _fx_for_date(sat_date)

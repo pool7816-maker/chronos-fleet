@@ -553,6 +553,18 @@ QQQ_SMA_PERIOD      = 20   # 이동평균 기간 (일)
 QQQ_CONSEC_REQUIRED = 3    # 연속 안착 필요 일수
 VIX_CRUSH_THRESHOLD = 25   # VIX 크러시 즉시 격발 기준 (§3-A)
 
+# ── PHASE30-T2: QQQ 거래량 확인 (정보성 — 격발 무연결) ─────────────
+# 20일선 안착의 거래량 동반 여부 보조 표시. 로그 변환 + 중앙값/MAD robust z
+# — 옵션 만기·리밸런싱 데이 스파이크가 기준선을 오염시키지 않게 한다.
+# ⚠️ §2-D 격발 필터 승격은 독립 백테 + OOS 관문 통과 후에만
+#    (docs/PHASE30_TECHNICAL_SIGNAL_DESIGN.md 관문 4조).
+VOLUME_CONFIRM = {
+    "window":    60,     # robust z 기준선 (당일 제외 직전 거래일 수)
+    "min_obs":   40,     # 유효 표본 미달 시 산출 포기 (None)
+    "confirm_z": 1.0,    # z ≥ +1.0 → 🟢 확인 동반 (돌파 신뢰 보조)
+    "hollow_z":  -0.5,   # z ≤ -0.5 → 🟡 거래량 공백 (가짜 돌파 주의)
+}
+
 # ──────────────────────────────────────────────
 # MDD 프로토콜 기준 (§2-D)
 # v4.1: level_alert(-15%) 경보 단계 신설

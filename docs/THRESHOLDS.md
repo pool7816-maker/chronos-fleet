@@ -602,6 +602,16 @@
 |---|---|
 | min_pct | 0.05 |
 
+## 거래량 확인 (PHASE30-T2) — `VOLUME_CONFIRM`
+*QQQ robust z 정보성 — 격발 승격은 백테 관문 후*
+
+| 키 | 값 |
+|---|---|
+| window | 60 |
+| min_obs | 40 |
+| confirm_z | 1 |
+| hollow_z | -0.5 |
+
 ## 8-Phase 레짐 타깃 (LAYER2) — `REGIME_PHASES`
 *정보성 — 반기 리뷰 (§22-D)*
 

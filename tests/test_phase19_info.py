@@ -73,6 +73,30 @@ def test_rule_activation_empty(temp_db):
     assert out["available"] is False
 
 
+def test_rule_activation_monthly_axis(temp_db):
+    """PHASE30-T3 — 월별 축: 전환은 전환일의 월 귀속, 월 걸침 지속은 미중복."""
+    with temp_db.conn() as c:
+        for d, s in [("2026-04-29", "INACTIVE"), ("2026-04-30", "ACTIVE"),
+                     ("2026-05-01", "ACTIVE"),   ("2026-05-02", "INACTIVE"),
+                     ("2026-05-03", "ACTIVE")]:
+            c.execute(
+                "INSERT OR REPLACE INTO hysteresis_state(date,indicator,state) "
+                "VALUES(?,?,?)", (d, "WHIPSAW_FILTER", s))
+        c.execute("INSERT INTO regime_log(date, panic_release) "
+                  "VALUES('2026-05-03', 1)")
+    out = compute_rule_activation_stats("2026-04-01", "2026-05-31")
+    months = {m["month"]: m for m in out["monthly"]}
+    assert months["2026-04"] == {"month": "2026-04", "activations": 1,
+                                  "active_days": 1, "phase13_days": 0}
+    # 5/01 은 4/30 ACTIVE 의 지속(전환 아님), 5/03 재전환 1회
+    assert months["2026-05"]["activations"] == 1
+    assert months["2026-05"]["active_days"] == 2
+    assert months["2026-05"]["phase13_days"] == 1
+    # 기존 per-rule 집계 회귀 없음
+    ws = next(r for r in out["rules"] if r["rule"] == "WHIPSAW_FILTER")
+    assert ws["activations"] == 2 and ws["active_days"] == 3
+
+
 # ── Phase 20-② 스마트 적립 관찰 로그 ────────────────────────────────────
 
 def test_smart_split_log_and_observation(temp_db):

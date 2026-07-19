@@ -744,6 +744,27 @@ def _collect_all_body(save_to_db: bool, today: str, _cr: "CollectResult") -> dic
     except Exception as _e3y:
         print(f"  [QQQ_MDD_3Y] 계산 실패: {_e3y}")
 
+    # ── 6-C. (PHASE30-T2) QQQ 거래량 robust z + RV20 — 정보성, 격발 무연결 ──
+    # 20일선 안착의 거래량 동반 여부 보조(V축 신설). RV20 은 VRP 보류분의
+    # 준비물(기록만 — VXN−RV20 스프레드는 DB 사후 계산). non-critical.
+    try:
+        from collectors.yahoo import fetch_ohlcv
+        from analyzers.volume_confirm import (
+            log_volume_robust_z, realized_vol_20d_pct, volume_z_verdict)
+        _qdf = fetch_ohlcv("QQQ", period="6mo")
+        if _qdf is not None:
+            _vz = log_volume_robust_z(list(_qdf["Volume"]))
+            _rv = realized_vol_20d_pct(list(_qdf["Close"]))
+            if _vz is not None:
+                yahoo_data["QQQ_VOL_Z"] = {"price": _vz, "daily": None}
+                _icon, _lab = volume_z_verdict(_vz)
+                print(f"  QQQ 거래량 z (robust): {_vz:+.2f} {_icon} {_lab} (정보성)")
+            if _rv is not None:
+                yahoo_data["QQQ_RV20"] = {"price": _rv, "daily": None}
+                print(f"  QQQ 20일 실현변동성: {_rv:.2f}% (연율 — VRP 보류분 기록)")
+    except Exception as _e_vc:
+        print(f"  [QQQ_VOL_Z/RV20] 계산 실패: {_e_vc}")
+
     # ── 7. DB 저장 ────────────────────────────────
     collect_ok = True
     if save_to_db:

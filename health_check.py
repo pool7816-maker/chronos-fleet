@@ -350,6 +350,8 @@ _CAD_DAILY_KW = {
     "SP500_EARNINGS_YIELD", "QQQ_SPY_30D_CHANGE",
     # v2026.06.27 L1 — 반도체 리더십(일간 Yahoo derived): 죽은 ratio 조기 적발
     "SOXX_SPY_RATIO", "SOXX_SPY_3M_CHANGE", "SOXX_SPY_6M_CHANGE",
+    # PHASE30-T2 — 거래량 z + RV20 (일간 Yahoo derived, 정보성)
+    "QQQ_VOL_Z", "QQQ_RV20",
 }
 _CAD_WEEKLY_KW = {"ICSA", "NFCI_LEVERAGE", "CONT_CLAIMS", "INDEED_POSTINGS"}
 # v2026.06.27 L1 — capex(분기 FRED): 분기 내 값 동결은 정상 → 분기 cadence

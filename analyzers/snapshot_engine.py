@@ -563,7 +563,7 @@ def compute_rule_activation_stats(start_date: str, end_date: str) -> dict:
     regime_log: Phase 13 격발 컬럼 4종(패닉해소/골든/§4-2/§4-3) 발동 일수.
     ※ '제거 시 성과 변화'는 룰별 토글 백테 인프라 부재로 제외 (Phase 19 설계 §0).
     """
-    out = {"available": False, "rules": [], "phase13": {}}
+    out = {"available": False, "rules": [], "phase13": {}, "monthly": []}
     con = get_connection()
     try:
         rows = con.execute("""
@@ -571,10 +571,19 @@ def compute_rule_activation_stats(start_date: str, end_date: str) -> dict:
             WHERE date >= ? AND date <= ?
             ORDER BY indicator ASC, date ASC
         """, (start_date, end_date)).fetchall()
-        by_ind: dict[str, list[str]] = {}
-        for ind, _d, s in rows:
-            by_ind.setdefault(ind, []).append(s)
-        for ind, states in sorted(by_ind.items()):
+        by_ind: dict[str, list[tuple[str, str]]] = {}
+        for ind, d, s in rows:
+            by_ind.setdefault(ind, []).append((str(d)[:10], s))
+        # PHASE30-T3 — 월별 축 (계절성 자기진단 재료. 전환은 전환일의 월 귀속)
+        monthly: dict[str, dict] = {}
+
+        def _m(month: str) -> dict:
+            return monthly.setdefault(
+                month, {"month": month, "activations": 0,
+                        "active_days": 0, "phase13_days": 0})
+
+        for ind, seq in sorted(by_ind.items()):
+            states = [s for _, s in seq]
             active_days = sum(1 for s in states if s == "ACTIVE")
             activations = sum(
                 1 for i in range(1, len(states))
@@ -583,6 +592,12 @@ def compute_rule_activation_stats(start_date: str, end_date: str) -> dict:
                                   "active_days": active_days,
                                   "activations": activations,
                                   "n_days": len(states)})
+            for i, (d, s) in enumerate(seq):
+                if s != "ACTIVE":
+                    continue
+                _m(d[:7])["active_days"] += 1
+                if i > 0 and seq[i - 1][1] != "ACTIVE":
+                    _m(d[:7])["activations"] += 1
         for col in ("panic_release", "golden_signal",
                     "skew_divergence", "vix_move_joint"):
             try:
@@ -591,8 +606,16 @@ def compute_rule_activation_stats(start_date: str, end_date: str) -> dict:
                     f"WHERE date >= ? AND date <= ? AND {col} = 1",
                     (start_date, end_date)).fetchone()
                 out["phase13"][col] = r[0] if r else 0
+                mrows = con.execute(
+                    f"SELECT substr(date, 1, 7), COUNT(*) FROM regime_log "
+                    f"WHERE date >= ? AND date <= ? AND {col} = 1 "
+                    f"GROUP BY substr(date, 1, 7)",
+                    (start_date, end_date)).fetchall()
+                for mo, cnt in mrows:
+                    _m(mo)["phase13_days"] += cnt
             except Exception:
                 out["phase13"][col] = None
+        out["monthly"] = [monthly[k] for k in sorted(monthly)]
         out["available"] = bool(out["rules"]
                                 or any(v for v in out["phase13"].values() if v))
     except Exception:
@@ -1120,6 +1143,19 @@ def _build_summary_markdown(doc: dict) -> str:
         lines.append("- 분류 가이드: 자주발동+유효→유지 / 자주발동+무효(휩소)→임계 수정 "
                      "/ 미발동+생존보험(§4-3·컷로스2차·SEMI)→유지 / 미발동+의미불명→제거 후보 "
                      "/ 충돌 잦음→우선순위 재정의")
+        # PHASE30-T3 — 월별 발동 분포 (계절성 자기진단 — 표본 유보 라벨 강제)
+        mo_rows = [m for m in ra.get("monthly", [])
+                   if m["activations"] or m["active_days"] or m["phase13_days"]]
+        if mo_rows:
+            lines.append("")
+            lines.append("#### 📅 월별 발동 분포 (PHASE30-T3 — 계절성 자기진단 재료)")
+            for m in mo_rows:
+                lines.append(
+                    f"  · {m['month']}: 신규 전환 {m['activations']}회 / "
+                    f"ACTIVE {m['active_days']}일 / Phase13 {m['phase13_days']}일")
+            lines.append("- ⚠️ 계절성 판정 유보: 동월 표본 ≥3(≈3년 운영 축적) "
+                         "전에는 기술 통계로만 읽을 것 — 특정 월 노출 조정 룰化 금지 "
+                         "(PHASE30 설계 §T3)")
 
     # ── P23 — 룰 격발 P&L 귀속 (반사실 원장) ──
     rp = (se or {}).get("rule_pnl") or {}

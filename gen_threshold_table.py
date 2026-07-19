@@ -98,6 +98,8 @@ REGISTRY = [
      "실현/기대 서브 점수 괴리 표시 전용 — 축 v2 불변"),
     ("평시 탄약 하한 (P29-K4)",           "AMMO_FLOOR",
      "정보성 캡션 — 전시/기어 진행 중 침묵"),
+    ("거래량 확인 (PHASE30-T2)",          "VOLUME_CONFIRM",
+     "QQQ robust z 정보성 — 격발 승격은 백테 관문 후"),
     ("8-Phase 레짐 타깃 (LAYER2)",       "REGIME_PHASES",
      "정보성 — 반기 리뷰 (§22-D)"),
 ]
