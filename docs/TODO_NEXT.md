@@ -51,10 +51,13 @@ git push origin master
 - Streamlit **완전 재시작** → 💬 AI 참모 🗑️ 초기화(캐시) → 질문 후 📄 주입
   상세에서 시스템 섹션에 [기어/격발 진행]/[집행 원장 🚨]/[실질 위험노출]/
   [보조 판정 상태]/[세금·환율]/[히스테리시스]/[거래량 확인] 신규 블록 확인.
-- 검증 질문 추천: "지금 격발까지 뭐가 남았고 미이행 지시 있어?" — 참모가
-  RSSB BUY 미이행 + 20일선 0/3일 + 탄약 0.4% 를 스스로 인용하면 합격.
+- ✅ 검증 합격 (2026-07-19): 참모가 RSSB BUY 미이행 최우선 + 딥바이 남은 %p +
+  실질 노출/탄약 구분 인용 — 수치 오류 0 (인수인계 §51.7 박제).
 - (같이 포함) 거래량 verdict 방향 중립화 정정(`507f561`) — 하회 중 급증은
   "매도 압력일 수 있음"으로 표시.
+- **인수인계서 v2026.07.19 개정** (파일명 변경 — 구 07.16 → 07.19):
+  `Copy-Item "D:\chronos-fleet\chronos_handover_v2026.07.19.md" "G:\내 드라이브\GitHub for Desktop\" -Force`
+  (구 chronos_handover_v2026.07.16.md 드라이브본 삭제는 선택)
 
 ## 🔴 즉시 확인 (2026-07-19 — PHASE30 머지, 사령관 PC)
 
@@ -71,7 +74,7 @@ git push origin master
 - health_check: QQQ_VOL_Z/QQQ_RV20 는 첫 수집 전이라 일시 WARN 가능 — 수집
   1회 후 소멸이 정상.
 - 인수인계서 드라이브 최신화:
-  `Copy-Item "D:\chronos-fleet\chronos_handover_v2026.07.16.md" "G:\내 드라이브\GitHub for Desktop\" -Force`
+  `Copy-Item "D:\chronos-fleet\chronos_handover_v2026.07.19.md" "G:\내 드라이브\GitHub for Desktop\" -Force`
 
 ## 🔴 즉시 확인 (2026-07-16 — 참모⑨⑩+문서 머지, 사령관 PC)
 
@@ -83,7 +86,7 @@ git push origin master
 - Streamlit **완전 재시작**(Ctrl+C — 모듈 캐시) → AI 참모 🗑️ 초기화 →
   🔍(매매 30건+일지 표) / 질문 후 📄(섹션 구성·전문 뷰어·예산 감축 표) 확인.
 - 인수인계서 드라이브 최신화:
-  `Copy-Item "D:\chronos-fleet\chronos_handover_v2026.07.16.md" "G:\내 드라이브\GitHub for Desktop\" -Force`
+  `Copy-Item "D:\chronos-fleet\chronos_handover_v2026.07.19.md" "G:\내 드라이브\GitHub for Desktop\" -Force`
   (구 07.09본 삭제는 선택)
 - **Bull-Bear 주간 입력** (마지막 7/2 — 2주 경과, 곧 신선도 WARN).
 - (선택) METHODOLOGY_DIGEST.md 검수 / gpt-5.6-terra 등록 여부.
@@ -182,7 +185,7 @@ git push origin master
 >   → **앞으로 임계 재보정은 시스템이 먼저 알림** (수동 점검 불요).
 > - 사령관 PC 1회: `rebuild_period_snapshots.py`(인플레 축 21-④b) + `backfill_indicator_history.py` 실행 완료.
 
-> **이 파일 + 인수인계서(chronos_handover_v2026.07.16.md (저장소 루트))만 보면 이어서 작업 가능.**
+> **이 파일 + 인수인계서(chronos_handover_v2026.07.19.md (저장소 루트))만 보면 이어서 작업 가능.**
 > 핵심: 코드 미완료 작업 거의 없음. 대부분 "사령관 결정" 또는 "시간/검증 대기".
 
 ---
