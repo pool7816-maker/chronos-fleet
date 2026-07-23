@@ -56,9 +56,9 @@ from ai_models import (
     parse_gemini_text as _parse_gemini,
     openai_payload as _openai_payload,
     parse_openai_text as _parse_openai,
-    REASONING_LEVELS as _REASONING_LEVELS,
-    DEFAULT_REASONING as _DEFAULT_REASONING,
-    claude_thinking_budget as _claude_think_budget,
+    REASONING_EFFORTS as _REASONING_EFFORTS,
+    DEFAULT_EFFORT as _DEFAULT_EFFORT,
+    claude_reasoning as _claude_reasoning,
 )
 
 # 컨텍스트 총예산 (v2026.07.16) — Claude 입력 한도(200K 토큰) 방어.
@@ -831,11 +831,12 @@ def _call_claude_chat(messages: list, model: str,
             "system":     SYSTEM_PROMPT,
             "messages":   messages,
         }
-        # 확장 사고(extended thinking) — '높음'만 활성. budget < max_tokens 보장.
-        _budget = _claude_think_budget(effort or "")
-        if _budget > 0:
-            payload["max_tokens"] = max(max_tokens, _budget + 4000)
-            payload["thinking"] = {"type": "enabled", "budget_tokens": _budget}
+        # 추론 강도(신식 API) — thinking.adaptive + output_config.effort.
+        # 'none'/None 이면 미주입(표준 추론·무회귀). 실측 정정 2026-07-19.
+        _think, _out_cfg = _claude_reasoning(effort)
+        if _think and _out_cfg:
+            payload["thinking"] = _think
+            payload["output_config"] = _out_cfg
         resp = requests.post(
             "https://api.anthropic.com/v1/messages",
             headers=headers,
@@ -925,28 +926,30 @@ with ctrl_col3:
         st.session_state.ask_ctx_meta = {}
         st.rerun()
 
-# ── 응답 설정 (추론 강도 · 최대 토큰) — v2026.07.19 ──
+# ── 응답 설정 (추론 강도 · 최대 토큰) — v2026.07.19 (실측 API 정합) ──
 with st.expander("🧠 응답 설정 — 추론 강도 · 최대 출력 토큰", expanded=False):
     rc1, rc2 = st.columns([1, 1])
     with rc1:
         sel_effort = st.select_slider(
             "추론 강도 (reasoning effort)",
-            options=_REASONING_LEVELS,
-            value=_DEFAULT_REASONING,
+            options=_REASONING_EFFORTS,
+            value=_DEFAULT_EFFORT,
             key="ask_effort",
-            help="OpenAI(gpt): reasoning_effort(minimal/low/medium/high) 직접 적용. "
-                 "Claude: '높음'에서만 확장 사고(thinking) 활성 — 그 외 표준(현행). "
-                 "Gemini Flash: 동적 thinking 자동(선택 무해). "
-                 "높을수록 느리고 비싸지만 복잡한 추론에 유리.")
+            help="플레이그라운드와 동일한 5단(none/low/medium/high/xhigh). "
+                 "OpenAI(gpt): reasoning_effort 로 직접 적용. "
+                 "Claude: none 외에는 신식 확장사고(thinking=adaptive + "
+                 "output_config.effort). Gemini Flash: 동적 자동(선택 무해). "
+                 "높을수록 느리고 비싸지만 복잡 추론에 유리. medium=공급자 기본.")
     with rc2:
         sel_max_tokens = st.number_input(
             "최대 출력 토큰", min_value=1000, max_value=32000,
             value=8000, step=1000, key="ask_max_tokens",
-            help="응답 길이 상한. 추론 '높음'(확장 사고) 시 사고 예산+여유만큼 "
-                 "자동 상향.")
+            help="응답 길이 상한. 추론 강도가 높으면 사고에 토큰을 더 쓰므로 "
+                 "답변이 짧아질 수 있어 함께 상향 권장.")
     st.caption(
         f"현재: 추론 강도 **{sel_effort}** · 최대 **{sel_max_tokens:,}토큰**  "
-        "— 기본 '표준'은 공급자 기본 추론(현행 동작)")
+        "— medium=공급자 기본 추론(현행). ⚠️ none/xhigh 는 모델별 미수용 시 "
+        "오류 표시(그 땐 다른 단계 사용).")
 
 # ── 일지·매매 세부 옵션 ──
 journal_opts: dict = {}

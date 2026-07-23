@@ -10,8 +10,7 @@ from ai_models import (
     api_id, is_gemini, is_openai, available_labels,
     gemini_generation_config, parse_gemini_text, GEMINI_THINKING_HEADROOM,
     openai_payload, parse_openai_text,
-    REASONING_LEVELS, DEFAULT_REASONING,
-    openai_reasoning_effort, claude_thinking_budget,
+    REASONING_EFFORTS, DEFAULT_EFFORT, claude_reasoning,
 )
 
 
@@ -38,34 +37,31 @@ def test_available_labels_filter():
     assert available_labels(False, False) == {}
 
 
-# ── 추론 강도 (Reasoning effort) — v2026.07.19 ──────────────────────────
+# ── 추론 강도 (Reasoning effort) — v2026.07.19 실측 API 정합 ─────────────
 
-def test_openai_reasoning_effort_mapping():
-    assert openai_reasoning_effort("최소") == "minimal"
-    assert openai_reasoning_effort("낮음") == "low"
-    assert openai_reasoning_effort("표준") == "medium"
-    assert openai_reasoning_effort("높음") == "high"
-    assert openai_reasoning_effort("알수없음") == "medium"   # 폴백
-    assert DEFAULT_REASONING in REASONING_LEVELS
+def test_reasoning_efforts_scale():
+    """플레이그라운드 실측 5단 (none/low/medium/high/xhigh, 'minimal' 아님)."""
+    assert REASONING_EFFORTS == ["none", "low", "medium", "high", "xhigh"]
+    assert DEFAULT_EFFORT == "medium" and DEFAULT_EFFORT in REASONING_EFFORTS
 
 
-def test_claude_thinking_budget_high_only():
-    """표준 이하는 확장 사고 미사용(현행 무회귀), 높음만 활성."""
-    assert claude_thinking_budget("최소") == 0
-    assert claude_thinking_budget("낮음") == 0
-    assert claude_thinking_budget("표준") == 0
-    assert claude_thinking_budget("높음") > 0
-    assert claude_thinking_budget("") == 0
+def test_claude_reasoning_adaptive_and_none():
+    """신식 API: none/None → 미주입(무회귀), 그 외 → adaptive + output_config."""
+    assert claude_reasoning(None) == (None, None)
+    assert claude_reasoning("none") == (None, None)
+    for lvl in ("low", "medium", "high", "xhigh"):
+        think, out = claude_reasoning(lvl)
+        assert think == {"type": "adaptive"}          # 구식 'enabled' 아님
+        assert out == {"effort": lvl}
 
 
-def test_openai_payload_effort_injection():
+def test_openai_payload_effort_passthrough():
     msgs = [{"role": "user", "content": "q"}]
     # effort 미지정 → reasoning_effort 키 없음 (하위 호환)
-    p0 = openai_payload("gpt-luna", "sys", msgs, 4000)
-    assert "reasoning_effort" not in p0
-    # effort 지정 → 매핑값 주입
-    p1 = openai_payload("gpt-luna", "sys", msgs, 4000, effort="높음")
-    assert p1["reasoning_effort"] == "high"
+    assert "reasoning_effort" not in openai_payload("gpt-luna", "sys", msgs, 4000)
+    # effort 지정 → 값 그대로 전달 (매핑 없음 — 플레이그라운드 값 직결)
+    p1 = openai_payload("gpt-luna", "sys", msgs, 4000, effort="xhigh")
+    assert p1["reasoning_effort"] == "xhigh"
 
 
 # ── OpenAI (v2026.07.12 — ChatGPT 5.6 Luna/Sol) ─────────────────────────

@@ -48,10 +48,15 @@
   검증은 머지 후 1회: `.\venv\Scripts\python.exe -X utf8 list_gemini_models.py`
   → ✅ 나오면 확정, ❌ 면 출력의 `gemini-3` 실제 ID 로 `ai_models.py` 의
   `gemini-flash` api_id 한 줄만 정정.
-- **추론 강도(reasoning effort) 선택 추가** (09_ask 🧠 응답 설정 펼침):
-  최소/낮음/표준(기본)/높음. OpenAI 는 reasoning_effort 직접 적용,
-  Claude 는 '높음'에서 확장 사고(thinking) 활성. **표준=현행 동작(무회귀)**.
-  Streamlit 재시작 후 gpt-luna/sol 로 '높음' 선택 → 답변 품질/속도 체감 확인.
+- **추론 강도(reasoning effort) — 실측 API 정합 (2026-07-19)**:
+  09_ask 🧠 응답 설정 = none/low/medium/high/xhigh 5단(기본 medium).
+  · OpenAI(gpt): reasoning_effort 직접(high 검증됨 / none·xhigh 미검증).
+  · Claude: 신식 thinking=adaptive + output_config.effort (구식 'enabled'가
+    400 거부 → 실측 정정). none=미주입(무회귀).
+  머지 후 검증: **Opus 4.8 로 'high'** 질문 → 정상이면 Claude 경로 확정.
+  gpt-luna 로 'none'/'xhigh' 도 눌러보고 오류 나면 그 단계만 회피.
+- ⏳ **미배선: OpenAI 'Reasoning mode(standard/pro)'** — 노력과 별개 노브.
+  API 필드 미상 → 플레이그라운드 '코드 보기(View code)' 스니펫 확보 후 배선 예정.
 
 ## 🔴 즉시 확인 (2026-07-19 후반 — 참모 격차 보수 머지, 사령관 PC)
 

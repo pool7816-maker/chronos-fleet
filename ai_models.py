@@ -54,33 +54,34 @@ ORDER = ["claude-opus-4-8", "claude-fable-5", "gemini-flash",
 
 
 # ══════════════════════════════════════════════
-# 추론 강도 (Reasoning effort) — v2026.07.19 (사령관 요청)
+# 추론 강도 (Reasoning effort) — v2026.07.19 (사령관 요청 + 실측 정정)
 # ──────────────────────────────────────────────
+# 실측(2026-07-19 사령관 PC):
+#   · OpenAI 플레이그라운드 노력 옵션 = none/low/medium/high/xhigh (5단, 'minimal' 아님).
+#   · Claude Opus 4.8 는 구식 thinking.type='enabled' 를 400 거부 →
+#     신식 `thinking.type='adaptive'` + `output_config.effort` 사용을 명시.
 # 공급자별 매핑 (단일 진실원천 — 3페이지 공용):
-#   OpenAI(gpt-*):   chat.completions 의 reasoning_effort 직접
-#                    (minimal/low/medium/high — GPT-5.x 추론 계열).
-#   Claude(claude-*): 확장 사고(extended thinking). '표준' 이하는 미사용(현행
-#                    동작 유지 — 무회귀), '높음' 에서만 thinking budget 활성.
+#   OpenAI(gpt-*):   chat.completions 의 reasoning_effort = 값 그대로.
+#   Claude(claude-*): thinking={type:adaptive} + output_config={effort: 값}
+#                     (none/None 이면 미주입 → 표준 추론, 무회귀).
 #   Gemini(flash):   동적 thinking 자동 — 효과 미적용(선택 무해, 표시만).
-# ⚠️ 실제 파라미터 수용 여부는 모델별로 다를 수 있다 — 오류는 응답에 그대로
-#    노출(parse_*_text)된다. '표준' 기본값은 현행과 동일해 회귀가 없다.
-REASONING_LEVELS = ["최소", "낮음", "표준", "높음"]     # 낮음 → 높음
-DEFAULT_REASONING = "표준"
-
-_OPENAI_EFFORT = {"최소": "minimal", "낮음": "low",
-                  "표준": "medium", "높음": "high"}
-# Claude 확장 사고 budget_tokens — 표준 이하 0(미사용), 높음만 활성
-_CLAUDE_THINK_BUDGET = {"최소": 0, "낮음": 0, "표준": 0, "높음": 10000}
+# ⚠️ none/xhigh 의 실 수용 여부는 모델별 상이 가능(high 는 검증됨) — 오류는
+#    응답에 그대로 노출. medium 기본값은 공급자 기본과 동일해 회귀가 없다.
+# ※ OpenAI 'Reasoning mode(standard/pro)' 는 노력과 별개 노브 — API 필드
+#    확정 후 배선 예정(플레이그라운드 '코드 보기'로 확인).
+REASONING_EFFORTS = ["none", "low", "medium", "high", "xhigh"]   # 낮음 → 높음
+DEFAULT_EFFORT = "medium"
 
 
-def openai_reasoning_effort(level: str) -> str:
-    """UI 추론 강도 → OpenAI reasoning_effort 값 (미지정 시 medium)."""
-    return _OPENAI_EFFORT.get(level, "medium")
+def claude_reasoning(effort: str | None) -> tuple[dict | None, dict | None]:
+    """UI 추론 강도 → Claude (thinking, output_config) 쌍.
 
-
-def claude_thinking_budget(level: str) -> int:
-    """UI 추론 강도 → Claude 확장 사고 budget_tokens (0=미사용, 현행 동작)."""
-    return int(_CLAUDE_THINK_BUDGET.get(level, 0))
+    실측 정정: 구식 thinking.type='enabled' 대신 신식 'adaptive' + output_config.
+    'none'/None 이면 (None, None) — 사고 미개입(표준·무회귀).
+    """
+    if not effort or effort == "none":
+        return None, None
+    return {"type": "adaptive"}, {"effort": effort}
 
 # ── 파생 매핑 (기존 페이지 변수명 호환) ─────────────────────────────
 MODEL_LABELS  = {k: AI_MODELS[k]["label"] for k in ORDER}
@@ -148,8 +149,8 @@ def openai_payload(model_key: str, system_prompt: str,
     """OpenAI chat.completions 페이로드 — system + multi-turn messages.
 
     messages: [{"role": "user"|"assistant", "content": str}, ...]
-    effort: UI 추론 강도(REASONING_LEVELS). 지정 시 reasoning_effort 주입.
-            None 이면 미주입(공급자 기본) — 하위 호환.
+    effort: 추론 강도(REASONING_EFFORTS 값 그대로 — none/low/medium/high/xhigh).
+            지정 시 reasoning_effort 주입, None 이면 미주입(공급자 기본).
     """
     payload = {
         "model": api_id(model_key),
@@ -158,7 +159,7 @@ def openai_payload(model_key: str, system_prompt: str,
                      + list(messages)),
     }
     if effort:
-        payload["reasoning_effort"] = openai_reasoning_effort(effort)
+        payload["reasoning_effort"] = effort
     return payload
 
 
