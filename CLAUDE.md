@@ -111,7 +111,7 @@ Co-Authored-By: Claude Opus 4.7 <noreply@anthropic.com>
 - `analyzers/market_review_reader.py` — Phase 11 G드라이브 멀티 PC reader
 - `pages/01_dashboard.py` — 메인 전황판 UI (5탭 + 4분면 + Annex D 4단계 패널 + 선행 좌표)
 - `pages/04_trades.py` — 매매달력 (2탭: 매매 입력 + 포트폴리오 현황 + 함대 시계열)
-- `pages/07_ai_analysis.py` — AI 분석 (Opus 4.8/Sonnet 4.6/Gemini + Layer 0/1 자동 컨텍스트, ai_models 사용)
+- `pages/07_ai_analysis.py` — AI 분석 (Opus 4.8/Fable 5/Gemini 3.6/ChatGPT + Layer 0/1 자동 컨텍스트, ai_models 사용)
 - `pages/08_review_journal.py` — Phase 11 (투자일지 + 리뷰결산)
 - `pages/09_ask.py` — **Phase 12-⑧ 신규 💬 AI 참모 chat-style** (multi-turn + 일지 자동 컨텍스트, _JOURNAL_CAP 전문 포함)
 - `collect_all.py` — 매일 09/15 KST 자동 수집 + VIX_TERM_RATIO + period_snapshot + portfolio_daily_state + period_document + early_warning_log UPSERT

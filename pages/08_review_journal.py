@@ -344,7 +344,7 @@ def _run_ai_review(period_type: str, period_key: str,
             return data["content"][0].get("text", "(빈 응답)")
         return f"(빈 응답) — raw: {data}"
     except requests.exceptions.Timeout:
-        return "⚠️ API 타임아웃 (120초). Sonnet 4.6 또는 Gemini Flash 재시도 권장."
+        return "⚠️ API 타임아웃 (120초). Fable 5 또는 Gemini Flash 재시도 권장."
     except requests.exceptions.HTTPError as e:
         try:
             err = e.response.json()

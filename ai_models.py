@@ -20,20 +20,20 @@ AI_MODELS = {
         "api_id":   "claude-opus-4-8",        # v2026.05.30 — Opus 4.8 업데이트 (실 API 200 확인)
         "label":    "🧬 Claude Opus 4.8 (최고 정밀 ★추천)",
     },
-    "claude-sonnet-4-6": {
+    "claude-fable-5": {
         "provider": "anthropic",
-        "api_id":   "claude-sonnet-4-6",
-        "label":    "🧠 Claude Sonnet 4.6 (균형 / 빠름)",
+        "api_id":   "claude-fable-5",         # v2026.07.19 — Fable 5 (Claude 5 계열, 사령관 요청)
+        "label":    "🎭 Claude Fable 5 (Claude 5 계열)",
     },
     "gemini-flash": {
         "provider": "gemini",
-        "api_id":   "gemini-3.5-flash",          # v2026.05.27 정식 출시 (2026-05-20)
-        "label":    "✨ Gemini 3.5 Flash (빠름 / 저비용)",
+        "api_id":   "gemini-3.6-flash",          # v2026.07.19 최신화 (사령관 요청) — ⚠️ 스모크 검증 대기
+        "label":    "✨ Gemini 3.6 Flash (빠름 / 저비용)",
     },
     "gemini-pro": {
         "provider": "gemini",
-        "api_id":   "gemini-3.1-pro-preview",
-        "label":    "💎 Gemini 3.1 Pro (정확)",
+        "api_id":   "gemini-3.6-pro",            # v2026.07.19 최신화 — ⚠️ 스모크 검증 대기
+        "label":    "💎 Gemini 3.6 Pro (정확)",
     },
     # v2026.07.12 — ChatGPT 5.6 Luna/Sol (사령관 요청).
     # api_id 실 API 확인 완료 (2026-07-12 list_openai_models.py 스모크 —
@@ -52,7 +52,7 @@ AI_MODELS = {
 }
 
 # UI 셀렉트박스 표시 순서
-ORDER = ["claude-opus-4-8", "claude-sonnet-4-6", "gemini-flash", "gemini-pro",
+ORDER = ["claude-opus-4-8", "claude-fable-5", "gemini-flash", "gemini-pro",
          "gpt-luna", "gpt-sol"]
 
 # ── 파생 매핑 (기존 페이지 변수명 호환) ─────────────────────────────

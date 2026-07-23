@@ -6,8 +6,8 @@
 #
 # 목적:
 #   시스템이 알고 있는 모든 데이터(레짐/4분면/거품/함대/Layer 0·1/일지)를
-#   자동으로 컨텍스트에 주입하고, 사령관이 자유롭게 질문 → AI(Opus 4.7/
-#   Sonnet 4.6) 가 답변. Multi-turn 대화 + 대화 export.
+#   자동으로 컨텍스트에 주입하고, 사령관이 자유롭게 질문 → AI(Opus 4.8/
+#   Fable 5/Gemini/ChatGPT) 가 답변. Multi-turn 대화 + 대화 export.
 #
 # 예시 질문:
 #   "100만원으로 월적립 어느 종목 사면 되냐?"
@@ -830,7 +830,7 @@ def _call_claude_chat(messages: list, model: str,
             return data["content"][0].get("text", "(빈 응답)")
         return f"(빈 응답) — raw: {data}"
     except requests.exceptions.Timeout:
-        return "⚠️ API 타임아웃 (120초 초과). Opus 4.7 은 무거우니 Sonnet 4.6 도 시도해 보세요."
+        return "⚠️ API 타임아웃 (120초 초과). Opus 4.8 은 무거우니 Fable 5 나 Gemini Flash 도 시도해 보세요."
     except requests.exceptions.HTTPError as e:
         # API 모델 오류 (모델 ID 부정확 등) 진단 정보 노출
         try:

@@ -973,7 +973,7 @@ with tab2:
     # ── Sub 2: 심층 거시 검증 ─────────────────
     elif intel_mode == "🔭 심층 거시 검증":
         st.markdown("**8-Phase 레짐 검증 + 거시 시나리오 분석**")
-        st.caption("Sonnet 4.6 사용을 권장합니다.")
+        st.caption("Opus 4.8(정밀) 또는 Fable 5 사용을 권장합니다.")
 
         scenario = st.selectbox(
             "검증할 시나리오",
