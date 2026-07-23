@@ -18,17 +18,17 @@ AI_MODELS = {
     "claude-opus-4-8": {
         "provider": "anthropic",
         "api_id":   "claude-opus-4-8",        # v2026.05.30 — Opus 4.8 업데이트 (실 API 200 확인)
-        "label":    "🧬 Claude Opus 4.8 (최고 정밀 ★추천)",
+        "label":    "🧬 Claude Opus 4.8",     # v2026.07.19 라벨 정리 — 마케팅 수식 제거(GPT식 명칭만)
     },
     "claude-fable-5": {
         "provider": "anthropic",
         "api_id":   "claude-fable-5",         # v2026.07.19 — Fable 5 (Claude 5 계열, 사령관 요청)
-        "label":    "🎭 Claude Fable 5 (Claude 5 계열)",
+        "label":    "🎭 Claude Fable 5",
     },
     "gemini-flash": {
         "provider": "gemini",
         "api_id":   "gemini-3.6-flash",          # v2026.07.19 — 현재 Flash 만 제공(사령관 확인, Pro 미출시)
-        "label":    "✨ Gemini 3.6 Flash (빠름 / 저비용)",
+        "label":    "✨ Gemini 3.6 Flash",
     },
     # v2026.07.19: Gemini 3.6 Pro 는 아직 미출시(사령관 확인) → 미등록.
     # 출시되면 위 flash 블록을 복제해 api_id 'gemini-3.6-pro' 한 줄로 등록.
@@ -39,12 +39,12 @@ AI_MODELS = {
     "gpt-luna": {
         "provider": "openai",
         "api_id":   "gpt-5.6-luna",
-        "label":    "🌙 ChatGPT 5.6 Luna (OpenAI)",
+        "label":    "🌙 ChatGPT 5.6 Luna",
     },
     "gpt-sol": {
         "provider": "openai",
         "api_id":   "gpt-5.6-sol",
-        "label":    "☀️ ChatGPT 5.6 Sol (OpenAI)",
+        "label":    "☀️ ChatGPT 5.6 Sol",
     },
 }
 
