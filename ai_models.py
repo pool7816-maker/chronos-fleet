@@ -27,14 +27,11 @@ AI_MODELS = {
     },
     "gemini-flash": {
         "provider": "gemini",
-        "api_id":   "gemini-3.6-flash",          # v2026.07.19 최신화 (사령관 요청) — ⚠️ 스모크 검증 대기
+        "api_id":   "gemini-3.6-flash",          # v2026.07.19 — 현재 Flash 만 제공(사령관 확인, Pro 미출시)
         "label":    "✨ Gemini 3.6 Flash (빠름 / 저비용)",
     },
-    "gemini-pro": {
-        "provider": "gemini",
-        "api_id":   "gemini-3.6-pro",            # v2026.07.19 최신화 — ⚠️ 스모크 검증 대기
-        "label":    "💎 Gemini 3.6 Pro (정확)",
-    },
+    # v2026.07.19: Gemini 3.6 Pro 는 아직 미출시(사령관 확인) → 미등록.
+    # 출시되면 위 flash 블록을 복제해 api_id 'gemini-3.6-pro' 한 줄로 등록.
     # v2026.07.12 — ChatGPT 5.6 Luna/Sol (사령관 요청).
     # api_id 실 API 확인 완료 (2026-07-12 list_openai_models.py 스모크 —
     # /v1/models 존재 ✅✅). 같은 계열로 gpt-5.6-terra 도 계정에 존재 (미등록).
@@ -52,8 +49,38 @@ AI_MODELS = {
 }
 
 # UI 셀렉트박스 표시 순서
-ORDER = ["claude-opus-4-8", "claude-fable-5", "gemini-flash", "gemini-pro",
+ORDER = ["claude-opus-4-8", "claude-fable-5", "gemini-flash",
          "gpt-luna", "gpt-sol"]
+
+
+# ══════════════════════════════════════════════
+# 추론 강도 (Reasoning effort) — v2026.07.19 (사령관 요청)
+# ──────────────────────────────────────────────
+# 공급자별 매핑 (단일 진실원천 — 3페이지 공용):
+#   OpenAI(gpt-*):   chat.completions 의 reasoning_effort 직접
+#                    (minimal/low/medium/high — GPT-5.x 추론 계열).
+#   Claude(claude-*): 확장 사고(extended thinking). '표준' 이하는 미사용(현행
+#                    동작 유지 — 무회귀), '높음' 에서만 thinking budget 활성.
+#   Gemini(flash):   동적 thinking 자동 — 효과 미적용(선택 무해, 표시만).
+# ⚠️ 실제 파라미터 수용 여부는 모델별로 다를 수 있다 — 오류는 응답에 그대로
+#    노출(parse_*_text)된다. '표준' 기본값은 현행과 동일해 회귀가 없다.
+REASONING_LEVELS = ["최소", "낮음", "표준", "높음"]     # 낮음 → 높음
+DEFAULT_REASONING = "표준"
+
+_OPENAI_EFFORT = {"최소": "minimal", "낮음": "low",
+                  "표준": "medium", "높음": "high"}
+# Claude 확장 사고 budget_tokens — 표준 이하 0(미사용), 높음만 활성
+_CLAUDE_THINK_BUDGET = {"최소": 0, "낮음": 0, "표준": 0, "높음": 10000}
+
+
+def openai_reasoning_effort(level: str) -> str:
+    """UI 추론 강도 → OpenAI reasoning_effort 값 (미지정 시 medium)."""
+    return _OPENAI_EFFORT.get(level, "medium")
+
+
+def claude_thinking_budget(level: str) -> int:
+    """UI 추론 강도 → Claude 확장 사고 budget_tokens (0=미사용, 현행 동작)."""
+    return int(_CLAUDE_THINK_BUDGET.get(level, 0))
 
 # ── 파생 매핑 (기존 페이지 변수명 호환) ─────────────────────────────
 MODEL_LABELS  = {k: AI_MODELS[k]["label"] for k in ORDER}
@@ -116,17 +143,23 @@ OPENAI_CHAT_URL = "https://api.openai.com/v1/chat/completions"
 
 
 def openai_payload(model_key: str, system_prompt: str,
-                   messages: list, answer_tokens: int) -> dict:
+                   messages: list, answer_tokens: int,
+                   effort: str | None = None) -> dict:
     """OpenAI chat.completions 페이로드 — system + multi-turn messages.
 
     messages: [{"role": "user"|"assistant", "content": str}, ...]
+    effort: UI 추론 강도(REASONING_LEVELS). 지정 시 reasoning_effort 주입.
+            None 이면 미주입(공급자 기본) — 하위 호환.
     """
-    return {
+    payload = {
         "model": api_id(model_key),
         "max_completion_tokens": int(answer_tokens),
         "messages": ([{"role": "system", "content": system_prompt}]
                      + list(messages)),
     }
+    if effort:
+        payload["reasoning_effort"] = openai_reasoning_effort(effort)
+    return payload
 
 
 def parse_openai_text(resp_json: dict) -> str:

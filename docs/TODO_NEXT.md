@@ -41,16 +41,17 @@
 > **P24 S9 하니스**(`backtest_secular_bear.py` — 왕복 분쇄기 검증 + 최후탄창 3×2).
 > 설계서: docs/PHASE23·24·25_*_DESIGN.md (결재값 박제 완료). 376→534.
 
-## 🔴 즉시 확인 (2026-07-19 — AI 모델 최신화 스모크, 사령관 PC)
+## 🔴 즉시 확인 (2026-07-19 — AI 모델 최신화 + 추론 강도, 사령관 PC)
 
 - Claude Fable 5(`claude-fable-5`)·Opus 4.8 는 실 ID 확실 → 즉시 사용 가능.
-- **Gemini 3.6 는 api_id 검증 대기** — 머지 후 1회 실행:
-  ```
-  .\venv\Scripts\python.exe -X utf8 list_gemini_models.py
-  ```
-  - ✅✅ 나오면 확정. ❌ 나오면 출력의 `gemini-3` 실제 ID 목록에서 정확한
-    문자열 확인 → `ai_models.py` 의 `gemini-flash`/`gemini-pro` api_id 두 줄만
-    정정 → Streamlit 재시작(3페이지 자동 반영). (gpt-luna/sol 스모크와 동일 절차)
+- **Gemini 는 Flash 만 등록**(3.6 Pro 미출시 — 사령관 확인). Flash api_id
+  검증은 머지 후 1회: `.\venv\Scripts\python.exe -X utf8 list_gemini_models.py`
+  → ✅ 나오면 확정, ❌ 면 출력의 `gemini-3` 실제 ID 로 `ai_models.py` 의
+  `gemini-flash` api_id 한 줄만 정정.
+- **추론 강도(reasoning effort) 선택 추가** (09_ask 🧠 응답 설정 펼침):
+  최소/낮음/표준(기본)/높음. OpenAI 는 reasoning_effort 직접 적용,
+  Claude 는 '높음'에서 확장 사고(thinking) 활성. **표준=현행 동작(무회귀)**.
+  Streamlit 재시작 후 gpt-luna/sol 로 '높음' 선택 → 답변 품질/속도 체감 확인.
 
 ## 🔴 즉시 확인 (2026-07-19 후반 — 참모 격차 보수 머지, 사령관 PC)
 

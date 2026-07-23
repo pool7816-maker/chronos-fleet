@@ -56,6 +56,9 @@ from ai_models import (
     parse_gemini_text as _parse_gemini,
     openai_payload as _openai_payload,
     parse_openai_text as _parse_openai,
+    REASONING_LEVELS as _REASONING_LEVELS,
+    DEFAULT_REASONING as _DEFAULT_REASONING,
+    claude_thinking_budget as _claude_think_budget,
 )
 
 # 컨텍스트 총예산 (v2026.07.16) — Claude 입력 한도(200K 토큰) 방어.
@@ -734,8 +737,9 @@ SYSTEM_PROMPT = """당신은 크로노스 함대 투자 시스템의 AI 참모�
 
 
 def _call_gemini_chat(messages: list, model: str,
-                       max_tokens: int = 8000) -> str:
-    """Gemini API multi-turn 호출."""
+                       max_tokens: int = 8000,
+                       effort: str | None = None) -> str:
+    """Gemini API multi-turn 호출 (effort 는 Flash 동적 thinking 자동 — 미적용)."""
     api_key = get_gemini_key()
     if not api_key:
         return "❌ GEMINI_API_KEY 가 secrets.json 에 없습니다."
@@ -764,8 +768,12 @@ def _call_gemini_chat(messages: list, model: str,
 
 
 def _call_openai_chat(messages: list, model: str,
-                       max_tokens: int = 8000) -> str:
-    """OpenAI API multi-turn 호출 (v2026.07.12 — ChatGPT 5.6 Luna/Sol)."""
+                       max_tokens: int = 8000,
+                       effort: str | None = None) -> str:
+    """OpenAI API multi-turn 호출 (v2026.07.12 — ChatGPT 5.6 Luna/Sol).
+
+    effort: 추론 강도 → reasoning_effort(minimal/low/medium/high) 주입.
+    """
     api_key = get_openai_key()
     if not api_key:
         return "❌ OPENAI_API_KEY 가 secrets.json 에 없습니다."
@@ -775,7 +783,8 @@ def _call_openai_chat(messages: list, model: str,
             _OPENAI_URL,
             headers={"Authorization": f"Bearer {api_key}",
                      "content-type": "application/json"},
-            json=_openai_payload(model, SYSTEM_PROMPT, messages, max_tokens),
+            json=_openai_payload(model, SYSTEM_PROMPT, messages, max_tokens,
+                                 effort=effort),
             timeout=120,
         )
         # 4xx 도 본문에 error.message 가 오므로 raise 전에 파싱 시도
@@ -792,14 +801,18 @@ def _call_openai_chat(messages: list, model: str,
 
 
 def _call_claude_chat(messages: list, model: str,
-                       max_tokens: int = 8000) -> str:
+                       max_tokens: int = 8000,
+                       effort: str | None = None) -> str:
     """
     AI multi-turn 호출 — Claude / Gemini / OpenAI 모델 자동 분기.
+
+    effort: 추론 강도. Claude 는 '높음'에서만 확장 사고(thinking) 활성 —
+            표준 이하는 현행 동작(무회귀).
     """
     if model in _GEMINI_MODELS:
-        return _call_gemini_chat(messages, model, max_tokens)
+        return _call_gemini_chat(messages, model, max_tokens, effort)
     if model in _OPENAI_MODELS:
-        return _call_openai_chat(messages, model, max_tokens)
+        return _call_openai_chat(messages, model, max_tokens, effort)
 
     # Claude (Anthropic API)
     api_key = get_anthropic_key()
@@ -818,6 +831,11 @@ def _call_claude_chat(messages: list, model: str,
             "system":     SYSTEM_PROMPT,
             "messages":   messages,
         }
+        # 확장 사고(extended thinking) — '높음'만 활성. budget < max_tokens 보장.
+        _budget = _claude_think_budget(effort or "")
+        if _budget > 0:
+            payload["max_tokens"] = max(max_tokens, _budget + 4000)
+            payload["thinking"] = {"type": "enabled", "budget_tokens": _budget}
         resp = requests.post(
             "https://api.anthropic.com/v1/messages",
             headers=headers,
@@ -826,8 +844,11 @@ def _call_claude_chat(messages: list, model: str,
         )
         resp.raise_for_status()
         data = resp.json()
-        if data.get("content") and len(data["content"]) > 0:
-            return data["content"][0].get("text", "(빈 응답)")
+        # 확장 사고 시 content[0] 은 thinking 블록 → type=='text' 블록을 찾는다
+        # (표준 응답도 동일 경로로 안전 — content[0] 하드코딩 제거).
+        for _blk in (data.get("content") or []):
+            if _blk.get("type") == "text" and _blk.get("text"):
+                return _blk["text"]
         return f"(빈 응답) — raw: {data}"
     except requests.exceptions.Timeout:
         return "⚠️ API 타임아웃 (120초 초과). Opus 4.8 은 무거우니 Fable 5 나 Gemini Flash 도 시도해 보세요."
@@ -903,6 +924,29 @@ with ctrl_col3:
         st.session_state.ask_ctx_cached = None
         st.session_state.ask_ctx_meta = {}
         st.rerun()
+
+# ── 응답 설정 (추론 강도 · 최대 토큰) — v2026.07.19 ──
+with st.expander("🧠 응답 설정 — 추론 강도 · 최대 출력 토큰", expanded=False):
+    rc1, rc2 = st.columns([1, 1])
+    with rc1:
+        sel_effort = st.select_slider(
+            "추론 강도 (reasoning effort)",
+            options=_REASONING_LEVELS,
+            value=_DEFAULT_REASONING,
+            key="ask_effort",
+            help="OpenAI(gpt): reasoning_effort(minimal/low/medium/high) 직접 적용. "
+                 "Claude: '높음'에서만 확장 사고(thinking) 활성 — 그 외 표준(현행). "
+                 "Gemini Flash: 동적 thinking 자동(선택 무해). "
+                 "높을수록 느리고 비싸지만 복잡한 추론에 유리.")
+    with rc2:
+        sel_max_tokens = st.number_input(
+            "최대 출력 토큰", min_value=1000, max_value=32000,
+            value=8000, step=1000, key="ask_max_tokens",
+            help="응답 길이 상한. 추론 '높음'(확장 사고) 시 사고 예산+여유만큼 "
+                 "자동 상향.")
+    st.caption(
+        f"현재: 추론 강도 **{sel_effort}** · 최대 **{sel_max_tokens:,}토큰**  "
+        "— 기본 '표준'은 공급자 기본 추론(현행 동작)")
 
 # ── 일지·매매 세부 옵션 ──
 journal_opts: dict = {}
@@ -1069,7 +1113,9 @@ if user_q:
 
     with st.chat_message("assistant"):
         with st.spinner(f"🤖 {_available_models.get(sel_model, sel_model)} 분석 중..."):
-            reply = _call_claude_chat(api_messages, model=sel_model)
+            reply = _call_claude_chat(api_messages, model=sel_model,
+                                       max_tokens=sel_max_tokens,
+                                       effort=sel_effort)
         st.markdown(reply)
 
     st.session_state.ask_messages.append({"role": "assistant", "content": reply})

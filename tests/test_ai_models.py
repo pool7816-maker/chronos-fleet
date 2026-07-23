@@ -10,41 +10,69 @@ from ai_models import (
     api_id, is_gemini, is_openai, available_labels,
     gemini_generation_config, parse_gemini_text, GEMINI_THINKING_HEADROOM,
     openai_payload, parse_openai_text,
+    REASONING_LEVELS, DEFAULT_REASONING,
+    openai_reasoning_effort, claude_thinking_budget,
 )
 
 
 def test_api_ids_exact():
     assert api_id("claude-opus-4-8") == "claude-opus-4-8"   # claude: key==api_id
     assert api_id("claude-fable-5") == "claude-fable-5"      # v2026.07.19 Fable 5
-    # v2026.07.19 Gemini 3.6 — api_id 스모크 검증 대기 (실 ID 확정 시 함께 갱신)
+    # v2026.07.19 Gemini 3.6 — Flash 만 제공(사령관 확인), Pro 미출시
     assert api_id("gemini-flash") == "gemini-3.6-flash"
-    assert api_id("gemini-pro") == "gemini-3.6-pro"
 
 
 def test_gemini_classification():
-    assert is_gemini("gemini-flash") and is_gemini("gemini-pro")
+    assert is_gemini("gemini-flash")
     assert not is_gemini("claude-opus-4-8")
-    assert GEMINI_KEYS == {"gemini-flash", "gemini-pro"}
-    assert GEMINI_ID_MAP == {
-        "gemini-flash": "gemini-3.6-flash",
-        "gemini-pro":   "gemini-3.6-pro",
-    }
+    assert GEMINI_KEYS == {"gemini-flash"}          # Pro 미등록 (v2026.07.19)
+    assert GEMINI_ID_MAP == {"gemini-flash": "gemini-3.6-flash"}
 
 
 def test_available_labels_filter():
     both = available_labels(True, True)          # openai 기본 False — 하위 호환
     assert list(both.keys()) == [
-        "claude-opus-4-8", "claude-fable-5", "gemini-flash", "gemini-pro"]
+        "claude-opus-4-8", "claude-fable-5", "gemini-flash"]
     assert set(available_labels(True, False)) == {"claude-opus-4-8", "claude-fable-5"}
-    assert set(available_labels(False, True)) == {"gemini-flash", "gemini-pro"}
+    assert set(available_labels(False, True)) == {"gemini-flash"}
     assert available_labels(False, False) == {}
+
+
+# ── 추론 강도 (Reasoning effort) — v2026.07.19 ──────────────────────────
+
+def test_openai_reasoning_effort_mapping():
+    assert openai_reasoning_effort("최소") == "minimal"
+    assert openai_reasoning_effort("낮음") == "low"
+    assert openai_reasoning_effort("표준") == "medium"
+    assert openai_reasoning_effort("높음") == "high"
+    assert openai_reasoning_effort("알수없음") == "medium"   # 폴백
+    assert DEFAULT_REASONING in REASONING_LEVELS
+
+
+def test_claude_thinking_budget_high_only():
+    """표준 이하는 확장 사고 미사용(현행 무회귀), 높음만 활성."""
+    assert claude_thinking_budget("최소") == 0
+    assert claude_thinking_budget("낮음") == 0
+    assert claude_thinking_budget("표준") == 0
+    assert claude_thinking_budget("높음") > 0
+    assert claude_thinking_budget("") == 0
+
+
+def test_openai_payload_effort_injection():
+    msgs = [{"role": "user", "content": "q"}]
+    # effort 미지정 → reasoning_effort 키 없음 (하위 호환)
+    p0 = openai_payload("gpt-luna", "sys", msgs, 4000)
+    assert "reasoning_effort" not in p0
+    # effort 지정 → 매핑값 주입
+    p1 = openai_payload("gpt-luna", "sys", msgs, 4000, effort="높음")
+    assert p1["reasoning_effort"] == "high"
 
 
 # ── OpenAI (v2026.07.12 — ChatGPT 5.6 Luna/Sol) ─────────────────────────
 
 def test_openai_classification():
     assert is_openai("gpt-luna") and is_openai("gpt-sol")
-    assert not is_openai("claude-opus-4-8") and not is_openai("gemini-pro")
+    assert not is_openai("claude-opus-4-8") and not is_openai("gemini-flash")
     assert OPENAI_KEYS == {"gpt-luna", "gpt-sol"}
     assert set(OPENAI_ID_MAP) == {"gpt-luna", "gpt-sol"}
     # api_id 는 미검증 상태 — 실 ID 확정 시 이 핀도 함께 갱신 (레지스트리 계약)
