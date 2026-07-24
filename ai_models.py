@@ -223,6 +223,28 @@ WEB_SEARCH_TOOL_CLAUDE = {"type": "web_search_20250305", "name": "web_search"}
 WEB_SEARCH_TOOL_GEMINI = {"google_search": {}}
 
 
+def rate_limit_wait_seconds(resp_json: dict) -> float | None:
+    """공급자 응답이 rate limit 이면 권장 대기 초, 아니면 None (자동 재시도용).
+
+    OpenAI: error.type=='rate_limit_exceeded' 또는 message 에 'Rate limit' +
+            'try again in Xs'. Gemini/Claude: RESOURCE_EXHAUSTED/rate_limit_error.
+    메시지에서 초를 파싱하면 그 값(+여유), 없으면 기본 5초. 상한 20초.
+    """
+    import re
+    if not isinstance(resp_json, dict):
+        return None
+    err = resp_json.get("error") or {}
+    etype = str(err.get("type") or err.get("status") or "")
+    msg = str(err.get("message") or "")
+    hit = ("rate_limit" in etype.lower() or "RESOURCE_EXHAUSTED" in etype
+           or "Rate limit" in msg or "rate limit" in msg.lower())
+    if not hit:
+        return None
+    m = re.search(r"try again in ([\d.]+)\s*s", msg)
+    wait = (float(m.group(1)) + 0.5) if m else 5.0
+    return min(wait, 20.0)
+
+
 def web_sources_footnote(pairs: list) -> str:
     """(url, title) 목록 → '🌐 외부 출처' 각주 (URL 중복 제거·순서 보존).
 
@@ -288,6 +310,10 @@ def parse_responses_text(resp_json: dict) -> str:
         return "⚠️ OpenAI(responses) 응답 형식 오류"
     err = (resp_json.get("error") or {}).get("message")
     if err:
+        if rate_limit_wait_seconds(resp_json) is not None:
+            return (f"⚠️ OpenAI 속도 제한(분당 토큰 TPM 초과): {err}\n"
+                    "→ 자동 1회 재시도 후에도 지속 — 잠시 후 다시 묻거나, "
+                    "최대 출력 토큰·추론 강도·웹검색을 낮춰 요청 크기를 줄이세요.")
         return (f"⚠️ OpenAI 오류: {err}\n"
                 "(모델 ID/파라미터 오류라면 ai_models.py 의 gpt-* api_id·reasoning "
                 "필드 확인 — python -X utf8 list_openai_models.py)")

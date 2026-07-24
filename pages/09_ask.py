@@ -65,6 +65,7 @@ from ai_models import (
     WEB_SEARCH_TOOL_CLAUDE as _WEB_TOOL_CLAUDE,
     WEB_SEARCH_TOOL_GEMINI as _WEB_TOOL_GEMINI,
     web_sources_footnote as _web_footnote,
+    rate_limit_wait_seconds as _rate_limit_wait,
 )
 
 # 컨텍스트 총예산 (v2026.07.16) — Claude 입력 한도(200K 토큰) 방어.
@@ -787,10 +788,19 @@ def _call_gemini_chat(messages: list, model: str,
         }
         if web_search:                          # Google Search grounding (옵트인)
             payload["tools"] = [_WEB_TOOL_GEMINI]
-        resp = requests.post(url, json=payload,
-                             timeout=240 if web_search else 120)
-        resp.raise_for_status()
-        return _parse_gemini(resp.json())
+        import time
+        for _attempt in range(2):               # rate limit 시 1회 자동 재시도
+            resp = requests.post(url, json=payload,
+                                 timeout=240 if web_search else 120)
+            try:
+                data = resp.json()
+            except ValueError:
+                return f"⚠️ Gemini 응답 파싱 실패 (HTTP {resp.status_code})"
+            _wait = _rate_limit_wait(data)
+            if _wait is not None and _attempt == 0:
+                time.sleep(_wait)
+                continue
+            return _parse_gemini(data)          # 오류 dict 도 _parse_gemini 가 표면화
     except requests.exceptions.Timeout:
         return "⚠️ Gemini API 타임아웃."
     except Exception as e:
@@ -814,25 +824,30 @@ def _call_openai_chat(messages: list, model: str,
     sys_prompt = SYSTEM_PROMPT + (WEB_SEARCH_ADDENDUM if web_search else "")
     # 웹검색 시 검색+추론 왕복이 길어 타임아웃 여유 확대
     _timeout = 240 if web_search else 120
+    payload = _openai_payload(model, sys_prompt, messages, max_tokens,
+                              effort=effort, mode=mode, web_search=web_search)
     try:
-        import requests
-        resp = requests.post(
-            _OPENAI_URL,
-            headers={"Authorization": f"Bearer {api_key}",
-                     "content-type": "application/json"},
-            json=_openai_payload(model, sys_prompt, messages, max_tokens,
-                                 effort=effort, mode=mode, web_search=web_search),
-            timeout=_timeout,
-        )
-        # 4xx 도 본문에 error.message 가 오므로 raise 전에 파싱 시도
-        try:
-            data = resp.json()
-        except ValueError:
-            resp.raise_for_status()
-            return "⚠️ OpenAI 응답 파싱 실패"
-        return _parse_openai(data)
+        import requests, time
+        for _attempt in range(2):                # rate limit 시 1회 자동 재시도
+            resp = requests.post(
+                _OPENAI_URL,
+                headers={"Authorization": f"Bearer {api_key}",
+                         "content-type": "application/json"},
+                json=payload, timeout=_timeout,
+            )
+            # 4xx 도 본문에 error.message 가 오므로 raise 전에 파싱 시도
+            try:
+                data = resp.json()
+            except ValueError:
+                resp.raise_for_status()
+                return "⚠️ OpenAI 응답 파싱 실패"
+            _wait = _rate_limit_wait(data)
+            if _wait is not None and _attempt == 0:
+                time.sleep(_wait)                # 권장 대기 후 1회 재시도
+                continue
+            return _parse_openai(data)
     except requests.exceptions.Timeout:
-        return "⚠️ OpenAI API 타임아웃 (120초 초과)."
+        return f"⚠️ OpenAI API 타임아웃 ({_timeout}초 초과)."
     except Exception as e:
         return f"❌ OpenAI API 호출 실패: {e}"
 
@@ -883,37 +898,39 @@ def _call_claude_chat(messages: list, model: str,
             payload["output_config"] = _out_cfg
         if web_search:                       # Anthropic 내장 web_search 도구(옵트인)
             payload["tools"] = [_WEB_TOOL_CLAUDE]
-        resp = requests.post(
-            "https://api.anthropic.com/v1/messages",
-            headers=headers,
-            json=payload,
-            timeout=240 if web_search else 120,
-        )
-        resp.raise_for_status()
-        data = resp.json()
-        # type=='text' 블록 결합(확장 사고 thinking·web_search 결과 블록 제외) +
-        # text 블록의 citations(웹 출처) 수집 → 각주.
-        _texts, _pairs = [], []
-        for _blk in (data.get("content") or []):
-            if _blk.get("type") == "text" and _blk.get("text"):
-                _texts.append(_blk["text"])
-                for _cit in (_blk.get("citations") or []):
-                    if _cit.get("url"):
-                        _pairs.append((_cit["url"], _cit.get("title")))
-        _joined = "\n".join(_texts).strip()
-        if _joined:
-            return _joined + _web_footnote(_pairs)
-        return f"(빈 응답) — raw: {data}"
+        import time
+        for _attempt in range(2):            # rate limit 시 1회 자동 재시도
+            resp = requests.post(
+                "https://api.anthropic.com/v1/messages",
+                headers=headers, json=payload,
+                timeout=240 if web_search else 120,
+            )
+            try:
+                data = resp.json()
+            except ValueError:
+                return f"⚠️ Claude 응답 파싱 실패 (HTTP {resp.status_code})"
+            _wait = _rate_limit_wait(data)
+            if _wait is not None and _attempt == 0:
+                time.sleep(_wait)
+                continue
+            _err = (data.get("error") or {}).get("message")
+            if _err:
+                return f"❌ Claude 오류: {_err}"
+            # type=='text' 블록 결합(확장 사고 thinking·web_search 결과 블록 제외)
+            # + text 블록의 citations(웹 출처) 수집 → 각주.
+            _texts, _pairs = [], []
+            for _blk in (data.get("content") or []):
+                if _blk.get("type") == "text" and _blk.get("text"):
+                    _texts.append(_blk["text"])
+                    for _cit in (_blk.get("citations") or []):
+                        if _cit.get("url"):
+                            _pairs.append((_cit["url"], _cit.get("title")))
+            _joined = "\n".join(_texts).strip()
+            if _joined:
+                return _joined + _web_footnote(_pairs)
+            return f"(빈 응답) — raw: {data}"
     except requests.exceptions.Timeout:
-        return "⚠️ API 타임아웃 (120초 초과). Opus 4.8 은 무거우니 Fable 5 나 Gemini Flash 도 시도해 보세요."
-    except requests.exceptions.HTTPError as e:
-        # API 모델 오류 (모델 ID 부정확 등) 진단 정보 노출
-        try:
-            err_detail = e.response.json()
-            return (f"❌ HTTP 오류 {e.response.status_code}: "
-                    f"{err_detail.get('error', {}).get('message', str(err_detail))}")
-        except Exception:
-            return f"❌ HTTP 오류: {e}"
+        return "⚠️ API 타임아웃. Opus 4.8 은 무거우니 Fable 5 나 Gemini Flash 도 시도해 보세요."
     except Exception as e:
         return f"❌ API 호출 실패: {e}"
 

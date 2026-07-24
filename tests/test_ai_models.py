@@ -14,6 +14,7 @@ from ai_models import (
     REASONING_MODES, DEFAULT_MODE, effective_max_tokens,
     openai_responses_payload, parse_responses_text,
     web_sources_footnote, WEB_SEARCH_TOOL_CLAUDE, WEB_SEARCH_TOOL_GEMINI,
+    rate_limit_wait_seconds,
 )
 
 
@@ -162,6 +163,25 @@ def test_web_sources_footnote_dedup_and_empty():
     assert fn.count("https://x.com") == 1
     assert "[https://y.com](https://y.com)" in fn             # title 폴백
     assert "시스템 판정 아님" in fn                            # 정보성 라벨
+
+
+def test_rate_limit_wait_detection():
+    """rate limit 감지 + 'try again in Xs' 파싱(+여유, 상한 20s), 아니면 None."""
+    oai = {"error": {"type": "rate_limit_exceeded",
+                     "message": "Rate limit reached ... try again in 6.121s."}}
+    w = rate_limit_wait_seconds(oai)
+    assert w is not None and abs(w - 6.621) < 0.01
+    gem = {"error": {"status": "RESOURCE_EXHAUSTED", "message": "quota"}}
+    assert rate_limit_wait_seconds(gem) == 5.0            # 초 미표기 → 기본 5
+    claude = {"error": {"type": "rate_limit_error", "message": "slow down"}}
+    assert rate_limit_wait_seconds(claude) == 5.0
+    # 상한 20초
+    assert rate_limit_wait_seconds(
+        {"error": {"type": "rate_limit_exceeded",
+                   "message": "try again in 99s"}}) == 20.0
+    # rate limit 아님 → None
+    assert rate_limit_wait_seconds({"error": {"message": "bad model"}}) is None
+    assert rate_limit_wait_seconds({"status": "completed"}) is None
 
 
 def test_web_tool_identifiers():
