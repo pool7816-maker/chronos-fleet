@@ -50,14 +50,17 @@ from ai_models import (
     GEMINI_KEYS as _GEMINI_MODELS,
     GEMINI_ID_MAP as _GEMINI_ID_MAP,
     OPENAI_KEYS as _OPENAI_MODELS,
-    OPENAI_CHAT_URL as _OPENAI_URL,
+    OPENAI_RESPONSES_URL as _OPENAI_URL,
     available_labels as _available_labels,
     gemini_generation_config as _gemini_gen_cfg,
     parse_gemini_text as _parse_gemini,
-    openai_payload as _openai_payload,
-    parse_openai_text as _parse_openai,
+    openai_responses_payload as _openai_payload,
+    parse_responses_text as _parse_openai,
     REASONING_EFFORTS as _REASONING_EFFORTS,
     DEFAULT_EFFORT as _DEFAULT_EFFORT,
+    REASONING_MODES as _REASONING_MODES,
+    DEFAULT_MODE as _DEFAULT_MODE,
+    effective_max_tokens as _eff_max_tokens,
     claude_reasoning as _claude_reasoning,
 )
 
@@ -738,8 +741,9 @@ SYSTEM_PROMPT = """당신은 크로노스 함대 투자 시스템의 AI 참모�
 
 def _call_gemini_chat(messages: list, model: str,
                        max_tokens: int = 8000,
-                       effort: str | None = None) -> str:
-    """Gemini API multi-turn 호출 (effort 는 Flash 동적 thinking 자동 — 미적용)."""
+                       effort: str | None = None,
+                       mode: str | None = None) -> str:
+    """Gemini API multi-turn 호출 (effort/mode 는 Flash 동적 자동 — 미적용)."""
     api_key = get_gemini_key()
     if not api_key:
         return "❌ GEMINI_API_KEY 가 secrets.json 에 없습니다."
@@ -769,10 +773,12 @@ def _call_gemini_chat(messages: list, model: str,
 
 def _call_openai_chat(messages: list, model: str,
                        max_tokens: int = 8000,
-                       effort: str | None = None) -> str:
-    """OpenAI API multi-turn 호출 (v2026.07.12 — ChatGPT 5.6 Luna/Sol).
+                       effort: str | None = None,
+                       mode: str | None = None) -> str:
+    """OpenAI Responses API multi-turn 호출 (v2026.07.19 — reasoning.effort+mode).
 
-    effort: 추론 강도 → reasoning_effort(minimal/low/medium/high) 주입.
+    effort: none/low/medium/high/xhigh → reasoning.effort.
+    mode:   standard/pro → reasoning.mode (Responses API 전용).
     """
     api_key = get_openai_key()
     if not api_key:
@@ -784,7 +790,7 @@ def _call_openai_chat(messages: list, model: str,
             headers={"Authorization": f"Bearer {api_key}",
                      "content-type": "application/json"},
             json=_openai_payload(model, SYSTEM_PROMPT, messages, max_tokens,
-                                 effort=effort),
+                                 effort=effort, mode=mode),
             timeout=120,
         )
         # 4xx 도 본문에 error.message 가 오므로 raise 전에 파싱 시도
@@ -802,17 +808,20 @@ def _call_openai_chat(messages: list, model: str,
 
 def _call_claude_chat(messages: list, model: str,
                        max_tokens: int = 8000,
-                       effort: str | None = None) -> str:
+                       effort: str | None = None,
+                       mode: str | None = None) -> str:
     """
     AI multi-turn 호출 — Claude / Gemini / OpenAI 모델 자동 분기.
 
-    effort: 추론 강도. Claude 는 '높음'에서만 확장 사고(thinking) 활성 —
-            표준 이하는 현행 동작(무회귀).
+    effort: 추론 강도(none~xhigh). Claude 는 none 외에 확장 사고(adaptive) 활성.
+    mode:   OpenAI reasoning.mode(standard/pro) — Claude/Gemini 무관.
+    max_tokens: 강도별 자동 상향 적용(추론 토큰이 답변과 예산 공유하므로).
     """
+    max_tokens = _eff_max_tokens(max_tokens, effort)   # 자동 상향(캡 — 낭비 없음)
     if model in _GEMINI_MODELS:
-        return _call_gemini_chat(messages, model, max_tokens, effort)
+        return _call_gemini_chat(messages, model, max_tokens, effort, mode)
     if model in _OPENAI_MODELS:
-        return _call_openai_chat(messages, model, max_tokens, effort)
+        return _call_openai_chat(messages, model, max_tokens, effort, mode)
 
     # Claude (Anthropic API)
     api_key = get_anthropic_key()
@@ -926,9 +935,9 @@ with ctrl_col3:
         st.session_state.ask_ctx_meta = {}
         st.rerun()
 
-# ── 응답 설정 (추론 강도 · 최대 토큰) — v2026.07.19 (실측 API 정합) ──
-with st.expander("🧠 응답 설정 — 추론 강도 · 최대 출력 토큰", expanded=False):
-    rc1, rc2 = st.columns([1, 1])
+# ── 응답 설정 (추론 강도·모드·최대 토큰) — v2026.07.19 (Responses API 정합) ──
+with st.expander("🧠 응답 설정 — 추론 강도·모드 · 최대 출력 토큰", expanded=False):
+    rc1, rc2, rc3 = st.columns([2, 1, 1])
     with rc1:
         sel_effort = st.select_slider(
             "추론 강도 (reasoning effort)",
@@ -936,20 +945,27 @@ with st.expander("🧠 응답 설정 — 추론 강도 · 최대 출력 토큰",
             value=_DEFAULT_EFFORT,
             key="ask_effort",
             help="플레이그라운드와 동일한 5단(none/low/medium/high/xhigh). "
-                 "OpenAI(gpt): reasoning_effort 로 직접 적용. "
+                 "OpenAI(gpt): reasoning.effort 로 직접 적용. "
                  "Claude: none 외에는 신식 확장사고(thinking=adaptive + "
                  "output_config.effort). Gemini Flash: 동적 자동(선택 무해). "
                  "높을수록 느리고 비싸지만 복잡 추론에 유리. medium=공급자 기본.")
     with rc2:
+        sel_mode = st.selectbox(
+            "추론 모드", _REASONING_MODES,
+            index=_REASONING_MODES.index(_DEFAULT_MODE),
+            key="ask_mode",
+            help="OpenAI(gpt) 전용 reasoning.mode — pro 는 심층 병렬 추론. "
+                 "Claude/Gemini 는 무관(무시).")
+    with rc3:
         sel_max_tokens = st.number_input(
             "최대 출력 토큰", min_value=1000, max_value=32000,
-            value=8000, step=1000, key="ask_max_tokens",
-            help="응답 길이 상한. 추론 강도가 높으면 사고에 토큰을 더 쓰므로 "
-                 "답변이 짧아질 수 있어 함께 상향 권장.")
+            value=16000, step=1000, key="ask_max_tokens",
+            help="응답 길이 상한(캡 — 짧으면 다 안 씀, 낭비 없음). 추론 토큰이 "
+                 "이 예산을 답변과 공유 → high/xhigh 는 자동으로 24K/32K 하한 상향.")
     st.caption(
-        f"현재: 추론 강도 **{sel_effort}** · 최대 **{sel_max_tokens:,}토큰**  "
-        "— medium=공급자 기본 추론(현행). ⚠️ none/xhigh 는 모델별 미수용 시 "
-        "오류 표시(그 땐 다른 단계 사용).")
+        f"현재: 추론 **{sel_effort}** / 모드 **{sel_mode}** · 최대 "
+        f"**{sel_max_tokens:,}토큰**(강도별 자동 상향) — medium/standard=공급자 "
+        "기본. ⚠️ none/xhigh 는 모델별 미수용 시 오류 표시(그 땐 다른 단계).")
 
 # ── 일지·매매 세부 옵션 ──
 journal_opts: dict = {}
@@ -1118,7 +1134,7 @@ if user_q:
         with st.spinner(f"🤖 {_available_models.get(sel_model, sel_model)} 분석 중..."):
             reply = _call_claude_chat(api_messages, model=sel_model,
                                        max_tokens=sel_max_tokens,
-                                       effort=sel_effort)
+                                       effort=sel_effort, mode=sel_mode)
         st.markdown(reply)
 
     st.session_state.ask_messages.append({"role": "assistant", "content": reply})

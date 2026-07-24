@@ -55,8 +55,14 @@
     400 거부 → 실측 정정). none=미주입(무회귀).
   머지 후 검증: **Opus 4.8 로 'high'** 질문 → 정상이면 Claude 경로 확정.
   gpt-luna 로 'none'/'xhigh' 도 눌러보고 오류 나면 그 단계만 회피.
-- ⏳ **미배선: OpenAI 'Reasoning mode(standard/pro)'** — 노력과 별개 노브.
-  API 필드 미상 → 플레이그라운드 '코드 보기(View code)' 스니펫 확보 후 배선 예정.
+- ✅ **OpenAI 'Reasoning mode(standard/pro)' 배선 완료** (2026-07-19 — '코드 보기'
+  실측): gpt-5.6-* 는 **Responses API**(`/v1/responses`)를 쓰며 mode 는
+  `reasoning.mode` 로만 노출. 09_ask 를 Responses API 로 이관(chat.completions
+  →responses), 🧠 응답 설정에 '추론 모드' 셀렉트(standard/pro) 추가.
+  · 검증: gpt-luna/sol 로 모드 pro + effort high/xhigh 질문 → 정상이면 확정.
+  · 07/08 단발 호출은 chat.completions 유지(mode 불필요, 무회귀).
+- ✅ **최대 출력 토큰 기본 8000→16000 + 강도별 자동 상향**(high 24K/xhigh 32K).
+  캡이라 짧은 답변은 다 안 쓰므로 낭비 없음(사령관 지적 반영).
 
 ## 🔴 즉시 확인 (2026-07-19 후반 — 참모 격차 보수 머지, 사령관 PC)
 

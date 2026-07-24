@@ -67,10 +67,23 @@ ORDER = ["claude-opus-4-8", "claude-fable-5", "gemini-flash",
 #   Gemini(flash):   동적 thinking 자동 — 효과 미적용(선택 무해, 표시만).
 # ⚠️ none/xhigh 의 실 수용 여부는 모델별 상이 가능(high 는 검증됨) — 오류는
 #    응답에 그대로 노출. medium 기본값은 공급자 기본과 동일해 회귀가 없다.
-# ※ OpenAI 'Reasoning mode(standard/pro)' 는 노력과 별개 노브 — API 필드
-#    확정 후 배선 예정(플레이그라운드 '코드 보기'로 확인).
+# ※ OpenAI 'Reasoning mode(standard/pro)' 는 Responses API 의 reasoning.mode —
+#    사령관 '코드 보기' 실측(2026-07-19)으로 확정, openai_responses_payload 배선.
 REASONING_EFFORTS = ["none", "low", "medium", "high", "xhigh"]   # 낮음 → 높음
 DEFAULT_EFFORT = "medium"
+# OpenAI Responses API reasoning.mode (standard/pro) — gpt-* 전용, Claude/Gemini 무관.
+REASONING_MODES = ["standard", "pro"]
+DEFAULT_MODE = "standard"
+
+# 최대 출력 토큰 자동 상향 — 추론 토큰이 max 를 답변과 공유하므로, 강한
+# 추론일수록 여유 하한을 둔다(상한은 캡일 뿐 — 짧은 답변은 다 안 쓴다).
+_EFFORT_MIN_TOKENS = {"none": 0, "low": 0, "medium": 0,
+                      "high": 24000, "xhigh": 32000}
+
+
+def effective_max_tokens(user_max: int, effort: str | None) -> int:
+    """사용자 지정 상한과 강도별 하한 중 큰 값(자동 상향). 캡이라 낭비 없음."""
+    return max(int(user_max), _EFFORT_MIN_TOKENS.get(effort or "", 0))
 
 
 def claude_reasoning(effort: str | None) -> tuple[dict | None, dict | None]:
@@ -186,6 +199,81 @@ def parse_openai_text(resp_json: dict) -> str:
                 f"(finish_reason={choices[0].get('finish_reason')})")
     if choices[0].get("finish_reason") == "length":
         text += "\n\n…(출력이 토큰 한도에서 잘렸습니다 — 한도를 늘려 재시도)"
+    return text
+
+
+# ══════════════════════════════════════════════
+# OpenAI Responses API (v2026.07.19 — reasoning.mode 지원)
+# ──────────────────────────────────────────────
+# 사령관 '코드 보기' 실측: gpt-5.6-* 는 Responses API 를 쓰며 mode(standard/pro)
+# 는 reasoning.mode 로만 노출된다(chat.completions 엔 없음). 09_ask 전용 이관 —
+# 07/08 단발 호출은 chat.completions 유지(mode 불필요).
+#   요청: {model, instructions(system), input(messages), reasoning{effort,mode},
+#          max_output_tokens, store:false}
+#   응답: output[] 배열 — type=='message' → content[].type=='output_text'.text
+OPENAI_RESPONSES_URL = "https://api.openai.com/v1/responses"
+
+
+def openai_responses_payload(model_key: str, system_prompt: str,
+                             messages: list, answer_tokens: int,
+                             effort: str | None = None,
+                             mode: str | None = None) -> dict:
+    """OpenAI Responses API 페이로드 — reasoning.effort + reasoning.mode.
+
+    messages: [{"role": "user"|"assistant", "content": str}, ...] (input 직결).
+    effort: none/low/medium/high/xhigh (값 그대로) — 'none'/None 이면 미주입.
+    mode:   standard/pro — pro 만 명시 주입(standard 는 기본이라 생략 가능하나
+            명시해도 무해). Claude/Gemini 와 무관(gpt 전용).
+    store=false: OpenAI 서버 미보존(매 턴 전체 히스토리 전송 — 무상태).
+    """
+    payload = {
+        "model": api_id(model_key),
+        "instructions": system_prompt,
+        "input": list(messages),
+        "max_output_tokens": int(answer_tokens),
+        "store": False,
+    }
+    reasoning: dict = {}
+    if effort and effort != "none":
+        reasoning["effort"] = effort
+    if mode:
+        reasoning["mode"] = mode
+    if reasoning:
+        payload["reasoning"] = reasoning
+    return payload
+
+
+def parse_responses_text(resp_json: dict) -> str:
+    """OpenAI Responses API 응답에서 본문(output_text)을 안전 추출.
+
+    - output[] 에서 type=='message' 아이템의 output_text 파트 결합
+    - 오류/빈 응답/잘림(status='incomplete', reason='max_output_tokens') 처리
+    - reasoning 아이템은 자동 제외(본문 아님)
+    """
+    if not isinstance(resp_json, dict):
+        return "⚠️ OpenAI(responses) 응답 형식 오류"
+    err = (resp_json.get("error") or {}).get("message")
+    if err:
+        return (f"⚠️ OpenAI 오류: {err}\n"
+                "(모델 ID/파라미터 오류라면 ai_models.py 의 gpt-* api_id·reasoning "
+                "필드 확인 — python -X utf8 list_openai_models.py)")
+    texts = []
+    for item in (resp_json.get("output") or []):
+        if item.get("type") == "message":
+            for c in (item.get("content") or []):
+                if c.get("type") == "output_text" and c.get("text"):
+                    texts.append(c["text"])
+    text = "\n".join(texts).strip()
+    if not text:                                   # 일부 SDK 편의 필드 폴백
+        text = (resp_json.get("output_text") or "").strip()
+    if not text:
+        return (f"⚠️ OpenAI(responses) 빈 응답 "
+                f"(status={resp_json.get('status')})")
+    if resp_json.get("status") == "incomplete":
+        reason = (resp_json.get("incomplete_details") or {}).get("reason")
+        if reason == "max_output_tokens":
+            text += ("\n\n…(출력이 토큰 한도에서 잘렸습니다 — 최대 출력 토큰을 "
+                     "늘려 재시도)")
     return text
 
 

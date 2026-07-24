@@ -11,6 +11,8 @@ from ai_models import (
     gemini_generation_config, parse_gemini_text, GEMINI_THINKING_HEADROOM,
     openai_payload, parse_openai_text,
     REASONING_EFFORTS, DEFAULT_EFFORT, claude_reasoning,
+    REASONING_MODES, DEFAULT_MODE, effective_max_tokens,
+    openai_responses_payload, parse_responses_text,
 )
 
 
@@ -57,11 +59,74 @@ def test_claude_reasoning_adaptive_and_none():
 
 def test_openai_payload_effort_passthrough():
     msgs = [{"role": "user", "content": "q"}]
-    # effort 미지정 → reasoning_effort 키 없음 (하위 호환)
+    # effort 미지정 → reasoning_effort 키 없음 (하위 호환 — 07/08 chat.completions)
     assert "reasoning_effort" not in openai_payload("gpt-luna", "sys", msgs, 4000)
     # effort 지정 → 값 그대로 전달 (매핑 없음 — 플레이그라운드 값 직결)
     p1 = openai_payload("gpt-luna", "sys", msgs, 4000, effort="xhigh")
     assert p1["reasoning_effort"] == "xhigh"
+
+
+# ── OpenAI Responses API + mode + 자동 상향 (v2026.07.19 실측) ────────────
+
+def test_reasoning_modes():
+    assert REASONING_MODES == ["standard", "pro"]
+    assert DEFAULT_MODE == "standard" and DEFAULT_MODE in REASONING_MODES
+
+
+def test_effective_max_tokens_autoscale():
+    """캡 자동 상향: high/xhigh 는 하한 보장, 그 외는 사용자 값 유지."""
+    assert effective_max_tokens(8000, "medium") == 8000      # 유지
+    assert effective_max_tokens(8000, "high") == 24000       # 상향
+    assert effective_max_tokens(8000, "xhigh") == 32000      # 상향
+    assert effective_max_tokens(30000, "high") == 30000      # 사용자>하한이면 유지
+    assert effective_max_tokens(16000, None) == 16000
+    assert effective_max_tokens(16000, "none") == 16000
+
+
+def test_openai_responses_payload_structure():
+    """Responses API: instructions(system)+input(messages)+reasoning{effort,mode}."""
+    msgs = [{"role": "user", "content": "질문"},
+            {"role": "assistant", "content": "답"},
+            {"role": "user", "content": "재질문"}]
+    p = openai_responses_payload("gpt-luna", "시스템", msgs, 16000,
+                                  effort="high", mode="pro")
+    assert p["model"] == OPENAI_ID_MAP["gpt-luna"]
+    assert p["instructions"] == "시스템"
+    assert p["input"] == msgs                     # multi-turn 순서 보존
+    assert p["max_output_tokens"] == 16000
+    assert p["store"] is False
+    assert p["reasoning"] == {"effort": "high", "mode": "pro"}
+
+
+def test_openai_responses_payload_none_effort_omits():
+    """effort='none' → reasoning.effort 미주입 (mode 만 있으면 mode 만)."""
+    msgs = [{"role": "user", "content": "q"}]
+    p = openai_responses_payload("gpt-luna", "s", msgs, 8000,
+                                  effort="none", mode="standard")
+    assert p["reasoning"] == {"mode": "standard"}   # effort 없음
+    # effort/mode 둘 다 없으면 reasoning 키 자체 없음
+    p2 = openai_responses_payload("gpt-luna", "s", msgs, 8000)
+    assert "reasoning" not in p2
+
+
+def test_parse_responses_text_normal_and_incomplete():
+    ok = {"status": "completed", "output": [
+        {"type": "reasoning", "summary": []},
+        {"type": "message", "role": "assistant",
+         "content": [{"type": "output_text", "text": "분석 결과."}]}]}
+    assert parse_responses_text(ok) == "분석 결과."
+    trunc = {"status": "incomplete",
+             "incomplete_details": {"reason": "max_output_tokens"},
+             "output": [{"type": "message", "content": [
+                 {"type": "output_text", "text": "잘린 답"}]}]}
+    out = parse_responses_text(trunc)
+    assert out.startswith("잘린 답") and "잘렸" in out
+
+
+def test_parse_responses_text_error_and_empty():
+    e = parse_responses_text({"error": {"message": "unknown parameter mode"}})
+    assert "unknown parameter mode" in e and "api_id" in e
+    assert parse_responses_text({"status": "completed", "output": []}).startswith("⚠️")
 
 
 # ── OpenAI (v2026.07.12 — ChatGPT 5.6 Luna/Sol) ─────────────────────────
