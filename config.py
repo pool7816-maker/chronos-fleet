@@ -565,6 +565,19 @@ VOLUME_CONFIRM = {
     "hollow_z":  -0.5,   # z ≤ -0.5 → 🟡 거래량 공백 (가짜 돌파 주의)
 }
 
+# ── PHASE31: 위기 유형(CNC) 헤지 환경 판정 — 정보성, 격발 무연결 ────
+# 코요리 KIP-E16-A 제3축(디플레형 vs 인플레형 위기 → 장기채가 헤지냐 함정이냐).
+# 자동 트리거 3종(기수집 데이터)만 — 격발 승격은 독립 백테 + OOS 관문 후.
+# ⚠️ 대시보드 카드는 중복성 실측(직교율≥30%) 통과 후에만 배선
+#    (docs/PHASE31_CRISIS_NATURE_DESIGN.md 중복성 기준).
+CRISIS_NATURE = {
+    "change_window_bd": 21,     # ①③ MoM 변화율 관측 윈도(≈1개월 거래일)
+    "corr_window_bd":   63,     # ⑤ 금-실질금리 상관 윈도(≈3개월)
+    "gold_decouple_corr": 0.0,  # corr(GLD,DFII10) > 0 → 디커플 점등(정상은 음)
+    "inflationary_min_lights": 2,  # 3 자동 트리거 중 2+ → INFLATIONARY
+    "deflationary_max_lights": 0,  # 0 점등 → DEFLATIONARY (그 외 1 → MIXED)
+}
+
 # ──────────────────────────────────────────────
 # MDD 프로토콜 기준 (§2-D)
 # v4.1: level_alert(-15%) 경보 단계 신설

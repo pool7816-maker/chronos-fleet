@@ -2,6 +2,15 @@
 
 > 최종 갱신: 2026-07-19 후반 / 브랜치: `claude/investment-strategy-analysis-tudzkd` / 테스트: **654 passed**
 
+> **2026-07-25 진행** (PHASE31 — 코요리 KIP-E16-A 제3축 위기 유형 CNC):
+> 설계서 사전등록(`docs/PHASE31_CRISIS_NATURE_DESIGN.md` — 채택안+기각/보류+
+> 중복성 기준+DoD) → `analyzers/crisis_nature.py`(트리거 3종 국채·달러 동반하락/
+> 금리↑통화↓/금-실질금리 디커플 + 헤지 유효성 플래그, 순수·격발무연결) →
+> `backtest_crisis_nature.py`(중복성 실측+DoD, **사령관 PC 실행**). LTDC·구조CNC·
+> B-4·격발승격 기각/보류 박제. **대시보드 카드는 중복성 실측(직교율≥30%) 통과
+> 후에만.** 654→665. ⏳ **사령관 PC: `python -X utf8 backtest_crisis_nature.py`
+> 실행 → 직교율·DoD 결과 붙여넣기 → 카드 구현 or 기각 박제 결정.**
+
 > **2026-07-19 후반 완료** (인수인계 §52 박제 — AI 참모 모델·추론·웹검색):
 > 모델 최신화(Fable 5 추가/Sonnet 4.6 제거, Gemini 3.6 Flash·Pro 미출시,
 > 라벨 정리) → 추론 강도 5단(none~xhigh) + 모드(standard/pro, **OpenAI Responses

@@ -4953,6 +4953,43 @@ NFCI Leverage 12주 연속 >0 (Layer 0 유일 🔴) / 실현 인플레 뜨거움
   →웹검색(OpenAI)→웹검색3사→rate limit. 전부 master FF 반영.
 
 ---
+
+## §53. PHASE31 — 코요리 KIP-E16-A 제3축 위기 유형(CNC) (2026-07-25)
+
+> 계기: 코요리 연구실 KIP-E16-A(달리오 장기 부채 사이클 & 위기 유형). 대상:
+> 함대 듀레이션 노출(EDV 10% dur24 + RSSB 내부채권 + RSSY)에 "지금 채권이
+> 헤지냐 함정이냐" 명시 판정 부재. 설계 전문·기준 사전등록:
+> `docs/PHASE31_CRISIS_NATURE_DESIGN.md`. 성격: **정보성 — 신규 격발 룰 0.**
+
+### 53.1 사실 검증
+- 헤지 유효성 판정 코드 0건 = 진짜 격차 ✅ / 필요 데이터(DXY·TLT·GLD·DFII10·
+  TNX·MOVE) 전부 수집 중 ✅ / 단 "채권 리스크 무방비" 는 과장(§4-1 MOVE밴드·
+  §4-3·SEMI③·INFLATION_SPECIAL 암묵 커버) → **중복성 실측 대상**.
+- 제안 C-3 UUP 셀 오염 위험은 크로노스(함수 반환 SSOT)엔 해당 없음.
+
+### 53.2 채택 — CNC 빠른 트리거 (조건부·정보성)
+- `analyzers/crisis_nature.py`(순수·격발무연결): 자동 트리거 3종 —
+  ① 국채·달러 동반 하락(TLT·DXY MoM<0) / ③ 금리↑+통화↓(TNX↑·DXY↓) /
+  ⑤ 금-실질금리 디커플(corr(GLD,DFII10) 양전환). 제안 ②TIC·④YCC(월간/수동) 제외.
+- 점등 ≥2→INFLATIONARY(장기채 HEDGE_INVALID·금 ESSENTIAL) / 0→DEFLATIONARY
+  (HEDGE_VALID) / 1→MIXED. config `CRISIS_NATURE`(21bd/63bd corr/2점).
+
+### 53.3 중복성 실측 관문 (카드 前 — 사전 등록)
+- `backtest_crisis_nature.py`(사령관 PC): CNC INFLATIONARY 점등 vs §4-1 MOVE>115
+  **직교율** = 겹치지 않는 비율. **≥30% 채택(카드 구현) / <30% 기각 박제**(재라벨).
+- DoD 반증: 2008-03~12→DEFLATIONARY 우세 / 2022→INFLATIONARY·MIXED 우세로 갈리는가.
+- **대시보드 "🛡️ 장기채 헤지 환경" 1행 카드는 이 실측 통과 후에만 별도 커밋.**
+
+### 53.4 기각·보류 (박제)
+- 기각: CNC 격발 룰 승격(2점 백테 불가 — S9 전례) / 구조 CNC 5지표(미국 near-const).
+- 보류: LTDC 게이지(정책금리 제로 근접 시) / B-4 정책반응 딥바이 트리거(코어 고위험).
+
+### 53.5 파일·테스트
+- crisis_nature.py + backtest_crisis_nature.py + config CRISIS_NATURE + 임계표 등록.
+- test_crisis_nature.py(트리거 3종·분류 3계층·헤지 플래그·None안전·직교율). 654→**665**.
+- ⏳ 잔여: 사령관 PC 중복성 실측 실행 → 결과로 카드 구현 or 기각 박제.
+
+---
 *이 문서를 새 대화창에 첨부하면 바로 이어서 작업할 수 있습니다.*
 *GitHub: https://github.com/pool7816-maker/chronos-fleet*
 *v2026.06.16 — §39 추가: 인플레 축 21-④b 룰화(r −0.12→+0.85) + 고정 임계 적응형/재보정(SKEW_BRAKE 155/144·§4-2 150·B1 롤링분위수) + health_check 표류 자동감지 + 22-A STLFSI4 정보성(③ 골든보류 백테 기각) + 18-④ ICSA 폐기 + 22-B 노동복합 정보성(백테→단독룰화 부적합). pytest 263. §2 본문(§2-B/§4-2 SKEW 임계 2건) 교체는 사용자 직접 수행 — §39.8 참조.*

@@ -612,6 +612,17 @@
 | confirm_z | 1 |
 | hollow_z | -0.5 |
 
+## 위기 유형 CNC (PHASE31) — `CRISIS_NATURE`
+*장기채 헤지 환경 — 정보성, 카드는 중복성 실측 후*
+
+| 키 | 값 |
+|---|---|
+| change_window_bd | 21 |
+| corr_window_bd | 63 |
+| gold_decouple_corr | 0 |
+| inflationary_min_lights | 2 |
+| deflationary_max_lights | 0 |
+
 ## 8-Phase 레짐 타깃 (LAYER2) — `REGIME_PHASES`
 *정보성 — 반기 리뷰 (§22-D)*
 

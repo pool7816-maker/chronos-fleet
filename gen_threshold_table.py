@@ -100,6 +100,8 @@ REGISTRY = [
      "정보성 캡션 — 전시/기어 진행 중 침묵"),
     ("거래량 확인 (PHASE30-T2)",          "VOLUME_CONFIRM",
      "QQQ robust z 정보성 — 격발 승격은 백테 관문 후"),
+    ("위기 유형 CNC (PHASE31)",           "CRISIS_NATURE",
+     "장기채 헤지 환경 — 정보성, 카드는 중복성 실측 후"),
     ("8-Phase 레짐 타깃 (LAYER2)",       "REGIME_PHASES",
      "정보성 — 반기 리뷰 (§22-D)"),
 ]
