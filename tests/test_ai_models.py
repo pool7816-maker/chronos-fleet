@@ -129,6 +129,30 @@ def test_parse_responses_text_error_and_empty():
     assert parse_responses_text({"status": "completed", "output": []}).startswith("⚠️")
 
 
+def test_web_search_payload_optin():
+    """web_search=True 만 도구·include 주입 (기본 OFF — 무회귀)."""
+    msgs = [{"role": "user", "content": "어제 왜"}]
+    off = openai_responses_payload("gpt-luna", "s", msgs, 16000)
+    assert "tools" not in off and "include" not in off
+    on = openai_responses_payload("gpt-luna", "s", msgs, 16000, web_search=True)
+    assert on["tools"] == [{"type": "web_search"}]
+    assert "web_search_call.action.sources" in on["include"]
+
+
+def test_parse_responses_appends_url_citations():
+    """웹 출처(url_citation)를 '🌐 외부 출처' 각주로 부착 — 중복 제거."""
+    j = {"status": "completed", "output": [{"type": "message", "content": [
+        {"type": "output_text", "text": "본문.",
+         "annotations": [
+             {"type": "url_citation", "url": "https://a.com", "title": "A"},
+             {"type": "url_citation", "url": "https://a.com", "title": "A"},  # 중복
+             {"type": "url_citation", "url": "https://b.com", "title": "B"}]}]}]}
+    out = parse_responses_text(j)
+    assert out.startswith("본문.")
+    assert "🌐" in out and "외부 출처" in out
+    assert out.count("https://a.com") == 1 and "https://b.com" in out
+
+
 # ── OpenAI (v2026.07.12 — ChatGPT 5.6 Luna/Sol) ─────────────────────────
 
 def test_openai_classification():

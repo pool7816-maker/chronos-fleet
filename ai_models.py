@@ -217,13 +217,15 @@ OPENAI_RESPONSES_URL = "https://api.openai.com/v1/responses"
 def openai_responses_payload(model_key: str, system_prompt: str,
                              messages: list, answer_tokens: int,
                              effort: str | None = None,
-                             mode: str | None = None) -> dict:
-    """OpenAI Responses API 페이로드 — reasoning.effort + reasoning.mode.
+                             mode: str | None = None,
+                             web_search: bool = False) -> dict:
+    """OpenAI Responses API 페이로드 — reasoning.effort + reasoning.mode + 웹검색.
 
     messages: [{"role": "user"|"assistant", "content": str}, ...] (input 직결).
     effort: none/low/medium/high/xhigh (값 그대로) — 'none'/None 이면 미주입.
     mode:   standard/pro — pro 만 명시 주입(standard 는 기본이라 생략 가능하나
             명시해도 무해). Claude/Gemini 와 무관(gpt 전용).
+    web_search: True 면 내장 web_search 도구 활성(옵트인) + 출처 include.
     store=false: OpenAI 서버 미보존(매 턴 전체 히스토리 전송 — 무상태).
     """
     payload = {
@@ -240,6 +242,11 @@ def openai_responses_payload(model_key: str, system_prompt: str,
         reasoning["mode"] = mode
     if reasoning:
         payload["reasoning"] = reasoning
+    if web_search:
+        # Responses API 내장 도구 — 모델이 필요 시 자동 검색. 출처 인용은
+        # message.content 의 url_citation annotation 으로 반환(parse 가 각주화).
+        payload["tools"] = [{"type": "web_search"}]
+        payload["include"] = ["web_search_call.action.sources"]
     return payload
 
 
@@ -249,6 +256,7 @@ def parse_responses_text(resp_json: dict) -> str:
     - output[] 에서 type=='message' 아이템의 output_text 파트 결합
     - 오류/빈 응답/잘림(status='incomplete', reason='max_output_tokens') 처리
     - reasoning 아이템은 자동 제외(본문 아님)
+    - 웹 검색 시 url_citation annotation 을 '🌐 외부 출처' 각주로 부착(정보성)
     """
     if not isinstance(resp_json, dict):
         return "⚠️ OpenAI(responses) 응답 형식 오류"
@@ -258,11 +266,17 @@ def parse_responses_text(resp_json: dict) -> str:
                 "(모델 ID/파라미터 오류라면 ai_models.py 의 gpt-* api_id·reasoning "
                 "필드 확인 — python -X utf8 list_openai_models.py)")
     texts = []
+    sources: list[str] = []
     for item in (resp_json.get("output") or []):
         if item.get("type") == "message":
             for c in (item.get("content") or []):
                 if c.get("type") == "output_text" and c.get("text"):
                     texts.append(c["text"])
+                for ann in (c.get("annotations") or []):
+                    if ann.get("type") == "url_citation" and ann.get("url"):
+                        line = f"- [{ann.get('title') or ann['url']}]({ann['url']})"
+                        if line not in sources:
+                            sources.append(line)
     text = "\n".join(texts).strip()
     if not text:                                   # 일부 SDK 편의 필드 폴백
         text = (resp_json.get("output_text") or "").strip()
@@ -274,6 +288,9 @@ def parse_responses_text(resp_json: dict) -> str:
         if reason == "max_output_tokens":
             text += ("\n\n…(출력이 토큰 한도에서 잘렸습니다 — 최대 출력 토큰을 "
                      "늘려 재시도)")
+    if sources:
+        text += ("\n\n---\n🌐 **외부 출처 (웹 검색 — 정보성, 시스템 판정 아님)**\n"
+                 + "\n".join(sources))
     return text
 
 
