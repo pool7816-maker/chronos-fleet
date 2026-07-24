@@ -13,6 +13,7 @@ from ai_models import (
     REASONING_EFFORTS, DEFAULT_EFFORT, claude_reasoning,
     REASONING_MODES, DEFAULT_MODE, effective_max_tokens,
     openai_responses_payload, parse_responses_text,
+    web_sources_footnote, WEB_SEARCH_TOOL_CLAUDE, WEB_SEARCH_TOOL_GEMINI,
 )
 
 
@@ -151,6 +152,35 @@ def test_parse_responses_appends_url_citations():
     assert out.startswith("본문.")
     assert "🌐" in out and "외부 출처" in out
     assert out.count("https://a.com") == 1 and "https://b.com" in out
+
+
+def test_web_sources_footnote_dedup_and_empty():
+    assert web_sources_footnote([]) == ""                    # 출처 없으면 빈 문자열
+    fn = web_sources_footnote([("https://x.com", "X"),
+                               ("https://x.com", "X"),        # 중복
+                               ("https://y.com", None)])      # title 없음 → URL
+    assert fn.count("https://x.com") == 1
+    assert "[https://y.com](https://y.com)" in fn             # title 폴백
+    assert "시스템 판정 아님" in fn                            # 정보성 라벨
+
+
+def test_web_tool_identifiers():
+    """공급자별 도구 식별자 단일 수정점 (오류 시 여기만 정정)."""
+    assert WEB_SEARCH_TOOL_CLAUDE["name"] == "web_search"
+    assert WEB_SEARCH_TOOL_CLAUDE["type"].startswith("web_search_")
+    assert "google_search" in WEB_SEARCH_TOOL_GEMINI
+
+
+def test_parse_gemini_grounding_sources():
+    """Gemini groundingChunks → 🌐 외부 출처 각주."""
+    j = {"candidates": [{"finishReason": "STOP",
+          "content": {"parts": [{"text": "분석."}]},
+          "groundingMetadata": {"groundingChunks": [
+              {"web": {"uri": "https://n.com", "title": "뉴스"}},
+              {"web": {"uri": "https://n.com", "title": "뉴스"}}]}}]}   # 중복
+    out = parse_gemini_text(j)
+    assert out.startswith("분석.")
+    assert "🌐" in out and out.count("https://n.com") == 1
 
 
 # ── OpenAI (v2026.07.12 — ChatGPT 5.6 Luna/Sol) ─────────────────────────

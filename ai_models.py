@@ -214,6 +214,32 @@ def parse_openai_text(resp_json: dict) -> str:
 OPENAI_RESPONSES_URL = "https://api.openai.com/v1/responses"
 
 
+# ══════════════════════════════════════════════
+# 웹 검색 (옵트인) 공용 — 공급자별 도구 식별자 단일 수정점 (v2026.07.19)
+# ──────────────────────────────────────────────
+# ⚠️ 도구 식별자/버전은 공급자별로 다르고 갱신될 수 있다 — 오류 시 여기 한 곳만
+#    고치면 3페이지 반영. (OpenAI 는 openai_responses_payload 에서 직접 조립.)
+WEB_SEARCH_TOOL_CLAUDE = {"type": "web_search_20250305", "name": "web_search"}
+WEB_SEARCH_TOOL_GEMINI = {"google_search": {}}
+
+
+def web_sources_footnote(pairs: list) -> str:
+    """(url, title) 목록 → '🌐 외부 출처' 각주 (URL 중복 제거·순서 보존).
+
+    3공급자 파서 공용 — 웹=정보성·시스템 판정 아님을 라벨로 명시.
+    """
+    seen: set = set()
+    lines: list[str] = []
+    for url, title in pairs:
+        if url and url not in seen:
+            seen.add(url)
+            lines.append(f"- [{title or url}]({url})")
+    if not lines:
+        return ""
+    return ("\n\n---\n🌐 **외부 출처 (웹 검색 — 정보성, 시스템 판정 아님)**\n"
+            + "\n".join(lines))
+
+
 def openai_responses_payload(model_key: str, system_prompt: str,
                              messages: list, answer_tokens: int,
                              effort: str | None = None,
@@ -266,7 +292,7 @@ def parse_responses_text(resp_json: dict) -> str:
                 "(모델 ID/파라미터 오류라면 ai_models.py 의 gpt-* api_id·reasoning "
                 "필드 확인 — python -X utf8 list_openai_models.py)")
     texts = []
-    sources: list[str] = []
+    pairs: list = []
     for item in (resp_json.get("output") or []):
         if item.get("type") == "message":
             for c in (item.get("content") or []):
@@ -274,9 +300,7 @@ def parse_responses_text(resp_json: dict) -> str:
                     texts.append(c["text"])
                 for ann in (c.get("annotations") or []):
                     if ann.get("type") == "url_citation" and ann.get("url"):
-                        line = f"- [{ann.get('title') or ann['url']}]({ann['url']})"
-                        if line not in sources:
-                            sources.append(line)
+                        pairs.append((ann["url"], ann.get("title")))
     text = "\n".join(texts).strip()
     if not text:                                   # 일부 SDK 편의 필드 폴백
         text = (resp_json.get("output_text") or "").strip()
@@ -288,10 +312,7 @@ def parse_responses_text(resp_json: dict) -> str:
         if reason == "max_output_tokens":
             text += ("\n\n…(출력이 토큰 한도에서 잘렸습니다 — 최대 출력 토큰을 "
                      "늘려 재시도)")
-    if sources:
-        text += ("\n\n---\n🌐 **외부 출처 (웹 검색 — 정보성, 시스템 판정 아님)**\n"
-                 + "\n".join(sources))
-    return text
+    return text + web_sources_footnote(pairs)
 
 
 def parse_gemini_text(resp_json: dict) -> str:
@@ -300,6 +321,7 @@ def parse_gemini_text(resp_json: dict) -> str:
     - thought 파트 제외 + 모든 text 파트 결합
     - 안전차단/빈 응답/잘림(MAX_TOKENS) 을 사람이 읽을 메시지로 반환
     - parts[0] 만 읽던 기존 파싱의 취약점(KeyError/IndexError) 제거
+    - 웹 검색(google_search grounding) 시 groundingChunks 를 '🌐 외부 출처' 각주로
     """
     if not isinstance(resp_json, dict):
         return "⚠️ Gemini 응답 형식 오류"
@@ -321,4 +343,10 @@ def parse_gemini_text(resp_json: dict) -> str:
                 "토큰 한도를 늘리거나 다시 시도해주세요.")
     if finish == "MAX_TOKENS":
         text += "\n\n…(출력이 토큰 한도에서 잘렸습니다 — 한도를 늘려 재시도)"
-    return text
+    # 그라운딩(웹 검색) 출처 — groundingMetadata.groundingChunks[].web.{uri,title}
+    pairs = []
+    for ch in ((cand.get("groundingMetadata") or {}).get("groundingChunks") or []):
+        w = ch.get("web") or {}
+        if w.get("uri"):
+            pairs.append((w["uri"], w.get("title")))
+    return text + web_sources_footnote(pairs)

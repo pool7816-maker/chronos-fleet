@@ -62,6 +62,9 @@ from ai_models import (
     DEFAULT_MODE as _DEFAULT_MODE,
     effective_max_tokens as _eff_max_tokens,
     claude_reasoning as _claude_reasoning,
+    WEB_SEARCH_TOOL_CLAUDE as _WEB_TOOL_CLAUDE,
+    WEB_SEARCH_TOOL_GEMINI as _WEB_TOOL_GEMINI,
+    web_sources_footnote as _web_footnote,
 )
 
 # 컨텍스트 총예산 (v2026.07.16) — Claude 입력 한도(200K 토큰) 방어.
@@ -759,11 +762,15 @@ def _call_gemini_chat(messages: list, model: str,
                        effort: str | None = None,
                        mode: str | None = None,
                        web_search: bool = False) -> str:
-    """Gemini API multi-turn 호출 (effort/mode/web 은 현재 미적용 — gpt 전용)."""
+    """Gemini API multi-turn 호출 (effort/mode 는 Flash 동적 자동 — 미적용).
+
+    web_search: 옵트인 — google_search grounding 도구 + 외부정보 격리 규율.
+    """
     api_key = get_gemini_key()
     if not api_key:
         return "❌ GEMINI_API_KEY 가 secrets.json 에 없습니다."
     gmodel = _GEMINI_ID_MAP.get(model, model)
+    sys_prompt = SYSTEM_PROMPT + (WEB_SEARCH_ADDENDUM if web_search else "")
     try:
         import requests
         url = (f"https://generativelanguage.googleapis.com/v1beta/models/"
@@ -774,11 +781,14 @@ def _call_gemini_chat(messages: list, model: str,
             role = "user" if m["role"] == "user" else "model"
             contents.append({"role": role, "parts": [{"text": m["content"]}]})
         payload = {
-            "system_instruction": {"parts": [{"text": SYSTEM_PROMPT}]},
+            "system_instruction": {"parts": [{"text": sys_prompt}]},
             "contents": contents,
             "generationConfig": _gemini_gen_cfg(max_tokens),
         }
-        resp = requests.post(url, json=payload, timeout=120)
+        if web_search:                          # Google Search grounding (옵트인)
+            payload["tools"] = [_WEB_TOOL_GEMINI]
+        resp = requests.post(url, json=payload,
+                             timeout=240 if web_search else 120)
         resp.raise_for_status()
         return _parse_gemini(resp.json())
     except requests.exceptions.Timeout:
@@ -837,7 +847,7 @@ def _call_claude_chat(messages: list, model: str,
 
     effort: 추론 강도(none~xhigh). Claude 는 none 외에 확장 사고(adaptive) 활성.
     mode:   OpenAI reasoning.mode(standard/pro) — Claude/Gemini 무관.
-    web_search: OpenAI(gpt) 전용 옵트인 — Claude/Gemini 는 현재 미지원(무시).
+    web_search: 옵트인 — 3공급자 모두 지원(OpenAI/Claude/Gemini 각 내장 도구).
     max_tokens: 강도별 자동 상향 적용(추론 토큰이 답변과 예산 공유하므로).
     """
     max_tokens = _eff_max_tokens(max_tokens, effort)   # 자동 상향(캡 — 낭비 없음)
@@ -862,7 +872,7 @@ def _call_claude_chat(messages: list, model: str,
         payload = {
             "model":      model,
             "max_tokens": max_tokens,
-            "system":     SYSTEM_PROMPT,
+            "system":     SYSTEM_PROMPT + (WEB_SEARCH_ADDENDUM if web_search else ""),
             "messages":   messages,
         }
         # 추론 강도(신식 API) — thinking.adaptive + output_config.effort.
@@ -871,19 +881,28 @@ def _call_claude_chat(messages: list, model: str,
         if _think and _out_cfg:
             payload["thinking"] = _think
             payload["output_config"] = _out_cfg
+        if web_search:                       # Anthropic 내장 web_search 도구(옵트인)
+            payload["tools"] = [_WEB_TOOL_CLAUDE]
         resp = requests.post(
             "https://api.anthropic.com/v1/messages",
             headers=headers,
             json=payload,
-            timeout=120,
+            timeout=240 if web_search else 120,
         )
         resp.raise_for_status()
         data = resp.json()
-        # 확장 사고 시 content[0] 은 thinking 블록 → type=='text' 블록을 찾는다
-        # (표준 응답도 동일 경로로 안전 — content[0] 하드코딩 제거).
+        # type=='text' 블록 결합(확장 사고 thinking·web_search 결과 블록 제외) +
+        # text 블록의 citations(웹 출처) 수집 → 각주.
+        _texts, _pairs = [], []
         for _blk in (data.get("content") or []):
             if _blk.get("type") == "text" and _blk.get("text"):
-                return _blk["text"]
+                _texts.append(_blk["text"])
+                for _cit in (_blk.get("citations") or []):
+                    if _cit.get("url"):
+                        _pairs.append((_cit["url"], _cit.get("title")))
+        _joined = "\n".join(_texts).strip()
+        if _joined:
+            return _joined + _web_footnote(_pairs)
         return f"(빈 응답) — raw: {data}"
     except requests.exceptions.Timeout:
         return "⚠️ API 타임아웃 (120초 초과). Opus 4.8 은 무거우니 Fable 5 나 Gemini Flash 도 시도해 보세요."
@@ -990,16 +1009,16 @@ with st.expander("🧠 응답 설정 — 추론 강도·모드 · 최대 출력 
     with rc3:
         sel_web = st.checkbox(
             "🌐 웹 검색", value=False, key="ask_web",
-            help="옵트인(기본 OFF). 켜면 gpt(Luna/Sol)가 뉴스·최근 사건을 자동 "
-                 "검색. 웹 결과는 '🌐 외부 정보'로 격리 — 시스템 판정을 덮지 못함. "
-                 "현재 gpt 계열만 지원(Claude/Gemini 는 무시).")
+            help="옵트인(기본 OFF). 켜면 AI 가 뉴스·최근 사건을 자동 검색 "
+                 "(OpenAI web_search / Claude web_search / Gemini google_search). "
+                 "웹 결과는 '🌐 외부 정보'로 격리 — 시스템 판정을 덮지 못하고 "
+                 "출처 각주가 붙음.")
     st.caption(
         f"현재: 추론 **{sel_effort}** / 모드 **{sel_mode}** · 최대 "
         f"**{sel_max_tokens:,}토큰**(강도별 자동 상향)"
-        + ("  · 🌐 **웹 검색 ON** (외부 정보 격리 — 시스템=정본)" if sel_web else "")
+        + ("  · 🌐 **웹 검색 ON** (외부 정보 격리 — 시스템=정본, 출처 각주)"
+           if sel_web else "")
         + " — medium/standard=공급자 기본. ⚠️ none/xhigh 는 모델별 미수용 시 오류.")
-    if sel_web and (sel_model not in _OPENAI_MODELS):
-        st.caption("⚠️ 웹 검색은 현재 gpt(Luna/Sol)만 지원 — 지금 모델에선 무시됩니다.")
 
 # ── 일지·매매 세부 옵션 ──
 journal_opts: dict = {}

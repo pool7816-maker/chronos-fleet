@@ -63,11 +63,14 @@
   · 07/08 단발 호출은 chat.completions 유지(mode 불필요, 무회귀).
 - ✅ **최대 출력 토큰 기본 8000→16000 + 강도별 자동 상향**(high 24K/xhigh 32K).
   캡이라 짧은 답변은 다 안 쓰므로 낭비 없음(사령관 지적 반영).
-- ✅ **웹 검색 옵트인 토글**(🌐, 기본 OFF — 09_ask 응답 설정): gpt(Luna/Sol)
-  Responses API 내장 web_search 도구 활성 + 출처 각주(url_citation). **외부
-  정보 격리 규율**(SYSTEM_PROMPT 원칙 10 — 웹=narrative, 시스템 판정 못 덮음,
-  ⚖️ 병기, 출처 명시) — 일지 위계와 동일 원리. Claude/Gemini 는 현재 미지원(무시).
-  · 검증: gpt-luna + 🌐 ON + "어제 나스닥 왜 떨어졌나" → 출처 각주 달리면 확정.
+- ✅ **웹 검색 옵트인 토글**(🌐, 기본 OFF — 09_ask 응답 설정): **3공급자 전부**
+  내장 웹검색 — OpenAI web_search / Claude web_search / Gemini google_search.
+  출처 각주(공용 `web_sources_footnote` — url_citation/citations/groundingChunks).
+  **외부 정보 격리 규율**(SYSTEM_PROMPT 원칙 10 — 웹=narrative, 시스템 판정 못
+  덮음, ⚖️ 병기, 출처 명시) — 일지 위계와 동일 원리.
+  · 검증: 각 모델 + 🌐 ON + "어제 나스닥 왜 떨어졌나" → 출처 각주 달리면 확정.
+  · Claude 도구 타입은 `web_search_20250305` 로 추정 배선 — 오류 시 ai_models.py
+    `WEB_SEARCH_TOOL_CLAUDE` 한 줄 정정(2026 모델 버전 상이 가능).
   · 오염 방어 확인: 웹 정보가 QLD 상한/딥바이 등 시스템 수치를 안 덮는지 확인.
 
 ## 🔴 즉시 확인 (2026-07-19 후반 — 참모 격차 보수 머지, 사령관 PC)
