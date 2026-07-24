@@ -24,7 +24,8 @@
 > v2026.07.09 (2026-07-09): **전수 감사 + 실사용·상용 강건화 + 코요리 격차 이식 — 신규 격발 룰 0.** **감사**(`docs/SYSTEM_AUDIT_v2026.07.05.md`): A-1 FRED api_key 로그 노출 마스킹(보안) + A-2 LIMIT 정정 + A-3 극단 국면 judge 5종 핀 12개(버그 0 — 방법론 일치). **P27 실사용**(R1~R7): 현금 음수(미수) 크래시 수정 + exposure 클램프 제거 / 배당 leg_type='DIVIDEND' + §2-G 2,000만 소진율 카드 + 연도 자동 리셋 핀 / T+2·gross 캡션 / 분할·병합 감지 / US 휴장일 테이블. **P28 상용**(M1~M7): 텔레그램 판정 전환 푸시(notify.py — GAS 봇 보완, 토큰 노출 사고 → 재발급 절차) / 순유동성 NET_LIQUIDITY(단위 실측 정정) / reconcile_trades CSV 대사 / 이벤트 캘린더(FOMC 연 1회 기입 + 소진<60일 자동 리마인더 — 반자동 결재) — M5 COT/M6 중국/M7 어닝 비채택 종결 + **Phase 26(U8 ISA) 폐기**. **정비**: orphan 10종 삭제(PC_INDEX 원인 확정 — market_indicators 레거시, 정본 put_call_history) + cadence override + 임계표 달력 상수. **P29 코요리 Q2 리뷰 격차 이식**(`docs/PHASE29_REVIEW_GAP_DESIGN.md`): K0 RSSB 20% 유지 결재(코요리 −5%p 비준 미채택 — 위성 변동 사유, 근거는 자동 감시 이관) / K1 집행 원장(rule_attribution.executed 배선 — 미이행 overdue 빨간 배너 + lapsed 박제 + 집행률 표) / K2 상관 배선(미배선 CORR_RULES 활성 — RSSB 1Y 0.957 자동 적발 + 분기말 2연속 '축소 후보 자동 등재' + RSSY/QLD/AVUV 그룹 정정) / K3 인플레 실현·기대 분열 캡션(축 v2 불변) / K4 평시 탄약 하한(전시·기어 침묵) — 채택 불가 4건 박제(SKEW 145/멜트업 Top/제4축/기대 우선). **신규 §49 추가.** pytest 536→**601**.
 > v2026.07.16 (2026-07-16): **AI 참모 대개편 (참모 시리즈 ①~⑩) + ChatGPT 5.6 Luna/Sol.** **일지 참조 신뢰화**: 참조 자료 사전 미리보기(🔍)+사후 주입 상세(📄 섹션 구성/출처/전문 뷰어/다운로드) / 사령관 드라이브 재편 대응(연도 폴더 YYYY/YYYY.MM 배치 + 언더스코어 파일명 + 분기 실파일명 — **코요리 분기·주간 리뷰 자동 편입**) / 늦은 마운트 자기 치유(is_available 재탐색) / 절단 head-only→**머리 60%+결론부 40% 보존**(코요리 리뷰는 결론이 말미 — 유실 방지) + 상한 실측 재보정(주간 16K→28K 등). **방법론 주입**: METHODOLOGY_DIGEST(구조·의도, 수치 배제)+THRESHOLDS(수치 정본) 2층 — 문서-코드 표류 차단. 임계표 특수 표 2종(자산 밴드/거품 Z→QLD 상한 — 'QLD 각 상황별 상한' AI 공백 적발분, 실효 상한=min(활성 캡) 명문). **일지 위계**: 일지=독립 시스템 참고 — 정본은 크로노스, 충돌 시 '⚖️ 관점 차이' 병기(섞기·평균 금지, 3중 배선). 실사용 검증: QLD 한도 질문에 정본 38% 고정+⚖️ 병기+dirty 스냅샷 실행 보류 자력 인지. **매매 컨텍스트**: trades 실체결 최근 N건(기본 30 — 현금/AUTO_CASH 제외, 배당 표기) 5번째 체크박스. **컨텍스트 총예산 150K자**: 초과 시 오래된 일지부터 자동 감축(일별→주간→월간→분기)+이중 고지 — 입력 한도(200K 토큰) 방어. **ChatGPT 5.6 Luna/Sol**: ai_models 레지스트리 openai 공급자 — 3페이지(07/08/09) 배선, OPENAI_API_KEY 선택 키, `list_openai_models.py` 스모크로 api_id 실검증 ✅(gpt-5.6-terra 도 계정 존재 — 미등록). 08 의 anthropic 키 전역 게이트 → 공급자별 검사 정정. **신규 §50 추가.** pytest 601→**630**.
 > v2026.07.19 (2026-07-19): **PHASE30 백찬규 강의 외부 제안 이식 + 참모 컨텍스트 격차 보수.** **PHASE30**(`docs/PHASE30_TECHNICAL_SIGNAL_DESIGN.md` — 전부 정보성·신규 격발 룰 0): 제안 검증(격차 3건 사실 확인 / "Protocol 02/03" 부재·"리플레이 재활용 백테" 오류 정정) → T1 위성 1등 원칙 체크(§31.10+04_trades 캡션) / T2 QQQ 거래량 robust z(`analyzers/volume_confirm.py` — 로그+중앙값/MAD, 만기 스파이크 불변 핀, QQQ_VOL_Z·QQQ_RV20 일별 수집, 대시보드 격발 현황판 캡션 — **격발 무연결·§2-D 승격 관문 4조 사전 박제**) / T3 룰 발동 통계 월별 축(동월 표본≥3 유보 라벨 — 계절성 룰化 기각) / VRP 보류(VIX−QQQ RV 이종 차감 정정 → VXN−RV20 ↔ VIX_TERM_RATIO 일치율 실측 후 재결재). **첫 가동**(§51.7): z +1.31 첫 관측이 방향 오표시(하락일 급증에 '돌파 신뢰') 즉시 적발 → verdict 방향 중립화 + 20일선 문맥 결합 정정. K1 집행 원장 첫 실전 격발(RSSB BUY 10영업일 미이행 빨간 배너). **참모 격차 보수**(§51.5): 09_ask 가 07_ai 보다 판정 정보가 적던 역전 봉합 — A1 기어/격발 진행 + A2 집행 원장 + A3 실질 노출·탄약 + A4 보조 판정 12종 + A5 세금·환율 + B 4종(전부 run_regime 발췌·fail-open) + 시스템 프롬프트 원칙 9(미이행 최우선 언급). 실사용 검증 합격(참모가 미이행+격발 잔여 조건+실질 노출 자력 인용 — 오류 0). pytest 630→**639**.
-> 마지막 업데이트: 2026-07-19
+> v2026.07.19b (2026-07-19 후반): **AI 참모 — 모델 최신화 + 추론 제어 + 웹 검색.** 모델 레지스트리: Claude **Fable 5** 추가/Sonnet 4.6 제거·Opus 4.8 유지, Gemini **3.6 Flash**(Pro 미출시 미등록), 라벨 마케팅 수식 제거, `list_gemini_models.py` 스모크 신규. **추론 제어**: effort 5단(none/low/medium/high/xhigh) + mode(standard/pro) — 실측상 gpt-5.6-* 는 **OpenAI Responses API**(`/v1/responses`, reasoning.effort+mode)를 써서 09_ask 이관(07/08 은 chat.completions 유지), Claude 는 구식 thinking.enabled→**신식 adaptive+output_config.effort** 정정. **토큰**: 기본 16K + high/xhigh 자동 상향(24K/32K, 캡). **웹 검색 옵트인**(🌐 기본 OFF, **3공급자** OpenAI/Claude/Gemini 내장 검색 + 출처 각주 + 외부정보 격리 규율 원칙 10 — 웹=narrative·시스템 판정 미대체·⚖️ 병기): OpenAI 실검증 ✅(실뉴스+각주+격리 자기명시). **rate limit 자동 1회 재시도**(TPM 초과 — `rate_limit_wait_seconds`). **신규 §52 추가.** pytest 639→**654**. ⚠️ Claude 웹 도구 버전·Gemini 웹 실호출은 재검증 대기.
+> 마지막 업데이트: 2026-07-19 후반
 
 
 ---
@@ -4885,6 +4886,71 @@ QQQ/SPY 30d -4.06%, VXN 29 vs VIX 18.8 — Type 2 선행 모니터는 🟢) /
 NFCI Leverage 12주 연속 >0 (Layer 0 유일 🔴) / 실현 인플레 뜨거움(PPI YoY
 +10.1%, PCE +4.07% — Q1 과열 경계, 실현 +0.65 > 기대 +0.30) / 평시 탄약
 0.4% (K4 경고 — RSSB 복귀와 묶인 자금 배분 결정 사안).
+
+---
+
+## §52. AI 참모 — 모델 최신화 + 추론 제어 + 웹 검색 (2026-07-19 후반)
+
+> 계기: 사령관 실사용 요청 연속. 전부 `ai_models.py` 단일 레지스트리 + 09_ask
+> 배선. 실 API 는 사령관 PC 검증으로 확정(관례 추정 → 스모크/실호출 검증 계약).
+
+### 52.1 모델 레지스트리 최신화
+- Claude **Fable 5**(`claude-fable-5`, 실 ID) 추가 / Opus 4.8 유지 / Sonnet 4.6 제거.
+- Gemini **3.6 Flash**(`gemini-3.6-flash` — `list_gemini_models.py` 스모크 ✅).
+  **3.6 Pro 는 미출시**(사령관 확인) → 미등록. `gemini-3.1-pro-preview` 가 pro 천장.
+- ChatGPT 5.6 Luna/Sol 유지. 라벨 마케팅 수식 전부 제거(GPT식 명칭+이모지만).
+- 스모크 도구: `list_openai_models.py` / **`list_gemini_models.py`(신규)**.
+
+### 52.2 추론 강도(effort) + 모드(mode) — **OpenAI Responses API 이관**
+- **결정적 실측**(사령관 '코드 보기'): gpt-5.6-* 는 **chat.completions 가 아니라
+  Responses API**(`/v1/responses`)를 쓰며, mode(standard/pro)는 `reasoning.mode`
+  로만 노출. → 09_ask 를 `openai_responses_payload`/`parse_responses_text` 로 이관
+  (instructions=system, input=messages, reasoning={effort,mode}, store=false,
+  max_output_tokens). **07/08 단발 호출은 chat.completions 유지**(mode 불필요·무회귀).
+- **effort** 5단: none/low/medium/high/xhigh(실측 — 'minimal' 아님). 기본 medium.
+  · OpenAI: `reasoning.effort` 직결. · Claude: 구식 `thinking.type='enabled'` 이
+    400 거부 → **신식 `thinking.type='adaptive'` + `output_config.effort`**(실측 정정).
+    none/None 은 미주입(무회귀). · Gemini Flash: 동적 자동(무시).
+- **mode** standard/pro: OpenAI 전용(Claude/Gemini 무관). 09_ask '추론 모드' 셀렉트.
+- 검증 완료: OpenAI high·xhigh·pro ✅ / Claude adaptive xhigh ✅ (실호출 정상).
+
+### 52.3 최대 출력 토큰 — 기본 16K + 강도별 자동 상향
+- 기본 8000→**16000**(캡일 뿐 — 짧은 답변은 다 안 씀·낭비 0, 사령관 지적).
+- `effective_max_tokens`: high→24K / xhigh→32K 하한 자동 상향(추론 토큰이 답변과
+  예산 공유하므로). ⚠️ 이 예약분이 OpenAI TPM 에 계산됨 → §52.5 rate limit 원인.
+
+### 52.4 웹 검색(옵트인) — **3공급자 전부** + 외부정보 격리
+- 09_ask 🧠 응답 설정 '🌐 웹 검색' 토글(**기본 OFF**). 켜면 내장 검색:
+  OpenAI `web_search`(Responses) / Claude `web_search`(WEB_SEARCH_TOOL_CLAUDE=
+  `web_search_20250305` 추정) / Gemini `google_search` grounding.
+- **출처 각주**: 공용 `web_sources_footnote((url,title))` — 3파서 통일
+  (url_citation / text 블록 citations / groundingChunks.web), URL 중복 제거.
+- **오염 격리 규율**(SYSTEM_PROMPT 원칙 10 `WEB_SEARCH_ADDENDUM`, 웹 ON 시만):
+  웹=외부 narrative → 시스템 판정·임계표·룰·함대 수치 **절대 미대체**, "🌐 외부
+  정보" 구분+출처 명시, 충돌 시 **⚖️ 병기(시스템=정본)**, 매매 판단은 시스템 기준
+  — 일지 위계와 동일 원리. 웹 ON 타임아웃 240s.
+- **검증 완료**(OpenAI Luna, effort high): 실뉴스(알파벳 capex·테슬라 FCF·유가
+  $100·10Y 4.7%) 검색 + AP/Reuters 각주 + "시스템 대체 안 함" 자기 명시 ✅.
+  웹·시스템이 상호 확증(둘 다 "기술주 과열, 매크로 위기 아님"). Claude/Gemini
+  실호출 검증 대기(도구 버전 상이 시 상수 한 줄 정정).
+
+### 52.5 Rate limit 자동 재시도 (실사용 발견)
+- 원인: OpenAI **TPM 200,000/분** 한도. xhigh 자동상향 32K + 컨텍스트 ~25K +
+  웹검색이 겹쳐 요청 76K → 직전 사용분과 합산 초과(코드 버그 아님).
+- `rate_limit_wait_seconds` 헬퍼(3공급자 감지 + 'try again in Xs' 파싱, 상한 20s)
+  → 호출부 전부 권장 대기 후 **1회 자동 재시도**. Claude/Gemini raise_for_status
+  제거 → 오류 dict 를 파서가 표면화(메시지 보존).
+- 운용 원칙: **뉴스=웹 ON+high / 시스템 상담=웹 OFF+medium**(요청 경량화). 정 급하면
+  분당 창이 30~60s 후 리셋. 근본 상향은 OpenAI 사용 티어(누적 결제액 기반) 상승.
+
+### 52.6 파일·테스트
+- `ai_models.py`: 레지스트리 + REASONING_EFFORTS/MODES + effective_max_tokens +
+  claude_reasoning + openai_responses_payload/parse_responses_text +
+  web_sources_footnote + WEB_SEARCH_TOOL_* + rate_limit_wait_seconds.
+- `pages/09_ask.py`: 응답 설정 UI(강도/모드/토큰/웹) + 3공급자 호출부 이관·배선.
+- `tests/test_ai_models.py`: 모델/effort/mode/autoscale/responses/web/rate 핀.
+- pytest 630→**654**. 커밋 시리즈: 모델최신화→라벨→추론강도→추론모드(Responses)
+  →웹검색(OpenAI)→웹검색3사→rate limit. 전부 master FF 반영.
 
 ---
 *이 문서를 새 대화창에 첨부하면 바로 이어서 작업할 수 있습니다.*

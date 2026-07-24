@@ -1,6 +1,12 @@
 # 크로노스 함대 — 남은 작업 (다음 세션 이어가기용)
 
-> 최종 갱신: 2026-07-19 / 브랜치: `claude/investment-strategy-analysis-tudzkd` / 테스트: **639 passed**
+> 최종 갱신: 2026-07-19 후반 / 브랜치: `claude/investment-strategy-analysis-tudzkd` / 테스트: **654 passed**
+
+> **2026-07-19 후반 완료** (인수인계 §52 박제 — AI 참모 모델·추론·웹검색):
+> 모델 최신화(Fable 5 추가/Sonnet 4.6 제거, Gemini 3.6 Flash·Pro 미출시,
+> 라벨 정리) → 추론 강도 5단(none~xhigh) + 모드(standard/pro, **OpenAI Responses
+> API 이관**) → 토큰 기본 16K+자동상향 → **웹 검색 옵트인 3공급자**(외부정보 격리
+> 규율) → rate limit 자동 재시도. OpenAI 웹검색·추론 실검증 ✅. 639→654.
 
 > **2026-07-19 완료** (인수인계 §51 박제 — PHASE30 백찬규 강의 외부 제안 이식):
 > 제안 검증(격차 3건 사실 / Protocol 02/03 부재·리플레이 재활용 불가 정정) →
@@ -41,37 +47,23 @@
 > **P24 S9 하니스**(`backtest_secular_bear.py` — 왕복 분쇄기 검증 + 최후탄창 3×2).
 > 설계서: docs/PHASE23·24·25_*_DESIGN.md (결재값 박제 완료). 376→534.
 
-## 🔴 즉시 확인 (2026-07-19 — AI 모델 최신화 + 추론 강도, 사령관 PC)
+## 🔴 즉시 확인 (2026-07-19 후반 — AI 참모 모델·추론·웹검색, 사령관 PC)
 
-- Claude Fable 5(`claude-fable-5`)·Opus 4.8 는 실 ID 확실 → 즉시 사용 가능.
-- **Gemini 는 Flash 만 등록**(3.6 Pro 미출시 — 사령관 확인). Flash api_id
-  검증은 머지 후 1회: `.\venv\Scripts\python.exe -X utf8 list_gemini_models.py`
-  → ✅ 나오면 확정, ❌ 면 출력의 `gemini-3` 실제 ID 로 `ai_models.py` 의
-  `gemini-flash` api_id 한 줄만 정정.
-- **추론 강도(reasoning effort) — 실측 API 정합 (2026-07-19)**:
-  09_ask 🧠 응답 설정 = none/low/medium/high/xhigh 5단(기본 medium).
-  · OpenAI(gpt): reasoning_effort 직접(high 검증됨 / none·xhigh 미검증).
-  · Claude: 신식 thinking=adaptive + output_config.effort (구식 'enabled'가
-    400 거부 → 실측 정정). none=미주입(무회귀).
-  머지 후 검증: **Opus 4.8 로 'high'** 질문 → 정상이면 Claude 경로 확정.
-  gpt-luna 로 'none'/'xhigh' 도 눌러보고 오류 나면 그 단계만 회피.
-- ✅ **OpenAI 'Reasoning mode(standard/pro)' 배선 완료** (2026-07-19 — '코드 보기'
-  실측): gpt-5.6-* 는 **Responses API**(`/v1/responses`)를 쓰며 mode 는
-  `reasoning.mode` 로만 노출. 09_ask 를 Responses API 로 이관(chat.completions
-  →responses), 🧠 응답 설정에 '추론 모드' 셀렉트(standard/pro) 추가.
-  · 검증: gpt-luna/sol 로 모드 pro + effort high/xhigh 질문 → 정상이면 확정.
-  · 07/08 단발 호출은 chat.completions 유지(mode 불필요, 무회귀).
-- ✅ **최대 출력 토큰 기본 8000→16000 + 강도별 자동 상향**(high 24K/xhigh 32K).
-  캡이라 짧은 답변은 다 안 쓰므로 낭비 없음(사령관 지적 반영).
-- ✅ **웹 검색 옵트인 토글**(🌐, 기본 OFF — 09_ask 응답 설정): **3공급자 전부**
-  내장 웹검색 — OpenAI web_search / Claude web_search / Gemini google_search.
-  출처 각주(공용 `web_sources_footnote` — url_citation/citations/groundingChunks).
-  **외부 정보 격리 규율**(SYSTEM_PROMPT 원칙 10 — 웹=narrative, 시스템 판정 못
-  덮음, ⚖️ 병기, 출처 명시) — 일지 위계와 동일 원리.
-  · 검증: 각 모델 + 🌐 ON + "어제 나스닥 왜 떨어졌나" → 출처 각주 달리면 확정.
-  · Claude 도구 타입은 `web_search_20250305` 로 추정 배선 — 오류 시 ai_models.py
-    `WEB_SEARCH_TOOL_CLAUDE` 한 줄 정정(2026 모델 버전 상이 가능).
-  · 오염 방어 확인: 웹 정보가 QLD 상한/딥바이 등 시스템 수치를 안 덮는지 확인.
+**검증 완료(실호출 ✅)** — 이번 세션에서 확인된 것:
+- OpenAI(Luna) 추론 effort **high·xhigh** + mode **pro** ✅ / Claude(Opus) **adaptive
+  xhigh** ✅ / Gemini Flash `gemini-3.6-flash` 스모크 ✅.
+- **OpenAI 웹 검색 ✅** — 실뉴스 검색 + 🌐 외부 출처 각주 + 격리 자기명시 확인.
+- 토큰 16K 기본 + high/xhigh 자동상향(24K/32K), rate limit 자동 1회 재시도.
+
+**남은 검증(선택 — 실호출 1회씩)**:
+- **Claude/Gemini 웹 검색**: 각 모델 + 🌐 ON + "어제 나스닥 왜?" → 출처 각주 달리면
+  확정. Claude 도구 타입 `web_search_20250305`(추정) 오류 시 → 에러 문구의 정확한
+  버전으로 `ai_models.py` `WEB_SEARCH_TOOL_CLAUDE` 한 줄 정정.
+
+**운용 원칙(rate limit 회피)**: 뉴스=🌐 ON + effort high / 시스템 상담=🌐 OFF +
+effort medium. TPM(200K/분) 초과 시 자동 재시도 후에도 지속되면 요청 경량화
+(웹 OFF·강도 낮춤·방법론 체크 잠깐 OFF) 또는 30~60s 대기. 근본 상향은 OpenAI
+사용 티어(누적 결제액 기반).
 
 ## 🔴 즉시 확인 (2026-07-19 후반 — 참모 격차 보수 머지, 사령관 PC)
 
