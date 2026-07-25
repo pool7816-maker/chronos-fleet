@@ -19,7 +19,6 @@
 #                     이행 체크박스 → 04_trades 자동 연동
 # ══════════════════════════════════════════════════════════════════════
 
-import sqlite3
 import pandas as pd
 import streamlit as st
 from streamlit_autorefresh import st_autorefresh
@@ -36,14 +35,14 @@ from analyzers.period_analytics import (
     get_trajectory, compute_velocity, detect_boundary_proximity,
     backfill_period_snapshots,
 )
-from database import load_latest, save_action_log, DB_PATH
+from database import get_connection, load_latest, save_action_log
 from config import (PORTFOLIO_TICKERS, MDD_LEVELS, GEAR_STATES,
                     SENTIMENT_THRESHOLDS, CORR_BENCHMARK_EXCLUDED)
 
 def _get_skew_from_pc():
     """SKEW는 put_call_history 테이블에서 조회"""
     try:
-        con = sqlite3.connect(DB_PATH)
+        con = get_connection()
         cur = con.execute(
             "SELECT skew FROM put_call_history ORDER BY date DESC LIMIT 1"
         )
@@ -1393,7 +1392,7 @@ with tab_now:
         _rg = _calc_realized_gains(date.today().year)
         _fx_icon, _fx_label = fx_zone(regime.get("usdkrw_zscore"))
         try:
-            with sqlite3.connect(DB_PATH) as _c:
+            with get_connection() as _c:
                 _row = _c.execute(
                     "SELECT value FROM market_indicators WHERE keyword='USD/KRW' "
                     "ORDER BY date DESC LIMIT 1").fetchone()
@@ -1554,7 +1553,7 @@ with tab_now:
 
         # Phase 19-⑤a — 3년 고점 기준 MDD 병기 (52주 기준점 착시 보조)
         try:
-            with sqlite3.connect(DB_PATH) as _c3:
+            with get_connection() as _c3:
                 _r3 = _c3.execute(
                     "SELECT value FROM market_indicators WHERE keyword='QQQ_MDD_3Y' "
                     "ORDER BY date DESC LIMIT 1").fetchone()
@@ -1594,7 +1593,7 @@ with tab_now:
 
         # PHASE30-T2 — 거래량 확인 캡션 (정보성, 격발 무연결 — 실패 시 생략)
         try:
-            with sqlite3.connect(DB_PATH) as _cv:
+            with get_connection() as _cv:
                 _rz = _cv.execute(
                     "SELECT value, date FROM market_indicators "
                     "WHERE keyword='QQQ_VOL_Z' ORDER BY date DESC LIMIT 1"
@@ -1693,7 +1692,7 @@ with tab_now:
     DEFENSE_ASSETS = ["KMLM", "CTA", "EDV", "RSSY"]
 
     try:
-        con = sqlite3.connect(DB_PATH)
+        con = get_connection()
         cur = con.execute(f"""
             SELECT ticker, ret_1m, ret_3m, mdd_52w
             FROM portfolio_etf
@@ -1737,7 +1736,7 @@ with tab_now:
     with col_ammo:
         st.subheader("💣 딥바이 탄약")
         try:
-            con = sqlite3.connect(DB_PATH)
+            con = get_connection()
             # Phase E 불변식2: portfolio_holdings MAX(date) → 권위 스냅샷 holdings
             from database import load_authoritative_portfolio_snapshot as _lap
             _hold = _lap().get("holdings") or {}
@@ -2997,7 +2996,7 @@ with tab_now:
         ]
 
         try:
-            con = sqlite3.connect(DB_PATH)
+            con = get_connection()
             cur = con.execute("""
                 SELECT ticker, price, ret_1m, ret_3m, ret_6m,
                        sma20_st, sma60_st, mdd_52w, corr_63d

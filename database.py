@@ -7,31 +7,191 @@ import os
 import math
 import uuid
 from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import datetime
+from typing import Literal, Sequence
 import pytz
 from numeric_utils import finite_or_none  # N1: 중립 leaf — finite 경계 헬퍼
 
-# 구글 드라이브 DB 경로 (동기화용)
-# 드라이브 문자가 컴퓨터마다 다를 수 있으므로 자동 탐색
-def _find_db_path():
-    candidates = [
-        # 구글 드라이브 가능한 경로들
-        r"G:\내 드라이브\chronos-fleet-db\chronos.db",
-        r"G:\My Drive\chronos-fleet-db\chronos.db",
-        r"H:\내 드라이브\chronos-fleet-db\chronos.db",
-        r"H:\My Drive\chronos-fleet-db\chronos.db",
-        r"I:\내 드라이브\chronos-fleet-db\chronos.db",
-        r"I:\My Drive\chronos-fleet-db\chronos.db",
-    ]
-    for path in candidates:
-        if os.path.exists(os.path.dirname(path)):
-            return path
-    # 구글 드라이브 못 찾으면 로컬 fallback
-    BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-    return os.path.join(BASE_DIR, "data", "chronos.db")
+DB_CANDIDATES = (
+    r"G:\내 드라이브\chronos-fleet-db\chronos.db",
+    r"G:\My Drive\chronos-fleet-db\chronos.db",
+    r"H:\내 드라이브\chronos-fleet-db\chronos.db",
+    r"H:\My Drive\chronos-fleet-db\chronos.db",
+    r"I:\내 드라이브\chronos-fleet-db\chronos.db",
+    r"I:\My Drive\chronos-fleet-db\chronos.db",
+)
+_LOCAL_DB_PATH = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), "data", "chronos.db")
 
-DB_PATH = _find_db_path()
+
+class DatabaseResolutionError(RuntimeError):
+    """운영 DB 대상을 안전하게 하나로 확정하지 못한 경우."""
+
+
+class DatabaseUnavailable(DatabaseResolutionError):
+    """사용 가능한 공용 DB가 없고 local-dev도 명시되지 않은 경우."""
+
+
+class AmbiguousDatabasePath(DatabaseResolutionError):
+    """공용 DB 후보가 둘 이상 보여 임의 선택이 위험한 경우."""
+
+    def __init__(self, candidates: Sequence[str]):
+        self.candidates = tuple(candidates)
+        super().__init__(
+            "공용 DB 후보가 둘 이상입니다. CHRONOS_DB_PATH로 하나를 명시하세요: "
+            + ", ".join(self.candidates)
+        )
+
+
+@dataclass(frozen=True)
+class DatabaseTarget:
+    path: str
+    mode: Literal["shared", "local_dev"]
+    source: Literal["env", "drive_scan", "local_opt_in", "compat_override"]
+
+
+@dataclass(frozen=True)
+class DatabaseStatus:
+    target: DatabaseTarget | None
+    candidates: tuple[str, ...]
+    error_code: Literal["unavailable", "ambiguous", "invalid_explicit"] | None
+    message: str
+
+
+def _env_truthy(name: str) -> bool:
+    return os.environ.get(name, "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _normal_path(path: str | os.PathLike[str]) -> str:
+    return os.path.abspath(os.path.expandvars(os.path.expanduser(os.fspath(path))))
+
+
+def _is_shared_path(path: str) -> bool:
+    parts = [part.casefold() for part in os.path.normpath(path).split(os.sep)]
+    return "chronos-fleet-db" in parts
+
+
+def _existing_unique_candidates(candidate_paths: Sequence[str]) -> tuple[str, ...]:
+    found: dict[str, str] = {}
+    for raw in candidate_paths:
+        path = _normal_path(raw)
+        if os.path.isfile(path):
+            found.setdefault(os.path.normcase(path), path)
+    return tuple(found.values())
+
+
+def resolve_database_target(
+    explicit_path: str | None = None,
+    allow_local: bool | None = None,
+    candidate_paths: Sequence[str] | None = None,
+) -> DatabaseTarget:
+    """쓰기 가능한 단일 DB 대상을 결정한다. 파일 생성이나 연결은 하지 않는다."""
+    allow_local = _env_truthy("CHRONOS_ALLOW_LOCAL_DB") \
+        if allow_local is None else allow_local
+    env_path = os.environ.get("CHRONOS_DB_PATH", "").strip()
+    selected = explicit_path or env_path
+
+    if selected:
+        path = _normal_path(selected)
+        if _is_shared_path(path):
+            if not os.path.isfile(path):
+                raise DatabaseUnavailable(f"명시한 공용 DB 파일이 없습니다: {path}")
+            return DatabaseTarget(path, "shared", "env")
+        if not allow_local:
+            raise DatabaseUnavailable(
+                "로컬 DB는 CHRONOS_ALLOW_LOCAL_DB=1을 명시한 경우에만 허용됩니다: "
+                f"{path}"
+            )
+        if os.path.isfile(path):
+            return DatabaseTarget(path, "local_dev", "env")
+        raise DatabaseUnavailable(f"명시한 local-dev DB 파일이 없습니다: {path}")
+
+    scan_paths = DB_CANDIDATES if candidate_paths is None else candidate_paths
+    candidates = _existing_unique_candidates(scan_paths)
+    if len(candidates) == 1:
+        return DatabaseTarget(candidates[0], "shared", "drive_scan")
+    if len(candidates) > 1:
+        raise AmbiguousDatabasePath(candidates)
+    if allow_local:
+        local_path = _normal_path(_LOCAL_DB_PATH)
+        if os.path.isfile(local_path):
+            return DatabaseTarget(local_path, "local_dev", "local_opt_in")
+        raise DatabaseUnavailable(
+            "CHRONOS_ALLOW_LOCAL_DB=1이지만 local-dev DB 파일이 없습니다: "
+            f"{local_path}"
+        )
+    raise DatabaseUnavailable(
+        "공용 chronos.db를 찾지 못했습니다. Google Drive를 연결하거나 "
+        "CHRONOS_DB_PATH를 명시하세요. 로컬 자동 폴백은 차단되었습니다."
+    )
+
+
+def get_database_status(
+    explicit_path: str | None = None,
+    allow_local: bool | None = None,
+    candidate_paths: Sequence[str] | None = None,
+) -> DatabaseStatus:
+    """DB 연결/생성 없이 현재 경로 해상 상태를 진단한다."""
+    scan_paths = DB_CANDIDATES if candidate_paths is None else candidate_paths
+    candidates = _existing_unique_candidates(scan_paths)
+    try:
+        target = resolve_database_target(
+            explicit_path=explicit_path,
+            allow_local=allow_local,
+            candidate_paths=candidate_paths,
+        )
+        return DatabaseStatus(target, candidates, None, "ok")
+    except AmbiguousDatabasePath as exc:
+        return DatabaseStatus(None, exc.candidates, "ambiguous", str(exc))
+    except DatabaseUnavailable as exc:
+        code = "invalid_explicit" if (explicit_path or
+                                      os.environ.get("CHRONOS_DB_PATH")) else "unavailable"
+        return DatabaseStatus(None, candidates, code, str(exc))
+
+
+def _find_db_path() -> str | None:
+    """구 API 호환: 공용/명시 DB만 반환하며 로컬 자동 폴백은 하지 않는다."""
+    status = get_database_status()
+    return status.target.path if status.target else None
+
+
+# 기존 테스트 monkeypatch 호환용 deprecated alias.
+# 운영 코드는 require_database_path()/get_connection()만 사용한다.
+DB_PATH: str | None = _find_db_path()
 KST = pytz.timezone("Asia/Seoul")
+
+
+def require_database_target(*, write: bool = False) -> DatabaseTarget:
+    """현재 DB 대상을 검증한다. write 인자는 31-B writer 정책 확장 지점이다."""
+    del write  # Phase 31-B에서 지정 writer 검증에 사용
+    if DB_PATH is None:
+        return resolve_database_target()
+
+    path = _normal_path(DB_PATH)
+    if _is_shared_path(path):
+        if not os.path.isfile(path):
+            raise DatabaseUnavailable(
+                f"공용 DB 파일이 사라졌습니다. 새 DB를 만들지 않고 중단합니다: {path}")
+        return DatabaseTarget(path, "shared", "compat_override")
+
+    if not _env_truthy("CHRONOS_ALLOW_LOCAL_DB"):
+        raise DatabaseUnavailable(
+            "로컬 DB 사용이 차단되었습니다. 테스트/local-dev에서만 "
+            "CHRONOS_ALLOW_LOCAL_DB=1을 명시하세요: "
+            f"{path}"
+        )
+    if not os.path.isfile(path):
+        raise DatabaseUnavailable(f"local-dev DB 파일이 없습니다: {path}")
+    return DatabaseTarget(path, "local_dev", "compat_override")
+
+
+def require_database_path(*, write: bool = False) -> str:
+    return require_database_target(write=write).path
+
+
+def database_directory() -> str:
+    return os.path.dirname(require_database_path())
 
 
 def get_connection():
@@ -39,8 +199,8 @@ def get_connection():
     #   timeout/busy_timeout 으로 'database is locked' 완화.
     #   (동일 PC 내 수집+대시보드 동시 접근용. 교차 PC 동기화 충돌은
     #    backup_db.py 로 별도 방어 — WAL 은 G드라이브 위험으로 보류.)
-    os.makedirs(os.path.dirname(DB_PATH), exist_ok=True)
-    con = sqlite3.connect(DB_PATH, timeout=30)
+    path = require_database_path()
+    con = sqlite3.connect(path, timeout=30)
     con.execute("PRAGMA busy_timeout=30000")
     return con
 
@@ -1386,7 +1546,7 @@ def migrate_indexes():
 def get_anthropic_key() -> str | None:
     """secrets.json에서 Anthropic API 키를 읽어 반환."""
     try:
-        secrets_path = os.path.join(os.path.dirname(DB_PATH), "secrets.json")
+        secrets_path = os.path.join(database_directory(), "secrets.json")
         if os.path.exists(secrets_path):
             import json
             with open(secrets_path, encoding="utf-8") as f:
@@ -1398,7 +1558,7 @@ def get_anthropic_key() -> str | None:
 def get_gemini_key() -> str | None:
     """secrets.json에서 Gemini API 키를 읽어 반환."""
     try:
-        secrets_path = os.path.join(os.path.dirname(DB_PATH), "secrets.json")
+        secrets_path = os.path.join(database_directory(), "secrets.json")
         if os.path.exists(secrets_path):
             import json
             with open(secrets_path, encoding="utf-8") as f:
@@ -1411,7 +1571,7 @@ def get_gemini_key() -> str | None:
 def get_openai_key() -> str | None:
     """secrets.json에서 OpenAI API 키를 읽어 반환 (v2026.07.12 — ChatGPT)."""
     try:
-        secrets_path = os.path.join(os.path.dirname(DB_PATH), "secrets.json")
+        secrets_path = os.path.join(database_directory(), "secrets.json")
         if os.path.exists(secrets_path):
             import json
             with open(secrets_path, encoding="utf-8") as f:
@@ -1424,7 +1584,7 @@ def get_openai_key() -> str | None:
 def get_fred_key() -> str | None:
     """secrets.json에서 FRED API 키를 읽어 반환."""
     try:
-        secrets_path = os.path.join(os.path.dirname(DB_PATH), "secrets.json")
+        secrets_path = os.path.join(database_directory(), "secrets.json")
         if os.path.exists(secrets_path):
             import json
             with open(secrets_path, encoding="utf-8") as f:
@@ -1557,8 +1717,7 @@ def update_trade(row_id: int, date_str: str, action: str, ticker: str,
         print(f"[database] 매매 기록 수정 실패: {e}")
         return False
 
-# (v4.7 Phase3②) 중복 import (sqlite3) 및 자기 모듈 self-import (from database import DB_PATH) 제거
-# — sqlite3 는 파일 최상단(line 5) 에서 이미 import, DB_PATH 는 line 29 에서 이미 정의됨
+# (v4.7 Phase3②) 중복 import (sqlite3) 및 자기 모듈 self-import 제거.
 
 
 # ──────────────────────────────────────────────
@@ -2542,7 +2701,7 @@ def delete_period_document(period_type: str, period_key: str) -> bool:
 
 def writer_stamp_path(db_path: str | None = None) -> str:
     """기록자 스탬프 파일 경로 — DB 본체 옆 <DB>.writer.json."""
-    return (db_path or DB_PATH) + ".writer.json"
+    return (db_path or require_database_path()) + ".writer.json"
 
 
 def record_writer_stamp(db_path: str | None = None) -> None:
@@ -2553,9 +2712,9 @@ def record_writer_stamp(db_path: str | None = None) -> None:
     """
     import json
     import socket
-    path = writer_stamp_path(db_path)
-    target = db_path or DB_PATH
     try:
+        target = db_path or require_database_path()
+        path = target + ".writer.json"
         payload = {
             "hostname":   socket.gethostname(),
             "written_at": datetime.now(KST).strftime("%Y-%m-%d %H:%M:%S"),

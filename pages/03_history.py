@@ -21,7 +21,7 @@ import plotly.graph_objects as go
 import streamlit as st
 from datetime import date, timedelta
 
-from database import DB_PATH, get_connection
+from database import get_connection
 from config import VIX_WEATHER, MOVE_THRESHOLDS, SKEW_BRAKE, HY_THRESHOLDS, SAHM_THRESHOLDS, MACRO_THRESHOLDS, SENTIMENT_THRESHOLDS, BUFFER_INDICATORS
 
 st.title("📅 과거 기록")

@@ -372,9 +372,8 @@ def _build_system_context() -> str:
 
     # (B) PHASE30-T2 거래량 확인 (정보성 — 격발 무연결)
     try:
-        import sqlite3
-        from database import DB_PATH
-        with sqlite3.connect(DB_PATH) as _cv:
+        from database import get_connection
+        with get_connection() as _cv:
             _vz_row = _cv.execute(
                 "SELECT value FROM market_indicators WHERE keyword='QQQ_VOL_Z' "
                 "ORDER BY date DESC LIMIT 1").fetchone()

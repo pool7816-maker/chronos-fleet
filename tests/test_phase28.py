@@ -47,8 +47,6 @@ def test_none_field_not_alerted():
 
 
 def test_creds_missing_returns_none(temp_db, tmp_path, monkeypatch):
-    import notify
-    monkeypatch.setattr(notify, "DB_PATH", str(tmp_path / "x.db"))
     assert get_telegram_creds() is None       # secrets 없음 → 기능 비활성
 
 

@@ -30,7 +30,7 @@ from database import (
     save_qqq_sma,
     get_connection,
     get_active_tickers,
-    DB_PATH,
+    database_directory,
 )
 from analyzers.sma          import check_qqq_sma
 from config                 import TIMEZONE
@@ -164,7 +164,7 @@ def _export_csv(today: str) -> None:
     market_indicators / regime_log / trades 3개 테이블을 구글 드라이브 export/ 폴더에 CSV로 저장합니다.
     """
     import pandas as pd
-    export_dir = os.path.join(os.path.dirname(DB_PATH), "export")
+    export_dir = os.path.join(database_directory(), "export")
     os.makedirs(export_dir, exist_ok=True)
 
     # Phase 11: trade_journal 테이블 제거 — CSV export 도 제외

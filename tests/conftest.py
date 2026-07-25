@@ -1,10 +1,8 @@
 # ══════════════════════════════════════════════════════════════════════
 # tests/conftest.py — Phase 14-④ 테스트 공통 픽스처
 #
-# temp_db: 임시 SQLite 를 만들고 database.DB_PATH / regime.DB_PATH 를
-#          그쪽으로 돌린 뒤 init 한다. 실제 G드라이브 DB 는 절대 건드리지 않음.
-#          (regime.py 는 import 시점에 DB_PATH 를 자체 전역으로 복사하므로
-#           두 모듈 모두 패치해야 한다.)
+# temp_db: 임시 SQLite 를 만들고 database.DB_PATH 를 그쪽으로 돌린 뒤 init 한다.
+#          실제 G드라이브 DB 는 절대 건드리지 않음.
 # ══════════════════════════════════════════════════════════════════════
 
 import os
@@ -148,12 +146,11 @@ class DBHelper:
 def temp_db(tmp_path, monkeypatch):
     """격리된 임시 DB. 실제 DB 보호."""
     db_file = str(tmp_path / "chronos_test.db")
+    sqlite3.connect(db_file).close()
 
     import database
+    monkeypatch.setenv("CHRONOS_ALLOW_LOCAL_DB", "1")
     monkeypatch.setattr(database, "DB_PATH", db_file)
-    # regime 은 import 시점 DB_PATH 를 캐시 → 함께 패치
-    from analyzers import regime
-    monkeypatch.setattr(regime, "DB_PATH", db_file)
 
     database.init_db()          # init_db 내부에서 init_new_tables + 마이그까지 수행
     database.init_new_tables()  # 멱등 (이중 안전)

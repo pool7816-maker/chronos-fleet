@@ -17,13 +17,13 @@ import glob
 import sqlite3
 from datetime import datetime
 
-from database import DB_PATH
+from database import get_connection, require_database_path
 
 DEFAULT_KEEP = 10
 
 
 def _backup_dir() -> str:
-    return os.path.join(os.path.dirname(DB_PATH), "backups")
+    return os.path.join(os.path.dirname(require_database_path()), "backups")
 
 
 def _prune(backup_dir: str, keep: int) -> None:
@@ -39,14 +39,12 @@ def _prune(backup_dir: str, keep: int) -> None:
             print(f"  [경고] 삭제 실패 {os.path.basename(old)}: {e}")
 
 
-def backup_db(keep: int = DEFAULT_KEEP) -> str | None:
+def backup_db(keep: int = DEFAULT_KEEP) -> str:
     """현재 DB 를 backups/ 로 백업하고 백업 파일 경로를 반환한다.
 
-    DB 가 없으면 None 반환. sqlite3 backup API 로 일관성 보장.
+    DB 경로가 확정되지 않으면 fail-closed. sqlite3 backup API 로 일관성 보장.
     """
-    if not os.path.exists(DB_PATH):
-        print(f"[backup_db] DB 파일 없음 — 백업 생략: {DB_PATH}")
-        return None
+    db_path = require_database_path()
 
     backup_dir = _backup_dir()
     os.makedirs(backup_dir, exist_ok=True)
@@ -54,7 +52,7 @@ def backup_db(keep: int = DEFAULT_KEEP) -> str | None:
     ts = datetime.now().strftime("%Y%m%d_%H%M%S")
     dest = os.path.join(backup_dir, f"chronos_{ts}.db")
 
-    src = sqlite3.connect(DB_PATH)
+    src = get_connection()
     try:
         dst = sqlite3.connect(dest)
         try:

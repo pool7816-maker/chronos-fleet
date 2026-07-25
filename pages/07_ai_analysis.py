@@ -22,7 +22,7 @@ import pandas as pd
 import streamlit as st
 from datetime import date, timedelta
 
-from database import (DB_PATH, get_connection, get_anthropic_key,
+from database import (get_connection, get_anthropic_key,
                       get_gemini_key, get_openai_key)
 
 st.title("🤖 AI 분석 + 정보 장교실")

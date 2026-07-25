@@ -56,7 +56,8 @@ def test_backup_db_creates_consistent_copy(tmp_path, monkeypatch):
     c.execute("INSERT INTO t VALUES (42)")
     c.commit()
     c.close()
-    monkeypatch.setattr(bdb, "DB_PATH", str(db_file))
+    monkeypatch.setattr(bdb, "require_database_path", lambda: str(db_file))
+    monkeypatch.setattr(bdb, "get_connection", lambda: sqlite3.connect(db_file))
 
     dest = bdb.backup_db(keep=5)
     assert dest and os.path.exists(dest)

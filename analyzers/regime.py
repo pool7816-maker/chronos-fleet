@@ -25,7 +25,7 @@ import json
 from datetime import date, timedelta
 from numeric_utils import finite_or_none  # N1: 읽기 경계 NaN/inf 차단
 from database import (
-    DB_PATH, get_connection, db_session, save_hysteresis,
+    get_connection, db_session, save_hysteresis,
     get_current_factor_position, save_factor_position,
     get_active_ammo_snapshot, save_ammo_snapshot, release_ammo_snapshot,
 )

@@ -45,37 +45,33 @@ def check_paths():
     _ok(f"Repo path: {repo}")
 
     try:
-        from database import DB_PATH as DB_DATABASE
+        from database import get_database_status
+        status = get_database_status()
     except Exception as e:  # pragma: no cover
         _fail(f"database.py import 실패: {e}")
         return None
 
+    if not status.target:
+        _fail(f"DB 경로 확정 실패 [{status.error_code}]: {status.message}")
+        if status.candidates:
+            _warn(f"발견 후보 {len(status.candidates)}개: {status.candidates}")
+        return None
+
+    DB_DATABASE = status.target.path
     _ok(f"DB path (실사용): {DB_DATABASE}")
+    _ok(f"DB 해상: mode={status.target.mode}, source={status.target.source}, "
+        f"shared_candidates={len(status.candidates)}")
 
-    # config.DB_PATH 와 database.DB_PATH 불일치 점검 (DB 갈림 방지)
-    try:
-        from config import DB_PATH as DB_CONFIG
-        if os.path.normcase(os.path.abspath(DB_CONFIG)) != \
-           os.path.normcase(os.path.abspath(DB_DATABASE)):
-            _warn(f"config.DB_PATH 가 database.DB_PATH 와 다름 "
-                  f"(config={DB_CONFIG}) — config 의 DB_PATH 직접 import 금지")
-        else:
-            _ok("config.DB_PATH == database.DB_PATH")
-    except Exception:
-        pass
-
-    # G드라이브 사용 vs 로컬 fallback
-    if "chronos-fleet-db" in DB_DATABASE:
-        _ok("DB 위치: Google Drive (공용 동기화)")
+    if status.target.mode == "shared":
+        _ok("DB 위치: Google Drive 공용 원장 (fail-closed)")
     else:
-        _warn(f"DB 위치: 로컬 fallback ({DB_DATABASE}) — G드라이브 미탐지. "
-              f"다른 PC 와 DB 가 분리됩니다.")
+        _warn(f"DB 위치: 명시적 local-dev ({DB_DATABASE}) — 운영 수집 금지")
 
     if os.path.exists(DB_DATABASE):
         size_mb = os.path.getsize(DB_DATABASE) / (1024 * 1024)
         _ok(f"DB 파일 존재 ({size_mb:.1f} MB)")
     else:
-        _fail(f"DB 파일 없음: {DB_DATABASE} — init_db() 필요")
+        _fail(f"DB 파일 없음: {DB_DATABASE} — 자동 생성하지 않음")
 
     return DB_DATABASE
 

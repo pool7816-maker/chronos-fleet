@@ -19,7 +19,7 @@ import streamlit as st
 import yfinance as yf
 from datetime import date, timedelta
 
-from database import DB_PATH, get_connection
+from database import get_connection
 from config import PORTFOLIO_TICKERS, BENCHMARKS
 
 st.title("🧪 백테스트")

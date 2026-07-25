@@ -12,7 +12,7 @@
 import json
 import os
 
-from database import DB_PATH, get_connection
+from database import database_directory, get_connection
 
 # 감시 대상 regime_log 컬럼 → (라벨, 이모지)
 _WATCH_FIELDS = [
@@ -34,7 +34,7 @@ _WATCH_FLAGS = [
 def get_telegram_creds() -> tuple[str, str] | None:
     """secrets.json 에서 (token, chat_id) — 없으면 None (기능 비활성)."""
     try:
-        p = os.path.join(os.path.dirname(DB_PATH), "secrets.json")
+        p = os.path.join(database_directory(), "secrets.json")
         if not os.path.exists(p):
             return None
         with open(p, encoding="utf-8") as f:
