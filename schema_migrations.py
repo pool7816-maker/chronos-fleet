@@ -1,0 +1,303 @@
+"""Phase 31-D — 명시적 SQLite schema migration registry.
+
+런타임은 이 모듈의 읽기 전용 compatibility 검사만 사용한다. DDL 적용은
+``migrate_db.py --apply`` 또는 명시적 bootstrap에서만 수행한다.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import sqlite3
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Callable, Sequence
+
+from database import get_connection
+
+
+APP_SCHEMA_VERSION = "v2026.07.25-Phase31-D"
+
+# Migration 1의 동결된 baseline 계약. 미래 schema 변경은 이 값을 고치지 말고
+# 새 Migration(version=N)의 signature/apply/validate로 추가한다.
+REQUIRED_SCHEMA = {
+    "action_log": ("date", "suggested_action", "executed", "reason", "memo"),
+    "ammo_snapshot": ("id", "light", "triggered_date", "released_date", "snap_krw"),
+    "early_warning_log": ("date", "layer0_score", "layer0_active"),
+    "external_intelligence": (
+        "id", "date", "source", "report_type", "raw_text", "claude_summary"),
+    "factor_position": ("date", "position", "switched_at"),
+    "hysteresis_state": ("date", "indicator", "state", "triggered_at"),
+    "ledger_exception": ("trade_id", "reason", "approved_at", "note"),
+    "manual_indicators": ("id", "date", "keyword", "value", "memo"),
+    "market_indicators": ("id", "date", "keyword", "value", "created_at"),
+    "period_document": (
+        "id", "period_type", "period_key", "fleet_state", "commander_note"),
+    "period_snapshot": (
+        "id", "date", "growth_score", "inflation_score", "bubble_z",
+        "bubble_tier", "bubble_qld_max"),
+    "portfolio_daily_state": (
+        "id", "date", "ticker", "shares", "weight_pct", "daily_ret_pct"),
+    "portfolio_etf": (
+        "id", "date", "ticker", "price", "mdd_52w", "price_asof"),
+    "portfolio_holdings": ("date", "ticker", "weight_pct", "amount_krw"),
+    "portfolio_snapshot_meta": (
+        "date", "status", "published_at", "source_revision", "price_asof"),
+    "position_checkpoint": (
+        "ticker", "as_of_date", "quantity", "cost_krw", "cost_usd"),
+    "put_call_history": ("id", "date", "pc_equity", "skew"),
+    "qqq_sma": ("id", "date", "current", "sma20", "status"),
+    "regime_log": (
+        "date", "priority", "label", "gear_state", "layer0_score",
+        "layer1_score", "light_4tier", "scenario_type", "panic_release",
+        "golden_signal", "skew_divergence", "vix_move_joint"),
+    "rule_attribution": (
+        "id", "fired_date", "rule_id", "status", "pnl_30d_pctp",
+        "pnl_90d_pctp"),
+    "scenario_log": ("id", "date", "scenario_type", "trigger_event"),
+    "shadow_cashflow_log": ("date", "variant", "inflow_usd"),
+    "shadow_portfolio_state": (
+        "date", "variant", "ticker", "shares", "stale_price"),
+    "smart_split_log": ("date", "base_rank1", "smart_rank1", "differs"),
+    "trades": (
+        "id", "date", "ticker", "action", "quantity", "price", "amount_krw",
+        "trade_group_id", "leg_type"),
+    "trades_revision": ("id", "rev"),
+}
+REQUIRED_INDEXES = {
+    "idx_market_indicators_keyword_date",
+    "idx_portfolio_etf_ticker_date",
+    "idx_regime_log_date",
+    "idx_rule_attr_open",
+}
+REQUIRED_TRIGGERS = {
+    "trades_rev_insert",
+    "trades_rev_update",
+    "trades_rev_delete",
+}
+
+
+class SchemaMigrationError(RuntimeError):
+    pass
+
+
+class SchemaVersionError(SchemaMigrationError):
+    pass
+
+
+def _baseline_signature() -> str:
+    payload = {
+        "tables": {key: list(value) for key, value in REQUIRED_SCHEMA.items()},
+        "indexes": sorted(REQUIRED_INDEXES),
+        "triggers": sorted(REQUIRED_TRIGGERS),
+    }
+    return json.dumps(payload, sort_keys=True, separators=(",", ":"))
+
+
+def _noop_baseline(_con: sqlite3.Connection) -> None:
+    """기존 current schema를 version registry에 채택한다."""
+
+
+def _validate_current_contract(con: sqlite3.Connection) -> list[str]:
+    issues = []
+    objects = {
+        (row[0], row[1])
+        for row in con.execute(
+            "SELECT type, name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'")
+    }
+    for table, required in REQUIRED_SCHEMA.items():
+        if ("table", table) not in objects:
+            issues.append(f"missing table: {table}")
+            continue
+        columns = {
+            row[1] for row in con.execute(f'PRAGMA table_info("{table}")')}
+        missing = sorted(set(required) - columns)
+        if missing:
+            issues.append(f"missing columns: {table}.{','.join(missing)}")
+    for name in sorted(REQUIRED_INDEXES):
+        if ("index", name) not in objects:
+            issues.append(f"missing index: {name}")
+    for name in sorted(REQUIRED_TRIGGERS):
+        if ("trigger", name) not in objects:
+            issues.append(f"missing trigger: {name}")
+    return issues
+
+
+@dataclass(frozen=True)
+class Migration:
+    version: int
+    name: str
+    signature: str
+    apply: Callable[[sqlite3.Connection], None]
+    validate: Callable[[sqlite3.Connection], list[str]]
+
+    @property
+    def checksum(self) -> str:
+        raw = f"{self.version}\0{self.name}\0{self.signature}".encode()
+        return hashlib.sha256(raw).hexdigest()
+
+
+MIGRATIONS = (
+    Migration(
+        version=1,
+        name="adopt_current_schema",
+        signature=_baseline_signature(),
+        apply=_noop_baseline,
+        validate=_validate_current_contract,
+    ),
+)
+EXPECTED_SCHEMA_VERSION = MIGRATIONS[-1].version
+
+
+@dataclass(frozen=True)
+class SchemaStatus:
+    compatible: bool
+    current_version: int
+    expected_version: int
+    pending_versions: tuple[int, ...]
+    issues: tuple[str, ...]
+    reason: str
+
+
+def _metadata_exists(con: sqlite3.Connection) -> bool:
+    return con.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' "
+        "AND name='schema_migrations'").fetchone() is not None
+
+
+def _create_metadata(con: sqlite3.Connection) -> None:
+    con.execute("""
+        CREATE TABLE IF NOT EXISTS schema_migrations (
+            version      INTEGER PRIMARY KEY,
+            name         TEXT NOT NULL,
+            checksum     TEXT NOT NULL,
+            applied_at   TEXT NOT NULL,
+            app_version  TEXT
+        )
+    """)
+
+
+def inspect_schema(
+    con: sqlite3.Connection | None = None,
+    migrations: Sequence[Migration] = MIGRATIONS,
+) -> SchemaStatus:
+    """SELECT/PRAGMA만으로 schema version/checksum/contract를 점검한다."""
+    own = con is None
+    con = con or get_connection()
+    try:
+        expected = migrations[-1].version if migrations else 0
+        applied = {}
+        if _metadata_exists(con):
+            applied = {
+                row[0]: (row[1], row[2])
+                for row in con.execute(
+                    "SELECT version, name, checksum FROM schema_migrations "
+                    "ORDER BY version")
+            }
+        known = {migration.version: migration for migration in migrations}
+        issues = []
+        # 미버전 DB는 첫 migration의 채택 조건을, 버전 DB는 적용된 migration의
+        # 계약을 모두 재검증한다. pending migration의 사후조건은 적용 전 검사하지 않는다.
+        validation_targets = (
+            [known[version] for version in sorted(applied) if version in known]
+            if applied else list(migrations[:1])
+        )
+        for migration in validation_targets:
+            issues.extend(
+                f"migration {migration.version}: {issue}"
+                for issue in migration.validate(con)
+            )
+        for version, (name, checksum) in applied.items():
+            migration = known.get(version)
+            if migration is None:
+                issues.append(f"unknown applied migration: {version}")
+            elif name != migration.name or checksum != migration.checksum:
+                issues.append(f"checksum mismatch: migration {version}")
+        pending = tuple(m.version for m in migrations if m.version not in applied)
+        current = max(applied, default=0)
+        compatible = not issues and not pending and current == expected
+        reason = "compatible" if compatible else (
+            "migration required" if not issues else "schema migration mismatch")
+        return SchemaStatus(
+            compatible, current, expected, pending, tuple(issues), reason)
+    finally:
+        if own:
+            con.close()
+
+
+def require_schema_compatible() -> SchemaStatus:
+    status = inspect_schema()
+    if not status.compatible:
+        detail = "; ".join(status.issues) or f"pending={status.pending_versions}"
+        raise SchemaVersionError(
+            f"DB schema {status.current_version}/{status.expected_version}: "
+            f"{status.reason} ({detail}). "
+            "python -X utf8 migrate_db.py --plan 후 --apply 하세요."
+        )
+    return status
+
+
+def apply_migrations(
+    *,
+    backup: bool = True,
+    migrations: Sequence[Migration] = MIGRATIONS,
+) -> SchemaStatus:
+    """미적용 migration을 한 트랜잭션으로 적용하고 checksum을 기록한다."""
+    preflight = inspect_schema(migrations=migrations)
+    if preflight.compatible:
+        return preflight
+    if preflight.issues:
+        raise SchemaMigrationError("; ".join(preflight.issues))
+
+    if backup:
+        check = get_connection()
+        try:
+            result = check.execute("PRAGMA integrity_check").fetchone()
+        finally:
+            check.close()
+        if not result or result[0] != "ok":
+            raise SchemaMigrationError(f"integrity_check failed: {result}")
+        from backup_db import backup_db
+        backup_db(keep=60)
+
+    con = get_connection()
+    try:
+        con.execute("BEGIN IMMEDIATE")
+        _create_metadata(con)
+        applied = {
+            row[0]: (row[1], row[2])
+            for row in con.execute(
+                "SELECT version, name, checksum FROM schema_migrations")
+        }
+        for migration in migrations:
+            if migration.version in applied:
+                name, checksum = applied[migration.version]
+                if name != migration.name or checksum != migration.checksum:
+                    raise SchemaMigrationError(
+                        f"checksum mismatch: migration {migration.version}")
+                continue
+            migration.apply(con)
+            issues = migration.validate(con)
+            if issues:
+                raise SchemaMigrationError(
+                    f"migration {migration.version} validation failed: "
+                    + "; ".join(issues))
+            con.execute(
+                "INSERT INTO schema_migrations"
+                "(version,name,checksum,applied_at,app_version) VALUES(?,?,?,?,?)",
+                (migration.version, migration.name, migration.checksum,
+                 datetime.now().astimezone().isoformat(timespec="seconds"),
+                 APP_SCHEMA_VERSION),
+            )
+        con.commit()
+    except Exception:
+        con.rollback()
+        raise
+    finally:
+        con.close()
+
+    post = inspect_schema(migrations=migrations)
+    if not post.compatible:
+        raise SchemaMigrationError(
+            f"post-migration schema incompatible: {post.reason} {post.issues}")
+    return post

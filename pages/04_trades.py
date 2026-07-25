@@ -41,9 +41,16 @@ from config import PORTFOLIO_TICKERS, TAX_RATE, TAX_DEDUCTION
 
 st.title("📅 매매 달력")
 
-# 신규 테이블 보장 (action_log 등 — broadcast_log/trade_journal 제외)
-from database import init_new_tables
-init_new_tables()
+# Phase 31-D: 페이지 rerun에서 DDL 금지. schema는 읽기 전용으로 확인한다.
+from schema_migrations import inspect_schema
+_schema = inspect_schema()
+if not _schema.compatible:
+    st.error(
+        f"DB 스키마 업데이트 필요 "
+        f"({_schema.current_version}/{_schema.expected_version}) — "
+        "`python -X utf8 migrate_db.py --plan` 후 `--apply`를 실행하세요."
+    )
+    st.stop()
 
 # ══════════════════════════════════════════════
 # v4.31 업그레이드: 세션 기반 네비게이션 (에러 없는 강제 이동)

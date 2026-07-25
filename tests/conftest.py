@@ -152,8 +152,9 @@ def temp_db(tmp_path, monkeypatch):
     monkeypatch.setenv("CHRONOS_ALLOW_LOCAL_DB", "1")
     monkeypatch.setattr(database, "DB_PATH", db_file)
 
-    database.init_db()          # init_db 내부에서 init_new_tables + 마이그까지 수행
-    database.init_new_tables()  # 멱등 (이중 안전)
+    database.init_db()          # 명시적 test bootstrap
+    from schema_migrations import apply_migrations
+    apply_migrations(backup=False)
 
     return DBHelper(db_file)
 

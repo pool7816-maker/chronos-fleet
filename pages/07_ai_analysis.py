@@ -854,28 +854,6 @@ with tab2:
     st.subheader("🏛️ 통합 정보 장교실")
     st.caption("외부 리포트를 붙여넣으면 Claude가 시스템과 대조 분석합니다.")
 
-    # external_intelligence 테이블 생성
-    try:
-        con = get_connection()
-        con.execute("""
-            CREATE TABLE IF NOT EXISTS external_intelligence (
-                id               INTEGER PRIMARY KEY AUTOINCREMENT,
-                date             TEXT NOT NULL,
-                source           TEXT,
-                report_type      TEXT,
-                raw_text         TEXT,
-                claude_summary   TEXT,
-                conflict_flag    INTEGER DEFAULT 0,
-                conflict_reason  TEXT,
-                regime_snapshot  TEXT,
-                created_at       TEXT DEFAULT (datetime('now','localtime'))
-            )
-        """)
-        con.commit()
-        con.close()
-    except Exception as e:
-        st.error(f"테이블 생성 실패: {e}")
-
     intel_mode = st.radio(
         "모드",
         ["📥 새 리포트 입력", "🔭 심층 거시 검증", "📚 아카이브"],

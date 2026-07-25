@@ -15,7 +15,8 @@ import re
 import sys
 import uuid
 
-from database import get_connection, init_db
+from database import get_connection
+from schema_migrations import require_schema_compatible
 
 
 _AUTO_RE = re.compile(r"\[자동현금동기화\]")
@@ -44,7 +45,7 @@ def _classify(con):
 
 
 def link_legacy_cash(apply: bool = False) -> dict:
-    init_db()
+    require_schema_compatible()
     con = get_connection()
     try:
         assets, autocash, external, skip = _classify(con)

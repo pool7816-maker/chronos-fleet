@@ -232,6 +232,7 @@ def db_session(write: bool = False):
 
 
 def init_db():
+    """빈 DB bootstrap 전용. 앱/수집 런타임에서는 호출하지 않는다."""
     conn = get_connection()
     c = conn.cursor()
 
@@ -331,7 +332,7 @@ def init_db():
 
     conn.commit()
     conn.close()
-    print("✅ DB 초기화 완료")
+    print("✅ DB bootstrap 완료")
     init_new_tables()
 
 
@@ -519,44 +520,13 @@ def load_history(keyword, days=30):
     return rows
 
 
-if __name__ == "__main__":
-    init_db()
-
-    from collect_indicators import (
-        fetch_fred_indicators,
-        fetch_yahoo_indicators,
-        fetch_portfolio_analysis,
-        fetch_put_call_ratio,
-        fetch_fear_greed,
-        check_qqq_sma,
-    )
-
-    kst   = pytz.timezone("Asia/Seoul")
-    today = datetime.now(kst).strftime("%Y-%m-%d")
-
-    fred_data              = fetch_fred_indicators()
-    yahoo_data             = fetch_yahoo_indicators()
-    portfolio_data, closes = fetch_portfolio_analysis()
-    pc_data                = fetch_put_call_ratio()
-    fg_data                = fetch_fear_greed()
-    sma_data               = check_qqq_sma()
-
-    save_indicators(today, fred_data, yahoo_data, fg_data)
-    save_portfolio(today, portfolio_data)
-    save_put_call(today, pc_data)
-    save_qqq_sma(today, sma_data)
-
-    print("\n[최신 시장 지표]")
-    for keyword, value, date in load_latest():
-        print(f"  {keyword:25s}: {value}")
-
-
-        # ══════════════════════════════════════════════════════════════════════
+# ══════════════════════════════════════════════════════════════════════
 # 신규 테이블 4개 초기화 및 저장 함수 (Step 4)
 # ══════════════════════════════════════════════════════════════════════
 
 def init_new_tables():
-    """
+    """빈 DB bootstrap 전용.
+
     regime_log, portfolio_holdings, action_log, hysteresis_state
     테이블을 생성한다. 이미 존재하면 무시.
     """
@@ -636,6 +606,19 @@ def init_new_tables():
             switched_at TEXT,
             reason      TEXT,
             created_at  TEXT DEFAULT (datetime('now','localtime'))
+        );
+
+        CREATE TABLE IF NOT EXISTS external_intelligence (
+            id               INTEGER PRIMARY KEY AUTOINCREMENT,
+            date             TEXT NOT NULL,
+            source           TEXT,
+            report_type      TEXT,
+            raw_text         TEXT,
+            claude_summary   TEXT,
+            conflict_flag    INTEGER DEFAULT 0,
+            conflict_reason  TEXT,
+            regime_snapshot  TEXT,
+            created_at       TEXT DEFAULT (datetime('now','localtime'))
         );
 
         -- Phase 11: review_settlement 제거

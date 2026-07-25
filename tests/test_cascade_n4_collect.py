@@ -11,6 +11,12 @@ import pytest
 import collect_all as ca
 
 
+@pytest.fixture(autouse=True)
+def _compatible_schema(monkeypatch):
+    """제어흐름 단위 테스트가 실제 운영 DB version에 의존하지 않게 격리."""
+    monkeypatch.setattr(ca, "require_schema_compatible", lambda: None)
+
+
 def test_body_exception_promoted_to_fatal(monkeypatch):
     """본문의 예측 못 한 예외(예: fetch) → CollectionFatalError 승격(프로세스 미종료)."""
     def _boom(*a, **k):
@@ -85,3 +91,22 @@ def test_normal_body_result_passthrough(monkeypatch):
     out = ca.collect_all(save_to_db=True)
     assert out["collect_ok"] is True
     assert logged.get("done") is True
+
+
+def test_schema_mismatch_stops_before_body_and_runlog(monkeypatch):
+    calls = {"body": 0, "log": 0}
+
+    def _blocked():
+        raise ca.SchemaVersionError("migration required")
+
+    monkeypatch.setattr(ca, "require_schema_compatible", _blocked)
+    monkeypatch.setattr(
+        ca, "_collect_all_body",
+        lambda *a, **k: calls.__setitem__("body", calls["body"] + 1))
+    monkeypatch.setattr(
+        ca, "_write_run_log",
+        lambda *a, **k: calls.__setitem__("log", calls["log"] + 1))
+
+    with pytest.raises(ca.CollectionFatalError, match="migration required"):
+        ca.collect_all(save_to_db=True)
+    assert calls == {"body": 0, "log": 0}

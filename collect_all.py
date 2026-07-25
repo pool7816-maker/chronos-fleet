@@ -23,7 +23,6 @@ from collectors.yahoo       import fetch_market, fetch_portfolio
 from collectors.cboe        import fetch_all as cboe_fetch_all
 from collectors.fear_greed  import fetch_all as fg_fetch_all
 from database import (
-    init_db,
     save_indicators,
     save_portfolio,
     save_put_call,
@@ -32,6 +31,7 @@ from database import (
     get_active_tickers,
     database_directory,
 )
+from schema_migrations import SchemaVersionError, require_schema_compatible
 from analyzers.sma          import check_qqq_sma
 from config                 import TIMEZONE
 
@@ -380,6 +380,11 @@ def collect_all(save_to_db: bool = True) -> dict:
     Returns:
         수집된 전체 데이터 딕셔너리(collect_ok 포함)
     """
+    try:
+        require_schema_compatible()
+    except SchemaVersionError as exc:
+        raise CollectionFatalError(str(exc)) from exc
+
     kst   = pytz.timezone(TIMEZONE)
     today = datetime.now(kst).strftime("%Y-%m-%d")
     _started = datetime.now().strftime("%Y-%m-%d %H:%M:%S")   # run log 관측성
@@ -771,7 +776,6 @@ def _collect_all_body(save_to_db: bool, today: str, _cr: "CollectResult") -> dic
         print(f"\n{'─'*40}")
         print("[DB 저장 시작]")
         _backup_db(today)            # G-2a: 첫 쓰기 전 안전 백업 + 무결성 점검
-        init_db()
         # _cr 은 래퍼(collect_all)가 주입 — 항상 run log 보장(N4)
         # S1: critical 저장이 0행이면 실패(거짓 성공 차단)
         def _save_ind():

@@ -12,9 +12,10 @@
 
 import sys
 
-from database import (get_connection, init_db, approve_ledger_exception,
+from database import (get_connection, approve_ledger_exception,
                       get_approved_oversell_trade_ids)
 from analyzers.position_ledger import build_positions
+from schema_migrations import require_schema_compatible
 
 
 def _load_trades():
@@ -30,7 +31,7 @@ def _load_trades():
 
 
 def report():
-    init_db()
+    require_schema_compatible()
     res = build_positions(_load_trades())
     oversell = [e for e in res.errors if e.get("reason") == "over_sell"]
     approved = get_approved_oversell_trade_ids()

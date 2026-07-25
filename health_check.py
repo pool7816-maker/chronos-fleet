@@ -258,6 +258,18 @@ def check_schema(db_path: str | None):
                     _ok(f"{tbl}.{col}")
                 else:
                     _fail(f"컬럼 누락: {tbl}.{col} — migrate 필요")
+
+        from schema_migrations import inspect_schema
+        migration = inspect_schema(con)
+        if migration.compatible:
+            _ok(f"schema migration version "
+                f"{migration.current_version}/{migration.expected_version}")
+        elif migration.issues:
+            _fail(f"schema migration 불일치: {migration.issues}")
+        else:
+            _warn(f"schema migration 필요: current={migration.current_version}, "
+                  f"expected={migration.expected_version}, "
+                  f"pending={migration.pending_versions}")
     finally:
         con.close()
 
