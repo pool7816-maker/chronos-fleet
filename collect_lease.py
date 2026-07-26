@@ -61,12 +61,19 @@ def expected_writer_host() -> str:
     return os.environ.get("CHRONOS_WRITER_HOST", DEFAULT_WRITER_HOST).strip()
 
 
+def is_primary_writer(hostname: str | None = None) -> bool:
+    """DB 연결이나 쓰기 없이 현재 호스트의 writer 자격만 확인한다."""
+    actual = hostname or socket.gethostname()
+    expected = expected_writer_host()
+    return bool(expected) and actual.casefold() == expected.casefold()
+
+
 def assert_primary_writer(hostname: str | None = None) -> str:
     actual = hostname or socket.gethostname()
     expected = expected_writer_host()
     if not expected:
         raise WriterHostMismatch("CHRONOS_WRITER_HOST가 비어 있습니다.")
-    if actual.casefold() != expected.casefold():
+    if not is_primary_writer(actual):
         raise WriterHostMismatch(
             f"현재 호스트는 read-only입니다: actual={actual}, writer={expected}")
     return actual

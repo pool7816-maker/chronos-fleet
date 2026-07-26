@@ -25,7 +25,10 @@ from streamlit_autorefresh import st_autorefresh
 from datetime import date
 
 from collect_all import collect_all, CollectionFatalError
-from collect_lease import CollectionAlreadyRunning
+from collect_lease import (
+    CollectionAlreadyRunning, expected_writer_host, is_primary_writer,
+)
+from dashboard_status import read_dashboard_data_status
 from analyzers.regime import run_regime, evaluate_regime
 from analyzers.period_analytics import (
     get_iso_week, get_weekly_summary, get_8week_indicator_series, get_week_range,
@@ -34,11 +37,11 @@ from analyzers.period_analytics import (
     get_quadrant_snapshot, QUADRANT_LABEL,
     get_month_range, get_quarter_range, get_year_range,
     get_trajectory, compute_velocity, detect_boundary_proximity,
-    backfill_period_snapshots,
 )
 from database import get_connection, load_latest, save_action_log
 from config import (PORTFOLIO_TICKERS, MDD_LEVELS, GEAR_STATES,
                     SENTIMENT_THRESHOLDS, CORR_BENCHMARK_EXCLUDED)
+from schema_migrations import inspect_schema
 
 def _get_skew_from_pc():
     """SKEW는 put_call_history 테이블에서 조회"""
@@ -1037,53 +1040,55 @@ st_autorefresh(interval=30 * 60 * 1000, key="dashboard_refresh")
 
 st.title("📡 현재 전황판")
 
-# ── (v2026.05.27 보강) 앱 시작 시 그날 데이터 수집 여부 체크 후 자동 수집 ──
-# market_indicators 의 가장 최근 date 가 오늘이면 스킵, 아니면 collect_all 실행.
-def _is_collected_today() -> tuple[bool, str | None]:
-    """오늘 데이터 수집 완료 여부 + 마지막 수집 일자 반환."""
-    try:
-        from database import get_connection as _gc
-        _con = _gc()
-        row = _con.execute(
-            "SELECT MAX(date) FROM market_indicators WHERE keyword='VIX'"
-        ).fetchone()
-        _con.close()
-        last_date = row[0] if row and row[0] else None
-        today_str = date.today().isoformat()
-        return (last_date == today_str, last_date)
-    except Exception:
-        return (False, None)
+# ── Phase 31-C: 페이지 로드는 schema/최신성 SELECT만 수행 ──────────────
+try:
+    _schema = inspect_schema()
+except Exception as _schema_error:
+    st.error(f"DB 스키마 상태를 확인할 수 없습니다: {_schema_error}")
+    st.stop()
+if not _schema.compatible:
+    st.error(
+        f"DB 스키마 업데이트 필요 "
+        f"({_schema.current_version}/{_schema.expected_version}) — "
+        "`python -X utf8 migrate_db.py --plan` 후 `--apply`를 실행하세요."
+    )
+    st.stop()
 
-if "dashboard_initialized" not in st.session_state:
-    is_today, last_date = _is_collected_today()
-    if is_today:
-        st.toast(f"✅ 오늘({last_date}) 데이터 이미 수집됨 — 자동 수집 스킵",
-                  icon="💾")
-    else:
-        with st.spinner(f"초기 데이터 수집 중... (마지막: {last_date or '없음'})"):
-            try:
-                collect_all(source="dashboard_manual")
-            except CollectionAlreadyRunning as _running:
-                st.info(f"ℹ️ 이미 수집 중입니다: {_running}")
-            except CollectionFatalError as _ce:
-                st.error(f"⚠️ 초기 데이터 수집 실패: {_ce} — 기존 데이터로 표시합니다.")
-    st.session_state.dashboard_initialized = True
+try:
+    _data_status = read_dashboard_data_status()
+except Exception as _status_error:
+    st.error(f"데이터 최신성을 확인할 수 없습니다: {_status_error}")
+    st.stop()
 
-# ── (v4.8 Phase 8-⑧) 첫 로드 시 period_snapshot 누락 자동 backfill ──
-if "snapshot_backfilled" not in st.session_state:
-    try:
-        result = backfill_period_snapshots(verbose=False)
-        if result.get("filled", 0) > 0:
-            st.toast(
-                f"📸 4분면 스냅샷 {result['filled']}건 소급 채움 — Phase 8-⑧ 궤적 가용",
-                icon="🛰️",
-            )
-    except Exception:
-        pass
-    st.session_state.snapshot_backfilled = True
+_status_cols = st.columns(3)
+_status_cols[0].metric("최근 시장 수집", _data_status.market_date or "없음")
+_status_cols[1].metric(
+    "최근 4분면 스냅샷", _data_status.period_snapshot_date or "없음")
+_status_cols[2].metric(
+    "최근 함대 스냅샷", _data_status.portfolio_snapshot_date or "없음")
+
+if _data_status.is_market_stale():
+    _lag = _data_status.market_business_lag()
+    _lag_text = "수집 이력 없음" if _lag is None else f"영업일 기준 {_lag}일 지연"
+    st.warning(
+        f"시장 데이터가 최신이 아닙니다 ({_lag_text}). "
+        "페이지를 열어도 자동 수집·백필하지 않습니다."
+    )
+else:
+    st.caption("✅ 시장 데이터 최신성 정상 · 페이지 로드는 읽기 전용")
 
 # ── 수동 업데이트 버튼 ────────────────────────
-if st.button("🔄 지금 업데이트"):
+_writer_enabled = is_primary_writer()
+if not _writer_enabled:
+    st.info(
+        f"이 PC는 읽기 전용입니다. 데이터 수집은 지정 기록자 "
+        f"`{expected_writer_host()}`에서 실행하세요."
+    )
+if st.button(
+    "🔄 지금 업데이트",
+    disabled=not _writer_enabled,
+    help="누락 영업일 백필과 스냅샷 갱신도 수집 프로세스가 함께 수행합니다.",
+):
     with st.spinner("데이터 수집 중..."):
         try:
             collect_all(source="dashboard_manual")
@@ -1629,13 +1634,16 @@ with tab_now:
 
         # 2차 격발 조건 (60일선 돌파 안정 + VIX < 30)
         sma60_status = regime.get("qqq_sma60_status", "데이터 없음")
-        vix_val = regime.get("vix", 99.0)
-        vix_ok = vix_val < 30
+        vix_val = regime.get("vix")
+        vix_ok = vix_val is not None and vix_val < 30
         sma60_done = ("추세 유지" in sma60_status) and vix_ok
     
         # VIX 상태 문구 생성
         vix_icon = "✅" if vix_ok else "❌"
-        vix_display = f"{vix_icon} VIX {vix_val:.1f}(<30)"
+        vix_display = (
+            f"{vix_icon} VIX {vix_val:.1f}(<30)"
+            if vix_val is not None else "❌ VIX N/A(<30)"
+        )
     
         st.markdown(_stage_row("🟣", "2차 격발 장전 (60일선 안정 + VIX < 30)",
                                 f"상태: {sma60_status} | {vix_display}", sma60_done))
@@ -1654,10 +1662,11 @@ with tab_now:
         # 극단 공포
         ef = extreme_fear
         fg_val = regime.get("fear_greed")
+        ef_vix_text = f"{vix:.1f}" if vix is not None else "N/A"
         ef_conds = " / ".join([
             f"F&G:{f'{fg_val:.0f}' if fg_val else 'N/A'} {'✅' if ef['conditions'].get('F&G≤20') else '❌(≤20 필요)'}",
             f"BB:{'✅' if ef['conditions'].get('BB≤-30%') else '❌(≤-30% 필요)'}",
-            f"VIX:{'✅' if ef['conditions'].get('VIX≥30') else f'❌({vix:.1f}, ≥30 필요)'}",
+            f"VIX:{'✅' if ef['conditions'].get('VIX≥30') else f'❌({ef_vix_text}, ≥30 필요)'}",
         ])
         st.markdown(f"{'✅' if ef['active'] else '⏳'} **⚡ 극단공포 합류 예외** — {ef_conds}")
 
@@ -1853,13 +1862,14 @@ with tab_now:
 
     # 2차 격발 (60일선 돌파 + VIX < 30)
     sma60_status = regime.get("qqq_sma60_status", "데이터 없음")
-    vix_val = regime.get("vix", 99.0)
-    vix_ok = vix_val < 30
+    vix_val = regime.get("vix")
+    vix_ok = vix_val is not None and vix_val < 30
     sma60_ok = ("추세 유지" in sma60_status) and vix_ok
+    vix_condition_text = f"{vix_val:.1f}" if vix_val is not None else "N/A"
 
     conditions.append(
         f"{'✅' if sma60_ok else '❌'} [2차 장전] 60일선 안정 + VIX < 30 "
-        f"(상태: {sma60_status} | VIX: {vix_val:.1f})"
+        f"(상태: {sma60_status} | VIX: {vix_condition_text})"
     )
 
     # VIX caution 이하

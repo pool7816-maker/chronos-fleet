@@ -775,19 +775,17 @@ if is_tab5:
         prices = {r[0]: r[1] for r in cur2.fetchall()}
         con.close()
 
-        # ── 위성 티커 현재가 동적 조회 ─────────────────────────────────────
-        # portfolio_etf에 없는 위성 종목(CRWD/ISRG/GOOGL 등)은 yfinance로 실시간 조회
+        # Phase 31-C: 페이지 로드 네트워크 금지. 활성 보유 티커 가격은 collect_all이
+        # portfolio_etf에 저장한다. 누락 시 평단 폴백과 명시 경고만 제공한다.
         _sat_needed = [
             r[0] for r in holdings_raw
             if r[1] and r[1] > 0 and r[0] not in prices and r[0] != "CASH"
         ]
         if _sat_needed:
-            from analyzers.ai_context import safe_last_close   # H: dropna+nan 가드 공용
-            with st.spinner(f"위성 현재가 조회 중 ({', '.join(_sat_needed)})..."):
-                for _t in _sat_needed:
-                    _px, _ = safe_last_close(_t, period="2d")
-                    if _px is not None:
-                        prices[_t] = _px
+            st.warning(
+                f"⚠️ 수집 가격 없음: {', '.join(_sat_needed)} — "
+                "평단으로 임시 평가합니다. 지정 기록자에서 ‘지금 업데이트’를 실행하세요."
+            )
 
         if holdings_raw:
             target_map    = {p["ticker"]: p["weight"] * 100 for p in PORTFOLIO_TICKERS}

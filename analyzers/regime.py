@@ -2123,14 +2123,15 @@ def _judge_crisis_alpha(qqq_mdd: float | None) -> dict:
 # QQQ MDD 계산
 # ──────────────────────────────────────────────
 
-def _calc_qqq_mdd() -> float | None:
+def _calc_qqq_mdd(*, allow_network_fallback: bool = True) -> float | None:
     """
     QQQ 52주 MDD 조회 — DB-first 캐시 전략 (v4.7 Phase3①).
 
     1차: portfolio_etf.mdd_52w (collect_all.py 파이프라인이 저장한 최신값)
          - DB 저장값은 % 단위 (예: -15.3 = -15.3%) 이므로 /100 → ratio 변환
          - 최근 7일 이내 값만 신선한 것으로 간주
-    2차: yfinance 직접 호출 (DB 값 없음 또는 7일 초과 스테일)
+    2차: allow_network_fallback=True인 수집 경로에서만 yfinance 직접 호출.
+         UI/AI 조회 경로는 False로 호출하여 DB 데이터만 사용한다.
 
     Returns:
         MDD 비율 (예: -0.15 = -15%) 또는 None
@@ -2148,7 +2149,7 @@ def _calc_qqq_mdd() -> float | None:
             db_date = row[0]
             db_mdd_pct = finite_or_none(row[1])   # N1: 비유한이면 None → yfinance 폴백
             if db_mdd_pct is None:
-                print(f"[Warning] portfolio_etf QQQ mdd_52w 비유한 값 — yfinance 폴백")
+                print("[Warning] portfolio_etf QQQ mdd_52w 비유한 값")
             else:
                 # 스테일 체크: DB 값이 7일 이내인지 확인
                 try:
@@ -2161,11 +2162,19 @@ def _calc_qqq_mdd() -> float | None:
                     # portfolio_etf.mdd_52w 는 % 단위이므로 /100 → ratio
                     return round(db_mdd_pct / 100.0, 4)
                 else:
-                    print(f"[Info] portfolio_etf QQQ mdd_52w 스테일 ({db_date}, {age_days}일 경과) — yfinance 폴백")
+                    print(
+                        f"[Info] portfolio_etf QQQ mdd_52w 스테일 "
+                        f"({db_date}, {age_days}일 경과)")
+                    if not allow_network_fallback:
+                        # 조회 화면은 네트워크 대신 마지막 권위 값을 표시한다.
+                        # 별도 data_quality 신선도 게이트가 stale 행동을 차단한다.
+                        return round(db_mdd_pct / 100.0, 4)
     except Exception as e:
         print(f"[Warning] portfolio_etf 조회 실패: {e}")
 
-    # ── 2차: yfinance 직접 호출 (캐시 없음/스테일) ─────────────────
+    # ── 2차: 지정 수집 경로에서만 yfinance 직접 호출 ───────────────
+    if not allow_network_fallback:
+        return None
     try:
         import yfinance as yf
         hist = yf.Ticker("QQQ").history(period="1y")
@@ -4167,7 +4176,11 @@ def _fc_bubble() -> dict:
 # 레짐 판정 메인
 # ──────────────────────────────────────────────
 
-def run_regime(save: bool = True) -> dict:
+def run_regime(
+    save: bool = True,
+    *,
+    allow_network_fallback: bool | None = None,
+) -> dict:
     """
     전체 레짐 판정을 실행하고 결과 딕셔너리를 반환.
 
@@ -4176,6 +4189,8 @@ def run_regime(save: bool = True) -> dict:
                early_warning/scenario_log/factor_position/ammo_snapshot).
                False 면 **DB 쓰기 없이 판정만** 수행 (AI 컨텍스트·조회용).
                조회성 호출은 evaluate_regime() (= run_regime(save=False)) 권장.
+        allow_network_fallback : None이면 save와 동일. 따라서 권위 수집 저장 경로만
+               QQQ MDD yfinance 폴백을 허용하고 조회 경로는 DB-only로 동작한다.
         ※ save=True 경로는 v2026.05.27 동작과 완전히 동일하다 (회귀 방지).
 
     Returns:
@@ -4189,6 +4204,8 @@ def run_regime(save: bool = True) -> dict:
         }
     """
     today = date.today().isoformat()
+    if allow_network_fallback is None:
+        allow_network_fallback = save
 
     # ── Phase 19-①: 데이터 신뢰도 게이트 (룰 입력 신선도 — 표시용) ──
     data_quality = _assess_data_quality()
@@ -4207,7 +4224,8 @@ def run_regime(save: bool = True) -> dict:
     pc_equity  = _get("PC_EQUITY")
     fear_greed = _get("GRID")
     usdkrw_z   = _get("USDKRW_ZSCORE")
-    qqq_mdd    = _calc_qqq_mdd()
+    qqq_mdd    = _calc_qqq_mdd(
+        allow_network_fallback=allow_network_fallback)
 
     sma_info   = _get_qqq_sma()
     sma20_st   = sma_info.get("status", "데이터 없음")
@@ -4413,7 +4431,8 @@ def run_regime(save: bool = True) -> dict:
 
     # ── ★ v4.0: gear_state 판정 ────────────────
     # action_log에서 최근 기어 상태 조회 (없으면 standby)
-    gear_state = _get_gear_state()
+    gear_state = _get_gear_state(
+        allow_network_fallback=allow_network_fallback)
 
     # ── N3: 판정 격리(fail-closed) — action_affecting judge 예외 시 위험회피 기본값.
     # 단일 판정 크래시가 run_regime 전체(→ 전황판)를 죽이던 cascade 차단. 실패는
@@ -4722,9 +4741,9 @@ def run_regime(save: bool = True) -> dict:
 
 
 def evaluate_regime() -> dict:
-    """레짐 판정만 수행 (DB 쓰기 없음). AI 컨텍스트·조회용.
+    """레짐 판정만 수행 (DB 쓰기·네트워크 없음). AI 컨텍스트·조회용.
 
-    run_regime(save=False) 와 동일. 호출 의도를 명확히 하기 위한 래퍼.
+    run_regime(save=False)의 DB-only 경로와 동일하다.
     """
     return run_regime(save=False)
 
@@ -4808,7 +4827,7 @@ def _gear_cycle_window() -> tuple[str | None, str | None]:
         return None, None
 
 
-def _get_gear_state() -> str:
+def _get_gear_state(*, allow_network_fallback: bool = True) -> str:
     """
     action_log에서 최근 매수 이행 기록을 확인해 gear_state를 판정.
     선발대(scout) 이행 여부 → 본대 1차(main_1) → 본대 2차(main_2) 순서로 추적.
@@ -4839,7 +4858,8 @@ def _get_gear_state() -> str:
     # MDD가 -10% 위로 복귀하면 gear_state 자동 리셋
     mdd_now = None
     try:
-        mdd_now = _calc_qqq_mdd()
+        mdd_now = _calc_qqq_mdd(
+            allow_network_fallback=allow_network_fallback)
         if mdd_now is not None and mdd_now > MDD_LEVELS["level1"]:
             # 반격(counterattack) 국면 중에는 리셋 보류
             # — 단, 직전 위기가 GRACE 이내일 때만 (사이클 시효)

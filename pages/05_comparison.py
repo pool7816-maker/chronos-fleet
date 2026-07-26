@@ -90,31 +90,6 @@ def _load_holdings_and_prices():
 
         cash_usd_db = float(cash_raw.iloc[0]["cash_usd_balance"] or 0) if not cash_raw.empty else 0.0
 
-        # ── 위성 티커 현재가 동적 조회 ─────────────────────────────────────
-        # portfolio_etf 에 없는 종목(CRWD, ISRG, GOOGL, NVDA 등)은 yfinance 실시간 조회
-        price_set = set(etf_data["ticker"].tolist()) if not etf_data.empty else set()
-        sat_tickers = [
-            r["ticker"] for _, r in holdings_raw.iterrows()
-            if r["net_qty"] and r["net_qty"] > 0
-            and r["ticker"] not in price_set
-            and r["ticker"] != "CASH"
-        ]
-        if sat_tickers:
-            from analyzers.ai_context import safe_last_close   # H: dropna+nan 가드 공용
-            sat_rows = []
-            for t in sat_tickers:
-                _px, _ = safe_last_close(t, period="2d")
-                if _px is not None:
-                    sat_rows.append({
-                        "ticker": t,
-                        "price": _px,
-                        "ret_1m": None, "ret_3m": None, "ret_6m": None, "mdd_52w": None,
-                    })
-            if sat_rows:
-                sat_df = pd.DataFrame(sat_rows)
-                sat_df = sat_df.dropna(axis=1, how='all')  # 전부 None인 컬럼 제거
-                etf_data = pd.concat([etf_data, sat_df], ignore_index=True)
-
         return holdings_raw, etf_data, holdings_pct, cash_usd_db, usdkrw_default, fifo_errors
     except Exception as e:
         st.error(f"데이터 로드 실패: {e}")
@@ -138,6 +113,16 @@ avgbuy_map  = {r["ticker"]: r["avg_buy_usd"] for _, r in holdings_raw.iterrows()
 price_map   = {r["ticker"]: r["price"] for _, r in etf_data.iterrows()} if not etf_data.empty else {}
 ret1m_map   = {r["ticker"]: r["ret_1m"] for _, r in etf_data.iterrows()} if not etf_data.empty else {}
 pct_map     = {r["ticker"]: r["weight_pct"] for _, r in holdings_pct.iterrows()} if not holdings_pct.empty else {}
+missing_price_tickers = sorted(
+    ticker for ticker, quantity in qty_map.items()
+    if quantity and quantity > 0 and ticker not in price_map
+    and ticker not in CASH_TICKERS
+)
+if missing_price_tickers:
+    st.warning(
+        f"⚠️ 수집 가격 없음: {', '.join(missing_price_tickers)} — "
+        "평단으로 임시 평가합니다. 지정 기록자에서 ‘지금 업데이트’를 실행하세요."
+    )
 
 total_market_val_usd = sum(qty * price_map.get(t, avgbuy_map.get(t, 0) or 0) for t, qty in qty_map.items() if qty and qty > 0)
 
@@ -536,7 +521,26 @@ try:
 
         required_tickers = set(t for bm in BENCHMARKS for t in bm["tickers"].keys())
         required_tickers |= set(t for t in trades_all["ticker"].unique() if t not in CASH_TICKERS)
-        all_hist = _download_bm_history(system_start.strftime("%Y-%m-%d"), tuple(sorted(required_tickers)))
+        _history_key = (
+            system_start.strftime("%Y-%m-%d"),
+            tuple(sorted(required_tickers)),
+        )
+        if st.button("📥 성과·벤치마크 데이터 불러오기", key="twr_load_history"):
+            with st.spinner("성과·벤치마크 가격 데이터 다운로드 중..."):
+                st.session_state["_twr_history_key"] = _history_key
+                st.session_state["_twr_history"] = _download_bm_history(
+                    _history_key[0], _history_key[1])
+        all_hist = (
+            st.session_state.get("_twr_history", pd.DataFrame())
+            if st.session_state.get("_twr_history_key") == _history_key
+            else pd.DataFrame()
+        )
+        if all_hist.empty:
+            st.info(
+                "성과 비교는 외부 가격 데이터가 필요합니다. "
+                "위 버튼을 눌렀을 때만 네트워크 조회를 시작합니다."
+            )
+            st.stop()
 
         def _rebase_curve(curve: pd.Series, start_dt: pd.Timestamp) -> pd.Series | None:
             if curve is None or curve.empty: return None
