@@ -43,6 +43,11 @@ PRICE_STALE_MAX_BDAYS = 2
 # (구글 드라이브 동기화 지연 중 양쪽 실행 → 파일 포크 조기 적발. 결재 2026-07-04).
 DB_SYNC_GRACE_MIN = 30
 
+# Phase 31-B: 운영 DB 단일 기록자 + 수집 lease.
+# 환경변수 CHRONOS_WRITER_HOST로 계획된 PC 전환만 허용한다.
+DEFAULT_WRITER_HOST = "DESKTOP-M39QKF4"
+COLLECT_LEASE_TTL_SEC = 12 * 60
+
 # 세금 추정 over_sell 허용오차(T1): 소수점 주식·반올림 잔량은 무시(ROUNDING_GAP),
 # 임계 초과만 실질 초과매도(MATERIAL_OVER_SELL → 불확실 처리).
 TAX_OVERSELL_ABS_QTY = 0.01      # 절대 수량(주)

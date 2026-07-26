@@ -274,6 +274,43 @@ def check_schema(db_path: str | None):
         con.close()
 
 
+def check_writer_lease(db_path: str | None):
+    _section("지정 기록자 / 수집 lease")
+    if not db_path:
+        _warn("DB 경로 미확정 — writer/lease 점검 생략")
+        return
+    try:
+        import socket
+        from collect_lease import expected_writer_host, get_active_lease
+        expected = expected_writer_host()
+        actual = socket.gethostname()
+        if actual.casefold() == expected.casefold():
+            _ok(f"primary writer host 일치: {actual}")
+        else:
+            _warn(f"현재 PC read-only: actual={actual}, writer={expected}")
+
+        lease = get_active_lease()
+        if not lease:
+            _ok("활성 수집 lease 없음")
+            return
+        try:
+            expiry = datetime.fromisoformat(lease["expires_at"])
+            now = datetime.now(expiry.tzinfo) if expiry.tzinfo else datetime.now()
+            stale = expiry <= now
+        except (TypeError, ValueError):
+            stale = False
+            _warn(f"lease 만료시각 파싱 불가: {lease.get('expires_at')}")
+        verdict = _warn if stale else _ok
+        verdict(
+            f"{'stale' if stale else 'active'} lease: "
+            f"host={lease['hostname']} pid={lease['pid']} "
+            f"source={lease['source']} run_id={lease['run_id']}")
+    except sqlite3.OperationalError as exc:
+        _warn(f"collect_lease 미준비 — migrate_db.py --apply 필요: {exc}")
+    except Exception as exc:
+        _warn(f"writer/lease 점검 불가: {exc}")
+
+
 def check_freshness(db_path: str | None):
     _section("수집 신선도 / 로그")
     if db_path and os.path.exists(db_path):
@@ -1050,6 +1087,7 @@ def main() -> int:
     check_db_integrity(db_path)
     check_secrets(db_path)
     check_schema(db_path)
+    check_writer_lease(db_path)
     check_freshness(db_path)
     check_value_cadence(db_path)
     check_manual_freshness(db_path)

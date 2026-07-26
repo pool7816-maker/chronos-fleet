@@ -23,11 +23,14 @@ def _hash(path: str) -> str:
 def test_bootstrapped_test_db_is_versioned(temp_db):
     status = inspect_schema()
     assert status.compatible is True
-    assert status.current_version == status.expected_version == 1
+    assert status.current_version == status.expected_version == 2
     with temp_db.conn() as con:
-        row = con.execute(
-            "SELECT version,name,checksum FROM schema_migrations").fetchone()
-    assert row == (1, MIGRATIONS[0].name, MIGRATIONS[0].checksum)
+        rows = con.execute(
+            "SELECT version,name,checksum FROM schema_migrations "
+            "ORDER BY version").fetchall()
+    assert rows == [
+        (migration.version, migration.name, migration.checksum)
+        for migration in MIGRATIONS]
 
 
 def test_apply_is_idempotent(temp_db):
@@ -39,7 +42,7 @@ def test_apply_is_idempotent(temp_db):
     assert before == after
     with temp_db.conn() as con:
         assert con.execute(
-            "SELECT COUNT(*) FROM schema_migrations").fetchone()[0] == 1
+            "SELECT COUNT(*) FROM schema_migrations").fetchone()[0] == 2
 
 
 def test_status_is_read_only(temp_db):

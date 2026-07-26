@@ -25,6 +25,7 @@ from streamlit_autorefresh import st_autorefresh
 from datetime import date
 
 from collect_all import collect_all, CollectionFatalError
+from collect_lease import CollectionAlreadyRunning
 from analyzers.regime import run_regime, evaluate_regime
 from analyzers.period_analytics import (
     get_iso_week, get_weekly_summary, get_8week_indicator_series, get_week_range,
@@ -1061,7 +1062,9 @@ if "dashboard_initialized" not in st.session_state:
     else:
         with st.spinner(f"초기 데이터 수집 중... (마지막: {last_date or '없음'})"):
             try:
-                collect_all()
+                collect_all(source="dashboard_manual")
+            except CollectionAlreadyRunning as _running:
+                st.info(f"ℹ️ 이미 수집 중입니다: {_running}")
             except CollectionFatalError as _ce:
                 st.error(f"⚠️ 초기 데이터 수집 실패: {_ce} — 기존 데이터로 표시합니다.")
     st.session_state.dashboard_initialized = True
@@ -1083,7 +1086,10 @@ if "snapshot_backfilled" not in st.session_state:
 if st.button("🔄 지금 업데이트"):
     with st.spinner("데이터 수집 중..."):
         try:
-            collect_all()
+            collect_all(source="dashboard_manual")
+        except CollectionAlreadyRunning as _running:
+            st.info(f"ℹ️ 이미 수집 중입니다: {_running}")
+            st.stop()
         except CollectionFatalError as _ce:
             st.error(f"⚠️ 데이터 수집 실패: {_ce}")
             st.stop()

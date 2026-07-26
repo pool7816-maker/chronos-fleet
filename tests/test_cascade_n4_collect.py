@@ -7,6 +7,8 @@
 # ══════════════════════════════════════════════════════════════════════
 
 import pytest
+from contextlib import nullcontext
+from types import SimpleNamespace
 
 import collect_all as ca
 
@@ -15,6 +17,14 @@ import collect_all as ca
 def _compatible_schema(monkeypatch):
     """제어흐름 단위 테스트가 실제 운영 DB version에 의존하지 않게 격리."""
     monkeypatch.setattr(ca, "require_schema_compatible", lambda: None)
+    monkeypatch.setattr(
+        ca, "require_database_target",
+        lambda **_kwargs: SimpleNamespace(mode="local_dev"))
+    monkeypatch.setattr(
+        ca, "require_database_path", lambda **_kwargs: "test-local.db")
+    monkeypatch.setattr(
+        ca, "collection_lease",
+        lambda **_kwargs: nullcontext(SimpleNamespace(acquisition="acquired")))
 
 
 def test_body_exception_promoted_to_fatal(monkeypatch):

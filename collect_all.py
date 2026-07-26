@@ -15,6 +15,9 @@ import sys
 import os
 import json
 import pytz
+import socket
+import uuid
+import argparse
 from dataclasses import dataclass, field, asdict
 from datetime import datetime
 
@@ -30,6 +33,15 @@ from database import (
     get_connection,
     get_active_tickers,
     database_directory,
+    require_database_path,
+    require_database_target,
+)
+from collect_lease import (
+    CollectionAlreadyRunning,
+    LeaseOwnershipError,
+    VALID_SOURCES,
+    WriterHostMismatch,
+    collection_lease,
 )
 from schema_migrations import SchemaVersionError, require_schema_compatible
 from analyzers.sma          import check_qqq_sma
@@ -42,6 +54,16 @@ from config                 import TIMEZONE
 # ──────────────────────────────────────────────
 class CollectionFatalError(Exception):
     """수집을 더 진행할 수 없는 치명 상태(백업/무결성/프레임 밖 예외)."""
+
+
+@dataclass(frozen=True)
+class CollectRunIdentity:
+    run_id: str
+    source: str
+    hostname: str
+    pid: int
+    db_path: str
+    lease_status: str
 
 
 # ──────────────────────────────────────────────
@@ -86,7 +108,9 @@ class CollectResult:
 
 
 def _write_run_log(today: str, result: "CollectResult",
-                   started_at: str | None = None) -> None:
+                   started_at: str | None = None,
+                   identity: CollectRunIdentity | None = None,
+                   exit_code: int | None = None) -> None:
     """단계별 결과를 logs/collect_runs/<ts>.json 에 기록 (DB 장애도 남김 — 테이블 보류).
 
     v2026.06.27: 최상위 관측성 — started_at/finished_at/duration_sec/exit_code 추가
@@ -96,7 +120,7 @@ def _write_run_log(today: str, result: "CollectResult",
                                "logs", "collect_runs")
         os.makedirs(log_dir, exist_ok=True)
         now = datetime.now()
-        ts = now.strftime("%Y%m%d_%H%M%S")
+        ts = now.strftime("%Y%m%d_%H%M%S_%f")
         finished_at = now.strftime("%Y-%m-%d %H:%M:%S")
         dur = None
         if started_at:
@@ -107,9 +131,15 @@ def _write_run_log(today: str, result: "CollectResult",
                 dur = None
         payload = {"date": today, "ok": result.ok,
                    "started_at": started_at, "finished_at": finished_at,
-                   "duration_sec": dur, "exit_code": 0 if result.ok else 1,
+                   "duration_sec": dur,
+                   "exit_code": exit_code if exit_code is not None
+                   else (0 if result.ok else 1),
                    "stages": [asdict(s) for s in result.stages]}
-        with open(os.path.join(log_dir, f"{ts}.json"), "w", encoding="utf-8") as f:
+        if identity:
+            payload.update(asdict(identity))
+        suffix = f"_{identity.run_id[:8]}" if identity else ""
+        with open(os.path.join(log_dir, f"{ts}{suffix}.json"),
+                  "w", encoding="utf-8") as f:
             json.dump(payload, f, ensure_ascii=False, indent=2)
     except Exception as e:
         print(f"  [collect_run 로그 기록 실패] {e}")
@@ -367,7 +397,36 @@ def _monthly_change_pct(con, keyword: str, current_val: float, months: int,
     return round((current_val / row[0] - 1) * 100, 2)
 
 
-def collect_all(save_to_db: bool = True) -> dict:
+def _execute_collect(
+    save_to_db: bool,
+    today: str,
+    started_at: str,
+    identity: CollectRunIdentity,
+) -> dict:
+    _cr = CollectResult()
+    try:
+        return _collect_all_body(save_to_db, today, _cr)
+    except CollectionFatalError as e:
+        if not any(s.status == "failed" and s.critical for s in _cr.stages):
+            _cr.stages.append(StageResult("fatal", "failed", True, 0, str(e)))
+        raise
+    except Exception as e:
+        _cr.stages.append(StageResult("fatal", "failed", True, 0, repr(e)))
+        print(f"❌ 수집 치명 실패(프레임 밖 예외): {e}")
+        raise CollectionFatalError(str(e)) from e
+    finally:
+        if save_to_db:
+            _write_run_log(
+                today, _cr, started_at=started_at, identity=identity)
+            from database import record_writer_stamp
+            record_writer_stamp()
+
+
+def collect_all(
+    save_to_db: bool = True,
+    *,
+    source: str | None = None,
+) -> dict:
     """전체 지표 수집·저장 (CLI/Streamlit 공용 진입점).
 
     N4: 제어흐름 분리 — 본문(_collect_all_body)의 예외는 CollectionFatalError 로
@@ -377,6 +436,7 @@ def collect_all(save_to_db: bool = True) -> dict:
 
     Args:
         save_to_db : False이면 수집만 하고 저장하지 않음 (테스트용)
+        source     : scheduler/dashboard_manual/cli_manual/test
     Returns:
         수집된 전체 데이터 딕셔너리(collect_ok 포함)
     """
@@ -387,26 +447,63 @@ def collect_all(save_to_db: bool = True) -> dict:
 
     kst   = pytz.timezone(TIMEZONE)
     today = datetime.now(kst).strftime("%Y-%m-%d")
-    _started = datetime.now().strftime("%Y-%m-%d %H:%M:%S")   # run log 관측성
-    _cr = CollectResult()
+    started = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    target = require_database_target(write=save_to_db)
+    source = source or ("test" if target.mode == "local_dev" else "cli_manual")
+    if source not in VALID_SOURCES:
+        raise CollectionFatalError(f"invalid collection source: {source}")
+    run_id = uuid.uuid4().hex
+    base_identity = {
+        "run_id": run_id,
+        "source": source,
+        "hostname": socket.gethostname(),
+        "pid": os.getpid(),
+        "db_path": require_database_path(write=save_to_db),
+    }
+
+    if not save_to_db:
+        identity = CollectRunIdentity(**base_identity, lease_status="not_required")
+        return _execute_collect(False, today, started, identity)
+
     try:
-        return _collect_all_body(save_to_db, today, _cr)
-    except CollectionFatalError as e:
-        # 백업/무결성 등 명시적 치명 — run log 에 fatal 단계가 없으면 보강
-        if not any(s.status == "failed" and s.critical for s in _cr.stages):
-            _cr.stages.append(StageResult("fatal", "failed", True, 0, str(e)))
+        with collection_lease(source=source, run_id=run_id) as token:
+            identity = CollectRunIdentity(
+                **base_identity, lease_status=token.acquisition)
+            return _execute_collect(True, today, started, identity)
+    except CollectionAlreadyRunning as exc:
+        rejected = CollectResult([
+            StageResult("lease", "skipped", True, 0, str(exc))])
+        identity = CollectRunIdentity(
+            **base_identity, lease_status="rejected")
+        _write_run_log(
+            today, rejected, started_at=started, identity=identity, exit_code=3)
         raise
-    except Exception as e:
-        # 프레임 밖(예: fetch) 예측 못 한 예외 → 치명으로 승격(사일런트 사망 차단)
-        _cr.stages.append(StageResult("fatal", "failed", True, 0, repr(e)))
-        print(f"❌ 수집 치명 실패(프레임 밖 예외): {e}")
-        raise CollectionFatalError(str(e)) from e
-    finally:
-        if save_to_db:
-            _write_run_log(today, _cr, started_at=_started)   # N4: 항상 기록 + 타이밍
-            # P25-Q1: 마지막 기록자 스탬프 (health_check 멀티 PC 교차 점검 근거)
-            from database import record_writer_stamp
-            record_writer_stamp()
+    except WriterHostMismatch as exc:
+        rejected = CollectResult([
+            StageResult("writer_host", "failed", True, 0, str(exc))])
+        identity = CollectRunIdentity(
+            **base_identity, lease_status="writer_rejected")
+        _write_run_log(
+            today, rejected, started_at=started, identity=identity, exit_code=1)
+        raise CollectionFatalError(str(exc)) from exc
+    except CollectionFatalError:
+        raise
+    except LeaseOwnershipError as exc:
+        failed = CollectResult([
+            StageResult("lease", "failed", True, 0, str(exc))])
+        identity = CollectRunIdentity(
+            **base_identity, lease_status="ownership_lost")
+        _write_run_log(
+            today, failed, started_at=started, identity=identity, exit_code=1)
+        raise CollectionFatalError(str(exc)) from exc
+    except Exception as exc:
+        failed = CollectResult([
+            StageResult("lease", "failed", True, 0, repr(exc))])
+        identity = CollectRunIdentity(
+            **base_identity, lease_status="lease_error")
+        _write_run_log(
+            today, failed, started_at=started, identity=identity, exit_code=1)
+        raise CollectionFatalError(f"수집 lease 실패: {exc}") from exc
 
 
 def _collect_all_body(save_to_db: bool, today: str, _cr: "CollectResult") -> dict:
@@ -983,11 +1080,18 @@ def _collect_all_body(save_to_db: bool, today: str, _cr: "CollectResult") -> dic
 
 # ── 메인 실행 ────────────────────────────────
 if __name__ == "__main__":
-    # --dry 옵션: 수집만 하고 DB 저장 안 함
-    dry_run = "--dry" in sys.argv
+    parser = argparse.ArgumentParser(description="Chronos 전체 데이터 수집")
+    parser.add_argument("--dry", action="store_true", help="DB 저장 생략")
+    parser.add_argument(
+        "--source", choices=sorted(VALID_SOURCES), default="cli_manual")
+    args = parser.parse_args()
+    dry_run = args.dry
     # N4: 치명 예외는 CLI 경계에서만 exit code 로 변환(collect_all 은 종료 안 함).
     try:
-        _res = collect_all(save_to_db=not dry_run)
+        _res = collect_all(save_to_db=not dry_run, source=args.source)
+    except CollectionAlreadyRunning as _running:
+        print(f"⏭️ 수집 중복 실행 거부: {_running}", file=sys.stderr)
+        sys.exit(3)
     except CollectionFatalError as _fe:
         print(f"❌ 수집 치명 실패 — 종료: {_fe}", file=sys.stderr)
         _res = {"collect_ok": False}

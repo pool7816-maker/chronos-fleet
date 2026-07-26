@@ -98,6 +98,38 @@ def _noop_baseline(_con: sqlite3.Connection) -> None:
     """기존 current schema를 version registry에 채택한다."""
 
 
+_COLLECT_LEASE_SQL = """
+CREATE TABLE IF NOT EXISTS collect_lease (
+    lease_name    TEXT PRIMARY KEY,
+    owner_id      TEXT NOT NULL,
+    hostname      TEXT NOT NULL,
+    pid           INTEGER NOT NULL,
+    run_id        TEXT NOT NULL,
+    source        TEXT NOT NULL,
+    acquired_at   TEXT NOT NULL,
+    heartbeat_at  TEXT NOT NULL,
+    expires_at    TEXT NOT NULL
+)
+""".strip()
+
+
+def _apply_collect_lease(con: sqlite3.Connection) -> None:
+    con.execute(_COLLECT_LEASE_SQL)
+
+
+def _validate_collect_lease(con: sqlite3.Connection) -> list[str]:
+    columns = {
+        row[1] for row in con.execute("PRAGMA table_info(collect_lease)")}
+    required = {
+        "lease_name", "owner_id", "hostname", "pid", "run_id", "source",
+        "acquired_at", "heartbeat_at", "expires_at",
+    }
+    missing = sorted(required - columns)
+    return ([f"missing table: collect_lease"] if not columns else
+            ([f"missing columns: collect_lease.{','.join(missing)}"]
+             if missing else []))
+
+
 def _validate_current_contract(con: sqlite3.Connection) -> list[str]:
     issues = []
     objects = {
@@ -144,6 +176,13 @@ MIGRATIONS = (
         signature=_baseline_signature(),
         apply=_noop_baseline,
         validate=_validate_current_contract,
+    ),
+    Migration(
+        version=2,
+        name="collect_lease",
+        signature=_COLLECT_LEASE_SQL,
+        apply=_apply_collect_lease,
+        validate=_validate_collect_lease,
     ),
 )
 EXPECTED_SCHEMA_VERSION = MIGRATIONS[-1].version
