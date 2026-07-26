@@ -2,7 +2,8 @@
 
 > **적용 조건**: 시스템 불능(DB 손상·PC 고장·수집 마비·판정 불신) 상태에서
 > 시장 위기가 겹쳤을 때. 시스템이 정상이면 이 문서가 아니라 시스템을 따른다.
-> 결재 v2026.07.04 — 규칙 4개 초과 금지 (위기 중 읽히는 길이가 요건).
+> 결재 v2026.07.04 / 복구 절차 v2026.07.26 Phase 31 정합 —
+> 행동 규칙 4개 초과 금지 (위기 중 읽히는 길이가 요건).
 
 ---
 
@@ -27,12 +28,30 @@
 
 ---
 
-## 복구 절차 (3줄)
+## 안전 복구 절차
 
-```
-1. DB 복원:   G:\내 드라이브\chronos-fleet-db\backups\ 최신본 → chronos.db 교체
-2. 점검:      cd D:\chronos-fleet && venv\Scripts\activate && python -X utf8 health_check.py
-3. 재개:      python -X utf8 collect_all.py  → [OK] 확인 후 Streamlit 재시작
+1. **쓰기 중지**: 지정 기록자 `DESKTOP-M39QKF4`에서 Streamlit·수동 수집을
+   종료하고 작업 스케줄러 실행이 끝났는지 확인한다. 활성 lease나
+   `chronos.db-journal/-wal/-shm`가 있으면 사라질 때까지 기다린다.
+2. **공용 원장 확인**: Google Drive 동기화를 완료한다. 공용 DB를 찾지 못하면
+   중단한다. 로컬 자동 폴백이나 `CHRONOS_ALLOW_LOCAL_DB=1`로 계속 운용하지 않는다.
+3. **백업 검증**: `backups\` 최근 **60개** 중 복구 시점 직전 후보를 고르고,
+   **백업본 자체를 먼저 검증**한다. 후보 파일을 `CHRONOS_DB_PATH`로 지정해
+   `health_check.py`의 `quick_check`·스키마·최신일을 확인한다.
+4. **원본 보존 후 복원**: 현재 `chronos.db`를 삭제하지 말고 시각이 붙은
+   `chronos.failed_YYYYMMDD_HHMMSS.db`로 보존한 뒤, 검증된 백업을
+   `chronos.db`로 복사한다. Google Drive 동기화 완료까지 기다린다.
+5. **스키마 확인**: 환경변수를 원래대로 되돌리고 지정 기록자에서
+   `migrate_db.py --status` → `migrate_db.py --plan`을 실행한다. pending이
+   있을 때만 `migrate_db.py --apply`한다. 자동 downgrade와 lease 행 직접 삭제 금지.
+6. **재개 검증**: `health_check.py` → `collect_all.py --source cli_manual` →
+   `health_check.py` 순서로 모두 정상임을 확인한 뒤 Streamlit과 스케줄러를 재개한다.
+
+```bat
+cd D:\chronos-fleet
+venv\Scripts\python.exe -X utf8 migrate_db.py --plan
+venv\Scripts\python.exe -X utf8 health_check.py
+venv\Scripts\python.exe -X utf8 collect_all.py --source cli_manual
 ```
 
 - 인수인계 전문: 저장소 루트 `chronos_handover_*.md` (최신 버전)

@@ -1,5 +1,5 @@
 # ══════════════════════════════════════════════════════════════════════
-# tests.yml — Phase 25-Q2 CI 회귀 안전망
+# tests.yml — Phase 25-Q2 + Phase 31-F CI 회귀 안전망
 #
 # push/PR 마다 hermetic 테스트(pytest -m "not live_api") 실행.
 # conftest temp_db 가 임시 SQLite 로 DB_PATH 를 패치하므로 G드라이브 DB·
@@ -21,3 +21,28 @@ jobs:
           cache: pip
       - run: pip install -r requirements.txt
       - run: python -m pytest -m "not live_api" -q
+
+  windows-safety-smoke:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Compile tracked Python
+        shell: pwsh
+        run: |
+          $files = git ls-files "*.py"
+          python -B -X utf8 -m py_compile $files
+      - name: Phase 31 safety smoke
+        run: >-
+          python -B -X utf8 -m pytest -q
+          tests/test_db_resolution.py
+          tests/test_schema_migrations.py
+          tests/test_collect_lease.py
+          tests/test_ui_write_boundary.py
+          tests/test_maintenance_safety.py
+          tests/test_phase31_operational_contract.py

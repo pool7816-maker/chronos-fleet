@@ -1,0 +1,109 @@
+"""Phase 31-F — 운영 경계·문서·Windows CI 표류 방지."""
+
+from pathlib import Path
+
+import backup_db
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def _read(relative: str) -> str:
+    return (ROOT / relative).read_text(encoding="utf-8")
+
+
+def test_shared_secondary_connection_is_sqlite_read_only(
+    temp_db, monkeypatch,
+):
+    import database
+
+    target = database.DatabaseTarget(
+        temp_db.path, "shared", "compat_override")
+    monkeypatch.setattr(
+        database, "require_database_target", lambda **_kwargs: target)
+    monkeypatch.setenv("CHRONOS_WRITER_HOST", "NOT-THIS-HOST")
+
+    con = database.get_connection()
+    try:
+        assert con.execute("PRAGMA query_only").fetchone()[0] == 1
+        try:
+            con.execute(
+                "INSERT INTO manual_indicators(date,keyword,value) "
+                "VALUES('2026-07-26','PHASE31_TEST',1)"
+            )
+        except Exception as exc:
+            assert "readonly" in str(exc).lower()
+        else:  # pragma: no cover - SQLite 계약이 깨진 경우
+            raise AssertionError("secondary shared connection accepted a write")
+    finally:
+        con.close()
+
+
+def test_shared_primary_connection_remains_writable(
+    temp_db, monkeypatch,
+):
+    import collect_lease
+    import database
+
+    target = database.DatabaseTarget(
+        temp_db.path, "shared", "compat_override")
+    monkeypatch.setattr(
+        database, "require_database_target", lambda **_kwargs: target)
+    monkeypatch.setattr(collect_lease, "is_primary_writer", lambda: True)
+
+    con = database.get_connection()
+    try:
+        assert con.execute("PRAGMA query_only").fetchone()[0] == 0
+        con.execute(
+            "INSERT INTO manual_indicators(date,keyword,value) "
+            "VALUES('2026-07-26','PHASE31_PRIMARY_TEST',1)"
+        )
+        con.rollback()
+    finally:
+        con.close()
+
+
+def test_local_dev_connection_remains_writable(temp_db):
+    import database
+
+    con = database.get_connection()
+    try:
+        assert con.execute("PRAGMA query_only").fetchone()[0] == 0
+    finally:
+        con.close()
+
+
+def test_backup_retention_is_sixty_generations():
+    assert backup_db.DEFAULT_KEEP == 60
+
+
+def test_operator_docs_pin_phase31_contract():
+    readme = _read("README.md")
+    claude = _read("CLAUDE.md")
+    emergency = _read("docs/EMERGENCY_PROTOCOL.md")
+    handover = _read("chronos_handover_v2026.07.19.md")
+
+    for text in (readme, claude, emergency, handover):
+        assert "로컬 자동 폴백" in text
+        assert "migrate_db.py --plan" in text
+        assert "60개" in text
+
+    assert "DESKTOP-M39QKF4" in readme
+    assert "CHRONOS_WRITER_HOST" in readme
+    assert "페이지 단순 로드" in claude
+    assert "백업본 자체를 먼저 검증" in emergency
+    assert "## 52. Phase 31" in handover
+
+
+def test_ci_keeps_linux_full_suite_and_windows_313_smoke():
+    workflow = _read(".github/workflows/tests.yml")
+    assert "runs-on: ubuntu-latest" in workflow
+    assert 'python-version: "3.12"' in workflow
+    assert 'pytest -m "not live_api" -q' in workflow
+    assert "runs-on: windows-latest" in workflow
+    assert 'python-version: "3.13"' in workflow
+    assert "test_db_resolution.py" in workflow
+    assert "test_schema_migrations.py" in workflow
+    assert "test_collect_lease.py" in workflow
+    assert "test_ui_write_boundary.py" in workflow
+    assert "test_maintenance_safety.py" in workflow

@@ -1,7 +1,8 @@
 # 크로노스 함대 (chronos-fleet)
 
 Python/Streamlit 기반 투자 포트폴리오 관리 시스템.
-이 문서는 **새 PC에서 10분 내 복구**를 목표로 한다. (Phase 14 정비)
+이 문서는 **새 PC에서 10분 내 복구**를 목표로 한다.
+(Phase 31 단일 DB 권위·읽기/쓰기 경계 기준)
 
 ---
 
@@ -25,8 +26,16 @@ streamlit run app.py
 | 공용 DB | `G:\내 드라이브\chronos-fleet-db\chronos.db` (둘 다 동일) | 〃 |
 
 - **`run_collect.bat` 는 자기 위치 기준(`%~dp0`)으로 동작** → C/D 어디서 실행해도 됨. 경로 하드코딩 없음.
-- DB 는 Google Drive 동기화이므로 **두 PC 동시에 쓰기 금지** (수집/대시보드 충돌 시 백업으로 복구).
-- G드라이브 미연결 PC 는 자동으로 로컬 `data\chronos.db` 로 fallback (← 다른 PC 와 분리되니 주의). `health_check.py` 가 경고로 알려줌.
+- 운영 DB는 위 공용 원장 하나뿐이다. G/H/I 드라이브에서 정확히 하나를 찾지
+  못하면 **fail-closed로 중단**하며, 로컬 자동 폴백은 하지 않는다.
+- 기본 기록자(primary writer)는 `DESKTOP-M39QKF4`다. 다른 PC의 공용 DB
+  연결은 SQLite `query_only`로 강제되어 조회만 가능하다.
+- 계획된 기록자 교체 때만 `CHRONOS_WRITER_HOST`를 새 PC의 호스트명으로
+  명시하고 `health_check.py`에서 일치를 확인한다. 양쪽에 동시에 같은 값을
+  설정해 쓰기 권한을 주지 않는다.
+- 드라이브 후보가 둘 이상이면 `CHRONOS_DB_PATH`로 공용 DB 하나를 명시한다.
+- `CHRONOS_ALLOW_LOCAL_DB=1`은 격리된 테스트/local-dev 전용이다. 운영 수집,
+  매매 입력, 마이그레이션에는 사용하지 않는다.
 
 ---
 
@@ -41,9 +50,10 @@ venv\Scripts\python.exe -X utf8 health_check.py
 | 항목 | 의미 |
 |---|---|
 | Repo / DB path | 현재 레포·DB 위치 |
-| DB 위치: Google Drive vs 로컬 fallback | 로컬이면 다른 PC 와 DB 분리됨 |
+| DB 해상 mode/source/candidate | shared 1개인지, 모호하거나 미연결인지 |
+| 지정 기록자 / 수집 lease | 현재 PC 쓰기 권한과 중복 수집 여부 |
 | secrets / API 키 | FRED(수집 필수) / ANTHROPIC / GEMINI |
-| DB 스키마 | 필수 테이블·컬럼(mdd_52w 등) 존재 |
+| DB 스키마 | migration 버전/checksum과 필수 테이블·컬럼 |
 | 최근 수집일(VIX) | 며칠 전 데이터인지 |
 
 ---
@@ -68,22 +78,50 @@ venv\Scripts\python.exe -X utf8 health_check.py
 
 - 스크립트: `run_collect.bat` (→ `collect_all.py` 실행, 로그는 `logs\collect_log.txt`)
 - 스케줄러: Windows 작업 스케줄러 `ChronosFleet_Collect` (09:00 + 15:00 KST + 로그온 시 + 놓치면 따라잡기)
-- 수동 실행: `run_collect.bat` 더블클릭 또는 터미널에서 실행.
+- 스케줄러와 수동 수집은 지정 기록자 PC에서만 실행된다.
+- 수동 실행: `run_collect.bat` 더블클릭 또는
+  `venv\Scripts\python.exe -X utf8 collect_all.py --source cli_manual`.
+- 같은 DB의 수집은 lease로 한 번에 하나만 허용한다. 중복 실행은 종료 코드 3으로
+  거부되며, stale lease는 12분 TTL 뒤 자동 회복한다. 원인 확인 전 행을 직접
+  삭제하지 않는다.
+- Streamlit 페이지 단순 로드/rerun은 수집·백필·마이그레이션·가격 네트워크
+  호출을 하지 않는다. 대시보드의 `🔄 지금 업데이트`는 기록자 PC의 명시적
+  수집 버튼이다.
 
 ---
 
-## 6. DB 백업
+## 6. DB 스키마 변경
+
+앱과 수집은 스키마를 자동 변경하지 않는다. 새 코드 적용 전 지정 기록자 PC에서
+아래 순서로 확인한다.
 
 ```bat
-venv\Scripts\python.exe -X utf8 backup_db.py        :: 최근 10개 유지
+venv\Scripts\python.exe -X utf8 migrate_db.py --status
+venv\Scripts\python.exe -X utf8 migrate_db.py --plan
+venv\Scripts\python.exe -X utf8 migrate_db.py --apply
+venv\Scripts\python.exe -X utf8 health_check.py
+```
+
+- `--status`와 `--plan`은 읽기 전용이고, DDL은 `--apply`에서만 실행된다.
+- `--apply`는 무결성 검사와 sqlite 백업에 성공한 뒤 한 트랜잭션으로 적용한다.
+- 보조 PC에서는 `--apply`가 거부된다. 스키마 downgrade는 자동 수행하지 않는다.
+
+---
+
+## 7. DB 백업
+
+```bat
+venv\Scripts\python.exe -X utf8 backup_db.py        :: 최근 60개 유지
 ```
 
 - 저장 위치: `G:\내 드라이브\chronos-fleet-db\backups\chronos_YYYYMMDD_HHMMSS.db`
-- **마이그레이션·대량 변경 전 1회 실행 권장**.
+- 수동·자동 백업 모두 최근 **60개**를 유지한다(09/15 수집 기준 약 30일).
+- **마이그레이션·대량 변경 전 1회 실행 필수**. 파일 복사 대신 SQLite backup
+  API를 사용하므로 일관된 스냅샷을 만든다.
 
 ---
 
-## 7. 개발/검증
+## 8. 개발/검증
 
 ```bat
 :: 문법 검사
@@ -101,18 +139,24 @@ venv\Scripts\python.exe -X utf8 -m pytest -q
 
 ---
 
-## 8. 문제 발생 체크리스트
+## 9. 문제 발생 체크리스트
 
 1. **앱이 안 켜짐** → `health_check.py` 실행 → FAIL 항목 확인.
 2. **AI 분석 비활성** → secrets.json 의 ANTHROPIC/GEMINI 키 확인.
 3. **데이터가 오래됨** → `run_collect.bat` 수동 실행 → `logs\collect_log.txt` 확인.
-4. **`database is locked`** → 다른 PC/창에서 DB 쓰는 중인지 확인 (busy_timeout 30초 자동 대기).
-5. **DB 손상 의심** → `backups\` 최신 파일을 `chronos.db` 로 복사.
-6. **노트북에서 DB 가 비어 보임** → G드라이브 동기화 완료 대기 (health_check 의 'Google Drive' 표시 확인).
+4. **`database is locked` / 중복 수집 거부** → 활성 수집과 lease를 확인하고
+   끝날 때까지 대기한다. lease 행을 직접 삭제하지 않는다.
+5. **보조 PC에서 쓰기 오류** → 정상 보호 동작이다. 지정 기록자 PC에서 입력한다.
+6. **DB 미연결/후보 모호** → 새 로컬 DB를 만들지 말고 Google Drive 동기화 또는
+   `CHRONOS_DB_PATH`를 바로잡는다.
+7. **스키마 불일치** → 지정 기록자에서 `migrate_db.py --plan` 확인 후 `--apply`.
+8. **DB 손상 의심** → 앱·수집을 중지하고
+   `docs\EMERGENCY_PROTOCOL.md`의 검증·복원 순서를 따른다. 최신 파일을 검증 없이
+   덮어쓰지 않는다.
 
 ---
 
-## 9. 자산 교체할 때
+## 10. 자산 교체할 때
 
 **위성(개별주·소액 ETF) 추가/교체**: 할 일 없음. `04 매매` 페이지에 매매만 기록하면
 다음날부터 성과 리포트에 자동 반영 (가격·수익률 자동 수집).
@@ -131,10 +175,13 @@ venv\Scripts\python.exe -X utf8 -m pytest -q
 
 ---
 
-## 10. 주요 구조
+## 11. 주요 구조
 
 - `app.py` — 진입점 / `pages/01~09_*.py` — 사이드바 페이지
 - `analyzers/regime.py` — 레짐 판정 엔진 (`run_regime(save=True/False)`)
-- `database.py` — SQLite 스키마·CRUD / `config.py` — 임계값 상수
+- `database.py` — 공용 DB fail-closed 해상·보조 PC 강제 읽기 전용·CRUD
+- `schema_migrations.py` / `migrate_db.py` — 명시적 스키마 버전 관리
+- `collect_lease.py` — 지정 기록자와 단일 수집 lease
+- `config.py` — 임계값·운영 상수
 - `ai_models.py` — AI 모델 레지스트리 / `collect_all.py` — 일일 수집
 - 개발 규칙·히스토리: **`CLAUDE.md`** 참조

@@ -2,7 +2,7 @@
 
 ## 프로젝트 개요
 - Python/Streamlit 1.55 기반 투자 포트폴리오 관리 시스템
-- 방법론: `G:\내 드라이브\GitHub for Desktop\chronos_handover_v2026.05.22.md`
+- 방법론/인수인계: 저장소 `chronos_handover_v2026.07.19.md`
 - DB (공용): `G:\내 드라이브\chronos-fleet-db\chronos.db`
 
 ## 실행 환경
@@ -11,14 +11,33 @@
 - py_compile 검증: `D:/chronos-fleet/venv/Scripts/python.exe -X utf8 -m py_compile <file>`
 - 매일 자동 수집: Windows 작업 스케줄러 `ChronosFleet_Collect` (09:00 + 15:00 KST + AtLogOn + StartWhenAvailable)
 
+## Phase 31 운영 권위 계약 ⭐
+
+- 공용 DB 후보가 없거나 둘 이상이면 fail-closed. **로컬 자동 폴백 금지**.
+  `CHRONOS_ALLOW_LOCAL_DB=1`은 temp/local-dev 테스트 전용이다.
+- 기본 지정 기록자: `DESKTOP-M39QKF4`. 계획된 전환만
+  `CHRONOS_WRITER_HOST`로 수행한다. 보조 PC의 공용 DB 연결은 SQLite
+  `query_only`로 강제된다.
+- 수집은 `collect_lease`로 DB당 1개만 허용한다. stale lease는 TTL 12분 뒤
+  자동 회복하며 원인 확인 전 직접 삭제하지 않는다.
+- **페이지 단순 로드/rerun은 DB write·DDL·수집·백필·네트워크 0**.
+  사용자가 누르는 입력/수집 버튼만 명시적 작업 경계다.
+- 앱/수집 런타임에서 migration 금지. 지정 기록자에서
+  `migrate_db.py --status` → `migrate_db.py --plan` →
+  `migrate_db.py --apply` 순서로만 수행한다.
+- 수동/자동 sqlite 백업은 모두 최근 **60개** 보관. DB 복원은
+  `docs/EMERGENCY_PROTOCOL.md`의 검증 절차를 따른다.
+- 운영 DB를 직접 수정하는 일회성 스크립트는 기본 dry-run +
+  `--apply` + writer/schema/backup preflight 계약이 필수다.
+
 ## 표준 업데이트 워크플로우 ⭐
 
-**신규 기능·수정은 항상 Claude Code worktree 브랜치에서 작업 → 메인 master 로 fast-forward 머지.**
+**신규 기능·수정은 항상 Codex worktree 브랜치에서 작업 → 메인 master 로 fast-forward 머지.**
 
 ### 단계
 1. **작업 브랜치 (worktree) 에서 구현**
    - 커밋 메시지: `feat(v2026.05.X-PhaseY①): 한글 설명`
-   - 푸터: `Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>`
+   - 푸터: `Co-Authored-By: Codex Opus 4.8 <noreply@anthropic.com>`
    - 검증: py_compile + `pytest -m "not live_api"` (외부 API 무관 룰/스키마) 후 커밋
 
 2. **머지 전 체크**
@@ -46,6 +65,8 @@
 - ❌ worktree 삭제 전 머지 확인 누락
 
 ### 최근 히스토리 참고
+- Phase 31 — 공용 DB fail-closed + 명시 migration + 지정 기록자/수집 lease +
+  UI 단순 로드 무쓰기 + 위험 스크립트 격리 + Windows 3.13 안전 smoke (2026-07-26)
 - `653ec89` 영속 스케줄러 이전 — 대시보드 읽기 전용 + holdings 자동 저장 (8종 UI의존 해소) (2026-06-13)
 - `77cb4ed` 신선도 4층 배선 적대적 검증 (통합 테스트 11종 — 명목 아님 입증)
 - `e87930c` 데이터 신선도 4층 완성 — value-cadence + manual + flatline 점검 + _frozen_days 정정 (2026-06-13)
@@ -92,16 +113,18 @@ feat(v2026.05.08-Phase11): 투자일지/리뷰결산 신규 페이지 + 매매�
 - 04_trades 5탭 → 2탭 단순화 (-1990줄)
 - DROP TABLE: trade_journal/broadcast_log/review_settlement/prediction_verdict
 
-Co-Authored-By: Claude Opus 4.7 <noreply@anthropic.com>
+Co-Authored-By: Codex Opus 4.8 <noreply@anthropic.com>
 ```
 
 ## 주요 파일
 - `config.py` — 임계값·룰 상수 (MOVE_THRESHOLDS, WHIPSAW_FILTER, SKEW_BRAKE, INFLATION_SPECIAL, BUBBLE_LAYER1)
 - `ai_models.py` — **Phase 14-⑥ AI 모델 단일 레지스트리** (AI_MODELS provider/api_id/label + Gemini 호출 헬퍼). 모델 ID 변경은 여기 한 곳만.
 - `health_check.py` — **Phase 14-③ 시스템 점검** (경로/secrets/스키마/신선도 [OK/WARN/FAIL])
-- `backup_db.py` — **Phase 14-⓪ DB 백업** (sqlite backup API, backups/ 최근 10개 유지)
+- `backup_db.py` — DB 백업 (sqlite backup API, backups/ 최근 60개 유지)
 - `measure_reviews.py` — **Phase 14 일지 절단·토큰·비용 측정** (count_tokens)
-- `database.py` — SQLite 스키마·CRUD (DB_PATH, init_new_tables, migrate_*(mdd_52w/indexes 포함), get_connection busy_timeout, save_period_document, save_portfolio_daily_state)
+- `database.py` — 공용 DB fail-closed 해상 + secondary query_only + SQLite CRUD
+- `schema_migrations.py` / `migrate_db.py` — 명시적 version/checksum migration
+- `collect_lease.py` — 지정 기록자 + 단일 수집 lease
 - `analyzers/regime.py` — 레짐 판정·action_items 생성 (run_regime(save=True/False), evaluate_regime, _judge_*, _build_action_items)
 - `analyzers/period_analytics.py` — 4분면 좌표 + period_snapshot 일별 (Phase 8)
 - `analyzers/cycle_phase.py` — **Phase 18-③ 경기 사이클 국면 라벨러** (선행/동행/후행 3축 추세 다수결 → 회복/성장/둔화/침체. 정보성 — 매매 연결 ❌)
@@ -114,7 +137,7 @@ Co-Authored-By: Claude Opus 4.7 <noreply@anthropic.com>
 - `pages/07_ai_analysis.py` — AI 분석 (Opus 4.8/Fable 5/Gemini 3.6/ChatGPT + Layer 0/1 자동 컨텍스트, ai_models 사용)
 - `pages/08_review_journal.py` — Phase 11 (투자일지 + 리뷰결산)
 - `pages/09_ask.py` — **Phase 12-⑧ 신규 💬 AI 참모 chat-style** (multi-turn + 일지 자동 컨텍스트, _JOURNAL_CAP 전문 포함)
-- `collect_all.py` — 매일 09/15 KST 자동 수집 + VIX_TERM_RATIO + period_snapshot + portfolio_daily_state + period_document + early_warning_log UPSERT
+- `collect_all.py` — 매일 09/15 KST 지정 기록자 수집 + lease + VIX_TERM_RATIO + period_snapshot + portfolio_daily_state + period_document + early_warning_log UPSERT
 
 ## DB 테이블 (활성)
 - `regime_log`, `action_log`, `hysteresis_state`, `ammo_snapshot`, `factor_position`

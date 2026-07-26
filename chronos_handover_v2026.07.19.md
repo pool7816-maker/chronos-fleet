@@ -25,7 +25,8 @@
 > v2026.07.16 (2026-07-16): **AI 참모 대개편 (참모 시리즈 ①~⑩) + ChatGPT 5.6 Luna/Sol.** **일지 참조 신뢰화**: 참조 자료 사전 미리보기(🔍)+사후 주입 상세(📄 섹션 구성/출처/전문 뷰어/다운로드) / 사령관 드라이브 재편 대응(연도 폴더 YYYY/YYYY.MM 배치 + 언더스코어 파일명 + 분기 실파일명 — **코요리 분기·주간 리뷰 자동 편입**) / 늦은 마운트 자기 치유(is_available 재탐색) / 절단 head-only→**머리 60%+결론부 40% 보존**(코요리 리뷰는 결론이 말미 — 유실 방지) + 상한 실측 재보정(주간 16K→28K 등). **방법론 주입**: METHODOLOGY_DIGEST(구조·의도, 수치 배제)+THRESHOLDS(수치 정본) 2층 — 문서-코드 표류 차단. 임계표 특수 표 2종(자산 밴드/거품 Z→QLD 상한 — 'QLD 각 상황별 상한' AI 공백 적발분, 실효 상한=min(활성 캡) 명문). **일지 위계**: 일지=독립 시스템 참고 — 정본은 크로노스, 충돌 시 '⚖️ 관점 차이' 병기(섞기·평균 금지, 3중 배선). 실사용 검증: QLD 한도 질문에 정본 38% 고정+⚖️ 병기+dirty 스냅샷 실행 보류 자력 인지. **매매 컨텍스트**: trades 실체결 최근 N건(기본 30 — 현금/AUTO_CASH 제외, 배당 표기) 5번째 체크박스. **컨텍스트 총예산 150K자**: 초과 시 오래된 일지부터 자동 감축(일별→주간→월간→분기)+이중 고지 — 입력 한도(200K 토큰) 방어. **ChatGPT 5.6 Luna/Sol**: ai_models 레지스트리 openai 공급자 — 3페이지(07/08/09) 배선, OPENAI_API_KEY 선택 키, `list_openai_models.py` 스모크로 api_id 실검증 ✅(gpt-5.6-terra 도 계정 존재 — 미등록). 08 의 anthropic 키 전역 게이트 → 공급자별 검사 정정. **신규 §50 추가.** pytest 601→**630**.
 > v2026.07.19 (2026-07-19): **PHASE30 백찬규 강의 외부 제안 이식 + 참모 컨텍스트 격차 보수.** **PHASE30**(`docs/PHASE30_TECHNICAL_SIGNAL_DESIGN.md` — 전부 정보성·신규 격발 룰 0): 제안 검증(격차 3건 사실 확인 / "Protocol 02/03" 부재·"리플레이 재활용 백테" 오류 정정) → T1 위성 1등 원칙 체크(§31.10+04_trades 캡션) / T2 QQQ 거래량 robust z(`analyzers/volume_confirm.py` — 로그+중앙값/MAD, 만기 스파이크 불변 핀, QQQ_VOL_Z·QQQ_RV20 일별 수집, 대시보드 격발 현황판 캡션 — **격발 무연결·§2-D 승격 관문 4조 사전 박제**) / T3 룰 발동 통계 월별 축(동월 표본≥3 유보 라벨 — 계절성 룰化 기각) / VRP 보류(VIX−QQQ RV 이종 차감 정정 → VXN−RV20 ↔ VIX_TERM_RATIO 일치율 실측 후 재결재). **첫 가동**(§51.7): z +1.31 첫 관측이 방향 오표시(하락일 급증에 '돌파 신뢰') 즉시 적발 → verdict 방향 중립화 + 20일선 문맥 결합 정정. K1 집행 원장 첫 실전 격발(RSSB BUY 10영업일 미이행 빨간 배너). **참모 격차 보수**(§51.5): 09_ask 가 07_ai 보다 판정 정보가 적던 역전 봉합 — A1 기어/격발 진행 + A2 집행 원장 + A3 실질 노출·탄약 + A4 보조 판정 12종 + A5 세금·환율 + B 4종(전부 run_regime 발췌·fail-open) + 시스템 프롬프트 원칙 9(미이행 최우선 언급). 실사용 검증 합격(참모가 미이행+격발 잔여 조건+실질 노출 자력 인용 — 오류 0). pytest 630→**639**.
 > v2026.07.19b (2026-07-19 후반): **AI 참모 — 모델 최신화 + 추론 제어 + 웹 검색.** 모델 레지스트리: Claude **Fable 5** 추가/Sonnet 4.6 제거·Opus 4.8 유지, Gemini **3.6 Flash**(Pro 미출시 미등록), 라벨 마케팅 수식 제거, `list_gemini_models.py` 스모크 신규. **추론 제어**: effort 5단(none/low/medium/high/xhigh) + mode(standard/pro) — 실측상 gpt-5.6-* 는 **OpenAI Responses API**(`/v1/responses`, reasoning.effort+mode)를 써서 09_ask 이관(07/08 은 chat.completions 유지), Claude 는 구식 thinking.enabled→**신식 adaptive+output_config.effort** 정정. **토큰**: 기본 16K + high/xhigh 자동 상향(24K/32K, 캡). **웹 검색 옵트인**(🌐 기본 OFF, **3공급자** OpenAI/Claude/Gemini 내장 검색 + 출처 각주 + 외부정보 격리 규율 원칙 10 — 웹=narrative·시스템 판정 미대체·⚖️ 병기): OpenAI 실검증 ✅(실뉴스+각주+격리 자기명시). **rate limit 자동 1회 재시도**(TPM 초과 — `rate_limit_wait_seconds`). **신규 §52 추가.** pytest 639→**654**. ⚠️ Claude 웹 도구 버전·Gemini 웹 실호출은 재검증 대기.
-> 마지막 업데이트: 2026-07-19 후반
+> v2026.07.26 (2026-07-26): **Phase 31 단일 권위·쓰기 경계 복구 — 전략/임계 변경 0.** 공용 DB 부재·모호 시 fail-closed(로컬 자동 폴백 차단) / 지정 기록자 `DESKTOP-M39QKF4` + secondary 공용 연결 SQLite `query_only` / DB당 단일 수집 lease(TTL 12분, source·host·pid·run_id 로그) / runtime DDL 제거와 `migrate_db.py --status/--plan/--apply` 명시 migration / Streamlit 페이지 단순 로드의 수집·백필·DDL·가격 네트워크 0 / 위험 일회성 스크립트 제거 및 정비 도구 dry-run+`--apply`+writer/schema/backup preflight / 수동·자동 백업 최근 **60개** 통일 / Linux 전체 회귀 + Windows Python 3.13 안전 smoke. **pytest 720 passed / 17 deselected.** 상세 §52와 `docs/PHASE31_OPERATIONAL_INTEGRITY_DESIGN.md`.
+> 마지막 업데이트: 2026-07-26
 
 
 ---
@@ -69,6 +70,7 @@
 36. [Phase 19 + 전수 점검 — 신뢰도 게이트·위험노출·버그 15건 (v2026.06.13)](#36-phase-19-전수-점검-신뢰도-게이트위험노출버그-15건-v20260613)
 37. [Phase 20 + 데이터 신선도 4층 + 버그 헌팅 (v2026.06.13 후반)](#37-phase-20-데이터-신선도-4층-버그-헌팅-v20260613-후반)
 38. [아키텍처 정합 — 영속 스케줄러 이전 + 신선도 배선 검증 (v2026.06.13 심야)](#38-아키텍처-정합-영속-스케줄러-이전-신선도-배선-검증-v20260613-심야)
+52. [Phase 31 — 단일 권위·쓰기 경계 복구 (v2026.07.26)](#52-phase-31--단일-권위쓰기-경계-복구-v20260726)
 
 ---
 
@@ -134,9 +136,12 @@ GAS는 텔레그램 실시간 알림 전용으로 유지하고, Streamlit은 시
 
 ### DB 경로 (구글 드라이브 공유)
 - 구글 드라이브: `G:\내 드라이브\chronos-fleet-db\chronos.db`
-- 드라이브 문자는 컴퓨터마다 다를 수 있음 (G/H/I 자동 탐색)
-- `database.py`의 `_find_db_path()` 함수가 자동 탐색
-- 구글 드라이브 못 찾으면 로컬 `data/chronos.db`로 fallback
+- 드라이브 문자는 컴퓨터마다 다를 수 있음 (G/H/I 후보 탐색)
+- 공용 후보가 정확히 1개일 때만 사용. 0개/2개 이상이면 fail-closed
+- 후보가 모호하면 `CHRONOS_DB_PATH`로 공용 DB 하나를 명시
+- **로컬 자동 폴백 금지**. `CHRONOS_ALLOW_LOCAL_DB=1`은 격리 테스트 전용
+- 기본 기록자 `DESKTOP-M39QKF4`; secondary 공용 연결은 SQLite 읽기 전용
+- 스키마 변경: `migrate_db.py --plan` 확인 후 지정 기록자에서만 `--apply`
 
 ### 역할 분담
 ```
@@ -1014,15 +1019,18 @@ z-score = (현재 USD/KRW - 5년 평균) / 5년 표준편차
 D:\chronos-fleet\  (또는 C:\chronos-fleet\)
 │
 ├── config.py                  ← ★ 핵심 설정. 지표·BM·판정기준·밴드·MDD·임계상수(Phase13 6종 + 고용 5종 + 패닉 prior_*)
-├── database.py                ← SQLite 스키마·CRUD + G드라이브 경로 탐색 + get_connection(busy_timeout) + migrate_*(mdd_52w/indexes)
+├── database.py                ← 공용 DB fail-closed 해상 + secondary query_only + SQLite CRUD
+├── schema_migrations.py       ← ★ version/checksum migration 레지스트리
+├── migrate_db.py              ← ★ status/plan(읽기 전용) + apply(백업 후 DDL) CLI
+├── collect_lease.py           ← ★ 지정 기록자 + DB당 단일 수집 lease
 ├── ai_models.py               ← ★ Phase14 AI 모델 단일 레지스트리 (provider/api_id/label + Gemini 호출헬퍼). 모델 ID 변경은 여기 한 곳
 ├── health_check.py            ← ★ Phase14 시스템 점검 (경로/secrets/스키마/신선도 [OK/WARN/FAIL])
-├── backup_db.py               ← ★ Phase14 DB 백업 (sqlite backup API, backups/ 최근 10개)
+├── backup_db.py               ← ★ sqlite backup API, 수동·자동 최근 60개
 ├── measure_reviews.py         ← ★ Phase14 일지 절단·토큰·비용 측정 (count_tokens)
 ├── collect_all.py             ← 전체 수집 통합 (09/15 KST + QQQ/SPY 30d derived + period_snapshot/daily_state/document UPSERT)
 ├── app.py                     ← ★ Streamlit 진입점
 ├── run_collect.bat            ← ★ Phase14 환경독립 수집 배치 (%~dp0 기준, C/D 양쪽 + logs 자동생성)
-├── import_trades.py / migrate_invest_tags.py / check_holdings.py  ← 유틸 스크립트
+├── maintenance_guard.py       ← ★ 정비 도구 writer/schema/backup 공통 preflight
 ├── requirements.txt           ← pip 설치 목록 (quantstats/matplotlib 포함)
 │
 ├── collectors/                ← fred.py(고용 5종 포함) / yahoo.py / cboe.py / fear_greed.py / multpl.py(거품 원천)
@@ -1062,7 +1070,7 @@ D:\chronos-fleet\  (또는 C:\chronos-fleet\)
 │
 ├── README.md                  ← ★ Phase14 새 PC 10분 복구 가이드
 ├── CLAUDE.md                  ← ★ 개발 컨텍스트·워크플로우·히스토리 (Claude Code용)
-├── data/chronos.db (로컬 fallback) / .gitignore / venv/
+├── data/chronos.db (격리 local-dev opt-in 전용) / .gitignore / venv/
 ```
 > 참고: 위 ✅/버전은 Phase 17 기준 최신화. 상세 변경은 §31~§34 + docs/ 참조.
 
@@ -4887,6 +4895,83 @@ NFCI Leverage 12주 연속 >0 (Layer 0 유일 🔴) / 실현 인플레 뜨거움
 +10.1%, PCE +4.07% — Q1 과열 경계, 실현 +0.65 > 기대 +0.30) / 평시 탄약
 0.4% (K4 경고 — RSSB 복귀와 묶인 자금 배분 결정 사안).
 
+## 52. Phase 31 — 단일 권위·쓰기 경계 복구 (v2026.07.26)
+
+> 설계 정본: `docs/PHASE31_OPERATIONAL_INTEGRITY_DESIGN.md`
+>
+> 범위: 운영 정합성만. 포트폴리오 비중·전략 임계·격발 룰 변경 **0**.
+
+### 52.1 시작 원인과 실측
+
+- 공용 G: DB와 별개인 `data/chronos.db`가 2026-07-18에도 스냅샷 기록자로
+  동작한 흔적 발견. 낡은 거래 원장으로 판단을 발행할 수 있는 실제 분기 사고였다.
+- 대시보드 첫 로드가 수집·기간 백필을, 매매 페이지 rerun이 DDL을 실행했다.
+- 스케줄러 `IgnoreNew`는 스케줄러 인스턴스만 막고 Streamlit·수동 CLI·다른 PC는
+  막지 못했다.
+- 즉시 DELETE/INSERT하는 일회성 스크립트와 백업 보존 10/60개 문서 표류가 있었다.
+
+### 52.2 확정된 운영 불변식
+
+| 경계 | 최종 계약 |
+|---|---|
+| DB 권위 | G/H/I 공용 후보 정확히 1개만 허용. 0개/복수면 중단 |
+| 로컬 DB | 로컬 자동 폴백 금지. `CHRONOS_ALLOW_LOCAL_DB=1` 격리 테스트만 |
+| 기록자 | 기본 `DESKTOP-M39QKF4`; secondary 공용 연결은 SQLite `query_only` |
+| 수집 | DB당 lease 1개, TTL 12분 heartbeat, 중복 exit code 3 |
+| 실행 추적 | source/host/pid/run_id/db_path/lease_status를 매 실행 로그에 기록 |
+| UI | 페이지 단순 로드/rerun은 DB write·DDL·수집·백필·가격 네트워크 0 |
+| 스키마 | runtime auto-migrate 금지; version/checksum 명시 migration만 |
+| 정비 | 기본 dry-run, `--apply` + primary/schema/backup preflight |
+| 백업 | SQLite backup API, 수동·자동 모두 최근 **60개** |
+
+### 52.3 구현 구성
+
+- 31-A `c82ee8c`: `DatabaseTarget/Status` 해상, typed fail-closed,
+  local fallback read-only 대조 도구, 직접 DB_PATH 소비 제거.
+- 31-D `d75da31`: `schema_migrations.py` + `migrate_db.py`; status/plan은
+  읽기 전용, apply는 primary 확인·integrity check·백업 뒤 단일 트랜잭션.
+- 31-B `123341b`: 지정 기록자와 `collect_lease`; 스케줄러/대시보드/CLI
+  source 명시, 소유자만 heartbeat/release.
+- 31-C `a6b8072`: 페이지 암묵 수집·백필·DDL·위성 가격 폴백 제거.
+  수집 파이프라인이 스냅샷/문서 영속의 단일 소유자.
+- 31-E `f603e16`: 위험 완료 스크립트 삭제, 유지 정비 도구 5종에 공통
+  `maintenance_guard`와 `--apply`, AST 안전 검사를 추가.
+- 31-F: secondary DB 연결 자체 읽기 전용, 백업 60개 통일, Linux 전체 회귀 +
+  Windows Python 3.13 핵심 안전 smoke, README/개발 컨텍스트/비상 문서 정합.
+  로컬 검증: Python 159파일 compile + pytest **720 passed / 17 deselected**.
+
+### 52.4 master 반영 뒤 1회 롤아웃 게이트
+
+운영 DB는 아직 자동으로 바꾸지 않는다. 지정 기록자에서 다음 순서를 지킨다.
+
+```bat
+venv\Scripts\python.exe -X utf8 backup_db.py
+venv\Scripts\python.exe -X utf8 migrate_db.py --status
+venv\Scripts\python.exe -X utf8 migrate_db.py --plan
+venv\Scripts\python.exe -X utf8 migrate_db.py --apply
+venv\Scripts\python.exe -X utf8 health_check.py
+venv\Scripts\python.exe -X utf8 collect_all.py --source cli_manual
+venv\Scripts\python.exe -X utf8 health_check.py
+```
+
+이후 Streamlit 9페이지 smoke → 작업 스케줄러 다음 실행의 exit code/run log 확인.
+`migrate_db.py --apply` 전 plan에 예상 밖 migration이나 checksum issue가 나오면
+즉시 중단한다.
+
+### 52.5 복구 계약
+
+- 코드 문제: Phase 31 직전 master로 되돌리되 DB schema 자동 downgrade는 금지.
+- DB 문제: 앱·수집·스케줄러 쓰기를 멈추고 백업본 자체를 `health_check.py`로
+  먼저 검증한 뒤 복원. 상세는 `docs/EMERGENCY_PROTOCOL.md`.
+- stale lease: TTL 12분 자동 회복을 기다리고 원인 확인 전 행 직접 삭제 금지.
+- 로컬 fallback DB는 자동 병합·삭제하지 않는다. 대조 결과 확인 후 별도 보관한다.
+
+### 52.6 후속 우선순위
+
+1. Phase 31 롤아웃 게이트와 실제 09/15 스케줄러 1회 관찰.
+2. Phase 32: 관측일/수집일 lineage + stage별 `ok/degraded/failed` 계약.
+3. Phase 33: AI gateway + 방법론/프롬프트 SSOT.
+
 ---
 
 ## §52. AI 참모 — 모델 최신화 + 추론 제어 + 웹 검색 (2026-07-19 후반)
@@ -5025,3 +5110,5 @@ NFCI Leverage 12주 연속 >0 (Layer 0 유일 🔴) / 실현 인플레 뜨거움
 *v2026.07.19 — 추론 강도 실측 API 정정(사령관 PC 검증 피드백): ① OpenAI 노력은 **none/low/medium/high/xhigh 5단**('minimal' 아님 — 플레이그라운드 실측) → REASONING_EFFORTS 로 교체, reasoning_effort 값 그대로 전달. ② Claude Opus 4.8 이 구식 `thinking.type='enabled'` 를 **400 거부**("Use thinking.type.adaptive and output_config.effort") → `claude_reasoning()` 이 **thinking={type:adaptive} + output_config={effort}** 반환하도록 정정, none/None 은 미주입(무회귀). ③ high 는 OpenAI 에서 검증 완료 / none·xhigh·Claude 경로는 사령관 재검증 대기. ④ **OpenAI 'Reasoning mode(standard/pro)' 는 노력과 별개 노브 — API 필드 확정(플레이그라운드 '코드 보기') 후 배선 예정**. 09_ask 슬라이더 5단 교체 + 테스트 갱신. pytest **642** 유지.*
 
 *v2026.07.19 — §51 추가: PHASE30 백찬규 강의 외부 제안 이식 — 제안문 정정 3건(Protocol 02/03 부재·리플레이 재활용 불가) 후 T1 위성 1등 체크(§31.10+04 캡션) + T2 QQQ 거래량 robust z/RV20(V축 신설 — 로그+중앙값/MAD, 만기 스파이크 불변 핀, 격발 무연결·승격 관문 사전 박제 + 첫 가동서 방향 오표시 적발→중립화 정정) + T3 룰 통계 월별 축(동월 표본≥3 유보 라벨) + VRP 보류(VXN−RV20 ↔ TERM_RATIO 일치율 실측 후 재결재). 이어 §51.5 참모 컨텍스트 격차 보수 — 09_ask 가 07_ai 보다 판정 정보가 적던 역전 봉합(A1 기어/격발 진행 + A2 집행 원장 + A3 실질 노출·탄약 + A4 보조 판정 12종 + A5 세금·환율 + B 4종, 시스템 프롬프트 원칙 9). 전부 정보성 — 신규 격발 룰 0. pytest 639.*
+
+*v2026.07.26 — §52 추가: Phase 31 단일 권위·쓰기 경계 복구 — 공용 DB fail-closed(로컬 자동 폴백 차단) + 명시 migration(status/plan/apply) + 지정 기록자/수집 lease + secondary 공용 연결 query_only + 페이지 단순 로드 무쓰기·무네트워크 + 위험 스크립트 격리 + 수동·자동 백업 60개 통일 + Linux 전체 회귀/Windows Python 3.13 안전 smoke. 전략·임계·격발 룰 변경 0. pytest 720.*

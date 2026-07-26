@@ -6,9 +6,9 @@
 # - backups/chronos_YYYYMMDD_HHMMSS.db 로 저장, 최근 KEEP 개만 유지
 #
 # 사용:
-#   python -X utf8 backup_db.py            # 기본 10개 유지
-#   python -X utf8 backup_db.py 20         # 20개 유지
-#   from backup_db import backup_db; backup_db(keep=10)
+#   python -X utf8 backup_db.py            # 기본 60개 유지
+#   python -X utf8 backup_db.py 90         # 90개 유지
+#   from backup_db import backup_db; backup_db(keep=60)
 # ══════════════════════════════════════════════
 
 import os
@@ -19,7 +19,7 @@ from datetime import datetime
 
 from database import get_connection, require_database_path
 
-DEFAULT_KEEP = 10
+DEFAULT_KEEP = 60
 
 
 def _backup_dir() -> str:

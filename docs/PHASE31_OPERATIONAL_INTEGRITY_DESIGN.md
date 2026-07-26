@@ -7,6 +7,10 @@
 >
 > 구현 원칙: big-bang 금지. 31-A~F를 각각 독립 커밋·전체 회귀한다.
 > 적용은 의존성 순서인 **31-A → 31-D → 31-B → 31-C → 31-E → 31-F**를 따른다.
+>
+> 구현 상태(2026-07-26): **31-A~F 코드·문서 완료, 운영 롤아웃 전**.
+> 운영 `chronos.db`에는 아직 migration을 적용하지 않았고 master도 아직 이
+> 작업 브랜치로 fast-forward하지 않았다. §11 게이트를 통과해야 완료다.
 
 ---
 
@@ -228,7 +232,8 @@ CHRONOS_WRITER_HOST=DESKTOP-M39QKF4
 ```
 
 - primary host: 자동/수동 수집 가능.
-- secondary host: 기본 read-only.
+- secondary host: 공용 DB 연결 자체가 SQLite `PRAGMA query_only=ON`으로
+  강제되어 수집뿐 아니라 누락된 UI/유틸 쓰기도 거부.
 - writer 전환은 환경 설정을 명시 변경한 뒤 health check 확인.
 - `--force-writer` 같은 즉석 우회는 제공하지 않는다. 잘못된 이중 writer가 더 위험하다.
 
@@ -504,8 +509,8 @@ top-level AST 검사:
 
 ```text
 windows-latest / Python 3.13
-  - py_compile 또는 compileall
-  - DB resolver/lease/migration/UI smoke 핵심 subset
+  - 추적 Python 전 파일 py_compile
+  - DB resolver/lease/migration/UI/maintenance/docs smoke 핵심 subset
 ```
 
 전체 654개를 두 플랫폼 모두 돌리는 것은 시간 대비 이득을 보고 후속 결정.

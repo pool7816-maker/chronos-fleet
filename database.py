@@ -199,9 +199,16 @@ def get_connection():
     #   timeout/busy_timeout 으로 'database is locked' 완화.
     #   (동일 PC 내 수집+대시보드 동시 접근용. 교차 PC 동기화 충돌은
     #    backup_db.py 로 별도 방어 — WAL 은 G드라이브 위험으로 보류.)
-    path = require_database_path()
-    con = sqlite3.connect(path, timeout=30)
+    target = require_database_target()
+    con = sqlite3.connect(target.path, timeout=30)
     con.execute("PRAGMA busy_timeout=30000")
+    # Phase 31-F: designated writer 정책을 수집 진입점뿐 아니라 모든 공용 DB
+    # 연결에 강제한다. secondary PC의 명시적 UI 입력이나 누락된 유틸 쓰기도
+    # SQLite가 거부하며, local-dev 격리 DB는 테스트/개발을 위해 쓰기를 허용한다.
+    if target.mode == "shared":
+        from collect_lease import is_primary_writer
+        if not is_primary_writer():
+            con.execute("PRAGMA query_only=ON")
     return con
 
 
