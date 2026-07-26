@@ -1077,6 +1077,23 @@ def check_vehicle_health(db_path: str | None, fetch=None):
         {"ok": _ok, "warn": _warn, "fail": _fail}[level](msg)
 
 
+def check_local_script_safety():
+    """ignored/untracked 사용자 파일을 건드리지 않고 위험 여부만 표시한다."""
+    _section("로컬 유지보수 스크립트")
+    try:
+        from maintenance_guard import find_local_script_risks
+        findings = find_local_script_risks()
+    except Exception as exc:
+        _warn(f"로컬 스크립트 점검 불가: {exc}")
+        return
+    if not findings:
+        _ok("알려진 위험·임시 로컬 스크립트 없음")
+        return
+    for finding in findings:
+        prefix = "즉시 실행 금지" if finding["severity"] == "danger" else "정리 검토"
+        _warn(f"{prefix}: {finding['filename']} — {finding['message']}")
+
+
 def main() -> int:
     print("═" * 50)
     print("  크로노스 함대 — 시스템 점검 (health_check)")
@@ -1098,6 +1115,7 @@ def main() -> int:
     check_fomc_calendar()
     check_split_suspect(db_path)
     check_vehicle_health(db_path)
+    check_local_script_safety()
 
     _section("요약")
     print(f"  OK={_counts['OK']}  WARN={_counts['WARN']}  FAIL={_counts['FAIL']}")

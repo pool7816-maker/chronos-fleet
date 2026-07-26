@@ -96,6 +96,10 @@ def link_legacy_cash(apply: bool = False) -> dict:
 
 if __name__ == "__main__":
     apply = "--apply" in sys.argv
+    if apply:
+        from maintenance_guard import prepare_maintenance_apply
+        preflight = prepare_maintenance_apply("link_legacy_cash")
+        print(f"[사전 백업] {preflight.backup_path}")
     res = link_legacy_cash(apply=apply)
     print(f"\n[link_legacy_cash] {'APPLY' if apply else 'DRY-RUN'}")
     print(f"  이미 그룹 있음(건너뜀): {res['skipped_already_grouped']}")

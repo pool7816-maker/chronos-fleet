@@ -13,8 +13,8 @@
 #
 # 사용 (사령관 PC — 네트워크 필요):
 #   cd D:\chronos-fleet && venv\Scripts\activate
-#   python -X utf8 backfill_indicator_history.py --dry   # 미리보기(쓰기 0)
-#   python -X utf8 backfill_indicator_history.py         # 실제 백필
+#   python -X utf8 backfill_indicator_history.py          # 미리보기(쓰기 0)
+#   python -X utf8 backfill_indicator_history.py --apply  # 백업 후 실제 백필
 # ══════════════════════════════════════════════════════════════════════
 
 from __future__ import annotations
@@ -144,7 +144,12 @@ def _backfill_one(keyword: str, rows: list[tuple[str, float]], dry: bool) -> Non
 
 
 def main(argv: list[str]) -> int:
-    dry = "--dry" in argv or "--preview" in argv
+    apply = "--apply" in argv
+    dry = not apply
+    if apply:
+        from maintenance_guard import prepare_maintenance_apply
+        preflight = prepare_maintenance_apply("backfill_indicator_history")
+        print(f"[사전 백업] {preflight.backup_path}")
     print("═" * 70)
     print("  드리프트 지표 다년치 백필 (Phase A)" + ("  [DRY — 쓰기 0]" if dry else ""))
     print("  출처 라이브 동일 · INSERT OR IGNORE (기존행 보존)")
@@ -209,7 +214,7 @@ def main(argv: list[str]) -> int:
 
     print("\n※ 완료 후 analyze_thresholds.py 재실행 → 진짜 다년 분위수로 적응형 설계.")
     if dry:
-        print("  (DRY 였음 — 실제 적용하려면 --dry 없이 재실행)")
+        print("  (DRY-RUN — 실제 적용은 --apply 필요)")
     return 0
 
 

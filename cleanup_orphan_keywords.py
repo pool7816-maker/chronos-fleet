@@ -43,11 +43,8 @@ def preview() -> list[tuple[str, int]]:
 
 
 def apply_cleanup() -> int:
-    """백업 → 삭제. 반환: 삭제 행수."""
-    from backup_db import backup_db
+    """검증 완료 뒤 삭제. 반환: 삭제 행수."""
     from database import get_connection
-    dest = backup_db(keep=60)
-    print(f"  [백업] {dest}")
     con = get_connection()
     try:
         total = 0
@@ -71,6 +68,9 @@ def main() -> int:
         print(f"\n[dry-run] 총 {total}행 — 삭제하려면 --apply "
               f"(백업 자동 생성 후 진행)")
         return 0
+    from maintenance_guard import prepare_maintenance_apply
+    preflight = prepare_maintenance_apply("cleanup_orphan_keywords")
+    print(f"  [사전 백업] {preflight.backup_path}")
     deleted = apply_cleanup()
     print(f"\n✅ 삭제 완료: {deleted}행 (백업 보존 — 복원은 backups/ 최근본)")
     return 0

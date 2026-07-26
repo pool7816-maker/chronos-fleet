@@ -282,6 +282,11 @@ def apply_migrations(
     migrations: Sequence[Migration] = MIGRATIONS,
 ) -> SchemaStatus:
     """미적용 migration을 한 트랜잭션으로 적용하고 checksum을 기록한다."""
+    from database import require_database_target
+    target = require_database_target(write=True)
+    if target.mode == "shared":
+        from collect_lease import assert_primary_writer
+        assert_primary_writer()
     preflight = inspect_schema(migrations=migrations)
     if preflight.compatible:
         return preflight
@@ -297,7 +302,9 @@ def apply_migrations(
         if not result or result[0] != "ok":
             raise SchemaMigrationError(f"integrity_check failed: {result}")
         from backup_db import backup_db
-        backup_db(keep=60)
+        backup_path = backup_db(keep=60)
+        if not backup_path:
+            raise SchemaMigrationError("pre-migration backup failed")
 
     con = get_connection()
     try:

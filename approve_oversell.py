@@ -53,6 +53,9 @@ if __name__ == "__main__":
               f"{e.get('excess_qty'):>10} {state:>8}")
 
     if apply:
+        from maintenance_guard import prepare_maintenance_apply
+        preflight = prepare_maintenance_apply("approve_oversell")
+        print(f"\n  [사전 백업] {preflight.backup_path}")
         n = 0
         for e in oversell:
             tid = e.get("trade_id")

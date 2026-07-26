@@ -13,10 +13,10 @@
 #
 # 사용 (사령관 PC):
 #   cd D:\chronos-fleet && venv\Scripts\activate
-#   python -X utf8 rebuild_period_snapshots.py          # 실제 재계산
-#   python -X utf8 rebuild_period_snapshots.py --dry    # 미리보기(변경 비교만)
+#   python -X utf8 rebuild_period_snapshots.py          # 미리보기(변경 비교만)
+#   python -X utf8 rebuild_period_snapshots.py --apply  # 백업 후 실제 재계산
 #
-# 권장: 실행 전 backup_db.py 1회 (backups/ 에 스냅샷).
+# --apply는 지정 기록자·schema 확인과 DB 백업을 자동 수행.
 # ══════════════════════════════════════════════════════════════════════
 
 from __future__ import annotations
@@ -52,16 +52,19 @@ def _preview() -> int:
         oi_s = f"{oi:+.2f}" if oi is not None else "—"
         print(f"{r['date']:12s} {oi_s:>7s}→{ni:+.2f}    "
               f"{str(oq):>5s}→{str(nq):<5s}  {flag}")
-    print(f"\n분면 전환 예상: {flips}/{len(rows)}일. 실제 적용은 --dry 없이 실행.")
+    print(f"\n분면 전환 예상: {flips}/{len(rows)}일. 실제 적용은 --apply 필요.")
     return 0
 
 
 def main(argv: list[str]) -> int:
-    if "--dry" in argv or "--preview" in argv:
+    if "--apply" not in argv:
         return _preview()
 
+    from maintenance_guard import prepare_maintenance_apply
     from analyzers.period_analytics import backfill_period_snapshots
 
+    preflight = prepare_maintenance_apply("rebuild_period_snapshots")
+    print(f"[사전 백업] {preflight.backup_path}")
     print("═" * 60)
     print("  period_snapshot 4분면 좌표 전량 재계산 (Phase 21-④b)")
     print("  인플레 축 v2(실현 CPI/PCE YoY 편입) 반영 + 거품 이력 보존")
