@@ -5037,8 +5037,11 @@ venv\Scripts\python.exe -X utf8 health_check.py
 - 운영 DB 복사본 migration: integrity ok, 기존 market_indicators 59,204행 보존,
   migration 3/3·신규 테이블 3개 확인.
 - Python 160파일 compile + pytest **739 passed / 17 deselected**.
-- 실제 운영 적용은 master 병합 뒤 backup → status/plan/apply → 수동 collect →
-  health → 다음 스케줄러 관찰 순서다.
+- 실제 공용 DB도 backup 후 migration 2→3 적용 완료(schema 3/3·integrity ok).
+  첫 수집에서 위성 3종 코어 누락 오탐을 발견·수정했고, 재수집 결과 실제 누락은
+  MOVE/VIX3M 2종만 남아 `degraded`, exit 0으로 정직하게 기록됐다.
+- 최신 lineage 858행(관측일 855, unknown 0), health **OK=105/WARN=6/FAIL=0**.
+  다음 스케줄러에서 MOVE/VIX3M 원천 회복 여부를 관찰한다.
 
 ---
 

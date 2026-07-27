@@ -147,3 +147,13 @@ health check는 최근 `collection_run`을 읽어 다음을 표시한다.
 - 운영 DB 복사본: migration 2→3, integrity ok, 기존
   `market_indicators` 59,204행 보존
 - 신규 테이블 3개·lineage 무효화 trigger 3개 확인
+
+운영 롤아웃 결과(2026-07-27):
+
+- 변경 전·migration 내부·수집 전 SQLite backup 완료
+- 공용 DB migration 2→3 적용, schema 3/3·integrity ok
+- 첫 수집에서 위성 3종을 코어 누락으로 세던 범위 오탐 발견·수정
+- 보정 후 최신 run: `degraded`, exit 0, 실제 누락은 `MOVE/VIX3M` 2종
+- lineage 858행, 관측일 확인 855행, `source=unknown` 0행
+- health `OK=105 / WARN=6 / FAIL=0`
+- 다음 자동 스케줄러 실행에서 `MOVE/VIX3M` 원천 회복 여부를 계속 관찰
