@@ -1,17 +1,31 @@
-# 크로노스 함대 — 남은 작업 (다음 세션 이어가기용)
+# 크로노스 함대 — 남은 작업
 
-> 최종 갱신: 2026-07-19 후반 / 브랜치: `claude/investment-strategy-analysis-tudzkd` / 테스트: **654 passed**
+> 최종 갱신: 2026-07-28 / 통합 검증: **750 passed / 17 deselected**
 
-> **2026-07-25 진행** (PHASE31 — 코요리 KIP-E16-A 제3축 위기 유형 CNC):
-> 설계서 사전등록(`docs/PHASE31_CRISIS_NATURE_DESIGN.md` — 채택안+기각/보류+
-> 중복성 기준+DoD) → `analyzers/crisis_nature.py`(트리거 3종 국채·달러 동반하락/
-> 금리↑통화↓/금-실질금리 디커플 + 헤지 유효성 플래그, 순수·격발무연결) →
-> `backtest_crisis_nature.py`(중복성 실측+DoD, **사령관 PC 실행**). LTDC·구조CNC·
-> B-4·격발승격 기각/보류 박제. **대시보드 카드는 중복성 실측(직교율≥30%) 통과
-> 후에만.** 654→665. ⏳ **사령관 PC: `python -X utf8 backtest_crisis_nature.py`
-> 실행 → 직교율·DoD 결과 붙여넣기 → 카드 구현 or 기각 박제 결정.**
+## 현재 우선순위
 
-> **2026-07-19 후반 완료** (인수인계 §52 박제 — AI 참모 모델·추론·웹검색):
+1. 다음 09:00/15:00 자동 수집에서 `MOVE`, `VIX3M` 원천 회복 여부 확인
+   - 최신 운영 run은 두 키만 `degraded`, exit 0
+   - 회복되면 별도 코드 수정 없이 `collection_run`이 `ok`로 전환
+2. 로컬 위험 파일 `fix_action.py` 제거 여부 결정
+   - import 즉시 `action_log`를 수정하는 ignored 파일이라 실행 금지
+3. 선택 검증: Claude/Gemini 웹 검색을 각각 1회 실호출해 출처 각주 확인
+   - 실패 시 오류가 제시하는 정확한 도구 버전만 레지스트리에서 정정
+
+## 완료·종결
+
+- Phase 31 단일 권위·쓰기 경계 복구: 완료
+- Phase 31-G health 신호대잡음 정비: 완료
+- Phase 32 lineage·수집 3상태·공용 DB migration 3: 완료
+- 위기유형 CNC: 직교율 86.3%이나 2022 DoD 실패 → 카드·격발 승격 **기각**
+- GitHub 병렬 이력 통합: 전체 회귀 통과 후 master 동기화
+
+## 과거 세션 기록
+
+> 아래 내용은 결정 근거 보관용 과거 스냅샷이다. 적힌 merge/push 명령과
+> “즉시 확인” 항목을 현재 TODO로 다시 실행하지 않는다.
+
+> **2026-07-19 후반 완료** (인수인계 §54 박제 — AI 참모 모델·추론·웹검색):
 > 모델 최신화(Fable 5 추가/Sonnet 4.6 제거, Gemini 3.6 Flash·Pro 미출시,
 > 라벨 정리) → 추론 강도 5단(none~xhigh) + 모드(standard/pro, **OpenAI Responses
 > API 이관**) → 토큰 기본 16K+자동상향 → **웹 검색 옵트인 3공급자**(외부정보 격리

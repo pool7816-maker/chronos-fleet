@@ -24,11 +24,12 @@
 > v2026.07.09 (2026-07-09): **전수 감사 + 실사용·상용 강건화 + 코요리 격차 이식 — 신규 격발 룰 0.** **감사**(`docs/SYSTEM_AUDIT_v2026.07.05.md`): A-1 FRED api_key 로그 노출 마스킹(보안) + A-2 LIMIT 정정 + A-3 극단 국면 judge 5종 핀 12개(버그 0 — 방법론 일치). **P27 실사용**(R1~R7): 현금 음수(미수) 크래시 수정 + exposure 클램프 제거 / 배당 leg_type='DIVIDEND' + §2-G 2,000만 소진율 카드 + 연도 자동 리셋 핀 / T+2·gross 캡션 / 분할·병합 감지 / US 휴장일 테이블. **P28 상용**(M1~M7): 텔레그램 판정 전환 푸시(notify.py — GAS 봇 보완, 토큰 노출 사고 → 재발급 절차) / 순유동성 NET_LIQUIDITY(단위 실측 정정) / reconcile_trades CSV 대사 / 이벤트 캘린더(FOMC 연 1회 기입 + 소진<60일 자동 리마인더 — 반자동 결재) — M5 COT/M6 중국/M7 어닝 비채택 종결 + **Phase 26(U8 ISA) 폐기**. **정비**: orphan 10종 삭제(PC_INDEX 원인 확정 — market_indicators 레거시, 정본 put_call_history) + cadence override + 임계표 달력 상수. **P29 코요리 Q2 리뷰 격차 이식**(`docs/PHASE29_REVIEW_GAP_DESIGN.md`): K0 RSSB 20% 유지 결재(코요리 −5%p 비준 미채택 — 위성 변동 사유, 근거는 자동 감시 이관) / K1 집행 원장(rule_attribution.executed 배선 — 미이행 overdue 빨간 배너 + lapsed 박제 + 집행률 표) / K2 상관 배선(미배선 CORR_RULES 활성 — RSSB 1Y 0.957 자동 적발 + 분기말 2연속 '축소 후보 자동 등재' + RSSY/QLD/AVUV 그룹 정정) / K3 인플레 실현·기대 분열 캡션(축 v2 불변) / K4 평시 탄약 하한(전시·기어 침묵) — 채택 불가 4건 박제(SKEW 145/멜트업 Top/제4축/기대 우선). **신규 §49 추가.** pytest 536→**601**.
 > v2026.07.16 (2026-07-16): **AI 참모 대개편 (참모 시리즈 ①~⑩) + ChatGPT 5.6 Luna/Sol.** **일지 참조 신뢰화**: 참조 자료 사전 미리보기(🔍)+사후 주입 상세(📄 섹션 구성/출처/전문 뷰어/다운로드) / 사령관 드라이브 재편 대응(연도 폴더 YYYY/YYYY.MM 배치 + 언더스코어 파일명 + 분기 실파일명 — **코요리 분기·주간 리뷰 자동 편입**) / 늦은 마운트 자기 치유(is_available 재탐색) / 절단 head-only→**머리 60%+결론부 40% 보존**(코요리 리뷰는 결론이 말미 — 유실 방지) + 상한 실측 재보정(주간 16K→28K 등). **방법론 주입**: METHODOLOGY_DIGEST(구조·의도, 수치 배제)+THRESHOLDS(수치 정본) 2층 — 문서-코드 표류 차단. 임계표 특수 표 2종(자산 밴드/거품 Z→QLD 상한 — 'QLD 각 상황별 상한' AI 공백 적발분, 실효 상한=min(활성 캡) 명문). **일지 위계**: 일지=독립 시스템 참고 — 정본은 크로노스, 충돌 시 '⚖️ 관점 차이' 병기(섞기·평균 금지, 3중 배선). 실사용 검증: QLD 한도 질문에 정본 38% 고정+⚖️ 병기+dirty 스냅샷 실행 보류 자력 인지. **매매 컨텍스트**: trades 실체결 최근 N건(기본 30 — 현금/AUTO_CASH 제외, 배당 표기) 5번째 체크박스. **컨텍스트 총예산 150K자**: 초과 시 오래된 일지부터 자동 감축(일별→주간→월간→분기)+이중 고지 — 입력 한도(200K 토큰) 방어. **ChatGPT 5.6 Luna/Sol**: ai_models 레지스트리 openai 공급자 — 3페이지(07/08/09) 배선, OPENAI_API_KEY 선택 키, `list_openai_models.py` 스모크로 api_id 실검증 ✅(gpt-5.6-terra 도 계정 존재 — 미등록). 08 의 anthropic 키 전역 게이트 → 공급자별 검사 정정. **신규 §50 추가.** pytest 601→**630**.
 > v2026.07.19 (2026-07-19): **PHASE30 백찬규 강의 외부 제안 이식 + 참모 컨텍스트 격차 보수.** **PHASE30**(`docs/PHASE30_TECHNICAL_SIGNAL_DESIGN.md` — 전부 정보성·신규 격발 룰 0): 제안 검증(격차 3건 사실 확인 / "Protocol 02/03" 부재·"리플레이 재활용 백테" 오류 정정) → T1 위성 1등 원칙 체크(§31.10+04_trades 캡션) / T2 QQQ 거래량 robust z(`analyzers/volume_confirm.py` — 로그+중앙값/MAD, 만기 스파이크 불변 핀, QQQ_VOL_Z·QQQ_RV20 일별 수집, 대시보드 격발 현황판 캡션 — **격발 무연결·§2-D 승격 관문 4조 사전 박제**) / T3 룰 발동 통계 월별 축(동월 표본≥3 유보 라벨 — 계절성 룰化 기각) / VRP 보류(VIX−QQQ RV 이종 차감 정정 → VXN−RV20 ↔ VIX_TERM_RATIO 일치율 실측 후 재결재). **첫 가동**(§51.7): z +1.31 첫 관측이 방향 오표시(하락일 급증에 '돌파 신뢰') 즉시 적발 → verdict 방향 중립화 + 20일선 문맥 결합 정정. K1 집행 원장 첫 실전 격발(RSSB BUY 10영업일 미이행 빨간 배너). **참모 격차 보수**(§51.5): 09_ask 가 07_ai 보다 판정 정보가 적던 역전 봉합 — A1 기어/격발 진행 + A2 집행 원장 + A3 실질 노출·탄약 + A4 보조 판정 12종 + A5 세금·환율 + B 4종(전부 run_regime 발췌·fail-open) + 시스템 프롬프트 원칙 9(미이행 최우선 언급). 실사용 검증 합격(참모가 미이행+격발 잔여 조건+실질 노출 자력 인용 — 오류 0). pytest 630→**639**.
-> v2026.07.19b (2026-07-19 후반): **AI 참모 — 모델 최신화 + 추론 제어 + 웹 검색.** 모델 레지스트리: Claude **Fable 5** 추가/Sonnet 4.6 제거·Opus 4.8 유지, Gemini **3.6 Flash**(Pro 미출시 미등록), 라벨 마케팅 수식 제거, `list_gemini_models.py` 스모크 신규. **추론 제어**: effort 5단(none/low/medium/high/xhigh) + mode(standard/pro) — 실측상 gpt-5.6-* 는 **OpenAI Responses API**(`/v1/responses`, reasoning.effort+mode)를 써서 09_ask 이관(07/08 은 chat.completions 유지), Claude 는 구식 thinking.enabled→**신식 adaptive+output_config.effort** 정정. **토큰**: 기본 16K + high/xhigh 자동 상향(24K/32K, 캡). **웹 검색 옵트인**(🌐 기본 OFF, **3공급자** OpenAI/Claude/Gemini 내장 검색 + 출처 각주 + 외부정보 격리 규율 원칙 10 — 웹=narrative·시스템 판정 미대체·⚖️ 병기): OpenAI 실검증 ✅(실뉴스+각주+격리 자기명시). **rate limit 자동 1회 재시도**(TPM 초과 — `rate_limit_wait_seconds`). **신규 §52 추가.** pytest 639→**654**. ⚠️ Claude 웹 도구 버전·Gemini 웹 실호출은 재검증 대기.
+> v2026.07.19b (2026-07-19 후반): **AI 참모 — 모델 최신화 + 추론 제어 + 웹 검색.** 모델 레지스트리: Claude **Fable 5** 추가/Sonnet 4.6 제거·Opus 4.8 유지, Gemini **3.6 Flash**(Pro 미출시 미등록), 라벨 마케팅 수식 제거, `list_gemini_models.py` 스모크 신규. **추론 제어**: effort 5단(none/low/medium/high/xhigh) + mode(standard/pro) — 실측상 gpt-5.6-* 는 **OpenAI Responses API**(`/v1/responses`, reasoning.effort+mode)를 써서 09_ask 이관(07/08 은 chat.completions 유지), Claude 는 구식 thinking.enabled→**신식 adaptive+output_config.effort** 정정. **토큰**: 기본 16K + high/xhigh 자동 상향(24K/32K, 캡). **웹 검색 옵트인**(🌐 기본 OFF, **3공급자** OpenAI/Claude/Gemini 내장 검색 + 출처 각주 + 외부정보 격리 규율 원칙 10 — 웹=narrative·시스템 판정 미대체·⚖️ 병기): OpenAI 실검증 ✅(실뉴스+각주+격리 자기명시). **rate limit 자동 1회 재시도**(TPM 초과 — `rate_limit_wait_seconds`). **신규 §54 추가.** pytest 639→**654**. ⚠️ Claude 웹 도구 버전·Gemini 웹 실호출은 재검증 대기.
 > v2026.07.26 (2026-07-26): **Phase 31 단일 권위·쓰기 경계 복구 — 전략/임계 변경 0.** 공용 DB 부재·모호 시 fail-closed(로컬 자동 폴백 차단) / 지정 기록자 `DESKTOP-M39QKF4` + secondary 공용 연결 SQLite `query_only` / DB당 단일 수집 lease(TTL 12분, source·host·pid·run_id 로그) / runtime DDL 제거와 `migrate_db.py --status/--plan/--apply` 명시 migration / Streamlit 페이지 단순 로드의 수집·백필·DDL·가격 네트워크 0 / 위험 일회성 스크립트 제거 및 정비 도구 dry-run+`--apply`+writer/schema/backup preflight / 수동·자동 백업 최근 **60개** 통일 / Linux 전체 회귀 + Windows Python 3.13 안전 smoke. **pytest 720 passed / 17 deselected.** 상세 §52와 `docs/PHASE31_OPERATIONAL_INTEGRITY_DESIGN.md`.
 > v2026.07.27 (2026-07-27): **Phase 31-G health 신호대잡음 정비 — 전략/임계 변경 0.** 절전 뒤 `AtLogOn + PT5M` 복구 수집 실측 성공(exit 0) / FRED 원천 파생값 중복 동결 경고 제거 / 공식 발표주기 기반 cadence(M2 95일·GDP/CAPEX 220일·기업이익 260일) / THRESHOLDS mtime 비교를 결정적 내용 비교로 교체 / 위험 스크립트 WARN·조회 스크립트 정보성 분리. 실제 상관 경고 2건은 유지. 상세 §52.7과 `docs/PHASE31G_HEALTH_SIGNAL_AUDIT.md`.
-> v2026.07.27b (2026-07-27): **Phase 32 데이터 lineage·수집 상태 정직화 — 전략/임계 변경 0.** migration 3(`indicator_meta` + `collection_run/collection_stage`) / materialization·실제 관측일·확보시각 분리 / FRED 동일 응답 관측일 / 값+meta 원자 저장 / meta 없는 레거시 갱신 자동 무효화 / `ok/degraded/failed` 3상태와 missing/fallback/source_asof / health 최근 run·lineage 점검 / 자동 backfill 첫 쓰기 전 백업 경계 복구. 과거 meta 거짓 소급 없음. **pytest 738 passed / 17 deselected.** 상세 §53과 `docs/PHASE32_DATA_LINEAGE_DESIGN.md`.
-> 마지막 업데이트: 2026-07-27
+> v2026.07.27b (2026-07-27): **Phase 32 데이터 lineage·수집 상태 정직화 — 전략/임계 변경 0.** migration 3(`indicator_meta` + `collection_run/collection_stage`) / materialization·실제 관측일·확보시각 분리 / FRED 동일 응답 관측일 / 값+meta 원자 저장 / meta 없는 레거시 갱신 자동 무효화 / `ok/degraded/failed` 3상태와 missing/fallback/source_asof / health 최근 run·lineage 점검 / 자동 backfill 첫 쓰기 전 백업 경계 복구. 과거 meta 거짓 소급 없음. **pytest 739 passed / 17 deselected.** 상세 §53과 `docs/PHASE32_DATA_LINEAGE_DESIGN.md`.
+> v2026.07.28 (2026-07-28): **GitHub 병렬 이력 통합·연구 TODO 종결.** 원격 위기유형(CNC) 연구와 로컬 Phase 31·32를 선형 통합. CNC 실측은 직교율 86.3%였으나 2022 DoD가 실패해 사전 AND 기준상 카드·격발 승격을 기각하고 순수 연구 코드로만 보존. 중복 섹션 번호를 §54/§55로 정리. **Python 163파일 compile + pytest 750 passed / 17 deselected.**
+> 마지막 업데이트: 2026-07-28
 
 
 ---
@@ -73,6 +74,9 @@
 37. [Phase 20 + 데이터 신선도 4층 + 버그 헌팅 (v2026.06.13 후반)](#37-phase-20-데이터-신선도-4층-버그-헌팅-v20260613-후반)
 38. [아키텍처 정합 — 영속 스케줄러 이전 + 신선도 배선 검증 (v2026.06.13 심야)](#38-아키텍처-정합-영속-스케줄러-이전-신선도-배선-검증-v20260613-심야)
 52. [Phase 31 — 단일 권위·쓰기 경계 복구 (v2026.07.26)](#52-phase-31--단일-권위쓰기-경계-복구-v20260726)
+53. [Phase 32 — 데이터 lineage·수집 상태 정직화](#53-phase-32--데이터-lineage수집-상태-정직화-v20260727)
+54. [AI 참모 — 모델 최신화·추론·웹 검색](#54-ai-참모--모델-최신화--추론-제어--웹-검색-20260719-후반)
+55. [위기 유형 CNC 연구와 최종 기각](#55-phase31--코요리-kip-e16-a-제3축-위기-유형cnc-20260725)
 
 ---
 
@@ -5045,19 +5049,19 @@ venv\Scripts\python.exe -X utf8 health_check.py
 
 ---
 
-## §52. AI 참모 — 모델 최신화 + 추론 제어 + 웹 검색 (2026-07-19 후반)
+## §54. AI 참모 — 모델 최신화 + 추론 제어 + 웹 검색 (2026-07-19 후반)
 
 > 계기: 사령관 실사용 요청 연속. 전부 `ai_models.py` 단일 레지스트리 + 09_ask
 > 배선. 실 API 는 사령관 PC 검증으로 확정(관례 추정 → 스모크/실호출 검증 계약).
 
-### 52.1 모델 레지스트리 최신화
+### 54.1 모델 레지스트리 최신화
 - Claude **Fable 5**(`claude-fable-5`, 실 ID) 추가 / Opus 4.8 유지 / Sonnet 4.6 제거.
 - Gemini **3.6 Flash**(`gemini-3.6-flash` — `list_gemini_models.py` 스모크 ✅).
   **3.6 Pro 는 미출시**(사령관 확인) → 미등록. `gemini-3.1-pro-preview` 가 pro 천장.
 - ChatGPT 5.6 Luna/Sol 유지. 라벨 마케팅 수식 전부 제거(GPT식 명칭+이모지만).
 - 스모크 도구: `list_openai_models.py` / **`list_gemini_models.py`(신규)**.
 
-### 52.2 추론 강도(effort) + 모드(mode) — **OpenAI Responses API 이관**
+### 54.2 추론 강도(effort) + 모드(mode) — **OpenAI Responses API 이관**
 - **결정적 실측**(사령관 '코드 보기'): gpt-5.6-* 는 **chat.completions 가 아니라
   Responses API**(`/v1/responses`)를 쓰며, mode(standard/pro)는 `reasoning.mode`
   로만 노출. → 09_ask 를 `openai_responses_payload`/`parse_responses_text` 로 이관
@@ -5070,12 +5074,12 @@ venv\Scripts\python.exe -X utf8 health_check.py
 - **mode** standard/pro: OpenAI 전용(Claude/Gemini 무관). 09_ask '추론 모드' 셀렉트.
 - 검증 완료: OpenAI high·xhigh·pro ✅ / Claude adaptive xhigh ✅ (실호출 정상).
 
-### 52.3 최대 출력 토큰 — 기본 16K + 강도별 자동 상향
+### 54.3 최대 출력 토큰 — 기본 16K + 강도별 자동 상향
 - 기본 8000→**16000**(캡일 뿐 — 짧은 답변은 다 안 씀·낭비 0, 사령관 지적).
 - `effective_max_tokens`: high→24K / xhigh→32K 하한 자동 상향(추론 토큰이 답변과
-  예산 공유하므로). ⚠️ 이 예약분이 OpenAI TPM 에 계산됨 → §52.5 rate limit 원인.
+  예산 공유하므로). ⚠️ 이 예약분이 OpenAI TPM 에 계산됨 → §54.5 rate limit 원인.
 
-### 52.4 웹 검색(옵트인) — **3공급자 전부** + 외부정보 격리
+### 54.4 웹 검색(옵트인) — **3공급자 전부** + 외부정보 격리
 - 09_ask 🧠 응답 설정 '🌐 웹 검색' 토글(**기본 OFF**). 켜면 내장 검색:
   OpenAI `web_search`(Responses) / Claude `web_search`(WEB_SEARCH_TOOL_CLAUDE=
   `web_search_20250305` 추정) / Gemini `google_search` grounding.
@@ -5090,7 +5094,7 @@ venv\Scripts\python.exe -X utf8 health_check.py
   웹·시스템이 상호 확증(둘 다 "기술주 과열, 매크로 위기 아님"). Claude/Gemini
   실호출 검증 대기(도구 버전 상이 시 상수 한 줄 정정).
 
-### 52.5 Rate limit 자동 재시도 (실사용 발견)
+### 54.5 Rate limit 자동 재시도 (실사용 발견)
 - 원인: OpenAI **TPM 200,000/분** 한도. xhigh 자동상향 32K + 컨텍스트 ~25K +
   웹검색이 겹쳐 요청 76K → 직전 사용분과 합산 초과(코드 버그 아님).
 - `rate_limit_wait_seconds` 헬퍼(3공급자 감지 + 'try again in Xs' 파싱, 상한 20s)
@@ -5099,7 +5103,7 @@ venv\Scripts\python.exe -X utf8 health_check.py
 - 운용 원칙: **뉴스=웹 ON+high / 시스템 상담=웹 OFF+medium**(요청 경량화). 정 급하면
   분당 창이 30~60s 후 리셋. 근본 상향은 OpenAI 사용 티어(누적 결제액 기반) 상승.
 
-### 52.6 파일·테스트
+### 54.6 파일·테스트
 - `ai_models.py`: 레지스트리 + REASONING_EFFORTS/MODES + effective_max_tokens +
   claude_reasoning + openai_responses_payload/parse_responses_text +
   web_sources_footnote + WEB_SEARCH_TOOL_* + rate_limit_wait_seconds.
@@ -5110,40 +5114,45 @@ venv\Scripts\python.exe -X utf8 health_check.py
 
 ---
 
-## §53. PHASE31 — 코요리 KIP-E16-A 제3축 위기 유형(CNC) (2026-07-25)
+## §55. PHASE31 — 코요리 KIP-E16-A 제3축 위기 유형(CNC) (2026-07-25)
 
 > 계기: 코요리 연구실 KIP-E16-A(달리오 장기 부채 사이클 & 위기 유형). 대상:
 > 함대 듀레이션 노출(EDV 10% dur24 + RSSB 내부채권 + RSSY)에 "지금 채권이
 > 헤지냐 함정이냐" 명시 판정 부재. 설계 전문·기준 사전등록:
 > `docs/PHASE31_CRISIS_NATURE_DESIGN.md`. 성격: **정보성 — 신규 격발 룰 0.**
 
-### 53.1 사실 검증
+### 55.1 사실 검증
 - 헤지 유효성 판정 코드 0건 = 진짜 격차 ✅ / 필요 데이터(DXY·TLT·GLD·DFII10·
   TNX·MOVE) 전부 수집 중 ✅ / 단 "채권 리스크 무방비" 는 과장(§4-1 MOVE밴드·
   §4-3·SEMI③·INFLATION_SPECIAL 암묵 커버) → **중복성 실측 대상**.
 - 제안 C-3 UUP 셀 오염 위험은 크로노스(함수 반환 SSOT)엔 해당 없음.
 
-### 53.2 채택 — CNC 빠른 트리거 (조건부·정보성)
+### 55.2 평가 후보 — CNC 빠른 트리거 (조건부·정보성)
 - `analyzers/crisis_nature.py`(순수·격발무연결): 자동 트리거 3종 —
   ① 국채·달러 동반 하락(TLT·DXY MoM<0) / ③ 금리↑+통화↓(TNX↑·DXY↓) /
   ⑤ 금-실질금리 디커플(corr(GLD,DFII10) 양전환). 제안 ②TIC·④YCC(월간/수동) 제외.
 - 점등 ≥2→INFLATIONARY(장기채 HEDGE_INVALID·금 ESSENTIAL) / 0→DEFLATIONARY
   (HEDGE_VALID) / 1→MIXED. config `CRISIS_NATURE`(21bd/63bd corr/2점).
 
-### 53.3 중복성 실측 관문 (카드 前 — 사전 등록)
+### 55.3 중복성 실측 관문과 최종 판정
 - `backtest_crisis_nature.py`(사령관 PC): CNC INFLATIONARY 점등 vs §4-1 MOVE>115
   **직교율** = 겹치지 않는 비율. **≥30% 채택(카드 구현) / <30% 기각 박제**(재라벨).
 - DoD 반증: 2008-03~12→DEFLATIONARY 우세 / 2022→INFLATIONARY·MIXED 우세로 갈리는가.
-- **대시보드 "🛡️ 장기채 헤지 환경" 1행 카드는 이 실측 통과 후에만 별도 커밋.**
+- **실측 완료(2026-07-28, 5,448거래일)**: INFLATIONARY 1,045일 중
+  MOVE 겹침 143일·직교 902일, 직교율 **86.3%**. 그러나 2008은 디플레 우세를
+  충족한 반면 2022는 DEFLATIONARY 180일 / INFLATIONARY 41일 / MIXED 30일로
+  인플레·혼합 우세가 아니어서 DoD 실패.
+- 사전 기준은 직교율과 DoD의 **AND**였으므로 최종 **기각**. 대시보드 카드와
+  격발 연결은 구현하지 않고 순수 함수·백테스트·핀만 연구 기록으로 보존한다.
 
-### 53.4 기각·보류 (박제)
+### 55.4 기각·보류 (박제)
 - 기각: CNC 격발 룰 승격(2점 백테 불가 — S9 전례) / 구조 CNC 5지표(미국 near-const).
 - 보류: LTDC 게이지(정책금리 제로 근접 시) / B-4 정책반응 딥바이 트리거(코어 고위험).
 
-### 53.5 파일·테스트
+### 55.5 파일·테스트
 - crisis_nature.py + backtest_crisis_nature.py + config CRISIS_NATURE + 임계표 등록.
 - test_crisis_nature.py(트리거 3종·분류 3계층·헤지 플래그·None안전·직교율). 654→**665**.
-- ⏳ 잔여: 사령관 PC 중복성 실측 실행 → 결과로 카드 구현 or 기각 박제.
+- ✅ 잔여 없음: 실측·기각 박제 완료. 시스템 통합 전체 회귀는 **750 passed**.
 
 ---
 *이 문서를 새 대화창에 첨부하면 바로 이어서 작업할 수 있습니다.*

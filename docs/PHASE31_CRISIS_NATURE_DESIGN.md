@@ -3,9 +3,9 @@
 > 작성: 2026-07-25 / 계기: 코요리 연구실 KIP-E16-A(달리오 장기 부채 사이클 &
 > 위기 유형 판정축) 대조 감사. 사령관 결재: 2026-07-25 "시작".
 > 성격: **정보성 — 신규 격발 룰 0, 자동 매매 연결 ❌, fail-open.**
-> ⚠️ **이 설계서는 실측 前 사전 등록(pre-registration)이다** — 아래 채택/기각/
-> 보류·중복성 기준·DoD 를 먼저 박제하고, 실측 결과로 승격/기각을 확정한다
-> (S9 탄창 in-sample 과적합 기각 전례 준수 — 사후 기준 변경 금지).
+> 이 설계서는 실측 전 사전 등록(pre-registration)으로 작성됐고, 2026-07-28
+> 실측을 완료했다. 직교율은 86.3%였지만 2022 DoD가 실패해 사전 AND 기준상
+> **최종 기각**했다. 카드·격발 연결은 하지 않고 연구 코드만 보존한다.
 
 ## 사실 검증 결과 (제안문 대조)
 
@@ -66,6 +66,16 @@ DEFLATIONARY(HEDGE_VALID), 2022 구간 → INFLATIONARY/MIXED(HEDGE_INVALID/DEGR
 로 **갈리는지**. 갈리지 않으면 이 축은 무정보 → 기각. (단 DoD 통과는 필요조건일
 뿐, 격발 승격 사유 아님 — §승격 관문 2 참조.)
 
+### 실측 결과와 최종 결정 (2026-07-28)
+
+- 분석 구간: 2004-11-18~2026-07-27, 5,448거래일
+- INFLATIONARY: 1,045일
+- MOVE>115 겹침 143일 / 직교 902일 / 직교율 **86.3%** → 직교 기준 통과
+- 2008-03~12: DEFLATIONARY 172 / INFLATIONARY 15 / MIXED 25 → 통과
+- 2022: DEFLATIONARY 180 / INFLATIONARY 41 / MIXED 30 → 인플레·혼합 우세 실패
+- 최종: 직교율과 DoD를 모두 요구한 사전 기준 미충족 → **카드·격발 승격 기각**
+- `analyzers/crisis_nature.py`, 백테스트, 테스트는 재현 가능한 연구 기록으로 보존
+
 ---
 
 ## 기각 (박제)
@@ -89,10 +99,10 @@ DEFLATIONARY(HEDGE_VALID), 2022 구간 → INFLATIONARY/MIXED(HEDGE_INVALID/DEGR
 
 1. **본 설계서 박제** (기준 사전 등록 — 완료 시점 확정).
 2. `analyzers/crisis_nature.py` — 트리거 3종 + 분류 + 헤지 플래그 순수 함수(hermetic).
-3. `backtest_crisis_nature.py` — **중복성 실측 + DoD**(사령관 PC 실행).
+3. `backtest_crisis_nature.py` — **중복성 실측 + DoD**(2026-07-28 실행 완료).
 4. 핀(`tests/test_crisis_nature.py`) + config CRISIS_NATURE + 임계표 등록.
-5. **사령관 PC 중복성 실측 → 직교율 ≥30% 시** 대시보드 "🛡️ 장기채 헤지 환경"
-   1행 카드 구현(별도 커밋). **< 30% 시 기각 박제.** ← 카드는 이 판정 이후.
+5. 실측 결과 직교율은 통과했으나 DoD가 실패해 최종 기각. 대시보드
+   "🛡️ 장기채 헤지 환경" 카드와 격발 연결은 구현하지 않는다.
 
 ## 핀 (테스트)
 - test_crisis_nature.py: 각 트리거 참/거짓/None(표본 부족)·분류 3계층(deflationary/
