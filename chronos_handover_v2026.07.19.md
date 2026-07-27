@@ -5025,6 +5025,9 @@ venv\Scripts\python.exe -X utf8 health_check.py
   이전 meta를 제거해 새 값에 낡은 출처가 붙는 것을 막는다.
 - 일부 누락·optional 실패는 degraded(exit 0), critical 실패는 failed(exit 1).
   `skipped` 상태는 제거했다.
+- `fetch_portfolio` 누락 계약은 config 코어만 대상으로 하고 거래 발견 위성은
+  `portfolio_snapshot`이 담당한다. 실운영 첫 검증에서 전체 추적 목록을 코어
+  expected로 쓴 오탐을 발견해 분리했다.
 
 ### 53.4 운영·검증
 
@@ -5033,7 +5036,7 @@ venv\Scripts\python.exe -X utf8 health_check.py
   비정상 stage를 점검한다.
 - 운영 DB 복사본 migration: integrity ok, 기존 market_indicators 59,204행 보존,
   migration 3/3·신규 테이블 3개 확인.
-- Python 159파일 compile + pytest **738 passed / 17 deselected**.
+- Python 160파일 compile + pytest **739 passed / 17 deselected**.
 - 실제 운영 적용은 master 병합 뒤 backup → status/plan/apply → 수동 collect →
   health → 다음 스케줄러 관찰 순서다.
 

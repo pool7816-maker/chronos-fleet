@@ -183,6 +183,26 @@ def test_collect_result_partial_fetch_is_degraded_and_names_missing_keys():
     assert result.missing_keys == {"fetch_fred:B"}
 
 
+def test_portfolio_fetch_scope_excludes_satellites_from_core_missing_contract():
+    core, tracked = ca._resolve_portfolio_collection_scope(
+        [{"ticker": "QLD"}, {"ticker": "RSSB"}, {"ticker": "QLD"}],
+        ["GOOGL", "NVDA", "QLD"],
+    )
+
+    assert core == ["QLD", "RSSB"]
+    assert tracked == ["GOOGL", "NVDA", "QLD", "RSSB"]
+
+    result = ca.CollectResult()
+    stage = result.assess_fetch(
+        "fetch_portfolio",
+        set(core),
+        {"QLD", "RSSB"},
+        critical=True,
+    )
+    assert stage.status == "ok"
+    assert result.missing_keys == set()
+
+
 def test_gap_backfill_passes_observation_lineage(monkeypatch):
     captured = {}
     monkeypatch.setattr(

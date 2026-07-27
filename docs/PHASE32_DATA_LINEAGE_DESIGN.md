@@ -77,6 +77,11 @@ critical 여부, 저장 행수, 오류와 함께 기록한다.
 기존 `skipped`는 제거한다. critical dependency 미실행은 `failed`, optional
 dependency 미실행은 `degraded`로 기록한다.
 
+포트폴리오 수집 범위는 단계 책임에 맞춰 분리한다. `fetch_portfolio`의 누락
+계약은 config 코어 자산만 대상으로 하고, 거래에서 발견한 위성 자산은
+`portfolio_snapshot` 단계가 수집·검증한다. 전체 추적 목록을 코어 collector의
+expected 목록으로 사용해 위성을 거짓 누락 처리하지 않는다.
+
 ## 5. 관측일 규칙
 
 - FRED: 값을 받은 동일 API 응답의 최신 observation `date`
@@ -137,8 +142,8 @@ health check는 최근 `collection_run`을 읽어 다음을 표시한다.
 
 구현 검증 결과:
 
-- Python 추적 파일 159개 compile
-- pytest `738 passed / 17 deselected`
+- Python 추적 파일 160개 compile
+- pytest `739 passed / 17 deselected`
 - 운영 DB 복사본: migration 2→3, integrity ok, 기존
   `market_indicators` 59,204행 보존
 - 신규 테이블 3개·lineage 무효화 trigger 3개 확인

@@ -157,6 +157,22 @@ class CollectResult:
         return self.status != "failed"
 
 
+def _resolve_portfolio_collection_scope(
+    portfolio_config: list[dict],
+    active_tickers: list[str],
+) -> tuple[list[str], list[str]]:
+    """코어 분석 수집 범위와 전체 추적 범위를 분리한다.
+
+    collectors.yahoo.fetch_portfolio()는 PORTFOLIO_TICKERS 항목만 순회한다.
+    거래에서 발견한 위성은 뒤의 portfolio_snapshot이 별도로 수집하므로 코어
+    fetch 단계의 expected에 넣으면 정상 위성을 거짓 누락으로 기록하게 된다.
+    """
+    core_tickers = list(dict.fromkeys(
+        item["ticker"] for item in portfolio_config if item.get("ticker")))
+    tracked_tickers = sorted(set(core_tickers).union(active_tickers))
+    return core_tickers, tracked_tickers
+
+
 def _write_run_log(today: str, result: "CollectResult",
                    started_at: str | None = None,
                    identity: CollectRunIdentity | None = None,
@@ -798,9 +814,10 @@ def _collect_all_body(
 
     # ── 0. 수집 대상 티커 동적 결정 ──────────────────────────────
     from config import FRED_INDICATORS, MARKET_TICKERS, PORTFOLIO_TICKERS
-    base_tickers   = [p["ticker"] for p in PORTFOLIO_TICKERS]
-    active_tickers = get_active_tickers()
-    target_tickers = list(set(base_tickers + active_tickers))
+    base_tickers, target_tickers = _resolve_portfolio_collection_scope(
+        PORTFOLIO_TICKERS,
+        get_active_tickers(),
+    )
     print(f"📡 수집 대상: {len(target_tickers)}종 ({', '.join(sorted(target_tickers))})")
 
     print(f"{'═'*60}")
@@ -837,8 +854,10 @@ def _collect_all_body(
         print(f"\n  실질금리 (REAL_RATE): {real_rate}")
 
     # ── 3. 포트폴리오 ETF 분석 ───────────────────
-    portfolio_data = fetch_portfolio(tickers=target_tickers)
-    _portfolio_expected = set(target_tickers)
+    # 이 collector는 config 코어만 분석한다. 거래에서 발견한 위성 가격은
+    # portfolio_snapshot 단계가 담당하므로 여기 expected 범위에 섞지 않는다.
+    portfolio_data = fetch_portfolio(tickers=base_tickers)
+    _portfolio_expected = set(base_tickers)
     _portfolio_available = {
         key for key in _portfolio_expected
         if isinstance(portfolio_data.get(key), dict)
