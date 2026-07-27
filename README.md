@@ -143,6 +143,28 @@ venv\Scripts\python.exe -X utf8 -m pytest -q
 - AI 모델 ID 변경은 **`ai_models.py` 한 곳만** 수정.
 - 일지 토큰/비용 측정: `python -X utf8 measure_reviews.py [--rate <단가>]`
 
+### 8.1 로컬·GitHub·Google Drive 인수인계서 동기화
+
+정본은 Git으로 추적되는 로컬 `master`와 실제 GitHub `origin/master`다.
+Google Drive의 `chronos_handover_v2026.07.19.md`는 그 정본의 미러다.
+
+```bat
+:: 읽기 전용 3자 일치 검사
+venv\Scripts\python.exe -X utf8 handover_sync.py --check
+
+:: master fast-forward와 GitHub push 성공 후에만 Drive 미러 갱신
+venv\Scripts\python.exe -X utf8 handover_sync.py --apply
+venv\Scripts\python.exe -X utf8 handover_sync.py --check
+```
+
+- `--apply`는 현재 브랜치가 깨끗한 `master`이고 로컬 HEAD, 로컬
+  `origin/master` ref, 실제 GitHub 원격 SHA가 모두 같아야 실행된다.
+- Drive 대상은 G/H/I의 `내 드라이브\GitHub for Desktop`에서 단 하나만
+  찾아야 한다. 여러 후보가 보이면 `CHRONOS_HANDOVER_MIRROR`로 정확한 파일을
+  지정한다.
+- Drive에서 로컬로 자동 역복사하지 않는다. 서로 다르면 Git 이력을 먼저
+  통합·검증하고 push가 성공한 뒤 Drive를 갱신한다.
+
 ---
 
 ## 9. 문제 발생 체크리스트

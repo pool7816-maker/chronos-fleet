@@ -46,3 +46,4 @@ jobs:
           tests/test_ui_write_boundary.py
           tests/test_maintenance_safety.py
           tests/test_phase31_operational_contract.py
+          tests/test_handover_sync.py

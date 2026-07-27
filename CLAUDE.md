@@ -42,6 +42,21 @@
 - 실행·단계 원장은 `collection_run/collection_stage`, 비상 로그는
   `logs/collect_runs/*.json`이다. 과거 lineage는 거짓 소급 생성하지 않는다.
 
+## 로컬·GitHub·Google Drive 3자 동기화 계약 ⭐
+
+- Git으로 추적되는 로컬 `master`와 실제 GitHub `origin/master`가 코드·문서
+  정본이다. Google Drive 인수인계서는 검증된 정본의 배포 미러다.
+- 세션 시작과 인계 전 `handover_sync.py --check`로 브랜치, 추적 파일 변경,
+  실제 GitHub SHA, Drive 파일 SHA-256을 함께 확인한다.
+- 사용자가 push를 승인한 변경은 `master` fast-forward → GitHub push 성공 →
+  `handover_sync.py --apply` → `--check` 순서로 종결한다.
+- `--apply`는 깨끗한 `master`와 로컬/추적 ref/실제 원격 SHA 3중 일치가
+  확인될 때만 Drive 파일을 같은 폴더의 검증된 임시 파일로 원자 교체한다.
+- Drive 경로가 없거나 G/H/I 후보가 둘 이상이면 fail-closed. 필요할 때만
+  `CHRONOS_HANDOVER_MIRROR`에 정확한 대상 파일 경로를 지정한다.
+- Drive 파일을 저장소로 자동 역복사하지 않는다. 충돌 시 Git 이력을 먼저
+  통합·검증하고 GitHub가 확정된 뒤 Drive 미러를 갱신한다.
+
 ## 표준 업데이트 워크플로우 ⭐
 
 **신규 기능·수정은 항상 Codex worktree 브랜치에서 작업 → 메인 master 로 fast-forward 머지.**
@@ -69,6 +84,12 @@
 4. **사용자 검증**
    - Streamlit 재시작 + 브라우저 Ctrl+Shift+R
    - 문제 시 되돌리기: `git reset --hard <이전-master-커밋>`
+
+5. **승인된 원격 배포·인계**
+   - `git push origin master`
+   - `venv\Scripts\python.exe -X utf8 handover_sync.py --apply`
+   - `venv\Scripts\python.exe -X utf8 handover_sync.py --check`
+   - 세 명령이 모두 성공해야 로컬·GitHub·Drive 일체화 완료로 보고한다.
 
 ### 하지 말 것
 - ❌ master 에서 직접 편집/커밋

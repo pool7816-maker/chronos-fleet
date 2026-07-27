@@ -5155,6 +5155,53 @@ venv\Scripts\python.exe -X utf8 health_check.py
 - ✅ 잔여 없음: 실측·기각 박제 완료. 시스템 통합 전체 회귀는 **750 passed**.
 
 ---
+
+## §56. 로컬·GitHub·Google Drive 3자 정본 계약 (2026-07-28)
+
+> 계기: 병렬 Git 이력 통합 뒤 로컬 `master`와 GitHub는 같았으나 Google Drive의
+> `chronos_handover_v2026.07.19.md`가 2026-07-24 본에 머물러 있음을 실측.
+> 수동 복사 명령이 TODO 여러 곳에 흩어져 있어 “push는 됐지만 인계서는 구본”인
+> 상태가 다시 생길 수 있었다.
+
+### 56.1 정본 순서
+
+1. Git으로 추적되는 로컬 `master`
+2. 실제 GitHub `origin/master`
+3. Google Drive 인수인계서 미러
+
+- Drive는 배포·인계 미러이며 Git보다 우선하는 편집본이 아니다.
+- Drive→저장소 자동 역복사는 금지한다. 충돌 시 Git 이력을 먼저 통합하고 전체
+  검증·GitHub push까지 성공한 뒤 Drive를 갱신한다.
+
+### 56.2 fail-closed 동기화
+
+- `handover_sync.py --check`: 현재 브랜치, 추적 파일 dirty 여부, 로컬 HEAD,
+  로컬 `origin/master` ref, `git ls-remote` 실제 GitHub SHA, 로컬/Drive
+  SHA-256을 한 번에 확인한다.
+- `--apply`: 위 Git 상태가 모두 같은 깨끗한 `master`일 때만 실행된다.
+  검증된 임시 파일을 Drive 대상과 같은 폴더에 만든 뒤 SHA-256 일치 확인 후
+  원자 교체하고 최종 해시를 다시 확인한다.
+- Drive는 G/H/I의 `내 드라이브\GitHub for Desktop` 단일 후보만 자동 선택한다.
+  미탐색·복수 후보는 중단하고 `CHRONOS_HANDOVER_MIRROR`로 정확한 파일을
+  지정하게 한다.
+- `--offline`은 읽기 전용 check에만 허용한다. 실제 원격을 확인하지 않은
+  상태에서는 Drive 갱신을 허용하지 않는다.
+
+### 56.3 앞으로의 기본 종결 순서
+
+1. worktree 구현·전체 compile·`pytest -m "not live_api"`·커밋
+2. 로컬 `master` `--ff-only`
+3. 사용자가 승인한 `git push origin master`
+4. `handover_sync.py --apply`
+5. `handover_sync.py --check`
+
+- `AGENTS.md`, `CLAUDE.md`, `README.md`에 같은 계약을 박제했다.
+- GitHub Actions Windows smoke에도 동기화 안전 테스트를 편입했다.
+- Python 165파일 compile + pytest **758 passed / 17 deselected**.
+- 2026-07-28 최초 드리프트는 로컬 최신본으로 Drive를 교체한 뒤 Google Drive
+  API에서도 같은 파일명·크기로 클라우드 반영을 확인했다.
+
+---
 *이 문서를 새 대화창에 첨부하면 바로 이어서 작업할 수 있습니다.*
 *GitHub: https://github.com/pool7816-maker/chronos-fleet*
 *v2026.06.16 — §39 추가: 인플레 축 21-④b 룰화(r −0.12→+0.85) + 고정 임계 적응형/재보정(SKEW_BRAKE 155/144·§4-2 150·B1 롤링분위수) + health_check 표류 자동감지 + 22-A STLFSI4 정보성(③ 골든보류 백테 기각) + 18-④ ICSA 폐기 + 22-B 노동복합 정보성(백테→단독룰화 부적합). pytest 263. §2 본문(§2-B/§4-2 SKEW 임계 2건) 교체는 사용자 직접 수행 — §39.8 참조.*
@@ -5196,3 +5243,5 @@ venv\Scripts\python.exe -X utf8 health_check.py
 *v2026.07.19 — §51 추가: PHASE30 백찬규 강의 외부 제안 이식 — 제안문 정정 3건(Protocol 02/03 부재·리플레이 재활용 불가) 후 T1 위성 1등 체크(§31.10+04 캡션) + T2 QQQ 거래량 robust z/RV20(V축 신설 — 로그+중앙값/MAD, 만기 스파이크 불변 핀, 격발 무연결·승격 관문 사전 박제 + 첫 가동서 방향 오표시 적발→중립화 정정) + T3 룰 통계 월별 축(동월 표본≥3 유보 라벨) + VRP 보류(VXN−RV20 ↔ TERM_RATIO 일치율 실측 후 재결재). 이어 §51.5 참모 컨텍스트 격차 보수 — 09_ask 가 07_ai 보다 판정 정보가 적던 역전 봉합(A1 기어/격발 진행 + A2 집행 원장 + A3 실질 노출·탄약 + A4 보조 판정 12종 + A5 세금·환율 + B 4종, 시스템 프롬프트 원칙 9). 전부 정보성 — 신규 격발 룰 0. pytest 639.*
 
 *v2026.07.26 — §52 추가: Phase 31 단일 권위·쓰기 경계 복구 — 공용 DB fail-closed(로컬 자동 폴백 차단) + 명시 migration(status/plan/apply) + 지정 기록자/수집 lease + secondary 공용 연결 query_only + 페이지 단순 로드 무쓰기·무네트워크 + 위험 스크립트 격리 + 수동·자동 백업 60개 통일 + Linux 전체 회귀/Windows Python 3.13 안전 smoke. 전략·임계·격발 룰 변경 0. pytest 720.*
+
+*v2026.07.28 — §56 추가: 로컬 master·실제 GitHub origin/master·Google Drive 인수인계서 3자 정본 계약. 실제 원격 SHA·tracked clean·Drive SHA-256 fail-closed 검사 + 검증 임시본 원자 교체 + AGENTS/CLAUDE/README 기본 종결 순서 통일. Drive→Git 자동 역복사 금지. pytest 758.*
