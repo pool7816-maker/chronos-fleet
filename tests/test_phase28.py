@@ -119,8 +119,9 @@ def test_bdays_skip_market_holiday():
 
 def test_cadence_overrides():
     import health_check as hc
-    assert hc._cadence_limit("M2_YOY") == 75               # 발표랙 실측 반영
-    assert hc._cadence_limit("CAPEX_INFO_EQUIP_SW_YOY") == 200
+    assert hc._cadence_limit("M2_YOY") == 95               # M2SL 원천과 동일
+    assert hc._cadence_limit("M2_YOY_IMPULSE_3M") == 95    # 실제 저장 키
+    assert hc._cadence_limit("CAPEX_INFO_EQUIP_SW_YOY") == 220
     assert hc._cadence_limit("VIX") == hc._CADENCE_DAILY   # 기존 무영향
 
 

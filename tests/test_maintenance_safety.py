@@ -248,3 +248,24 @@ def test_local_user_scripts_are_reported_without_modification(tmp_path):
         ("check_move.py", "notice"),
     ]
     assert (dangerous.read_bytes(), notice.read_bytes()) == before
+
+
+def test_health_counts_notice_as_ok_but_danger_as_warn(monkeypatch, capsys):
+    import health_check as hc
+
+    monkeypatch.setattr(
+        maintenance_guard,
+        "find_local_script_risks",
+        lambda: [
+            {"filename": "fix_action.py", "severity": "danger", "message": "danger"},
+            {"filename": "check_move.py", "severity": "notice", "message": "notice"},
+        ],
+    )
+    before = dict(hc._counts)
+    hc.check_local_script_safety()
+    delta = {key: hc._counts[key] - before[key] for key in before}
+    output = capsys.readouterr().out
+    assert delta["WARN"] == 1
+    assert delta["OK"] == 1
+    assert "[WARN] 즉시 실행 금지: fix_action.py" in output
+    assert "[OK]   ⓘ 정리 검토: check_move.py" in output

@@ -10,7 +10,7 @@
 #   python -X utf8 gen_threshold_table.py --stdout # 화면 출력만
 #
 # ⚠️ 출력은 결정적(타임스탬프 없음) — 같은 config 이면 같은 파일.
-#    config 변경 후 재생성 잊으면 health_check 가 mtime 비교로 [WARN].
+#    health_check 는 실제 생성 결과와 문서 내용을 비교해 표류를 경고한다.
 # ══════════════════════════════════════════════════════════════════════
 
 import os

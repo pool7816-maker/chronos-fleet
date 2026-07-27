@@ -8,9 +8,9 @@
 > 구현 원칙: big-bang 금지. 31-A~F를 각각 독립 커밋·전체 회귀한다.
 > 적용은 의존성 순서인 **31-A → 31-D → 31-B → 31-C → 31-E → 31-F**를 따른다.
 >
-> 구현 상태(2026-07-26): **31-A~F 코드·문서 완료, 운영 롤아웃 전**.
-> 운영 `chronos.db`에는 아직 migration을 적용하지 않았고 master도 아직 이
-> 작업 브랜치로 fast-forward하지 않았다. §11 게이트를 통과해야 완료다.
+> 구현 상태(2026-07-27): **31-A~F 코드·문서·운영 롤아웃 완료**.
+> master `7649e26`, 운영 `chronos.db` migration 2/2, 수동·스케줄러 수집,
+> Streamlit 9페이지 무쓰기 smoke와 §11 게이트를 모두 통과했다.
 
 ---
 
@@ -608,6 +608,17 @@ Phase 31 전체가 아니라 **각 커밋의 수용 기준과 전체 회귀가 �
 ---
 
 ## 11. 롤아웃·복구
+
+### 완료 결과 (2026-07-27)
+
+- master: `7649e26`
+- migration: 2/2 적용
+- 백업 보존: 60개
+- 수동 수집: exit code 0
+- 스케줄러 복구 수집: exit code 0, missed runs 0
+- Streamlit 9페이지 공용 DB smoke: 단순 로드 전후 DB hash 불변
+- health: Phase 31-G 반영 전 `FAIL=0`, 상세 신호대잡음 감사는
+  `docs/PHASE31G_HEALTH_SIGNAL_AUDIT.md`
 
 ### 사전
 

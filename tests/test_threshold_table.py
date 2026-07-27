@@ -7,8 +7,6 @@
 # ══════════════════════════════════════════════════════════════════════
 
 import os
-import time
-
 import config
 import health_check as hc
 from gen_threshold_table import REGISTRY, SCALARS, build_markdown
@@ -70,7 +68,7 @@ def test_flatten_nested():
     assert rows["e"] == "`[1, 2]`"
 
 
-# ── health_check mtime 정합 ─────────────────────────────────────────
+# ── health_check 내용 정합 ──────────────────────────────────────────
 
 def _run_counts(fn, *args):
     before = dict(hc._counts)
@@ -78,38 +76,43 @@ def _run_counts(fn, *args):
     return {k: hc._counts[k] - before[k] for k in before}
 
 
-def _fake_repo(tmp_path, cfg_age: float, doc_age: float | None):
-    """mtime 조작된 config.py / docs/THRESHOLDS.md 가 있는 가짜 repo."""
+def _fake_repo(tmp_path, doc_text: str | None):
+    """config.py와 선택적 THRESHOLDS.md가 있는 가짜 repo."""
     (tmp_path / "docs").mkdir()
     cfg = tmp_path / "config.py"
     cfg.write_text("# fake", encoding="utf-8")
-    now = time.time()
-    os.utime(cfg, (now - cfg_age, now - cfg_age))
-    if doc_age is not None:
+    if doc_text is not None:
         doc = tmp_path / "docs" / "THRESHOLDS.md"
-        doc.write_text("# fake", encoding="utf-8")
-        os.utime(doc, (now - doc_age, now - doc_age))
+        doc.write_text(doc_text, encoding="utf-8")
     return str(tmp_path)
 
 
 def test_doc_fresh_ok(tmp_path):
-    """문서가 config 이후 생성 → OK."""
+    """문서 내용이 현재 생성 결과와 같으면 mtime과 무관하게 OK."""
+    expected = "# generated"
     d = _run_counts(hc.check_thresholds_doc,
-                    _fake_repo(tmp_path, cfg_age=3600, doc_age=10))
+                    _fake_repo(tmp_path, expected), expected)
     assert d["WARN"] == 0 and d["OK"] == 1
 
 
 def test_doc_stale_warn(tmp_path):
-    """config 가 문서보다 새로움(재생성 잊음) → WARN."""
+    """문서 내용이 현재 생성 결과와 다르면 WARN."""
     d = _run_counts(hc.check_thresholds_doc,
-                    _fake_repo(tmp_path, cfg_age=10, doc_age=3600))
+                    _fake_repo(tmp_path, "# stale"), "# generated")
     assert d["WARN"] == 1
 
 
 def test_doc_missing_warn(tmp_path):
     d = _run_counts(hc.check_thresholds_doc,
-                    _fake_repo(tmp_path, cfg_age=10, doc_age=None))
+                    _fake_repo(tmp_path, None), "# generated")
     assert d["WARN"] == 1
+
+
+def test_committed_threshold_doc_matches_current_config():
+    """실제 저장소 생성물이 현재 config 정본과 정확히 일치해야 한다."""
+    repo = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    d = _run_counts(hc.check_thresholds_doc, repo)
+    assert d["WARN"] == 0 and d["OK"] == 1
 
 
 # ── v2026.07.12: AI 컨텍스트용 방법론 다이제스트 (09_ask '방법론' 주입) ──

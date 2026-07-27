@@ -65,6 +65,8 @@
 - ❌ worktree 삭제 전 머지 확인 누락
 
 ### 최근 히스토리 참고
+- Phase 31-G — health 신호대잡음 정비: 원천 파생값 중복 경고 제거 +
+  공식 발표주기 기반 FRED cadence + 임계표 내용 정합 검사 (2026-07-27)
 - Phase 31 — 공용 DB fail-closed + 명시 migration + 지정 기록자/수집 lease +
   UI 단순 로드 무쓰기 + 위험 스크립트 격리 + Windows 3.13 안전 smoke (2026-07-26)
 - `653ec89` 영속 스케줄러 이전 — 대시보드 읽기 전용 + holdings 자동 저장 (8종 UI의존 해소) (2026-06-13)

@@ -406,12 +406,12 @@ _CAD_QUARTER_KW = {"GDP", "NCBEILQ027S", "BUFFETT_INDICATOR",
 # 그 외(월간 FRED + derived + 수동 서베이)는 기본 MONTHLY
 
 
-# 2026-07-08 정비: 발표랙 실측 반영 개별 허용치 (동결 WARN 오탐 해소)
-#   M2 계열: M2SL 발표랙(~4주) + 월 유지(31일) → 최악 ~60일 정상 → 75
-#   CAPEX YoY: BEA 분기 발표랙 → 실측 184일 정상 → 200 (FRED override 와 정합)
+# 2026-07-27 정비: source-derived는 아래 skip 집합으로 FRED 원천 신선도에
+# 위임한다. 이 값은 분류/단위 테스트와 방어적 fallback을 위한 동일 cadence.
 _CAD_VALUE_OVERRIDE = {
-    "M2_YOY": 75, "M2_6M_ANN": 75, "M2_IMPULSE_3M": 75,
-    "CAPEX_INFO_EQUIP_SW_YOY": 200, "CAPEX_INFO_EQUIP_SW_QOQ_ANN": 200,
+    "M2_YOY": 95, "M2_6M_ANN": 95, "M2_YOY_IMPULSE_3M": 95,
+    "CAPEX_INFO_EQUIP_SW_YOY": 220,
+    "CAPEX_INFO_EQUIP_SW_QOQ_ANN": 220,
 }
 
 
@@ -480,6 +480,12 @@ def check_value_cadence(db_path: str | None):
     _backfill_derived = {"INDPRO_YOY", "RSAFS_YOY", "WAGE_YOY", "NFP_3M_CHG",
                          # Phase 21 실현 인플레 derived (관측일 backfill — frozen 왜곡)
                          "PCE_YOY", "PPIACO_YOY", "CPI_YOY", "CORE_CPI_YOY"}
+    # 원천 FRED 시리즈에서 계산해 수집일 행+관측일 backfill을 함께 쓰는 파생값.
+    # 값 cadence로 다시 검사하면 정상 발표 대기를 동결로 중복 경고한다.
+    _source_derived = {
+        "M2_YOY", "M2_6M_ANN", "M2_YOY_IMPULSE_3M",
+        "CAPEX_INFO_EQUIP_SW_YOY", "CAPEX_INFO_EQUIP_SW_QOQ_ANN",
+    }
     # orphan/legacy — 현재 수집/판정 미사용 (읽기 경로 검증 완료, 정리 후보)
     _orphan_legacy = {
         "ATL_WAGE", "BEI_SPREAD", "TNX_MONTHEND", "USSLIND", "TEDRATE",
@@ -488,7 +494,7 @@ def check_value_cadence(db_path: str | None):
         # 정본 = put_call_history — market_indicators 쪽은 기록자 없는 레거시
         "PC_INDEX",
     }
-    skip = _fred_kw | _backfill_derived | _orphan_legacy
+    skip = _fred_kw | _backfill_derived | _source_derived | _orphan_legacy
 
     try:
         con = sqlite3.connect(db_path)
@@ -589,8 +595,9 @@ _FRED_CADENCE_OVERRIDE = {
     # 일간 (영업일 발표)
     "HY_SPREAD": 12, "IG_SPREAD": 12, "T10Y2Y": 12, "T10YIE": 12,
     "T5YIE": 12, "DFII10": 12, "STLFSI4": 12,
-    # 분기 — 발표 랙(분기말+~90일) + 다음 분기 대기(~90일) 수용
-    "GDP": 200, "NCBEILQ027S": 200,
+    # 분기 observation date는 분기 시작일. 다음 실제 발표일+약 1주 유예:
+    # BEA GDP 계열 Q2 2026: 7/30(≈210일), Z.1 Q2: 9/10(≈252일).
+    "GDP": 220, "NCBEILQ027S": 260,
     # Indeed (일간 지수, 발표 랙 큼)
     "INDEED_POSTINGS": 30,
     # v2026.06.17 Phase D: 월초 기준일 + 발표 랙 ~6주 인 느린 월간 → 95일
@@ -598,9 +605,9 @@ _FRED_CADENCE_OVERRIDE = {
     #  소비심리/M2 가 해당. 90일 ≈ 2개월치 누락은 잡고 정상 랙은 통과.)
     "PCE": 95, "JOLTS_OPENINGS": 95, "CFNAI": 95,
     "RSAFS": 95, "UMCSENT": 95, "M2SL": 95,
-    # v2026.06.27 L1 — capex(BEA 분기, 발표 랙 ~1분기): GDP 계열과 동일 200일.
-    "CAPEX_INFO_EQUIP_SW": 200, "CAPEX_INFO_EQUIP_SW_YOY": 200,
-    "CAPEX_INFO_EQUIP_SW_QOQ_ANN": 200,
+    # BEA GDP 표 5.3.5 계열 — GDP와 같은 발표일(2026 Q2: 7/30).
+    "CAPEX_INFO_EQUIP_SW": 220, "CAPEX_INFO_EQUIP_SW_YOY": 220,
+    "CAPEX_INFO_EQUIP_SW_QOQ_ANN": 220,
     # M2 derived(월간) — M2SL 과 동일 95일.
     "M2_YOY": 95, "M2_6M_ANN": 95, "M2_YOY_IMPULSE_3M": 95,
 }
@@ -862,9 +869,13 @@ def check_correlation_health(db_path: str | None):
         _warn(f"상관 판정 실패: {e}")
 
 
-def check_thresholds_doc(repo_dir: str | None = None):
-    """docs/THRESHOLDS.md 가 config.py 보다 오래됐으면 [WARN].
+def check_thresholds_doc(
+    repo_dir: str | None = None,
+    expected_markdown: str | None = None,
+):
+    """docs/THRESHOLDS.md 내용이 현재 생성 결과와 다르면 [WARN].
 
+    mtime은 운영 상수·checkout만 바뀌어도 오탐을 내므로 사용하지 않는다.
     재생성 자체는 수동(python gen_threshold_table.py) — 자동 커밋 없음.
     """
     _section("임계표 문서 정합 (P25-Q5)")
@@ -877,12 +888,20 @@ def check_thresholds_doc(repo_dir: str | None = None):
     if not os.path.exists(doc):
         _warn("docs/THRESHOLDS.md 없음 — python -X utf8 gen_threshold_table.py 로 생성")
         return
-    # 60초 여유: git clone/checkout 직후 mtime 동시성 오탐 방지
-    if os.path.getmtime(cfg) > os.path.getmtime(doc) + 60:
-        _warn("config.py 가 임계표(docs/THRESHOLDS.md)보다 새로움 — "
-              "python -X utf8 gen_threshold_table.py 재생성 필요")
+    try:
+        if expected_markdown is None:
+            from gen_threshold_table import build_markdown
+            expected_markdown = build_markdown()
+        with open(doc, encoding="utf-8") as f:
+            actual = f.read()
+    except Exception as exc:
+        _warn(f"임계표 내용 비교 실패: {exc}")
+        return
+    if actual == expected_markdown:
+        _ok("임계표 문서 내용 일치 (현재 config 생성 결과)")
     else:
-        _ok("임계표 문서 최신 (config 변경 이후 재생성됨)")
+        _warn("임계표 내용이 현재 config 생성 결과와 다름 — "
+              "python -X utf8 gen_threshold_table.py 재생성 필요")
 
 
 # ── 2026-07-08: FOMC 일정 소진 알림 — 연 1회 기입의 "자동 리마인더" ──
@@ -1090,8 +1109,10 @@ def check_local_script_safety():
         _ok("알려진 위험·임시 로컬 스크립트 없음")
         return
     for finding in findings:
-        prefix = "즉시 실행 금지" if finding["severity"] == "danger" else "정리 검토"
-        _warn(f"{prefix}: {finding['filename']} — {finding['message']}")
+        if finding["severity"] == "danger":
+            _warn(f"즉시 실행 금지: {finding['filename']} — {finding['message']}")
+        else:
+            _ok(f"ⓘ 정리 검토: {finding['filename']} — {finding['message']}")
 
 
 def main() -> int:

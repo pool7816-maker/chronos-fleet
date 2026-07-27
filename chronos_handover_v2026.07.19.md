@@ -26,7 +26,8 @@
 > v2026.07.19 (2026-07-19): **PHASE30 백찬규 강의 외부 제안 이식 + 참모 컨텍스트 격차 보수.** **PHASE30**(`docs/PHASE30_TECHNICAL_SIGNAL_DESIGN.md` — 전부 정보성·신규 격발 룰 0): 제안 검증(격차 3건 사실 확인 / "Protocol 02/03" 부재·"리플레이 재활용 백테" 오류 정정) → T1 위성 1등 원칙 체크(§31.10+04_trades 캡션) / T2 QQQ 거래량 robust z(`analyzers/volume_confirm.py` — 로그+중앙값/MAD, 만기 스파이크 불변 핀, QQQ_VOL_Z·QQQ_RV20 일별 수집, 대시보드 격발 현황판 캡션 — **격발 무연결·§2-D 승격 관문 4조 사전 박제**) / T3 룰 발동 통계 월별 축(동월 표본≥3 유보 라벨 — 계절성 룰化 기각) / VRP 보류(VIX−QQQ RV 이종 차감 정정 → VXN−RV20 ↔ VIX_TERM_RATIO 일치율 실측 후 재결재). **첫 가동**(§51.7): z +1.31 첫 관측이 방향 오표시(하락일 급증에 '돌파 신뢰') 즉시 적발 → verdict 방향 중립화 + 20일선 문맥 결합 정정. K1 집행 원장 첫 실전 격발(RSSB BUY 10영업일 미이행 빨간 배너). **참모 격차 보수**(§51.5): 09_ask 가 07_ai 보다 판정 정보가 적던 역전 봉합 — A1 기어/격발 진행 + A2 집행 원장 + A3 실질 노출·탄약 + A4 보조 판정 12종 + A5 세금·환율 + B 4종(전부 run_regime 발췌·fail-open) + 시스템 프롬프트 원칙 9(미이행 최우선 언급). 실사용 검증 합격(참모가 미이행+격발 잔여 조건+실질 노출 자력 인용 — 오류 0). pytest 630→**639**.
 > v2026.07.19b (2026-07-19 후반): **AI 참모 — 모델 최신화 + 추론 제어 + 웹 검색.** 모델 레지스트리: Claude **Fable 5** 추가/Sonnet 4.6 제거·Opus 4.8 유지, Gemini **3.6 Flash**(Pro 미출시 미등록), 라벨 마케팅 수식 제거, `list_gemini_models.py` 스모크 신규. **추론 제어**: effort 5단(none/low/medium/high/xhigh) + mode(standard/pro) — 실측상 gpt-5.6-* 는 **OpenAI Responses API**(`/v1/responses`, reasoning.effort+mode)를 써서 09_ask 이관(07/08 은 chat.completions 유지), Claude 는 구식 thinking.enabled→**신식 adaptive+output_config.effort** 정정. **토큰**: 기본 16K + high/xhigh 자동 상향(24K/32K, 캡). **웹 검색 옵트인**(🌐 기본 OFF, **3공급자** OpenAI/Claude/Gemini 내장 검색 + 출처 각주 + 외부정보 격리 규율 원칙 10 — 웹=narrative·시스템 판정 미대체·⚖️ 병기): OpenAI 실검증 ✅(실뉴스+각주+격리 자기명시). **rate limit 자동 1회 재시도**(TPM 초과 — `rate_limit_wait_seconds`). **신규 §52 추가.** pytest 639→**654**. ⚠️ Claude 웹 도구 버전·Gemini 웹 실호출은 재검증 대기.
 > v2026.07.26 (2026-07-26): **Phase 31 단일 권위·쓰기 경계 복구 — 전략/임계 변경 0.** 공용 DB 부재·모호 시 fail-closed(로컬 자동 폴백 차단) / 지정 기록자 `DESKTOP-M39QKF4` + secondary 공용 연결 SQLite `query_only` / DB당 단일 수집 lease(TTL 12분, source·host·pid·run_id 로그) / runtime DDL 제거와 `migrate_db.py --status/--plan/--apply` 명시 migration / Streamlit 페이지 단순 로드의 수집·백필·DDL·가격 네트워크 0 / 위험 일회성 스크립트 제거 및 정비 도구 dry-run+`--apply`+writer/schema/backup preflight / 수동·자동 백업 최근 **60개** 통일 / Linux 전체 회귀 + Windows Python 3.13 안전 smoke. **pytest 720 passed / 17 deselected.** 상세 §52와 `docs/PHASE31_OPERATIONAL_INTEGRITY_DESIGN.md`.
-> 마지막 업데이트: 2026-07-26
+> v2026.07.27 (2026-07-27): **Phase 31-G health 신호대잡음 정비 — 전략/임계 변경 0.** 절전 뒤 `AtLogOn + PT5M` 복구 수집 실측 성공(exit 0) / FRED 원천 파생값 중복 동결 경고 제거 / 공식 발표주기 기반 cadence(M2 95일·GDP/CAPEX 220일·기업이익 260일) / THRESHOLDS mtime 비교를 결정적 내용 비교로 교체 / 위험 스크립트 WARN·조회 스크립트 정보성 분리. 실제 상관 경고 2건은 유지. 상세 §52.7과 `docs/PHASE31G_HEALTH_SIGNAL_AUDIT.md`.
+> 마지막 업데이트: 2026-07-27
 
 
 ---
@@ -4972,6 +4973,25 @@ venv\Scripts\python.exe -X utf8 health_check.py
 2. Phase 32: 관측일/수집일 lineage + stage별 `ok/degraded/failed` 계약.
 3. Phase 33: AI gateway + 방법론/프롬프트 SSOT.
 
+### 52.7 Phase 31-G — health 신호대잡음 정비 (2026-07-27)
+
+- 절전 중 3회 누락 뒤 로그온 5분 복구 수집이 run id
+  `6215a0b40c164edf909aa641b84363ac`, exit code 0으로 완료됐다.
+  스케줄러 장애가 아니라 설계된 catch-up 경로의 정상 작동이었다.
+- 감사 전 `OK=97/WARN=10/FAIL=0`의 WARN을 분해했다. M2·GDP·CAPEX·기업이익
+  6건은 발표주기/파생 중복 오탐, THRESHOLDS 1건은 mtime 오탐이었다.
+- 원천에서 계산한 M2/CAPEX 파생값은 원천 관측 신선도에 위임하고, 공식
+  발표주기에 맞춰 M2 95일, GDP/CAPEX 220일, 기업이익 260일로 조정했다.
+  다음 정상 발표를 놓치면 다시 WARN이 발생하는 유한 상한이다.
+- 임계표는 파일 수정시각이 아니라 `build_markdown()` 결정적 결과와 실제 문서
+  내용을 비교한다. 사용자 로컬 위험 스크립트는 WARN을 유지하고 단순 조회
+  스크립트만 정보성 OK로 분류한다.
+- worktree 실측은 `OK=103/WARN=2/FAIL=0`. 남은 RSSB/KMLM 상관 경고는 실제
+  관찰 신호라 유지한다. master에서는 사용자 `fix_action.py` 경고를 더해 WARN
+  3건이 정상 기준선이다. 상세는 `docs/PHASE31G_HEALTH_SIGNAL_AUDIT.md`.
+- 투자 전략·비중·임계·격발 룰 변경 **0**. 다음 구현은 Phase 32
+  관측일/수집일 lineage + stage별 `ok/degraded/failed` 계약이다.
+
 ---
 
 ## §52. AI 참모 — 모델 최신화 + 추론 제어 + 웹 검색 (2026-07-19 후반)
@@ -5096,6 +5116,8 @@ venv\Scripts\python.exe -X utf8 health_check.py
 *v2026.07.09 — §49 추가: 전수 감사(A-1 FRED 키 마스킹 + A-3 judge 핀 12종) + P27 실사용(R1 미수 크래시~R7 휴장일 + 배당 §2-G 연도 리셋) + P28 상용(M1 텔레그램 전환 푸시·M4 순유동성·M3 이벤트 반자동 — M5/M6/M7 종결) + 정비(orphan 10종·PC_INDEX 종결·health OK=93/WARN=1) + P29 코요리 격차 이식(K0 RSSB 20% 유지 결재 / K1 집행 원장 / K2 상관 배선·그룹 정정 / K3 분열 캡션 / K4 탄약 하한 — 채택 불가 4건 박제). Phase 26 폐기. pytest 601.*
 
 *v2026.07.16 — §50 추가: AI 참모 대개편 ①~⑩ (일지 가시화 🔍/📄 + 드라이브 재편 대응[연도 폴더·언더스코어·분기 실파일명 — 코요리 리뷰 자동 편입] + 늦은 마운트 자기 치유 + 절단 머리·결론부 보존/상한 재보정 + 방법론 2층 주입[다이제스트+임계표] + QLD 상한 사다리 특수 표 2종 + 일지 위계 '⚖️ 관점 차이'[실사용 검증 합격] + 매매 컨텍스트 + 총예산 150K 자동 감축) + ChatGPT 5.6 Luna/Sol(openai 공급자 3페이지·스모크 실검증 ✅). 새 health 기준선 OK=97/WARN=4. pytest 630.*
+
+*v2026.07.27 — §52.7 추가: Phase 31-G health 신호대잡음 감사. 절전 뒤 AtLogOn 복구 수집 성공 / 원천 파생 중복 경고 제거 / 공식 발표주기 cadence(M2 95·GDP/CAPEX 220·기업이익 260일) / THRESHOLDS 결정적 내용 정합 / 위험·조회 스크립트 분류. 전략·임계 변경 0. 상세 docs/PHASE31G_HEALTH_SIGNAL_AUDIT.md.*
 
 *v2026.07.19 — AI 모델 레지스트리 최신화(사령관 요청): Claude Sonnet 4.6 → **Fable 5**(`claude-fable-5` — 실 ID 확실) 교체 / Opus 4.8 유지 / Gemini 3.5·3.1 → **3.6**(`gemini-3.6-flash`/`gemini-3.6-pro` — ⚠️ api_id 스모크 검증 대기). ai_models.py 단일 수정점 + test_ai_models 핀 갱신 + 3페이지 안내 문구 정리 + `list_gemini_models.py` 스모크 스크립트 신설(OpenAI 방식). Fable 즉시 사용 가능 / Gemini 는 사령관 PC 에서 `python -X utf8 list_gemini_models.py` 로 ID 확인 후 확정(불일치 시 api_id 두 줄만 정정). pytest 639.*
 

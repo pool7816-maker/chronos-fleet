@@ -67,6 +67,30 @@ def test_value_cadence_skips_fred_keyword(temp_db, capsys):
     assert "UNRATE" not in out                 # 스킵되어 언급조차 없음
 
 
+@pytest.mark.parametrize(
+    "keyword",
+    [
+        "M2_YOY",
+        "M2_6M_ANN",
+        "M2_YOY_IMPULSE_3M",
+        "CAPEX_INFO_EQUIP_SW_YOY",
+        "CAPEX_INFO_EQUIP_SW_QOQ_ANN",
+    ],
+)
+def test_value_cadence_skips_fred_source_derived(
+    temp_db, capsys, keyword,
+):
+    """FRED 원천 파생값은 원천 관측 신선도가 권위 — 중복 동결 WARN 금지."""
+    _seed_const(temp_db, keyword, 1.0, 260)
+    _reset()
+    hc.check_value_cadence(temp_db.path)
+    lines = capsys.readouterr().out.splitlines()
+    assert not any(
+        keyword in line and line.lstrip().startswith("[WARN]")
+        for line in lines
+    )
+
+
 def test_value_cadence_orphan_to_info_not_warn(temp_db, capsys):
     """orphan(USSLIND)은 동결이어도 WARN 아닌 '정리 후보' OK 라인."""
     _seed_const(temp_db, "USSLIND", 1.72, 90)
@@ -149,10 +173,12 @@ def test_fred_freshness_targets_cover_all_active():
 
 
 def test_fred_cadence_override_applied():
-    """주기별 허용일 오버라이드가 실제 적용 (주간 21/분기 200/기본 75)."""
+    """주기별 허용일 오버라이드가 실제 발표 지연을 반영."""
     tmap = {t[0]: t[2] for t in hc._freshness_targets()}
     assert tmap.get("ICSA") == 21                # 주간
-    assert tmap.get("GDP") == 200                # 분기
+    assert tmap.get("GDP") == 220                # BEA Q2 발표일까지
+    assert tmap.get("NCBEILQ027S") == 260        # Z.1 Q2 9월 발표일까지
+    assert tmap.get("A679RC1Q027SBEA") == 220    # BEA GDP 표와 동일
     assert tmap.get("SAHMREALTIME") == 75        # 월간 기본
 
 
