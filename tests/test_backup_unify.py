@@ -32,8 +32,12 @@ def test_collect_backup_uses_sqlite_api_not_copy2():
 def test_backup_runs_before_first_write():
     """백업이 첫 쓰기(save_indicators) 전에 호출돼야 마이그/손상 시 복구 가능."""
     src = _read("collect_all.py")
-    assert src.index("_backup_db(today)") < src.index("save_indicators(today"), \
+    backup_pos = src.index("_backup_db(today)")
+    assert backup_pos < src.index("n = save_indicators("), \
         "백업이 첫 쓰기 이후로 밀림"
+    backfill_call = src.index("_backfill_missing_days(", backup_pos)
+    assert backup_pos < backfill_call, \
+        "자동 백필이 백업보다 먼저 쓰기 시작함"
 
 
 # ── _prune 결정적 검증 ─────────────────────────────────────────────

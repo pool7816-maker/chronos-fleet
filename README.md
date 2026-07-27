@@ -2,7 +2,7 @@
 
 Python/Streamlit 기반 투자 포트폴리오 관리 시스템.
 이 문서는 **새 PC에서 10분 내 복구**를 목표로 한다.
-(Phase 31 단일 DB 권위·읽기/쓰기 경계 기준)
+(Phase 31 단일 DB 권위 + Phase 32 데이터 lineage 기준)
 
 ---
 
@@ -54,6 +54,7 @@ venv\Scripts\python.exe -X utf8 health_check.py
 | 지정 기록자 / 수집 lease | 현재 PC 쓰기 권한과 중복 수집 여부 |
 | secrets / API 키 | FRED(수집 필수) / ANTHROPIC / GEMINI |
 | DB 스키마 | migration 버전/checksum과 필수 테이블·컬럼 |
+| 수집 실행 / lineage | 최근 run 상태·누락 키·원천 관측일·비정상 단계 |
 | 최근 수집일(VIX) | 며칠 전 데이터인지 |
 
 ---
@@ -87,6 +88,11 @@ venv\Scripts\python.exe -X utf8 health_check.py
 - Streamlit 페이지 단순 로드/rerun은 수집·백필·마이그레이션·가격 네트워크
   호출을 하지 않는다. 대시보드의 `🔄 지금 업데이트`는 기록자 PC의 명시적
   수집 버튼이다.
+- 수집은 `ok/degraded/failed`로 기록된다. 일부 소스 누락이나 선택 단계 실패는
+  `degraded`로 계속 실행하되 health에서 경고하고, critical 실패만 exit 1이다.
+- 지표의 수집일·실제 관측일·확보 시각은 각각
+  `market_indicators.date` / `indicator_meta.observation_date` /
+  `indicator_meta.retrieved_at`으로 분리된다.
 
 ---
 
@@ -182,6 +188,8 @@ venv\Scripts\python.exe -X utf8 -m pytest -q
 - `database.py` — 공용 DB fail-closed 해상·보조 PC 강제 읽기 전용·CRUD
 - `schema_migrations.py` / `migrate_db.py` — 명시적 스키마 버전 관리
 - `collect_lease.py` — 지정 기록자와 단일 수집 lease
+- `indicator_meta` — 지표별 출처·관측일·파생 입력 lineage
+- `collection_run` / `collection_stage` — 수집 실행·단계 3상태 원장
 - `config.py` — 임계값·운영 상수
 - `ai_models.py` — AI 모델 레지스트리 / `collect_all.py` — 일일 수집
 - 개발 규칙·히스토리: **`CLAUDE.md`** 참조

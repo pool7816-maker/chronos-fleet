@@ -647,38 +647,20 @@ Phase 31 전체가 아니라 **각 커밋의 수용 기준과 전체 회귀가 �
 
 ---
 
-## 12. 후속 Phase 32 — 데이터 lineage·수집 정직화
+## 12. Phase 32 — 데이터 lineage·수집 정직화 (2026-07-27 구현)
 
-Phase 31과 분리하는 이유: DB 권위 경계를 먼저 고정하지 않으면 lineage를 어느 DB에
-쓸지부터 불명확하다.
+> 설계 정본: `docs/PHASE32_DATA_LINEAGE_DESIGN.md`
 
-설계 방향:
+Phase 31이 고정한 DB 권위 위에 migration 3을 additive로 추가했다.
 
-```sql
-CREATE TABLE indicator_meta (
-    date                TEXT NOT NULL,
-    keyword             TEXT NOT NULL,
-    source              TEXT,
-    source_series       TEXT,
-    observation_date    TEXT,
-    retrieved_at        TEXT,
-    run_id              TEXT,
-    fetch_status        TEXT,
-    derivation_version  TEXT,
-    inputs_json         TEXT,
-    PRIMARY KEY(date, keyword)
-);
-```
-
-핵심:
-
-- 기존 `market_indicators` 소비 API 유지 — additive meta.
-- `date`(시스템 materialization), `observation_date`(경제 관측 기준일),
-  `retrieved_at`(실제 확보 시각) 분리.
-- freshness = 오늘 fetch 성공 여부 + 관측 cadence + flatline을 각각 판정.
-- run 결과 = `ok / degraded / failed`.
-- `missing_keys`, `fallback_keys`, `source_asof` 기록.
-- GDP/NCBE/CAPEX 분기 시작일을 발표 중단으로 오인하는 거짓 WARN 제거.
+- `indicator_meta`: materialization/관측일/확보시각·source·run·파생 입력 분리
+- `collection_run/collection_stage`: `ok/degraded/failed`,
+  missing/fallback/source_asof와 단계별 행수·오류
+- FRED 값과 관측일은 동일 응답에서 확보(추가 API 요청 0)
+- 부분 누락은 degraded, critical 실패만 exit 1
+- meta 없는 레거시 값 쓰기는 무효화 trigger로 오래된 lineage 제거
+- gap backfill을 포함한 모든 데이터 쓰기 전 백업 경계 복구
+- 과거 lineage는 거짓 소급 backfill하지 않고 migration 이후 전진 축적
 
 ---
 

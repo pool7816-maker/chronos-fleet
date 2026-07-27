@@ -27,6 +27,7 @@
 > v2026.07.19b (2026-07-19 후반): **AI 참모 — 모델 최신화 + 추론 제어 + 웹 검색.** 모델 레지스트리: Claude **Fable 5** 추가/Sonnet 4.6 제거·Opus 4.8 유지, Gemini **3.6 Flash**(Pro 미출시 미등록), 라벨 마케팅 수식 제거, `list_gemini_models.py` 스모크 신규. **추론 제어**: effort 5단(none/low/medium/high/xhigh) + mode(standard/pro) — 실측상 gpt-5.6-* 는 **OpenAI Responses API**(`/v1/responses`, reasoning.effort+mode)를 써서 09_ask 이관(07/08 은 chat.completions 유지), Claude 는 구식 thinking.enabled→**신식 adaptive+output_config.effort** 정정. **토큰**: 기본 16K + high/xhigh 자동 상향(24K/32K, 캡). **웹 검색 옵트인**(🌐 기본 OFF, **3공급자** OpenAI/Claude/Gemini 내장 검색 + 출처 각주 + 외부정보 격리 규율 원칙 10 — 웹=narrative·시스템 판정 미대체·⚖️ 병기): OpenAI 실검증 ✅(실뉴스+각주+격리 자기명시). **rate limit 자동 1회 재시도**(TPM 초과 — `rate_limit_wait_seconds`). **신규 §52 추가.** pytest 639→**654**. ⚠️ Claude 웹 도구 버전·Gemini 웹 실호출은 재검증 대기.
 > v2026.07.26 (2026-07-26): **Phase 31 단일 권위·쓰기 경계 복구 — 전략/임계 변경 0.** 공용 DB 부재·모호 시 fail-closed(로컬 자동 폴백 차단) / 지정 기록자 `DESKTOP-M39QKF4` + secondary 공용 연결 SQLite `query_only` / DB당 단일 수집 lease(TTL 12분, source·host·pid·run_id 로그) / runtime DDL 제거와 `migrate_db.py --status/--plan/--apply` 명시 migration / Streamlit 페이지 단순 로드의 수집·백필·DDL·가격 네트워크 0 / 위험 일회성 스크립트 제거 및 정비 도구 dry-run+`--apply`+writer/schema/backup preflight / 수동·자동 백업 최근 **60개** 통일 / Linux 전체 회귀 + Windows Python 3.13 안전 smoke. **pytest 720 passed / 17 deselected.** 상세 §52와 `docs/PHASE31_OPERATIONAL_INTEGRITY_DESIGN.md`.
 > v2026.07.27 (2026-07-27): **Phase 31-G health 신호대잡음 정비 — 전략/임계 변경 0.** 절전 뒤 `AtLogOn + PT5M` 복구 수집 실측 성공(exit 0) / FRED 원천 파생값 중복 동결 경고 제거 / 공식 발표주기 기반 cadence(M2 95일·GDP/CAPEX 220일·기업이익 260일) / THRESHOLDS mtime 비교를 결정적 내용 비교로 교체 / 위험 스크립트 WARN·조회 스크립트 정보성 분리. 실제 상관 경고 2건은 유지. 상세 §52.7과 `docs/PHASE31G_HEALTH_SIGNAL_AUDIT.md`.
+> v2026.07.27b (2026-07-27): **Phase 32 데이터 lineage·수집 상태 정직화 — 전략/임계 변경 0.** migration 3(`indicator_meta` + `collection_run/collection_stage`) / materialization·실제 관측일·확보시각 분리 / FRED 동일 응답 관측일 / 값+meta 원자 저장 / meta 없는 레거시 갱신 자동 무효화 / `ok/degraded/failed` 3상태와 missing/fallback/source_asof / health 최근 run·lineage 점검 / 자동 backfill 첫 쓰기 전 백업 경계 복구. 과거 meta 거짓 소급 없음. **pytest 738 passed / 17 deselected.** 상세 §53과 `docs/PHASE32_DATA_LINEAGE_DESIGN.md`.
 > 마지막 업데이트: 2026-07-27
 
 
@@ -4969,9 +4970,8 @@ venv\Scripts\python.exe -X utf8 health_check.py
 
 ### 52.6 후속 우선순위
 
-1. Phase 31 롤아웃 게이트와 실제 09/15 스케줄러 1회 관찰.
-2. Phase 32: 관측일/수집일 lineage + stage별 `ok/degraded/failed` 계약.
-3. Phase 33: AI gateway + 방법론/프롬프트 SSOT.
+1. Phase 32 운영 migration + 수동 수집 + 다음 09/15 스케줄러 관찰.
+2. Phase 33: AI gateway + 방법론/프롬프트 SSOT.
 
 ### 52.7 Phase 31-G — health 신호대잡음 정비 (2026-07-27)
 
@@ -4989,8 +4989,53 @@ venv\Scripts\python.exe -X utf8 health_check.py
 - worktree 실측은 `OK=103/WARN=2/FAIL=0`. 남은 RSSB/KMLM 상관 경고는 실제
   관찰 신호라 유지한다. master에서는 사용자 `fix_action.py` 경고를 더해 WARN
   3건이 정상 기준선이다. 상세는 `docs/PHASE31G_HEALTH_SIGNAL_AUDIT.md`.
-- 투자 전략·비중·임계·격발 룰 변경 **0**. 다음 구현은 Phase 32
-  관측일/수집일 lineage + stage별 `ok/degraded/failed` 계약이다.
+- 투자 전략·비중·임계·격발 룰 변경 **0**. 후속 Phase 32는 아래 §53에서
+  관측일/수집일 lineage + stage별 `ok/degraded/failed` 계약으로 완료했다.
+
+## 53. Phase 32 — 데이터 lineage·수집 상태 정직화 (v2026.07.27)
+
+> 설계 정본: `docs/PHASE32_DATA_LINEAGE_DESIGN.md`
+>
+> 범위: 데이터 관측성과 실패 표현만 강화. 전략·비중·임계·격발 변경 **0**.
+
+### 53.1 적발한 구조적 공백
+
+- `market_indicators.date`가 일간 materialization 날짜와 FRED 실제 관측일을
+  혼용해 “오늘 확보한 1월 분기값”을 직접 구분할 수 없었다.
+- 지표 일부가 None이어도 1행 이상 저장되면 `indicators=ok`가 될 수 있었다.
+- JSON run log는 있었지만 DB에서 최근 단계·누락 키·source as-of를 질의할 수 없었다.
+- 자동 gap backfill이 섹션 7 백업보다 먼저 DB를 쓸 수 있었다.
+
+### 53.2 migration 3 — additive lineage
+
+- `indicator_meta(date,keyword)`: source/source_series/observation_date/
+  retrieved_at/run_id/fetch_status/derivation_version/inputs_json.
+- `collection_run`: source/host/pid/lease/시작·종료/exit +
+  missing_keys/fallback_keys/source_asof.
+- `collection_stage`: 단계별 `ok/degraded/failed`, critical, rows, error.
+- 기존 `market_indicators` 소비 API·PK는 그대로다. 과거 retrieved_at/run_id는
+  복원 불가하므로 소급 생성하지 않고 migration 이후부터 전진 축적한다.
+
+### 53.3 정직성 경계
+
+- FRED 값과 observation date는 같은 API 응답에서 가져와 추가 호출이 없다.
+- Yahoo는 실제 마지막 유효 종가일, 파생값은 입력 중 가장 오래된 관측일을 쓴다.
+- 알 수 없는 관측일은 오늘로 꾸미지 않고 NULL/degraded로 남긴다.
+- 값과 meta는 한 transaction. lineage 없는 INSERT/UPDATE/DELETE는 trigger가
+  이전 meta를 제거해 새 값에 낡은 출처가 붙는 것을 막는다.
+- 일부 누락·optional 실패는 degraded(exit 0), critical 실패는 failed(exit 1).
+  `skipped` 상태는 제거했다.
+
+### 53.4 운영·검증
+
+- put/call, period snapshot/document, CSV export도 단계 원장에 편입했다.
+- health는 최근 run 상태, missing/fallback, lineage/관측일/unknown 수,
+  비정상 stage를 점검한다.
+- 운영 DB 복사본 migration: integrity ok, 기존 market_indicators 59,204행 보존,
+  migration 3/3·신규 테이블 3개 확인.
+- Python 159파일 compile + pytest **738 passed / 17 deselected**.
+- 실제 운영 적용은 master 병합 뒤 backup → status/plan/apply → 수동 collect →
+  health → 다음 스케줄러 관찰 순서다.
 
 ---
 
@@ -5118,6 +5163,8 @@ venv\Scripts\python.exe -X utf8 health_check.py
 *v2026.07.16 — §50 추가: AI 참모 대개편 ①~⑩ (일지 가시화 🔍/📄 + 드라이브 재편 대응[연도 폴더·언더스코어·분기 실파일명 — 코요리 리뷰 자동 편입] + 늦은 마운트 자기 치유 + 절단 머리·결론부 보존/상한 재보정 + 방법론 2층 주입[다이제스트+임계표] + QLD 상한 사다리 특수 표 2종 + 일지 위계 '⚖️ 관점 차이'[실사용 검증 합격] + 매매 컨텍스트 + 총예산 150K 자동 감축) + ChatGPT 5.6 Luna/Sol(openai 공급자 3페이지·스모크 실검증 ✅). 새 health 기준선 OK=97/WARN=4. pytest 630.*
 
 *v2026.07.27 — §52.7 추가: Phase 31-G health 신호대잡음 감사. 절전 뒤 AtLogOn 복구 수집 성공 / 원천 파생 중복 경고 제거 / 공식 발표주기 cadence(M2 95·GDP/CAPEX 220·기업이익 260일) / THRESHOLDS 결정적 내용 정합 / 위험·조회 스크립트 분류. 전략·임계 변경 0. 상세 docs/PHASE31G_HEALTH_SIGNAL_AUDIT.md.*
+
+*v2026.07.27b — §53 추가: Phase 32 데이터 lineage·수집 3상태 계약. migration 3(indicator_meta/collection_run/collection_stage) + 실제 관측일/확보시각/run/source/파생 입력 + 값·meta 원자 저장·레거시 무효화 trigger + missing/fallback/source_asof + health 판독 + backfill 전 백업. 과거 거짓 소급 없음. 전략·임계 변경 0.*
 
 *v2026.07.19 — AI 모델 레지스트리 최신화(사령관 요청): Claude Sonnet 4.6 → **Fable 5**(`claude-fable-5` — 실 ID 확실) 교체 / Opus 4.8 유지 / Gemini 3.5·3.1 → **3.6**(`gemini-3.6-flash`/`gemini-3.6-pro` — ⚠️ api_id 스모크 검증 대기). ai_models.py 단일 수정점 + test_ai_models 핀 갱신 + 3페이지 안내 문구 정리 + `list_gemini_models.py` 스모크 스크립트 신설(OpenAI 방식). Fable 즉시 사용 가능 / Gemini 는 사령관 PC 에서 `python -X utf8 list_gemini_models.py` 로 ID 확인 후 확정(불일치 시 api_id 두 줄만 정정). pytest 639.*
 

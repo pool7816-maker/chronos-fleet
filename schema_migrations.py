@@ -16,7 +16,7 @@ from typing import Callable, Sequence
 from database import get_connection
 
 
-APP_SCHEMA_VERSION = "v2026.07.25-Phase31-D"
+APP_SCHEMA_VERSION = "v2026.07.27-Phase32"
 
 # Migration 1의 동결된 baseline 계약. 미래 schema 변경은 이 값을 고치지 말고
 # 새 Migration(version=N)의 signature/apply/validate로 추가한다.
@@ -130,6 +130,146 @@ def _validate_collect_lease(con: sqlite3.Connection) -> list[str]:
              if missing else []))
 
 
+_DATA_LINEAGE_SQL = """
+CREATE TABLE IF NOT EXISTS indicator_meta (
+    date                TEXT NOT NULL,
+    keyword             TEXT NOT NULL,
+    source              TEXT NOT NULL,
+    source_series       TEXT,
+    observation_date    TEXT,
+    retrieved_at        TEXT NOT NULL,
+    run_id              TEXT NOT NULL,
+    fetch_status        TEXT NOT NULL
+                        CHECK(fetch_status IN ('ok','degraded','failed')),
+    derivation_version  TEXT,
+    inputs_json         TEXT,
+    PRIMARY KEY(date, keyword)
+);
+CREATE INDEX IF NOT EXISTS idx_indicator_meta_run
+    ON indicator_meta(run_id);
+CREATE INDEX IF NOT EXISTS idx_indicator_meta_observation
+    ON indicator_meta(keyword, observation_date);
+CREATE TRIGGER IF NOT EXISTS indicator_meta_invalidate_insert
+AFTER INSERT ON market_indicators
+BEGIN
+    DELETE FROM indicator_meta
+    WHERE date=NEW.date AND keyword=NEW.keyword;
+END;
+CREATE TRIGGER IF NOT EXISTS indicator_meta_invalidate_update
+AFTER UPDATE OF value ON market_indicators
+BEGIN
+    DELETE FROM indicator_meta
+    WHERE date=NEW.date AND keyword=NEW.keyword;
+END;
+CREATE TRIGGER IF NOT EXISTS indicator_meta_cleanup_delete
+AFTER DELETE ON market_indicators
+BEGIN
+    DELETE FROM indicator_meta
+    WHERE date=OLD.date AND keyword=OLD.keyword;
+END;
+
+CREATE TABLE IF NOT EXISTS collection_run (
+    run_id              TEXT PRIMARY KEY,
+    materialization_date TEXT NOT NULL,
+    source              TEXT NOT NULL,
+    hostname            TEXT NOT NULL,
+    pid                 INTEGER NOT NULL,
+    db_path             TEXT NOT NULL,
+    lease_status        TEXT NOT NULL,
+    started_at          TEXT NOT NULL,
+    finished_at         TEXT NOT NULL,
+    status              TEXT NOT NULL
+                        CHECK(status IN ('ok','degraded','failed')),
+    exit_code           INTEGER NOT NULL,
+    missing_keys_json   TEXT NOT NULL DEFAULT '[]',
+    fallback_keys_json  TEXT NOT NULL DEFAULT '[]',
+    source_asof_json    TEXT NOT NULL DEFAULT '{}',
+    error               TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_collection_run_finished
+    ON collection_run(finished_at);
+
+CREATE TABLE IF NOT EXISTS collection_stage (
+    run_id              TEXT NOT NULL,
+    name                TEXT NOT NULL,
+    status              TEXT NOT NULL
+                        CHECK(status IN ('ok','degraded','failed')),
+    critical            INTEGER NOT NULL CHECK(critical IN (0,1)),
+    rows_written        INTEGER NOT NULL DEFAULT 0,
+    error               TEXT,
+    PRIMARY KEY(run_id, name),
+    FOREIGN KEY(run_id) REFERENCES collection_run(run_id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_collection_stage_status
+    ON collection_stage(status, name);
+""".strip()
+
+
+def _apply_data_lineage(con: sqlite3.Connection) -> None:
+    # executescript는 열린 transaction을 암묵 commit할 수 있으므로 migration의
+    # 단일 BEGIN IMMEDIATE/rollback 계약을 보존하도록 완결 문장별 execute한다.
+    # complete_statement는 trigger BEGIN...END 내부 세미콜론도 안전하게 묶는다.
+    statement = ""
+    for line in _DATA_LINEAGE_SQL.splitlines(keepends=True):
+        statement += line
+        if sqlite3.complete_statement(statement):
+            con.execute(statement)
+            statement = ""
+    if statement.strip():
+        raise SchemaMigrationError("incomplete data_lineage migration SQL")
+
+
+def _validate_data_lineage(con: sqlite3.Connection) -> list[str]:
+    required = {
+        "indicator_meta": {
+            "date", "keyword", "source", "source_series", "observation_date",
+            "retrieved_at", "run_id", "fetch_status", "derivation_version",
+            "inputs_json",
+        },
+        "collection_run": {
+            "run_id", "materialization_date", "source", "hostname", "pid",
+            "db_path", "lease_status", "started_at", "finished_at", "status",
+            "exit_code", "missing_keys_json", "fallback_keys_json",
+            "source_asof_json", "error",
+        },
+        "collection_stage": {
+            "run_id", "name", "status", "critical", "rows_written", "error",
+        },
+    }
+    issues = []
+    for table, columns in required.items():
+        actual = {
+            row[1] for row in con.execute(f"PRAGMA table_info({table})")}
+        if not actual:
+            issues.append(f"missing table: {table}")
+            continue
+        missing = sorted(columns - actual)
+        if missing:
+            issues.append(f"missing columns: {table}.{','.join(missing)}")
+    expected_indexes = {
+        "idx_indicator_meta_run",
+        "idx_indicator_meta_observation",
+        "idx_collection_run_finished",
+        "idx_collection_stage_status",
+    }
+    actual_indexes = {
+        row[0] for row in con.execute(
+            "SELECT name FROM sqlite_master WHERE type='index'")}
+    for index in sorted(expected_indexes - actual_indexes):
+        issues.append(f"missing index: {index}")
+    expected_triggers = {
+        "indicator_meta_invalidate_insert",
+        "indicator_meta_invalidate_update",
+        "indicator_meta_cleanup_delete",
+    }
+    actual_triggers = {
+        row[0] for row in con.execute(
+            "SELECT name FROM sqlite_master WHERE type='trigger'")}
+    for trigger in sorted(expected_triggers - actual_triggers):
+        issues.append(f"missing trigger: {trigger}")
+    return issues
+
+
 def _validate_current_contract(con: sqlite3.Connection) -> list[str]:
     issues = []
     objects = {
@@ -183,6 +323,13 @@ MIGRATIONS = (
         signature=_COLLECT_LEASE_SQL,
         apply=_apply_collect_lease,
         validate=_validate_collect_lease,
+    ),
+    Migration(
+        version=3,
+        name="data_lineage",
+        signature=_DATA_LINEAGE_SQL,
+        apply=_apply_data_lineage,
+        validate=_validate_data_lineage,
     ),
 )
 EXPECTED_SCHEMA_VERSION = MIGRATIONS[-1].version

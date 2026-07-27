@@ -16,6 +16,8 @@
 #               월간 수익률 기준 수정 — iloc[0] → iloc[-22] (21 거래일)
 # ══════════════════════════════════════════════════════════════════════
 
+import json
+
 import numpy as np
 import yfinance as yf
 import pandas as pd
@@ -31,6 +33,40 @@ from config import (
 # 소스(yfinance) 종가일이 이 영업일수보다 더 지연되면 stale 경고.
 # US→KST 정상 1영업일 지연 + 주말 여유 → 3 초과(=4영업일~)만 경고(false alarm 회피).
 MARKET_STALE_BDAYS = 3
+
+
+def _market_value(
+    price,
+    daily,
+    source_series: str,
+    closes=None,
+    *,
+    source: str = "yahoo",
+    fetch_status: str | None = None,
+    derivation_version: str | None = None,
+    inputs: list[str] | None = None,
+) -> dict:
+    """기존 price/daily 계약을 유지하면서 lineage를 additive로 동봉한다."""
+    observation_date = None
+    if closes is not None and len(closes):
+        try:
+            observation_date = closes.index[-1].strftime("%Y-%m-%d")
+        except Exception:
+            observation_date = None
+    return {
+        "price": price,
+        "daily": daily,
+        "_lineage": {
+            "source": source,
+            "source_series": source_series,
+            "observation_date": observation_date,
+            "fetch_status": fetch_status or (
+                "ok" if price is not None else "failed"),
+            "derivation_version": derivation_version,
+            "inputs_json": (
+                json.dumps(inputs, ensure_ascii=False) if inputs else None),
+        },
+    }
 
 
 def _business_days_lag(asof: date, ref: date) -> int:
@@ -139,7 +175,8 @@ def fetch_market() -> dict:
             )
             # v2026.06.16: nan 방어 (dropna 후에도 0 분모 등) — None 로 강등
             if np.isnan(price) or np.isnan(daily):
-                results[keyword] = {"price": None, "daily": None}
+                results[keyword] = _market_value(
+                    None, None, ticker, closes, fetch_status="failed")
                 print(f"  ⚠️ {label_kr} ({keyword}): nan — 미확보 처리")
                 continue
 
@@ -154,12 +191,13 @@ def fetch_market() -> dict:
             except Exception:
                 _asof, _lag = None, 0
             if _lag > MARKET_STALE_BDAYS:
-                results[keyword] = {"price": None, "daily": None}
+                results[keyword] = _market_value(
+                    None, None, ticker, closes, fetch_status="degraded")
                 print(f"  ⚠️ {label_kr} ({keyword}) 소스 종가일 {_asof} — {_lag}영업일 "
                       f"stale → 저장 스킵(stale-as-fresh 금지, 날짜게이트가 blocked 처리)")
                 continue
 
-            results[keyword] = {"price": price, "daily": daily}
+            results[keyword] = _market_value(price, daily, ticker, closes)
             print(f"  {label_kr:15s} ({keyword}): {price}  ({daily:+.4f})")
 
             # ── WTI 이상값 필터 ──────────────────
@@ -168,11 +206,13 @@ def fetch_market() -> dict:
             if keyword == "WTI" and price is not None:
                 if price > 200 or price < 20:
                     print(f"  ⚠️ WTI 이상값 감지 ({price:.2f}) — 저장 건너뜀")
-                    results[keyword] = {"price": None, "daily": None}
+                    results[keyword] = _market_value(
+                        None, None, ticker, closes, fetch_status="degraded")
                     continue
 
         else:
-            results[keyword] = {"price": None, "daily": None}
+            results[keyword] = _market_value(
+                None, None, ticker, fetch_status="failed")
             print(f"  {label_kr:15s} ({keyword}): ❌ 수집 실패")
 
     # ── 구리/금 비율 계산 ────────────────────────
@@ -185,7 +225,12 @@ def fetch_market() -> dict:
         gold   = float(gold_closes.iloc[-1])
         if gold > 0:
             ratio = round(copper / gold, 6)
-            results["COPPER_GOLD_RATIO"] = {"price": ratio, "daily": None}
+            _cg_asof = copper_closes if (
+                copper_closes.index[-1] <= gold_closes.index[-1]) else gold_closes
+            results["COPPER_GOLD_RATIO"] = _market_value(
+                ratio, None, "HG=F/GC=F", _cg_asof, source="derived",
+                derivation_version="copper_gold_ratio_v1",
+                inputs=["HG=F", "GC=F"])
             print(f"  {'구리/금 비율':15s} (COPPER_GOLD_RATIO): {ratio}")
 
     # ── VIX 5일 이동평균 계산 ────────────────────
@@ -193,7 +238,9 @@ def fetch_market() -> dict:
     vix_closes = fetch_history("^VIX", f"{VIX_MA_PERIOD + 5}d")
     if vix_closes is not None and len(vix_closes) >= VIX_MA_PERIOD:
         vix_ma = round(float(vix_closes.iloc[-VIX_MA_PERIOD:].mean()), 2)
-        results["VIX_MA5"] = {"price": vix_ma, "daily": None}
+        results["VIX_MA5"] = _market_value(
+            vix_ma, None, "^VIX", vix_closes, source="derived",
+            derivation_version="vix_ma5_v1", inputs=["VIX"])
         print(f"  {'VIX 5일 평균':15s} (VIX_MA5): {vix_ma}")
 
     # ── USD/KRW Z-Score 계산 ─────────────────────
@@ -207,7 +254,10 @@ def fetch_market() -> dict:
         latest = float(krw_closes.iloc[-1])
         if std > 0:
             zscore = round((latest - mean) / std, 4)
-            results["USDKRW_ZSCORE"] = {"price": zscore, "daily": None}
+            results["USDKRW_ZSCORE"] = _market_value(
+                zscore, None, "KRW=X", krw_closes, source="derived",
+                derivation_version="usdkrw_zscore_252_v1",
+                inputs=["USD/KRW"])
             print(f"  {'환율 Z-Score':15s} (USDKRW_ZSCORE): {zscore}")
 
     # ── 주간/월간 수익률 계산 ────────────────────
@@ -231,13 +281,19 @@ def fetch_market() -> dict:
         if closes is not None and len(closes) >= 22:
             w = round((closes.iloc[-1] - closes.iloc[-6])  / closes.iloc[-6],  6)
             m = round((closes.iloc[-1] - closes.iloc[-22]) / closes.iloc[-22], 6)
-            results[f"{keyword}_1W"] = {"price": w, "daily": None}
-            results[f"{keyword}_1M"] = {"price": m, "daily": None}
+            results[f"{keyword}_1W"] = _market_value(
+                w, None, ticker, closes, source="derived",
+                derivation_version="return_5d_v1", inputs=[keyword])
+            results[f"{keyword}_1M"] = _market_value(
+                m, None, ticker, closes, source="derived",
+                derivation_version="return_21d_v1", inputs=[keyword])
             print(f"  {keyword:8s} 1주: {w:+.4f}  1개월: {m:+.4f}")
         elif closes is not None and len(closes) >= 6:
             # 데이터가 22개 미만이면 주간만 계산
             w = round((closes.iloc[-1] - closes.iloc[-6]) / closes.iloc[-6], 6)
-            results[f"{keyword}_1W"] = {"price": w, "daily": None}
+            results[f"{keyword}_1W"] = _market_value(
+                w, None, ticker, closes, source="derived",
+                derivation_version="return_5d_v1", inputs=[keyword])
             print(f"  {keyword:8s} 1주: {w:+.4f}  1개월: ❌ 데이터 부족")
 
     return results

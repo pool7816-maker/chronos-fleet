@@ -20,7 +20,8 @@ def test_required_tables_exist(temp_db):
     required = [
         "regime_log", "market_indicators", "portfolio_etf", "portfolio_holdings",
         "hysteresis_state", "scenario_log", "period_snapshot", "period_document",
-        "portfolio_daily_state", "early_warning_log",
+        "portfolio_daily_state", "early_warning_log", "indicator_meta",
+        "collection_run", "collection_stage",
     ]
     missing = [t for t in required if t not in tables]
     assert not missing, f"누락 테이블: {missing}"

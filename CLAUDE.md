@@ -30,6 +30,18 @@
 - 운영 DB를 직접 수정하는 일회성 스크립트는 기본 dry-run +
   `--apply` + writer/schema/backup preflight 계약이 필수다.
 
+## Phase 32 데이터 lineage 계약 ⭐
+
+- `market_indicators.date`는 materialization 날짜다. 실제 원천 기준일은
+  `indicator_meta.observation_date`, 확보 시각은 `retrieved_at`을 사용한다.
+- 알 수 없는 관측일을 오늘로 채우지 않는다. `NULL`과 `degraded`가 정답이다.
+- 값과 lineage는 같은 transaction으로 저장하며, meta 없는 레거시 값 갱신은
+  무효화 trigger가 오래된 meta를 제거한다.
+- 수집 상태 어휘는 `ok/degraded/failed`만 사용한다. 일부 누락·optional 실패는
+  degraded(exit 0), critical 실패는 failed(exit 1)다.
+- 실행·단계 원장은 `collection_run/collection_stage`, 비상 로그는
+  `logs/collect_runs/*.json`이다. 과거 lineage는 거짓 소급 생성하지 않는다.
+
 ## 표준 업데이트 워크플로우 ⭐
 
 **신규 기능·수정은 항상 Codex worktree 브랜치에서 작업 → 메인 master 로 fast-forward 머지.**
@@ -65,6 +77,8 @@
 - ❌ worktree 삭제 전 머지 확인 누락
 
 ### 최근 히스토리 참고
+- Phase 32 — 관측일/수집일 lineage + 수집 실행·단계 3상태 원장 +
+  meta 없는 값 갱신 자동 무효화 (2026-07-27)
 - Phase 31-G — health 신호대잡음 정비: 원천 파생값 중복 경고 제거 +
   공식 발표주기 기반 FRED cadence + 임계표 내용 정합 검사 (2026-07-27)
 - Phase 31 — 공용 DB fail-closed + 명시 migration + 지정 기록자/수집 lease +
@@ -126,6 +140,7 @@ Co-Authored-By: Codex Opus 4.8 <noreply@anthropic.com>
 - `measure_reviews.py` — **Phase 14 일지 절단·토큰·비용 측정** (count_tokens)
 - `database.py` — 공용 DB fail-closed 해상 + secondary query_only + SQLite CRUD
 - `schema_migrations.py` / `migrate_db.py` — 명시적 version/checksum migration
+  (v3: indicator lineage + collection run/stage)
 - `collect_lease.py` — 지정 기록자 + 단일 수집 lease
 - `analyzers/regime.py` — 레짐 판정·action_items 생성 (run_regime(save=True/False), evaluate_regime, _judge_*, _build_action_items)
 - `analyzers/period_analytics.py` — 4분면 좌표 + period_snapshot 일별 (Phase 8)
@@ -139,7 +154,8 @@ Co-Authored-By: Codex Opus 4.8 <noreply@anthropic.com>
 - `pages/07_ai_analysis.py` — AI 분석 (Opus 4.8/Fable 5/Gemini 3.6/ChatGPT + Layer 0/1 자동 컨텍스트, ai_models 사용)
 - `pages/08_review_journal.py` — Phase 11 (투자일지 + 리뷰결산)
 - `pages/09_ask.py` — **Phase 12-⑧ 신규 💬 AI 참모 chat-style** (multi-turn + 일지 자동 컨텍스트, _JOURNAL_CAP 전문 포함)
-- `collect_all.py` — 매일 09/15 KST 지정 기록자 수집 + lease + VIX_TERM_RATIO + period_snapshot + portfolio_daily_state + period_document + early_warning_log UPSERT
+- `collect_all.py` — 매일 09/15 KST 지정 기록자 수집 + lease + 3상태 stage 원장 +
+  indicator lineage + period_snapshot/portfolio_daily_state/period_document
 
 ## DB 테이블 (활성)
 - `regime_log`, `action_log`, `hysteresis_state`, `ammo_snapshot`, `factor_position`
@@ -149,6 +165,8 @@ Co-Authored-By: Codex Opus 4.8 <noreply@anthropic.com>
 - **`portfolio_daily_state`** (일별 함대 자동 스냅샷)
 - **`early_warning_log`** (Phase 12 — Layer 0 조기경보 일별)
 - **`scenario_log`** (Phase 13 — Crisis Type 진입/전환 이력)
+- **`indicator_meta`** (Phase 32 — 지표 source/관측일/확보시각/run/파생 입력)
+- **`collection_run`**, **`collection_stage`** (Phase 32 — 수집 실행·단계 3상태 원장)
 - `external_intelligence` (미사용)
 
 ## 자산 교체 운영 절차 ⭐ (Phase 15)

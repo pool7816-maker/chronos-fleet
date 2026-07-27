@@ -116,7 +116,7 @@ def test_pages_do_not_own_runtime_ddl_or_satellite_price_network():
 
 def test_collect_pipeline_owns_backfill_and_snapshots():
     source = (ROOT / "collect_all.py").read_text(encoding="utf-8")
-    assert "_backfill_missing_days(missing)" in source
+    assert "_backfill_missing_days(" in source
     assert "generate_daily_snapshot(today" in source
     assert "auto_snapshot_portfolio_state(today" in source
     assert "rebuild_recent(" in source

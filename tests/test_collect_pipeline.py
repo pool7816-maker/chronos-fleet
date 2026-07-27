@@ -3,7 +3,7 @@
 #
 # 불변식 4: critical 저장 하나라도 실패하면 자동 수집 비정상 종료.
 #   · save_* 는 행수 반환 + 예외 전파(삼키지 않음)
-#   · StageResult/CollectResult 로 critical failed/skipped → ok=False → exit(1)
+#   · StageResult/CollectResult 로 critical failed → ok=False → exit(1)
 #   · ETF 저장 실패 → 스냅샷·regime dependency_failed skip
 #   · run_collect.bat 가 Python exit code 보존(exit /b %RC%)
 # ══════════════════════════════════════════════════════════════════════
@@ -40,13 +40,14 @@ def test_noncritical_failure_stays_ok():
     cr = CollectResult()
     cr.run("qqq_sma", critical=False, fn=_boom)
     assert cr.ok is True                       # optional 실패는 종료코드에 영향 없음
+    assert cr.status == "degraded"             # 단, 거짓 ok 대신 degraded 기록
 
 
 def test_critical_skip_makes_not_ok():
     cr = CollectResult()
     cr.skip("portfolio_snapshot", critical=True, reason="dependency_failed: portfolio_etf")
     assert cr.ok is False
-    assert cr.stages[-1].status == "skipped"
+    assert cr.stages[-1].status == "failed"    # Phase 32 상태 정본은 3단계
 
 
 # ── save_* 행수 반환 + 예외 전파 ─────────────────────────────────

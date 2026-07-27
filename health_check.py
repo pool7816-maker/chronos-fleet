@@ -9,6 +9,7 @@
 #   → [OK]/[WARN]/[FAIL] 로 항목별 상태 출력. FAIL 있으면 종료코드 1.
 # ══════════════════════════════════════════════
 
+import json
 import os
 import sys
 import sqlite3
@@ -207,6 +208,7 @@ _CORE_TABLES = [
     "qqq_sma", "put_call_history", "manual_indicators",
     "period_snapshot", "period_document", "portfolio_daily_state",
     "early_warning_log", "scenario_log",
+    "indicator_meta", "collection_run", "collection_stage",
 ]
 
 # Phase 12/13/14 필수 컬럼
@@ -309,6 +311,99 @@ def check_writer_lease(db_path: str | None):
         _warn(f"collect_lease 미준비 — migrate_db.py --apply 필요: {exc}")
     except Exception as exc:
         _warn(f"writer/lease 점검 불가: {exc}")
+
+
+def check_collection_lineage(db_path: str | None):
+    """Phase 32 실행 상태와 indicator lineage가 실제 DB에 남는지 점검."""
+    _section("수집 실행 상태 / 데이터 lineage (Phase 32)")
+    con = None
+    if not db_path:
+        _warn("DB 경로 미확정 — lineage 점검 생략")
+        return
+    try:
+        con = sqlite3.connect(db_path)
+        tables = {
+            row[0] for row in con.execute(
+                "SELECT name FROM sqlite_master WHERE type='table'")}
+        required = {"indicator_meta", "collection_run", "collection_stage"}
+        missing_tables = sorted(required - tables)
+        if missing_tables:
+            _warn(f"Phase 32 테이블 없음: {', '.join(missing_tables)}")
+            return
+        run = con.execute(
+            """
+            SELECT run_id, finished_at, status, exit_code,
+                   missing_keys_json, fallback_keys_json
+            FROM collection_run ORDER BY finished_at DESC LIMIT 1
+            """
+        ).fetchone()
+        if not run:
+            _warn("collection_run 이력 없음 — migration 뒤 수집 1회 필요")
+            return
+        run_id, finished_at, status, exit_code, missing_json, fallback_json = run
+        if status == "failed":
+            _fail(f"최근 수집 failed: {finished_at}, exit={exit_code}, "
+                  f"run={run_id[:8]}")
+        elif status == "degraded":
+            _warn(f"최근 수집 degraded: {finished_at}, run={run_id[:8]}")
+        else:
+            _ok(f"최근 수집 ok: {finished_at}, run={run_id[:8]}")
+
+        try:
+            missing_keys = json.loads(missing_json or "[]")
+            fallback_keys = json.loads(fallback_json or "[]")
+        except (TypeError, ValueError):
+            _warn("collection_run missing/fallback JSON 파싱 실패")
+            missing_keys, fallback_keys = [], []
+        if missing_keys:
+            _warn(f"최근 수집 누락 {len(missing_keys)}개: "
+                  + ", ".join(missing_keys[:6]))
+        else:
+            _ok("최근 수집 missing_keys 0")
+        if fallback_keys:
+            _warn(f"최근 수집 fallback {len(fallback_keys)}개: "
+                  + ", ".join(fallback_keys[:6]))
+        else:
+            _ok("최근 수집 fallback_keys 0")
+
+        meta_count, exact_count, unknown_count = con.execute(
+            """
+            SELECT COUNT(*),
+                   SUM(CASE WHEN observation_date IS NOT NULL THEN 1 ELSE 0 END),
+                   SUM(CASE WHEN source='unknown' THEN 1 ELSE 0 END)
+            FROM indicator_meta WHERE run_id=?
+            """,
+            (run_id,),
+        ).fetchone()
+        exact_count = exact_count or 0
+        unknown_count = unknown_count or 0
+        if not meta_count:
+            _warn("최근 수집 indicator_meta 0행")
+        elif unknown_count:
+            _warn(f"최근 lineage {meta_count}행 중 source unknown "
+                  f"{unknown_count}행")
+        else:
+            _ok(f"최근 lineage {meta_count}행 "
+                f"(관측일 확인 {exact_count}행, source unknown 0)")
+
+        degraded_stages = con.execute(
+            """
+            SELECT name, status FROM collection_stage
+            WHERE run_id=? AND status!='ok' ORDER BY critical DESC, name
+            """,
+            (run_id,),
+        ).fetchall()
+        if degraded_stages:
+            _warn("비정상 단계: " + ", ".join(
+                f"{name}={stage_status}"
+                for name, stage_status in degraded_stages[:8]))
+        else:
+            _ok("수집 단계 전부 ok")
+    except Exception as e:
+        _warn(f"수집 lineage 점검 실패: {e}")
+    finally:
+        if con is not None:
+            con.close()
 
 
 def check_freshness(db_path: str | None):
@@ -1126,6 +1221,7 @@ def main() -> int:
     check_secrets(db_path)
     check_schema(db_path)
     check_writer_lease(db_path)
+    check_collection_lineage(db_path)
     check_freshness(db_path)
     check_value_cadence(db_path)
     check_manual_freshness(db_path)

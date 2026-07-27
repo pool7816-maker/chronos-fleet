@@ -10,6 +10,7 @@
 #   val = fetch_one("STLFSI4") # 단일 지표 수집
 # ══════════════════════════════════════════════════════════════════════
 
+import json
 import time
 import requests
 from config import FRED_INDICATORS
@@ -143,21 +144,15 @@ def annualized_change(observations: list[tuple[str, float]], periods: int,
     return round(((v_new / v_old) ** ppy - 1) * 100, 2)
 
 
-def fetch_one(series_id: str, limit: int = 1) -> float | None:
-    """
-    FRED API에서 단일 시리즈 최신값을 가져옵니다.
-
-    Args:
-        series_id : FRED 시리즈 ID (예: "BAMLH0A0HYM2")
-        limit     : 가져올 데이터 개수 (후행 지표는 5로 설정)
-
-    Returns:
-        float 값 또는 None (수집 실패 시)
-    """
+def _fetch_latest(
+    series_id: str,
+    limit: int = 1,
+) -> tuple[float | None, str | None]:
+    """단일 요청으로 최신 값과 실제 FRED 관측일을 함께 반환한다."""
     api_key = get_fred_key()
     if not api_key:
         print(f"  [FRED] API 키 없음 — secrets.json에 FRED_API_KEY 추가 필요")
-        return None
+        return None, None
     url = (
         f"https://api.stlouisfed.org/fred/series/observations"
         f"?series_id={series_id}"
@@ -170,30 +165,37 @@ def fetch_one(series_id: str, limit: int = 1) -> float | None:
         resp = _get_with_retry(url)
         resp.raise_for_status()
         data = resp.json()
-
-        # '.' 또는 빈 값은 미발표 데이터이므로 필터링
         valid = [
             o for o in data.get("observations", [])
             if o["value"] not in (".", "")
         ]
-
         if not valid:
-            return None
-
-        return round(float(valid[0]["value"]), 4)
-
+            return None, None
+        latest = valid[0]
+        return round(float(latest["value"]), 4), latest.get("date")
     except requests.exceptions.Timeout:
         print(f"  [FRED] 타임아웃: {series_id}")
-        return None
     except requests.exceptions.HTTPError as e:
         print(f"  [FRED] HTTP 오류 ({series_id}): {_redact(str(e))}")
-        return None
     except requests.exceptions.RequestException as e:
         print(f"  [FRED] 네트워크 오류 ({series_id}): {_redact(str(e))}")
-        return None
     except (KeyError, ValueError, IndexError) as e:
         print(f"  [FRED] 파싱 오류 ({series_id}): {_redact(str(e))}")
-        return None
+    return None, None
+
+
+def fetch_one(series_id: str, limit: int = 1) -> float | None:
+    """
+    FRED API에서 단일 시리즈 최신값을 가져옵니다.
+
+    Args:
+        series_id : FRED 시리즈 ID (예: "BAMLH0A0HYM2")
+        limit     : 가져올 데이터 개수 (후행 지표는 5로 설정)
+
+    Returns:
+        float 값 또는 None (수집 실패 시)
+    """
+    return _fetch_latest(series_id, limit)[0]
 
 
 def fetch_history(series_id: str, days: int = 10) -> dict:
@@ -239,6 +241,53 @@ def fetch_history(series_id: str, days: int = 10) -> dict:
         return {}
 
 
+def fetch_all_with_meta() -> tuple[dict, dict]:
+    """전체 FRED 값과 관측일 lineage를 같은 API 응답에서 생성한다."""
+    print("\n[FRED 지표 수집]")
+    results = {}
+    metadata = {}
+
+    for item in FRED_INDICATORS:
+        keyword = item["keyword"]
+        series_id = item["series"]
+        limit = item.get("limit", 1)
+        label_kr = item.get("label_kr", keyword)
+
+        val, observation_date = _fetch_latest(series_id, limit)
+        results[keyword] = val
+        metadata[keyword] = {
+            "source": "fred",
+            "source_series": series_id,
+            "observation_date": observation_date,
+            "fetch_status": "ok" if val is not None else "failed",
+        }
+        status = f"{val}" if val is not None else "❌ 수집 실패"
+        print(f"  {label_kr:20s} ({keyword}): {status}")
+
+    hy = results.get("HY_SPREAD")
+    ig = results.get("IG_SPREAD")
+    if hy is not None and ig is not None:
+        results["HY_IG_SPREAD"] = round(hy - ig, 4)
+        input_dates = [
+            metadata[key].get("observation_date")
+            for key in ("HY_SPREAD", "IG_SPREAD")
+            if metadata.get(key, {}).get("observation_date")
+        ]
+        metadata["HY_IG_SPREAD"] = {
+            "source": "derived",
+            "source_series": "BAMLH0A0HYM2-BAMLC0A0CM",
+            "observation_date": min(input_dates) if input_dates else None,
+            "fetch_status": "ok",
+            "derivation_version": "hy_ig_spread_v1",
+            "inputs_json": json.dumps(
+                ["HY_SPREAD", "IG_SPREAD"], ensure_ascii=False),
+        }
+        print(f"  {'HY-IG 스프레드':20s} (HY_IG_SPREAD): "
+              f"{results['HY_IG_SPREAD']}")
+
+    return results, metadata
+
+
 def fetch_all() -> dict:
     """
     config.py의 FRED_INDICATORS 목록 전체를 수집합니다.
@@ -248,38 +297,7 @@ def fetch_all() -> dict:
         {keyword: value} 딕셔너리
         예: {"HY_SPREAD": 3.28, "STLFSI4": -0.18, "REAL_RATE": 2.01}
     """
-    print("\n[FRED 지표 수집]")
-    results = {}
-
-    # config.py의 목록 기반으로 수집
-    for item in FRED_INDICATORS:
-        keyword   = item["keyword"]
-        series_id = item["series"]
-        limit     = item.get("limit", 1)
-        label_kr  = item.get("label_kr", keyword)
-
-        val = fetch_one(series_id, limit)
-        results[keyword] = val
-
-        status = f"{val}" if val is not None else "❌ 수집 실패"
-        print(f"  {label_kr:20s} ({keyword}): {status}")
-
-    # ── 파생 지표 계산 ──────────────────────────
-    # REAL_RATE = TNX - T10YIE (실질금리)
-    tnx    = results.get("TNX")    # FRED에서 직접 안 옴 — Yahoo에서 처리
-    t10yie = results.get("T10YIE")
-    hy     = results.get("HY_SPREAD")
-    ig     = results.get("IG_SPREAD")
-
-    # T10YIE는 FRED에서 오므로 TNX는 Yahoo 수집 후 외부에서 주입 필요
-    # (collect_all.py에서 Yahoo 수집 후 합산)
-
-    # HY_IG_SPREAD = HY - IG (정크 프리미엄)
-    if hy is not None and ig is not None:
-        results["HY_IG_SPREAD"] = round(hy - ig, 4)
-        print(f"  {'HY-IG 스프레드':20s} (HY_IG_SPREAD): {results['HY_IG_SPREAD']}")
-
-    return results
+    return fetch_all_with_meta()[0]
 
 
 # ── 단독 실행 테스트 ──────────────────────────

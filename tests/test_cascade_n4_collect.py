@@ -95,7 +95,7 @@ def test_backup_integrity_failure_raises_fatal_not_systemexit(monkeypatch):
 def test_normal_body_result_passthrough(monkeypatch):
     """정상: 본문 dict 그대로 반환 + run log 기록."""
     monkeypatch.setattr(ca, "_collect_all_body",
-                        lambda s, t, cr: {"collect_ok": True, "date": t})
+                        lambda s, t, cr, identity: {"collect_ok": True, "date": t})
     logged = {}
     monkeypatch.setattr(ca, "_write_run_log", lambda t, cr, **k: logged.update(done=True))
     out = ca.collect_all(save_to_db=True)

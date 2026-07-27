@@ -2,6 +2,7 @@
 # 크로노스 함대 — SQLite 데이터베이스 v2
 # ══════════════════════════════════════════════
 
+import json
 import sqlite3
 import os
 import math
@@ -343,7 +344,112 @@ def init_db():
     init_new_tables()
 
 
-def save_indicators(date_str, fred_data, yahoo_data, fg_data):
+def _json_text(value) -> str | None:
+    if value is None or isinstance(value, str):
+        return value
+    return json.dumps(value, ensure_ascii=False, sort_keys=True)
+
+
+def _insert_market_indicator_rows(
+    conn: sqlite3.Connection,
+    rows: list[tuple[str, str, float]],
+    *,
+    lineage: dict | None = None,
+    run_id: str | None = None,
+    retrieved_at: str | None = None,
+) -> None:
+    conn.executemany(
+        "INSERT OR REPLACE INTO market_indicators (date, keyword, value) "
+        "VALUES (?, ?, ?)",
+        rows,
+    )
+    if not lineage or not run_id:
+        return
+    retrieved_at = retrieved_at or datetime.now().astimezone().isoformat(
+        timespec="seconds")
+    meta_rows = []
+    for date_str, keyword, _value in rows:
+        meta = (
+            lineage.get((date_str, keyword))
+            or lineage.get(keyword)
+            or {}
+        )
+        status = meta.get("fetch_status", "degraded")
+        if status not in {"ok", "degraded", "failed"}:
+            status = "degraded"
+        observation_date = meta.get("observation_date")
+        if observation_date is not None:
+            observation_date = str(observation_date)[:10]
+        meta_rows.append((
+            date_str,
+            keyword,
+            str(meta.get("source") or "unknown"),
+            meta.get("source_series"),
+            observation_date,
+            retrieved_at,
+            run_id,
+            status,
+            meta.get("derivation_version"),
+            _json_text(meta.get("inputs_json")),
+        ))
+    conn.executemany(
+        """
+        INSERT INTO indicator_meta(
+            date, keyword, source, source_series, observation_date,
+            retrieved_at, run_id, fetch_status, derivation_version, inputs_json
+        ) VALUES (?,?,?,?,?,?,?,?,?,?)
+        ON CONFLICT(date, keyword) DO UPDATE SET
+            source=excluded.source,
+            source_series=excluded.source_series,
+            observation_date=excluded.observation_date,
+            retrieved_at=excluded.retrieved_at,
+            run_id=excluded.run_id,
+            fetch_status=excluded.fetch_status,
+            derivation_version=excluded.derivation_version,
+            inputs_json=excluded.inputs_json
+        """,
+        meta_rows,
+    )
+
+
+def save_market_indicator_rows(
+    rows: list[tuple[str, str, float]],
+    *,
+    lineage: dict | None = None,
+    run_id: str | None = None,
+    retrieved_at: str | None = None,
+) -> int:
+    """market_indicators와 additive lineage를 한 transaction으로 UPSERT한다."""
+    if not rows:
+        return 0
+    conn = get_connection()
+    try:
+        _insert_market_indicator_rows(
+            conn,
+            rows,
+            lineage=lineage,
+            run_id=run_id,
+            retrieved_at=retrieved_at,
+        )
+        conn.commit()
+        return len(rows)
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+def save_indicators(
+    date_str,
+    fred_data,
+    yahoo_data,
+    fg_data,
+    *,
+    lineage: dict | None = None,
+    run_id: str | None = None,
+    retrieved_at: str | None = None,
+):
     # (v4.7 Phase3③) 트랜잭션 보호 — try/commit/except/rollback/finally close
     conn = get_connection()
     try:
@@ -367,10 +473,13 @@ def save_indicators(date_str, fred_data, yahoo_data, fg_data):
         if fg_data.get("GRID") is not None:
             rows.append((date_str, "GRID", fg_data["GRID"]))
 
-        c.executemany("""
-            INSERT OR REPLACE INTO market_indicators (date, keyword, value)
-            VALUES (?, ?, ?)
-        """, rows)
+        _insert_market_indicator_rows(
+            conn,
+            rows,
+            lineage=lineage,
+            run_id=run_id,
+            retrieved_at=retrieved_at,
+        )
 
         conn.commit()
         print(f"✅ 시장 지표 저장: {date_str} ({len(rows)}개)")
@@ -380,6 +489,96 @@ def save_indicators(date_str, fred_data, yahoo_data, fg_data):
         except Exception: pass
         print(f"❌ 시장 지표 저장 실패: {e}")
         raise                            # G: 예외 전파(삼키지 않음 — critical 실패 감지)
+    finally:
+        conn.close()
+
+
+def record_collection_run(run: dict, stages: list[dict]) -> None:
+    """수집 실행·단계 원장을 한 transaction으로 기록한다.
+
+    JSON 파일은 DB 장애 시 비상 관측 경로로 계속 유지하고, 이 원장은 정상 DB에서
+    질의·health 점검 가능한 권위 실행 이력이다.
+    """
+    status = run.get("status")
+    if status not in {"ok", "degraded", "failed"}:
+        raise ValueError(f"invalid collection run status: {status}")
+    conn = get_connection()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        conn.execute(
+            """
+            INSERT INTO collection_run(
+                run_id, materialization_date, source, hostname, pid, db_path,
+                lease_status, started_at, finished_at, status, exit_code,
+                missing_keys_json, fallback_keys_json, source_asof_json, error
+            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+            ON CONFLICT(run_id) DO UPDATE SET
+                finished_at=excluded.finished_at,
+                status=excluded.status,
+                exit_code=excluded.exit_code,
+                missing_keys_json=excluded.missing_keys_json,
+                fallback_keys_json=excluded.fallback_keys_json,
+                source_asof_json=excluded.source_asof_json,
+                error=excluded.error
+            """,
+            (
+                run["run_id"],
+                run["materialization_date"],
+                run["source"],
+                run["hostname"],
+                int(run["pid"]),
+                run["db_path"],
+                run["lease_status"],
+                run["started_at"],
+                run["finished_at"],
+                status,
+                int(run["exit_code"]),
+                json.dumps(
+                    sorted(set(run.get("missing_keys", []))),
+                    ensure_ascii=False,
+                ),
+                json.dumps(
+                    sorted(set(run.get("fallback_keys", []))),
+                    ensure_ascii=False,
+                ),
+                json.dumps(
+                    run.get("source_asof", {}),
+                    ensure_ascii=False,
+                    sort_keys=True,
+                ),
+                run.get("error"),
+            ),
+        )
+        conn.execute(
+            "DELETE FROM collection_stage WHERE run_id=?",
+            (run["run_id"],),
+        )
+        normalized = []
+        for stage in stages:
+            stage_status = stage.get("status")
+            if stage_status not in {"ok", "degraded", "failed"}:
+                raise ValueError(
+                    f"invalid collection stage status: {stage_status}")
+            normalized.append((
+                run["run_id"],
+                stage["name"],
+                stage_status,
+                int(bool(stage.get("critical"))),
+                int(stage.get("rows_written") or 0),
+                stage.get("error"),
+            ))
+        conn.executemany(
+            """
+            INSERT INTO collection_stage(
+                run_id, name, status, critical, rows_written, error
+            ) VALUES (?,?,?,?,?,?)
+            """,
+            normalized,
+        )
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
     finally:
         conn.close()
 
@@ -426,7 +625,7 @@ def save_portfolio(date_str, portfolio_data):
 
 def save_put_call(date_str, pc_data):
     if not pc_data:
-        return
+        return 0
     # (v4.7 Phase3③) 트랜잭션 보호
     conn = get_connection()
     try:
@@ -443,10 +642,12 @@ def save_put_call(date_str, pc_data):
         ))
         conn.commit()
         print(f"✅ 풋콜 저장: {date_str}")
+        return 1
     except Exception as e:
         try: conn.rollback()
         except Exception: pass
         print(f"❌ 풋콜 저장 실패: {e}")
+        raise
     finally:
         conn.close()
 

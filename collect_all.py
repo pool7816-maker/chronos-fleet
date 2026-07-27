@@ -21,7 +21,7 @@ import argparse
 from dataclasses import dataclass, field, asdict
 from datetime import datetime
 
-from collectors.fred        import fetch_all as fred_fetch_all
+from collectors.fred        import fetch_all_with_meta as fred_fetch_all
 from collectors.yahoo       import fetch_market, fetch_portfolio
 from collectors.cboe        import fetch_all as cboe_fetch_all
 from collectors.fear_greed  import fetch_all as fg_fetch_all
@@ -30,6 +30,8 @@ from database import (
     save_portfolio,
     save_put_call,
     save_qqq_sma,
+    save_market_indicator_rows,
+    record_collection_run,
     get_connection,
     get_active_tickers,
     database_directory,
@@ -72,7 +74,7 @@ class CollectRunIdentity:
 @dataclass
 class StageResult:
     name: str
-    status: str            # ok | degraded | failed | skipped
+    status: str            # ok | degraded | failed
     critical: bool
     rows_written: int = 0
     error: str | None = None
@@ -81,6 +83,23 @@ class StageResult:
 @dataclass
 class CollectResult:
     stages: list = field(default_factory=list)
+    missing_keys: set[str] = field(default_factory=set)
+    fallback_keys: set[str] = field(default_factory=set)
+    source_asof: dict[str, str] = field(default_factory=dict)
+
+    def record(
+        self,
+        name: str,
+        status: str,
+        critical: bool,
+        rows_written: int = 0,
+        error: str | None = None,
+    ) -> "StageResult":
+        if status not in {"ok", "degraded", "failed"}:
+            raise ValueError(f"invalid stage status: {status}")
+        sr = StageResult(name, status, critical, int(rows_written or 0), error)
+        self.stages.append(sr)
+        return sr
 
     def run(self, name: str, critical: bool, fn) -> "StageResult":
         """단계 실행 → StageResult 기록. 예외는 failed 로 잡되 파이프라인은 계속
@@ -95,54 +114,125 @@ class CollectResult:
         return sr
 
     def skip(self, name: str, critical: bool, reason: str) -> "StageResult":
-        sr = StageResult(name, "skipped", critical, 0, reason)
+        # Phase 32 상태 정본은 3단계뿐이다. critical dependency skip은 실패,
+        # optional skip은 degraded로 기록해 "실행 안 됨"을 성공으로 위장하지 않는다.
+        sr = StageResult(
+            name, "failed" if critical else "degraded", critical, 0, reason)
         self.stages.append(sr)
         print(f"⏭️  [{name}] skip — {reason}")
         return sr
 
+    def assess_fetch(
+        self,
+        name: str,
+        expected: set[str],
+        available: set[str],
+        *,
+        critical: bool,
+    ) -> "StageResult":
+        """부분 수집을 ok로 위장하지 않고 missing_keys와 단계 상태를 함께 기록."""
+        missing = sorted(expected - available)
+        self.missing_keys.update(f"{name}:{key}" for key in missing)
+        if not available:
+            status = "failed"
+        elif missing:
+            status = "degraded"
+        else:
+            status = "ok"
+        error = f"missing={','.join(missing)}" if missing else None
+        return self.record(
+            name, status, critical, rows_written=len(available), error=error)
+
+    @property
+    def status(self) -> str:
+        if any(s.critical and s.status == "failed" for s in self.stages):
+            return "failed"
+        if any(s.status in {"degraded", "failed"} for s in self.stages):
+            return "degraded"
+        return "ok"
+
     @property
     def ok(self) -> bool:
-        """critical 단계가 하나라도 failed/skipped 면 비정상."""
-        return not any(s.critical and s.status in ("failed", "skipped")
-                       for s in self.stages)
+        """critical 단계 실패만 exit code 1. degraded는 정직하게 기록하되 계속."""
+        return self.status != "failed"
 
 
 def _write_run_log(today: str, result: "CollectResult",
                    started_at: str | None = None,
                    identity: CollectRunIdentity | None = None,
-                   exit_code: int | None = None) -> None:
-    """단계별 결과를 logs/collect_runs/<ts>.json 에 기록 (DB 장애도 남김 — 테이블 보류).
+                   exit_code: int | None = None,
+                   persist_db: bool = False) -> None:
+    """단계별 결과를 JSON에 남기고, 정상 DB 실행은 collection_run에도 기록.
 
     v2026.06.27: 최상위 관측성 — started_at/finished_at/duration_sec/exit_code 추가
-    (장기 운영에서 '언제 끝났고 얼마나 걸렸나' 추적)."""
+    (장기 운영에서 '언제 끝났고 얼마나 걸렸나' 추적).
+    Phase 32: DB 원장 추가. JSON은 DB 장애 시에도 남는 비상 경로로 유지."""
+    now = datetime.now()
+    finished_at = now.strftime("%Y-%m-%d %H:%M:%S")
+    dur = None
+    if started_at:
+        try:
+            dur = round((now - datetime.strptime(
+                started_at, "%Y-%m-%d %H:%M:%S")).total_seconds(), 1)
+        except (ValueError, TypeError):
+            dur = None
+    resolved_exit = exit_code if exit_code is not None else (
+        0 if result.ok else 1)
+    payload = {
+        "date": today,
+        "ok": result.ok,
+        "status": result.status,
+        "started_at": started_at,
+        "finished_at": finished_at,
+        "duration_sec": dur,
+        "exit_code": resolved_exit,
+        "missing_keys": sorted(result.missing_keys),
+        "fallback_keys": sorted(result.fallback_keys),
+        "source_asof": dict(sorted(result.source_asof.items())),
+        "stages": [asdict(s) for s in result.stages],
+    }
+    if identity:
+        payload.update(asdict(identity))
     try:
         log_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                                "logs", "collect_runs")
         os.makedirs(log_dir, exist_ok=True)
-        now = datetime.now()
         ts = now.strftime("%Y%m%d_%H%M%S_%f")
-        finished_at = now.strftime("%Y-%m-%d %H:%M:%S")
-        dur = None
-        if started_at:
-            try:
-                dur = round((now - datetime.strptime(
-                    started_at, "%Y-%m-%d %H:%M:%S")).total_seconds(), 1)
-            except (ValueError, TypeError):
-                dur = None
-        payload = {"date": today, "ok": result.ok,
-                   "started_at": started_at, "finished_at": finished_at,
-                   "duration_sec": dur,
-                   "exit_code": exit_code if exit_code is not None
-                   else (0 if result.ok else 1),
-                   "stages": [asdict(s) for s in result.stages]}
-        if identity:
-            payload.update(asdict(identity))
         suffix = f"_{identity.run_id[:8]}" if identity else ""
         with open(os.path.join(log_dir, f"{ts}{suffix}.json"),
                   "w", encoding="utf-8") as f:
             json.dump(payload, f, ensure_ascii=False, indent=2)
     except Exception as e:
         print(f"  [collect_run 로그 기록 실패] {e}")
+    if persist_db and identity:
+        try:
+            critical_errors = [
+                f"{stage.name}: {stage.error}"
+                for stage in result.stages
+                if stage.critical and stage.status == "failed"
+            ]
+            record_collection_run(
+                {
+                    "run_id": identity.run_id,
+                    "materialization_date": today,
+                    "source": identity.source,
+                    "hostname": identity.hostname,
+                    "pid": identity.pid,
+                    "db_path": identity.db_path,
+                    "lease_status": identity.lease_status,
+                    "started_at": started_at or finished_at,
+                    "finished_at": finished_at,
+                    "status": result.status,
+                    "exit_code": resolved_exit,
+                    "missing_keys": result.missing_keys,
+                    "fallback_keys": result.fallback_keys,
+                    "source_asof": result.source_asof,
+                    "error": "; ".join(critical_errors) or None,
+                },
+                [asdict(stage) for stage in result.stages],
+            )
+        except Exception as e:
+            print(f"  [collection_run DB 기록 실패] {e}")
 
 
 def _backup_db(today: str) -> None:
@@ -189,7 +279,7 @@ def _backup_db(today: str) -> None:
         raise CollectionFatalError(f"integrity_check 실패: {row[0] if row else None}")
 
 
-def _export_csv(today: str) -> None:
+def _export_csv(today: str) -> int:
     """
     market_indicators / regime_log / trades 3개 테이블을 구글 드라이브 export/ 폴더에 CSV로 저장합니다.
     """
@@ -203,15 +293,22 @@ def _export_csv(today: str) -> None:
         ("regime_log",        f"regime_log_{today}.csv"),
         ("trades",            f"trades_{today}.csv"),
     ]
+    con = None
     try:
         con = get_connection()
+        exported = 0
         for table, filename in tables:
             df = pd.read_sql_query(f"SELECT * FROM {table}", con)
             df.to_csv(os.path.join(export_dir, filename), index=False, encoding="utf-8-sig")
             print(f"  [CSV 내보내기] {filename} ({len(df)}행)")
-        con.close()
+            exported += 1
+        return exported
     except Exception as e:
         print(f"  [CSV 내보내기 실패] {e}")
+        raise
+    finally:
+        if con is not None:
+            con.close()
 
 
 def _detect_missing_business_days(max_lookback: int = 14) -> list[str]:
@@ -299,7 +396,12 @@ def _backfill_yahoo_for_dates(missing_dates: list[str]) -> dict:
     return yahoo_by_date
 
 
-def _backfill_missing_days(missing_dates: list[str]) -> int:
+def _backfill_missing_days(
+    missing_dates: list[str],
+    *,
+    run_id: str | None = None,
+    retrieved_at: str | None = None,
+) -> int:
     """
     누락 영업일에 FRED + Yahoo 시계열 회고 fetch + 저장.
     이후 period_snapshot 도 재생성.
@@ -314,7 +416,7 @@ def _backfill_missing_days(missing_dates: list[str]) -> int:
         return 0
 
     from collectors.fred import fetch_history as _fred_history
-    from config import FRED_INDICATORS
+    from config import FRED_INDICATORS, MARKET_TICKERS
     from database import save_indicators as _save
 
     print(f"\n[자동 회고 백필] 누락 영업일 {len(missing_dates)}일 감지: "
@@ -323,6 +425,8 @@ def _backfill_missing_days(missing_dates: list[str]) -> int:
     # ── ① FRED 시계열 회고 ──
     days = max(len(missing_dates) + 5, 15)
     fred_by_date: dict = {}      # {date: {kw: val}}
+    fred_series = {
+        item["keyword"]: item["series"] for item in FRED_INDICATORS}
     for item in FRED_INDICATORS:
         kw, sid = item["keyword"], item["series"]
         history = _fred_history(sid, days=days)
@@ -332,11 +436,14 @@ def _backfill_missing_days(missing_dates: list[str]) -> int:
 
     # ── ② Yahoo 시계열 회고 (Phase 9-③ 신규) ──
     yahoo_by_date = _backfill_yahoo_for_dates(missing_dates)
+    yahoo_series = {
+        item["keyword"]: item["ticker"] for item in MARKET_TICKERS}
 
     # ── ③ 일별 통합 저장 (FRED + Yahoo 합산) ──
     # save_indicators(date, fred_data, yahoo_data, fg_data)
     # yahoo_data 형태: {keyword: {"price": value}} 또는 {keyword: value}
     saved = 0
+    errors = []
     for d in missing_dates:
         fred_d = fred_by_date.get(d, {})
         yh_d_raw = yahoo_by_date.get(d, {})
@@ -344,10 +451,37 @@ def _backfill_missing_days(missing_dates: list[str]) -> int:
         if not fred_d and not yh_d:
             continue
         try:
-            _save(d, fred_d, yh_d, {})
+            lineage = {
+                keyword: {
+                    "source": "fred",
+                    "source_series": fred_series.get(keyword),
+                    "observation_date": d,
+                    "fetch_status": "ok",
+                }
+                for keyword in fred_d
+            }
+            lineage.update({
+                keyword: {
+                    "source": "yahoo",
+                    "source_series": yahoo_series.get(keyword),
+                    "observation_date": d,
+                    "fetch_status": "ok",
+                }
+                for keyword in yh_d
+            })
+            _save(
+                d,
+                fred_d,
+                yh_d,
+                {},
+                lineage=lineage if run_id else None,
+                run_id=run_id,
+                retrieved_at=retrieved_at,
+            )
             saved += 1
         except Exception as e:
             print(f"  ❌ {d} 저장 실패: {e}")
+            errors.append(f"{d}: {e}")
 
     print(f"  ✅ 시장 지표 백필: {saved}/{len(missing_dates)}일 "
           f"(FRED {len(fred_by_date)}일 / Yahoo {len(yahoo_by_date)}일)")
@@ -365,8 +499,12 @@ def _backfill_missing_days(missing_dates: list[str]) -> int:
                   f"skipped={res['skipped']} errors={res['errors']}")
         except Exception as _e:
             print(f"  ⚠️ period_snapshot 회고 실패: {_e}")
+            errors.append(f"period_snapshot: {_e}")
 
     print(f"  ℹ️ portfolio_etf/regime_log 회고는 미지원 (오늘 시점만 갱신)")
+    if errors:
+        raise RuntimeError(
+            f"backfill partial failure(saved={saved}): " + "; ".join(errors))
     return saved
 
 
@@ -397,6 +535,123 @@ def _monthly_change_pct(con, keyword: str, current_val: float, months: int,
     return round((current_val / row[0] - 1) * 100, 2)
 
 
+def _build_indicator_lineage(
+    today: str,
+    fred_meta: dict,
+    yahoo_data: dict,
+    portfolio_data: dict,
+    fg_data: dict,
+    saved_keywords: set[str],
+) -> dict:
+    """오늘 materialization 행의 source/관측일/파생 입력을 정직하게 구성한다."""
+    lineage = {key: dict(value) for key, value in fred_meta.items()}
+
+    for keyword, value in yahoo_data.items():
+        if isinstance(value, dict) and isinstance(value.get("_lineage"), dict):
+            lineage[keyword] = dict(value["_lineage"])
+
+    # portfolio 가격에서 계산한 시장 비율의 입력 관측일.
+    for ticker, value in portfolio_data.items():
+        if not isinstance(value, dict) or value.get("price") is None:
+            continue
+        lineage.setdefault(ticker, {
+            "source": "yahoo",
+            "source_series": ticker,
+            "observation_date": value.get("price_asof"),
+            "fetch_status": "ok",
+        })
+
+    if fg_data.get("GRID") is not None:
+        lineage["GRID"] = {
+            "source": "fear_greed",
+            "source_series": "cnn_fear_greed",
+            "observation_date": today,
+            "fetch_status": "ok",
+        }
+    if "SP500_EARNINGS_YIELD" in saved_keywords:
+        # multpl 페이지는 값은 주지만 관측 기준일을 제공하지 않는다. 수집일을
+        # 관측일로 위장하지 않고 degraded/NULL로 남긴다.
+        lineage["SP500_EARNINGS_YIELD"] = {
+            "source": "multpl",
+            "source_series": "sp-500-earnings-yield",
+            "observation_date": None,
+            "fetch_status": "degraded",
+        }
+
+    derived_inputs = {
+        "REAL_RATE": ("real_rate_v1", ["TNX", "T10YIE"]),
+        "ERP": ("erp_v1", ["SP500_EARNINGS_YIELD", "TNX"]),
+        "BUFFETT_INDICATOR": (
+            "buffett_indicator_v1", ["NCBEILQ027S", "GDP"]),
+        "NDX_SPY_RATIO": ("ndx_spy_ratio_v1", ["NDX", "SPY"]),
+        "RSP_SPY_RATIO": ("rsp_spy_ratio_v1", ["RSP", "SPY"]),
+        "RSP_SPY_3M_CHANGE": (
+            "rsp_spy_3m_change_v1", ["RSP_SPY_RATIO"]),
+        "SOXX_SPY_RATIO": ("soxx_spy_ratio_v1", ["SOXX", "SPY"]),
+        "SOXX_SPY_3M_CHANGE": (
+            "soxx_spy_3m_change_v1", ["SOXX_SPY_RATIO"]),
+        "SOXX_SPY_6M_CHANGE": (
+            "soxx_spy_6m_change_v1", ["SOXX_SPY_RATIO"]),
+        "QQQ_SPY_30D_CHANGE": (
+            "qqq_spy_30d_change_v1", ["QQQ", "SPY"]),
+        "VIX_TERM_RATIO": ("vix_term_ratio_v1", ["VIX3M", "VIX"]),
+        "NET_LIQUIDITY": (
+            "net_liquidity_v1", ["FED_WALCL", "FED_TGA", "FED_RRP"]),
+        "INDPRO_YOY": ("fred_yoy_v1", ["INDPRO"]),
+        "RSAFS_YOY": ("fred_yoy_v1", ["RSAFS"]),
+        "WAGE_YOY": ("fred_yoy_v1", ["AVG_HOURLY_EARN"]),
+        "NFP_3M_CHG": ("fred_delta_3m_v1", ["NONFARM_PAYROLL"]),
+        "PCE_YOY": ("fred_yoy_v1", ["PCE"]),
+        "PPIACO_YOY": ("fred_yoy_v1", ["PPIACO"]),
+        "CPI_YOY": ("fred_yoy_v1", ["CPI_HEADLINE"]),
+        "CORE_CPI_YOY": ("fred_yoy_v1", ["CPI_CORE"]),
+        "M2_YOY": ("fred_yoy_v1", ["M2SL"]),
+        "M2_6M_ANN": ("fred_6m_annualized_v1", ["M2SL"]),
+        "M2_YOY_IMPULSE_3M": (
+            "fred_yoy_impulse_3m_v1", ["M2SL"]),
+        "CAPEX_INFO_EQUIP_SW_YOY": (
+            "fred_yoy_quarterly_v1", ["CAPEX_INFO_EQUIP_SW"]),
+        "CAPEX_INFO_EQUIP_SW_QOQ_ANN": (
+            "fred_qoq_annualized_v1", ["CAPEX_INFO_EQUIP_SW"]),
+        "COPPER_GOLD_3M_CHG": (
+            "copper_gold_3m_change_v1", ["COPPER_GOLD_RATIO"]),
+        "QQQ_MDD_3Y": ("qqq_mdd_3y_v1", ["QQQ"]),
+        "QQQ_VOL_Z": ("qqq_volume_robust_z_v1", ["QQQ"]),
+        "QQQ_RV20": ("qqq_realized_vol_20d_v1", ["QQQ"]),
+    }
+    for keyword, (version, inputs) in derived_inputs.items():
+        if keyword not in saved_keywords or keyword in lineage:
+            continue
+        dates = [
+            lineage.get(source, {}).get("observation_date")
+            for source in inputs
+            if lineage.get(source, {}).get("observation_date")
+        ]
+        input_degraded = any(
+            lineage.get(source, {}).get("fetch_status") != "ok"
+            for source in inputs
+        )
+        lineage[keyword] = {
+            "source": "derived",
+            "source_series": "+".join(inputs),
+            "observation_date": min(dates) if dates else None,
+            "fetch_status": (
+                "degraded" if input_degraded or not dates else "ok"),
+            "derivation_version": version,
+            "inputs_json": inputs,
+        }
+
+    # 저장됐지만 아직 출처 레지스트리에 없는 값은 오늘 날짜로 꾸미지 않는다.
+    for keyword in saved_keywords:
+        lineage.setdefault(keyword, {
+            "source": "unknown",
+            "source_series": None,
+            "observation_date": None,
+            "fetch_status": "degraded",
+        })
+    return lineage
+
+
 def _execute_collect(
     save_to_db: bool,
     today: str,
@@ -405,7 +660,7 @@ def _execute_collect(
 ) -> dict:
     _cr = CollectResult()
     try:
-        return _collect_all_body(save_to_db, today, _cr)
+        return _collect_all_body(save_to_db, today, _cr, identity)
     except CollectionFatalError as e:
         if not any(s.status == "failed" and s.critical for s in _cr.stages):
             _cr.stages.append(StageResult("fatal", "failed", True, 0, str(e)))
@@ -417,7 +672,8 @@ def _execute_collect(
     finally:
         if save_to_db:
             _write_run_log(
-                today, _cr, started_at=started_at, identity=identity)
+                today, _cr, started_at=started_at, identity=identity,
+                persist_db=True)
             from database import record_writer_stamp
             record_writer_stamp()
 
@@ -472,7 +728,7 @@ def collect_all(
             return _execute_collect(True, today, started, identity)
     except CollectionAlreadyRunning as exc:
         rejected = CollectResult([
-            StageResult("lease", "skipped", True, 0, str(exc))])
+            StageResult("lease", "failed", True, 0, str(exc))])
         identity = CollectRunIdentity(
             **base_identity, lease_status="rejected")
         _write_run_log(
@@ -506,21 +762,42 @@ def collect_all(
         raise CollectionFatalError(f"수집 lease 실패: {exc}") from exc
 
 
-def _collect_all_body(save_to_db: bool, today: str, _cr: "CollectResult") -> dict:
+def _collect_all_body(
+    save_to_db: bool,
+    today: str,
+    _cr: "CollectResult",
+    identity: CollectRunIdentity,
+) -> dict:
     """collect_all 본문 — today/_cr 는 래퍼가 주입(항상 run log 보장)."""
     kst = pytz.timezone(TIMEZONE)
+    _retrieved_at = datetime.now(kst).isoformat(timespec="seconds")
 
     # ── 0-A. (v2026.05.01) PC 비가동 갭 자동 백필 ──
     if save_to_db:
+        # Phase 32 감사: backfill도 DB write다. 기존에는 백필이 섹션 7 백업보다
+        # 먼저 실행될 수 있어 "첫 쓰기 전 백업" 계약을 우회했다.
+        _backup_db(today)
         try:
             missing = _detect_missing_business_days()
             if missing:
-                _backfill_missing_days(missing)
+                _backfilled = _backfill_missing_days(
+                    missing,
+                    run_id=identity.run_id,
+                    retrieved_at=_retrieved_at,
+                )
+            else:
+                _backfilled = 0
+            _cr.record(
+                "backfill", "ok", critical=False,
+                rows_written=_backfilled,
+            )
         except Exception as _gap_e:
             print(f"  [auto-backfill] 예외: {_gap_e}")
+            _cr.record(
+                "backfill", "degraded", critical=False, error=str(_gap_e))
 
     # ── 0. 수집 대상 티커 동적 결정 ──────────────────────────────
-    from config import PORTFOLIO_TICKERS
+    from config import FRED_INDICATORS, MARKET_TICKERS, PORTFOLIO_TICKERS
     base_tickers   = [p["ticker"] for p in PORTFOLIO_TICKERS]
     active_tickers = get_active_tickers()
     target_tickers = list(set(base_tickers + active_tickers))
@@ -532,10 +809,23 @@ def _collect_all_body(save_to_db: bool, today: str, _cr: "CollectResult") -> dic
     print(f"{'═'*60}")
 
     # ── 1. FRED 지표 수집 ────────────────────────
-    fred_data = fred_fetch_all()
+    fred_data, fred_meta = fred_fetch_all()
+    _fred_expected = {item["keyword"] for item in FRED_INDICATORS}
+    _fred_available = {
+        key for key in _fred_expected if fred_data.get(key) is not None}
+    _cr.assess_fetch(
+        "fetch_fred", _fred_expected, _fred_available, critical=True)
 
     # ── 2. Yahoo 시장 지표 수집 ──────────────────
     yahoo_data = fetch_market()
+    _yahoo_expected = {item["keyword"] for item in MARKET_TICKERS}
+    _yahoo_available = {
+        key for key in _yahoo_expected
+        if isinstance(yahoo_data.get(key), dict)
+        and yahoo_data[key].get("price") is not None
+    }
+    _cr.assess_fetch(
+        "fetch_yahoo_market", _yahoo_expected, _yahoo_available, critical=True)
 
     # REAL_RATE = TNX - T10YIE (실질금리)
     # TNX는 Yahoo에서, T10YIE는 FRED에서 수집
@@ -548,12 +838,31 @@ def _collect_all_body(save_to_db: bool, today: str, _cr: "CollectResult") -> dic
 
     # ── 3. 포트폴리오 ETF 분석 ───────────────────
     portfolio_data = fetch_portfolio(tickers=target_tickers)
+    _portfolio_expected = set(target_tickers)
+    _portfolio_available = {
+        key for key in _portfolio_expected
+        if isinstance(portfolio_data.get(key), dict)
+        and portfolio_data[key].get("price") is not None
+    }
+    _cr.assess_fetch(
+        "fetch_portfolio", _portfolio_expected, _portfolio_available,
+        critical=True)
 
     # ── 4. CBOE 풋콜·SKEW 수집 ───────────────────
     cboe_data = cboe_fetch_all()
+    _cboe_expected = {"SKEW", "PC_EQUITY"}
+    _cboe_available = {
+        key for key in _cboe_expected if cboe_data.get(key) is not None}
+    _cr.assess_fetch(
+        "fetch_cboe", _cboe_expected, _cboe_available, critical=False)
 
     # ── 5. Fear & Greed 수집 ─────────────────────
     fg_data = fg_fetch_all()
+    _cr.assess_fetch(
+        "fetch_fear_greed", {"GRID"},
+        {"GRID"} if fg_data.get("GRID") is not None else set(),
+        critical=False,
+    )
 
     # ── 5-B. (v2026.05.01 옵션 C) multpl S&P 500 Earnings Yield 크롤링 ──
     try:
@@ -673,7 +982,22 @@ def _collect_all_body(save_to_db: bool, today: str, _cr: "CollectResult") -> dic
             ago_v = ratios[dates_sorted[-30]]
             if ago_v > 0:
                 qqq_spy_30d = round((cur_v - ago_v) / ago_v * 100, 2)
-                yahoo_data["QQQ_SPY_30D_CHANGE"] = {"price": qqq_spy_30d, "daily": None}
+                yahoo_data["QQQ_SPY_30D_CHANGE"] = {
+                    "price": qqq_spy_30d,
+                    "daily": None,
+                    "_lineage": {
+                        "source": "derived",
+                        "source_series": "portfolio_etf:QQQ/SPY",
+                        # 계산은 오늘 fetch가 아니라 아직 저장 전인 DB 최신행까지 사용.
+                        "observation_date": dates_sorted[-1],
+                        "fetch_status": "ok",
+                        "derivation_version": "qqq_spy_30d_change_v1",
+                        "inputs_json": json.dumps(
+                            ["portfolio_etf:QQQ", "portfolio_etf:SPY"],
+                            ensure_ascii=False,
+                        ),
+                    },
+                }
                 print(f"  QQQ/SPY 30d 비율 변화율: {qqq_spy_30d:+.2f}%")
     except Exception as _e_qs:
         print(f"  [QQQ_SPY_30D_CHANGE] 계산 실패: {_e_qs}")
@@ -714,6 +1038,7 @@ def _collect_all_body(save_to_db: bool, today: str, _cr: "CollectResult") -> dic
     # FRED 관측일 기준 이력도 backfill → cycle_phase(18-③) 월간 추세 즉시 가용
     # (DB 축적 대기 불필요). 멱등 UPSERT — 섹션 7에서 저장.
     cycle_history_rows = []   # [(obs_date, keyword, value)]
+    _series_of = {}
     try:
         from collectors.fred import (
             fetch_observations, yoy_series,
@@ -872,11 +1197,57 @@ def _collect_all_body(save_to_db: bool, today: str, _cr: "CollectResult") -> dic
     if save_to_db:
         print(f"\n{'─'*40}")
         print("[DB 저장 시작]")
-        _backup_db(today)            # G-2a: 첫 쓰기 전 안전 백업 + 무결성 점검
+        # 백업은 backfill 포함 첫 쓰기보다 앞선 섹션 0-A에서 이미 완료.
         # _cr 은 래퍼(collect_all)가 주입 — 항상 run log 보장(N4)
         # S1: critical 저장이 0행이면 실패(거짓 성공 차단)
+        _saved_keywords = {
+            key for key, value in fred_data.items() if value is not None}
+        _saved_keywords.update(
+            key for key, value in yahoo_data.items()
+            if (
+                isinstance(value, dict) and value.get("price") is not None
+            ) or (
+                not isinstance(value, dict) and value is not None
+            )
+        )
+        if fg_data.get("GRID") is not None:
+            _saved_keywords.add("GRID")
+        _lineage = _build_indicator_lineage(
+            today,
+            fred_meta,
+            yahoo_data,
+            portfolio_data,
+            fg_data,
+            _saved_keywords,
+        )
+        _unknown_lineage = sorted(
+            key for key in _saved_keywords
+            if _lineage.get(key, {}).get("source") == "unknown")
+        _cr.record(
+            "indicator_lineage",
+            "degraded" if _unknown_lineage else "ok",
+            critical=False,
+            rows_written=len(_lineage),
+            error=(
+                "source_unknown=" + ",".join(_unknown_lineage)
+                if _unknown_lineage else None),
+        )
+        _cr.source_asof.update({
+            key: str(meta["observation_date"])[:10]
+            for key, meta in _lineage.items()
+            if key in _saved_keywords and meta.get("observation_date")
+        })
+
         def _save_ind():
-            n = save_indicators(today, fred_data, yahoo_data, fg_data)
+            n = save_indicators(
+                today,
+                fred_data,
+                yahoo_data,
+                fg_data,
+                lineage=_lineage,
+                run_id=identity.run_id,
+                retrieved_at=_retrieved_at,
+            )
             if not n:
                 raise RuntimeError("indicators 0행 저장 — 수집 실패")
             return n
@@ -888,14 +1259,40 @@ def _collect_all_body(save_to_db: bool, today: str, _cr: "CollectResult") -> dic
         def _save_cycle_history():
             if not cycle_history_rows:
                 return 0
-            con = get_connection()
-            try:
-                con.executemany(
-                    "INSERT OR REPLACE INTO market_indicators (date, keyword, value) "
-                    "VALUES (?, ?, ?)", cycle_history_rows)
-                con.commit()
-            finally:
-                con.close()
+            _derived_sources = {
+                "INDPRO_YOY": "INDPRO",
+                "RSAFS_YOY": "RSAFS",
+                "WAGE_YOY": "AVG_HOURLY_EARN",
+                "NFP_3M_CHG": "NONFARM_PAYROLL",
+                "PCE_YOY": "PCE",
+                "PPIACO_YOY": "PPIACO",
+                "CPI_YOY": "CPI_HEADLINE",
+                "CORE_CPI_YOY": "CPI_CORE",
+                "M2_YOY": "M2SL",
+                "CAPEX_INFO_EQUIP_SW_YOY": "CAPEX_INFO_EQUIP_SW",
+            }
+            _history_lineage = {}
+            for _date, _keyword, _value in cycle_history_rows:
+                _source_keyword = _derived_sources.get(_keyword, _keyword)
+                _history_lineage[(_date, _keyword)] = {
+                    "source": (
+                        "derived" if _keyword in _derived_sources else "fred"),
+                    "source_series": _series_of.get(_source_keyword),
+                    "observation_date": _date,
+                    "fetch_status": "ok",
+                    "derivation_version": (
+                        "fred_observation_history_v1"
+                        if _keyword in _derived_sources else None),
+                    "inputs_json": (
+                        [_source_keyword]
+                        if _keyword in _derived_sources else None),
+                }
+            save_market_indicator_rows(
+                cycle_history_rows,
+                lineage=_history_lineage,
+                run_id=identity.run_id,
+                retrieved_at=_retrieved_at,
+            )
             print(f"✅ Phase18 관측 이력 backfill: {len(cycle_history_rows)}행")
             return len(cycle_history_rows)
         _cr.run("cycle_history", critical=False, fn=_save_cycle_history)
@@ -916,14 +1313,21 @@ def _collect_all_body(save_to_db: bool, today: str, _cr: "CollectResult") -> dic
                     _mi_rows.append((today, _pck, cboe_data[_pck]))
             if not _mi_rows:
                 return 0
-            con = get_connection()
-            try:
-                con.executemany(
-                    "INSERT OR REPLACE INTO market_indicators (date, keyword, value) "
-                    "VALUES (?, ?, ?)", _mi_rows)
-                con.commit()
-            finally:
-                con.close()
+            _aux_lineage = {
+                (today, keyword): {
+                    "source": "cboe",
+                    "source_series": keyword,
+                    "observation_date": today,
+                    "fetch_status": "ok",
+                }
+                for _date, keyword, _value in _mi_rows
+            }
+            save_market_indicator_rows(
+                _mi_rows,
+                lineage=_aux_lineage,
+                run_id=identity.run_id,
+                retrieved_at=_retrieved_at,
+            )
             return len(_mi_rows)
         _aux = _cr.run("market_indicators_aux", critical=False, fn=_save_mi_aux)
         _aux_ok = (_aux.status == "ok")
@@ -934,22 +1338,26 @@ def _collect_all_body(save_to_db: bool, today: str, _cr: "CollectResult") -> dic
                 raise RuntimeError("portfolio_etf 0행 저장 — 수집 실패")
             return n
         _etf = _cr.run("portfolio_etf", critical=True, fn=_save_etf)
-        save_put_call(today, cboe_data)         # optional — 기존 swallow 유지
+        _cr.run(
+            "put_call_history", critical=False,
+            fn=lambda: save_put_call(today, cboe_data),
+        )
         _cr.run("qqq_sma", critical=False,
                 fn=lambda: save_qqq_sma(today, sma_data))
         _etf_ok = (_etf.status == "ok")
         print("[DB 저장 완료]" if _cr.ok else "[DB 저장 일부 실패]")
 
         # ── v4.8 Phase 8-⑥ 4분면 좌표 일별 스냅샷 자동 저장 ──
-        try:
+        def _do_period_snapshot():
             from analyzers.period_analytics import (
                 generate_daily_snapshot, ensure_first_of_month_snapshot,
             )
             generate_daily_snapshot(today, verbose=True)
             # (v2026.05.01) 매월 1일 누락 보강 — PC 1일 비가동 시 회고 생성
             ensure_first_of_month_snapshot(verbose=True)
-        except Exception as _e:
-            print(f"  ⚠️ period_snapshot 저장 중 예외 발생: {_e}")
+            return 1
+        _cr.run(
+            "period_snapshot", critical=False, fn=_do_period_snapshot)
 
         # ── v2026.05.01 Phase 10-B 함대 상태 자동 스냅샷 ──
         # trades 역산 + portfolio_etf 가격 → portfolio_daily_state 일별 INSERT
@@ -1033,7 +1441,7 @@ def _collect_all_body(save_to_db: bool, today: str, _cr: "CollectResult") -> dic
 
         # ── v2026.05.01 Phase 9-③ 누적 문서 자동 재생성 ──
         # period_document(주/월/분기/연간) 자동 갱신
-        try:
+        def _do_period_documents():
             from analyzers.snapshot_engine import rebuild_recent
             print(f"\n[Phase 9-③ 누적 문서 재생성]")
             out = rebuild_recent(weeks=2, months=2, quarters=1, yearly=True,
@@ -1042,15 +1450,16 @@ def _collect_all_body(save_to_db: bool, today: str, _cr: "CollectResult") -> dic
             print(f"  ✅ 누적 문서 재생성 완료: 총 {total}건 "
                   f"(W{len(out['weekly'])}/M{len(out['monthly'])}"
                   f"/Q{len(out['quarterly'])}/Y{len(out['yearly'])})")
-        except Exception as _e:
-            print(f"  ⚠️ 누적 문서 재생성 실패: {_e}")
+            return total
+        _cr.run(
+            "period_documents", critical=False, fn=_do_period_documents)
 
-        # G: 최종 성공/실패 판정(critical failed/skipped → 비정상).
+        # G: 최종 성공/실패 판정(critical failed → 비정상).
         # N4: run log 는 래퍼(collect_all)의 finally 가 항상 기록(여기선 생략).
         collect_ok = _cr.ok
         if not collect_ok:
             _bad = [f"{s.name}({s.status})" for s in _cr.stages
-                    if s.critical and s.status in ("failed", "skipped")]
+                    if s.critical and s.status == "failed"]
             print(f"\n⚠️ critical 단계 실패/skip: {_bad}")
     else:
         print("\n[--dry 모드: DB 저장 생략]")
@@ -1059,10 +1468,16 @@ def _collect_all_body(save_to_db: bool, today: str, _cr: "CollectResult") -> dic
 
     # ── 9. CSV 자동 내보내기 ──────────────────────
     if save_to_db:
-        _export_csv(today)
+        _cr.run("csv_export", critical=False, fn=lambda: _export_csv(today))
 
     print(f"\n{'═'*60}")
-    print("수집 완료" if collect_ok else "수집 완료 — ⚠️ critical 단계 실패(비정상 종료)")
+    if not collect_ok:
+        _finish_label = "수집 완료 — ⚠️ critical 단계 실패(비정상 종료)"
+    elif _cr.status == "degraded":
+        _finish_label = "수집 완료 — ⚠️ 일부 소스/선택 단계 degraded"
+    else:
+        _finish_label = "수집 완료"
+    print(_finish_label)
     print(f"{'═'*60}")
 
     # 전체 수집 결과를 하나로 합쳐서 반환
@@ -1075,6 +1490,7 @@ def _collect_all_body(save_to_db: bool, today: str, _cr: "CollectResult") -> dic
         "fg":         fg_data,
         "sma":        sma_data,
         "collect_ok": collect_ok,        # G: critical 성공 여부(exit code 근거)
+        "collect_status": _cr.status,    # Phase 32: ok/degraded/failed
     }
 
 
