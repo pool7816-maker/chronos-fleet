@@ -1,6 +1,6 @@
 # 크로노스 함대 — 남은 작업
 
-> 최종 갱신: 2026-07-28 / 통합 검증: **758 passed / 17 deselected**
+> 최종 갱신: 2026-07-28 / 통합 검증: **769 passed / 17 deselected**
 
 ## 현재 우선순위
 
@@ -16,6 +16,9 @@
 - Phase 31-G health 신호대잡음 정비: 완료
 - Phase 32 lineage·수집 3상태·공용 DB migration 3: 완료
 - 위기유형 CNC: 직교율 86.3%이나 2022 DoD 실패 → 카드·격발 승격 **기각**
+- Phase 33 DHH: 하방 베타·적중률 재설계와 독립 에피소드 OOS 반증 완료.
+  OOS 커버리지 33.3%, IMPAIRED 0건, 기존 상관 대비 증분 미입증 → 생산 승격
+  **기각**, 연구 코드만 보존
 - GitHub 병렬 이력 통합: 전체 회귀 통과 후 master 동기화
 - 위험 임시 파일: `logs/quarantine`으로 격리·실행 차단 완료
 - 로컬·GitHub·Google Drive 인수인계서: 3자 검사·원자 미러 도구와 기본
