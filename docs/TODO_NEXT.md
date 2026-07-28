@@ -4,10 +4,15 @@
 
 ## 현재 우선순위
 
-1. 다음 09:00/15:00 자동 수집에서 `MOVE`, `VIX3M` 원천 회복 여부 확인
+1. **Phase 34 자산 역할·증분가치·중복성 감사 Stage A/B**
+   - 설계: `docs/PHASE34_ASSET_ROLE_AUDIT_DESIGN.md`
+   - 공통 순수 엔진 후 QLD → KMLM/CTA → SGOV 순서로 사전등록 실측
+   - RSSB/RSSY/GDE는 짧은 이력 때문에 `PRELIMINARY` 이상 판정 금지
+   - config/DB/수집기/UI/매매 룰은 생산 승격 전 변경 금지
+2. 다음 09:00/15:00 자동 수집에서 `MOVE`, `VIX3M` 원천 회복 여부 확인
    - 최신 운영 run은 두 키만 `degraded`, exit 0
    - 회복되면 별도 코드 수정 없이 `collection_run`이 `ok`로 전환
-2. 선택 검증: Claude/Gemini 웹 검색을 각각 1회 실호출해 출처 각주 확인
+3. 선택 검증: Claude/Gemini 웹 검색을 각각 1회 실호출해 출처 각주 확인
    - 실패 시 오류가 제시하는 정확한 도구 버전만 레지스트리에서 정정
 
 ## 완료·종결
