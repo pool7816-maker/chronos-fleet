@@ -124,6 +124,63 @@ def linear_exposure(y: pd.Series, x: pd.Series) -> dict[str, float | None]:
     return {"n": len(pair), "alpha_daily": alpha, "beta": beta, "corr": corr}
 
 
+def multiple_exposure(
+    y: pd.Series,
+    factors: Mapping[str, pd.Series],
+) -> dict[str, Any]:
+    """절편을 포함한 다요인 OLS와 잔차 진단을 반환한다."""
+    frame = pd.concat({"y": y, **dict(factors)}, axis=1, join="inner").dropna()
+    factor_names = list(factors)
+    if len(frame) < len(factor_names) + 2 or not factor_names:
+        return {
+            "n": len(frame),
+            "alpha_daily": None,
+            "betas": {name: None for name in factor_names},
+            "r_squared": None,
+            "alpha_annual": None,
+            "residual_return_annual": None,
+            "residual_volatility_annual": None,
+        }
+
+    design = np.column_stack(
+        [np.ones(len(frame)), *(frame[name].to_numpy() for name in factor_names)]
+    )
+    target = frame["y"].to_numpy()
+    coefficients, _, rank, _ = np.linalg.lstsq(design, target, rcond=None)
+    if rank < design.shape[1] or not np.isfinite(coefficients).all():
+        return {
+            "n": len(frame),
+            "alpha_daily": None,
+            "betas": {name: None for name in factor_names},
+            "r_squared": None,
+            "alpha_annual": None,
+            "residual_return_annual": None,
+            "residual_volatility_annual": None,
+        }
+
+    fitted = design @ coefficients
+    residual = target - fitted
+    total_sum = float(np.square(target - target.mean()).sum())
+    residual_sum = float(np.square(residual).sum())
+    r_squared = (
+        1.0 - residual_sum / total_sum
+        if total_sum > 0 and np.isfinite(total_sum)
+        else None
+    )
+    return {
+        "n": len(frame),
+        "alpha_daily": float(coefficients[0]),
+        "betas": {
+            name: float(coefficients[index + 1])
+            for index, name in enumerate(factor_names)
+        },
+        "r_squared": float(r_squared) if r_squared is not None else None,
+        "alpha_annual": float(coefficients[0] * 252.0),
+        "residual_return_annual": float(np.mean(residual) * 252.0),
+        "residual_volatility_annual": float(np.std(residual, ddof=1) * np.sqrt(252.0)),
+    }
+
+
 def non_overlapping_up_capture(
     qld_returns: pd.Series,
     qqq_returns: pd.Series,
@@ -421,6 +478,388 @@ def qld_role_audit(
         },
         "research_only": True,
     }
+
+
+def _relative_block_metrics(
+    asset_returns: pd.Series,
+    benchmark_returns: pd.Series,
+    block_days: int = TRAILING_THREE_YEAR_DAYS,
+) -> dict[str, Any]:
+    """비중첩 블록별 상대 CAGR과 MDD 차이를 계산한다."""
+    pair = pd.concat(
+        {"asset": asset_returns, "benchmark": benchmark_returns},
+        axis=1,
+        join="inner",
+    ).dropna()
+    blocks: list[dict[str, Any]] = []
+    for block_index in range(len(pair) // block_days):
+        window = pair.iloc[
+            block_index * block_days:(block_index + 1) * block_days
+        ]
+        asset = performance_metrics(window["asset"])
+        benchmark = performance_metrics(window["benchmark"])
+        excess_cagr = (
+            float(asset["cagr"] - benchmark["cagr"])
+            if asset["cagr"] is not None and benchmark["cagr"] is not None
+            else None
+        )
+        mdd_difference = (
+            float(asset["mdd"] - benchmark["mdd"])
+            if asset["mdd"] is not None and benchmark["mdd"] is not None
+            else None
+        )
+        fail_candidate = bool(
+            excess_cagr is not None
+            and excess_cagr < -0.03
+            and mdd_difference is not None
+            and mdd_difference <= -0.05
+        )
+        blocks.append({
+            "block": block_index + 1,
+            "start": window.index[0].strftime("%Y-%m-%d"),
+            "end": window.index[-1].strftime("%Y-%m-%d"),
+            "n": len(window),
+            "asset_cagr": asset["cagr"],
+            "benchmark_cagr": benchmark["cagr"],
+            "excess_cagr": excess_cagr,
+            "asset_mdd": asset["mdd"],
+            "benchmark_mdd": benchmark["mdd"],
+            "mdd_difference": mdd_difference,
+            "fail_candidate": fail_candidate,
+        })
+    consecutive_fail = any(
+        left["fail_candidate"] and right["fail_candidate"]
+        for left, right in zip(blocks, blocks[1:])
+    )
+    return {
+        "block_days": block_days,
+        "blocks_available": len(blocks),
+        "blocks": blocks,
+        "two_consecutive_fail_blocks": consecutive_fail,
+    }
+
+
+def _avuv_segment_metrics(returns: pd.DataFrame) -> dict[str, Any]:
+    small_value_spread = returns["IWN"] - returns["SPY"]
+    exposure = multiple_exposure(
+        returns["AVUV"],
+        {"SPY": returns["SPY"], "IWN_MINUS_SPY": small_value_spread},
+    )
+    coefficient = exposure["betas"]["IWN_MINUS_SPY"]
+    return {
+        "n": len(returns),
+        "start": returns.index[0].strftime("%Y-%m-%d"),
+        "end": returns.index[-1].strftime("%Y-%m-%d"),
+        "exposure": exposure,
+        "small_value_incremental_beta": coefficient,
+        "positive_incremental_exposure": (
+            coefficient is not None and coefficient > 0.0
+        ),
+        "corr_to_iwn": float(returns["AVUV"].corr(returns["IWN"])),
+        "corr_to_spy": float(returns["AVUV"].corr(returns["SPY"])),
+    }
+
+
+def avuv_role_audit(
+    avuv_prices: Any,
+    iwn_prices: Any,
+    spy_prices: Any,
+) -> dict[str, Any]:
+    """Phase 34 §7.7 AVUV 소형가치 benchmark proxy 역할 감사."""
+    prices = align_prices({
+        "AVUV": avuv_prices,
+        "IWN": iwn_prices,
+        "SPY": spy_prices,
+    })
+    returns = adjusted_returns(prices)
+    base = {
+        "ticker": "AVUV",
+        "strategy_version": "small_value_proxy_v1",
+        "asof": prices.index[-1].strftime("%Y-%m-%d") if len(prices) else None,
+        "research_only": True,
+    }
+    if len(returns) < LONG_ROLE_MIN_DAYS:
+        return {
+            **base,
+            "evidence_quality": "INSUFFICIENT",
+            "role_fidelity": "INSUFFICIENT",
+            "final_state": "INSUFFICIENT",
+            "reasons": [
+                f"paired_returns={len(returns)} < {LONG_ROLE_MIN_DAYS}"
+            ],
+            "metrics": {},
+            "relative_blocks": {},
+            "guardrails": {
+                "iwn_is_proxy_not_exact_index": True,
+                "crisis_hedge_role_not_tested": True,
+            },
+        }
+
+    dev, oos = chronological_split(returns)
+    enough = len(dev) >= FIDELITY_MIN_DAYS and len(oos) >= OOS_MIN_DAYS
+    full_metrics = _avuv_segment_metrics(returns)
+    dev_metrics = _avuv_segment_metrics(dev)
+    oos_metrics = _avuv_segment_metrics(oos) if len(oos) else None
+    relative = _relative_block_metrics(returns["AVUV"], returns["IWN"])
+    reasons: list[str] = []
+
+    if not enough:
+        evidence = "PRELIMINARY"
+        fidelity = "PRELIMINARY"
+        final_state = "PRELIMINARY"
+        reasons.append(
+            f"dev={len(dev)}, oos={len(oos)}; "
+            f"need dev>={FIDELITY_MIN_DAYS}, oos>={OOS_MIN_DAYS}"
+        )
+    else:
+        evidence = "SUFFICIENT"
+        dev_positive = bool(dev_metrics["positive_incremental_exposure"])
+        oos_positive = bool(
+            oos_metrics and oos_metrics["positive_incremental_exposure"]
+        )
+        exposure_fail = not dev_positive and not oos_positive
+        relative_fail = bool(relative["two_consecutive_fail_blocks"])
+        if exposure_fail or relative_fail:
+            fidelity, final_state = "FAIL", "ROLE_FAIL"
+        elif dev_positive and oos_positive:
+            fidelity, final_state = "PASS", "ROLE_OK"
+        else:
+            fidelity, final_state = "WATCH", "WATCH"
+        if exposure_fail:
+            reasons.append(
+                "development and oos small-value incremental beta are non-positive"
+            )
+        elif dev_positive != oos_positive:
+            reasons.append(
+                "small-value incremental beta sign differs between development and oos"
+            )
+        if relative_fail:
+            reasons.append(
+                "two consecutive 3y blocks have excess CAGR<-3pp and MDD<=-5pp"
+            )
+
+    return {
+        **base,
+        "evidence_quality": evidence,
+        "role_fidelity": fidelity,
+        "final_state": final_state,
+        "reasons": reasons,
+        "metrics": {
+            "full": full_metrics,
+            "development": dev_metrics,
+            "oos": oos_metrics,
+        },
+        "relative_blocks": relative,
+        "guardrails": {
+            "iwn_is_proxy_not_exact_index": True,
+            "three_year_underperformance_alone_is_not_failure": True,
+            "crisis_hedge_role_not_tested": True,
+            "tax_and_factor_cycle_out_of_scope": True,
+        },
+    }
+
+
+def _preliminary_role_result(
+    *,
+    ticker: str,
+    strategy_version: str,
+    prices: pd.DataFrame,
+    returns: pd.DataFrame,
+    segment_builder,
+    guardrails: Mapping[str, Any],
+) -> dict[str, Any]:
+    """젊은 ETF의 수치를 보존하되 확정 상태 승격을 막는다."""
+    base = {
+        "ticker": ticker,
+        "strategy_version": strategy_version,
+        "asof": prices.index[-1].strftime("%Y-%m-%d") if len(prices) else None,
+        "research_only": True,
+    }
+    if len(returns) < FIDELITY_MIN_DAYS:
+        return {
+            **base,
+            "evidence_quality": "INSUFFICIENT",
+            "role_fidelity": "INSUFFICIENT",
+            "final_state": "INSUFFICIENT",
+            "reasons": [f"paired_returns={len(returns)} < {FIDELITY_MIN_DAYS}"],
+            "metrics": {},
+            "guardrails": dict(guardrails),
+        }
+    dev, oos = chronological_split(returns)
+    return {
+        **base,
+        "evidence_quality": "PRELIMINARY",
+        "role_fidelity": "PRELIMINARY",
+        "final_state": "PRELIMINARY",
+        "reasons": [
+            f"actual_history={len(returns)}; final long-role verdict prohibited",
+            f"dev={len(dev)}, oos={len(oos)}",
+        ],
+        "metrics": {
+            "full": segment_builder(returns),
+            "development": segment_builder(dev),
+            "oos": segment_builder(oos) if len(oos) else None,
+        },
+        "guardrails": dict(guardrails),
+    }
+
+
+def _rssb_segment_metrics(returns: pd.DataFrame) -> dict[str, Any]:
+    treasury_proxy = 0.5 * returns["IEF"] + 0.5 * returns["TLT"]
+    exposure = multiple_exposure(
+        returns["RSSB"],
+        {"VT": returns["VT"], "TREASURY_PROXY": treasury_proxy},
+    )
+    return {
+        "n": len(returns),
+        "start": returns.index[0].strftime("%Y-%m-%d"),
+        "end": returns.index[-1].strftime("%Y-%m-%d"),
+        "exposure": exposure,
+        "equity_beta": exposure["betas"]["VT"],
+        "treasury_beta": exposure["betas"]["TREASURY_PROXY"],
+        "observed_beta_checks": {
+            "equity_beta_0.70_1.30": (
+                exposure["betas"]["VT"] is not None
+                and 0.70 <= exposure["betas"]["VT"] <= 1.30
+            ),
+            "treasury_beta_0.70_1.30": (
+                exposure["betas"]["TREASURY_PROXY"] is not None
+                and 0.70 <= exposure["betas"]["TREASURY_PROXY"] <= 1.30
+            ),
+        },
+        "proxy_definition": "0.5*IEF_return + 0.5*TLT_return",
+    }
+
+
+def rssb_role_audit(
+    rssb_prices: Any,
+    vt_prices: Any,
+    ief_prices: Any,
+    tlt_prices: Any,
+) -> dict[str, Any]:
+    """RSSB의 글로벌 주식+국채 노출을 예비 감사한다."""
+    prices = align_prices({
+        "RSSB": rssb_prices,
+        "VT": vt_prices,
+        "IEF": ief_prices,
+        "TLT": tlt_prices,
+    })
+    returns = adjusted_returns(prices)
+    return _preliminary_role_result(
+        ticker="RSSB",
+        strategy_version="global_equity_treasury_stack_v1",
+        prices=prices,
+        returns=returns,
+        segment_builder=_rssb_segment_metrics,
+        guardrails={
+            "final_verdict_prohibited": True,
+            "treasury_proxy_is_implementation_proxy": True,
+            "synthetic_is_not_actual_performance": True,
+            "financing_not_separately_observed": True,
+        },
+    )
+
+
+def _rssy_segment_metrics(returns: pd.DataFrame) -> dict[str, Any]:
+    exposure = linear_exposure(returns["RSSY"], returns["SPY"])
+    beta = exposure["beta"]
+    residual = (
+        returns["RSSY"] - float(beta) * returns["SPY"]
+        if beta is not None
+        else pd.Series(dtype=float)
+    )
+    return {
+        "n": len(returns),
+        "start": returns.index[0].strftime("%Y-%m-%d"),
+        "end": returns.index[-1].strftime("%Y-%m-%d"),
+        "spy_exposure": exposure,
+        "equity_beta": beta,
+        "observed_beta_check": beta is not None and 0.80 <= beta <= 1.20,
+        "carry_residual_return_annual": (
+            float(residual.mean() * 252.0) if len(residual) else None
+        ),
+        "carry_residual_volatility_annual": (
+            float(residual.std() * np.sqrt(252.0)) if len(residual) else None
+        ),
+        "carry_residual_correlations": {
+            benchmark: (
+                float(residual.corr(returns[benchmark])) if len(residual) else None
+            )
+            for benchmark in ("SPY", "AGG", "KMLM", "CTA")
+        },
+    }
+
+
+def rssy_role_audit(
+    rssy_prices: Any,
+    spy_prices: Any,
+    agg_prices: Any,
+    kmlm_prices: Any,
+    cta_prices: Any,
+) -> dict[str, Any]:
+    """RSSY의 미국 주식+선물 carry 노출을 예비 감사한다."""
+    prices = align_prices({
+        "RSSY": rssy_prices,
+        "SPY": spy_prices,
+        "AGG": agg_prices,
+        "KMLM": kmlm_prices,
+        "CTA": cta_prices,
+    })
+    returns = adjusted_returns(prices)
+    return _preliminary_role_result(
+        ticker="RSSY",
+        strategy_version="us_equity_futures_yield_stack_v1",
+        prices=prices,
+        returns=returns,
+        segment_builder=_rssy_segment_metrics,
+        guardrails={
+            "final_verdict_prohibited": True,
+            "residual_is_not_pure_carry_index": True,
+            "financing_not_separately_observed": True,
+        },
+    )
+
+
+def _gde_segment_metrics(returns: pd.DataFrame) -> dict[str, Any]:
+    exposure = multiple_exposure(
+        returns["GDE"],
+        {"SPY": returns["SPY"], "GLD": returns["GLD"]},
+    )
+    return {
+        "n": len(returns),
+        "start": returns.index[0].strftime("%Y-%m-%d"),
+        "end": returns.index[-1].strftime("%Y-%m-%d"),
+        "exposure": exposure,
+        "equity_beta": exposure["betas"]["SPY"],
+        "gold_beta": exposure["betas"]["GLD"],
+    }
+
+
+def gde_role_audit(
+    gde_prices: Any,
+    spy_prices: Any,
+    gld_prices: Any,
+) -> dict[str, Any]:
+    """GDE의 주식+금 자본효율 노출을 예비 감사한다."""
+    prices = align_prices({
+        "GDE": gde_prices,
+        "SPY": spy_prices,
+        "GLD": gld_prices,
+    })
+    returns = adjusted_returns(prices)
+    return _preliminary_role_result(
+        ticker="GDE",
+        strategy_version="us_equity_gold_stack_v1",
+        prices=prices,
+        returns=returns,
+        segment_builder=_gde_segment_metrics,
+        guardrails={
+            "final_verdict_prohibited": True,
+            "official_notional_not_used_as_pass_gate": True,
+            "gld_proxy_differs_from_gold_futures": True,
+            "pre_inception_proxy_backfill_prohibited": True,
+        },
+    )
 
 
 def rolling_correlation_summary(

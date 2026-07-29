@@ -10,12 +10,17 @@ from backtest_asset_roles import _write_snapshot
 from analyzers.asset_role_audit import (
     adjusted_returns,
     align_prices,
+    avuv_role_audit,
     chronological_split,
     counterfactual_delta,
+    gde_role_audit,
     monthly_rebalanced_returns,
+    multiple_exposure,
     normalize_price_series,
     performance_metrics,
     qld_role_audit,
+    rssb_role_audit,
+    rssy_role_audit,
     rolling_annualized_volatility,
     rolling_correlation_summary,
     rolling_max_drawdown_summary,
@@ -185,6 +190,116 @@ def test_constant_qqq_returns_cannot_pass_fidelity():
     qld = _price_from_returns(np.zeros(800), name="QLD")
     result = qld_role_audit(qld, qqq)
     assert result["final_state"] != "ROLE_OK"
+
+
+def test_multiple_exposure_recovers_known_factor_betas():
+    rng = np.random.default_rng(3403)
+    idx = pd.bdate_range("2020-01-01", periods=800)
+    first = pd.Series(rng.normal(0, 0.01, len(idx)), index=idx)
+    second = pd.Series(rng.normal(0, 0.006, len(idx)), index=idx)
+    target = 0.8 * first + 1.2 * second + 0.0001
+    result = multiple_exposure(target, {"FIRST": first, "SECOND": second})
+    assert result["betas"]["FIRST"] == pytest.approx(0.8)
+    assert result["betas"]["SECOND"] == pytest.approx(1.2)
+    assert result["r_squared"] == pytest.approx(1.0)
+    assert result["alpha_annual"] == pytest.approx(0.0252)
+
+
+def _avuv_inputs(n=1800, mode="pass"):
+    rng = np.random.default_rng(3404)
+    spy_returns = rng.normal(0.0003, 0.010, n)
+    spread = rng.normal(0.00005, 0.006, n)
+    iwn_returns = spy_returns + spread
+    if mode == "pass":
+        avuv_returns = spy_returns + 1.25 * spread + 0.00002
+    elif mode == "fail":
+        avuv_returns = spy_returns - 0.50 * spread
+    elif mode == "oos_watch":
+        cut = int(np.ceil(n * 0.70))
+        avuv_returns = spy_returns + 1.25 * spread
+        avuv_returns[cut:] = spy_returns[cut:] - 0.50 * spread[cut:]
+    else:
+        raise ValueError(mode)
+    return (
+        _price_from_returns(avuv_returns, name="AVUV"),
+        _price_from_returns(iwn_returns, name="IWN"),
+        _price_from_returns(spy_returns, name="SPY"),
+    )
+
+
+def test_avuv_role_ok_requires_positive_incremental_exposure_in_both_segments():
+    avuv, iwn, spy = _avuv_inputs(mode="pass")
+    result = avuv_role_audit(avuv, iwn, spy)
+    assert result["evidence_quality"] == "SUFFICIENT"
+    assert result["final_state"] == "ROLE_OK"
+    assert result["metrics"]["development"]["small_value_incremental_beta"] > 0
+    assert result["metrics"]["oos"]["small_value_incremental_beta"] > 0
+    assert result["guardrails"]["crisis_hedge_role_not_tested"] is True
+
+
+def test_avuv_role_fail_when_incremental_exposure_is_nonpositive_twice():
+    avuv, iwn, spy = _avuv_inputs(mode="fail")
+    result = avuv_role_audit(avuv, iwn, spy)
+    assert result["final_state"] == "ROLE_FAIL"
+    assert any("non-positive" in reason for reason in result["reasons"])
+
+
+def test_avuv_role_watch_when_oos_exposure_sign_changes():
+    avuv, iwn, spy = _avuv_inputs(mode="oos_watch")
+    result = avuv_role_audit(avuv, iwn, spy)
+    assert result["final_state"] == "WATCH"
+
+
+def test_avuv_short_history_is_insufficient():
+    avuv, iwn, spy = _avuv_inputs(n=700)
+    result = avuv_role_audit(avuv, iwn, spy)
+    assert result["final_state"] == "INSUFFICIENT"
+
+
+def _stacked_inputs(n=900):
+    rng = np.random.default_rng(3405)
+    spy = rng.normal(0.0003, 0.010, n)
+    vt = 0.85 * spy + rng.normal(0.00005, 0.003, n)
+    ief = rng.normal(0.00008, 0.004, n)
+    tlt = rng.normal(0.00010, 0.008, n)
+    agg = rng.normal(0.00008, 0.004, n)
+    gld = rng.normal(0.00015, 0.009, n)
+    kmlm = rng.normal(0.00020, 0.006, n)
+    cta = rng.normal(0.00020, 0.006, n)
+    treasury = 0.5 * ief + 0.5 * tlt
+    return {
+        "RSSB": _price_from_returns(vt + treasury, name="RSSB"),
+        "RSSY": _price_from_returns(spy + 0.4 * kmlm, name="RSSY"),
+        "GDE": _price_from_returns(0.9 * spy + 0.9 * gld, name="GDE"),
+        "VT": _price_from_returns(vt, name="VT"),
+        "IEF": _price_from_returns(ief, name="IEF"),
+        "TLT": _price_from_returns(tlt, name="TLT"),
+        "SPY": _price_from_returns(spy, name="SPY"),
+        "AGG": _price_from_returns(agg, name="AGG"),
+        "GLD": _price_from_returns(gld, name="GLD"),
+        "KMLM": _price_from_returns(kmlm, name="KMLM"),
+        "CTA": _price_from_returns(cta, name="CTA"),
+    }
+
+
+def test_young_stacked_funds_are_pinned_to_preliminary():
+    data = _stacked_inputs()
+    rssb = rssb_role_audit(data["RSSB"], data["VT"], data["IEF"], data["TLT"])
+    rssy = rssy_role_audit(
+        data["RSSY"], data["SPY"], data["AGG"], data["KMLM"], data["CTA"]
+    )
+    gde = gde_role_audit(data["GDE"], data["SPY"], data["GLD"])
+    assert {rssb["final_state"], rssy["final_state"], gde["final_state"]} == {
+        "PRELIMINARY"
+    }
+    assert rssb["metrics"]["full"]["equity_beta"] == pytest.approx(1.0)
+    assert rssb["metrics"]["full"]["treasury_beta"] == pytest.approx(1.0)
+    assert gde["metrics"]["full"]["equity_beta"] == pytest.approx(0.9)
+    assert gde["metrics"]["full"]["gold_beta"] == pytest.approx(0.9)
+    assert all(
+        result["guardrails"]["final_verdict_prohibited"]
+        for result in (rssb, rssy, gde)
+    )
 
 
 def _trend_inputs(n=1200, mode="redundant"):

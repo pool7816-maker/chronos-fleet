@@ -42,6 +42,19 @@
 - 실행·단계 원장은 `collection_run/collection_stage`, 비상 로그는
   `logs/collect_runs/*.json`이다. 과거 lineage는 거짓 소급 생성하지 않는다.
 
+## Phase 33·34 연구 증거 계약 ⭐
+
+- Phase 33 DHH는 기존 `corr_63d` 대비 증분 예측력을 입증하지 못해 생산 승격
+  기각. 이는 EDV 자산 자체의 실패·매도 판정이 아니다.
+- 자산 역할 감사(ARA)는 역할 충실도·함대 증분가치·중복성을 분리하고, 사전
+  지정 역할이 아닌 기준으로 평가하지 않는다.
+- 연구 상태는 `ROLE_OK/WATCH/ROLE_FAIL/PRELIMINARY/INSUFFICIENT`를 구분한다.
+  연구 상태만으로 매도·교체·비중·밴드·격발을 자동 변경하지 않는다.
+- 조정가격, inner join, no ffill, 상장 전 proxy 역채움 금지, 시간순 OOS,
+  독립 에피소드, 실제 입력 snapshot/SHA가 기본 재현 계약이다.
+- 현재 결론: QLD·AVUV·SGOV `ROLE_OK`; KMLM·CTA `NOT_REDUNDANT`이나 위기
+  역할 표본 부족; RSSB·RSSY·GDE `PRELIMINARY`. 생산 전략·임계 변경 0.
+
 ## 로컬·GitHub·Google Drive 3자 동기화 계약 ⭐
 
 - Git으로 추적되는 로컬 `master`와 실제 GitHub `origin/master`가 코드·문서
@@ -98,6 +111,9 @@
 - ❌ worktree 삭제 전 머지 확인 누락
 
 ### 최근 히스토리 참고
+- Phase 34 — 전 코어 역할 감사: AVUV 포함 Stage C 완료, 젊은 스태킹 ETF는
+  PRELIMINARY 고정, 자산 변경 없이 연구 증거 계약 확립 (2026-07-29)
+- Phase 33 — EDV DHH 증분 신호 OOS 반증, 생산 승격 기각 (2026-07-28)
 - Phase 32 — 관측일/수집일 lineage + 수집 실행·단계 3상태 원장 +
   meta 없는 값 갱신 자동 무효화 (2026-07-27)
 - Phase 31-G — health 신호대잡음 정비: 원천 파생값 중복 경고 제거 +

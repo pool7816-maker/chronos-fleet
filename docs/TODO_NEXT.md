@@ -1,23 +1,13 @@
 # 크로노스 함대 — 남은 작업
 
-> 최종 갱신: 2026-07-29 / 통합 검증: **798 passed / 17 deselected**
+> 최종 갱신: 2026-07-29 / 통합 검증: **804 passed / 17 deselected**
 
 ## 현재 우선순위
 
-1. **Phase 34 자산 역할·증분가치·중복성 감사 Stage C**
-   - 설계: `docs/PHASE34_ASSET_ROLE_AUDIT_DESIGN.md`
-   - Stage A 공통 순수 엔진과 QLD v2 실측 완료: fidelity `ROLE_OK`
-   - 함대 증분가치는 541일뿐이며 수익 증가·위험 악화가 함께 나타나 `PRELIMINARY`
-   - KMLM/CTA 중복성은 개발·OOS 모두 반증되어 `NOT_REDUNDANT`
-   - 개별 위기 역할은 독립 에피소드 KMLM 2개/CTA 1개라 최종 판정 금지
-   - SGOV 안정성은 개발·OOS 모두 통과해 `ROLE_OK`
-   - Stage B 완료. 다음은 사전등록 순서대로 AVUV 제한 감사
-   - RSSB/RSSY/GDE는 짧은 이력 때문에 `PRELIMINARY` 이상 판정 금지
-   - config/DB/수집기/UI/매매 룰은 생산 승격 전 변경 금지
-2. 다음 09:00/15:00 자동 수집에서 `MOVE`, `VIX3M` 원천 회복 여부 확인
+1. 다음 09:00/15:00 자동 수집에서 `MOVE`, `VIX3M` 원천 회복 여부 확인
    - 최신 운영 run은 두 키만 `degraded`, exit 0
    - 회복되면 별도 코드 수정 없이 `collection_run`이 `ok`로 전환
-3. 선택 검증: Claude/Gemini 웹 검색을 각각 1회 실호출해 출처 각주 확인
+2. 선택 검증: Claude/Gemini 웹 검색을 각각 1회 실호출해 출처 각주 확인
    - 실패 시 오류가 제시하는 정확한 도구 버전만 레지스트리에서 정정
 
 ## 완료·종결
@@ -29,6 +19,9 @@
 - Phase 33 DHH: 하방 베타·적중률 재설계와 독립 에피소드 OOS 반증 완료.
   OOS 커버리지 33.3%, IMPAIRED 0건, 기존 상관 대비 증분 미입증 → 생산 승격
   **기각**, 연구 코드만 보존
+- Phase 34 ARA: Stage A~D 완료. QLD·AVUV·SGOV `ROLE_OK`,
+  KMLM·CTA `NOT_REDUNDANT`(위기 역할 표본 부족), RSSB·RSSY·GDE
+  `PRELIMINARY`. 비중·밴드·격발 변경 0
 - GitHub 병렬 이력 통합: 전체 회귀 통과 후 master 동기화
 - 위험 임시 파일: `logs/quarantine`으로 격리·실행 차단 완료
 - 로컬·GitHub·Google Drive 인수인계서: 3자 검사·원자 미러 도구와 기본

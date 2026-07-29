@@ -29,7 +29,8 @@
 > v2026.07.27 (2026-07-27): **Phase 31-G health 신호대잡음 정비 — 전략/임계 변경 0.** 절전 뒤 `AtLogOn + PT5M` 복구 수집 실측 성공(exit 0) / FRED 원천 파생값 중복 동결 경고 제거 / 공식 발표주기 기반 cadence(M2 95일·GDP/CAPEX 220일·기업이익 260일) / THRESHOLDS mtime 비교를 결정적 내용 비교로 교체 / 위험 스크립트 WARN·조회 스크립트 정보성 분리. 실제 상관 경고 2건은 유지. 상세 §52.7과 `docs/PHASE31G_HEALTH_SIGNAL_AUDIT.md`.
 > v2026.07.27b (2026-07-27): **Phase 32 데이터 lineage·수집 상태 정직화 — 전략/임계 변경 0.** migration 3(`indicator_meta` + `collection_run/collection_stage`) / materialization·실제 관측일·확보시각 분리 / FRED 동일 응답 관측일 / 값+meta 원자 저장 / meta 없는 레거시 갱신 자동 무효화 / `ok/degraded/failed` 3상태와 missing/fallback/source_asof / health 최근 run·lineage 점검 / 자동 backfill 첫 쓰기 전 백업 경계 복구. 과거 meta 거짓 소급 없음. **pytest 739 passed / 17 deselected.** 상세 §53과 `docs/PHASE32_DATA_LINEAGE_DESIGN.md`.
 > v2026.07.28 (2026-07-28): **GitHub 병렬 이력 통합·연구 TODO 종결.** 원격 위기유형(CNC) 연구와 로컬 Phase 31·32를 선형 통합. CNC 실측은 직교율 86.3%였으나 2022 DoD가 실패해 사전 AND 기준상 카드·격발 승격을 기각하고 순수 연구 코드로만 보존. 중복 섹션 번호를 §54/§55로 정리. **Python 163파일 compile + pytest 750 passed / 17 deselected.**
-> 마지막 업데이트: 2026-07-28
+> v2026.07.29 (2026-07-29): **Phase 33 DHH 반증 + Phase 34 전 자산 역할 감사.** DHH는 OOS 커버리지·증분가치 관문 실패로 승격 기각(EDV 자산 실패 아님). ARA는 역할 충실도/증분가치/중복성을 분리해 QLD·AVUV·SGOV `ROLE_OK`, KMLM·CTA `NOT_REDUNDANT`(위기 역할 표본 부족), RSSB·RSSY·GDE `PRELIMINARY`를 확정. 연구 증거 계약을 인수인계·AI 다이제스트에 반영했으며 **비중·밴드·격발 변경 0**. Python 171파일 compile + pytest **804 passed / 17 deselected**. 상세 §57~§58.
+> 마지막 업데이트: 2026-07-29
 
 
 ---
@@ -126,8 +127,8 @@ GAS는 텔레그램 실시간 알림 전용으로 유지하고, Streamlit은 시
 | QLD  | 20%  | 나스닥 2x 레버리지 (주력 엔진) | 15% / 40% |
 | RSSB | 20%  | 주식+채권 스태킹 (글로벌 뼈대) | 16% / 25% |
 | EDV  | 10%  | 초장기 국채 (딥바이 탄약) | 7% / 14% |
-| CTA  | 10%  | 추세추종+캐리 (전천후 중추) | 7% / 14% |
-| KMLM | 10%  | 추세추종 (특수 별동대) | 7% / 14% (인플레 20%) |
+| CTA  | 10%  | 저상관 managed futures/절대수익 후보 (위기 알파 미확정) | 7% / 14% |
+| KMLM | 10%  | 저상관 managed futures/추세 분산 (위기 알파 미확정) | 7% / 14% (인플레 20%) |
 | RSSY | 10%  | 캐리 (보급 기지) | 7% / 14% (침체기 15%) |
 | GDE  | 10%  | 주식+금 (스태그 방어) | 7% / 14% (인플레 20%) |
 | AVUV | 10%  | 소형가치주 (팩터 기동대) | 7% / 14% |
@@ -195,7 +196,9 @@ GAS (구글 시트)              Python + Streamlit
 
 ⚔️ 3순위 — 전술 교전 (Combat Protocol)
   1. QQQ MDD -10% 돌파 시 평시 밴드 리밸런싱 중단, 전시 체제 전환.
-  2. 위기 성격(인플레/디플레 등) 식별 → 수익권 타깃 자산 분할 매도(Double Tap) → 실탄 확보.
+  2. 가격 경로 기반 Crisis Type과 실제 자산 수익을 확인 → 수익권 타깃 자산
+     분할 매도(Double Tap) → 실탄 확보. 인플레/디플레 원인 라벨은 해설이며
+     단독으로 타깃·비중·매매를 결정하지 않는다.
   충돌 해결: MOVE Override와 딥바이가 동시 발동 시 MDD 교전 수칙 최우선 적용.
 
 ⚖️ 4순위 — 평시 유지 (Peacetime Maintenance)
@@ -4975,7 +4978,8 @@ venv\Scripts\python.exe -X utf8 health_check.py
 ### 52.6 후속 우선순위
 
 1. Phase 32 운영 migration + 수동 수집 + 다음 09/15 스케줄러 관찰.
-2. Phase 33: AI gateway + 방법론/프롬프트 SSOT.
+2. AI gateway + 방법론/프롬프트 SSOT 후보(당시 임시 번호였으며 실제 Phase 33
+   DHH와 무관). 방법론 2층 주입으로 현재 구현 완료.
 
 ### 52.7 Phase 31-G — health 신호대잡음 정비 (2026-07-27)
 
@@ -5202,6 +5206,88 @@ venv\Scripts\python.exe -X utf8 health_check.py
   API에서도 같은 파일명·크기로 클라우드 반영을 확인했다.
 
 ---
+
+## §57. Phase 33 — EDV Duration Hedge Health 반증 (2026-07-28)
+
+> 목적: 최근 하방 조건부 β와 적중률이 기존 `corr_63d`보다 다음 스트레스에서
+> EDV 방어 성과를 더 잘 예측하는지 검증. 설계·실측 전문:
+> `docs/PHASE33_DURATION_HEDGE_HEALTH_DESIGN.md`.
+
+### 57.1 실측
+
+- Yahoo 조정가격 SPY/EDV, 마지막 126수익률, SPY 하방 25백분위이면서 음수인
+  날만 사용. 날짜 inner join, forward-fill 없음, 하방 관측 최소 20일.
+- 독립 스트레스 에피소드 10개, OOS 3개.
+- OOS: 2020 `HEALTHY` 뒤 EDV +13.47%; 2022·2025 `MIXED` 뒤 각각
+  -6.23%, -5.87%.
+- OOS 확정 상태 커버리지 33.3%로 50% 관문 실패. `IMPAIRED` 사례 0이라 상태 간
+  차이·균형정확도 산출 불가. 기존 `corr_63d` 기준선 대비 +0.05 개선도 미입증.
+
+### 57.2 결정 경계
+
+- DHH 생산 승격 **기각**. config·DB·UI·알림·자동 주문 변경 0.
+- 기존 `corr_63d`, `defensive_role_drift`, MOVE, INFLATION_SPECIAL 유지.
+- 이 결론은 **새 분류기의 증분가치 부재**이며 EDV 자산 실패·10% 비중 축소·매도
+  명령이 아니다.
+- CNC의 위기 원인 분류와 DHH의 조건부 가격행동은 다른 질문이다. 둘의 기각으로
+  기존 가격 폭 기반 Crisis Type 1/2/3을 제거하지 않는다.
+
+---
+
+## §58. Phase 34 — Asset Role Audit 전 자산 감사 (2026-07-29)
+
+> 설계·엔진·실측 전문: `docs/PHASE34_ASSET_ROLE_AUDIT_DESIGN.md`,
+> `analyzers/asset_role_audit.py`, `backtest_asset_roles.py`.
+> 성격: 연구 전용, 생산 비중·밴드·격발 변경 0.
+
+### 58.1 자산 역할 증거 계약
+
+1. **Role Fidelity / Marginal Utility / Redundancy를 분리**하고 종합점수로
+   압축하지 않는다.
+2. 자산은 공식·사전 지정 역할로만 평가한다. QLD=방어, AVUV=위기 헤지,
+   SGOV=원화 무위험처럼 잘못된 역할을 부여하지 않는다.
+3. 상태는 `ROLE_OK/WATCH/ROLE_FAIL/PRELIMINARY/INSUFFICIENT`와
+   `REDUNDANT/NOT_REDUNDANT`를 구분한다. `PRELIMINARY`는 실패가 아니다.
+4. 조정가격·날짜 inner join·no ffill·상장 전 proxy 역채움 금지·시간순
+   개발/OOS·독립 에피소드·입력 manifest/SHA를 기본으로 한다.
+5. MDD 계산에는 최초 자산가치 1.0을 포함한다. 잘못된 방법론 결과는 삭제하지
+   않고 무효 사유와 함께 보존하며, 결과를 본 뒤 임계값을 조정하지 않는다.
+6. 연구 상태는 자동 매매가 아니다. 실제 변경은 사전등록 OOS, 최소 90일 그림자
+   원장, 세금·슬리피지·대체 가능성, 사령관 승인을 별도로 요구한다.
+
+### 58.2 최종 결과 원장
+
+| 자산 | 역할·구조 결과 | 증거 상태 | 운용 결정 |
+|---|---|---|---|
+| QLD | β 1.998, corr 0.9997, 상승참여 1.809 OOS | `ROLE_OK` | 수익↑·위험↑ 반사실은 541일 `PRELIMINARY`; 비중/캡 유지 |
+| EDV | DHH 증분 분류기 관문 실패 | 승격 기각 | EDV 자체 실패 아님; 10%·기존 감시 유지 |
+| KMLM·CTA | 개발/OOS 중복 조건 불성립 | `NOT_REDUNDANT / SUFFICIENT` | 위기 에피소드 2/1개로 위기 알파 미확정; 10+10 최적 주장 금지 |
+| SGOV | 변동성·63일 MDD·BIL 차이 개발/OOS 모두 통과 | `ROLE_OK` | USD 현금 대체 기준선 유지 |
+| AVUV | 소형가치 증분 β 개발 1.069 / OOS 0.993 | `ROLE_OK` | 위기 헤지 아님; 10%·AVUV↔QUAL 규칙 유지 |
+| RSSB | VT β 0.984 / IEF·TLT proxy β 0.561 | `PRELIMINARY` | 661일뿐; MOVE·20% 목표 변경 금지 |
+| RSSY | SPY β 전체 0.833, OOS 0.617 | `PRELIMINARY` | OOS 162일 경계 관찰, 실패 승격 금지 |
+| GDE | SPY β 0.878 / GLD β 0.900 | `PRELIMINARY` | 구조 노출 확인, 장기 인플레 방어 확정 금지 |
+
+- QLD `ROLE_OK`는 **일일 2배 노출 충실도**이지 장기 위험조정 우월성 증명이
+  아니다.
+- SGOV `ROLE_OK`는 USD ETF 자체의 자본 안정성이다. 원화 환율, 장중 체결,
+  결제, 예금자보호, 무손실 보장은 범위 밖이다.
+- KMLM·CTA `NOT_REDUNDANT`는 항상 상보적이거나 현재 10%+10%가 최적이라는 뜻이
+  아니다. OOS 50:50 혼합은 KMLM 단독보다 변동성·CVaR이 나빴다.
+- ARA 장기 중복 감사와 K2 현재 상관 경보는 서로 덮어쓰지 않는다. K2는 단기
+  역할이탈 감시이며 ARA는 구조 증거다. 어느 하나만으로 축소·매도하지 않는다.
+
+### 58.3 정본 반영
+
+- AI 컨텍스트 정본 `docs/METHODOLOGY_DIGEST.md`에 위 증거 규율과 현재 상태를
+  추가했다.
+- `docs/THRESHOLDS.md`, config 비중·밴드·격발은 변경하지 않았다. 연구 임계는
+  생산 승격 전까지 설계서에만 둔다.
+- 실제 입력은 `logs/asset_role_snapshots/`에 CSV+결과 JSON으로 보존하되 Git
+  추적과 운영 입력에서는 제외한다.
+- 검증: Python 171파일 compile + pytest **804 passed / 17 deselected**.
+
+---
 *이 문서를 새 대화창에 첨부하면 바로 이어서 작업할 수 있습니다.*
 *GitHub: https://github.com/pool7816-maker/chronos-fleet*
 *v2026.06.16 — §39 추가: 인플레 축 21-④b 룰화(r −0.12→+0.85) + 고정 임계 적응형/재보정(SKEW_BRAKE 155/144·§4-2 150·B1 롤링분위수) + health_check 표류 자동감지 + 22-A STLFSI4 정보성(③ 골든보류 백테 기각) + 18-④ ICSA 폐기 + 22-B 노동복합 정보성(백테→단독룰화 부적합). pytest 263. §2 본문(§2-B/§4-2 SKEW 임계 2건) 교체는 사용자 직접 수행 — §39.8 참조.*
@@ -5245,3 +5331,5 @@ venv\Scripts\python.exe -X utf8 health_check.py
 *v2026.07.26 — §52 추가: Phase 31 단일 권위·쓰기 경계 복구 — 공용 DB fail-closed(로컬 자동 폴백 차단) + 명시 migration(status/plan/apply) + 지정 기록자/수집 lease + secondary 공용 연결 query_only + 페이지 단순 로드 무쓰기·무네트워크 + 위험 스크립트 격리 + 수동·자동 백업 60개 통일 + Linux 전체 회귀/Windows Python 3.13 안전 smoke. 전략·임계·격발 룰 변경 0. pytest 720.*
 
 *v2026.07.28 — §56 추가: 로컬 master·실제 GitHub origin/master·Google Drive 인수인계서 3자 정본 계약. 실제 원격 SHA·tracked clean·Drive SHA-256 fail-closed 검사 + 검증 임시본 원자 교체 + AGENTS/CLAUDE/README 기본 종결 순서 통일. Drive→Git 자동 역복사 금지. pytest 758.*
+
+*v2026.07.29 — §57~§58 추가: Phase 33 DHH 증분 신호 반증(승격 기각, EDV 자산 실패 아님) + Phase 34 전 자산 역할 감사(QLD·AVUV·SGOV ROLE_OK / KMLM·CTA NOT_REDUNDANT / RSSB·RSSY·GDE PRELIMINARY) + 자산 역할 증거 계약. 전략·임계·비중 변경 0.*

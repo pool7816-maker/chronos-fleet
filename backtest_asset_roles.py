@@ -1,6 +1,6 @@
 """Phase 34 자산 역할 감사 CLI.
 
-Stage B의 QLD·KMLM/CTA·SGOV를 실행한다. Yahoo 조정 종가를 읽지만
+Stage B/C의 QLD·KMLM/CTA·SGOV·AVUV·스태킹 ETF를 실행한다. Yahoo 조정 종가를 읽지만
 DB·config·UI에는 쓰지 않는다.
 """
 
@@ -15,7 +15,11 @@ from pathlib import Path
 import pandas as pd
 
 from analyzers.asset_role_audit import (
+    avuv_role_audit,
+    gde_role_audit,
     qld_role_audit,
+    rssb_role_audit,
+    rssy_role_audit,
     series_manifest,
     sgov_role_audit,
     trend_sleeve_audit,
@@ -162,6 +166,66 @@ def _print_sgov(result: dict) -> None:
         print("  사유:", " | ".join(result["reasons"]))
 
 
+def _print_avuv(result: dict) -> None:
+    print("\n── AVUV 소형가치 proxy 역할 ──")
+    print(
+        f"상태: {result['final_state']} / 증거: {result['evidence_quality']} / "
+        f"기준일: {result['asof']}"
+    )
+    for segment in ("full", "development", "oos"):
+        metrics = result["metrics"].get(segment) or {}
+        if not metrics:
+            continue
+        print(
+            f"  {segment:11s} n={metrics['n']:4d} "
+            f"β_small_value={_fmt_num(metrics['small_value_incremental_beta'])} "
+            f"corr_IWN={_fmt_num(metrics['corr_to_iwn'])} "
+            f"corr_SPY={_fmt_num(metrics['corr_to_spy'])}"
+        )
+    for block in result.get("relative_blocks", {}).get("blocks", []):
+        print(
+            f"  3Y block {block['block']}: {block['start']}~{block['end']} "
+            f"초과={_fmt_pct(block['excess_cagr'])} "
+            f"ΔMDD={_fmt_pct(block['mdd_difference'])} "
+            f"fail_candidate={block['fail_candidate']}"
+        )
+    if result["reasons"]:
+        print("  사유:", " | ".join(result["reasons"]))
+
+
+def _print_preliminary_exposure(result: dict) -> None:
+    print(f"\n── {result['ticker']} 제한 노출 감사 ──")
+    print(
+        f"상태: {result['final_state']} / 증거: {result['evidence_quality']} / "
+        f"기준일: {result['asof']}"
+    )
+    for segment in ("full", "development", "oos"):
+        metrics = result["metrics"].get(segment) or {}
+        if not metrics:
+            continue
+        exposure = metrics.get("exposure") or metrics.get("spy_exposure") or {}
+        betas = exposure.get("betas") or {"SPY": exposure.get("beta")}
+        beta_text = ", ".join(
+            f"{name}={_fmt_num(value)}" for name, value in betas.items()
+        )
+        residual_return = (
+            exposure.get("alpha_annual")
+            if "alpha_annual" in exposure
+            else metrics.get("carry_residual_return_annual")
+        )
+        residual_vol = (
+            exposure.get("residual_volatility_annual")
+            if "residual_volatility_annual" in exposure
+            else metrics.get("carry_residual_volatility_annual")
+        )
+        print(
+            f"  {segment:11s} n={metrics['n']:4d} {beta_text} "
+            f"alpha/resid_ret={_fmt_pct(residual_return)} "
+            f"resid_vol={_fmt_pct(residual_vol)}"
+        )
+    print("  제한:", " | ".join(result["reasons"]))
+
+
 def _write_snapshot(
     snapshot_dir: Path,
     asset: str,
@@ -201,7 +265,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Phase 34 자산 역할 감사")
     parser.add_argument(
         "--asset",
-        choices=("QLD", "TREND", "SGOV"),
+        choices=("QLD", "TREND", "SGOV", "AVUV", "STACKED"),
         default="QLD",
     )
     parser.add_argument("--json", action="store_true", help="최종 결과 JSON 출력")
@@ -218,8 +282,15 @@ def main(argv: list[str] | None = None) -> int:
         needed = tuple(dict.fromkeys(
             (*CORE_TICKERS, "SPY", "AGG", "TLT", "BIL", "SGOV")
         ))
-    else:
+    elif args.asset == "SGOV":
         needed = ("SGOV", "BIL")
+    elif args.asset == "AVUV":
+        needed = ("AVUV", "IWN", "SPY")
+    else:
+        needed = (
+            "RSSB", "RSSY", "GDE", "VT", "IEF", "TLT",
+            "SPY", "AGG", "GLD", "KMLM", "CTA",
+        )
     print("═" * 72)
     print(f"  Phase 34 ARA — {args.asset} 사전등록 역할 감사")
     print("  DB 쓰기 0 / 생산 연결 0 / 임계값 사후 조정 금지")
@@ -262,9 +333,39 @@ def main(argv: list[str] | None = None) -> int:
             target_weights=weights,
         )
         _print_trend(result)
-    else:
+    elif args.asset == "SGOV":
         result = sgov_role_audit(prices["SGOV"], prices["BIL"])
         _print_sgov(result)
+    elif args.asset == "AVUV":
+        result = avuv_role_audit(
+            prices["AVUV"],
+            prices["IWN"],
+            prices["SPY"],
+        )
+        _print_avuv(result)
+    else:
+        result = {
+            "asset": "STACKED",
+            "strategy_version": "phase34_stage_c_v1",
+            "asof": min(
+                prices[ticker].index[-1] for ticker in ("RSSB", "RSSY", "GDE")
+            ).strftime("%Y-%m-%d"),
+            "research_only": True,
+            "assets": {
+                "RSSB": rssb_role_audit(
+                    prices["RSSB"], prices["VT"], prices["IEF"], prices["TLT"]
+                ),
+                "RSSY": rssy_role_audit(
+                    prices["RSSY"], prices["SPY"], prices["AGG"],
+                    prices["KMLM"], prices["CTA"],
+                ),
+                "GDE": gde_role_audit(
+                    prices["GDE"], prices["SPY"], prices["GLD"]
+                ),
+            },
+        }
+        for asset_result in result["assets"].values():
+            _print_preliminary_exposure(asset_result)
     if args.snapshot_dir:
         paths = _write_snapshot(
             args.snapshot_dir,
