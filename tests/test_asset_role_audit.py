@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import json
+
 import numpy as np
 import pandas as pd
 import pytest
 
+from backtest_asset_roles import _write_snapshot
 from analyzers.asset_role_audit import (
     adjusted_returns,
     align_prices,
@@ -13,8 +16,11 @@ from analyzers.asset_role_audit import (
     normalize_price_series,
     performance_metrics,
     qld_role_audit,
+    rolling_annualized_volatility,
     rolling_correlation_summary,
+    rolling_max_drawdown_summary,
     series_manifest,
+    sgov_role_audit,
     spy_drawdown_episodes,
     trailing_cagr_excess,
     trend_crisis_participation,
@@ -319,3 +325,103 @@ def test_trend_fleet_counterfactual_keeps_short_history_preliminary():
     assert set(counterfactual["comparisons"]) == {
         "KMLM_20", "CTA_20", "SGOV_20",
     }
+
+
+def _sgov_pair(n=1200, mode="pass"):
+    bil_returns = np.full(n, 0.00010)
+    if mode == "pass":
+        sgov_returns = bil_returns + np.resize([0.00001, -0.00001], n)
+    elif mode == "fail":
+        sgov_returns = np.full(n, -0.001)
+    elif mode == "oos_fail":
+        cut = int(np.ceil(n * 0.70))
+        sgov_returns = bil_returns.copy()
+        sgov_returns[cut:] = -0.001
+    else:
+        raise ValueError(mode)
+    return (
+        _price_from_returns(sgov_returns, name="SGOV"),
+        _price_from_returns(bil_returns, name="BIL"),
+    )
+
+
+def test_rolling_cash_stability_metrics_require_complete_windows():
+    idx = pd.bdate_range("2026-01-01", periods=70)
+    returns = pd.Series(np.full(70, 0.0001), index=idx)
+    volatility = rolling_annualized_volatility(returns)
+    drawdown = rolling_max_drawdown_summary(returns)
+    assert volatility["windows"] == 50
+    assert volatility["p95"] == pytest.approx(0.0)
+    assert drawdown["windows"] == 8
+    assert drawdown["worst"] == pytest.approx(0.0)
+    assert rolling_max_drawdown_summary(returns.iloc[:50])["worst"] is None
+
+
+def test_rolling_max_drawdown_uses_each_window_internal_peak():
+    idx = pd.bdate_range("2026-01-01", periods=4)
+    returns = pd.Series([0.01, -0.02, 0.01, 0.01], index=idx)
+    result = rolling_max_drawdown_summary(returns, window=3)
+    assert result["windows"] == 2
+    assert result["worst"] == pytest.approx(-0.02)
+
+
+def test_drawdown_includes_loss_on_first_day_of_measurement_window():
+    idx = pd.bdate_range("2026-01-01", periods=3)
+    returns = pd.Series([-0.02, 0.01, 0.01], index=idx)
+    rolling = rolling_max_drawdown_summary(returns, window=3)
+    performance = performance_metrics(returns)
+    assert rolling["worst"] == pytest.approx(-0.02)
+    assert performance["mdd"] == pytest.approx(-0.02)
+
+
+def test_sgov_role_ok_requires_development_and_oos_to_pass():
+    sgov, bil = _sgov_pair(mode="pass")
+    result = sgov_role_audit(sgov, bil)
+    assert result["evidence_quality"] == "SUFFICIENT"
+    assert result["role_fidelity"] == "PASS"
+    assert result["final_state"] == "ROLE_OK"
+    assert result["metrics"]["development"]["passed"] is True
+    assert result["metrics"]["oos"]["passed"] is True
+
+
+def test_sgov_role_fail_when_both_segments_fail():
+    sgov, bil = _sgov_pair(mode="fail")
+    result = sgov_role_audit(sgov, bil)
+    assert result["role_fidelity"] == "FAIL"
+    assert result["final_state"] == "ROLE_FAIL"
+
+
+def test_sgov_watch_when_only_oos_fails():
+    sgov, bil = _sgov_pair(mode="oos_fail")
+    result = sgov_role_audit(sgov, bil)
+    assert result["metrics"]["development"]["passed"] is True
+    assert result["metrics"]["oos"]["passed"] is False
+    assert result["final_state"] == "WATCH"
+    assert any("oos failed" in reason for reason in result["reasons"])
+
+
+def test_sgov_short_history_never_gets_confident_state():
+    sgov, bil = _sgov_pair(n=300, mode="pass")
+    result = sgov_role_audit(sgov, bil)
+    assert result["evidence_quality"] == "INSUFFICIENT"
+    assert result["final_state"] == "INSUFFICIENT"
+
+
+def test_research_snapshot_preserves_inputs_and_result(tmp_path):
+    idx = pd.bdate_range("2026-01-01", periods=3)
+    prices = {
+        "SGOV": pd.Series([100.0, 100.1, 100.2], index=idx),
+        "BIL": pd.Series([90.0, 90.1, 90.2], index=idx),
+    }
+    paths = _write_snapshot(
+        tmp_path,
+        "SGOV",
+        prices,
+        {"asof": "2026-01-05", "final_state": "ROLE_OK"},
+    )
+    assert paths["prices"].exists()
+    assert paths["result"].exists()
+    package = json.loads(paths["result"].read_text(encoding="utf-8"))
+    assert package["auto_adjust"] is True
+    assert package["manifests"]["SGOV"]["rows"] == 3
+    assert package["result"]["final_state"] == "ROLE_OK"

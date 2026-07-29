@@ -163,14 +163,21 @@ def performance_metrics(returns: pd.Series) -> dict[str, float | int | None]:
             "n": 0, "cagr": None, "mdd": None,
             "cvar5": None, "calmar": None,
         }
-    wealth = (1.0 + clean).cumprod()
-    if (wealth <= 0).any():
+    compounded = (1.0 + clean).cumprod()
+    if (compounded <= 0).any():
         return {
             "n": len(clean), "cagr": None, "mdd": None,
             "cvar5": None, "calmar": None,
         }
     years = len(clean) / 252.0
-    cagr = float(wealth.iloc[-1] ** (1.0 / years) - 1.0) if years > 0 else None
+    cagr = (
+        float(compounded.iloc[-1] ** (1.0 / years) - 1.0)
+        if years > 0 else None
+    )
+    wealth = pd.Series(
+        np.concatenate(([1.0], compounded.to_numpy())),
+        dtype=float,
+    )
     drawdown = wealth / wealth.cummax() - 1.0
     mdd = float(drawdown.min())
     cutoff = float(clean.quantile(0.05))
@@ -869,4 +876,178 @@ def trend_sleeve_audit(
         "redundancy": redundancy,
         "fleet_counterfactual": fleet_counterfactual,
         "research_only": True,
+    }
+
+
+def rolling_annualized_volatility(
+    returns: pd.Series,
+    window: int = 21,
+) -> dict[str, Any]:
+    """고정 창 일간 표준편차를 252일 기준으로 연환산한다."""
+    clean = pd.to_numeric(returns, errors="coerce")
+    clean = clean[np.isfinite(clean.to_numpy())]
+    if len(clean) < window:
+        return {
+            "n": len(clean),
+            "window": window,
+            "windows": 0,
+            "p95": None,
+            "median": None,
+            "maximum": None,
+        }
+    values = clean.rolling(window).std().dropna() * np.sqrt(252.0)
+    return {
+        "n": len(clean),
+        "window": window,
+        "windows": len(values),
+        "p95": float(values.quantile(0.95)),
+        "median": float(values.median()),
+        "maximum": float(values.max()),
+    }
+
+
+def rolling_max_drawdown_summary(
+    returns: pd.Series,
+    window: int = 63,
+) -> dict[str, Any]:
+    """각 고정 창 내부 최대낙폭 중 최악값을 반환한다."""
+    clean = pd.to_numeric(returns, errors="coerce")
+    clean = clean[np.isfinite(clean.to_numpy())]
+    if len(clean) < window:
+        return {
+            "n": len(clean),
+            "window": window,
+            "windows": 0,
+            "worst": None,
+            "median": None,
+        }
+    drawdowns: list[float] = []
+    for end in range(window, len(clean) + 1):
+        block = clean.iloc[end - window:end]
+        compounded = (1.0 + block).cumprod()
+        wealth = pd.Series(
+            np.concatenate(([1.0], compounded.to_numpy())),
+            dtype=float,
+        )
+        drawdown = wealth / wealth.cummax() - 1.0
+        drawdowns.append(float(drawdown.min()))
+    return {
+        "n": len(clean),
+        "window": window,
+        "windows": len(drawdowns),
+        "worst": float(min(drawdowns)),
+        "median": float(np.median(drawdowns)),
+    }
+
+
+def _sgov_segment_metrics(returns: pd.DataFrame) -> dict[str, Any]:
+    volatility = rolling_annualized_volatility(returns["SGOV"])
+    drawdown = rolling_max_drawdown_summary(returns["SGOV"])
+    tracking_difference = float(
+        (returns["SGOV"] - returns["BIL"]).mean() * 252.0
+    )
+    checks = {
+        "volatility_21d_p95<=1.0pct": (
+            volatility["p95"] is not None and volatility["p95"] <= 0.01
+        ),
+        "drawdown_63d_worst>=-0.30pct": (
+            drawdown["worst"] is not None and drawdown["worst"] >= -0.003
+        ),
+        "tracking_vs_BIL>=-0.25pct": tracking_difference >= -0.0025,
+    }
+    return {
+        "n": len(returns),
+        "start": returns.index[0].strftime("%Y-%m-%d"),
+        "end": returns.index[-1].strftime("%Y-%m-%d"),
+        "volatility_21d": volatility,
+        "drawdown_63d": drawdown,
+        "tracking_difference_annual": tracking_difference,
+        "performance": performance_metrics(returns["SGOV"]),
+        "checks": checks,
+        "passed": all(checks.values()),
+    }
+
+
+def sgov_role_audit(
+    sgov_prices: Any,
+    bil_prices: Any,
+) -> dict[str, Any]:
+    """Phase 34 §7.8 SGOV 자본보존·유동성 기준선 역할 감사."""
+    prices = align_prices({"SGOV": sgov_prices, "BIL": bil_prices})
+    returns = adjusted_returns(prices)
+    base = {
+        "ticker": "SGOV",
+        "strategy_version": "zero_to_three_month_treasury_v1",
+        "asof": prices.index[-1].strftime("%Y-%m-%d") if len(prices) else None,
+        "research_only": True,
+    }
+    if len(returns) < FIDELITY_MIN_DAYS:
+        return {
+            **base,
+            "evidence_quality": "INSUFFICIENT",
+            "role_fidelity": "INSUFFICIENT",
+            "final_state": "INSUFFICIENT",
+            "reasons": [f"paired_returns={len(returns)} < {FIDELITY_MIN_DAYS}"],
+            "metrics": {},
+            "guardrails": {
+                "adjusted_prices_required": True,
+                "intraday_liquidity_not_inferred": True,
+                "fx_risk_out_of_scope": True,
+            },
+        }
+
+    dev, oos = chronological_split(returns)
+    enough = len(dev) >= FIDELITY_MIN_DAYS and len(oos) >= OOS_MIN_DAYS
+    full_metrics = _sgov_segment_metrics(returns)
+    dev_metrics = _sgov_segment_metrics(dev)
+    oos_metrics = _sgov_segment_metrics(oos) if len(oos) else None
+    reasons: list[str] = []
+    if not enough:
+        evidence = "PRELIMINARY"
+        fidelity = "PRELIMINARY"
+        final_state = "PRELIMINARY"
+        reasons.append(
+            f"dev={len(dev)}, oos={len(oos)}; "
+            f"need dev>={FIDELITY_MIN_DAYS}, oos>={OOS_MIN_DAYS}"
+        )
+    else:
+        evidence = "SUFFICIENT"
+        dev_pass = bool(dev_metrics["passed"])
+        oos_pass = bool(oos_metrics and oos_metrics["passed"])
+        if dev_pass and oos_pass:
+            fidelity, final_state = "PASS", "ROLE_OK"
+        elif not dev_pass and not oos_pass:
+            fidelity, final_state = "FAIL", "ROLE_FAIL"
+        else:
+            fidelity, final_state = "WATCH", "WATCH"
+        for segment_name, segment in (
+            ("development", dev_metrics),
+            ("oos", oos_metrics),
+        ):
+            if not segment:
+                continue
+            failed = [
+                name
+                for name, passed in segment["checks"].items()
+                if not passed
+            ]
+            if failed:
+                reasons.append(f"{segment_name} failed: {', '.join(failed)}")
+
+    return {
+        **base,
+        "evidence_quality": evidence,
+        "role_fidelity": fidelity,
+        "final_state": final_state,
+        "reasons": reasons,
+        "metrics": {
+            "full": full_metrics,
+            "development": dev_metrics,
+            "oos": oos_metrics,
+        },
+        "guardrails": {
+            "adjusted_prices_required": True,
+            "intraday_liquidity_not_inferred": True,
+            "fx_risk_out_of_scope": True,
+        },
     }

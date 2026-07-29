@@ -1,7 +1,7 @@
 """Phase 34 자산 역할 감사 CLI.
 
-현재 Stage B-1은 QLD만 실행한다. Yahoo 조정 종가를 읽지만 DB·config·UI에는
-쓰지 않는다.
+Stage B의 QLD·KMLM/CTA·SGOV를 실행한다. Yahoo 조정 종가를 읽지만
+DB·config·UI에는 쓰지 않는다.
 """
 
 from __future__ import annotations
@@ -9,12 +9,15 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from hashlib import sha256
+from pathlib import Path
 
 import pandas as pd
 
 from analyzers.asset_role_audit import (
     qld_role_audit,
     series_manifest,
+    sgov_role_audit,
     trend_sleeve_audit,
 )
 from config import PORTFOLIO_TICKERS
@@ -138,18 +141,85 @@ def _print_trend(result: dict) -> None:
             )
 
 
+def _print_sgov(result: dict) -> None:
+    print("\n── SGOV 자본보존·유동성 기준선 역할 ──")
+    print(
+        f"상태: {result['final_state']} / 증거: {result['evidence_quality']} / "
+        f"기준일: {result['asof']}"
+    )
+    for segment in ("full", "development", "oos"):
+        metrics = result["metrics"].get(segment) or {}
+        if not metrics:
+            continue
+        print(
+            f"  {segment:11s} n={metrics['n']:4d} "
+            f"vol21_p95={_fmt_pct(metrics['volatility_21d']['p95'])} "
+            f"mdd63_worst={_fmt_pct(metrics['drawdown_63d']['worst'])} "
+            f"vs_BIL={_fmt_pct(metrics['tracking_difference_annual'])} "
+            f"pass={metrics['passed']}"
+        )
+    if result["reasons"]:
+        print("  사유:", " | ".join(result["reasons"]))
+
+
+def _write_snapshot(
+    snapshot_dir: Path,
+    asset: str,
+    prices: dict[str, pd.Series],
+    result: dict,
+) -> dict[str, Path]:
+    """한 실행의 실제 입력과 결과를 함께 보존한다."""
+    snapshot_dir.mkdir(parents=True, exist_ok=True)
+    asof = result.get("asof") or "unknown"
+    manifests = {
+        ticker: series_manifest(series, ticker)
+        for ticker, series in prices.items()
+    }
+    fingerprint = sha256(
+        json.dumps(manifests, sort_keys=True).encode("utf-8")
+    ).hexdigest()[:12]
+    stem = f"phase34_{asset.lower()}_{asof}_{fingerprint}"
+    csv_path = snapshot_dir / f"{stem}.prices.csv"
+    json_path = snapshot_dir / f"{stem}.result.json"
+    frame = pd.concat(prices, axis=1, join="outer").sort_index()
+    frame.to_csv(csv_path, encoding="utf-8", float_format="%.12g")
+    package = {
+        "source": "Yahoo Finance",
+        "auto_adjust": True,
+        "asset": asset,
+        "manifests": manifests,
+        "result": result,
+    }
+    json_path.write_text(
+        json.dumps(package, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+    return {"prices": csv_path, "result": json_path}
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Phase 34 자산 역할 감사")
-    parser.add_argument("--asset", choices=("QLD", "TREND"), default="QLD")
+    parser.add_argument(
+        "--asset",
+        choices=("QLD", "TREND", "SGOV"),
+        default="QLD",
+    )
     parser.add_argument("--json", action="store_true", help="최종 결과 JSON 출력")
+    parser.add_argument(
+        "--snapshot-dir",
+        type=Path,
+        help="이번 실행의 입력 가격 CSV와 결과 JSON을 보존할 디렉터리",
+    )
     args = parser.parse_args(argv)
 
-    benchmarks = (
-        ("QQQ", "SGOV")
-        if args.asset == "QLD"
-        else ("SPY", "AGG", "TLT", "BIL", "SGOV")
-    )
-    needed = tuple(dict.fromkeys((*CORE_TICKERS, *benchmarks)))
+    if args.asset == "QLD":
+        needed = tuple(dict.fromkeys((*CORE_TICKERS, "QQQ", "SGOV")))
+    elif args.asset == "TREND":
+        needed = tuple(dict.fromkeys(
+            (*CORE_TICKERS, "SPY", "AGG", "TLT", "BIL", "SGOV")
+        ))
+    else:
+        needed = ("SGOV", "BIL")
     print("═" * 72)
     print(f"  Phase 34 ARA — {args.asset} 사전등록 역할 감사")
     print("  DB 쓰기 0 / 생산 연결 0 / 임계값 사후 조정 금지")
@@ -180,7 +250,7 @@ def main(argv: list[str] | None = None) -> int:
             target_weights=weights,
         )
         _print_qld(result)
-    else:
+    elif args.asset == "TREND":
         result = trend_sleeve_audit(
             prices["KMLM"],
             prices["CTA"],
@@ -192,6 +262,18 @@ def main(argv: list[str] | None = None) -> int:
             target_weights=weights,
         )
         _print_trend(result)
+    else:
+        result = sgov_role_audit(prices["SGOV"], prices["BIL"])
+        _print_sgov(result)
+    if args.snapshot_dir:
+        paths = _write_snapshot(
+            args.snapshot_dir,
+            args.asset,
+            prices,
+            result,
+        )
+        print(f"\n입력 스냅샷: {paths['prices']}")
+        print(f"결과 스냅샷: {paths['result']}")
     if args.json:
         print("\n" + json.dumps(result, ensure_ascii=False, indent=2))
     return 0
