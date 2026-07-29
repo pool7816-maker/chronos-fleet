@@ -12,7 +12,11 @@ import sys
 
 import pandas as pd
 
-from analyzers.asset_role_audit import qld_role_audit, series_manifest
+from analyzers.asset_role_audit import (
+    qld_role_audit,
+    series_manifest,
+    trend_sleeve_audit,
+)
 from config import PORTFOLIO_TICKERS
 
 
@@ -35,6 +39,10 @@ def _fetch_adjusted_close(ticker: str) -> pd.Series:
 
 def _fmt_pct(value):
     return "N/A" if value is None else f"{value * 100:+.2f}%"
+
+
+def _fmt_num(value, digits=3):
+    return "N/A" if value is None else f"{value:.{digits}f}"
 
 
 def _print_qld(result: dict) -> None:
@@ -76,15 +84,74 @@ def _print_qld(result: dict) -> None:
             )
 
 
+def _print_trend(result: dict) -> None:
+    print("\n── KMLM·CTA 개별 역할 ──")
+    for ticker, metrics in result["assets"].items():
+        correlations = metrics["correlations"]
+        excess = metrics["three_year_excess_vs_bil"]
+        crisis = metrics["crisis_role"]
+        print(
+            f"  {ticker}: 상태={metrics['final_state']} "
+            f"분산={metrics['diversification_state']} "
+            f"SPY={_fmt_num(correlations['SPY']['median'])} "
+            f"AGG={_fmt_num(correlations['AGG']['median'])} "
+            f"TLT={_fmt_num(correlations['TLT']['median'])} "
+            f"3Y초과={_fmt_pct(excess['excess_cagr'])} "
+            f"위기={crisis['state']} "
+            f"({crisis['positive_episodes']}/{crisis['episodes_measured']})"
+        )
+
+    redundancy = result["redundancy"]
+    print(
+        f"\n── KMLM·CTA 중복성: {redundancy['state']} "
+        f"({redundancy['evidence_quality']}) ──"
+    )
+    for segment in ("full", "development", "oos"):
+        metrics = (redundancy.get("metrics") or {}).get(segment)
+        if not metrics:
+            continue
+        vol = metrics["annualized_volatility"]
+        cvar = metrics["cvar5"]
+        print(
+            f"  {segment:11s} n={metrics['n']:4d} "
+            f"corr={_fmt_num(metrics['rolling_corr']['median'])} "
+            f"Δvol={_fmt_pct(vol['improvement_vs_best_single'])} "
+            f"ΔCVaR5={_fmt_pct(cvar['improvement_vs_best_single'])} "
+            f"redundant={metrics['redundant']}"
+        )
+    if redundancy.get("reasons"):
+        print("  사유:", " | ".join(redundancy["reasons"]))
+
+    counterfactual = result.get("fleet_counterfactual")
+    if counterfactual:
+        print(
+            f"\n── 추세 슬리브 함대 반사실 "
+            f"({counterfactual['evidence_quality']}) ──"
+        )
+        for label, delta in counterfactual["comparisons"].items():
+            print(
+                f"  10+10 대비 {label}: n={delta['n']} "
+                f"ΔCAGR={_fmt_pct(delta['delta_cagr'])} "
+                f"ΔMDD={_fmt_pct(delta['delta_mdd'])} "
+                f"ΔCVaR5={_fmt_pct(delta['delta_cvar5'])} "
+                f"ΔCalmar={_fmt_num(delta['delta_calmar'])}"
+            )
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Phase 34 자산 역할 감사")
-    parser.add_argument("--asset", choices=("QLD",), default="QLD")
+    parser.add_argument("--asset", choices=("QLD", "TREND"), default="QLD")
     parser.add_argument("--json", action="store_true", help="최종 결과 JSON 출력")
     args = parser.parse_args(argv)
 
-    needed = tuple(dict.fromkeys((*CORE_TICKERS, "QQQ", "SGOV")))
+    benchmarks = (
+        ("QQQ", "SGOV")
+        if args.asset == "QLD"
+        else ("SPY", "AGG", "TLT", "BIL", "SGOV")
+    )
+    needed = tuple(dict.fromkeys((*CORE_TICKERS, *benchmarks)))
     print("═" * 72)
-    print("  Phase 34 ARA — QLD 사전등록 역할 감사")
+    print(f"  Phase 34 ARA — {args.asset} 사전등록 역할 감사")
     print("  DB 쓰기 0 / 생산 연결 0 / 임계값 사후 조정 금지")
     print("═" * 72)
 
@@ -105,13 +172,26 @@ def main(argv: list[str] | None = None) -> int:
         row["ticker"]: float(row["weight"])
         for row in PORTFOLIO_TICKERS if row.get("weight", 0) > 0
     }
-    result = qld_role_audit(
-        prices["QLD"],
-        prices["QQQ"],
-        fleet_prices=prices,
-        target_weights=weights,
-    )
-    _print_qld(result)
+    if args.asset == "QLD":
+        result = qld_role_audit(
+            prices["QLD"],
+            prices["QQQ"],
+            fleet_prices=prices,
+            target_weights=weights,
+        )
+        _print_qld(result)
+    else:
+        result = trend_sleeve_audit(
+            prices["KMLM"],
+            prices["CTA"],
+            prices["SPY"],
+            prices["AGG"],
+            prices["TLT"],
+            prices["BIL"],
+            fleet_prices=prices,
+            target_weights=weights,
+        )
+        _print_trend(result)
     if args.json:
         print("\n" + json.dumps(result, ensure_ascii=False, indent=2))
     return 0

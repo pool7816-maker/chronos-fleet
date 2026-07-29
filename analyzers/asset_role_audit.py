@@ -18,6 +18,8 @@ FIDELITY_MIN_DAYS = 504
 LONG_ROLE_MIN_DAYS = 756
 OOS_MIN_DAYS = 252
 DEV_FRACTION = 0.70
+ROLLING_CORR_DAYS = 252
+TRAILING_THREE_YEAR_DAYS = 756
 
 
 def normalize_price_series(values: Any, name: str | None = None) -> pd.Series:
@@ -410,5 +412,461 @@ def qld_role_audit(
             "embedded_financing_not_observed": True,
             "mdd_is_diagnostic_not_failure": True,
         },
+        "research_only": True,
+    }
+
+
+def rolling_correlation_summary(
+    left_returns: pd.Series,
+    right_returns: pd.Series,
+    window: int = ROLLING_CORR_DAYS,
+) -> dict[str, Any]:
+    """공통 일간 수익률의 고정 창 rolling 상관 요약."""
+    pair = pd.concat(
+        {"left": left_returns, "right": right_returns},
+        axis=1,
+        join="inner",
+    ).dropna()
+    if len(pair) < window:
+        return {"n": len(pair), "windows": 0, "median": None}
+    rolling = pair["left"].rolling(window).corr(pair["right"]).dropna()
+    finite = rolling[np.isfinite(rolling.to_numpy())]
+    return {
+        "n": len(pair),
+        "windows": len(finite),
+        "median": float(finite.median()) if len(finite) else None,
+    }
+
+
+def trailing_cagr_excess(
+    asset_returns: pd.Series,
+    cash_returns: pd.Series,
+    days: int = TRAILING_THREE_YEAR_DAYS,
+) -> dict[str, Any]:
+    """최근 고정 거래일의 자산 CAGR−현금 CAGR."""
+    pair = pd.concat(
+        {"asset": asset_returns, "cash": cash_returns},
+        axis=1,
+        join="inner",
+    ).dropna()
+    if len(pair) < days:
+        return {
+            "n": len(pair),
+            "days": days,
+            "asset_cagr": None,
+            "cash_cagr": None,
+            "excess_cagr": None,
+            "evidence_quality": "INSUFFICIENT",
+        }
+    tail = pair.iloc[-days:]
+    asset = performance_metrics(tail["asset"])
+    cash = performance_metrics(tail["cash"])
+    excess = (
+        float(asset["cagr"] - cash["cagr"])
+        if asset["cagr"] is not None and cash["cagr"] is not None
+        else None
+    )
+    return {
+        "n": len(pair),
+        "days": days,
+        "start": tail.index[0].strftime("%Y-%m-%d"),
+        "end": tail.index[-1].strftime("%Y-%m-%d"),
+        "asset_cagr": asset["cagr"],
+        "cash_cagr": cash["cagr"],
+        "excess_cagr": excess,
+        "evidence_quality": "SUFFICIENT" if excess is not None else "INSUFFICIENT",
+    }
+
+
+def spy_drawdown_episodes(
+    spy_prices: Any,
+    threshold: float = -0.10,
+) -> list[dict[str, Any]]:
+    """SPY 전고점부터 회복까지의 독립 drawdown 사이클을 만든다."""
+    prices = normalize_price_series(spy_prices, "SPY")
+    if len(prices) < 2 or not (-1.0 < threshold < 0.0):
+        return []
+
+    peak_date = prices.index[0]
+    peak_value = float(prices.iloc[0])
+    active: dict[str, Any] | None = None
+    episodes: list[dict[str, Any]] = []
+
+    for date, raw_value in prices.iloc[1:].items():
+        value = float(raw_value)
+        if active is None:
+            if value >= peak_value:
+                peak_date, peak_value = date, value
+                continue
+            drawdown = value / peak_value - 1.0
+            if drawdown <= threshold:
+                active = {
+                    "start": peak_date,
+                    "threshold_date": date,
+                    "trough_date": date,
+                    "peak_value": peak_value,
+                    "trough_value": value,
+                }
+            continue
+
+        if value < active["trough_value"]:
+            active["trough_value"] = value
+            active["trough_date"] = date
+        if value >= active["peak_value"]:
+            episodes.append({
+                "start": active["start"],
+                "threshold_date": active["threshold_date"],
+                "trough_date": active["trough_date"],
+                "recovery_date": date,
+                "spy_drawdown": (
+                    active["trough_value"] / active["peak_value"] - 1.0
+                ),
+            })
+            peak_date, peak_value = date, value
+            active = None
+
+    if active is not None:
+        episodes.append({
+            "start": active["start"],
+            "threshold_date": active["threshold_date"],
+            "trough_date": active["trough_date"],
+            "recovery_date": None,
+            "spy_drawdown": active["trough_value"] / active["peak_value"] - 1.0,
+        })
+    return episodes
+
+
+def trend_crisis_participation(
+    asset_prices: Any,
+    episodes: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """ETF가 온전히 관측되는 SPY peak-to-trough 에피소드 성과."""
+    prices = normalize_price_series(asset_prices)
+    measured: list[dict[str, Any]] = []
+    excluded = 0
+    for episode in episodes:
+        start = episode["start"]
+        trough = episode["trough_date"]
+        if start not in prices.index or trough not in prices.index:
+            excluded += 1
+            continue
+        asset_return = float(prices.loc[trough] / prices.loc[start] - 1.0)
+        measured.append({
+            "start": start.strftime("%Y-%m-%d"),
+            "trough_date": trough.strftime("%Y-%m-%d"),
+            "spy_drawdown": float(episode["spy_drawdown"]),
+            "asset_return": asset_return,
+            "positive": asset_return > 0.0,
+        })
+    positive = sum(row["positive"] for row in measured)
+    success_rate = positive / len(measured) if measured else None
+    if len(measured) < 4:
+        state = "INSUFFICIENT"
+    else:
+        state = "PASS" if success_rate is not None and success_rate >= 0.50 else "FAIL"
+    return {
+        "episodes_total": len(episodes),
+        "episodes_measured": len(measured),
+        "episodes_excluded": excluded,
+        "positive_episodes": positive,
+        "success_rate": success_rate,
+        "state": state,
+        "details": measured,
+    }
+
+
+def _monthly_rebalanced_from_returns(
+    returns: pd.DataFrame,
+    weights: Mapping[str, float],
+) -> pd.Series:
+    active = {
+        ticker: float(weight)
+        for ticker, weight in weights.items()
+        if float(weight) > 0 and ticker in returns.columns
+    }
+    total = sum(active.values())
+    if returns.empty or not active or not np.isfinite(total) or total <= 0:
+        return pd.Series(dtype=float, name="portfolio")
+    targets = pd.Series(
+        {ticker: weight / total for ticker, weight in active.items()},
+        dtype=float,
+    )
+    clean = returns.loc[:, targets.index].dropna()
+    if clean.empty:
+        return pd.Series(dtype=float, name="portfolio")
+
+    current = targets.copy()
+    previous_period = None
+    output: list[float] = []
+    for date, row in clean.iterrows():
+        period = (date.year, date.month)
+        if previous_period is None or period != previous_period:
+            current = targets.copy()
+        portfolio_return = float((current * row).sum())
+        denominator = 1.0 + portfolio_return
+        if denominator <= 0 or not np.isfinite(denominator):
+            return pd.Series(dtype=float, name="portfolio")
+        output.append(portfolio_return)
+        current = current * (1.0 + row) / denominator
+        previous_period = period
+    return pd.Series(output, index=clean.index, name="portfolio")
+
+
+def _trend_redundancy_segment(returns: pd.DataFrame) -> dict[str, Any]:
+    corr = rolling_correlation_summary(returns["KMLM"], returns["CTA"])
+    mix = _monthly_rebalanced_from_returns(
+        returns,
+        {"KMLM": 0.5, "CTA": 0.5},
+    )
+    kmlm_perf = performance_metrics(returns["KMLM"])
+    cta_perf = performance_metrics(returns["CTA"])
+    mix_perf = performance_metrics(mix)
+    kmlm_vol = float(returns["KMLM"].std() * np.sqrt(252.0))
+    cta_vol = float(returns["CTA"].std() * np.sqrt(252.0))
+    mix_vol = float(mix.std() * np.sqrt(252.0))
+    vol_improvement = min(kmlm_vol, cta_vol) - mix_vol
+    best_single_cvar = max(
+        float(kmlm_perf["cvar5"]),
+        float(cta_perf["cvar5"]),
+    )
+    cvar_improvement = float(mix_perf["cvar5"]) - best_single_cvar
+    checks = {
+        "corr_median>=0.70": (
+            corr["median"] is not None and corr["median"] >= 0.70
+        ),
+        "vol_improvement<0.50pp": vol_improvement < 0.005,
+        "cvar5_improvement<0.05pp": cvar_improvement < 0.0005,
+    }
+    return {
+        "n": len(returns),
+        "start": returns.index[0].strftime("%Y-%m-%d"),
+        "end": returns.index[-1].strftime("%Y-%m-%d"),
+        "rolling_corr": corr,
+        "annualized_volatility": {
+            "KMLM": kmlm_vol,
+            "CTA": cta_vol,
+            "mix_50_50": mix_vol,
+            "improvement_vs_best_single": vol_improvement,
+        },
+        "cvar5": {
+            "KMLM": kmlm_perf["cvar5"],
+            "CTA": cta_perf["cvar5"],
+            "mix_50_50": mix_perf["cvar5"],
+            "improvement_vs_best_single": cvar_improvement,
+        },
+        "performance": {
+            "KMLM": kmlm_perf,
+            "CTA": cta_perf,
+            "mix_50_50": mix_perf,
+        },
+        "checks": checks,
+        "redundant": all(checks.values()),
+    }
+
+
+def _trend_asset_metrics(
+    ticker: str,
+    asset_prices: Any,
+    spy_prices: Any,
+    agg_prices: Any,
+    tlt_prices: Any,
+    bil_prices: Any,
+    episodes: list[dict[str, Any]],
+) -> dict[str, Any]:
+    correlations: dict[str, Any] = {}
+    for benchmark, values in (
+        ("SPY", spy_prices),
+        ("AGG", agg_prices),
+        ("TLT", tlt_prices),
+    ):
+        pair = adjusted_returns(align_prices({
+            ticker: asset_prices,
+            benchmark: values,
+        }))
+        correlations[benchmark] = rolling_correlation_summary(
+            pair[ticker],
+            pair[benchmark],
+        )
+    cash_pair = adjusted_returns(align_prices({
+        ticker: asset_prices,
+        "BIL": bil_prices,
+    }))
+    excess = trailing_cagr_excess(cash_pair[ticker], cash_pair["BIL"])
+    low_corr_checks = {
+        f"{benchmark}_corr_median<=0.30": (
+            summary["median"] is not None and summary["median"] <= 0.30
+        )
+        for benchmark, summary in correlations.items()
+    }
+    excess_check = (
+        excess["excess_cagr"] is not None and excess["excess_cagr"] > 0.0
+    )
+    diversification_checks = {
+        **low_corr_checks,
+        "BIL_3y_excess>0": excess_check,
+    }
+    crisis = trend_crisis_participation(asset_prices, episodes)
+    if excess["evidence_quality"] == "INSUFFICIENT":
+        diversification_state = "INSUFFICIENT"
+    else:
+        diversification_state = (
+            "PASS" if all(diversification_checks.values()) else "FAIL"
+        )
+    if crisis["state"] == "INSUFFICIENT":
+        final_state = (
+            "PRELIMINARY"
+            if diversification_state != "FAIL"
+            else "WATCH"
+        )
+    elif diversification_state == "PASS" and crisis["state"] == "PASS":
+        final_state = "ROLE_OK"
+    elif diversification_state == "FAIL" and crisis["state"] == "FAIL":
+        final_state = "ROLE_FAIL"
+    else:
+        final_state = "WATCH"
+    return {
+        "ticker": ticker,
+        "correlations": correlations,
+        "three_year_excess_vs_bil": excess,
+        "diversification_checks": diversification_checks,
+        "diversification_state": diversification_state,
+        "crisis_role": crisis,
+        "final_state": final_state,
+    }
+
+
+def trend_sleeve_audit(
+    kmlm_prices: Any,
+    cta_prices: Any,
+    spy_prices: Any,
+    agg_prices: Any,
+    tlt_prices: Any,
+    bil_prices: Any,
+    *,
+    fleet_prices: Mapping[str, Any] | None = None,
+    target_weights: Mapping[str, float] | None = None,
+) -> dict[str, Any]:
+    """Phase 34 §7.5 KMLM·CTA 역할과 중복성을 감사한다."""
+    common_prices = align_prices({"KMLM": kmlm_prices, "CTA": cta_prices})
+    common_returns = adjusted_returns(common_prices)
+    episodes = spy_drawdown_episodes(spy_prices)
+    assets = {
+        "KMLM": _trend_asset_metrics(
+            "KMLM", kmlm_prices, spy_prices, agg_prices, tlt_prices,
+            bil_prices, episodes,
+        ),
+        "CTA": _trend_asset_metrics(
+            "CTA", cta_prices, spy_prices, agg_prices, tlt_prices,
+            bil_prices, episodes,
+        ),
+    }
+
+    if len(common_returns) < FIDELITY_MIN_DAYS:
+        redundancy = {
+            "evidence_quality": "INSUFFICIENT",
+            "redundant": None,
+            "state": "INSUFFICIENT",
+            "reasons": [
+                f"common_returns={len(common_returns)} < {FIDELITY_MIN_DAYS}"
+            ],
+        }
+    else:
+        dev, oos = chronological_split(common_returns)
+        enough = len(dev) >= FIDELITY_MIN_DAYS and len(oos) >= OOS_MIN_DAYS
+        full_metrics = _trend_redundancy_segment(common_returns)
+        dev_metrics = _trend_redundancy_segment(dev)
+        oos_metrics = _trend_redundancy_segment(oos) if len(oos) else None
+        if enough:
+            is_redundant = bool(
+                dev_metrics["redundant"]
+                and oos_metrics
+                and oos_metrics["redundant"]
+            )
+            redundancy = {
+                "evidence_quality": "SUFFICIENT",
+                "redundant": is_redundant,
+                "state": "REDUNDANT" if is_redundant else "NOT_REDUNDANT",
+                "metrics": {
+                    "full": full_metrics,
+                    "development": dev_metrics,
+                    "oos": oos_metrics,
+                },
+                "reasons": [],
+            }
+        else:
+            redundancy = {
+                "evidence_quality": "PRELIMINARY",
+                "redundant": None,
+                "state": "PRELIMINARY",
+                "metrics": {
+                    "full": full_metrics,
+                    "development": dev_metrics,
+                    "oos": oos_metrics,
+                },
+                "reasons": [
+                    f"dev={len(dev)}, oos={len(oos)}; "
+                    f"need dev>={FIDELITY_MIN_DAYS}, oos>={OOS_MIN_DAYS}"
+                ],
+            }
+
+    fleet_counterfactual: dict[str, Any] | None = None
+    if fleet_prices is not None and target_weights is not None:
+        base_weights = {
+            ticker: float(weight)
+            for ticker, weight in target_weights.items()
+            if float(weight) > 0
+        }
+        kmlm_weight = base_weights.get("KMLM", 0.0)
+        cta_weight = base_weights.get("CTA", 0.0)
+        if (
+            kmlm_weight > 0
+            and cta_weight > 0
+            and "SGOV" in fleet_prices
+        ):
+            variants = {}
+            kmlm_only = dict(base_weights)
+            kmlm_only["KMLM"] = kmlm_weight + cta_weight
+            kmlm_only.pop("CTA", None)
+            variants["KMLM_20"] = kmlm_only
+            cta_only = dict(base_weights)
+            cta_only["CTA"] = kmlm_weight + cta_weight
+            cta_only.pop("KMLM", None)
+            variants["CTA_20"] = cta_only
+            cash = dict(base_weights)
+            cash.pop("KMLM", None)
+            cash.pop("CTA", None)
+            cash["SGOV"] = cash.get("SGOV", 0.0) + kmlm_weight + cta_weight
+            variants["SGOV_20"] = cash
+
+            base_returns = monthly_rebalanced_returns(
+                fleet_prices,
+                base_weights,
+            )
+            deltas = {}
+            for label, weights in variants.items():
+                alternative = monthly_rebalanced_returns(fleet_prices, weights)
+                deltas[label] = counterfactual_delta(base_returns, alternative)
+            common_n = min(delta["n"] for delta in deltas.values())
+            fleet_counterfactual = {
+                "evidence_quality": (
+                    "SUFFICIENT" if common_n >= LONG_ROLE_MIN_DAYS
+                    else "PRELIMINARY" if common_n >= FIDELITY_MIN_DAYS
+                    else "INSUFFICIENT"
+                ),
+                "base": "KMLM_10+CTA_10",
+                "comparisons": deltas,
+            }
+
+    return {
+        "pair": "KMLM+CTA",
+        "strategy_version": "managed_futures_pair_v1",
+        "asof": (
+            common_prices.index[-1].strftime("%Y-%m-%d")
+            if len(common_prices) else None
+        ),
+        "common_returns": len(common_returns),
+        "assets": assets,
+        "redundancy": redundancy,
+        "fleet_counterfactual": fleet_counterfactual,
         "research_only": True,
     }

@@ -13,7 +13,12 @@ from analyzers.asset_role_audit import (
     normalize_price_series,
     performance_metrics,
     qld_role_audit,
+    rolling_correlation_summary,
     series_manifest,
+    spy_drawdown_episodes,
+    trailing_cagr_excess,
+    trend_crisis_participation,
+    trend_sleeve_audit,
 )
 
 
@@ -174,3 +179,143 @@ def test_constant_qqq_returns_cannot_pass_fidelity():
     qld = _price_from_returns(np.zeros(800), name="QLD")
     result = qld_role_audit(qld, qqq)
     assert result["final_state"] != "ROLE_OK"
+
+
+def _trend_inputs(n=1200, mode="redundant"):
+    rng = np.random.default_rng(3402)
+    spy_returns = rng.normal(0.00035, 0.011, n)
+    agg_returns = rng.normal(0.00012, 0.004, n)
+    tlt_returns = rng.normal(0.00010, 0.008, n)
+    trend_returns = rng.normal(0.00035, 0.006, n)
+    if mode == "redundant":
+        cta_returns = trend_returns.copy()
+    elif mode == "complementary":
+        cta_returns = -trend_returns + 0.0006
+    elif mode == "oos_complementary":
+        cut = int(np.ceil(n * 0.70))
+        cta_returns = trend_returns.copy()
+        cta_returns[cut:] = -trend_returns[cut:] + 0.0006
+    else:
+        raise ValueError(mode)
+    return {
+        "KMLM": _price_from_returns(trend_returns, name="KMLM"),
+        "CTA": _price_from_returns(cta_returns, name="CTA"),
+        "SPY": _price_from_returns(spy_returns, name="SPY"),
+        "AGG": _price_from_returns(agg_returns, name="AGG"),
+        "TLT": _price_from_returns(tlt_returns, name="TLT"),
+        "BIL": _price_from_returns(np.full(n, 0.00005), name="BIL"),
+        "SGOV": _price_from_returns(np.full(n, 0.00005), name="SGOV"),
+    }
+
+
+def test_rolling_correlation_requires_full_window():
+    idx = pd.bdate_range("2026-01-01", periods=300)
+    left = pd.Series(np.arange(300, dtype=float), index=idx)
+    right = left * 2.0
+    enough = rolling_correlation_summary(left, right)
+    short = rolling_correlation_summary(left.iloc[:200], right.iloc[:200])
+    assert enough["windows"] == 49
+    assert enough["median"] == pytest.approx(1.0)
+    assert short["median"] is None
+
+
+def test_trailing_cagr_excess_never_extrapolates_short_history():
+    idx = pd.bdate_range("2020-01-01", periods=800)
+    asset = pd.Series(0.0004, index=idx)
+    cash = pd.Series(0.0001, index=idx)
+    enough = trailing_cagr_excess(asset, cash)
+    short = trailing_cagr_excess(asset.iloc[:500], cash.iloc[:500])
+    assert enough["n"] == 800
+    assert enough["excess_cagr"] > 0
+    assert short["evidence_quality"] == "INSUFFICIENT"
+    assert short["excess_cagr"] is None
+
+
+def test_drawdown_episodes_are_independent_peak_to_trough_cycles():
+    idx = pd.bdate_range("2025-01-01", periods=9)
+    spy = pd.Series(
+        [100, 105, 90, 95, 106, 107, 95, 90, 108],
+        index=idx,
+    )
+    episodes = spy_drawdown_episodes(spy)
+    assert len(episodes) == 2
+    assert episodes[0]["start"] == idx[1]
+    assert episodes[0]["trough_date"] == idx[2]
+    assert episodes[1]["start"] == idx[5]
+    assert episodes[1]["trough_date"] == idx[7]
+
+    late_asset = pd.Series([100, 110, 120, 130], index=idx[5:9])
+    crisis = trend_crisis_participation(late_asset, episodes)
+    assert crisis["episodes_measured"] == 1
+    assert crisis["episodes_excluded"] == 1
+    assert crisis["state"] == "INSUFFICIENT"
+
+
+def test_trend_pair_is_redundant_only_when_both_oos_segments_pass():
+    data = _trend_inputs(mode="redundant")
+    result = trend_sleeve_audit(
+        data["KMLM"], data["CTA"], data["SPY"], data["AGG"],
+        data["TLT"], data["BIL"],
+    )
+    redundancy = result["redundancy"]
+    assert redundancy["evidence_quality"] == "SUFFICIENT"
+    assert redundancy["metrics"]["development"]["redundant"] is True
+    assert redundancy["metrics"]["oos"]["redundant"] is True
+    assert redundancy["redundant"] is True
+    assert redundancy["state"] == "REDUNDANT"
+
+
+def test_trend_pair_complementarity_blocks_redundancy():
+    data = _trend_inputs(mode="complementary")
+    result = trend_sleeve_audit(
+        data["KMLM"], data["CTA"], data["SPY"], data["AGG"],
+        data["TLT"], data["BIL"],
+    )
+    redundancy = result["redundancy"]
+    assert redundancy["redundant"] is False
+    assert redundancy["state"] == "NOT_REDUNDANT"
+    assert (
+        redundancy["metrics"]["full"]["checks"]["corr_median>=0.70"]
+        is False
+    )
+
+
+def test_trend_pair_requires_oos_redundancy_not_only_development():
+    data = _trend_inputs(mode="oos_complementary")
+    result = trend_sleeve_audit(
+        data["KMLM"], data["CTA"], data["SPY"], data["AGG"],
+        data["TLT"], data["BIL"],
+    )
+    redundancy = result["redundancy"]
+    assert redundancy["metrics"]["development"]["redundant"] is True
+    assert redundancy["metrics"]["oos"]["redundant"] is False
+    assert redundancy["redundant"] is False
+
+
+def test_trend_pair_short_common_history_defers_redundancy():
+    data = _trend_inputs(n=500)
+    result = trend_sleeve_audit(
+        data["KMLM"], data["CTA"], data["SPY"], data["AGG"],
+        data["TLT"], data["BIL"],
+    )
+    assert result["redundancy"]["evidence_quality"] == "INSUFFICIENT"
+    assert result["redundancy"]["redundant"] is None
+
+
+def test_trend_fleet_counterfactual_keeps_short_history_preliminary():
+    data = _trend_inputs(n=600, mode="complementary")
+    result = trend_sleeve_audit(
+        data["KMLM"], data["CTA"], data["SPY"], data["AGG"],
+        data["TLT"], data["BIL"],
+        fleet_prices={
+            "KMLM": data["KMLM"],
+            "CTA": data["CTA"],
+            "SGOV": data["SGOV"],
+        },
+        target_weights={"KMLM": 0.10, "CTA": 0.10, "SGOV": 0.80},
+    )
+    counterfactual = result["fleet_counterfactual"]
+    assert counterfactual["evidence_quality"] == "PRELIMINARY"
+    assert set(counterfactual["comparisons"]) == {
+        "KMLM_20", "CTA_20", "SGOV_20",
+    }
