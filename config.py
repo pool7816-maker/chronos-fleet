@@ -299,6 +299,18 @@ EXECUTION_FEASIBILITY = {
     "automatic_new_deposit": False,
 }
 
+# Phase 36: ASK 가상주문·월 적립 계산 가정.
+# 수수료/환전 스프레드는 증권사별로 달라 임의 확정하지 않는다. configured=False면
+# 계산은 정수 수량까지 제공하되 REVIEW_REQUIRED_COSTS(추정)로 남긴다.
+ORDER_PLANNER = {
+    "fractional_shares": False,
+    "commission_bps": 0.0,
+    "minimum_commission_usd": 0.0,
+    "fx_spread_bps": 0.0,
+    "costs_configured": False,
+    "context_ttl_minutes": 15,
+}
+
 # 사령관의 손실 감내도·원화 생활부채를 코드가 추측하지 않도록 미결값은 None으로
 # 둔다. 값이 채워져도 최소 90관측·룰별 측정 5건 전에는 표시만 하며 매매 미연결.
 PORTFOLIO_RISK_POLICY = {

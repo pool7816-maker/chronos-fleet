@@ -1,0 +1,540 @@
+# ══════════════════════════════════════════════════════════════════════
+# analyzers/execution_planner.py — Phase 36 가상주문·월 적립 계산기
+#
+# 자동 주문을 만들지 않는 순수 계산 계층. 방향 신호와 주문 가능성을 분리하고,
+# 데이터/권위/판정 게이트가 닫히면 수량을 생성하지 않는다.
+# ══════════════════════════════════════════════════════════════════════
+
+from __future__ import annotations
+
+import math
+import re
+from datetime import datetime
+from typing import Any
+
+from config import ORDER_PLANNER, PORTFOLIO_TICKERS
+from numeric_utils import finite_or_none
+
+
+BLOCKED_STATES = {
+    "BLOCKED_DATA", "BLOCKED_NEW_BUY", "BLOCKED_SNAPSHOT", "BLOCKED_JUDGE",
+}
+
+
+def parse_krw_amount(text: str) -> int | None:
+    """'100만원', '1.5억', '1,000,000원'을 원 단위 정수로 변환."""
+    compact = str(text or "").replace(",", "")
+    patterns = (
+        (r"(\d+(?:\.\d+)?)\s*억(?:원)?", 100_000_000),
+        (r"(\d+(?:\.\d+)?)\s*만(?:원)?", 10_000),
+        (r"(\d+(?:\.\d+)?)\s*천(?:원)", 1_000),
+        (r"(\d+(?:\.\d+)?)\s*원", 1),
+    )
+    for pattern, multiplier in patterns:
+        match = re.search(pattern, compact)
+        if match:
+            return int(float(match.group(1)) * multiplier)
+    return None
+
+
+def parse_trade_intent(text: str, known_tickers: list[str] | None = None) -> dict:
+    """ASK의 대표적인 한국어 주문·적립 문장을 보수적으로 구조화한다."""
+    raw = str(text or "")
+    upper = raw.upper()
+    tickers = known_tickers or [p["ticker"] for p in PORTFOLIO_TICKERS]
+    ticker = next(
+        (t for t in sorted(tickers, key=len, reverse=True)
+         if re.search(rf"(?<![A-Z0-9]){re.escape(t.upper())}(?![A-Z0-9])", upper)),
+        None,
+    )
+    amount = parse_krw_amount(raw)
+    contribution = bool(re.search(r"월\s*적립|적립금|적립|입금|추가\s*납입", raw))
+    buy = bool(re.search(r"매수|사려고|살까|살래|사면|사고\s*싶|구매", raw))
+    sell = bool(re.search(r"매도|팔려고|팔까|팔면|정리", raw))
+    if contribution:
+        kind, action = "CONTRIBUTION", "BUY"
+    elif ticker and (buy or sell):
+        kind, action = "ORDER", ("SELL" if sell and not buy else "BUY")
+    else:
+        kind, action = None, None
+    funding = (
+        "NEW_CONTRIBUTION" if contribution or re.search(r"새\s*돈|신규\s*자금", raw)
+        else "EXISTING_CASH" if re.search(r"현금으로|보유\s*현금", raw)
+        else "PAIRED_SELL" if re.search(r"짝\s*매도|팔아서", raw)
+        else "UNSPECIFIED"
+    )
+    limit_match = re.search(
+        r"(?:지정가\s*)?\$?\s*(\d+(?:\.\d+)?)\s*(?:달러|USD)(?:\s*지정가)?",
+        raw,
+        re.IGNORECASE,
+    )
+    return {
+        "kind": kind,
+        "action": action,
+        "ticker": ticker,
+        "amount_krw": amount,
+        "funding_source": funding,
+        "limit_price_usd": float(limit_match.group(1)) if limit_match else None,
+        "confidence": "high" if kind and amount and (ticker or contribution) else "low",
+        "raw": raw,
+    }
+
+
+def _costs(overrides: dict | None = None) -> dict:
+    cfg = dict(ORDER_PLANNER)
+    cfg.update(overrides or {})
+    return cfg
+
+
+def _commission(notional_usd: float, cfg: dict) -> float:
+    if notional_usd <= 0:
+        return 0.0
+    proportional = notional_usd * float(cfg.get("commission_bps") or 0.0) / 10_000
+    return max(float(cfg.get("minimum_commission_usd") or 0.0), proportional)
+
+
+def _max_whole_shares(budget_usd: float, price_usd: float, cfg: dict,
+                      notional_cap_usd: float | None = None) -> int:
+    if budget_usd <= 0 or price_usd <= 0:
+        return 0
+    cap = budget_usd if notional_cap_usd is None else min(
+        budget_usd, max(0.0, notional_cap_usd))
+    qty = max(0, int(math.floor(cap / price_usd)))
+    while qty > 0:
+        notional = qty * price_usd
+        if notional <= cap + 1e-9 and notional + _commission(notional, cfg) <= budget_usd + 1e-9:
+            break
+        qty -= 1
+    return qty
+
+
+def _gate(context: dict, action: str = "BUY") -> dict | None:
+    status = context.get("portfolio_status") or {}
+    if status and not status.get("usable_for_actions", False):
+        return {"state": "BLOCKED_SNAPSHOT",
+                "reason": status.get("reason") or "권위 보유 스냅샷 사용 불가"}
+    if context.get("actions_usable") is False:
+        return {"state": "BLOCKED_JUDGE",
+                "reason": "행동 영향 판정 일부 실패 — fail-closed"}
+    dq = context.get("data_quality") or {}
+    level = dq.get("level")
+    if level == "blocked":
+        return {"state": "BLOCKED_DATA",
+                "reason": dq.get("label") or "critical 데이터 신뢰도 차단"}
+    if action == "BUY" and level == "hold_new_buys":
+        return {"state": "BLOCKED_NEW_BUY",
+                "reason": dq.get("label") or "신규 매수 보류"}
+    return None
+
+
+def _exposure(market_values: dict[str, float], cash_usd: float) -> dict:
+    total = sum(market_values.values()) + cash_usd
+    if total <= 0:
+        return {"available": False, "reason": "총 평가액 0"}
+    weights = {t: mv / total * 100 for t, mv in market_values.items()}
+    from analyzers.exposure import compute_exposure
+    return compute_exposure(weights=weights, cash_pct=cash_usd / total * 100)
+
+
+def _blocked_result(gate: dict, *, kind: str, amount_krw: int | None = None,
+                    ticker: str | None = None) -> dict:
+    return {
+        "kind": kind,
+        "state": gate["state"],
+        "executable": False,
+        "reason": gate["reason"],
+        "ticker": ticker,
+        "amount_krw": amount_krw,
+        "orders": [],
+        "conditional_only": True,
+    }
+
+
+def _effective_fx(amount_krw: int, fx_rate: float, cfg: dict) -> tuple[float, float]:
+    effective = fx_rate * (1.0 + float(cfg.get("fx_spread_bps") or 0.0) / 10_000)
+    return effective, amount_krw / effective
+
+
+def plan_order(
+    context: dict,
+    *,
+    ticker: str,
+    amount_krw: int,
+    action: str = "BUY",
+    funding_source: str = "UNSPECIFIED",
+    limit_price_usd: float | None = None,
+    cost_overrides: dict | None = None,
+) -> dict:
+    """단일 가상 주문의 정수 수량·비용·사후 비중을 계산한다."""
+    action = str(action or "BUY").upper()
+    gate = _gate(context, action)
+    if gate:
+        return _blocked_result(
+            gate, kind="ORDER", amount_krw=amount_krw, ticker=ticker)
+
+    cfg = _costs(cost_overrides)
+    fx = finite_or_none(context.get("fx_rate"))
+    price = finite_or_none(limit_price_usd)
+    if price is None:
+        price = finite_or_none((context.get("prices") or {}).get(ticker))
+    if not amount_krw or amount_krw <= 0:
+        return _blocked_result(
+            {"state": "NEEDS_INPUT", "reason": "원화 주문 금액 필요"},
+            kind="ORDER", amount_krw=amount_krw, ticker=ticker)
+    if fx is None or fx <= 0 or price is None or price <= 0:
+        return _blocked_result(
+            {"state": "NEEDS_INPUT", "reason": "유효한 환율·가격 필요"},
+            kind="ORDER", amount_krw=amount_krw, ticker=ticker)
+    if action != "BUY":
+        return _blocked_result(
+            {"state": "REVIEW_REQUIRED", "reason": "SELL 가상주문은 보유 수량·세금 로트 지정 필요"},
+            kind="ORDER", amount_krw=amount_krw, ticker=ticker)
+
+    effective_fx, requested_usd = _effective_fx(amount_krw, fx, cfg)
+    cash = float(context.get("cash_usd") or 0.0)
+    mvs = {str(k): float(v) for k, v in (context.get("market_values") or {}).items()}
+    total_before = float(context.get("total_value_usd") or (sum(mvs.values()) + cash))
+    contribution = funding_source == "NEW_CONTRIBUTION"
+    budget_usd = requested_usd
+    if funding_source == "EXISTING_CASH":
+        budget_usd = min(requested_usd, max(0.0, cash))
+
+    post_total_for_cap = total_before + (requested_usd if contribution else 0.0)
+    band = (context.get("bands") or {}).get(ticker) or {}
+    max_pct = finite_or_none(band.get("max_pct"))
+    current_mv = float(mvs.get(ticker, 0.0))
+    cap_room = None
+    if max_pct is not None:
+        cap_room = max(0.0, post_total_for_cap * max_pct / 100.0 - current_mv)
+    qty = _max_whole_shares(budget_usd, price, cfg, cap_room)
+    notional = qty * price
+    fee = _commission(notional, cfg)
+    cost = notional + fee
+
+    post_mvs = dict(mvs)
+    post_mvs[ticker] = current_mv + notional
+    if contribution:
+        post_cash = cash + requested_usd - cost
+        post_total = sum(post_mvs.values()) + post_cash
+        post_exposure = _exposure(post_mvs, post_cash)
+    elif funding_source == "PAIRED_SELL":
+        # 매도 대상이 정해지기 전에는 팩터 노출을 계산할 수 없다. 다만 동일
+        # 금액의 다른 자산을 팔아 조달한다는 조건에서 총자산과 매수 후 비중은
+        # 계산할 수 있다(수수료만 순자산에서 차감).
+        post_cash = cash
+        post_total = max(0.0, total_before - fee)
+        post_exposure = {
+            "available": False,
+            "reason": "짝매도 대상 미지정 — 사후 팩터 노출 계산 불가",
+        }
+    else:
+        post_cash = cash - cost
+        post_total = sum(post_mvs.values()) + post_cash
+        post_exposure = (
+            _exposure(post_mvs, post_cash)
+            if funding_source == "EXISTING_CASH"
+            else {"available": False, "reason": "자금 출처 미지정"}
+        )
+    post_weight = post_mvs[ticker] / post_total * 100 if post_total > 0 else None
+
+    if qty <= 0:
+        state = "CAP_BLOCKED" if cap_room is not None and cap_room < price else "NO_WHOLE_SHARE"
+        reason = ("실효 상한까지 1주 매수 여력 없음" if state == "CAP_BLOCKED"
+                  else "예산으로 정수 1주를 매수할 수 없음")
+    elif funding_source == "UNSPECIFIED":
+        state, reason = "NEEDS_FUNDING_SOURCE", "신규 적립·기존 현금·짝매도 중 자금 출처 지정 필요"
+    elif funding_source == "EXISTING_CASH" and requested_usd > cash + 1e-9:
+        state, reason = "NEEDS_FUNDING_SOURCE", "보유 달러현금이 요청 금액보다 부족"
+    elif funding_source == "PAIRED_SELL":
+        state, reason = "NEEDS_FUNDING_SOURCE", "짝매도 대상·금액·세금 로트 지정 필요"
+    elif not cfg.get("costs_configured"):
+        state, reason = "REVIEW_REQUIRED_COSTS", "증권사 수수료·환전 스프레드 미설정 — 추정 계산"
+    else:
+        state, reason = "READY_PLAN", "데이터·보유·자금·한도·비용 확인 완료"
+
+    return {
+        "kind": "ORDER",
+        "state": state,
+        "executable": state == "READY_PLAN",
+        "reason": reason,
+        "ticker": ticker,
+        "action": action,
+        "funding_source": funding_source,
+        "weight_assumption": (
+            "NEW_CONTRIBUTION" if contribution
+            else "PAIRED_SELL_SAME_VALUE" if funding_source == "PAIRED_SELL"
+            else "NO_NEW_CAPITAL"
+        ),
+        "funding_options": [
+            "NEW_CONTRIBUTION", "EXISTING_CASH",
+            "PAIRED_SELL", "NEXT_CONTRIBUTION_WAIT",
+        ],
+        "amount_krw": int(amount_krw),
+        "fx_rate": round(fx, 4),
+        "effective_fx_rate": round(effective_fx, 4),
+        "fx_asof": context.get("fx_asof"),
+        "required_usd": round(requested_usd, 2),
+        "cash_available_usd": round(cash, 2),
+        "cash_shortfall_usd": round(max(0.0, requested_usd - cash), 2),
+        "paired_trade_usd": round(cost, 2),
+        "price_usd": round(price, 4),
+        "price_asof": (context.get("price_asof") or {}).get(ticker),
+        "quantity": qty,
+        "notional_usd": round(notional, 2),
+        "commission_usd": round(fee, 2),
+        "total_cost_usd": round(cost, 2),
+        "cash_before_usd": round(cash, 2),
+        "cash_after_usd": round(post_cash, 2),
+        "weight_before_pct": round(current_mv / total_before * 100, 2) if total_before else None,
+        "weight_after_pct": round(post_weight, 2) if post_weight is not None else None,
+        "effective_max_pct": round(max_pct, 2) if max_pct is not None else None,
+        "cap_room_usd": round(cap_room, 2) if cap_room is not None else None,
+        "post_exposure": post_exposure,
+        "costs_configured": bool(cfg.get("costs_configured")),
+        "conditional_only": state != "READY_PLAN",
+    }
+
+
+def _allocate(
+    ticker: str,
+    *,
+    budget_usd: float,
+    notional_cap_usd: float,
+    prices: dict,
+    cfg: dict,
+    stage: str,
+) -> dict:
+    price = finite_or_none(prices.get(ticker))
+    if price is None or price <= 0:
+        return {"ticker": ticker, "stage": stage, "quantity": 0,
+                "notional_usd": 0.0, "commission_usd": 0.0,
+                "total_cost_usd": 0.0, "reason": "가격 없음"}
+    qty = _max_whole_shares(budget_usd, price, cfg, notional_cap_usd)
+    notional = qty * price
+    fee = _commission(notional, cfg)
+    return {
+        "ticker": ticker,
+        "stage": stage,
+        "quantity": qty,
+        "price_usd": round(price, 4),
+        "notional_usd": round(notional, 2),
+        "commission_usd": round(fee, 2),
+        "total_cost_usd": round(notional + fee, 2),
+    }
+
+
+def plan_contribution(
+    context: dict,
+    *,
+    amount_krw: int,
+    cost_overrides: dict | None = None,
+) -> dict:
+    """§2-A Step 0 밴드 충전 → Step 1 70/30 월 적립을 정수 수량화."""
+    gate = _gate(context, "BUY")
+    if gate:
+        return _blocked_result(gate, kind="CONTRIBUTION", amount_krw=amount_krw)
+    cfg = _costs(cost_overrides)
+    fx = finite_or_none(context.get("fx_rate"))
+    if not amount_krw or amount_krw <= 0 or fx is None or fx <= 0:
+        return _blocked_result(
+            {"state": "NEEDS_INPUT", "reason": "적립 원화 금액과 유효 환율 필요"},
+            kind="CONTRIBUTION", amount_krw=amount_krw)
+
+    effective_fx, contribution_usd = _effective_fx(amount_krw, fx, cfg)
+    mvs = {str(k): float(v) for k, v in (context.get("market_values") or {}).items()}
+    prices = context.get("prices") or {}
+    cash_before = float(context.get("cash_usd") or 0.0)
+    total_before = float(context.get("total_value_usd") or (sum(mvs.values()) + cash_before))
+    total_for_targets = total_before + contribution_usd
+    remaining = contribution_usd
+    orders: list[dict] = []
+
+    # Step 0: 평시 밴드 미달 자산을 목표 비중까지, 상대 부족률 큰 순서로 충전.
+    deficits = []
+    if context.get("priority") == 4:
+        for ticker, band in (context.get("bands") or {}).items():
+            min_pct = finite_or_none(band.get("min_pct"))
+            target_pct = finite_or_none(band.get("target_pct"))
+            cur_mv = float(mvs.get(ticker, 0.0))
+            cur_pct = cur_mv / total_before * 100 if total_before > 0 else 0.0
+            if min_pct is not None and target_pct is not None and cur_pct < min_pct:
+                gap = max(0.0, total_for_targets * target_pct / 100.0 - cur_mv)
+                deficits.append((
+                    (target_pct - cur_pct) / max(target_pct, 1e-9),
+                    ticker, gap,
+                ))
+    for _relative_gap, ticker, gap in sorted(deficits, reverse=True):
+        if remaining <= 0:
+            break
+        order = _allocate(
+            ticker, budget_usd=remaining, notional_cap_usd=gap,
+            prices=prices, cfg=cfg, stage="STEP0_BAND",
+        )
+        if order["quantity"] > 0:
+            orders.append(order)
+            remaining -= order["total_cost_usd"]
+            mvs[ticker] = mvs.get(ticker, 0.0) + order["notional_usd"]
+
+    # Step 1: 남은 금액 70/30. rank1 미사용분은 rank2, 이후 후보로 순환.
+    if remaining > 0:
+        ranks = list(context.get("momentum_rank") or [])
+        if not ranks:
+            split = context.get("accumulation_split") or {}
+            ranks = [x.get("ticker") for x in (split.get("rank1") or {},
+                                                split.get("rank2") or {})
+                     if isinstance(x, dict) and x.get("ticker")]
+        stage_budget = remaining
+        carry = 0.0
+        for idx, ticker in enumerate(ranks):
+            if not ticker or remaining <= 0:
+                continue
+            requested = (
+                stage_budget * 0.70 if idx == 0
+                else stage_budget * 0.30 + carry if idx == 1
+                else remaining
+            )
+            requested = min(requested, remaining)
+            band = (context.get("bands") or {}).get(ticker) or {}
+            max_pct = finite_or_none(band.get("max_pct"))
+            cap_room = remaining
+            if max_pct is not None:
+                cap_room = max(
+                    0.0,
+                    total_for_targets * max_pct / 100.0 - float(mvs.get(ticker, 0.0)),
+                )
+            order = _allocate(
+                ticker, budget_usd=remaining,
+                notional_cap_usd=min(requested, cap_room),
+                prices=prices, cfg=cfg, stage="STEP1_70_30",
+            )
+            spent = order["total_cost_usd"]
+            if order["quantity"] > 0:
+                orders.append(order)
+                remaining -= spent
+                mvs[ticker] = mvs.get(ticker, 0.0) + order["notional_usd"]
+            carry = max(0.0, requested - spent)
+
+    cash_after = cash_before + max(0.0, remaining)
+    post_total = sum(mvs.values()) + cash_after
+    for order in orders:
+        order["weight_after_pct"] = round(
+            mvs[order["ticker"]] / post_total * 100, 2) if post_total > 0 else None
+
+    if not orders:
+        state, reason = "NO_WHOLE_SHARE", "적립금으로 유효 후보 정수 1주를 매수할 수 없음"
+    elif not cfg.get("costs_configured"):
+        state, reason = "REVIEW_REQUIRED_COSTS", "증권사 수수료·환전 스프레드 미설정 — 추정 계산"
+    else:
+        state, reason = "READY_PLAN", "Step 0→Step 1·정수 수량·한도·비용 확인 완료"
+    return {
+        "kind": "CONTRIBUTION",
+        "state": state,
+        "executable": state == "READY_PLAN",
+        "reason": reason,
+        "funding_source": "NEW_CONTRIBUTION",
+        "funding_options": ["NEW_CONTRIBUTION", "NEXT_CONTRIBUTION_WAIT"],
+        "amount_krw": int(amount_krw),
+        "fx_rate": round(fx, 4),
+        "effective_fx_rate": round(effective_fx, 4),
+        "fx_asof": context.get("fx_asof"),
+        "contribution_usd": round(contribution_usd, 2),
+        "required_usd": round(contribution_usd, 2),
+        "cash_available_usd": round(contribution_usd, 2),
+        "cash_shortfall_usd": 0.0,
+        "cash_before_usd": round(cash_before, 2),
+        "orders": orders,
+        "unallocated_usd": round(max(0.0, remaining), 2),
+        "cash_after_usd": round(cash_after, 2),
+        "post_exposure": _exposure(mvs, cash_after),
+        "costs_configured": bool(cfg.get("costs_configured")),
+        "conditional_only": state != "READY_PLAN",
+    }
+
+
+def build_planning_context(regime_result: dict) -> dict:
+    """운영 DB를 읽어 순수 계산기에 전달할 권위 스냅샷을 만든다."""
+    from analyzers.exposure import _load_cash_usd
+    from analyzers.regime import _get_asset_band
+    from database import get_connection, load_authoritative_portfolio_snapshot
+
+    auth = load_authoritative_portfolio_snapshot()
+    rows = auth.get("daily_rows", []) if auth.get("found") else []
+    mvs = {
+        str(r["ticker"]): float(r["market_value_usd"])
+        for r in rows
+        if r.get("ticker") and finite_or_none(r.get("market_value_usd")) is not None
+    }
+    prices = {
+        str(r["ticker"]): float(r["current_price"])
+        for r in rows
+        if r.get("ticker") and finite_or_none(r.get("current_price")) is not None
+    }
+    price_asof = {
+        str(r["ticker"]): auth.get("price_asof") or auth.get("date")
+        for r in rows if r.get("ticker")
+    }
+    cash = float(_load_cash_usd())
+    total = sum(mvs.values()) + cash
+
+    fx_rate = fx_asof = None
+    momentum_rows = []
+    with get_connection() as con:
+        row = con.execute("""
+            SELECT mi.value, COALESCE(im.observation_date, mi.date)
+            FROM market_indicators mi
+            LEFT JOIN indicator_meta im
+              ON im.date=mi.date AND im.keyword=mi.keyword
+            WHERE mi.keyword='USD/KRW' AND mi.value IS NOT NULL
+            ORDER BY mi.date DESC LIMIT 1
+        """).fetchone()
+        if row:
+            fx_rate, fx_asof = finite_or_none(row[0]), row[1]
+        core = [p["ticker"] for p in PORTFOLIO_TICKERS if p.get("weight", 0) > 0]
+        if core:
+            momentum_rows = con.execute("""
+                SELECT ticker, ret_1m FROM portfolio_etf
+                WHERE date=(SELECT MAX(date) FROM portfolio_etf)
+                  AND ticker IN ({}) AND ret_1m IS NOT NULL
+                ORDER BY ret_1m DESC
+            """.format(",".join("?" for _ in core)), core).fetchall()
+
+    hg_active = bool((regime_result.get("hourglass") or {}).get("active"))
+    infl_state = (regime_result.get("inflation_special") or {}).get("stage", "off")
+    bubble_max = (regime_result.get("bubble_layer1") or {}).get("qld_max")
+    bands = {}
+    for asset in PORTFOLIO_TICKERS:
+        if asset.get("weight", 0) <= 0:
+            continue
+        ticker = asset["ticker"]
+        min_dec, max_dec, label = _get_asset_band(
+            ticker, asset, infl_state, hg_active, bubble_qld_max=bubble_max)
+        bands[ticker] = {
+            "min_pct": min_dec * 100,
+            "target_pct": asset["weight"] * 100,
+            "max_pct": max_dec * 100,
+            "max_label": label,
+        }
+    momentum_rank = [
+        t for t, _ret in momentum_rows
+        if (mvs.get(t, 0.0) / total * 100 if total > 0 else 0.0)
+        < (bands.get(t) or {}).get("max_pct", 100.0)
+    ]
+    return {
+        "built_at": datetime.now().astimezone().isoformat(timespec="seconds"),
+        "portfolio_asof": auth.get("date"),
+        "portfolio_revision": auth.get("source_revision"),
+        "portfolio_status": regime_result.get("portfolio_status"),
+        "actions_usable": regime_result.get("actions_usable", True),
+        "data_quality": regime_result.get("data_quality"),
+        "priority": regime_result.get("priority"),
+        "cash_usd": round(cash, 2),
+        "total_value_usd": round(total, 2),
+        "market_values": mvs,
+        "prices": prices,
+        "price_asof": price_asof,
+        "fx_rate": fx_rate,
+        "fx_asof": fx_asof,
+        "bands": bands,
+        "accumulation_split": regime_result.get("accumulation_split"),
+        "momentum_rank": momentum_rank,
+    }

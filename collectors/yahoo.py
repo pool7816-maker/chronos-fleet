@@ -81,6 +81,32 @@ def _business_days_lag(asof: date, ref: date) -> int:
     return n
 
 
+def _latest_price_daily(closes: pd.Series | None) -> tuple[float | None, float | None]:
+    """유효 종가 시계열에서 최신가와 일등락을 분리한다.
+
+    일부 독점 지수(^MOVE/^VIX3M)는 Yahoo ``period='5d'`` 조회가 최신 행
+    하나만 반환한다. 가격은 신선한데 전일 종가가 없다는 이유로 최신가까지
+    버리면 critical 신선도 게이트가 거짓 blocked 된다. 한 행이면 가격만
+    채택하고 일등락만 ``None``으로 둔다.
+    """
+    if closes is None or len(closes) < 1:
+        return None, None
+    try:
+        latest = float(closes.iloc[-1])
+        if not np.isfinite(latest):
+            return None, None
+        price = round(latest, 4)
+        if len(closes) < 2:
+            return price, None
+        prev = float(closes.iloc[-2])
+        if not np.isfinite(prev) or prev == 0:
+            return price, None
+        daily = round((latest - prev) / prev, 6)
+        return (price, daily) if np.isfinite(daily) else (price, None)
+    except (TypeError, ValueError, IndexError):
+        return None, None
+
+
 def fetch_history(ticker: str, period: str = "1y") -> pd.Series | None:
     """
     Yahoo Finance에서 종가 시계열을 가져옵니다.
@@ -168,13 +194,10 @@ def fetch_market() -> dict:
         label_kr = item.get("label_kr", keyword)
 
         closes = fetch_history(ticker, "5d")
-        if closes is not None and len(closes) >= 2:
-            price = round(float(closes.iloc[-1]), 4)
-            daily = round(
-                (closes.iloc[-1] - closes.iloc[-2]) / closes.iloc[-2], 6
-            )
-            # v2026.06.16: nan 방어 (dropna 후에도 0 분모 등) — None 로 강등
-            if np.isnan(price) or np.isnan(daily):
+        if closes is not None and len(closes) >= 1:
+            price, daily = _latest_price_daily(closes)
+            # v2026.06.16: nan 방어 (dropna 후에도 비유한 값) — None 로 강등
+            if price is None:
                 results[keyword] = _market_value(
                     None, None, ticker, closes, fetch_status="failed")
                 print(f"  ⚠️ {label_kr} ({keyword}): nan — 미확보 처리")
@@ -198,7 +221,8 @@ def fetch_market() -> dict:
                 continue
 
             results[keyword] = _market_value(price, daily, ticker, closes)
-            print(f"  {label_kr:15s} ({keyword}): {price}  ({daily:+.4f})")
+            _daily_text = f"{daily:+.4f}" if daily is not None else "N/A(전일가 없음)"
+            print(f"  {label_kr:15s} ({keyword}): {price}  ({_daily_text})")
 
             # ── WTI 이상값 필터 ──────────────────
             # 선물 롤오버 시점에 일시적으로 비정상 스파이크 발생 가능

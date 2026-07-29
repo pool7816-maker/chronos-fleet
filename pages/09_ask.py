@@ -25,6 +25,8 @@
 # 주입 가시화: 🔍 사전 미리보기(일지+매매) + 📄 사후 상세(섹션/출처/전문/다운로드)
 # ══════════════════════════════════════════════════════════════════════
 
+import hashlib
+import json
 import os
 import streamlit as st
 from datetime import date, datetime, timedelta
@@ -32,6 +34,21 @@ from typing import Optional
 
 from database import get_anthropic_key, get_gemini_key, get_openai_key
 from analyzers.ai_context import fmt_number as _fmt   # H: None/NaN 안전 포맷
+from analyzers.ask_safety import (
+    apply_global_trade_guard as _apply_global_trade_guard,
+    blocked_trade_reply as _blocked_trade_reply,
+    context_refresh_required as _context_refresh_required,
+    plan_for_ai as _plan_for_ai,
+    plan_markdown as _plan_markdown,
+)
+from analyzers.execution_planner import (
+    BLOCKED_STATES as _BLOCKED_PLAN_STATES,
+    build_planning_context as _build_planning_context,
+    parse_trade_intent as _parse_trade_intent,
+    plan_contribution as _plan_contribution,
+    plan_order as _plan_order,
+)
+from config import ORDER_PLANNER as _ORDER_PLANNER
 
 
 st.set_page_config(page_title="AI 참모", page_icon="💬", layout="wide")
@@ -83,6 +100,40 @@ _JOURNAL_CAP = {"daily": 12000, "weekly": 28000, "monthly": 24000,
                 "quarterly": 24000}
 
 
+def _context_fingerprint() -> str:
+    """DB·방법론 정본 변경을 감지하는 저비용 읽기 전용 fingerprint."""
+    payload: dict = {}
+    try:
+        from database import (
+            get_connection,
+            get_trade_revision,
+            load_authoritative_portfolio_snapshot,
+        )
+        with get_connection() as con:
+            row = con.execute(
+                "SELECT run_id, finished_at, status FROM collection_run "
+                "ORDER BY started_at DESC LIMIT 1").fetchone()
+            payload["collection"] = list(row) if row else None
+            payload["trade_revision"] = get_trade_revision(con)
+        auth = load_authoritative_portfolio_snapshot()
+        payload["portfolio"] = {
+            "date": auth.get("date"),
+            "source_revision": auth.get("source_revision"),
+            "dirty": auth.get("dirty"),
+            "latest_attempt_status": auth.get("latest_attempt_status"),
+        }
+    except Exception as exc:
+        payload["db_error"] = type(exc).__name__
+    for path in ("docs/METHODOLOGY_DIGEST.md", "docs/THRESHOLDS.md"):
+        try:
+            stat = os.stat(path)
+            payload[path] = [stat.st_mtime_ns, stat.st_size]
+        except OSError:
+            payload[path] = None
+    raw = json.dumps(payload, sort_keys=True, default=str).encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()
+
+
 # ──────────────────────────────────────────────────────────────────────
 # 컨텍스트 빌더 — 시스템 / 함대 / 일지
 # ──────────────────────────────────────────────────────────────────────
@@ -108,6 +159,16 @@ def _build_system_context() -> str:
         return f"[run_regime/quadrant 실패: {e}]"
 
     parts = [f"=== 시스템 전황 ({r.get('date', 'N/A')}) ==="]
+    try:
+        _pc = _build_planning_context(r)
+        _critical = (_pc.get("data_quality") or {}).get("detail") or {}
+        parts.append(
+            f"[컨텍스트 기준] 생성 {_pc.get('built_at')} | "
+            f"보유 {_pc.get('portfolio_asof')} rev={_pc.get('portfolio_revision')} | "
+            f"환율 관측 {_pc.get('fx_asof')} | critical age={_critical}"
+        )
+    except Exception as _stamp_exc:
+        parts.append(f"[컨텍스트 기준] 계산 실패: {_stamp_exc}")
 
     # N3 fail-closed: 판정 신뢰도 노출 — AI 참모가 보류 상태를 인지하도록.
     if r.get("actions_usable") is False:
@@ -399,9 +460,19 @@ def _build_system_context() -> str:
         parts.append("[시스템 매매 지시서]")
         for item in ai[:5]:
             _exec = item.get("execution") or {}
-            _exec_text = (
-                f" | 집행={_exec.get('state')} ({_exec.get('reason', '')})"
-                if _exec else "")
+            if _exec:
+                _exec_text = (
+                    f" | 집행={_exec.get('state')} executable={_exec.get('executable')} "
+                    f"| 필요=${_exec.get('required_usd')} "
+                    f"현금=${_exec.get('cash_available_usd')} "
+                    f"부족=${_exec.get('cash_shortfall_usd')} "
+                    f"짝매도=${_exec.get('paired_trade_usd')} "
+                    f"신규현금목표=${_exec.get('new_cash_to_target_usd')} "
+                    f"| 자금선택={_exec.get('funding_options') or []} "
+                    f"| 사유={_exec.get('reason', '')}"
+                )
+            else:
+                _exec_text = ""
             parts.append(
                 f"  - [{item.get('action')}] {item.get('ticker')}: "
                 f"{item.get('reason', '')}{_exec_text}"
@@ -743,14 +814,20 @@ SYSTEM_PROMPT = """당신은 크로노스 함대 투자 시스템의 AI 참모�
 9. [v2026.07.19 집행·노출] [집행 원장 🚨] 미이행 지시가 있으면 매매 관련 답변에서
    **최우선으로 언급**하라 (판단이 아닌 집행이 문제인 상태). [실질 위험노출]의
    β/총노출/탄약은 "지금 얼마나 공격적인가" 질문의 정답 데이터다 — 명목 비중과
-   구분해 인용하라. [거래량 확인]은 정보성(격발 무연결)임을 항상 밝혀라."""
+   구분해 인용하라. [거래량 확인]은 정보성(격발 무연결)임을 항상 밝혀라.
+10. [v2026.07.29 방향≠주문·강제 게이트] 로컬 계산 결과와 execution.state는
+   AI 의견보다 상위 정본이다. BLOCKED_DATA/BLOCKED_NEW_BUY/BLOCKED_SNAPSHOT/
+   BLOCKED_JUDGE이면 신규 매수·매도·적립을 **반드시 보류**하고 수량을 주문처럼
+   제시하지 마라. NEEDS_FUNDING_SOURCE이면 신규 적립/짝매도/다음 적립 대기 중
+   사령관 선택 전 실행 가능하다고 말하지 마라. 필요액·현금·부족액·자금 선택지를
+   누락하지 말고, 조건부 계산은 반드시 '현재 주문 지시 아님'이라고 표시하라."""
 
 
 # 웹 검색(옵트인) 활성 시에만 SYSTEM_PROMPT 뒤에 덧붙이는 규율 — 일지 위계와
 # 동일 원리로 외부 narrative 가 시스템 판정을 오염시키지 못하게 격리.
 WEB_SEARCH_ADDENDUM = """
 
-10. [🌐 웹 검색 활성 — 외부 정보 격리 규칙] 이 대화는 웹 검색이 켜져 있다.
+11. [🌐 웹 검색 활성 — 외부 정보 격리 규칙] 이 대화는 웹 검색이 켜져 있다.
    · 웹 결과는 **외부 정보(narrative)** 다 — 시스템 판정·임계표(THRESHOLDS)·룰·
      함대 수치를 **절대 덮거나 대체하지 못한다**.
    · 웹에서 얻은 사실(뉴스·촉매·최근 사건)은 답변 안에서 **"🌐 외부 정보"** 로
@@ -949,6 +1026,14 @@ if "ask_ctx_cached" not in st.session_state:
     st.session_state.ask_ctx_cached = None    # 첫 질문 시 1회 빌드 후 캐시
 if "ask_ctx_meta" not in st.session_state:
     st.session_state.ask_ctx_meta = {}        # 주입 가시화 (섹션/일지/매매)
+if "ask_api_messages" not in st.session_state:
+    # 화면용 메시지와 API용 메시지를 분리한다. API 히스토리는 첫 질문의 전체
+    # 컨텍스트와 이후 갱신 컨텍스트를 보존한다.
+    st.session_state.ask_api_messages = []
+if "ask_ctx_fingerprint" not in st.session_state:
+    st.session_state.ask_ctx_fingerprint = None
+if "ask_ctx_built_at" not in st.session_state:
+    st.session_state.ask_ctx_built_at = None
 
 # 사용 가능한 모델 동적 필터 (API 키 없으면 비표시) — ai_models 레지스트리 기반
 _available_models = _available_labels(bool(get_anthropic_key()),
@@ -995,8 +1080,11 @@ with ctrl_col3:
     if st.button("🗑️ 초기화", use_container_width=True,
                   help="대화 + 컨텍스트 캐시 모두 초기화"):
         st.session_state.ask_messages = []
+        st.session_state.ask_api_messages = []
         st.session_state.ask_ctx_cached = None
         st.session_state.ask_ctx_meta = {}
+        st.session_state.ask_ctx_fingerprint = None
+        st.session_state.ask_ctx_built_at = None
         st.rerun()
 
 # ── 응답 설정 (추론 강도·모드·최대 토큰) — v2026.07.19 (Responses API 정합) ──
@@ -1039,6 +1127,39 @@ with st.expander("🧠 응답 설정 — 추론 강도·모드 · 최대 출력 
         + ("  · 🌐 **웹 검색 ON** (외부 정보 격리 — 시스템=정본, 출처 각주)"
            if sel_web else "")
         + " — medium/standard=공급자 기본. ⚠️ none/xhigh 는 모델별 미수용 시 오류.")
+
+with st.expander("💱 주문 계산 비용 — 증권사 수수료·환전 스프레드", expanded=False):
+    pc1, pc2, pc3, pc4 = st.columns(4)
+    with pc1:
+        planner_costs_confirmed = st.checkbox(
+            "비용값 확정", value=bool(_ORDER_PLANNER["costs_configured"]),
+            key="ask_planner_costs_confirmed",
+            help="본인 증권사 조건을 확인한 경우만 체크. 미체크면 계산은 추정이며 "
+                 "REVIEW_REQUIRED_COSTS로 남습니다.")
+    with pc2:
+        planner_commission_bps = st.number_input(
+            "매매 수수료 (bp)", min_value=0.0, max_value=500.0,
+            value=float(_ORDER_PLANNER["commission_bps"]), step=0.1,
+            key="ask_planner_commission_bps")
+    with pc3:
+        planner_min_fee = st.number_input(
+            "최소 수수료 (USD)", min_value=0.0, max_value=100.0,
+            value=float(_ORDER_PLANNER["minimum_commission_usd"]), step=0.01,
+            key="ask_planner_min_fee")
+    with pc4:
+        planner_fx_spread_bps = st.number_input(
+            "환전 스프레드 (bp)", min_value=0.0, max_value=1000.0,
+            value=float(_ORDER_PLANNER["fx_spread_bps"]), step=0.1,
+            key="ask_planner_fx_spread_bps")
+    _planner_cost_overrides = {
+        "costs_configured": planner_costs_confirmed,
+        "commission_bps": planner_commission_bps,
+        "minimum_commission_usd": planner_min_fee,
+        "fx_spread_bps": planner_fx_spread_bps,
+    }
+    st.caption(
+        "정수 수량 기본. 시장가는 변동하므로 최신 종가 기준은 예상치이며, "
+        "지정가가 명시된 경우에만 그 가격 기준 주문 계산이 확정됩니다.")
 
 # ── 일지·매매 세부 옵션 ──
 journal_opts: dict = {}
@@ -1152,10 +1273,12 @@ if use_journal or use_trades:
                 except Exception as _de:
                     st.warning(f"진단 실패: {_de}")
         if st.session_state.get("ask_ctx_cached") is not None:
-            st.caption("⚠️ 이미 대화가 진행 중 — 컨텍스트는 **첫 질문 시점에 "
-                       "1회 캐시**되어 위 옵션 변경이나 새로 작성한 일지는 "
-                       "반영되지 않습니다. 🗑️ 초기화 후 다시 질문하면 최신 "
-                       "기준으로 재주입됩니다.")
+            _built = st.session_state.get("ask_ctx_built_at")
+            st.caption(
+                f"🕒 컨텍스트 기준: {_built.isoformat(timespec='seconds') if _built else '—'} "
+                f"· {_ORDER_PLANNER['context_ttl_minutes']}분 TTL · "
+                "수집/거래/보유 revision 변경 시 다음 질문에서 자동 갱신. "
+                "체크박스 옵션 변경은 🗑️ 초기화 후 반영됩니다.")
 
 st.markdown("---")
 
@@ -1168,8 +1291,17 @@ for msg in st.session_state.ask_messages:
 # ── 질문 입력 ──
 user_q = st.chat_input("질문을 입력하세요... (예: 100만원 월적립 어디 사면 되냐?)")
 if user_q:
-    # 컨텍스트는 첫 질문 시 1회만 빌드 (Multi-turn 시 재사용)
-    if st.session_state.ask_ctx_cached is None:
+    # 매 턴 저비용 fingerprint를 확인하고, 원천 변경 또는 TTL 만료 시 갱신한다.
+    _now = datetime.now().astimezone()
+    _fingerprint = _context_fingerprint()
+    _refresh, _refresh_reason = _context_refresh_required(
+        st.session_state.ask_ctx_fingerprint,
+        st.session_state.ask_ctx_built_at,
+        _fingerprint,
+        ttl_minutes=int(_ORDER_PLANNER["context_ttl_minutes"]),
+        now=_now,
+    )
+    if _refresh:
         with st.spinner("📊 시스템 컨텍스트 수집 중..."):
             ctx_text, ctx_meta = _build_full_context(
                 use_system, use_fleet, use_journal,
@@ -1179,39 +1311,82 @@ if user_q:
                 n_trades=int(n_trades),
             )
             st.session_state.ask_ctx_cached = ctx_text
-            st.session_state.ask_ctx_meta = ctx_meta
+            st.session_state.ask_ctx_meta = {
+                **ctx_meta,
+                "built_at": _now.isoformat(timespec="seconds"),
+                "fingerprint": _fingerprint,
+                "refresh_reason": _refresh_reason,
+            }
+            st.session_state.ask_ctx_fingerprint = _fingerprint
+            st.session_state.ask_ctx_built_at = _now
 
-    # user 메시지에 컨텍스트 prepend (첫 질문에만)
     is_first = (len(st.session_state.ask_messages) == 0)
     if is_first:
-        full_user_msg = (
+        api_user_msg = (
+            f"{st.session_state.ask_ctx_cached}\n\n"
+            f"---\n\n[사령관 질문]\n{user_q}"
+        )
+    elif _refresh:
+        api_user_msg = (
+            f"[시스템 컨텍스트 갱신 — {_refresh_reason}; 이전 수치보다 아래가 우선]\n"
             f"{st.session_state.ask_ctx_cached}\n\n"
             f"---\n\n[사령관 질문]\n{user_q}"
         )
     else:
-        full_user_msg = user_q
+        api_user_msg = user_q
+
+    # 주문/적립 질문은 로컬 결정론적 계산을 먼저 수행해 AI가 결과를 바꾸지 못하게 한다.
+    _intent = _parse_trade_intent(user_q)
+    _plan = None
+    _planning_ctx = None
+    try:
+        from analyzers.regime import run_regime as _run_regime
+        _planning_ctx = _build_planning_context(_run_regime(save=False))
+        if _intent.get("confidence") == "high":
+            if _intent.get("kind") == "CONTRIBUTION":
+                _plan = _plan_contribution(
+                    _planning_ctx, amount_krw=_intent["amount_krw"],
+                    cost_overrides=_planner_cost_overrides)
+            elif _intent.get("kind") == "ORDER":
+                _plan = _plan_order(
+                    _planning_ctx,
+                    ticker=_intent["ticker"],
+                    amount_krw=_intent["amount_krw"],
+                    action=_intent["action"],
+                    funding_source=_intent["funding_source"],
+                    limit_price_usd=_intent.get("limit_price_usd"),
+                    cost_overrides=_planner_cost_overrides,
+                )
+            if _plan:
+                api_user_msg += "\n\n" + _plan_for_ai(_plan)
+    except Exception as _plan_exc:
+        api_user_msg += f"\n\n[로컬 주문 계산 실패 — 실행 금지] {_plan_exc}"
 
     st.session_state.ask_messages.append({"role": "user", "content": user_q})
+    st.session_state.ask_api_messages.append(
+        {"role": "user", "content": api_user_msg})
     with st.chat_message("user"):
         st.markdown(user_q)
 
-    # API 호출용 messages: 첫 질문은 컨텍스트 포함 형태로 변환
-    api_messages = []
-    for i, m in enumerate(st.session_state.ask_messages):
-        if i == 0 and m["role"] == "user":
-            api_messages.append({"role": "user", "content": full_user_msg})
-        else:
-            api_messages.append({"role": m["role"], "content": m["content"]})
-
     with st.chat_message("assistant"):
-        with st.spinner(f"🤖 {_available_models.get(sel_model, sel_model)} 분석 중..."):
-            reply = _call_claude_chat(api_messages, model=sel_model,
-                                       max_tokens=sel_max_tokens,
-                                       effort=sel_effort, mode=sel_mode,
-                                       web_search=sel_web)
+        if _plan and _plan.get("state") in _BLOCKED_PLAN_STATES:
+            # 강제 차단 주문 질문은 외부 모델 호출 자체를 생략한다.
+            reply = _blocked_trade_reply(_plan)
+        else:
+            with st.spinner(f"🤖 {_available_models.get(sel_model, sel_model)} 분석 중..."):
+                reply = _call_claude_chat(
+                    st.session_state.ask_api_messages, model=sel_model,
+                    max_tokens=sel_max_tokens,
+                    effort=sel_effort, mode=sel_mode,
+                    web_search=sel_web)
+            reply = _apply_global_trade_guard(reply, _planning_ctx)
+            if _plan:
+                reply = _plan_markdown(_plan) + "\n\n---\n\n" + reply
         st.markdown(reply)
 
     st.session_state.ask_messages.append({"role": "assistant", "content": reply})
+    st.session_state.ask_api_messages.append(
+        {"role": "assistant", "content": reply})
 
 # ── 하단 부수 기능 ──
 if st.session_state.ask_messages:

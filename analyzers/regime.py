@@ -3180,14 +3180,34 @@ def _assess_data_quality() -> dict:
         try:
             with get_connection() as con:
                 if keyword == "QQQ_PRICE":
-                    row = con.execute(
-                        "SELECT MAX(date) FROM portfolio_etf "
-                        "WHERE ticker='QQQ' AND price IS NOT NULL").fetchone()
+                    try:
+                        row = con.execute(
+                            "SELECT COALESCE(price_asof, date) "
+                            "FROM portfolio_etf "
+                            "WHERE ticker='QQQ' AND price IS NOT NULL "
+                            "ORDER BY date DESC LIMIT 1").fetchone()
+                    except Exception:
+                        # migration 전 격리 테스트/구 DB 호환.
+                        row = con.execute(
+                            "SELECT MAX(date) FROM portfolio_etf "
+                            "WHERE ticker='QQQ' AND price IS NOT NULL").fetchone()
                 else:
-                    row = con.execute(
-                        "SELECT MAX(date) FROM market_indicators "
-                        "WHERE keyword=? AND value IS NOT NULL",
-                        (keyword,)).fetchone()
+                    try:
+                        # Phase 32 lineage 정본: materialization 날짜가 아니라 실제
+                        # 원천 관측일로 신선도를 판정한다. meta 없는 레거시는 date 폴백.
+                        row = con.execute("""
+                            SELECT COALESCE(im.observation_date, mi.date)
+                            FROM market_indicators mi
+                            LEFT JOIN indicator_meta im
+                              ON im.date=mi.date AND im.keyword=mi.keyword
+                            WHERE mi.keyword=? AND mi.value IS NOT NULL
+                            ORDER BY mi.date DESC LIMIT 1
+                        """, (keyword,)).fetchone()
+                    except Exception:
+                        row = con.execute(
+                            "SELECT MAX(date) FROM market_indicators "
+                            "WHERE keyword=? AND value IS NOT NULL",
+                            (keyword,)).fetchone()
             return row[0] if row else None
         except Exception:
             return None
@@ -4624,6 +4644,28 @@ def run_regime(
             "requires_holdings": False, "blocked_by": "portfolio_snapshot",
             "label": "⚠️ 비중·적립 지시 보류",
             "reason": f"거래 변경 후 권위 스냅샷 미갱신 — 다음 수집까지 보류 ({_gr})"})
+    else:
+        # Phase 36: 적립도 매수다. 데이터 blocked/hold_new_buys 인데 Step 1
+        # 70/30 후보를 executable처럼 노출하던 공백을 닫는다. 방향 후보는
+        # conditional_split에 보존하되 화면·AI의 정식 적립 지시는 gated 처리.
+        _dq_level = data_quality.get("level")
+        if _dq_level in ("blocked", "hold_new_buys"):
+            _raw_accumulation = accumulation_split
+            accumulation_split = {
+                "available": False,
+                "gated": True,
+                "blocked_by": "data_quality",
+                "level": _dq_level,
+                "reason": data_quality.get("label") or "데이터 신뢰도 저하",
+                "conditional_split": _raw_accumulation,
+            }
+            if isinstance(smart_split_preview, dict):
+                smart_split_preview = {
+                    "gated": True,
+                    "blocked_by": "data_quality",
+                    "level": _dq_level,
+                    "reason": data_quality.get("label") or "데이터 신뢰도 저하",
+                }
 
     # ── N3 fail-closed: action_affecting judge 가 하나라도 degraded 면 불완전 판정 →
     #    모든 BUY/SELL 제거 + actions_usable=False(권위 저장은 후단에서 거부). ──

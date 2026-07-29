@@ -14,12 +14,15 @@ from analyzers import regime
 
 def _seed(temp_db):
     """calm 시장 + 권위 스냅샷(QLD/RSSB) 발행. today 반환."""
-    temp_db.add_series("VIX", [15] * 10)
-    temp_db.add_series("MOVE", [90] * 10)
-    temp_db.add_series("SKEW", [125] * 10)
+    temp_db.add_series("VIX", [15.0, 15.1, 14.9, 15.2, 15.0, 15.1, 14.8, 15.0, 15.2, 15.1])
+    temp_db.add_series("MOVE", [90.0, 90.2, 89.8, 90.3, 90.1, 89.9, 90.4, 90.0, 89.7, 90.2])
+    temp_db.add_series("VIX3M", [16.5, 16.6, 16.4, 16.7, 16.5, 16.6, 16.3, 16.5, 16.7, 16.4])
+    temp_db.add_series("SKEW", [125.0, 125.2, 124.8, 125.3, 125.1, 124.9, 125.4, 125.0, 124.7, 125.2])
     temp_db.add_series("HY_SPREAD", [3.0] * 5)
     temp_db.add_series("FEAR_GREED", [55] * 5)
-    temp_db.add_series("PC_EQUITY", [0.6] * 5)
+    temp_db.add_series("PC_EQUITY", [0.60, 0.61, 0.59, 0.62, 0.60])
+    temp_db.add_indicator("SAHM_RULE", 0.1)
+    temp_db.add_indicator("ICSA", 220_000)
     temp_db.set_qqq_mdd(0.0)
     today = date.today().isoformat()
     from tests.conftest import snap_rows
@@ -65,3 +68,14 @@ def test_gate_blocked_when_no_snapshot(temp_db):
     r = regime.run_regime(save=False)
     assert r["portfolio_status"]["status"] == "blocked"
     assert r["accumulation_split"].get("gated") is True
+
+
+def test_data_quality_blocks_accumulation_but_preserves_conditional_signal(temp_db):
+    _seed(temp_db)
+    with temp_db.conn() as c:
+        c.execute("DELETE FROM market_indicators WHERE keyword='MOVE'")
+    r = regime.run_regime(save=False)
+    acc = r["accumulation_split"]
+    assert acc.get("gated") is True
+    assert acc.get("blocked_by") == "data_quality"
+    assert acc.get("conditional_split") is not None

@@ -45,6 +45,23 @@ def test_dq_blocked_when_price_stale(temp_db):
     assert any("VIX" in s for s in out["stale_critical"])
 
 
+def test_dq_uses_lineage_observation_date_over_materialization_date(temp_db):
+    """오늘 저장했어도 실제 원천 관측일이 오래됐으면 critical blocked."""
+    _seed_all_fresh(temp_db)
+    today = date.today().isoformat()
+    with temp_db.conn() as c:
+        c.execute(
+            "INSERT OR REPLACE INTO indicator_meta"
+            "(date,keyword,source,source_series,observation_date,"
+            "retrieved_at,run_id,fetch_status) VALUES(?,?,?,?,?,?,?,?)",
+            (today, "MOVE", "yahoo", "^MOVE", _bd_ago(4),
+             f"{today}T15:00:00+09:00", "test-run", "ok"),
+        )
+    out = regime._assess_data_quality()
+    assert out["level"] == "blocked", out
+    assert any("MOVE" in s and "4일" in s for s in out["stale_critical"]), out
+
+
 def test_dq_degraded_one_core_stale(temp_db):
     """SAHM 50영업일 전 → core 1개 stale → degraded."""
     _seed_all_fresh(temp_db)

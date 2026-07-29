@@ -7,7 +7,13 @@
 
 from datetime import date
 
-from collectors.yahoo import _business_days_lag, MARKET_STALE_BDAYS
+import pandas as pd
+
+from collectors.yahoo import (
+    _business_days_lag,
+    _latest_price_daily,
+    MARKET_STALE_BDAYS,
+)
 
 
 def test_normal_us_kst_lag_not_flagged():
@@ -34,3 +40,23 @@ def test_frozen_source_flagged():
 def test_threshold_boundary_not_flagged():
     # 정확히 3영업일(화 6/22 ~ 금 6/25)은 경고 안 함(> 만 경고)
     assert _business_days_lag(date(2026, 6, 22), date(2026, 6, 25)) == MARKET_STALE_BDAYS
+
+
+def test_single_fresh_close_keeps_price_without_daily_return():
+    closes = pd.Series(
+        [76.09380340576172],
+        index=pd.to_datetime(["2026-07-28"]),
+    )
+    price, daily = _latest_price_daily(closes)
+    assert price == 76.0938
+    assert daily is None
+
+
+def test_two_closes_compute_daily_return():
+    closes = pd.Series(
+        [75.0, 76.5],
+        index=pd.to_datetime(["2026-07-27", "2026-07-28"]),
+    )
+    price, daily = _latest_price_daily(closes)
+    assert price == 76.5
+    assert daily == 0.02
