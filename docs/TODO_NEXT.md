@@ -1,12 +1,14 @@
 # 크로노스 함대 — 남은 작업
 
-> 최종 갱신: 2026-07-28 / 통합 검증: **769 passed / 17 deselected**
+> 최종 갱신: 2026-07-29 / 통합 검증: **782 passed / 17 deselected**
 
 ## 현재 우선순위
 
-1. **Phase 34 자산 역할·증분가치·중복성 감사 Stage A/B**
+1. **Phase 34 자산 역할·증분가치·중복성 감사 Stage B 계속**
    - 설계: `docs/PHASE34_ASSET_ROLE_AUDIT_DESIGN.md`
-   - 공통 순수 엔진 후 QLD → KMLM/CTA → SGOV 순서로 사전등록 실측
+   - Stage A 공통 순수 엔진과 QLD v2 실측 완료: fidelity `ROLE_OK`
+   - 함대 증분가치는 541일뿐이며 수익 증가·위험 악화가 함께 나타나 `PRELIMINARY`
+   - 다음은 사전등록 순서대로 KMLM/CTA 중복성 → SGOV 안정성 실측
    - RSSB/RSSY/GDE는 짧은 이력 때문에 `PRELIMINARY` 이상 판정 금지
    - config/DB/수집기/UI/매매 룰은 생산 승격 전 변경 금지
 2. 다음 09:00/15:00 자동 수집에서 `MOVE`, `VIX3M` 원천 회복 여부 확인
