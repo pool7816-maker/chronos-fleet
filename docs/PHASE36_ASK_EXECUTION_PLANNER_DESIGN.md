@@ -103,5 +103,7 @@
   `NEEDS_FUNDING_SOURCE`.
 - 실제 월 적립 100만원: Step 0 RSSB 22주 후 Step 1 CTA 1주,
   미배분 $1.43. 비용 미설정이라 `REVIEW_REQUIRED_COSTS`.
+- 수집 후 health check: **OK 108 / WARN 2 / FAIL 0**. 두 WARN은 기존
+  RSSB·KMLM 1Y 상관 관찰이며 Phase 36 실패가 아니다.
 
 위 수치는 2026-07-29 스냅샷의 운영 검증값이며 영구 투자 지시가 아니다.

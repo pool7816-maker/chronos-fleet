@@ -5385,6 +5385,8 @@ venv\Scripts\python.exe -X utf8 health_check.py
   `NEEDS_FUNDING_SOURCE`.
 - 실제 월 적립 100만원은 Step 0 RSSB 22주 → Step 1 CTA 1주, 잔여 $1.43.
   증권사 비용 미설정이라 `REVIEW_REQUIRED_COSTS`; 주문 지시가 아니다.
+- 수집 후 health check는 **OK 108 / WARN 2 / FAIL 0**. WARN은 기존 RSSB·
+  KMLM 1Y 상관 관찰 2건이며 데이터·DB·스키마·수집 실패가 아니다.
 
 ---
 *이 문서를 새 대화창에 첨부하면 바로 이어서 작업할 수 있습니다.*
