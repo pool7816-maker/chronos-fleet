@@ -5373,6 +5373,19 @@ venv\Scripts\python.exe -X utf8 health_check.py
   시스템이 비용을 추측하지 않는다.
 - 검증: Python 180파일 compile + pytest **833 passed / 17 deselected**.
 
+### 60.5 첫 운영 결과
+
+- 2026-07-29 19:33 KST 전체 수집 성공(수집 전 SQLite 백업·lease 정상).
+- MOVE 76.0938, VIX3M 19.86을 2026-07-28 관측값으로 저장해 각각 age 1.
+  `stale_critical=[]`로 `BLOCKED_DATA`가 해제됐다.
+- 현재 데이터 상태는 SAHM_RULE 42영업일 지연 1건만 남은 `degraded`이며
+  신규 매수 강제 차단 상태가 아니다. 권위 보유는 complete·dirty false·age 0.
+- 실제 QLD 100만원 계산은 8주 조건부, 필요 $689.51/현금 $203.34/부족
+  $486.17, 비중 25.81%→26.90%, 상한 38%로 나왔다. 자금 출처 미지정이라
+  `NEEDS_FUNDING_SOURCE`.
+- 실제 월 적립 100만원은 Step 0 RSSB 22주 → Step 1 CTA 1주, 잔여 $1.43.
+  증권사 비용 미설정이라 `REVIEW_REQUIRED_COSTS`; 주문 지시가 아니다.
+
 ---
 *이 문서를 새 대화창에 첨부하면 바로 이어서 작업할 수 있습니다.*
 *GitHub: https://github.com/pool7816-maker/chronos-fleet*

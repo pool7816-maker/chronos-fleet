@@ -38,6 +38,8 @@
   MOVE/VIX3M 1행 최신가 폐기 오류 수정, observation_date 신선도 정본화,
   blocked 적립 강제 보류, QLD 원화 가상주문·월 적립 Step 0→1 정수 계산,
   비용·자금·상한·사후 비중, 15분/원천변경 컨텍스트 자동 갱신, 다중 턴 이력 복구
+  - 2026-07-29 19:33 첫 수집 완료: MOVE/VIX3M age 1, stale critical 0,
+    `BLOCKED_DATA` 해제. SAHM_RULE 단일 지연으로 `degraded`(매수 차단 아님)
 - GitHub 병렬 이력 통합: 전체 회귀 통과 후 master 동기화
 - 위험 임시 파일: `logs/quarantine`으로 격리·실행 차단 완료
 - 로컬·GitHub·Google Drive 인수인계서: 3자 검사·원자 미러 도구와 기본

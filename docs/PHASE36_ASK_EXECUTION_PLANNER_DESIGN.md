@@ -90,3 +90,18 @@
 - 데이터 복구 코드는 값을 오늘 날짜로 위장하지 않고 실제 관측일을 저장한다.
 
 검증: Python 180파일 compile + pytest **833 passed / 17 deselected**.
+
+## 7. 첫 운영 확인 (2026-07-29 19:33 KST)
+
+- 지정 기록자·lease·백업을 거친 전체 수집 성공.
+- MOVE 76.0938 / VIX3M 19.86, 관측 age 각각 1영업일로 저장.
+- `stale_critical=[]`, `data_quality=degraded`; 남은 항목은 월간
+  SAHM_RULE 42영업일 지연 1개뿐이며 신규 매수 강제 차단은 해제됐다.
+- 권위 보유 스냅샷은 complete·dirty false·age 0으로 행동 사용 가능.
+- 실제 QLD 100만원 질문(자금 출처 미지정): 8주 조건부, 필요 $689.51,
+  달러현금 $203.34, 부족 $486.17, 25.81%→26.90%, 상한 38%;
+  `NEEDS_FUNDING_SOURCE`.
+- 실제 월 적립 100만원: Step 0 RSSB 22주 후 Step 1 CTA 1주,
+  미배분 $1.43. 비용 미설정이라 `REVIEW_REQUIRED_COSTS`.
+
+위 수치는 2026-07-29 스냅샷의 운영 검증값이며 영구 투자 지시가 아니다.
