@@ -602,6 +602,49 @@
 |---|---|
 | min_pct | 0.05 |
 
+## 집행 가능성 게이트 (Phase 35) — `EXECUTION_FEASIBILITY`
+*데이터·보유·자금 출처 확인 — 관찰 전용, 자동 주문 없음*
+
+| 키 | 값 |
+|---|---|
+| block_all_levels | `('blocked',)` |
+| block_buy_levels | `('hold_new_buys',)` |
+| cash_epsilon_usd | 1 |
+| automatic_paired_sell | False |
+| automatic_new_deposit | False |
+
+## 포트폴리오 위험헌법 (Phase 35) — `PORTFOLIO_RISK_POLICY`
+*None은 사령관 미결값 — 코드가 임의 보충하지 않음*
+
+| 키 | 값 |
+|---|---|
+| observation_only | True |
+| max_equity_beta | None |
+| max_gross_exposure | None |
+| max_portfolio_mdd_pct | None |
+| min_krw_emergency_months | None |
+| annual_net_contribution_krw | None |
+| annual_withdrawal_krw | None |
+
+## 룰 재심사 관문 (Phase 35) — `RULE_REVIEW_POLICY`
+*90관측+측정 5건 전 유지·강등·폐기 심사 금지*
+
+| 키 | 값 |
+|---|---|
+| min_shadow_observations | 90 |
+| min_measured_episodes | 5 |
+| automatic_rule_retirement | False |
+
+## 비히클 생존 예외 (Phase 35) — `VEHICLE_SURVIVAL_POLICY`
+*역할 생존·티커 교체 허용, 승인형·자동 교체 금지*
+
+| 키 | 값 |
+|---|---|
+| preserve_role_not_ticker | True |
+| vehicle_fail_allows_ticker_zero | True |
+| replacement_requires_approval | True |
+| automatic_replacement | False |
+
 ## 거래량 확인 (PHASE30-T2) — `VOLUME_CONFIRM`
 *QQQ robust z 정보성 — 격발 승격은 백테 관문 후*
 

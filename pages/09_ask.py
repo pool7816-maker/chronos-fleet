@@ -398,9 +398,13 @@ def _build_system_context() -> str:
     if ai:
         parts.append("[시스템 매매 지시서]")
         for item in ai[:5]:
+            _exec = item.get("execution") or {}
+            _exec_text = (
+                f" | 집행={_exec.get('state')} ({_exec.get('reason', '')})"
+                if _exec else "")
             parts.append(
                 f"  - [{item.get('action')}] {item.get('ticker')}: "
-                f"{item.get('reason', '')}"
+                f"{item.get('reason', '')}{_exec_text}"
             )
 
     return "\n".join(parts)

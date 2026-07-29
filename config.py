@@ -286,6 +286,48 @@ EXECUTION_LEDGER = {
 }
 
 # ──────────────────────────────────────────────
+# Phase 35: 집행 가능성·포트폴리오 위험예산 (관찰 전용)
+# ──────────────────────────────────────────────
+# BUY/SELL 신호의 방향 판단과 "실제로 주문 가능한가"를 분리한다.
+# 데이터·보유 스냅샷·자금 출처가 모두 확인되기 전에는 준비 버튼을 열지 않는다.
+# 신규 매매 룰이나 자동 주문이 아니며, 계산 결과는 action_items 의 보조 메타데이터다.
+EXECUTION_FEASIBILITY = {
+    "block_all_levels": ("blocked",),
+    "block_buy_levels": ("hold_new_buys",),
+    "cash_epsilon_usd": 1.0,
+    "automatic_paired_sell": False,
+    "automatic_new_deposit": False,
+}
+
+# 사령관의 손실 감내도·원화 생활부채를 코드가 추측하지 않도록 미결값은 None으로
+# 둔다. 값이 채워져도 최소 90관측·룰별 측정 5건 전에는 표시만 하며 매매 미연결.
+PORTFOLIO_RISK_POLICY = {
+    "observation_only": True,
+    "max_equity_beta": None,
+    "max_gross_exposure": None,
+    "max_portfolio_mdd_pct": None,
+    "min_krw_emergency_months": None,
+    "annual_net_contribution_krw": None,
+    "annual_withdrawal_krw": None,
+}
+
+RULE_REVIEW_POLICY = {
+    "min_shadow_observations": 90,
+    "min_measured_episodes": 5,
+    "automatic_rule_retirement": False,
+}
+
+# §0 생존선은 역할 노출을 보존하는 계약이지 실패한 ETF 티커를 영구 보유하는
+# 계약이 아니다. 비히클 FAIL이면 해당 티커 0%와 승인형 대체를 허용하되 자동
+# 교체는 금지한다.
+VEHICLE_SURVIVAL_POLICY = {
+    "preserve_role_not_ticker": True,
+    "vehicle_fail_allows_ticker_zero": True,
+    "replacement_requires_approval": True,
+    "automatic_replacement": False,
+}
+
+# ──────────────────────────────────────────────
 # P29-K3: 인플레 실현/기대 분열 캡션 (결재 2026-07-09 — 표시 전용)
 # ──────────────────────────────────────────────
 # 인플레 축 v2(백테 확정 r=+0.85)는 불변 — 서브그룹(-1~+1) 분해 '표시'만.

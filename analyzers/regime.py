@@ -4649,6 +4649,27 @@ def run_regime(
     except Exception as _e:
         print(f"[regime] rule_id 태깅 실패(무시): {_e}")
 
+    # ── Phase 35: 집행 가능성 메타데이터 (관찰 전용) ──────────────────
+    # 방향 신호는 유지하되 데이터·보유·자금 출처가 확인되기 전에는 실제 주문
+    # 준비 상태로 승격하지 않는다. 실패해도 기존 판정을 바꾸지 않는 fail-open
+    # 표시 계층이며 자동 입금·짝매도·주문은 절대 만들지 않는다.
+    try:
+        from analyzers.execution_feasibility import evaluate_action_items
+        execution_feasibility = evaluate_action_items(
+            action_items,
+            data_quality=data_quality,
+            portfolio_status=portfolio_status,
+        )
+    except Exception as _ef_e:
+        execution_feasibility = {
+            "observation_only": True,
+            "trade_linked": False,
+            "available": False,
+            "reason": f"집행 가능성 계산 실패: {_ef_e}",
+            "states": {},
+            "items": [],
+        }
+
     # ── 결과 딕셔너리 ──────────────────────────
     result = {
         "portfolio_status":  portfolio_status,   # Phase A 권위/신선도 게이트
@@ -4708,6 +4729,7 @@ def run_regime(
         "mdd_alert":         mdd_alert,          # ★ v4.0 (-15% 경보)
         "data_quality":      data_quality,       # Phase 19-① 신뢰도 게이트
         "action_items":      action_items,
+        "execution_feasibility": execution_feasibility,  # Phase 35 관찰 전용
         "hysteresis":        hysteresis,
         "degraded_judges":   _aa_degraded,        # N3: 실패한 action_affecting 판정 목록
         "actions_usable":    actions_usable,      # N3: 매매 지시 신뢰 가능 여부(fail-closed)

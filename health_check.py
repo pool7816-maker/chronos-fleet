@@ -1098,7 +1098,8 @@ def _vehicle_verdict(ticker: str, aum_musd: float | None,
         return "warn", f"{ticker}: AUM 확인 불가 (yfinance 조회 실패)"
     if aum_musd < cfg["aum_fail_musd"]:
         return "fail", (f"{ticker}: AUM ${aum_musd:,.0f}M < "
-                        f"${cfg['aum_fail_musd']}M — 폐지 리스크 실질화{fb}")
+                        f"${cfg['aum_fail_musd']}M — 폐지 리스크 실질화{fb}. "
+                        "§0는 역할 생존 계약: 실패 티커 0%·승인형 대체 허용, 자동 교체 금지")
     if aum_musd < cfg["aum_warn_musd"]:
         return "warn", (f"{ticker}: AUM ${aum_musd:,.0f}M < "
                         f"${cfg['aum_warn_musd']}M — 추이 관찰{fb}")

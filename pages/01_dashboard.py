@@ -1469,6 +1469,8 @@ with tab_now:
         t_pct   = item.get("target_pct")
         c_pct   = item.get("current_pct")
         weapon  = item.get("weapon", "")
+        execution = item.get("execution") or {}
+        execution_state = execution.get("state", "INFO")
 
         icon = {"BUY": "🟢", "SELL": "🔴", "WATCH": "🟡", "HOLD": "⚪"}.get(action, "")
         label_str = f"{icon} **[{action}] {ticker}**"
@@ -1480,13 +1482,32 @@ with tab_now:
         col1, col2 = st.columns([7, 1])
         with col1:
             st.markdown(f"{label_str}  \n{reason}")
+            if execution_state == "NEEDS_FUNDING_SOURCE":
+                _req = execution.get("required_usd")
+                _cash = execution.get("cash_available_usd")
+                _new = execution.get("new_cash_to_target_usd")
+                st.warning(
+                    f"💳 집행 보류 — 필요 약 ${_req:,.0f} / 현금 ${_cash:,.0f}. "
+                    f"신규 적립만 사용하면 약 ${_new:,.0f}, 또는 짝매도·다음 적립 "
+                    "대기 중 자금 출처를 지정해야 합니다.")
+            elif execution_state in ("BLOCKED_DATA", "BLOCKED_NEW_BUY",
+                                     "BLOCKED_SNAPSHOT"):
+                st.error(f"🚫 집행 차단 — {execution.get('reason', '확인 필요')}")
+            elif execution_state in ("READY_CASH", "READY_SELL"):
+                st.caption(f"✅ 집행 준비 가능 — {execution.get('reason', '')}")
+            elif action in ("BUY", "SELL") and execution_state == "REVIEW_REQUIRED":
+                st.warning(f"⚠️ 수동 확인 필요 — {execution.get('reason', '')}")
         with col2:
             # BUY/SELL은 매매 달력 연동, WATCH/HOLD는 확인 체크만
             if action in ("BUY", "SELL") and ticker not in ("ALL", "수익권자산", "방어자산", "SEMI"):
                 key = f"action_check_{i}"
                 if key not in st.session_state:
                     st.session_state[key] = False
-                checked = st.checkbox("준비", key=key)
+                _exec_ready = bool(execution.get("executable"))
+                checked = st.checkbox(
+                    "준비", key=key, disabled=not _exec_ready,
+                    help=None if _exec_ready else
+                    "데이터·보유·자금 출처 확인 전에는 매매 달력으로 넘길 수 없습니다.")
                 if checked:
                     # gear 키워드 포함해서 session_state에 예약만 해둠
                     gear_keyword = ""

@@ -908,5 +908,55 @@ try:
         } for _r in _ex_rows]), hide_index=True, width='stretch')
         st.caption("※ 이행 = 매칭 윈도(5영업일) 내 동일 방향 매매 기록 존재 — "
                    "수량 미검증(부분 집행도 인정) / 정보성 (자동 매매 연결 ❌)")
+
+    # ── Phase 35: 포트폴리오 위험예산 + 룰 재심사 준비도 ──
+    from analyzers.portfolio_risk_budget import (
+        load_current_risk_budget as _load_prb,
+        rule_review_readiness as _rule_ready,
+    )
+    _prb = _load_prb()
+    st.markdown("##### 🧭 포트폴리오 위험예산 그림자 (Phase 35)")
+    if _prb.get("available"):
+        _exp = _prb["exposure"]
+        _prb_cols = st.columns(6)
+        for _col, _label, _key, _suffix in zip(
+            _prb_cols,
+            ("주식 β", "총노출", "듀레이션", "금", "추세", "달러 탄약"),
+            ("equity_beta", "gross", "duration_yr",
+             "gold_pct", "trend_pct", "cash_pct"),
+            ("배", "배", "년", "%", "%", "%"),
+        ):
+            _value = _exp.get(_key)
+            _col.metric(_label, "—" if _value is None else f"{_value:g}{_suffix}")
+        if _prb["ammo_observation"]["below_floor"]:
+            st.warning(
+                f"평시 탄약 {_prb['ammo_observation']['cash_pct']:.1f}% < "
+                f"정보성 하한 {_prb['ammo_observation']['information_floor_pct']:.0f}%")
+        _missing = _prb["policy"]["missing"]
+        if _missing:
+            st.info("사령관 위험헌법 미결 — " + ", ".join(_missing)
+                    + ". 값을 추측하지 않으며 현재는 표시 전용입니다.")
+        st.caption("정적 팩터 추정 · 매매 미연결. 정책 한도와 90일 관찰 관문 통과 전 "
+                   "비중·밴드 변경 금지.")
+    else:
+        st.info(f"위험예산 계산 대기 — {_prb.get('reason', '데이터 없음')}")
+
+    _ready = _rule_ready(
+        _rp,
+        shadow_observations=0 if _sh is None else len(_sh),
+    )
+    if _ready["rules"]:
+        st.markdown("##### 🧹 룰 재심사 준비도")
+        st.dataframe(_sh_pd.DataFrame([{
+            "룰": row["label"],
+            "그림자 관측": row["shadow_observations"],
+            "측정 에피소드": row["measured_episodes"],
+            "상태": row["state"],
+            "결정": "미결(자동 폐기 금지)",
+        } for row in _ready["rules"]]), hide_index=True, width='stretch')
+        st.caption(
+            f"심사 관문: 그림자 {_ready['min_shadow_observations']}관측 + "
+            f"측정 {_ready['min_measured_episodes']}에피소드. "
+            "관문 통과는 심사 가능을 뜻할 뿐 유지·폐기 자동 결론이 아닙니다.")
 except Exception as _sh_e:
     st.warning(f"그림자 원장 로드 실패: {_sh_e}")

@@ -34,6 +34,7 @@ def test_verdict_aum_fail():
     level, msg = hc._vehicle_verdict("GDE", 20.0, 1.0, CFG, "GLD+SPY")
     assert level == "fail"
     assert "GLD+SPY" in msg
+    assert "실패 티커 0%" in msg and "자동 교체 금지" in msg
 
 
 def test_verdict_volume_warn():

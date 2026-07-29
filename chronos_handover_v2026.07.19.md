@@ -30,6 +30,7 @@
 > v2026.07.27b (2026-07-27): **Phase 32 데이터 lineage·수집 상태 정직화 — 전략/임계 변경 0.** migration 3(`indicator_meta` + `collection_run/collection_stage`) / materialization·실제 관측일·확보시각 분리 / FRED 동일 응답 관측일 / 값+meta 원자 저장 / meta 없는 레거시 갱신 자동 무효화 / `ok/degraded/failed` 3상태와 missing/fallback/source_asof / health 최근 run·lineage 점검 / 자동 backfill 첫 쓰기 전 백업 경계 복구. 과거 meta 거짓 소급 없음. **pytest 739 passed / 17 deselected.** 상세 §53과 `docs/PHASE32_DATA_LINEAGE_DESIGN.md`.
 > v2026.07.28 (2026-07-28): **GitHub 병렬 이력 통합·연구 TODO 종결.** 원격 위기유형(CNC) 연구와 로컬 Phase 31·32를 선형 통합. CNC 실측은 직교율 86.3%였으나 2022 DoD가 실패해 사전 AND 기준상 카드·격발 승격을 기각하고 순수 연구 코드로만 보존. 중복 섹션 번호를 §54/§55로 정리. **Python 163파일 compile + pytest 750 passed / 17 deselected.**
 > v2026.07.29 (2026-07-29): **Phase 33 DHH 반증 + Phase 34 전 자산 역할 감사.** DHH는 OOS 커버리지·증분가치 관문 실패로 승격 기각(EDV 자산 실패 아님). ARA는 역할 충실도/증분가치/중복성을 분리해 QLD·AVUV·SGOV `ROLE_OK`, KMLM·CTA `NOT_REDUNDANT`(위기 역할 표본 부족), RSSB·RSSY·GDE `PRELIMINARY`를 확정. 연구 증거 계약을 인수인계·AI 다이제스트에 반영했으며 **비중·밴드·격발 변경 0**. Python 171파일 compile + pytest **804 passed / 17 deselected**. 상세 §57~§58.
+> v2026.07.29b (2026-07-29): **Phase 35 집행 가능성·포트폴리오 위험예산.** RSSB BUY가 데이터 blocked·현금 0.3% 상태에서도 방향 지시로 남던 실사용 격차를 방향/집행 2층으로 분리. 데이터·권위 보유·자금 출처 미확인 시 준비 버튼 잠금, 신규 적립/짝매도/다음 적립 대기 중 사령관 지정. 주식β·총노출·팩터기여 위험예산 그림자와 룰 재심사 90관측+5건 관문, §0 역할 생존/실패 티커 교체 예외를 추가. 개인 한도는 `None`, 자동 주문·비중·밴드·격발 변경 0. Python 175파일 compile + pytest **813 passed / 17 deselected**. 상세 §59.
 > 마지막 업데이트: 2026-07-29
 
 
@@ -5288,6 +5289,42 @@ venv\Scripts\python.exe -X utf8 health_check.py
 - 검증: Python 171파일 compile + pytest **804 passed / 17 deselected**.
 
 ---
+
+## §59. Phase 35 — 집행 가능성·포트폴리오 위험예산 (2026-07-29)
+
+> 설계 전문: `docs/PHASE35_PORTFOLIO_RISK_BUDGET_DESIGN.md`.
+> 성격: 관찰·집행 안전 계층. 자동 주문·목표비중·밴드·격발 변경 0.
+
+### 59.1 실사용 격차
+
+- 실제 RSSB 15.31%는 Min 16% 아래라 20% 복귀 BUY가 18영업일 미이행이었다.
+- 동시에 MOVE/VIX3M 데이터는 `blocked`, 달러현금은 약 $203(0.3%)였다.
+- 기존 시스템은 방향은 맞게 냈지만 데이터 차단·자금 부족·자금 출처를 하나의
+  실행 계약으로 묶지 못했다.
+
+### 59.2 집행 가능성 게이트
+
+- `BLOCKED_DATA/BLOCKED_NEW_BUY/BLOCKED_SNAPSHOT`,
+  `NEEDS_FUNDING_SOURCE/REVIEW_REQUIRED`, `READY_CASH/READY_SELL` 상태를 신설.
+- BUY 필요금액, 현금 부족액, 짝매도 필요액, 신규 현금만으로 목표 도달할 금액을
+  분리 계산한다.
+- 준비 가능 상태가 아니면 대시보드 매매 달력 연결 체크박스를 잠근다.
+- AI 참모에도 방향 지시와 집행 상태를 함께 주입한다.
+- 자동 입금·짝매도·주문은 없다.
+
+### 59.3 위험예산·방법론 거버넌스
+
+- 2026-07-29 기준 정적 관찰: 주식β 1.01, 총노출 1.60, 듀레이션 2.7년,
+  금 7.0%, 추세 16.8%, 달러 탄약 0.3%.
+- 사령관 정책값(최대 MDD, 원화 생활비, 연간 순투자/인출, 최대 β/총노출)은
+  `None`으로 두며 코드가 추측하지 않는다.
+- 그림자 90관측과 룰별 측정 5에피소드가 모두 쌓여야 기존 룰 재심사가 가능하다.
+  통과해도 자동 유지·강등·폐기는 금지다.
+- §0는 역할 생존 계약이다. 비히클 FAIL이면 해당 티커 0%와 승인형 fallback
+  교체를 허용하되 자동 교체하지 않는다.
+- 검증: Python 175파일 compile + pytest **813 passed / 17 deselected**.
+
+---
 *이 문서를 새 대화창에 첨부하면 바로 이어서 작업할 수 있습니다.*
 *GitHub: https://github.com/pool7816-maker/chronos-fleet*
 *v2026.06.16 — §39 추가: 인플레 축 21-④b 룰화(r −0.12→+0.85) + 고정 임계 적응형/재보정(SKEW_BRAKE 155/144·§4-2 150·B1 롤링분위수) + health_check 표류 자동감지 + 22-A STLFSI4 정보성(③ 골든보류 백테 기각) + 18-④ ICSA 폐기 + 22-B 노동복합 정보성(백테→단독룰화 부적합). pytest 263. §2 본문(§2-B/§4-2 SKEW 임계 2건) 교체는 사용자 직접 수행 — §39.8 참조.*
@@ -5333,3 +5370,5 @@ venv\Scripts\python.exe -X utf8 health_check.py
 *v2026.07.28 — §56 추가: 로컬 master·실제 GitHub origin/master·Google Drive 인수인계서 3자 정본 계약. 실제 원격 SHA·tracked clean·Drive SHA-256 fail-closed 검사 + 검증 임시본 원자 교체 + AGENTS/CLAUDE/README 기본 종결 순서 통일. Drive→Git 자동 역복사 금지. pytest 758.*
 
 *v2026.07.29 — §57~§58 추가: Phase 33 DHH 증분 신호 반증(승격 기각, EDV 자산 실패 아님) + Phase 34 전 자산 역할 감사(QLD·AVUV·SGOV ROLE_OK / KMLM·CTA NOT_REDUNDANT / RSSB·RSSY·GDE PRELIMINARY) + 자산 역할 증거 계약. 전략·임계·비중 변경 0.*
+
+*v2026.07.29b — §59 추가: Phase 35 방향/집행 가능성 분리(데이터·권위·자금 출처 게이트) + 위험예산 그림자 + 룰 재심사 90관측·5건 + 역할 생존/실패 티커 교체 예외. 자동 주문·비중·밴드·격발 변경 0.*

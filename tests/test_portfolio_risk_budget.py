@@ -1,0 +1,54 @@
+from analyzers.portfolio_risk_budget import (
+    build_risk_budget_snapshot,
+    evaluate_policy,
+    rule_review_readiness,
+)
+
+
+def test_unset_personal_policy_is_not_guessed():
+    out = evaluate_policy(
+        {"equity_beta": 1.0, "gross": 1.6},
+        {"observation_only": True, "max_equity_beta": None,
+         "max_gross_exposure": None, "max_portfolio_mdd_pct": None,
+         "min_krw_emergency_months": None, "annual_net_contribution_krw": None,
+         "annual_withdrawal_krw": None},
+    )
+    assert out["state"] == "NEEDS_COMMANDER_INPUT"
+    assert all(row["state"] == "UNSET" for row in out["checks"])
+
+
+def test_defined_policy_reports_breach_but_stays_observation_only():
+    out = evaluate_policy(
+        {"equity_beta": 1.1, "gross": 1.7},
+        {"observation_only": True, "max_equity_beta": 1.0,
+         "max_gross_exposure": 1.8, "max_portfolio_mdd_pct": -30,
+         "min_krw_emergency_months": 12, "annual_net_contribution_krw": 1,
+         "annual_withdrawal_krw": 0},
+    )
+    states = {row["policy"]: row["state"] for row in out["checks"]}
+    assert states["max_equity_beta"] == "BREACH"
+    assert states["max_gross_exposure"] == "WITHIN"
+    assert out["observation_only"] is True
+
+
+def test_risk_budget_exposes_factor_overlap_and_cash_floor():
+    out = build_risk_budget_snapshot(
+        weights={"QLD": 25.0, "RSSB": 15.0, "KMLM": 10.0},
+        cash_pct=0.3,
+        asof="2026-07-29",
+    )
+    assert out["trade_linked"] is False
+    assert out["exposure"]["gross"] > 0
+    assert out["ammo_observation"]["below_floor"] is True
+    assert any(row["ticker"] == "QLD" for row in out["contributions"])
+
+
+def test_rule_review_requires_both_time_and_measured_episodes():
+    summary = {"available": True, "rules": [
+        {"rule_id": "R", "label": "룰", "measured": 5},
+    ]}
+    early = rule_review_readiness(summary, shadow_observations=89)
+    ready = rule_review_readiness(summary, shadow_observations=90)
+    assert early["rules"][0]["state"] == "NOT_READY"
+    assert ready["rules"][0]["state"] == "REVIEW_READY"
+    assert ready["rules"][0]["decision"] is None
