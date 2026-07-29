@@ -125,7 +125,7 @@ def test_write_capable_maintenance_cli_requires_apply_and_preflight():
             offenders.append(f"{path.name}: missing common preflight")
         if _top_level_write(tree):
             offenders.append(f"{path.name}: top-level write")
-    assert guarded == [
+    assert sorted(guarded) == [
         "approve_oversell.py",
         "backfill_indicator_history.py",
         "cleanup_orphan_keywords.py",

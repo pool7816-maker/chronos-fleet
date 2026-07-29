@@ -5388,6 +5388,19 @@ venv\Scripts\python.exe -X utf8 health_check.py
 - 수집 후 health check는 **OK 108 / WARN 2 / FAIL 0**. WARN은 기존 RSSB·
   KMLM 1Y 상관 관찰 2건이며 데이터·DB·스키마·수집 실패가 아니다.
 
+### 60.6 GitHub Actions CI 격리성 복구
+
+- Linux CI에는 Google Drive 공용 DB가 없는데, Cascade N5 수집 경계 테스트
+  2종이 격리 DB fixture를 선언하지 않아 본문 치명 예외 검증 전에
+  `DatabaseUnavailable`로 실패했다. 로컬은 Drive가 있어 결함이 가려졌다.
+- 두 테스트에 `temp_db`를 주입해 프로덕션의 공용 DB fail-closed 계약은
+  변경하지 않고 테스트만 hermetic하게 만들었다.
+- 유지보수 스크립트 목록 테스트는 `Path.glob()` 순서를 그대로 비교해
+  Windows에서는 통과하고 Linux에서는 실패했다. 비교 전에 정렬해 파일시스템
+  열거 순서 의존성을 제거했다.
+- 검증: DB 없는 조건 표적 3종 통과, Python 180파일 compile,
+  pytest **833 passed / 17 deselected**.
+
 ---
 *이 문서를 새 대화창에 첨부하면 바로 이어서 작업할 수 있습니다.*
 *GitHub: https://github.com/pool7816-maker/chronos-fleet*

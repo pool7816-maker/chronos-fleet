@@ -82,7 +82,7 @@ def test_single_corrupt_indicator_contained_in_regime(temp_db):
 
 
 # ── 3) 동일 치명 예외 — CLI exit 1 vs Streamlit 프로세스 유지 ──
-def test_cli_vs_streamlit_divergence(monkeypatch):
+def test_cli_vs_streamlit_divergence(temp_db, monkeypatch):
     def _boom(*a, **k):
         raise RuntimeError("동일 치명")
     monkeypatch.setattr(ca, "_collect_all_body", _boom)
@@ -107,7 +107,7 @@ def test_cli_vs_streamlit_divergence(monkeypatch):
     assert flow == ["st.error", "rerun_continues"]
 
 
-def test_collect_all_raises_fatal_not_systemexit(monkeypatch):
+def test_collect_all_raises_fatal_not_systemexit(temp_db, monkeypatch):
     """collect_all 은 SystemExit 가 아닌 CollectionFatalError 만 던진다(Streamlit 보호)."""
     monkeypatch.setattr(ca, "_collect_all_body",
                         lambda *a, **k: (_ for _ in ()).throw(RuntimeError("x")))
