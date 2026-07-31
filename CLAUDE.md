@@ -111,6 +111,9 @@
 - ❌ worktree 삭제 전 머지 확인 누락
 
 ### 최근 히스토리 참고
+- Phase 37 — Phase 12/13 마이그레이션 원문 157행 전수 감사. 기존 전략 수치는
+  유지하고 Type3·Type2·§4-2·§4-3·골든·guarded 컷로스의 action/ASK 배선 복구.
+  원백테 폴더 부재는 legacy evidence로 격리 (2026-08-01)
 - Phase 34 — 전 코어 역할 감사: AVUV 포함 Stage C 완료, 젊은 스태킹 ETF는
   PRELIMINARY 고정, 자산 변경 없이 연구 증거 계약 확립 (2026-07-29)
 - Phase 33 — EDV DHH 증분 신호 OOS 반증, 생산 승격 기각 (2026-07-28)

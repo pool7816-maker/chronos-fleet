@@ -1297,10 +1297,13 @@ with tab_now:
             _qld_cap_pct, _qld_cap_why = 15.0, "모래시계"
     # ④⑤ 컷로스 (60일선/120일선 붕괴)
     _cl = (regime.get("cutloss") or {}).get("status", "ok")
-    if _cl == "cutloss_2" and 20.0 < _qld_cap_pct:
-        _qld_cap_pct, _qld_cap_why = 20.0, "컷로스 2차"
-    elif _cl == "cutloss_1" and 30.0 < _qld_cap_pct:
-        _qld_cap_pct, _qld_cap_why = 30.0, "컷로스 1차"
+    _cl_info = regime.get("cutloss") or {}
+    _cl2_target = float(_cl_info.get("tier2_target", 20.0))
+    _cl1_target = float(_cl_info.get("tier1_target", 30.0))
+    if _cl == "cutloss_2" and _cl2_target < _qld_cap_pct:
+        _qld_cap_pct, _qld_cap_why = _cl2_target, "컷로스 2차"
+    elif _cl == "cutloss_1" and _cl1_target < _qld_cap_pct:
+        _qld_cap_pct, _qld_cap_why = _cl1_target, "컷로스 1차"
     _qld_cap_str = f"{_qld_cap_pct:.0f}% ({_qld_cap_why})"
 
     # Phase 19-②: 실질 위험노출 1줄 (모델 가정 — config.EXPOSURE_FACTORS)

@@ -9,12 +9,18 @@ from analyzers import regime
 
 
 def _bd_ago(n: int) -> str:
-    """n 영업일 전 날짜."""
+    """regime._business_age 기준으로 정확히 n 영업일 경과한 날짜.
+
+    주말의 ``date.today()`` 자체를 1일처럼 건너뛰면 토요일 실행에서
+    `_bd_ago(4)`가 실제 판정상 3영업일이 되는 경계 오류가 생긴다.
+    """
     d = date.today()
-    while n > 0:
+    elapsed = 0
+    while elapsed < n:
         d -= timedelta(days=1)
-        if d.weekday() < 5:
-            n -= 1
+        # production age는 관측일 다음 날부터 오늘까지를 센다.
+        if (d + timedelta(days=1)).weekday() < 5:
+            elapsed += 1
     return d.isoformat()
 
 

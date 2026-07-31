@@ -72,3 +72,19 @@ def test_evaluate_action_items_attaches_metadata_without_trade_link():
     )
     assert items[0]["execution"]["state"] == "INFO"
     assert out["trade_linked"] is False
+
+
+def test_golden_signal_uses_half_of_cash_and_sgov_pool():
+    out = assess_action(
+        {"action": "BUY", "ticker": "QLD", "funding_fraction": 0.5,
+         "funding_pool": "SGOV"},
+        total_value_usd=60_000,
+        market_values={"QLD": 10_000, "SGOV": 20_000},
+        cash_usd=2_000,
+        data_quality={"level": "ok"},
+        portfolio_status=_status(),
+    )
+    assert out["state"] == "NEEDS_FUNDING_SOURCE"
+    assert out["required_usd"] == 11_000.0
+    assert out["cash_shortfall_usd"] == 9_000.0
+    assert out["paired_trade_usd"] == 9_000.0

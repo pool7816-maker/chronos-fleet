@@ -80,6 +80,34 @@ def assess_action(
         return {**base, "state": "READY_SELL", "executable": True,
                 "reason": "보유 확인 완료 — 수량·세금·결제일 최종 확인 필요"}
 
+    funding_fraction = finite_or_none(item.get("funding_fraction"))
+    if funding_fraction is not None and ticker:
+        if funding_fraction <= 0 or funding_fraction > 1:
+            return {**base, "state": "REVIEW_REQUIRED",
+                    "reason": "유효하지 않은 자금 풀 투입 비율"}
+        pool_ticker = str(item.get("funding_pool") or "SGOV")
+        pool_value = max(0.0, float((market_values or {}).get(pool_ticker) or 0.0))
+        available = max(0.0, float(cash_usd or 0.0))
+        required = (pool_value + available) * funding_fraction
+        if required <= float(EXECUTION_FEASIBILITY["cash_epsilon_usd"]):
+            return {**base, "state": "NO_TRADE_NEEDED",
+                    "reason": f"{pool_ticker} 통합 풀 잔액 없음"}
+        paired = max(0.0, required - available)
+        if paired <= float(EXECUTION_FEASIBILITY["cash_epsilon_usd"]):
+            return {**base, "state": "READY_CASH", "executable": True,
+                    "required_usd": round(required, 2),
+                    "reason": "기존 달러현금으로 자금 풀 비율 집행 가능"}
+        return {
+            **base,
+            "state": "NEEDS_FUNDING_SOURCE",
+            "funding_source_required": True,
+            "required_usd": round(required, 2),
+            "cash_shortfall_usd": round(paired, 2),
+            "paired_trade_usd": round(paired, 2),
+            "funding_options": ["PAIRED_SELL", "NEXT_CONTRIBUTION_WAIT"],
+            "reason": f"{pool_ticker} 통합 풀 매도 대상·수량 확인 필요",
+        }
+
     target_pct = finite_or_none(item.get("target_pct"))
     current_mv = finite_or_none((market_values or {}).get(str(ticker)))
     if target_pct is None or current_mv is None or not ticker:
