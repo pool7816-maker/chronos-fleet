@@ -1,13 +1,14 @@
 # 크로노스 함대 — 남은 작업
 
-> 최종 갱신: 2026-08-01 / 통합 검증: **845 passed / 17 deselected**
+> 최종 갱신: 2026-08-01 / 통합 검증: **873 passed / 17 deselected**
 
 ## 현재 우선순위
 
 1. Phase 38 `adaptive_growth_v1` M0 관찰
    - 현재 생산은 `legacy_v5`, 새 정책은 `M0_DESIGN_SHADOW`·주문 권한 없음
    - migration 4와 첫 정책 스냅샷은 2026-08-01 적용·확인 완료
-   - 현재 미충족: CTA≤5%, QQQM≥8%, 현금 대사, 결제가능액 대사
+   - 현재 미충족: CTA≤5%, QQQM≥8%, 브로커 현금·결제가능액 실제 입력/대사
+   - 수동 입력 허브에서 최신 권위 스냅샷 날짜 기준 USD·KRW·결제완료 USD 입력
    - 위 조건과 월말 2회 연속 관문을 충족하기 전 STRUCTURE_READY 승격 금지
 2. 스마트 적립 v2 검증 기반 구축
    - 3/6/12개월 총수익률·SGOV 초과수익·63일 변동성·60일 상관의 as-of 계약
@@ -29,6 +30,13 @@
    - 실패 시 오류가 제시하는 정확한 도구 버전만 레지스트리에서 정정
 
 ## 완료·종결
+
+- Phase 39 생산 안전·M0 회계 강건화: Type 2/3·§4-2·§4-3·골든의 채택된
+  행동 연결 복구, 경계 컷로스 25/15 및 중복 SELL 정정, ASK 전략/음수현금 게이트,
+  월 적립 SGOV 파킹, 브로커 현금 3종 원자 대사, 현금 포함 동일 분모, migration
+  상태 보존, 대시보드/ASK/health M0 가시성, 중첩 quarantine 점검. 생산은
+  `legacy_v5`, adaptive 주문·자동 승격 0. 상세
+  `docs/PHASE39_PRODUCTION_SAFETY_M0_HARDENING.md`
 
 - Phase 38 M0 기반: 잘못 지정된 이전 방법론 기반 Phase 37을 이력 보존 방식으로
   철회. 올바른 2,648줄 문서/SHA를 기준으로 `adaptive_growth_v1` 버전 상수,

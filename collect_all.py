@@ -1434,48 +1434,97 @@ def _collect_all_body(
         # 이 단계는 관찰용이며 실제 주문/현재 PORTFOLIO_TICKERS를 변경하지 않는다.
         def _do_strategy_policy_snapshot():
             from analyzers.exposure import _load_cash_usd
+            from numeric_utils import finite_or_none
             from analyzers.policy_adapter import (
-                adaptive_bubble_cap, build_shadow_policy_snapshot, cash_equiv_values,
-                market_state_from_regime,
+                build_shadow_policy_snapshot, cash_equiv_values,
+                legacy_qld_caps, market_state_from_regime,
+                portfolio_weights_on_total,
             )
             from database import (
                 load_authoritative_portfolio_snapshot,
+                load_latest_strategy_cash_reconciliation,
                 persist_strategy_shadow,
             )
 
             auth = load_authoritative_portfolio_snapshot()
             rows = auth.get("daily_rows") or []
             market_values = {
-                str(row.get("ticker")): float(row.get("market_value_usd") or 0.0)
+                str(row.get("ticker")): row.get("market_value_usd")
                 for row in rows if row.get("ticker")
             }
-            cash_usd = float(_load_cash_usd())
-            cash_equiv = cash_equiv_values(
-                market_values, cash_usd=cash_usd,
+            ledger_cash_usd = float(_load_cash_usd())
+            broker_cash = load_latest_strategy_cash_reconciliation()
+            broker_same_date = bool(
+                broker_cash.get("found") and broker_cash.get("valid")
+                and broker_cash.get("date") == auth.get("date")
             )
-            total = sum(market_values.values()) + cash_usd
+            cash_reconciled = bool(
+                broker_same_date
+                and abs(float(broker_cash["cash_usd"]) - ledger_cash_usd) <= 0.01
+            )
+            cash_usd = (
+                float(broker_cash["cash_usd"])
+                if cash_reconciled else ledger_cash_usd
+            )
+            cash_krw = float(broker_cash["cash_krw"]) if cash_reconciled else 0.0
+            settled_cash = (
+                float(broker_cash["settled_cash_available_usd"])
+                if broker_same_date else None
+            )
+            con = get_connection()
+            try:
+                fx_row = con.execute("""
+                    SELECT value FROM market_indicators
+                    WHERE keyword='USD/KRW' AND value IS NOT NULL AND date<=?
+                    ORDER BY date DESC LIMIT 1
+                """, (auth.get("date") or today,)).fetchone()
+            finally:
+                con.close()
+            usd_krw = finite_or_none(fx_row[0]) if fx_row else None
+            if (cash_reconciled and float(broker_cash["cash_krw"]) > 0
+                    and (usd_krw is None or usd_krw <= 0)):
+                cash_reconciled = False
+                cash_usd = ledger_cash_usd
+                cash_krw = 0.0
+            cash_equiv = cash_equiv_values(
+                market_values,
+                cash_usd=cash_usd,
+                cash_krw=cash_krw,
+                usd_krw=usd_krw,
+                settled_cash_available_usd=settled_cash,
+            )
+            accounting = portfolio_weights_on_total(
+                market_values,
+                cash_usd=cash_usd,
+                cash_krw=cash_krw,
+                usd_krw=usd_krw,
+            )
+            total = accounting.get("total_value_usd")
             cash_equiv_weight = (
                 cash_equiv["cash_equiv_value_usd"] / total * 100.0
-                if total > 0 else 0.0
+                if cash_equiv.get("valid") and total and total > 0 else 0.0
             )
             rg = _regime_result_holder
-            bubble = adaptive_bubble_cap(rg.get("bubble_layer1"))
             market_state = market_state_from_regime(rg)
             snapshot = build_shadow_policy_snapshot(
                 as_of_date=today,
                 market_state=market_state,
-                weights_pct=auth.get("holdings") or {},
+                weights_pct=accounting.get("weights_pct") or {},
                 cash_equiv_weight_pct=cash_equiv_weight,
                 data_quality_level=(rg.get("data_quality") or {}).get("level"),
                 holdings_reconciled=bool(
                     auth.get("found") and not auth.get("dirty")
                     and auth.get("integrity_ok")
                 ),
-                # 거래 원장 값은 읽었지만 브로커 현금 대사는 아직 별도 입력이 없다.
-                cash_reconciled=False,
-                # 브로커 결제가능액 대사도 없어 M0에서 거짓 통과 금지.
-                settlement_reconciled=False,
-                qld_caps={"bubble": bubble},
+                cash_reconciled=cash_reconciled,
+                settlement_reconciled=bool(
+                    broker_same_date
+                    and cash_equiv.get("settlement_status") == "VERIFIED"
+                ),
+                qld_caps=legacy_qld_caps(
+                    rg, accounting.get("weights_pct") or {}),
+                accounting_valid=bool(
+                    accounting.get("valid") and cash_equiv.get("valid")),
             )
             persist_strategy_shadow(snapshot)
             return 1

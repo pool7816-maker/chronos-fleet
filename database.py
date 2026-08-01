@@ -701,6 +701,86 @@ def save_manual(date_str, keyword, value, memo=""):
         conn.close()
 
 
+_STRATEGY_CASH_KEYS = (
+    "BROKER_CASH_USD",
+    "BROKER_CASH_KRW",
+    "BROKER_SETTLED_CASH_USD",
+)
+
+
+def save_strategy_cash_reconciliation(
+    as_of_date: str,
+    *,
+    cash_usd: float,
+    cash_krw: float,
+    settled_cash_available_usd: float,
+    memo: str = "",
+) -> bool:
+    """브로커 현금 3개 값을 같은 기준일에 원자적으로 저장한다.
+
+    일부 값만 저장되면 전략 분모와 주문 가능액이 서로 다른 시점을 가리키므로,
+    일반 ``save_manual`` 세 번 호출 대신 하나의 트랜잭션으로 묶는다.
+    """
+    try:
+        datetime.strptime(str(as_of_date), "%Y-%m-%d")
+    except (TypeError, ValueError) as exc:
+        raise ValueError("as_of_date must be YYYY-MM-DD") from exc
+    values = {
+        "BROKER_CASH_USD": finite_or_none(cash_usd),
+        "BROKER_CASH_KRW": finite_or_none(cash_krw),
+        "BROKER_SETTLED_CASH_USD": finite_or_none(settled_cash_available_usd),
+    }
+    invalid = [key for key, value in values.items() if value is None or value < 0]
+    if invalid:
+        raise ValueError(
+            "broker cash values must be finite and non-negative: "
+            + ", ".join(invalid)
+        )
+    with db_session(write=True) as con:
+        con.executemany("""
+            INSERT INTO manual_indicators(date, keyword, value, memo)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(date, keyword) DO UPDATE SET
+                value=excluded.value, memo=excluded.memo,
+                created_at=datetime('now')
+        """, [
+            (str(as_of_date), key, float(values[key]), str(memo or ""))
+            for key in _STRATEGY_CASH_KEYS
+        ])
+    return True
+
+
+def load_latest_strategy_cash_reconciliation() -> dict:
+    """세 값이 모두 존재하는 가장 최근 브로커 현금 대사 묶음을 읽는다."""
+    placeholders = ",".join("?" for _ in _STRATEGY_CASH_KEYS)
+    with db_session(write=False) as con:
+        row = con.execute(f"""
+            SELECT date
+            FROM manual_indicators
+            WHERE keyword IN ({placeholders}) AND value IS NOT NULL
+            GROUP BY date
+            HAVING COUNT(DISTINCT keyword)=?
+            ORDER BY date DESC LIMIT 1
+        """, (*_STRATEGY_CASH_KEYS, len(_STRATEGY_CASH_KEYS))).fetchone()
+        if not row:
+            return {"found": False, "date": None}
+        date_str = row[0]
+        values = dict(con.execute(f"""
+            SELECT keyword, value FROM manual_indicators
+            WHERE date=? AND keyword IN ({placeholders})
+        """, (date_str, *_STRATEGY_CASH_KEYS)).fetchall())
+    parsed = {key: finite_or_none(values.get(key)) for key in _STRATEGY_CASH_KEYS}
+    valid = all(value is not None and value >= 0 for value in parsed.values())
+    return {
+        "found": True,
+        "date": date_str,
+        "cash_usd": parsed["BROKER_CASH_USD"],
+        "cash_krw": parsed["BROKER_CASH_KRW"],
+        "settled_cash_available_usd": parsed["BROKER_SETTLED_CASH_USD"],
+        "valid": valid,
+    }
+
+
 def load_latest(table="market_indicators"):
     conn = get_connection()
     c = conn.cursor()
@@ -2585,14 +2665,22 @@ def save_smart_split_log(date_str: str, base: dict, preview: dict) -> None:
 def persist_strategy_shadow(snapshot: dict) -> bool:
     """정책 스냅샷과 M0 마이그레이션 상태를 한 트랜잭션으로 기록한다.
 
-    이 함수는 단계 승격이나 주문을 수행하지 않는다. ``fully_live`` 등 승격 플래그는
-    M0에서 항상 0으로 유지한다.
+    이 함수는 단계 승격이나 주문을 수행하지 않는다. 이미 별도 승인으로 설정된
+    단계·연속월·승격 플래그도 일일 M0 스냅샷이 되돌리지 않는다.
     """
     readiness = snapshot.get("structure_readiness") or {}
     now = _now_kst()
-    policy_json = json.dumps(snapshot, ensure_ascii=False, sort_keys=True)
     readiness_json = json.dumps(readiness, ensure_ascii=False, sort_keys=True)
     with db_session(write=True) as con:
+        existing = con.execute(
+            "SELECT phase FROM strategy_migration_state WHERE policy_version=?",
+            (snapshot["policy_version"],),
+        ).fetchone()
+        effective_phase = existing[0] if existing else snapshot["migration_phase"]
+        stored_snapshot = dict(snapshot)
+        stored_snapshot["migration_phase"] = effective_phase
+        policy_json = json.dumps(
+            stored_snapshot, ensure_ascii=False, sort_keys=True)
         con.execute("""
             INSERT INTO strategy_policy_snapshot
                 (as_of_date, policy_version, live_policy_version, mode,
@@ -2612,7 +2700,7 @@ def persist_strategy_shadow(snapshot: dict) -> bool:
         """, (
             snapshot["as_of_date"], snapshot["policy_version"],
             snapshot["live_policy_version"], snapshot["mode"],
-            snapshot["migration_phase"], snapshot["market_state"],
+            effective_phase, snapshot["market_state"],
             snapshot.get("data_quality_level", "unknown"),
             snapshot["source_sha256"], policy_json, readiness_json, now,
         ))
@@ -2623,15 +2711,15 @@ def persist_strategy_shadow(snapshot: dict) -> bool:
                  updated_at)
             VALUES (?, ?, 0, ?, 0, 0, 0, ?, ?)
             ON CONFLICT(policy_version) DO UPDATE SET
-                phase=excluded.phase,
-                structure_ready=excluded.structure_ready,
+                structure_ready=CASE
+                    WHEN strategy_migration_state.phase LIKE 'M0%'
+                    THEN excluded.structure_ready
+                    ELSE strategy_migration_state.structure_ready
+                END,
                 evidence_json=excluded.evidence_json,
-                updated_at=excluded.updated_at,
-                momentum_ready=0,
-                execution_ready=0,
-                fully_live=0
+                updated_at=excluded.updated_at
         """, (
-            snapshot["policy_version"], snapshot["migration_phase"],
+            snapshot["policy_version"], effective_phase,
             1 if readiness.get("ready_now") else 0, readiness_json, now,
         ))
     return True

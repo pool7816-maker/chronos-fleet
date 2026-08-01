@@ -170,6 +170,33 @@ def _build_system_context() -> str:
     except Exception as _stamp_exc:
         parts.append(f"[컨텍스트 기준] 계산 실패: {_stamp_exc}")
 
+    try:
+        from database import (
+            load_latest_strategy_policy_snapshot,
+            load_strategy_migration_state,
+        )
+        _shadow = load_latest_strategy_policy_snapshot()
+        _migration = load_strategy_migration_state()
+        if _shadow:
+            _readiness = _shadow.get("structure_readiness") or {}
+            parts.append(
+                f"[전략 권한 분리] 생산={_shadow.get('live_policy_version', 'legacy_v5')} | "
+                f"후보={_shadow.get('policy_version')} "
+                f"phase={(_migration or {}).get('phase', _shadow.get('migration_phase'))} "
+                f"mode={_shadow.get('mode')} orders_enabled={_shadow.get('orders_enabled')} | "
+                f"asof={_shadow.get('as_of_date')} | "
+                f"structure_ready={_readiness.get('ready_now')} "
+                f"failed={_readiness.get('failed_checks') or []} | "
+                "후보 목표·밴드는 현재 주문 권한이 없음"
+            )
+        else:
+            parts.append(
+                "[전략 권한 분리] 생산=legacy_v5 | adaptive_growth_v1 M0 스냅샷 없음 | "
+                "후보 주문 권한 없음"
+            )
+    except Exception as _shadow_exc:
+        parts.append(f"[전략 권한 분리] M0 조회 실패={_shadow_exc} | 생산=legacy_v5 유지")
+
     # N3 fail-closed: 판정 신뢰도 노출 — AI 참모가 보류 상태를 인지하도록.
     if r.get("actions_usable") is False:
         parts.append(
@@ -817,7 +844,8 @@ SYSTEM_PROMPT = """당신은 크로노스 함대 투자 시스템의 AI 참모�
    구분해 인용하라. [거래량 확인]은 정보성(격발 무연결)임을 항상 밝혀라.
 10. [v2026.07.29 방향≠주문·강제 게이트] 로컬 계산 결과와 execution.state는
    AI 의견보다 상위 정본이다. BLOCKED_DATA/BLOCKED_NEW_BUY/BLOCKED_SNAPSHOT/
-   BLOCKED_JUDGE이면 신규 매수·매도·적립을 **반드시 보류**하고 수량을 주문처럼
+   BLOCKED_JUDGE/BLOCKED_STRATEGY/BLOCKED_CASH이면 신규 매수·매도·적립을
+   **반드시 보류**하고 수량을 주문처럼
    제시하지 마라. NEEDS_FUNDING_SOURCE이면 신규 적립/짝매도/다음 적립 대기 중
    사령관 선택 전 실행 가능하다고 말하지 마라. 필요액·현금·부족액·자금 선택지를
    누락하지 말고, 조건부 계산은 반드시 '현재 주문 지시 아님'이라고 표시하라.

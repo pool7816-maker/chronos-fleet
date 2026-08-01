@@ -2409,9 +2409,7 @@ def _build_action_items(priority: int, qqq_mdd: float | None,
        ("SGOV"는 매수 대상이 SGOV일 때만. "QLD" or "QQQ"는 매수 대상 명시)
     ─────────────────────────────────────────────────────────────────
     """
-    from config import (
-        PORTFOLIO_TICKERS, MDD_LEVELS, QLD_CUTLOSS, MACRO_LIGHT_RULES
-    )
+    from config import PORTFOLIO_TICKERS, MDD_LEVELS, MACRO_LIGHT_RULES
 
     items = []
     target = {p["ticker"]: p["weight"] * 100
@@ -2481,18 +2479,19 @@ def _build_action_items(priority: int, qqq_mdd: float | None,
     if cutloss["status"] == "cutloss_2":
         items.append({
             "action": "SELL", "ticker": "QLD",
-            "target_pct": QLD_CUTLOSS["trigger_sma120"]["to_pct"],
+            "target_pct": cutloss["tier2_target"],
             "current_pct": cutloss["current_pct"],
             "reason": cutloss["label"],
-            "weapon": "QLD",
+            # 위기 중에는 §2-D 통합 풀로, 평시에는 시장노출 유지용 SPY로 이동.
+            "weapon": "SGOV" if priority in (0, 1, 2) else "SPY",
         })
     elif cutloss["status"] == "cutloss_1":
         items.append({
             "action": "SELL", "ticker": "QLD",
-            "target_pct": QLD_CUTLOSS["trigger_sma60"]["to_pct"],
+            "target_pct": cutloss["tier1_target"],
             "current_pct": cutloss["current_pct"],
             "reason": cutloss["label"],
-            "weapon": "QLD",
+            "weapon": "SGOV" if priority in (0, 1, 2) else "SPY",
         })
 
     # ── 역VIX 수확 지시 ──────────────────────────────────────────────
@@ -2979,21 +2978,11 @@ def _build_action_items(priority: int, qqq_mdd: float | None,
             # ★ QLD 특수 처리 (§2-C #1 Let Run + §2-E 이중 상한) ─────────
             if ticker == "QLD":
                 cls = (cutloss or {}).get("status", "ok")
-                if cls == "cutloss_2":
-                    items.append({
-                        "action": "SELL", "ticker": "QLD",
-                        "target_pct": 20.0, "current_pct": round(c_pct, 1),
-                        "reason": "§2-E Layer 2 컷로스 2차 — QQQ 120일선 붕괴 → 20%",
-                        "weapon": "SPY",      # v2026.05.01: 시장 노출 유지
-                    })
-                elif cls == "cutloss_1":
-                    items.append({
-                        "action": "SELL", "ticker": "QLD",
-                        "target_pct": 30.0, "current_pct": round(c_pct, 1),
-                        "reason": "§2-E Layer 2 컷로스 1차 — QQQ 60일선 붕괴 → 30%",
-                        "weapon": "SPY",
-                    })
-                elif c_pct > max_pct:
+                # 컷로스 지시는 함수 선두에서 실제 30/20 또는 25/15 목표로
+                # 정확히 한 번 생성한다. 여기서 중복 생성하면 경계 목표를 덮는다.
+                if cls in ("cutloss_1", "cutloss_2"):
+                    continue
+                if c_pct > max_pct:
                     items.append({
                         "action": "SELL", "ticker": "QLD",
                         "target_pct": max_pct, "current_pct": round(c_pct, 1),
@@ -3692,6 +3681,9 @@ def _judge_vix_move_joint(vix: float | None, move: float | None) -> dict:
 
     return {
         "active":         1 if active else 0,
+        # 신규 전환일에만 QLD 절반 축소 지시를 생성한다. ACTIVE 유지일에
+        # 반복 매도하면 50%가 매 수집마다 재적용되는 치명적 누적 오류가 된다.
+        "just_triggered": bool(active and not prev_active),
         "vix":            vix,
         "move":           move,
         "vix_settled":    vix_settled,
@@ -4615,6 +4607,28 @@ def run_regime(
         move_band,
         inflation_special,   # v4.8 옵션 B-④
         bubble_layer1,       # v2026.05.01 옵션 C-②
+    )
+
+    # Phase 13 판정을 카드/라벨에만 두지 않고 매매 지시서에 합성한다.
+    # 임계값은 바꾸지 않으며, Phase 29에서 미채택된 SKEW→SMA20 컷로스
+    # 강화는 의도적으로 포함하지 않는다.
+    from analyzers.strategy_controls import apply_declared_action_overrides
+    action_items = apply_declared_action_overrides(
+        action_items,
+        priority=priority,
+        qqq_mdd=qqq_mdd,
+        holdings=holdings,
+        crisis_scenario=crisis_scenario,
+        golden_signal=golden_signal,
+        skew_divergence=skew_divergence,
+        vix_move_joint=vix_move_joint,
+        cutloss=cutloss,
+        macro_light=macro_light,
+        sma20_days=sma20_days,
+        gear_state=gear_state,
+        hourglass=hourglass,
+        whipsaw=whipsaw,
+        annex_tier=(annex_d_4tier or {}).get("tier"),
     )
 
     # ── Phase A: 보유 데이터 권위/신선도 게이트 ──────────────────────────

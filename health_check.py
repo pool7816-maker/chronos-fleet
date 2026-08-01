@@ -1208,7 +1208,101 @@ def check_local_script_safety():
         if finding["severity"] == "danger":
             _warn(f"즉시 실행 금지: {finding['filename']} — {finding['message']}")
         else:
-            _ok(f"ⓘ 정리 검토: {finding['filename']} — {finding['message']}")
+            _warn(f"정리 검토: {finding['filename']} — {finding['message']}")
+
+
+def check_strategy_policy_health(db_path: str | None):
+    """생산/그림자 정책 권한 분리와 M0 원장 최신성을 점검한다."""
+    _section("전략 정책 M0")
+    if not db_path or not os.path.exists(db_path):
+        _warn("DB 경로가 없어 전략 정책 상태를 확인하지 못했습니다")
+        return
+    try:
+        with sqlite3.connect(db_path) as con:
+            tables = {
+                row[0] for row in con.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table'")
+            }
+            required = {"strategy_policy_snapshot", "strategy_migration_state"}
+            missing = sorted(required - tables)
+            if missing:
+                _warn("전략 정책 원장 없음: " + ", ".join(missing))
+                return
+            snap_row = con.execute("""
+                SELECT as_of_date, policy_json FROM strategy_policy_snapshot
+                WHERE policy_version='adaptive_growth_v1'
+                ORDER BY as_of_date DESC LIMIT 1
+            """).fetchone()
+            state_row = con.execute("""
+                SELECT phase, structure_ready_streak, structure_ready,
+                       momentum_ready, execution_ready, fully_live
+                FROM strategy_migration_state
+                WHERE policy_version='adaptive_growth_v1'
+            """).fetchone()
+    except sqlite3.Error as exc:
+        _warn(f"전략 정책 원장 조회 실패: {exc}")
+        return
+
+    if not snap_row:
+        _warn("adaptive_growth_v1 그림자 스냅샷이 아직 없습니다")
+        return
+    try:
+        snapshot = json.loads(snap_row[1])
+    except (TypeError, json.JSONDecodeError) as exc:
+        _fail(f"전략 정책 JSON 손상: {exc}")
+        return
+
+    try:
+        age_days = (date.today() - date.fromisoformat(snap_row[0])).days
+    except (TypeError, ValueError):
+        _fail(f"전략 정책 기준일 형식 오류: {snap_row[0]!r}")
+        return
+    if age_days > 4:
+        _warn(f"M0 스냅샷 {age_days}일 지연 (기준일 {snap_row[0]})")
+    else:
+        _ok(f"M0 스냅샷 최신성 {age_days}일 (기준일 {snap_row[0]})")
+
+    mode = snapshot.get("mode")
+    orders_enabled = snapshot.get("orders_enabled")
+    orders = snapshot.get("orders") or []
+    fully_live = state_row[5] if state_row else 0
+    if fully_live:
+        if mode == "adaptive_live" and orders_enabled is True:
+            _ok("adaptive_growth_v1 FULLY_LIVE 권한 일치")
+        else:
+            _fail(
+                f"FULLY_LIVE 상태/정책 권한 불일치: mode={mode}, "
+                f"orders_enabled={orders_enabled}"
+            )
+    elif mode == "adaptive_shadow" and orders_enabled is False and not orders:
+        _ok("생산 legacy_v5 / adaptive_growth_v1 그림자 주문 OFF")
+    else:
+        _fail(
+            f"그림자 권한 불변식 위반: mode={mode}, "
+            f"orders_enabled={orders_enabled}, orders={len(orders)}"
+        )
+
+    readiness = snapshot.get("structure_readiness") or {}
+    failed = readiness.get("failed_checks") or []
+    if readiness.get("ready_now"):
+        _ok("STRUCTURE_READY 현재 조건 충족 (자동 승격 없음)")
+    else:
+        _warn("STRUCTURE_READY 미충족: " + ", ".join(failed[:8]))
+
+    if not state_row:
+        _warn("adaptive_growth_v1 마이그레이션 상태 행이 없습니다")
+        return
+    phase, streak, structure, momentum, execution, fully_live = state_row
+    if str(phase).startswith("M0") and any((momentum, execution, fully_live)):
+        _fail(
+            "M0인데 미래 승격 플래그가 켜져 있습니다: "
+            f"momentum={momentum}, execution={execution}, fully_live={fully_live}"
+        )
+    else:
+        _ok(
+            f"마이그레이션 상태 보존: phase={phase}, "
+            f"month_end_streak={streak}, structure_ready={structure}"
+        )
 
 
 def main() -> int:
@@ -1233,6 +1327,7 @@ def main() -> int:
     check_fomc_calendar()
     check_split_suspect(db_path)
     check_vehicle_health(db_path)
+    check_strategy_policy_health(db_path)
     check_local_script_safety()
 
     _section("요약")

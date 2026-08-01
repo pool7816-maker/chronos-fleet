@@ -250,7 +250,7 @@ def test_local_user_scripts_are_reported_without_modification(tmp_path):
     assert (dangerous.read_bytes(), notice.read_bytes()) == before
 
 
-def test_health_counts_notice_as_ok_but_danger_as_warn(monkeypatch, capsys):
+def test_health_counts_notice_and_danger_as_warn(monkeypatch, capsys):
     import health_check as hc
 
     monkeypatch.setattr(
@@ -265,7 +265,19 @@ def test_health_counts_notice_as_ok_but_danger_as_warn(monkeypatch, capsys):
     hc.check_local_script_safety()
     delta = {key: hc._counts[key] - before[key] for key in before}
     output = capsys.readouterr().out
-    assert delta["WARN"] == 1
-    assert delta["OK"] == 1
+    assert delta["WARN"] == 2
+    assert delta["OK"] == 0
     assert "[WARN] 즉시 실행 금지: fix_action.py" in output
-    assert "[OK]   ⓘ 정리 검토: check_move.py" in output
+    assert "[WARN] 정리 검토: check_move.py" in output
+
+
+def test_local_script_scan_finds_nested_quarantine_file(tmp_path):
+    nested = tmp_path / "logs" / "quarantine"
+    nested.mkdir(parents=True)
+    (nested / "check_move.py").write_text("read only", encoding="utf-8")
+
+    findings = maintenance_guard.find_local_script_risks(tmp_path)
+
+    assert [(item["filename"], item["severity"]) for item in findings] == [
+        (str(Path("logs") / "quarantine" / "check_move.py"), "notice"),
+    ]

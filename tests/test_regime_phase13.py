@@ -83,6 +83,7 @@ def test_vix_move_joint_active(temp_db):
     temp_db.add_series("MOVE", [120, 118, 116, 100])
     out = regime._judge_vix_move_joint(31, 120)
     assert out["active"] == 1, out
+    assert out["just_triggered"] is True
 
 
 def test_vix_move_joint_inactive(temp_db):
@@ -98,6 +99,7 @@ def test_vix_move_joint_holds_until_release(temp_db):
     temp_db.add_series("MOVE", [112, 113, 114])   # 조기해제(<110) 아님
     out = regime._judge_vix_move_joint(27, 112)
     assert out["active"] == 1, out
+    assert out["just_triggered"] is False
     assert out["days_active"] == 10
     assert "유지 중" in out["label"]
 

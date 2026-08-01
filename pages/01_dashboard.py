@@ -38,7 +38,13 @@ from analyzers.period_analytics import (
     get_month_range, get_quarter_range, get_year_range,
     get_trajectory, compute_velocity, detect_boundary_proximity,
 )
-from database import get_connection, load_latest, save_action_log
+from database import (
+    get_connection,
+    load_latest,
+    load_latest_strategy_policy_snapshot,
+    load_strategy_migration_state,
+    save_action_log,
+)
 from config import (PORTFOLIO_TICKERS, MDD_LEVELS, GEAR_STATES,
                     SENTIMENT_THRESHOLDS, CORR_BENCHMARK_EXCLUDED)
 from schema_migrations import inspect_schema
@@ -1117,6 +1123,34 @@ if regime.get("actions_usable") is False:
         + ", ".join(regime.get("degraded_judges") or [])
         + " — 데이터/로그 확인 후 재수집을 권장합니다.")
 
+# 새 정책은 M0 관찰 후보임을 생산 전황판에서도 항상 분리해 보여준다.
+try:
+    _shadow_policy = load_latest_strategy_policy_snapshot()
+    _shadow_state = load_strategy_migration_state()
+    if _shadow_policy:
+        _ready = _shadow_policy.get("structure_readiness") or {}
+        _failed = _ready.get("failed_checks") or []
+        _failed_text = ", ".join(_failed[:5]) or "없음"
+        if len(_failed) > 5:
+            _failed_text += f" 외 {len(_failed) - 5}개"
+        st.info(
+            "🧪 **전략 권한 분리** — 생산 "
+            f"`{_shadow_policy.get('live_policy_version', 'legacy_v5')}` · 후보 "
+            f"`{_shadow_policy.get('policy_version', 'adaptive_growth_v1')}` "
+            f"`{(_shadow_state or {}).get('phase', _shadow_policy.get('migration_phase'))}` · "
+            f"주문 **{'ON' if _shadow_policy.get('orders_enabled') else 'OFF'}** · "
+            f"기준일 {_shadow_policy.get('as_of_date', '—')}\n\n"
+            f"구조 준비: {'충족' if _ready.get('ready_now') else '미충족'} "
+            f"({_failed_text}). 이 후보 수치는 현재 매매지시가 아닙니다."
+        )
+    else:
+        st.warning(
+            "🧪 adaptive_growth_v1 M0 스냅샷이 아직 없습니다. "
+            "생산은 legacy_v5로 계속 동작하며 새 정책 주문은 비활성입니다."
+        )
+except Exception as _shadow_exc:
+    st.warning(f"🧪 M0 정책 상태 조회 실패 — 생산 legacy_v5 유지: {_shadow_exc}")
+
 # ── P29-K1: 미이행 지시 빨간 배너 (읽기 전용 — 대조는 스케줄러가 수행) ──
 # overdue = 매칭 윈도 초과 + 신호 지속 중인 BUY/SELL 지시. 코요리 Q2 리뷰
 # '데일리 빨간 플래그' 이식 — 정보성 (자동 매매 연결 ❌, fail-open).
@@ -1291,16 +1325,23 @@ with tab_now:
     if _bz is not None and _bz * 100 < _qld_cap_pct:
         _qld_cap_pct = _bz * 100
         _qld_cap_why = f"거품 {_bubble.get('tier','')}"
-    # ③ 모래시계 활성 → 15%
-    if (regime.get("hourglass") or {}).get("active"):
-        if 15.0 < _qld_cap_pct:
-            _qld_cap_pct, _qld_cap_why = 15.0, "모래시계"
-    # ④⑤ 컷로스 (60일선/120일선 붕괴)
-    _cl = (regime.get("cutloss") or {}).get("status", "ok")
-    if _cl == "cutloss_2" and 20.0 < _qld_cap_pct:
-        _qld_cap_pct, _qld_cap_why = 20.0, "컷로스 2차"
-    elif _cl == "cutloss_1" and 30.0 < _qld_cap_pct:
-        _qld_cap_pct, _qld_cap_why = 30.0, "컷로스 1차"
+    # ③ 모래시계 활성 — 판정기가 내린 실제 목표 사용
+    _hourglass = regime.get("hourglass") or {}
+    _hourglass_cap = _hourglass.get("target_qld_pct")
+    if (_hourglass.get("active") and _hourglass_cap is not None
+            and float(_hourglass_cap) < _qld_cap_pct):
+        _qld_cap_pct, _qld_cap_why = float(_hourglass_cap), "모래시계"
+    # ④⑤ 컷로스 — 평시 30/20 고정값 대신 경계모드 25/15까지 그대로 반영
+    _cutloss = regime.get("cutloss") or {}
+    _cl = _cutloss.get("status", "ok")
+    if _cl == "cutloss_2":
+        _cutloss_cap = _cutloss.get("tier2_target")
+        if _cutloss_cap is not None and float(_cutloss_cap) < _qld_cap_pct:
+            _qld_cap_pct, _qld_cap_why = float(_cutloss_cap), "컷로스 2차"
+    elif _cl == "cutloss_1":
+        _cutloss_cap = _cutloss.get("tier1_target")
+        if _cutloss_cap is not None and float(_cutloss_cap) < _qld_cap_pct:
+            _qld_cap_pct, _qld_cap_why = float(_cutloss_cap), "컷로스 1차"
     _qld_cap_str = f"{_qld_cap_pct:.0f}% ({_qld_cap_why})"
 
     # Phase 19-②: 실질 위험노출 1줄 (모델 가정 — config.EXPOSURE_FACTORS)

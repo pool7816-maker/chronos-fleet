@@ -1,5 +1,7 @@
 """Phase 38 adaptive_growth_v1 M0 정책 계약."""
 
+from datetime import date
+
 import pytest
 
 from analyzers.policy_adapter import (
@@ -8,14 +10,18 @@ from analyzers.policy_adapter import (
     build_shadow_policy_snapshot,
     cash_equiv_values,
     effective_qld_cap,
+    legacy_qld_caps,
     market_state_from_regime,
     policy_bands,
+    portfolio_weights_on_total,
     validate_adaptive_policy,
 )
 from database import (
+    load_latest_strategy_cash_reconciliation,
     load_latest_strategy_policy_snapshot,
     load_strategy_migration_state,
     persist_strategy_shadow,
+    save_strategy_cash_reconciliation,
 )
 
 
@@ -59,6 +65,38 @@ def test_unknown_settlement_is_not_guessed_from_ledger_cash():
     assert out["settlement_status"] == "UNVERIFIED"
 
 
+def test_negative_cash_is_invalid_and_never_clamped_to_zero():
+    out = cash_equiv_values({"SGOV": 1000.0}, cash_usd=-50.0)
+    assert out["valid"] is False
+    assert out["cash_equiv_value_usd"] is None
+    assert "NEGATIVE_USD_CASH" in out["issues"]
+
+
+def test_krw_cash_without_fx_invalidates_accounting():
+    out = cash_equiv_values({"SGOV": 1000.0}, cash_krw=100_000.0)
+    assert out["valid"] is False
+    assert out["krw_conversion_status"] == "BLOCKED_FX"
+    assert "MISSING_OR_INVALID_FX" in out["issues"]
+
+
+def test_settled_cash_cannot_exceed_total_cash_balance():
+    out = cash_equiv_values(
+        {"SGOV": 1000.0}, cash_usd=100.0,
+        settled_cash_available_usd=150.0)
+    assert out["valid"] is False
+    assert out["settlement_status"] == "INVALID"
+    assert "SETTLED_EXCEEDS_CASH" in out["issues"]
+
+
+def test_portfolio_weights_use_total_denominator_including_cash():
+    out = portfolio_weights_on_total(
+        {"RSSB": 8.0, "SGOV": 12.0, "QLD": 60.0}, cash_usd=20.0)
+    assert out["valid"] is True
+    assert out["total_value_usd"] == 100.0
+    assert out["weights_pct"]["RSSB"] == 8.0
+    assert out["weights_pct"]["QLD"] == 60.0
+
+
 def test_qld_effective_cap_uses_strictest_active_cap():
     out = effective_qld_cap(
         "Green", bubble_cap=0.30, cutloss_cap=0.20,
@@ -74,6 +112,26 @@ def test_legacy_bubble_tier_is_remapped_to_adaptive_cap():
     assert adaptive_bubble_cap({"tier": "데이터 부족", "qld_max": 0.40}) is None
 
 
+def test_legacy_qld_caps_carries_every_active_declared_cap():
+    caps = legacy_qld_caps({
+        "bubble_layer1": {"tier": "주의"},
+        "cutloss": {"status": "cutloss_2", "tier2_target": 15.0},
+        "hourglass": {"active": True, "target_qld_pct": 12.0},
+        "vix_move_joint": {"active": True, "qld_reduce": 0.5},
+        "priority": 1,
+        "action_items": [
+            {"action": "SELL", "ticker": "QLD", "target_pct": 10.0},
+        ],
+    }, {"QLD": 24.0})
+    assert caps == {
+        "bubble": 0.325,
+        "cutloss": 0.15,
+        "hourglass": 0.12,
+        "vix_move": 0.12,
+        "wartime": 0.10,
+    }
+
+
 def test_structure_ready_is_diagnostic_and_never_auto_promotes():
     weights = {
         "RSSB": 15, "EDV": 7.5, "KMLM": 7.5, "RSSY": 10,
@@ -87,6 +145,16 @@ def test_structure_ready_is_diagnostic_and_never_auto_promotes():
     )
     assert out["ready_now"] is True
     assert out["automatic_phase_advance"] is False
+
+
+def test_invalid_accounting_denominator_blocks_structure_ready():
+    out = assess_structure_readiness(
+        {}, "Green", accounting_valid=False,
+        holdings_reconciled=True, cash_reconciled=True,
+        settlement_reconciled=True,
+    )
+    assert out["ready_now"] is False
+    assert "accounting_denominator_valid" in out["failed_checks"]
 
 
 def test_red_cash_target_is_preposition_not_order_or_hard_floor():
@@ -139,3 +207,71 @@ def test_shadow_snapshot_and_m0_state_persist_atomically(temp_db):
     assert state["momentum_ready"] == 0
     assert state["execution_ready"] == 0
     assert state["fully_live"] == 0
+
+
+def test_daily_shadow_write_preserves_separately_approved_migration_state(temp_db):
+    snap = build_shadow_policy_snapshot(
+        as_of_date="2026-08-01", market_state="Amber")
+    persist_strategy_shadow(snap)
+    with temp_db.conn() as con:
+        con.execute("""
+            UPDATE strategy_migration_state
+            SET phase='M3_MOMENTUM_SHADOW', structure_ready_streak=2,
+                structure_ready=1, momentum_ready=1, execution_ready=1,
+                fully_live=1
+            WHERE policy_version='adaptive_growth_v1'
+        """)
+    persist_strategy_shadow(snap)
+
+    state = load_strategy_migration_state()
+    loaded = load_latest_strategy_policy_snapshot()
+    assert state["phase"] == "M3_MOMENTUM_SHADOW"
+    assert loaded["migration_phase"] == "M3_MOMENTUM_SHADOW"
+    assert state["structure_ready_streak"] == 2
+    assert state["momentum_ready"] == 1
+    assert state["execution_ready"] == 1
+    assert state["fully_live"] == 1
+    assert state["structure_ready"] == 1
+
+
+def test_broker_cash_reconciliation_is_atomic_and_complete(temp_db):
+    assert save_strategy_cash_reconciliation(
+        "2026-08-01", cash_usd=100.0, cash_krw=260_000.0,
+        settled_cash_available_usd=75.0, memo="broker check")
+    out = load_latest_strategy_cash_reconciliation()
+    assert out == {
+        "found": True,
+        "date": "2026-08-01",
+        "cash_usd": 100.0,
+        "cash_krw": 260_000.0,
+        "settled_cash_available_usd": 75.0,
+        "valid": True,
+    }
+    assert temp_db.count("manual_indicators") == 3
+
+
+@pytest.mark.parametrize("bad", [-1.0, float("nan"), float("inf")])
+def test_broker_cash_reconciliation_rejects_invalid_bundle(temp_db, bad):
+    with pytest.raises(ValueError, match="finite and non-negative"):
+        save_strategy_cash_reconciliation(
+            "2026-08-01", cash_usd=bad, cash_krw=0.0,
+            settled_cash_available_usd=0.0)
+    assert temp_db.count("manual_indicators") == 0
+
+
+def test_health_reports_shadow_lock_and_readiness_without_crashing(temp_db, capsys):
+    import health_check as hc
+
+    snap = build_shadow_policy_snapshot(
+        as_of_date=date.today().isoformat(), market_state="Green")
+    persist_strategy_shadow(snap)
+    before = dict(hc._counts)
+    hc.check_strategy_policy_health(temp_db.path)
+    delta = {key: hc._counts[key] - before[key] for key in before}
+    output = capsys.readouterr().out
+
+    assert delta["FAIL"] == 0
+    assert delta["OK"] >= 3
+    assert delta["WARN"] == 1
+    assert "adaptive_growth_v1 그림자 주문 OFF" in output
+    assert "STRUCTURE_READY 미충족" in output

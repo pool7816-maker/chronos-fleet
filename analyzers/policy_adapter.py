@@ -104,20 +104,51 @@ def cash_equiv_values(
     목적별 SGOV 가상 하위계정은 만들지 않는다.
     """
     values = market_values_usd or {}
-    sgov = max(0.0, float(finite_or_none(values.get("SGOV")) or 0.0))
-    usd_cash = max(0.0, float(finite_or_none(cash_usd) or 0.0))
-    krw_cash = max(0.0, float(finite_or_none(cash_krw) or 0.0))
+    raw_sgov = values.get("SGOV", 0.0)
+    parsed_sgov = finite_or_none(raw_sgov)
+    parsed_usd = finite_or_none(cash_usd)
+    parsed_krw = finite_or_none(cash_krw)
+    sgov = float(parsed_sgov or 0.0)
+    usd_cash = float(parsed_usd or 0.0)
+    krw_cash = float(parsed_krw or 0.0)
     fx = finite_or_none(usd_krw)
+    issues = []
+    if parsed_sgov is None:
+        issues.append("INVALID_SGOV_VALUE")
+    if parsed_usd is None:
+        issues.append("INVALID_USD_CASH")
+    if parsed_krw is None:
+        issues.append("INVALID_KRW_CASH")
+    if sgov < 0:
+        issues.append("NEGATIVE_SGOV_VALUE")
+    if usd_cash < 0:
+        issues.append("NEGATIVE_USD_CASH")
+    if krw_cash < 0:
+        issues.append("NEGATIVE_KRW_CASH")
+    if krw_cash and (fx is None or fx <= 0):
+        issues.append("MISSING_OR_INVALID_FX")
     krw_in_usd = (krw_cash / fx) if krw_cash and fx and fx > 0 else 0.0
     total = sgov + usd_cash + krw_in_usd
     settled = finite_or_none(settled_cash_available_usd)
     settlement_status = "UNVERIFIED" if settled is None else "VERIFIED"
-    if settled is not None:
-        settled = max(0.0, min(float(settled), total))
+    if settled is None and settled_cash_available_usd is not None:
+        issues.append("INVALID_SETTLED_CASH")
+        settlement_status = "INVALID"
+    if settled is not None and settled < 0:
+        issues.append("NEGATIVE_SETTLED_CASH")
+        settlement_status = "INVALID"
+    if (settled is not None and settled >= 0
+            and settled > usd_cash + krw_in_usd + 0.01):
+        issues.append("SETTLED_EXCEEDS_CASH")
+        settlement_status = "INVALID"
+    valid = not issues and total >= 0
+    if total < 0:
+        issues.append("NEGATIVE_CASH_EQUIV_TOTAL")
+        valid = False
     return {
         "sgov_value_usd": round(sgov, 2),
         "cash_value_usd": round(usd_cash + krw_in_usd, 2),
-        "cash_equiv_value_usd": round(total, 2),
+        "cash_equiv_value_usd": round(total, 2) if valid else None,
         "settled_cash_available_usd": (
             round(settled, 2) if settled is not None else None
         ),
@@ -125,7 +156,94 @@ def cash_equiv_values(
         "krw_conversion_status": (
             "NOT_NEEDED" if krw_cash == 0 else ("OK" if fx and fx > 0 else "BLOCKED_FX")
         ),
+        "valid": valid,
+        "issues": issues,
     }
+
+
+def portfolio_weights_on_total(
+    market_values_usd: Mapping[str, float] | None,
+    *,
+    cash_usd: float = 0.0,
+    cash_krw: float = 0.0,
+    usd_krw: float | None = None,
+) -> dict:
+    """현금을 포함한 동일 분모로 자산 비중을 다시 계산한다."""
+    values = {}
+    issues = []
+    for ticker, value in (market_values_usd or {}).items():
+        parsed = finite_or_none(value)
+        key = str(ticker).upper()
+        if parsed is None:
+            issues.append(f"INVALID_MARKET_VALUE:{key}")
+        else:
+            values[key] = float(parsed)
+    cash = cash_equiv_values(
+        {}, cash_usd=cash_usd, cash_krw=cash_krw, usd_krw=usd_krw)
+    if not cash["valid"]:
+        return {"valid": False, "weights_pct": {}, "total_value_usd": None,
+                "issues": issues + cash["issues"]}
+    total = sum(values.values()) + float(cash["cash_value_usd"])
+    issues.extend(
+        f"NEGATIVE_MARKET_VALUE:{ticker}"
+        for ticker, value in values.items() if value < 0)
+    if total <= 0:
+        issues.append("NON_POSITIVE_TOTAL_VALUE")
+    if issues:
+        return {"valid": False, "weights_pct": {}, "total_value_usd": None,
+                "issues": issues}
+    return {
+        "valid": True,
+        "weights_pct": {
+            ticker: value / total * 100.0 for ticker, value in values.items()},
+        "total_value_usd": total,
+        "issues": [],
+    }
+
+
+def legacy_qld_caps(regime_result: Mapping | None, weights_pct: Mapping | None) -> dict:
+    """기존 생산 룰에서 현재 활성인 QLD 상한만 그림자 정책에 전달한다."""
+    result = regime_result or {}
+    caps: dict[str, float | None] = {
+        "bubble": adaptive_bubble_cap(result.get("bubble_layer1")),
+        "cutloss": None,
+        "hourglass": None,
+        "vix_move": None,
+        "wartime": None,
+    }
+    cutloss = result.get("cutloss") or {}
+    if cutloss.get("status") == "cutloss_1":
+        target = finite_or_none(cutloss.get("tier1_target"))
+        caps["cutloss"] = target / 100.0 if target is not None else None
+    elif cutloss.get("status") == "cutloss_2":
+        target = finite_or_none(cutloss.get("tier2_target"))
+        caps["cutloss"] = target / 100.0 if target is not None else None
+
+    hourglass = result.get("hourglass") or {}
+    if hourglass.get("active"):
+        target = finite_or_none(hourglass.get("target_qld_pct"))
+        caps["hourglass"] = target / 100.0 if target is not None else None
+
+    joint = result.get("vix_move_joint") or {}
+    current = finite_or_none((weights_pct or {}).get("QLD"))
+    if joint.get("active") and current is not None:
+        parsed_reduction = finite_or_none(joint.get("qld_reduce"))
+        reduction = min(
+            1.0, max(0.0, parsed_reduction if parsed_reduction is not None else 0.5))
+        caps["vix_move"] = max(0.0, current / 100.0 * (1.0 - reduction))
+
+    if finite_or_none(result.get("priority")) in (0.0, 1.0, 2.0):
+        wartime_targets = [
+            finite_or_none(item.get("target_pct"))
+            for item in (result.get("action_items") or [])
+            if isinstance(item, Mapping)
+            and str(item.get("action") or "").upper() == "SELL"
+            and str(item.get("ticker") or "").upper() == "QLD"
+        ]
+        wartime_targets = [value for value in wartime_targets if value is not None]
+        if wartime_targets:
+            caps["wartime"] = max(0.0, min(wartime_targets) / 100.0)
+    return caps
 
 
 def policy_bands(market_state: str | None) -> dict[str, dict]:
@@ -173,6 +291,7 @@ def assess_structure_readiness(
     cash_reconciled: bool = False,
     settlement_reconciled: bool = False,
     qld_effective_cap: float | None = None,
+    accounting_valid: bool = True,
 ) -> dict:
     """M2 STRUCTURE_READY 후보 조건을 계산한다(자동 단계 승격은 하지 않음)."""
     weights = {
@@ -207,6 +326,7 @@ def assess_structure_readiness(
         "holdings_reconciled": bool(holdings_reconciled),
         "cash_reconciled": bool(cash_reconciled),
         "settlement_reconciled": bool(settlement_reconciled),
+        "accounting_denominator_valid": bool(accounting_valid),
     }
     for ticker, band in ADAPTIVE_GROWTH_POLICY["permanent_core"].items():
         checks[f"{ticker.lower()}_above_hard_floor"] = (
@@ -235,6 +355,7 @@ def build_shadow_policy_snapshot(
     cash_reconciled: bool = False,
     settlement_reconciled: bool = False,
     qld_caps: Mapping[str, float | None] | None = None,
+    accounting_valid: bool = True,
 ) -> dict:
     """M0 정책 스냅샷. 실제 주문 권한은 의도적으로 항상 비어 있다."""
     issues = validate_adaptive_policy()
@@ -258,6 +379,7 @@ def build_shadow_policy_snapshot(
         cash_reconciled=cash_reconciled,
         settlement_reconciled=settlement_reconciled,
         qld_effective_cap=qld_cap["cap"],
+        accounting_valid=accounting_valid,
     )
     return {
         "as_of_date": as_of_date or date.today().isoformat(),

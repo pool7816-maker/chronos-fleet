@@ -42,6 +42,20 @@ def test_global_guard_makes_blocked_verdict_dominant():
     assert "집행 권한은 없습니다" in text
 
 
+def test_global_guard_makes_strategy_and_negative_cash_dominant():
+    strategy = apply_global_trade_guard(
+        "QLD 매수를 고려할 수 있습니다.",
+        {"data_quality": {"level": "ok"}, "strategy_controls": {
+            "block_all_risk_buys": True, "reasons": ["Crisis Type 3"]}},
+    )
+    assert strategy.startswith("🚫 **시스템 강제 결론")
+    assert "Crisis Type 3" in strategy
+
+    cash = apply_global_trade_guard(
+        "신규 매수", {"data_quality": {"level": "ok"}, "cash_usd": -10.0})
+    assert "음수 현금" in cash
+
+
 def test_plan_for_ai_preserves_full_funding_fields():
     plan = {
         "state": "NEEDS_FUNDING_SOURCE",

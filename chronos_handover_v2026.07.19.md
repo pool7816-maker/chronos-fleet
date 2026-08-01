@@ -32,6 +32,7 @@
 > v2026.07.29 (2026-07-29): **Phase 33 DHH 반증 + Phase 34 전 자산 역할 감사.** DHH는 OOS 커버리지·증분가치 관문 실패로 승격 기각(EDV 자산 실패 아님). ARA는 역할 충실도/증분가치/중복성을 분리해 QLD·AVUV·SGOV `ROLE_OK`, KMLM·CTA `NOT_REDUNDANT`(위기 역할 표본 부족), RSSB·RSSY·GDE `PRELIMINARY`를 확정. 연구 증거 계약을 인수인계·AI 다이제스트에 반영했으며 **비중·밴드·격발 변경 0**. Python 171파일 compile + pytest **804 passed / 17 deselected**. 상세 §57~§58.
 > v2026.07.29b (2026-07-29): **Phase 35 집행 가능성·포트폴리오 위험예산.** RSSB BUY가 데이터 blocked·현금 0.3% 상태에서도 방향 지시로 남던 실사용 격차를 방향/집행 2층으로 분리. 데이터·권위 보유·자금 출처 미확인 시 준비 버튼 잠금, 신규 적립/짝매도/다음 적립 대기 중 사령관 지정. 주식β·총노출·팩터기여 위험예산 그림자와 룰 재심사 90관측+5건 관문, §0 역할 생존/실패 티커 교체 예외를 추가. 개인 한도는 `None`, 자동 주문·비중·밴드·격발 변경 0. Python 175파일 compile + pytest **813 passed / 17 deselected**. 상세 §59.
 > v2026.08.01 (2026-08-01): **Phase 38 adaptive_growth_v1 M0 재설계.** 잘못 지정된 이전 문서 기반 Phase 37을 역커밋하고 `업데이트 예정 방법론.txt` 2,648줄/SHA를 새 단일 원천으로 전수 검토. `legacy_v5` 생산은 유지하고 새 목표·밴드·CASH_EQUIV 단일 풀·구조 준비조건을 `adaptive_shadow` 독립 어댑터와 migration 4 원장에만 기록한다. 주문 권한·자동 단계 승격·생산 비중 변경 0. 상세 §61과 `docs/PHASE38_ADAPTIVE_GROWTH_MIGRATION.md`.
+> v2026.08.01b (2026-08-01): **Phase 39 생산 안전·M0 회계 강건화.** Type 2/3·§4-2·§4-3·골든 행동 연결과 방어 우선순위 교차가드, 경계 컷로스 25/15·중복 SELL 정정, ASK 전략/음수현금 게이트와 SGOV 파킹, 브로커 현금 3종 원자 대사·현금 포함 동일 분모·상태 보존, 대시보드/ASK/health M0 가시성을 적용했다. 생산 `legacy_v5`, adaptive 주문·자동 승격 0. Python 184파일 compile + pytest **873 passed / 17 deselected**. 상세 §62.
 > 마지막 업데이트: 2026-08-01
 
 
@@ -5467,6 +5468,54 @@ venv\Scripts\python.exe -X utf8 health_check.py
 - 최종 health check는 **OK 107 / WARN 3 / FAIL 0**. WARN은 기존 관찰 항목인
   GDP 나우캐스트 지연과 RSSB·KMLM 1년 상관이며 schema 4, 최근 수집,
   lineage, writer, lease, 임계표 정합은 모두 정상이다.
+
+---
+
+## §62. Phase 39 — 생산 안전 경계 복구 + M0 회계 강건화 (2026-08-01)
+
+> 설계·적용 정본: `docs/PHASE39_PRODUCTION_SAFETY_M0_HARDENING.md`
+
+### 62.1 생산 행동 정합
+
+- 잘못된 입력 기반 Phase 37 철회 때 함께 빠진 채택 항목만 복구했다. Type 2는
+  실제 보유 안전자산 수확과 조건부 QLD 가속, Type 3은 -30% 전 위험자산 BUY
+  전면 차단, §4-2는 QLD BUY 차단+적립 50% SGOV 파킹, §4-3은 신규 발동일 1회
+  절반 축소+지속 파킹, 골든은 기존 본대 BUY 대체로 연결했다.
+- Phase 29에서 기각한 SKEW→SMA20 컷로스 강화는 추가하지 않았다.
+- 경계 컷로스가 판정은 25/15인데 action_items·대시보드가 30/20을 쓰던 불일치를
+  실제 `tier1_target/tier2_target`으로 통일하고 중복 QLD SELL을 제거했다.
+
+### 62.2 ASK·적립 안전 경계
+
+- `BLOCKED_STRATEGY`, `BLOCKED_CASH`를 추가했다. 모든 AI 공급자는 로컬 판정과
+  같은 결론을 받으며 Type 3/§4-2/§4-3/전시·음수현금 중 임의 매수 수량을 만들지
+  못한다. 전시에는 action_items에 명시된 전술 BUY만 허용한다.
+- 월 적립은 같은 게이트를 통과한 뒤 전략 파킹 비율을 SGOV 정수 수량으로
+  계산한다. SGOV 가격/정수 1주 조건을 만족하지 못하면 현금으로 남기고
+  `REVIEW_REQUIRED_PARKING`을 표시한다.
+
+### 62.3 현금·분모·상태 보존
+
+- 수동 입력 허브에 브로커 USD 현금·KRW 현금·결제완료 USD를 같은 기준일로
+  원자 저장하는 폼을 추가했다. 권위 스냅샷 날짜 일치, 세 값 유효, 브로커 USD와
+  거래 원장 CASH가 0.01달러 이내 일치할 때만 현금 대사 완료다.
+- M0 자산 비중은 ETF 평가액+USD+환산 KRW의 동일 분모로 계산한다. SGOV 중복
+  산입, 음수 현금 0 클램프, KRW 누락을 제거했다. 회계값이 무효면
+  `accounting_denominator_valid=false`로 STRUCTURE_READY를 차단한다.
+- 일일 정책 UPSERT가 승인된 phase/streak와 승격 이후
+  structure/momentum/execution/live 플래그를 M0/0으로 되돌리지 않도록 보존한다.
+  자동 승격은 여전히 없다.
+- 대시보드·ASK·health에 생산/후보 권한, M0 기준일, 주문 OFF, readiness 실패를
+  노출했다. health는 하위 `logs/quarantine`의 임시 스크립트도 정리 WARN으로
+  찾되 파일을 수정·삭제하지 않는다.
+
+### 62.4 권한과 남은 사용자 입력
+
+- 생산은 계속 `legacy_v5`, 후보는 `adaptive_growth_v1 / adaptive_shadow`, 주문
+  OFF다. adaptive 적립 v2·CTA/QUAL 전환·M1/M3/M4 승격은 적용하지 않았다.
+- 실제 현금·결제 대사 관문을 평가하려면 사령관이 수동 입력 허브에서 최신 권위
+  스냅샷 날짜 기준 브로커 현금 3개 값을 한 번 입력해야 한다. 값은 추정하지 않는다.
+- 검증: Python **184파일 compile**, pytest **873 passed / 17 deselected**.
 
 ---
 *이 문서를 새 대화창에 첨부하면 바로 이어서 작업할 수 있습니다.*

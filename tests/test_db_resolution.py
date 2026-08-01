@@ -119,7 +119,9 @@ def test_operational_code_has_no_direct_db_path_connection():
     root = Path(__file__).resolve().parents[1]
     offenders = []
     for path in root.rglob("*.py"):
-        if "venv" in path.parts or "tests" in path.parts:
+        relative_parts = path.relative_to(root).parts
+        if {"venv", ".venv", "tests", "logs", ".git", ".claude"}.intersection(
+                relative_parts):
             continue
         source = path.read_text(encoding="utf-8")
         if ("sqlite3.connect(DB_PATH" in source

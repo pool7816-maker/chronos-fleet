@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -54,11 +55,18 @@ def find_local_script_risks(root: str | Path | None = None) -> list[dict]:
     """사용자 소유 ignored/untracked 파일을 수정하지 않고 존재 여부만 진단한다."""
     project_root = Path(root) if root is not None else Path(__file__).resolve().parent
     findings = []
+    paths_by_name = {name: [] for name in _LOCAL_SCRIPT_RISKS}
+    skipped_dirs = {".git", "venv", ".venv", ".pytest_cache", "__pycache__"}
+    for dirpath, dirnames, filenames in os.walk(project_root, onerror=lambda _e: None):
+        dirnames[:] = [name for name in dirnames if name not in skipped_dirs]
+        for filename in filenames:
+            if filename in paths_by_name:
+                paths_by_name[filename].append(Path(dirpath) / filename)
     for filename, (severity, message) in _LOCAL_SCRIPT_RISKS.items():
-        path = project_root / filename
-        if path.is_file():
+        for path in sorted(paths_by_name[filename]):
+            display = str(path.relative_to(project_root))
             findings.append({
-                "filename": filename,
+                "filename": display,
                 "severity": severity,
                 "message": message,
                 "path": str(path),
