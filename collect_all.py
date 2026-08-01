@@ -1405,10 +1405,13 @@ def _collect_all_body(
         # 이제 스케줄러(09/15시)가 권위 저장 → 대시보드는 evaluate_regime(읽기).
         # market_indicators/portfolio_etf/holdings 가 위에서 모두 저장된 뒤 실행.
         # G: ETF 실패 시 regime 도 stale 가격 위 판정 → dependency_failed skip.
+        _regime_result_holder = {}
+
         def _do_regime():
             from analyzers.regime import run_regime as _run_regime
             print(f"\n[레짐 판정 저장]")
             _rg = _run_regime(save=True)
+            _regime_result_holder.update(_rg)
             if _rg.get("save_ok"):
                 print(f"  ✅ regime_log 저장 — {_rg.get('label', '?')} "
                       f"(priority {_rg.get('priority')})")
@@ -1420,10 +1423,73 @@ def _collect_all_body(
         # N4-c: + market_indicators_aux(SKEW/PC_EQUITY) — 보조 저장 실패 시 stale
         #  값 위 regime 저장 차단(snapshot 은 aux 비의존이라 계속 진행됨).
         if _ind_ok and _etf_ok and _snap_ok and _aux_ok:
-            _cr.run("regime", critical=True, fn=_do_regime)
+            _regime_stage = _cr.run("regime", critical=True, fn=_do_regime)
         else:
             _cr.skip("regime", critical=True,
                      reason="dependency_failed: indicators/portfolio_etf/snapshot/aux")
+            _regime_stage = None
+
+        # ── Phase 38 adaptive_growth_v1 M0 그림자 정책 ────────────
+        # 기존 레짐 저장이 성공한 경우에만 독립 policy adapter 결과를 기록한다.
+        # 이 단계는 관찰용이며 실제 주문/현재 PORTFOLIO_TICKERS를 변경하지 않는다.
+        def _do_strategy_policy_snapshot():
+            from analyzers.exposure import _load_cash_usd
+            from analyzers.policy_adapter import (
+                adaptive_bubble_cap, build_shadow_policy_snapshot, cash_equiv_values,
+                market_state_from_regime,
+            )
+            from database import (
+                load_authoritative_portfolio_snapshot,
+                persist_strategy_shadow,
+            )
+
+            auth = load_authoritative_portfolio_snapshot()
+            rows = auth.get("daily_rows") or []
+            market_values = {
+                str(row.get("ticker")): float(row.get("market_value_usd") or 0.0)
+                for row in rows if row.get("ticker")
+            }
+            cash_usd = float(_load_cash_usd())
+            cash_equiv = cash_equiv_values(
+                market_values, cash_usd=cash_usd,
+            )
+            total = sum(market_values.values()) + cash_usd
+            cash_equiv_weight = (
+                cash_equiv["cash_equiv_value_usd"] / total * 100.0
+                if total > 0 else 0.0
+            )
+            rg = _regime_result_holder
+            bubble = adaptive_bubble_cap(rg.get("bubble_layer1"))
+            market_state = market_state_from_regime(rg)
+            snapshot = build_shadow_policy_snapshot(
+                as_of_date=today,
+                market_state=market_state,
+                weights_pct=auth.get("holdings") or {},
+                cash_equiv_weight_pct=cash_equiv_weight,
+                data_quality_level=(rg.get("data_quality") or {}).get("level"),
+                holdings_reconciled=bool(
+                    auth.get("found") and not auth.get("dirty")
+                    and auth.get("integrity_ok")
+                ),
+                # 거래 원장 값은 읽었지만 브로커 현금 대사는 아직 별도 입력이 없다.
+                cash_reconciled=False,
+                # 브로커 결제가능액 대사도 없어 M0에서 거짓 통과 금지.
+                settlement_reconciled=False,
+                qld_caps={"bubble": bubble},
+            )
+            persist_strategy_shadow(snapshot)
+            return 1
+
+        if _regime_stage is not None and _regime_stage.status == "ok":
+            _cr.run(
+                "strategy_policy_shadow", critical=False,
+                fn=_do_strategy_policy_snapshot,
+            )
+        else:
+            _cr.skip(
+                "strategy_policy_shadow", critical=False,
+                reason="dependency_failed: regime",
+            )
 
         # ── P23: 반사실 그림자 원장 (관찰 전용 — non-critical, 수집 비차단) ──
         # 스냅샷 가격 재사용이라 snapshot 성공에 의존. 발행 차단(N2 계약)은

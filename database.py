@@ -2579,6 +2579,108 @@ def save_smart_split_log(date_str: str, base: dict, preview: dict) -> None:
 
 
 # ──────────────────────────────────────────────
+# Phase 38 — adaptive_growth_v1 그림자 정책 원장
+# ──────────────────────────────────────────────
+
+def persist_strategy_shadow(snapshot: dict) -> bool:
+    """정책 스냅샷과 M0 마이그레이션 상태를 한 트랜잭션으로 기록한다.
+
+    이 함수는 단계 승격이나 주문을 수행하지 않는다. ``fully_live`` 등 승격 플래그는
+    M0에서 항상 0으로 유지한다.
+    """
+    readiness = snapshot.get("structure_readiness") or {}
+    now = _now_kst()
+    policy_json = json.dumps(snapshot, ensure_ascii=False, sort_keys=True)
+    readiness_json = json.dumps(readiness, ensure_ascii=False, sort_keys=True)
+    with db_session(write=True) as con:
+        con.execute("""
+            INSERT INTO strategy_policy_snapshot
+                (as_of_date, policy_version, live_policy_version, mode,
+                 migration_phase, market_state, data_quality_level,
+                 source_sha256, policy_json, readiness_json, created_at)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?)
+            ON CONFLICT(as_of_date, policy_version) DO UPDATE SET
+                live_policy_version=excluded.live_policy_version,
+                mode=excluded.mode,
+                migration_phase=excluded.migration_phase,
+                market_state=excluded.market_state,
+                data_quality_level=excluded.data_quality_level,
+                source_sha256=excluded.source_sha256,
+                policy_json=excluded.policy_json,
+                readiness_json=excluded.readiness_json,
+                created_at=excluded.created_at
+        """, (
+            snapshot["as_of_date"], snapshot["policy_version"],
+            snapshot["live_policy_version"], snapshot["mode"],
+            snapshot["migration_phase"], snapshot["market_state"],
+            snapshot.get("data_quality_level", "unknown"),
+            snapshot["source_sha256"], policy_json, readiness_json, now,
+        ))
+        con.execute("""
+            INSERT INTO strategy_migration_state
+                (policy_version, phase, structure_ready_streak, structure_ready,
+                 momentum_ready, execution_ready, fully_live, evidence_json,
+                 updated_at)
+            VALUES (?, ?, 0, ?, 0, 0, 0, ?, ?)
+            ON CONFLICT(policy_version) DO UPDATE SET
+                phase=excluded.phase,
+                structure_ready=excluded.structure_ready,
+                evidence_json=excluded.evidence_json,
+                updated_at=excluded.updated_at,
+                momentum_ready=0,
+                execution_ready=0,
+                fully_live=0
+        """, (
+            snapshot["policy_version"], snapshot["migration_phase"],
+            1 if readiness.get("ready_now") else 0, readiness_json, now,
+        ))
+    return True
+
+
+def load_latest_strategy_policy_snapshot(
+    policy_version: str = "adaptive_growth_v1",
+) -> dict | None:
+    """가장 최근 그림자 정책 스냅샷을 읽는다."""
+    with db_session(write=False) as con:
+        row = con.execute("""
+            SELECT policy_json FROM strategy_policy_snapshot
+            WHERE policy_version=? ORDER BY as_of_date DESC LIMIT 1
+        """, (policy_version,)).fetchone()
+    if not row:
+        return None
+    try:
+        return json.loads(row[0])
+    except (TypeError, json.JSONDecodeError):
+        return None
+
+
+def load_strategy_migration_state(
+    policy_version: str = "adaptive_growth_v1",
+) -> dict | None:
+    """현재 정책 마이그레이션 상태를 읽는다."""
+    with db_session(write=False) as con:
+        row = con.execute("""
+            SELECT policy_version, phase, structure_ready_streak,
+                   structure_ready, momentum_ready, execution_ready,
+                   fully_live, evidence_json, updated_at
+            FROM strategy_migration_state WHERE policy_version=?
+        """, (policy_version,)).fetchone()
+    if not row:
+        return None
+    keys = (
+        "policy_version", "phase", "structure_ready_streak",
+        "structure_ready", "momentum_ready", "execution_ready",
+        "fully_live", "evidence_json", "updated_at",
+    )
+    out = dict(zip(keys, row))
+    try:
+        out["evidence"] = json.loads(out.pop("evidence_json"))
+    except (TypeError, json.JSONDecodeError):
+        out["evidence"] = {}
+    return out
+
+
+# ──────────────────────────────────────────────
 # v2026.05.22 Phase 12-① — early_warning_log CRUD
 # ──────────────────────────────────────────────
 

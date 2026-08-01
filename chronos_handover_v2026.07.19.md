@@ -31,7 +31,8 @@
 > v2026.07.28 (2026-07-28): **GitHub 병렬 이력 통합·연구 TODO 종결.** 원격 위기유형(CNC) 연구와 로컬 Phase 31·32를 선형 통합. CNC 실측은 직교율 86.3%였으나 2022 DoD가 실패해 사전 AND 기준상 카드·격발 승격을 기각하고 순수 연구 코드로만 보존. 중복 섹션 번호를 §54/§55로 정리. **Python 163파일 compile + pytest 750 passed / 17 deselected.**
 > v2026.07.29 (2026-07-29): **Phase 33 DHH 반증 + Phase 34 전 자산 역할 감사.** DHH는 OOS 커버리지·증분가치 관문 실패로 승격 기각(EDV 자산 실패 아님). ARA는 역할 충실도/증분가치/중복성을 분리해 QLD·AVUV·SGOV `ROLE_OK`, KMLM·CTA `NOT_REDUNDANT`(위기 역할 표본 부족), RSSB·RSSY·GDE `PRELIMINARY`를 확정. 연구 증거 계약을 인수인계·AI 다이제스트에 반영했으며 **비중·밴드·격발 변경 0**. Python 171파일 compile + pytest **804 passed / 17 deselected**. 상세 §57~§58.
 > v2026.07.29b (2026-07-29): **Phase 35 집행 가능성·포트폴리오 위험예산.** RSSB BUY가 데이터 blocked·현금 0.3% 상태에서도 방향 지시로 남던 실사용 격차를 방향/집행 2층으로 분리. 데이터·권위 보유·자금 출처 미확인 시 준비 버튼 잠금, 신규 적립/짝매도/다음 적립 대기 중 사령관 지정. 주식β·총노출·팩터기여 위험예산 그림자와 룰 재심사 90관측+5건 관문, §0 역할 생존/실패 티커 교체 예외를 추가. 개인 한도는 `None`, 자동 주문·비중·밴드·격발 변경 0. Python 175파일 compile + pytest **813 passed / 17 deselected**. 상세 §59.
-> 마지막 업데이트: 2026-07-29
+> v2026.08.01 (2026-08-01): **Phase 38 adaptive_growth_v1 M0 재설계.** 잘못 지정된 이전 문서 기반 Phase 37을 역커밋하고 `업데이트 예정 방법론.txt` 2,648줄/SHA를 새 단일 원천으로 전수 검토. `legacy_v5` 생산은 유지하고 새 목표·밴드·CASH_EQUIV 단일 풀·구조 준비조건을 `adaptive_shadow` 독립 어댑터와 migration 4 원장에만 기록한다. 주문 권한·자동 단계 승격·생산 비중 변경 0. 상세 §61과 `docs/PHASE38_ADAPTIVE_GROWTH_MIGRATION.md`.
+> 마지막 업데이트: 2026-08-01
 
 
 ---
@@ -79,6 +80,7 @@
 53. [Phase 32 — 데이터 lineage·수집 상태 정직화](#53-phase-32--데이터-lineage수집-상태-정직화-v20260727)
 54. [AI 참모 — 모델 최신화·추론·웹 검색](#54-ai-참모--모델-최신화--추론-제어--웹-검색-20260719-후반)
 55. [위기 유형 CNC 연구와 최종 기각](#55-phase31--코요리-kip-e16-a-제3축-위기-유형cnc-20260725)
+61. [Phase 38 — adaptive_growth_v1 M0 재설계](#61-phase-38--adaptive_growth_v1-m0-재설계-20260801)
 
 ---
 
@@ -5400,6 +5402,56 @@ venv\Scripts\python.exe -X utf8 health_check.py
   열거 순서 의존성을 제거했다.
 - 검증: DB 없는 조건 표적 3종 통과, Python 180파일 compile,
   pytest **833 passed / 17 deselected**.
+
+---
+
+## §61. Phase 38 — adaptive_growth_v1 M0 재설계 (2026-08-01)
+
+> 설계·감사 정본: `docs/PHASE38_ADAPTIVE_GROWTH_MIGRATION.md`
+
+### 61.1 입력 정정과 내부 충돌 해소
+
+- 올바른 원천은 Google Drive `업데이트 예정 방법론.txt`, 2,648줄,
+  SHA-256 `228614281C0E3BADA773CC06BF91A177A40F14EC108F50DAB03A47DE3E0E7CD7`다.
+- 직전 잘못된 파일 기반 Phase 37은 Git 이력을 삭제하지 않고 역커밋해 철회했다.
+- 문서 앞의 목적별 `sgov_*` 가상 하위계정 제안은 2,440줄 이후의 명시적 최종
+  정정이 폐기한다. 최종 계약은 `CASH_EQUIV = SGOV + USD현금 + 환산 KRW현금`
+  단일 풀이고 결제가능액만 실행 계층에서 별도로 확인한다.
+
+### 61.2 정책 버전과 권한
+
+- 생산: `legacy_v5`. 현재 `PORTFOLIO_TICKERS`, Crisis Type, MDD, ASK 집행
+  게이트가 계속 실거래 정본이다.
+- 후보: `adaptive_growth_v1`, `M0_DESIGN_SHADOW`.
+- 새 정책은 영구 코어 60% + 상태변수 성장 블록 35% + 위성 0~5%를 정의한다.
+  CTA는 Legacy Sleeve, QUAL은 새 생산목표 0 후보지만 M0에서 매도하지 않는다.
+- 정책 어댑터는 목표·Soft/Hard 밴드, QLD 최솟값 실효상한, CASH_EQUIV,
+  STRUCTURE_READY 후보조건을 계산하지만 `orders_enabled=false`, 주문 배열 빈 값,
+  자동 단계 승격 금지를 강제한다.
+- 데이터 차단과 시장 Red는 분리한다. Red CASH_EQUIV 20%는 교전 전 사전배치
+  목표이며 딥바이 뒤 유지해야 할 Hard Floor가 아니다.
+
+### 61.3 M0 코드·DB
+
+- `config.ADAPTIVE_GROWTH_POLICY`: 새 목표·밴드·상태별 적립·캡·승격 관문 SSOT.
+- `analyzers/policy_adapter.py`: 기존 엔진 출력 위 독립 그림자 변환 계층.
+- migration 4: `strategy_policy_snapshot`, `strategy_migration_state`.
+- 지정 기록자 수집에서 레짐 성공 뒤 `strategy_policy_shadow`를 non-critical로
+  기록한다. 페이지 로드에서는 쓰기·DDL·수집이 발생하지 않는다.
+- ASK 다이제스트와 시스템 프롬프트는 두 정책을 명시적으로 구분하고 새 수치를
+  항상 “그림자 후보·현재 주문 지시 아님”으로 표시한다.
+- 검증: Python 182파일 compile + pytest **845 passed / 17 deselected**.
+
+### 61.4 후속 관문
+
+- migration 4 운영 적용과 첫 정책 스냅샷 확인
+- 보유·현금·결제가능액 대사 입력 확정
+- 목표/밴드 리플레이·골든 테스트·252영업일·월말 가상판정 12회
+- no-lookahead·비용·회전율·복원-only 대비 위험조정성과 검증
+- 구조 준비 2회 연속 월말 충족과 별도 사령관 승인
+
+위 관문 전에는 새 상태 엔진, QQQM 위기 선발대, CTA/QUAL 전환 주문,
+3/6/12개월 모멘텀, M1/M3/M4 생산 적용을 하지 않는다.
 
 ---
 *이 문서를 새 대화창에 첨부하면 바로 이어서 작업할 수 있습니다.*

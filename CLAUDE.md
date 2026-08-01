@@ -111,6 +111,9 @@
 - ❌ worktree 삭제 전 머지 확인 누락
 
 ### 최근 히스토리 참고
+- Phase 38 — 잘못된 이전 방법론 반영을 역커밋하고 올바른 2,648줄 원천으로
+  `adaptive_growth_v1` M0 그림자 정책·CASH_EQUIV·migration 4 원장 구축.
+  생산은 `legacy_v5`, 주문·비중 변경 0 (2026-08-01)
 - Phase 34 — 전 코어 역할 감사: AVUV 포함 Stage C 완료, 젊은 스태킹 ETF는
   PRELIMINARY 고정, 자산 변경 없이 연구 증거 계약 확립 (2026-07-29)
 - Phase 33 — EDV DHH 증분 신호 OOS 반증, 생산 승격 기각 (2026-07-28)
@@ -204,6 +207,8 @@ Co-Authored-By: Codex Opus 4.8 <noreply@anthropic.com>
 - **`scenario_log`** (Phase 13 — Crisis Type 진입/전환 이력)
 - **`indicator_meta`** (Phase 32 — 지표 source/관측일/확보시각/run/파생 입력)
 - **`collection_run`**, **`collection_stage`** (Phase 32 — 수집 실행·단계 3상태 원장)
+- **`strategy_policy_snapshot`**, **`strategy_migration_state`** (Phase 38 —
+  adaptive_growth_v1 M0 그림자 정책·전환 상태, 주문 권한 없음)
 - `external_intelligence` (미사용)
 
 ## 자산 교체 운영 절차 ⭐ (Phase 15)

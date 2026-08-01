@@ -1,0 +1,281 @@
+"""Phase 38 adaptive_growth_v1 정책 어댑터.
+
+기존 레짐/위기/집행 엔진을 재구축하지 않고 그 출력(시장 상태, 보유 스냅샷,
+데이터 품질)을 새 정책의 *그림자* 목표에 투영한다. M0에서는 이 모듈이 실제
+주문을 만들거나 ``PORTFOLIO_TICKERS``를 변경해서는 안 된다.
+"""
+
+from __future__ import annotations
+
+from copy import deepcopy
+from datetime import date
+from typing import Mapping
+
+from config import ADAPTIVE_GROWTH_POLICY, LIVE_STRATEGY_POLICY
+from numeric_utils import finite_or_none
+
+
+VALID_STATES = ("Green", "Amber", "Orange", "Red")
+_EPS = 1e-9
+
+
+def normalize_market_state(value: str | None) -> str:
+    """기존 Annex D 표기를 adaptive 정책의 4상태로 정규화한다."""
+    raw = str(value or "").strip().casefold()
+    aliases = {
+        "green": "Green",
+        "amber": "Amber",
+        "yellow": "Amber",
+        "orange": "Orange",
+        "yellow_deep": "Orange",
+        "red": "Red",
+    }
+    if raw not in aliases:
+        raise ValueError(f"unknown adaptive market state: {value!r}")
+    return aliases[raw]
+
+
+def market_state_from_regime(regime_result: Mapping | None) -> str:
+    """현재 run_regime 반환 계약(`annex_d_4tier.tier`)에서 상태를 추출한다."""
+    tier = ((regime_result or {}).get("annex_d_4tier") or {}).get("tier")
+    return normalize_market_state(tier)
+
+
+def adaptive_bubble_cap(bubble_result: Mapping | None) -> float | None:
+    """기존 거품 판정의 단계명만 재사용하고 새 정책의 캡으로 다시 매핑한다."""
+    tier = str((bubble_result or {}).get("tier") or "").strip()
+    cap = ADAPTIVE_GROWTH_POLICY["dynamic_caps"]["bubble_qld"].get(tier)
+    return float(cap) if cap is not None else None
+
+
+def validate_adaptive_policy(policy: Mapping | None = None) -> list[str]:
+    """정책 상수의 합계·밴드·M0 주문 차단 불변식을 검증한다."""
+    p = policy or ADAPTIVE_GROWTH_POLICY
+    issues: list[str] = []
+    if p.get("mode") != "adaptive_shadow":
+        issues.append("mode must remain adaptive_shadow before promotion")
+    if p.get("orders_enabled") is not False:
+        issues.append("orders_enabled must be false in M0")
+
+    core = p.get("permanent_core") or {}
+    core_total = sum(float(v.get("target", 0.0)) for v in core.values())
+    if abs(core_total - 0.60) > _EPS:
+        issues.append(f"permanent core targets must total 0.60 (got {core_total})")
+
+    for state in VALID_STATES:
+        block = (p.get("growth_by_state") or {}).get(state)
+        if not block:
+            issues.append(f"missing growth state: {state}")
+            continue
+        growth_total = sum(float(v.get("target", 0.0)) for v in block.values())
+        if abs(growth_total - 0.35) > _EPS:
+            issues.append(f"{state} growth targets must total 0.35 (got {growth_total})")
+
+    for ticker, band in core.items():
+        ordered = [band.get(k) for k in (
+            "hard_floor", "soft_min", "target", "soft_max", "hard_cap")]
+        if any(finite_or_none(v) is None for v in ordered):
+            issues.append(f"{ticker} has incomplete band")
+        elif ordered != sorted(ordered):
+            issues.append(f"{ticker} band is not monotonic")
+    for state in VALID_STATES:
+        for ticker in ("QLD", "QQQM"):
+            band = ((p.get("growth_by_state") or {}).get(state) or {}).get(ticker) or {}
+            ordered = [band.get(k) for k in (
+                "hard_floor", "soft_min", "target", "soft_max", "hard_cap")]
+            if any(finite_or_none(v) is None for v in ordered):
+                issues.append(f"{state}.{ticker} has incomplete band")
+            elif ordered != sorted(ordered):
+                issues.append(f"{state}.{ticker} band is not monotonic")
+    return issues
+
+
+def cash_equiv_values(
+    market_values_usd: Mapping[str, float] | None = None,
+    *,
+    cash_usd: float = 0.0,
+    cash_krw: float = 0.0,
+    usd_krw: float | None = None,
+    settled_cash_available_usd: float | None = None,
+) -> dict:
+    """SGOV+USD현금+KRW현금을 하나의 전략 자산으로 합산한다.
+
+    결제 완료 여부는 전략 비중을 바꾸지 않고 실행 가능액에만 반영한다.
+    목적별 SGOV 가상 하위계정은 만들지 않는다.
+    """
+    values = market_values_usd or {}
+    sgov = max(0.0, float(finite_or_none(values.get("SGOV")) or 0.0))
+    usd_cash = max(0.0, float(finite_or_none(cash_usd) or 0.0))
+    krw_cash = max(0.0, float(finite_or_none(cash_krw) or 0.0))
+    fx = finite_or_none(usd_krw)
+    krw_in_usd = (krw_cash / fx) if krw_cash and fx and fx > 0 else 0.0
+    total = sgov + usd_cash + krw_in_usd
+    settled = finite_or_none(settled_cash_available_usd)
+    settlement_status = "UNVERIFIED" if settled is None else "VERIFIED"
+    if settled is not None:
+        settled = max(0.0, min(float(settled), total))
+    return {
+        "sgov_value_usd": round(sgov, 2),
+        "cash_value_usd": round(usd_cash + krw_in_usd, 2),
+        "cash_equiv_value_usd": round(total, 2),
+        "settled_cash_available_usd": (
+            round(settled, 2) if settled is not None else None
+        ),
+        "settlement_status": settlement_status,
+        "krw_conversion_status": (
+            "NOT_NEEDED" if krw_cash == 0 else ("OK" if fx and fx > 0 else "BLOCKED_FX")
+        ),
+    }
+
+
+def policy_bands(market_state: str | None) -> dict[str, dict]:
+    state = normalize_market_state(market_state)
+    out = deepcopy(ADAPTIVE_GROWTH_POLICY["permanent_core"])
+    out.update(deepcopy(ADAPTIVE_GROWTH_POLICY["growth_by_state"][state]))
+    return out
+
+
+def effective_qld_cap(
+    market_state: str | None,
+    *,
+    bubble_cap: float | None = None,
+    cutloss_cap: float | None = None,
+    hourglass_cap: float | None = None,
+    vix_move_cap: float | None = None,
+    wartime_cap: float | None = None,
+) -> dict:
+    """상태·거품·컷로스·모래시계·VIX+MOVE·전시 캡의 최솟값을 반환한다."""
+    state = normalize_market_state(market_state)
+    base = float(ADAPTIVE_GROWTH_POLICY["growth_by_state"][state]["QLD"]["hard_cap"])
+    candidates = {"state": base}
+    for name, value in (
+        ("bubble", bubble_cap), ("cutloss", cutloss_cap),
+        ("hourglass", hourglass_cap), ("vix_move", vix_move_cap),
+        ("wartime", wartime_cap),
+    ):
+        parsed = finite_or_none(value)
+        if parsed is not None and parsed >= 0:
+            candidates[name] = float(parsed)
+    controlling = min(candidates, key=candidates.get)
+    return {
+        "cap": candidates[controlling],
+        "controlling_rule": controlling,
+        "candidates": candidates,
+    }
+
+
+def assess_structure_readiness(
+    weights_pct: Mapping[str, float] | None,
+    market_state: str | None,
+    *,
+    cash_equiv_weight_pct: float | None = None,
+    holdings_reconciled: bool = False,
+    cash_reconciled: bool = False,
+    settlement_reconciled: bool = False,
+    qld_effective_cap: float | None = None,
+) -> dict:
+    """M2 STRUCTURE_READY 후보 조건을 계산한다(자동 단계 승격은 하지 않음)."""
+    weights = {
+        str(k).upper(): float(finite_or_none(v) or 0.0) / 100.0
+        for k, v in (weights_pct or {}).items()
+    }
+    state = normalize_market_state(market_state)
+    bands = policy_bands(state)
+    qld_cap = qld_effective_cap
+    if qld_cap is None:
+        qld_cap = bands["QLD"]["hard_cap"]
+    cash_weight = max(0.0, float(finite_or_none(cash_equiv_weight_pct) or 0.0) / 100.0)
+    strategic = set(ADAPTIVE_GROWTH_POLICY["permanent_core"])
+    strategic.update({"QLD", "QQQM", "SGOV", "CTA", "QUAL", "CASH"})
+    satellite_weight = sum(v for t, v in weights.items() if t not in strategic)
+
+    checks: dict[str, bool] = {
+        "cta_at_or_below_5pct": weights.get("CTA", 0.0) <= 0.05 + _EPS,
+        "qqqm_at_or_above_8pct": weights.get("QQQM", 0.0) >= 0.08 - _EPS,
+        "qld_within_effective_hard_cap": weights.get("QLD", 0.0) <= float(qld_cap) + _EPS,
+        "kmlm_within_hard_cap": (
+            weights.get("KMLM", 0.0)
+            <= ADAPTIVE_GROWTH_POLICY["permanent_core"]["KMLM"]["hard_cap"] + _EPS
+        ),
+        "qual_zero": weights.get("QUAL", 0.0) <= _EPS,
+        "satellites_at_or_below_5pct": satellite_weight <= 0.05 + _EPS,
+        "cash_equiv_target_met": (
+            cash_weight
+            >= ADAPTIVE_GROWTH_POLICY["growth_by_state"][state]["CASH_EQUIV"]["target"]
+            - _EPS
+        ),
+        "holdings_reconciled": bool(holdings_reconciled),
+        "cash_reconciled": bool(cash_reconciled),
+        "settlement_reconciled": bool(settlement_reconciled),
+    }
+    for ticker, band in ADAPTIVE_GROWTH_POLICY["permanent_core"].items():
+        checks[f"{ticker.lower()}_above_hard_floor"] = (
+            weights.get(ticker, 0.0) >= band["hard_floor"] - _EPS
+        )
+    return {
+        "market_state": state,
+        "ready_now": all(checks.values()),
+        "checks": checks,
+        "failed_checks": [name for name, ok in checks.items() if not ok],
+        "satellite_weight_pct": round(satellite_weight * 100.0, 4),
+        "cash_equiv_weight_pct": round(cash_weight * 100.0, 4),
+        "qld_effective_hard_cap_pct": round(float(qld_cap) * 100.0, 4),
+        "automatic_phase_advance": False,
+    }
+
+
+def build_shadow_policy_snapshot(
+    *,
+    as_of_date: str | None = None,
+    market_state: str | None = None,
+    weights_pct: Mapping[str, float] | None = None,
+    cash_equiv_weight_pct: float | None = None,
+    data_quality_level: str | None = None,
+    holdings_reconciled: bool = False,
+    cash_reconciled: bool = False,
+    settlement_reconciled: bool = False,
+    qld_caps: Mapping[str, float | None] | None = None,
+) -> dict:
+    """M0 정책 스냅샷. 실제 주문 권한은 의도적으로 항상 비어 있다."""
+    issues = validate_adaptive_policy()
+    if issues:
+        raise ValueError("invalid adaptive policy: " + "; ".join(issues))
+    state = normalize_market_state(market_state)
+    caps = dict(qld_caps or {})
+    qld_cap = effective_qld_cap(
+        state,
+        bubble_cap=caps.get("bubble"),
+        cutloss_cap=caps.get("cutloss"),
+        hourglass_cap=caps.get("hourglass"),
+        vix_move_cap=caps.get("vix_move"),
+        wartime_cap=caps.get("wartime"),
+    )
+    readiness = assess_structure_readiness(
+        weights_pct,
+        state,
+        cash_equiv_weight_pct=cash_equiv_weight_pct,
+        holdings_reconciled=holdings_reconciled,
+        cash_reconciled=cash_reconciled,
+        settlement_reconciled=settlement_reconciled,
+        qld_effective_cap=qld_cap["cap"],
+    )
+    return {
+        "as_of_date": as_of_date or date.today().isoformat(),
+        "live_policy_version": LIVE_STRATEGY_POLICY["policy_version"],
+        "policy_version": ADAPTIVE_GROWTH_POLICY["policy_version"],
+        "mode": "adaptive_shadow",
+        "migration_phase": "M0_DESIGN_SHADOW",
+        "market_state": state,
+        "data_quality_level": data_quality_level or "unknown",
+        "source_sha256": ADAPTIVE_GROWTH_POLICY["source_sha256"],
+        "bands": policy_bands(state),
+        "qld_effective_cap": qld_cap,
+        "accumulation_policy": deepcopy(
+            ADAPTIVE_GROWTH_POLICY["accumulation"][state]
+        ),
+        "cash_equiv_policy": deepcopy(ADAPTIVE_GROWTH_POLICY["cash_equiv"]),
+        "structure_readiness": readiness,
+        "orders_enabled": False,
+        "orders": [],
+        "promotion_required": True,
+    }

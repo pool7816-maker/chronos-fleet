@@ -232,6 +232,112 @@ PORTFOLIO_TICKERS = [
 ]
 
 # ──────────────────────────────────────────────
+# Phase 38 — adaptive_growth_v1 정책 후보 (M0 그림자 전용)
+# ──────────────────────────────────────────────
+# 중요: PORTFOLIO_TICKERS는 현재 생산 정책(legacy_v5)의 SSOT다. 아래 정책은
+# 독립 policy adapter에서만 소비하며 승격 관문 전에는 생산 주문/밴드를 바꾸지 않는다.
+LIVE_STRATEGY_POLICY = {
+    "policy_version": "legacy_v5",
+    "mode": "live",
+}
+
+ADAPTIVE_GROWTH_POLICY = {
+    "policy_version": "adaptive_growth_v1",
+    "mode": "adaptive_shadow",
+    "migration_phase": "M0_DESIGN_SHADOW",
+    "orders_enabled": False,
+    "source_sha256": (
+        "228614281C0E3BADA773CC06BF91A177A40F14EC108F50DAB03A47DE3E0E7CD7"
+    ),
+    "permanent_core": {
+        "RSSB": {"target": 0.15, "soft_min": 0.11, "soft_max": 0.19,
+                 "hard_floor": 0.10, "hard_cap": 0.20},
+        "EDV":  {"target": 0.075, "soft_min": 0.055, "soft_max": 0.095,
+                 "hard_floor": 0.05, "hard_cap": 0.105},
+        "KMLM": {"target": 0.075, "soft_min": 0.055, "soft_max": 0.095,
+                 "hard_floor": 0.05, "hard_cap": 0.105},
+        "RSSY": {"target": 0.10, "soft_min": 0.07, "soft_max": 0.13,
+                 "hard_floor": 0.05, "hard_cap": 0.14},
+        "GDE":  {"target": 0.10, "soft_min": 0.07, "soft_max": 0.13,
+                 "hard_floor": 0.05, "hard_cap": 0.14},
+        "AVUV": {"target": 0.10, "soft_min": 0.07, "soft_max": 0.13,
+                 "hard_floor": 0.05, "hard_cap": 0.14},
+    },
+    "growth_by_state": {
+        "Green": {
+            "QLD": {"target": 0.25, "soft_min": 0.20, "soft_max": 0.30,
+                    "hard_floor": 0.15, "hard_cap": 0.35},
+            "QQQM": {"target": 0.10, "soft_min": 0.07, "soft_max": 0.13,
+                     "hard_floor": 0.05, "hard_cap": 0.15},
+            "CASH_EQUIV": {"target": 0.00},
+        },
+        "Amber": {
+            "QLD": {"target": 0.20, "soft_min": 0.15, "soft_max": 0.23,
+                    "hard_floor": 0.125, "hard_cap": 0.275},
+            "QQQM": {"target": 0.10, "soft_min": 0.07, "soft_max": 0.13,
+                     "hard_floor": 0.05, "hard_cap": 0.15},
+            "CASH_EQUIV": {"target": 0.05},
+        },
+        "Orange": {
+            "QLD": {"target": 0.125, "soft_min": 0.10, "soft_max": 0.15,
+                    "hard_floor": 0.075, "hard_cap": 0.175},
+            "QQQM": {"target": 0.075, "soft_min": 0.05, "soft_max": 0.10,
+                     "hard_floor": 0.00, "hard_cap": 0.125},
+            "CASH_EQUIV": {"target": 0.15},
+        },
+        "Red": {
+            "QLD": {"target": 0.10, "soft_min": 0.05, "soft_max": 0.125,
+                    "hard_floor": 0.05, "hard_cap": 0.15},
+            "QQQM": {"target": 0.05, "soft_min": 0.00, "soft_max": 0.075,
+                     "hard_floor": 0.00, "hard_cap": 0.10},
+            # 사전배치 목표이며 딥바이 집행 뒤 유지해야 하는 hard floor가 아니다.
+            "CASH_EQUIV": {"target": 0.20, "preposition_only": True},
+        },
+    },
+    "dynamic_caps": {
+        "bubble_qld": {
+            "정상": 0.35,
+            "주의": 0.325,
+            "위험": 0.30,
+            "거품정점": 0.275,
+        },
+        "quadrant": {
+            "Reflation": {"KMLM": 0.125, "GDE": 0.17},
+            "Stagflation": {"KMLM": 0.125, "GDE": 0.17},
+            "Deflation": {"EDV": 0.125},
+        },
+    },
+    "satellite": {"total_cap": 0.05, "default_name_cap": 0.02},
+    "legacy_sleeve": {
+        "CTA": {"new_buys": False, "max_during_transition": 0.05},
+        "QUAL": {"production_target": 0.00, "new_buys": False},
+    },
+    "cash_equiv": {
+        "components": ("SGOV", "USD_CASH", "KRW_CASH"),
+        "purpose_subaccounts": False,
+        "settlement_is_execution_only": True,
+    },
+    "accumulation": {
+        "Green": {"restore": 0.70, "momentum": 0.30, "cash_equiv": 0.00},
+        "Amber": {"restore": 0.70, "momentum": 0.15, "cash_equiv": 0.15},
+        "Orange": {"hard_floor_restore_max": 0.30, "momentum": 0.00,
+                   "cash_equiv_min": 0.70},
+        "Red": {"restore": 0.00, "momentum": 0.00, "cash_equiv": 1.00},
+        "minimum_history_bd": 252,
+        "minimum_virtual_months": 12,
+    },
+    "promotion_gates": {
+        "target_band_replay": True,
+        "golden_tests": True,
+        "minimum_shadow_months": 3,
+        "minimum_virtual_decisions": 12,
+        "no_lookahead": True,
+        "no_major_conflicts": True,
+        "commander_approval": True,
+    },
+}
+
+# ──────────────────────────────────────────────
 # P23: 반사실 그림자 원장 (결재 2026-07-04 — 관찰 전용, 신규 격발 룰 0)
 # ──────────────────────────────────────────────
 # "룰 없는 크로노스" 그림자 2종을 일별 병행 기록 → 룰 체계 전체의 실측 알파.

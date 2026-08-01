@@ -16,7 +16,7 @@ from typing import Callable, Sequence
 from database import get_connection
 
 
-APP_SCHEMA_VERSION = "v2026.07.27-Phase32"
+APP_SCHEMA_VERSION = "v2026.08.01-Phase38"
 
 # Migration 1의 동결된 baseline 계약. 미래 schema 변경은 이 값을 고치지 말고
 # 새 Migration(version=N)의 signature/apply/validate로 추가한다.
@@ -270,6 +270,80 @@ def _validate_data_lineage(con: sqlite3.Connection) -> list[str]:
     return issues
 
 
+_STRATEGY_POLICY_SQL = """
+CREATE TABLE IF NOT EXISTS strategy_policy_snapshot (
+    as_of_date          TEXT NOT NULL,
+    policy_version      TEXT NOT NULL,
+    live_policy_version TEXT NOT NULL,
+    mode                TEXT NOT NULL CHECK(mode IN ('adaptive_shadow','adaptive_live')),
+    migration_phase     TEXT NOT NULL,
+    market_state        TEXT NOT NULL CHECK(market_state IN ('Green','Amber','Orange','Red')),
+    data_quality_level  TEXT NOT NULL,
+    source_sha256       TEXT NOT NULL,
+    policy_json         TEXT NOT NULL,
+    readiness_json      TEXT NOT NULL,
+    created_at          TEXT NOT NULL,
+    PRIMARY KEY(as_of_date, policy_version)
+);
+CREATE INDEX IF NOT EXISTS idx_strategy_policy_snapshot_latest
+    ON strategy_policy_snapshot(policy_version, as_of_date DESC);
+
+CREATE TABLE IF NOT EXISTS strategy_migration_state (
+    policy_version          TEXT PRIMARY KEY,
+    phase                   TEXT NOT NULL,
+    structure_ready_streak  INTEGER NOT NULL DEFAULT 0,
+    structure_ready         INTEGER NOT NULL DEFAULT 0 CHECK(structure_ready IN (0,1)),
+    momentum_ready          INTEGER NOT NULL DEFAULT 0 CHECK(momentum_ready IN (0,1)),
+    execution_ready         INTEGER NOT NULL DEFAULT 0 CHECK(execution_ready IN (0,1)),
+    fully_live              INTEGER NOT NULL DEFAULT 0 CHECK(fully_live IN (0,1)),
+    evidence_json           TEXT NOT NULL DEFAULT '{}',
+    updated_at              TEXT NOT NULL
+);
+""".strip()
+
+
+def _apply_strategy_policy(con: sqlite3.Connection) -> None:
+    statement = ""
+    for line in _STRATEGY_POLICY_SQL.splitlines(keepends=True):
+        statement += line
+        if sqlite3.complete_statement(statement):
+            con.execute(statement)
+            statement = ""
+    if statement.strip():
+        raise SchemaMigrationError("incomplete strategy_policy migration SQL")
+
+
+def _validate_strategy_policy(con: sqlite3.Connection) -> list[str]:
+    required = {
+        "strategy_policy_snapshot": {
+            "as_of_date", "policy_version", "live_policy_version", "mode",
+            "migration_phase", "market_state", "data_quality_level",
+            "source_sha256", "policy_json", "readiness_json", "created_at",
+        },
+        "strategy_migration_state": {
+            "policy_version", "phase", "structure_ready_streak",
+            "structure_ready", "momentum_ready", "execution_ready",
+            "fully_live", "evidence_json", "updated_at",
+        },
+    }
+    issues = []
+    for table, columns in required.items():
+        actual = {
+            row[1] for row in con.execute(f"PRAGMA table_info({table})")}
+        if not actual:
+            issues.append(f"missing table: {table}")
+            continue
+        missing = sorted(columns - actual)
+        if missing:
+            issues.append(f"missing columns: {table}.{','.join(missing)}")
+    indexes = {
+        row[0] for row in con.execute(
+            "SELECT name FROM sqlite_master WHERE type='index'")}
+    if "idx_strategy_policy_snapshot_latest" not in indexes:
+        issues.append("missing index: idx_strategy_policy_snapshot_latest")
+    return issues
+
+
 def _validate_current_contract(con: sqlite3.Connection) -> list[str]:
     issues = []
     objects = {
@@ -330,6 +404,13 @@ MIGRATIONS = (
         signature=_DATA_LINEAGE_SQL,
         apply=_apply_data_lineage,
         validate=_validate_data_lineage,
+    ),
+    Migration(
+        version=4,
+        name="adaptive_strategy_policy",
+        signature=_STRATEGY_POLICY_SQL,
+        apply=_apply_strategy_policy,
+        validate=_validate_strategy_policy,
     ),
 )
 EXPECTED_SCHEMA_VERSION = MIGRATIONS[-1].version
