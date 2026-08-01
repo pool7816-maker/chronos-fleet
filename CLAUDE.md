@@ -111,6 +111,9 @@
 - ❌ worktree 삭제 전 머지 확인 누락
 
 ### 최근 히스토리 참고
+- Phase 42 — 현금 대사 완료 상태 UX, 성과 기간 가용성, SAHM 월간 cadence,
+  Claude Opus 5, 밴드 소수 표기를 실사용 정합화. 전략·주문·schema 변경 0
+  (2026-08-01)
 - Phase 38 — 잘못된 이전 방법론 반영을 역커밋하고 올바른 2,648줄 원천으로
   `adaptive_growth_v1` M0 그림자 정책·CASH_EQUIV·migration 4 원장 구축.
   생산은 `legacy_v5`, 주문·비중 변경 0 (2026-08-01)
@@ -191,7 +194,7 @@ Co-Authored-By: Codex Opus 4.8 <noreply@anthropic.com>
 - `analyzers/market_review_reader.py` — Phase 11 G드라이브 멀티 PC reader
 - `pages/01_dashboard.py` — 메인 전황판 UI (5탭 + 4분면 + Annex D 4단계 패널 + 선행 좌표)
 - `pages/04_trades.py` — 매매달력 (2탭: 매매 입력 + 포트폴리오 현황 + 함대 시계열)
-- `pages/07_ai_analysis.py` — AI 분석 (Opus 4.8/Fable 5/Gemini 3.6/ChatGPT + Layer 0/1 자동 컨텍스트, ai_models 사용)
+- `pages/07_ai_analysis.py` — AI 분석 (Opus 5/Fable 5/Gemini 3.6/ChatGPT + Layer 0/1 자동 컨텍스트, ai_models 사용)
 - `pages/08_review_journal.py` — Phase 11 (투자일지 + 리뷰결산)
 - `pages/09_ask.py` — **Phase 12-⑧ 신규 💬 AI 참모 chat-style** (multi-turn + 일지 자동 컨텍스트, _JOURNAL_CAP 전문 포함)
 - `collect_all.py` — 매일 09/15 KST 지정 기록자 수집 + lease + 3상태 stage 원장 +

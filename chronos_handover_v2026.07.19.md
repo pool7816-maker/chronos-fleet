@@ -34,6 +34,7 @@
 > v2026.08.01 (2026-08-01): **Phase 38 adaptive_growth_v1 M0 재설계.** 잘못 지정된 이전 문서 기반 Phase 37을 역커밋하고 `업데이트 예정 방법론.txt` 2,648줄/SHA를 새 단일 원천으로 전수 검토. `legacy_v5` 생산은 유지하고 새 목표·밴드·CASH_EQUIV 단일 풀·구조 준비조건을 `adaptive_shadow` 독립 어댑터와 migration 4 원장에만 기록한다. 주문 권한·자동 단계 승격·생산 비중 변경 0. 상세 §61과 `docs/PHASE38_ADAPTIVE_GROWTH_MIGRATION.md`.
 > v2026.08.01b (2026-08-01): **Phase 39 생산 안전·M0 회계 강건화.** Type 2/3·§4-2·§4-3·골든 행동 연결과 방어 우선순위 교차가드, 경계 컷로스 25/15·중복 SELL 정정, ASK 전략/음수현금 게이트와 SGOV 파킹, 브로커 현금 3종 원자 대사·현금 포함 동일 분모·상태 보존, 대시보드/ASK/health M0 가시성을 적용했다. 생산 `legacy_v5`, adaptive 주문·자동 승격 0. Python 184파일 compile + pytest **873 passed / 17 deselected**. 상세 §62.
 > v2026.08.01c (2026-08-01): **Phase 41 운용 콘솔·적응형 포트폴리오 UI.** 현재 전황과 전략·전술을 분리하고 명시적 메뉴, 영구 코어·상태 가변부·위성·구체제 잔여 구조, 자산별 soft/hard 밴드, 기존 12개 리스크 감시, 구조화 시스템 상태·안전 복구를 구현했다. 전략·격발·주문 권한·DB schema 변경 0, adaptive는 `M0_DESIGN_SHADOW / REVIEW_ONLY / orders OFF`. Python 200파일 compile + pytest **901 passed / 17 deselected**. 상세 §64와 `docs/PHASE41_OPERATIONS_CONSOLE_DESIGN.md`.
+> v2026.08.01d (2026-08-01): **Phase 42 실사용 UI·데이터 품질 정합.** 현금 대사 완료 시 재입력 불필요 안내·폼 접기, 59거래일 성과의 무효 기간 선택 숨김과 자동 활성 기준, SAHMREALTIME 월간 발표 랙 50영업일 정합·반복 수집 오안내 제거, Claude Opus 5 공식 ID와 현재 키 HTTP 200 확인, 밴드 소수 최대 둘째 자리 통일. 전략·주문·DB schema 변경 0. Python 201파일 compile + pytest **906 passed / 17 deselected**. 상세 §65.
 > 마지막 업데이트: 2026-08-01
 
 
@@ -5558,6 +5559,24 @@ venv\Scripts\python.exe -X utf8 health_check.py
   pytest **901 passed / 17 deselected**.
 - 전략 상수·격발·주문 권한·DB schema 변경 0. 상세 설계·구현 결과는
   `docs/PHASE41_OPERATIONS_CONSOLE_DESIGN.md`.
+
+## §65. Phase 42 — 실사용 UI·데이터 품질 정합 (2026-08-01)
+
+- 현금 대사는 포트폴리오와 같은 2026-08-01 기준, USD 224.10/KRW 0/결제가능
+  USD 224.10으로 이미 정상이며 `cash_reconciled/settlement_reconciled=true`다.
+  현재는 재입력 불필요를 표시하고 새 기준일·현금 변동 때만 접힌 폼을 연다.
+- 성과 교집합은 2026-05-08~08-01의 59거래일이라 63/126/252일 창이 모두
+  전체와 같았다. 실제로 구간이 달라지는 64/127/253번째 날부터 3개월/6개월/
+  1년 선택을 자동 활성화하고, 그 전에는 가용일·부족일을 표시한다.
+- SAHMREALTIME은 2026-06-01 관측값을 08-01에 fetch status ok로 재확보했다.
+  월초 관측일+익월 고용보고서 랙을 40영업일이 거짓 WARN으로 판정해 50일로
+  정합화했다. 같은 실데이터에서 health WARN 0이며, 미래의 SAHM 단독 초과는
+  반복 수집 대신 원천 발표 대기·확인을 안내한다.
+- Anthropic 공식 표의 `claude-opus-5`를 단일 레지스트리와 07/08/09에 적용하고
+  현재 키의 모델 메타데이터 조회 HTTP 200을 확인했다. adaptive thinking은 유지한다.
+- 밴드 퍼센트는 최대 소수 둘째 자리, 불필요한 0 제거, 결측 `—`로 통일했다.
+- 전략 비중·격발·주문 권한·DB schema 변경 0. Python 201파일 compile,
+  pytest **906 passed / 17 deselected**. 상세 `docs/PHASE42_OPERATIONAL_POLISH.md`.
 
 ---
 *이 문서를 새 대화창에 첨부하면 바로 이어서 작업할 수 있습니다.*

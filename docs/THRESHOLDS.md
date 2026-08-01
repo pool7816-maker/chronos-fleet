@@ -505,7 +505,7 @@
 | core.SKEW | 3 |
 | core.HY_SPREAD | 4 |
 | core.PC_EQUITY | 4 |
-| core.SAHM_RULE | 40 |
+| core.SAHM_RULE | 50 |
 | core.ICSA | 12 |
 | flatline_days | 4 |
 | flatline_watch | `['VIX', 'MOVE', 'TLT', 'SKEW', 'VIX3M', 'PC_EQUITY', 'QQQ_SPY_30D_CHANGE']` |

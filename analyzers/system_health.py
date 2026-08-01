@@ -79,11 +79,15 @@ def findings_from_regime(regime: Mapping | None) -> list[dict]:
             impact_scope=("NEW_BUYS",), repair_action_id="collect_now", details=dq,
         ))
     elif level in {"degraded", "unknown", "missing", "error", ""}:
+        stale_core = list(dq.get("stale_core") or [])
+        sahm_only = len(stale_core) == 1 and stale_core[0].startswith("SAHM_RULE(")
         out.append(finding(
             "market_data_degraded", category="market_data", severity="WARN",
-            title="시장 데이터 일부 확인 필요",
+            title="SAHM 원천 발표 확인 필요" if sahm_only else "시장 데이터 일부 확인 필요",
             summary=str(dq.get("label") or "일부 데이터의 신선도 또는 lineage가 부족합니다."),
-            impact_scope=("MACRO_CONTEXT",), repair_action_id="collect_now", details=dq,
+            impact_scope=("MACRO_CONTEXT",),
+            repair_action_id="wait_for_source_release" if sahm_only else "collect_now",
+            details=dq,
         ))
 
     if r.get("actions_usable") is False:

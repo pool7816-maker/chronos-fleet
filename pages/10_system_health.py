@@ -70,6 +70,11 @@ else:
             action = item.get("repair_action_id")
             if action == "collect_now":
                 st.info("해결: 지정 기록자에서 시장·포트폴리오 수집을 다시 실행한 뒤 재검사합니다.")
+            elif action == "wait_for_source_release":
+                st.info(
+                    "해결: 반복 수집으로 바뀌지 않습니다. 다음 미국 고용보고서 이후 "
+                    "정기 수집을 기다리고, 그 뒤에도 그대로면 FRED SAHMREALTIME 원천을 확인합니다."
+                )
             elif action == "open_trades":
                 st.info("해결: 최근 거래를 확인한 뒤 포트폴리오 스냅샷을 다시 수집합니다.")
                 render_page_link("pages/04_trades.py", label="거래 기록 열기", icon="🧾")

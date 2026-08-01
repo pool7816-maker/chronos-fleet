@@ -6,7 +6,15 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
-from analyzers.performance import align, cumulative, load_benchmark_returns, load_fleet_returns
+from analyzers.performance import (
+    PERIOD_WINDOWS,
+    align,
+    available_periods,
+    cumulative,
+    load_benchmark_returns,
+    load_fleet_returns,
+    slice_period,
+)
 from ui.console_components import inject_console_css
 
 
@@ -42,11 +50,23 @@ if df.empty or "fleet" not in df:
     st.info("성과 비교에 필요한 포트폴리오 일별 수익률이 아직 충분하지 않습니다.")
     st.stop()
 
-period = st.segmented_control(
-    "기간", options=["전체", "1년", "6개월", "3개월"], default="전체"
-)
-days = {"1년": 252, "6개월": 126, "3개월": 63}.get(period)
-view = df.tail(days) if days else df
+period_options = available_periods(len(df))
+period = st.segmented_control("기간", options=period_options, default="전체")
+view = slice_period(df, period or "전체")
+start_date = df.index.min().date()
+end_date = df.index.max().date()
+st.caption(f"가용 데이터: {start_date}~{end_date} · {len(df)}거래일")
+unavailable = [
+    f"{label} {len(df)}/{need}일"
+    for label, need in PERIOD_WINDOWS.items()
+    if need is not None and len(df) <= need
+]
+if unavailable:
+    st.info(
+        "아직 전체와 다른 기간을 만들 수 없는 선택은 숨겼습니다: "
+        + " · ".join(unavailable)
+        + ". 데이터가 한 거래일 더 쌓여 실제 구간이 달라지면 자동 활성화됩니다."
+    )
 
 cards = st.columns(len(view.columns))
 for col, name in zip(cards, view.columns):

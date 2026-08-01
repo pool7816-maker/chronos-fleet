@@ -109,3 +109,21 @@ def test_cumulative_and_enough():
     assert ok
     no, msg = perf.enough(25, 126)
     assert not no and "부족" in msg
+
+
+def test_period_options_only_enable_materially_distinct_windows():
+    assert perf.available_periods(59) == ["전체"]
+    assert perf.available_periods(64) == ["전체", "3개월"]
+    assert perf.available_periods(127) == ["전체", "6개월", "3개월"]
+    assert perf.available_periods(253) == ["전체", "1년", "6개월", "3개월"]
+
+
+def test_slice_period_uses_trading_day_window():
+    df = pd.DataFrame(
+        {"fleet": range(300)},
+        index=pd.bdate_range("2025-01-01", periods=300),
+    )
+    assert len(perf.slice_period(df, "전체")) == 300
+    assert len(perf.slice_period(df, "1년")) == 252
+    assert len(perf.slice_period(df, "6개월")) == 126
+    assert len(perf.slice_period(df, "3개월")) == 63

@@ -69,11 +69,11 @@ def test_dq_uses_lineage_observation_date_over_materialization_date(temp_db):
 
 
 def test_dq_degraded_one_core_stale(temp_db):
-    """SAHM 50영업일 전 → core 1개 stale → degraded."""
+    """SAHM 51영업일 전 → 월간 발표 유예 50일 초과 → degraded."""
     _seed_all_fresh(temp_db)
     with temp_db.conn() as c:
         c.execute("DELETE FROM market_indicators WHERE keyword='SAHM_RULE'")
-    temp_db.add_indicator("SAHM_RULE", 0.1, _bd_ago(50))
+    temp_db.add_indicator("SAHM_RULE", 0.1, _bd_ago(51))
     out = regime._assess_data_quality()
     assert out["level"] == "degraded", out
 
@@ -84,7 +84,7 @@ def test_dq_hold_new_buys_two_core_stale(temp_db):
     with temp_db.conn() as c:
         c.execute("DELETE FROM market_indicators "
                   "WHERE keyword IN ('SAHM_RULE','ICSA')")
-    temp_db.add_indicator("SAHM_RULE", 0.1, _bd_ago(50))
+    temp_db.add_indicator("SAHM_RULE", 0.1, _bd_ago(51))
     temp_db.add_indicator("ICSA", 220_000, _bd_ago(20))
     out = regime._assess_data_quality()
     assert out["level"] == "hold_new_buys", out

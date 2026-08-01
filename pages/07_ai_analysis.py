@@ -61,7 +61,7 @@ from ai_models import (
 )
 
 def _call_ai(system_prompt: str, user_prompt: str,
-             model: str = "claude-opus-4-8",
+             model: str = "claude-opus-5",
              max_tokens: int = 4000) -> str:
     """Claude / Gemini / OpenAI API 통합 호출."""
     try:
@@ -131,7 +131,7 @@ def _call_ai(system_prompt: str, user_prompt: str,
 
 # 하위 호환
 def _call_claude(system_prompt: str, user_prompt: str,
-                 model: str = "claude-opus-4-8",
+                 model: str = "claude-opus-5",
                  max_tokens: int = 4000) -> str:
     return _call_ai(system_prompt, user_prompt, model, max_tokens)
 
@@ -951,7 +951,7 @@ with tab2:
     # ── Sub 2: 심층 거시 검증 ─────────────────
     elif intel_mode == "🔭 심층 거시 검증":
         st.markdown("**8-Phase 레짐 검증 + 거시 시나리오 분석**")
-        st.caption("Opus 4.8(정밀) 또는 Fable 5 사용을 권장합니다.")
+        st.caption("Opus 5(정밀) 또는 Fable 5 사용을 권장합니다.")
 
         scenario = st.selectbox(
             "검증할 시나리오",
@@ -989,7 +989,7 @@ with tab2:
 5. 선행 지표 TOP 3"""
 
                 response = _call_claude(SYSTEM_PROMPT, user_msg,
-                                        "claude-opus-4-8", max_tokens=4000)
+                                        "claude-opus-5", max_tokens=4000)
             st.markdown(response)
 
     # ── Sub 3: 아카이브 ───────────────────────

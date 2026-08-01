@@ -15,10 +15,10 @@
 # ══════════════════════════════════════════════
 
 AI_MODELS = {
-    "claude-opus-4-8": {
+    "claude-opus-5": {
         "provider": "anthropic",
-        "api_id":   "claude-opus-4-8",        # v2026.05.30 — Opus 4.8 업데이트 (실 API 200 확인)
-        "label":    "🧬 Claude Opus 4.8",     # v2026.07.19 라벨 정리 — 마케팅 수식 제거(GPT식 명칭만)
+        "api_id":   "claude-opus-5",          # v2026.08.01 — Anthropic 공식 모델 표 확인
+        "label":    "🧬 Claude Opus 5",
     },
     "claude-fable-5": {
         "provider": "anthropic",
@@ -49,7 +49,7 @@ AI_MODELS = {
 }
 
 # UI 셀렉트박스 표시 순서
-ORDER = ["claude-opus-4-8", "claude-fable-5", "gemini-flash",
+ORDER = ["claude-opus-5", "claude-fable-5", "gemini-flash",
          "gpt-luna", "gpt-sol"]
 
 
@@ -58,8 +58,7 @@ ORDER = ["claude-opus-4-8", "claude-fable-5", "gemini-flash",
 # ──────────────────────────────────────────────
 # 실측(2026-07-19 사령관 PC):
 #   · OpenAI 플레이그라운드 노력 옵션 = none/low/medium/high/xhigh (5단, 'minimal' 아님).
-#   · Claude Opus 4.8 는 구식 thinking.type='enabled' 를 400 거부 →
-#     신식 `thinking.type='adaptive'` + `output_config.effort` 사용을 명시.
+#   · Claude Opus 5는 adaptive thinking + output_config.effort를 지원.
 # 공급자별 매핑 (단일 진실원천 — 3페이지 공용):
 #   OpenAI(gpt-*):   chat.completions 의 reasoning_effort = 값 그대로.
 #   Claude(claude-*): thinking={type:adaptive} + output_config={effort: 값}

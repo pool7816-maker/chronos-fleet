@@ -21,6 +21,30 @@ import pandas as pd
 from database import get_connection
 
 
+PERIOD_WINDOWS = {
+    "전체": None,
+    "1년": 252,
+    "6개월": 126,
+    "3개월": 63,
+}
+
+
+def available_periods(n_days: int) -> list[str]:
+    """선택했을 때 실제로 전체와 달라지는 기간만 반환한다."""
+    return [
+        label for label, need in PERIOD_WINDOWS.items()
+        if need is None or int(n_days) > need
+    ]
+
+
+def slice_period(frame: pd.DataFrame, period: str) -> pd.DataFrame:
+    """거래일 기준 기간 창을 적용한다. 알 수 없는 기간은 명시적으로 거부한다."""
+    if period not in PERIOD_WINDOWS:
+        raise ValueError(f"unknown performance period: {period}")
+    days = PERIOD_WINDOWS[period]
+    return frame.tail(days) if days is not None else frame
+
+
 def load_fleet_returns(
     scope: str = "all",
     normalize: bool = True,

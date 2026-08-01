@@ -19,7 +19,7 @@ from ai_models import (
 
 
 def test_api_ids_exact():
-    assert api_id("claude-opus-4-8") == "claude-opus-4-8"   # claude: key==api_id
+    assert api_id("claude-opus-5") == "claude-opus-5"       # Anthropic 공식 API ID
     assert api_id("claude-fable-5") == "claude-fable-5"      # v2026.07.19 Fable 5
     # v2026.07.19 Gemini 3.6 — Flash 만 제공(사령관 확인), Pro 미출시
     assert api_id("gemini-flash") == "gemini-3.6-flash"
@@ -27,7 +27,7 @@ def test_api_ids_exact():
 
 def test_gemini_classification():
     assert is_gemini("gemini-flash")
-    assert not is_gemini("claude-opus-4-8")
+    assert not is_gemini("claude-opus-5")
     assert GEMINI_KEYS == {"gemini-flash"}          # Pro 미등록 (v2026.07.19)
     assert GEMINI_ID_MAP == {"gemini-flash": "gemini-3.6-flash"}
 
@@ -35,8 +35,8 @@ def test_gemini_classification():
 def test_available_labels_filter():
     both = available_labels(True, True)          # openai 기본 False — 하위 호환
     assert list(both.keys()) == [
-        "claude-opus-4-8", "claude-fable-5", "gemini-flash"]
-    assert set(available_labels(True, False)) == {"claude-opus-4-8", "claude-fable-5"}
+        "claude-opus-5", "claude-fable-5", "gemini-flash"]
+    assert set(available_labels(True, False)) == {"claude-opus-5", "claude-fable-5"}
     assert set(available_labels(False, True)) == {"gemini-flash"}
     assert available_labels(False, False) == {}
 
@@ -207,7 +207,7 @@ def test_parse_gemini_grounding_sources():
 
 def test_openai_classification():
     assert is_openai("gpt-luna") and is_openai("gpt-sol")
-    assert not is_openai("claude-opus-4-8") and not is_openai("gemini-flash")
+    assert not is_openai("claude-opus-5") and not is_openai("gemini-flash")
     assert OPENAI_KEYS == {"gpt-luna", "gpt-sol"}
     assert set(OPENAI_ID_MAP) == {"gpt-luna", "gpt-sol"}
     # api_id 는 미검증 상태 — 실 ID 확정 시 이 핀도 함께 갱신 (레지스트리 계약)

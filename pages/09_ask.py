@@ -6,7 +6,7 @@
 #
 # 목적:
 #   시스템이 알고 있는 모든 데이터(레짐/4분면/거품/함대/Layer 0·1/일지)를
-#   자동으로 컨텍스트에 주입하고, 사령관이 자유롭게 질문 → AI(Opus 4.8/
+#   자동으로 컨텍스트에 주입하고, 사령관이 자유롭게 질문 → AI(Opus 5/
 #   Fable 5/Gemini/ChatGPT) 가 답변. Multi-turn 대화 + 대화 export.
 #
 # 예시 질문:
@@ -1043,7 +1043,7 @@ def _call_claude_chat(messages: list, model: str,
                 return _joined + _web_footnote(_pairs)
             return f"(빈 응답) — raw: {data}"
     except requests.exceptions.Timeout:
-        return "⚠️ API 타임아웃. Opus 4.8 은 무거우니 Fable 5 나 Gemini Flash 도 시도해 보세요."
+        return "⚠️ API 타임아웃. Opus 5는 정밀 모델이므로 Fable 5나 Gemini Flash도 시도해 보세요."
     except Exception as e:
         return f"❌ API 호출 실패: {e}"
 

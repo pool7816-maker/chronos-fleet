@@ -799,7 +799,9 @@ DATA_QUALITY = {
     # CORE — 룰 입력 보조. 1개 stale → 'degraded' / 2개 이상 → 'hold_new_buys'
     "core": {
         "SKEW": 3, "HY_SPREAD": 4, "PC_EQUITY": 4,
-        "SAHM_RULE": 40, "ICSA": 12,    # 월간/주간 발표 주기 + 유예
+        # SAHMREALTIME 관측일은 월초이고 다음 값은 익월 고용보고서 뒤 갱신된다.
+        # 40bd는 보고서 직전 정상 대기를 stale로 오판하므로 50bd로 정합화.
+        "SAHM_RULE": 50, "ICSA": 12,    # 월간/주간 발표 주기 + 유예
     },
     # v2026.06.13 — 값 정체(flatline) 감지: 매 영업일 변해야 정상인 일간
     # 가격·변동성 지표가 N영업일 연속 '완전 동일값'이면 수집 정체로 간주.

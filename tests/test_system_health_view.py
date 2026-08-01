@@ -17,6 +17,18 @@ def test_degraded_data_warns_but_does_not_claim_all_actions_blocked():
     assert findings[0]["impact_scope"] == ["MACRO_CONTEXT"]
 
 
+def test_sahm_only_degradation_does_not_offer_repeated_collection_as_repair():
+    findings = findings_from_regime({
+        "data_quality": {
+            "level": "degraded",
+            "label": "SAHM 지연",
+            "stale_core": ["SAHM_RULE(51일)"],
+        },
+        "actions_usable": True,
+    })
+    assert findings[0]["repair_action_id"] == "wait_for_source_release"
+
+
 def test_dirty_portfolio_routes_to_trade_review():
     findings = findings_from_portfolio({
         "status": "dirty", "usable_for_actions": False,

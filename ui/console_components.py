@@ -17,6 +17,18 @@ STATE_COLORS = {
 }
 
 
+def format_percent(value: float | int | None) -> str:
+    """퍼센트를 최대 소수 둘째 자리까지만 표시하고 불필요한 0은 제거한다."""
+    if value is None:
+        return "—"
+    return f"{float(value):.2f}".rstrip("0").rstrip(".")
+
+
+def format_percent_label(value: float | int | None) -> str:
+    """결측은 대시, 숫자는 최대 소수 둘째 자리와 % 기호로 표시한다."""
+    return "—" if value is None else f"{format_percent(value)}%"
+
+
 def inject_console_css() -> None:
     st.markdown(
         """
@@ -141,7 +153,7 @@ def render_band_rail(row: Mapping) -> None:
     status = row.get("status") or {}
     st.markdown(
         f"**{escape(str(row.get('ticker')))}** · 현재 "
-        f"{float(current):.2f}% · 목표 {float(row.get('target_pct') or 0):.2f}% · "
+        f"{format_percent(current)}% · 목표 {format_percent(row.get('target_pct') or 0)}% · "
         f"{escape(str(status.get('label') or '—'))}"
         if current is not None else
         f"**{escape(str(row.get('ticker')))}** · 현재 데이터 없음",
@@ -157,9 +169,9 @@ def render_band_rail(row: Mapping) -> None:
     soft_max = row.get("soft_max_pct")
     hard_cap = row.get("hard_cap_pct")
     effective = row.get("effective_hard_cap_pct")
-    effective_note = f" · 실효상한 {effective:.2f}%" if effective is not None else ""
+    effective_note = f" · 실효상한 {format_percent_label(effective)}" if effective is not None else ""
     st.caption(
-        f"Hard {floor if floor is not None else '—'} · Soft {soft_min if soft_min is not None else '—'}"
-        f"–{soft_max if soft_max is not None else '—'} · Hard Cap "
-        f"{hard_cap if hard_cap is not None else '—'}{effective_note}"
+        f"Hard {format_percent_label(floor)} · Soft {format_percent_label(soft_min)}–"
+        f"{format_percent_label(soft_max)} · Hard Cap {format_percent_label(hard_cap)}"
+        f"{effective_note}"
     )
