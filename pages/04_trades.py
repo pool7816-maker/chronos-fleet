@@ -469,8 +469,8 @@ if is_tab1:
 
     st.subheader("📋 매매 기록")
 
-    # 필터 — 1행: 구분/매수매도/최근, 2행: 날짜 범위
-    col_f1, col_f2, col_f3 = st.columns(3)
+    # 필터 — 원장은 전 기간을 기본으로 보여주고 자동현금 짝행은 선택적으로 노출한다.
+    col_f1, col_f2, col_f3, col_f4 = st.columns(4)
     with col_f1:
         filter_type = st.selectbox(
             "구분 필터",
@@ -481,7 +481,12 @@ if is_tab1:
     with col_f2:
         filter_action = st.selectbox("매수/매도", ["전체", "BUY", "SELL"], key="t1_filter_action")
     with col_f3:
-        filter_limit = st.selectbox("최근", [50, 100, 200, 500], index=1, key="t1_filter_limit")
+        filter_limit = st.selectbox(
+            "표시 범위", ["전체", 50, 100, 200, 500], index=0, key="t1_filter_limit")
+    with col_f4:
+        include_auto_cash = st.checkbox(
+            "자동현금 짝행 포함", value=False, key="t1_include_auto_cash",
+            help="2026-04 이후 자산 거래와 함께 생성된 내부 현금 동기화 행입니다.")
 
     col_d1, col_d2 = st.columns(2)
     with col_d1:
@@ -495,6 +500,9 @@ if is_tab1:
         # 필터 조건 구성
         where_clauses = []
         params = []
+
+        if not include_auto_cash:
+            where_clauses.append("COALESCE(leg_type, '') != 'AUTO_CASH'")
 
         if filter_type == "포트폴리오":
             port_tickers = [p["ticker"] for p in PORTFOLIO_TICKERS]
@@ -524,12 +532,21 @@ if is_tab1:
             params.append(filter_date_to.isoformat())
 
         where_sql = ("WHERE " + " AND ".join(where_clauses)) if where_clauses else ""
-        params.append(filter_limit)
+        limit_sql = ""
+        if filter_limit != "전체":
+            limit_sql = " LIMIT ?"
+            params.append(int(filter_limit))
 
+        coverage = con.execute("""
+            SELECT COUNT(*),
+                   SUM(CASE WHEN COALESCE(leg_type,'')!='AUTO_CASH' THEN 1 ELSE 0 END),
+                   MIN(date),MAX(date)
+            FROM trades
+        """).fetchone()
         cur = con.execute(f"""
             SELECT date, ticker, action, quantity, price, amount_krw, memo
             FROM trades {where_sql}
-            ORDER BY date DESC, rowid DESC LIMIT ?
+            ORDER BY date DESC, rowid DESC{limit_sql}
         """, params)
         rows = cur.fetchall()
         con.close()
@@ -552,7 +569,11 @@ if is_tab1:
 
             styled = df.style.map(_color_action, subset=["액션"])
             st.dataframe(styled, width='stretch', hide_index=True)
-            st.caption(f"총 {len(rows)}건 표시")
+            st.caption(
+                f"현재 필터 {len(rows):,}건 · 전체 원장 {int(coverage[0] or 0):,}행 "
+                f"(자동현금 제외 {int(coverage[1] or 0):,}행) · "
+                f"{coverage[2] or '—'}~{coverage[3] or '—'}"
+            )
         else:
             st.info("해당 조건의 매매 기록이 없습니다.")
 

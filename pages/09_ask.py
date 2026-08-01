@@ -51,11 +51,43 @@ from analyzers.execution_planner import (
 from config import ORDER_PLANNER as _ORDER_PLANNER
 
 
+@st.cache_data(ttl=60, show_spinner=False)
+def _load_visible_strategy_authority() -> dict:
+    from database import (
+        load_latest_strategy_policy_snapshot,
+        load_strategy_migration_state,
+    )
+    from analyzers.strategy_transition import resolve_strategy_authority
+
+    snapshot = load_latest_strategy_policy_snapshot()
+    migration = load_strategy_migration_state()
+    authority = resolve_strategy_authority(snapshot, migration)
+    plan = (snapshot or {}).get("transition_plan") or {}
+    return {"authority": authority, "plan": plan}
+
+
 st.title("💬 AI 상담")
 st.caption(
     "시스템 데이터 + 사령관 작성 일지를 모두 알고 있는 AI 에게 자유롭게 질문하세요. "
     "Multi-turn 대화 지원 (이전 맥락 유지)."
 )
+try:
+    _visible_strategy = _load_visible_strategy_authority()
+    _visible_authority = _visible_strategy["authority"]
+    if _visible_authority.get("adaptive_live"):
+        st.success(
+            "AI 답변 권위: adaptive_growth_v1이 생산 정책이며 활성화 계약과 주문 권한이 "
+            "모두 충족된 상태입니다."
+        )
+    else:
+        _visible_plan = _visible_strategy.get("plan") or {}
+        st.info(
+            "AI 답변 권위: 실제 매매 판단은 현재 생산 정책 `legacy_v5`를 따릅니다. "
+            "`adaptive_growth_v1`은 전환 검토 전용이며 새 전략 주문으로 유도하지 않습니다. "
+            f"전환안 상태: `{_visible_plan.get('state') or 'REVIEW_ONLY'}`."
+        )
+except Exception as _authority_banner_exc:
+    st.warning(f"전략 권한 표시를 불러오지 못했습니다. 안전 기본값은 legacy_v5 유지입니다: {_authority_banner_exc}")
 
 # ──────────────────────────────────────────────────────────────────────
 # AI 모델 선택지 (Claude + Gemini — 07_ai_analysis 와 동일 매핑)

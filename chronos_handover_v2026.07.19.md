@@ -35,6 +35,7 @@
 > v2026.08.01b (2026-08-01): **Phase 39 생산 안전·M0 회계 강건화.** Type 2/3·§4-2·§4-3·골든 행동 연결과 방어 우선순위 교차가드, 경계 컷로스 25/15·중복 SELL 정정, ASK 전략/음수현금 게이트와 SGOV 파킹, 브로커 현금 3종 원자 대사·현금 포함 동일 분모·상태 보존, 대시보드/ASK/health M0 가시성을 적용했다. 생산 `legacy_v5`, adaptive 주문·자동 승격 0. Python 184파일 compile + pytest **873 passed / 17 deselected**. 상세 §62.
 > v2026.08.01c (2026-08-01): **Phase 41 운용 콘솔·적응형 포트폴리오 UI.** 현재 전황과 전략·전술을 분리하고 명시적 메뉴, 영구 코어·상태 가변부·위성·구체제 잔여 구조, 자산별 soft/hard 밴드, 기존 12개 리스크 감시, 구조화 시스템 상태·안전 복구를 구현했다. 전략·격발·주문 권한·DB schema 변경 0, adaptive는 `M0_DESIGN_SHADOW / REVIEW_ONLY / orders OFF`. Python 200파일 compile + pytest **901 passed / 17 deselected**. 상세 §64와 `docs/PHASE41_OPERATIONS_CONSOLE_DESIGN.md`.
 > v2026.08.01d (2026-08-01): **Phase 42 실사용 UI·데이터 품질 정합.** 현금 대사 완료 시 재입력 불필요 안내·폼 접기, 59거래일 성과의 무효 기간 선택 숨김과 자동 활성 기준, SAHMREALTIME 월간 발표 랙 50영업일 정합·반복 수집 오안내 제거, Claude Opus 5 공식 ID와 현재 키 HTTP 200 확인, 밴드 소수 최대 둘째 자리 통일. 전략·주문·DB schema 변경 0. Python 201파일 compile + pytest **906 passed / 17 deselected**. 상세 §65.
+> v2026.08.01e (2026-08-01): **Phase 43 거래이력·성과·상태 설명 정합화.** 2024년부터 보존된 거래원장 415행을 전체 조회 가능하게 하고, 거래원장 장기 TWR와 최근 59거래일 스냅샷을 분리했다. 전체·코어·위성, SPY/QQQ/NTSX/RPAR 비교, Q1 구성근거·1주/1개월/분기 지속성, VIX 기상 임계, 자산별 실제 밴드 경계와 CASH 목표추적, ASK 생산 권위를 화면에서 검증 가능하게 했다. 전략·주문·DB schema 변경 0. Python 201파일 compile + pytest **915 passed / 17 deselected**. 상세 §66.
 > 마지막 업데이트: 2026-08-01
 
 
@@ -5577,6 +5578,34 @@ venv\Scripts\python.exe -X utf8 health_check.py
 - 밴드 퍼센트는 최대 소수 둘째 자리, 불필요한 0 제거, 결측 `—`로 통일했다.
 - 전략 비중·격발·주문 권한·DB schema 변경 0. Python 201파일 compile,
   pytest **906 passed / 17 deselected**. 상세 `docs/PHASE42_OPERATIONAL_POLISH.md`.
+
+## §66. Phase 43 — 거래이력·성과·상태 설명 정합화 (2026-08-01)
+
+- 공용 DB를 읽기 전용 감사한 결과 `trades`는 2024-01-01~2026-08-01의 415행,
+  159개 거래일이며 자동 현금 짝행 제외 400행이 보존돼 있다. 최근 100행 기본
+  필터 때문에 과거가 숨겨졌으므로 전체 조회를 기본값으로 바꿨다.
+- 59거래일은 벤치마크 교집합 손실이 아니라 2026-05-08부터 생성된
+  `portfolio_daily_state` 83개 달력일에서 무수익일을 제외한 최근 스냅샷 범위다.
+  장기 거래원장 TWR와 최근 스냅샷 위험·수익을 별도 탭으로 분리하고, 최근 화면은
+  전체 자산·코어·위성을 각각 볼 수 있게 했다.
+- 구 화면의 SPY/NTSX/RPAR와 새 화면의 QQQ를 합쳐 SPY·QQQ·NTSX·RPAR 네 비교선을
+  복원했다. 장기 가격은 개인정보 안내 뒤 사용자 클릭 때만 조회하며, 누락 종목은
+  fail-closed하고 상장 전 역채움은 하지 않는다.
+- 현재 Q1은 성장축 +1.395, 인플레이션축 +1.306이 모두 양수인 결과다. 최신값
+  판정을 유지하면서 1주·1개월·분기 평균을 지속성 확인표로 병기하고, 구성지표의
+  원값·점수·가중치·기여도·임계를 펼쳐 검산할 수 있게 했다.
+- VIX 15.99 `cruise`는 VIX<20인 `🟢 순항`으로 번역하고 20~26 Layer 0 조건부
+  주의, 26~38 위험, 38~48 폭풍, 48 이상 비상 규칙을 화면에 공개했다.
+- 밴드 색 경계를 고정 비율에서 자산별 실제 hard/soft 경계로 바꾸고 현재값과
+  각 경계 퍼센트를 레일에 직접 표시했다. hard/soft가 없는 CASH_EQUIV는 항상
+  녹색 정상으로 오해하지 않도록 중립 `목표 추적`으로 분리했다.
+- ASK의 현재 생산 권위는 `legacy_v5`; `adaptive_growth_v1`은
+  `M0_DESIGN_SHADOW / REVIEW_ONLY / orders OFF`임을 화면에 명시했다. 완전 활성
+  계약 전에는 adaptive 주문을 유도하지 않고, 모든 활성 조건 충족 뒤에만 새
+  권위로 자동 전환한다.
+- 전략 비중·격발·주문 권한·DB schema 변경 0. 상세
+  `docs/PHASE43_HISTORY_BENCHMARK_CLARITY.md`. Python 201파일 compile,
+  pytest **915 passed / 17 deselected**.
 
 ---
 *이 문서를 새 대화창에 첨부하면 바로 이어서 작업할 수 있습니다.*

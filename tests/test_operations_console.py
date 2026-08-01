@@ -1,6 +1,10 @@
 from copy import deepcopy
 
-from analyzers.operations_console import band_position, build_operations_snapshot
+from analyzers.operations_console import (
+    band_position,
+    build_operations_snapshot,
+    describe_vix_weather,
+)
 from config import ADAPTIVE_GROWTH_POLICY
 
 
@@ -57,6 +61,22 @@ def test_effective_cap_can_tighten_qld_band():
     band = {"hard_floor": 0.15, "soft_min": 0.20, "target": 0.25,
             "soft_max": 0.30, "hard_cap": 0.35}
     assert band_position(28.0, band, effective_hard_cap_pct=27.5)["code"] == "ABOVE_HARD"
+
+
+def test_target_only_cash_is_not_falsely_classified_as_green_band():
+    result = band_position(0.37, {"target": 0.0})
+    assert result == {
+        "code": "TARGET_ONLY", "label": "상태 목표 추적", "severity": "INFO"
+    }
+
+
+def test_vix_weather_explains_layer0_conditional_watch_zone():
+    quiet = describe_vix_weather(22.0, "cruise", layer0_active=False)
+    warned = describe_vix_weather(22.0, "caution", layer0_active=True)
+    assert quiet["label"] == "🟢 순항"
+    assert "Layer 0 조기경보가 없어" in quiet["reason"]
+    assert warned["label"] == "🟡 경계"
+    assert "Layer 0 조기경보가 있어" in warned["reason"]
 
 
 def test_structure_does_not_double_count_sgov_cash_equiv():

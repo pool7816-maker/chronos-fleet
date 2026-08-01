@@ -6,7 +6,7 @@ from datetime import datetime
 from typing import Mapping
 from zoneinfo import ZoneInfo
 
-from config import ADAPTIVE_GROWTH_POLICY, LIVE_STRATEGY_POLICY
+from config import ADAPTIVE_GROWTH_POLICY, LIVE_STRATEGY_POLICY, VIX_WEATHER
 from numeric_utils import finite_or_none
 
 from analyzers.panel_activation import (
@@ -46,6 +46,12 @@ def band_position(
     floor, soft_min, soft_max, cap = (
         pct("hard_floor"), pct("soft_min"), pct("soft_max"), pct("hard_cap")
     )
+    if all(limit is None for limit in (floor, soft_min, soft_max, cap)):
+        return {
+            "code": "TARGET_ONLY",
+            "label": "상태 목표 추적",
+            "severity": "INFO",
+        }
     if effective_hard_cap_pct is not None:
         cap = min(cap, effective_hard_cap_pct) if cap is not None else effective_hard_cap_pct
     if floor is not None and value < floor:
@@ -57,6 +63,59 @@ def band_position(
     if soft_max is not None and value > soft_max:
         return {"code": "ABOVE_SOFT", "label": "신규 매수 중지", "severity": "LIMIT"}
     return {"code": "IN_BAND", "label": "정상 유지", "severity": "OK"}
+
+
+WEATHER_LABELS = {
+    "cruise": "🟢 순항",
+    "caution": "🟡 경계",
+    "danger": "🟠 주의",
+    "storm": "🔴 태풍",
+    "emergency": "🚨 비상",
+    "counterattack": "🔵 반격",
+}
+
+
+def describe_vix_weather(
+    vix: float | None,
+    weather: str | None,
+    *,
+    layer0_active: bool = False,
+) -> dict:
+    """내부 영문 상태를 사용자용 VIX 구간·조건 설명으로 변환한다."""
+    value = finite_or_none(vix)
+    raw = str(weather or "unknown")
+    if value is None:
+        return {
+            "code": "unknown", "label": "⚪ 데이터 없음", "vix_band": "판정 불가",
+            "reason": "VIX 값이 없어 시장 기상을 판정할 수 없습니다.",
+        }
+    if value < VIX_WEATHER["cruise"]:
+        band = f"VIX < {VIX_WEATHER['cruise']}"
+    elif value < VIX_WEATHER["caution"]:
+        band = f"VIX {VIX_WEATHER['cruise']}~{VIX_WEATHER['caution']}"
+    elif value < VIX_WEATHER["danger"]:
+        band = f"VIX {VIX_WEATHER['caution']}~{VIX_WEATHER['danger']}"
+    elif value < VIX_WEATHER["emergency"]:
+        band = f"VIX {VIX_WEATHER['danger']}~{VIX_WEATHER['emergency']}"
+    else:
+        band = f"VIX ≥ {VIX_WEATHER['emergency']}"
+
+    if raw == "counterattack":
+        reason = "과거 VIX 경보 뒤 QQQ가 20·60일선 위이고 VIX가 20 아래로 복귀했습니다."
+    elif VIX_WEATHER["cruise"] <= value < VIX_WEATHER["caution"]:
+        reason = (
+            "VIX 경계 구간이며 Layer 0 조기경보가 있어 경계로 판정합니다."
+            if layer0_active
+            else "VIX는 경계 구간이지만 Layer 0 조기경보가 없어 운용 상태는 순항을 유지합니다."
+        )
+    else:
+        reason = f"{band} 구간의 운용 상태입니다."
+    return {
+        "code": raw,
+        "label": WEATHER_LABELS.get(raw, raw),
+        "vix_band": band,
+        "reason": reason,
+    }
 
 
 def _asset_band_rows(policy_snapshot: Mapping | None) -> list[dict]:
@@ -253,6 +312,10 @@ def build_operations_snapshot(
         or r.get("quadrant")
         or "—"
     )
+    layer0 = r.get("layer0") or {}
+    layer0_active = bool(layer0.get("active") or layer0.get("active_count"))
+    weather_detail = describe_vix_weather(
+        r.get("vix"), r.get("vix_weather"), layer0_active=layer0_active)
 
     return {
         "schema_version": "phase41.v1",
@@ -266,11 +329,13 @@ def build_operations_snapshot(
         "migration_state": migration,
         "market_context": {
             "economic_quadrant": quadrant,
+            "economic_quadrant_detail": quadrant_snapshot,
             "market_state": market_state,
             "label": r.get("label") or "상태 정보 없음",
             "active_rule": r.get("active_rule") or "—",
             "macro_light": r.get("macro_light"),
             "vix_weather": r.get("vix_weather"),
+            "vix_weather_detail": weather_detail,
             "qqq_mdd": r.get("qqq_mdd"),
             "vix": r.get("vix"),
             "gear_state": r.get("gear_state") or "standby",

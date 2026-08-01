@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import date, timedelta
+
 import streamlit as st
 
 from analyzers.operations_console import build_operations_snapshot
@@ -18,6 +20,74 @@ from ui.console_components import (
 @st.cache_data(ttl=60, show_spinner=False)
 def _load_console() -> dict:
     return build_operations_snapshot()
+
+
+@st.cache_data(ttl=120, show_spinner=False)
+def _load_quadrant_windows(as_of: str) -> list[dict]:
+    from analyzers.period_analytics import get_quadrant_snapshot
+
+    end = date.fromisoformat(as_of)
+    specs = [
+        ("현재", None),
+        ("최근 1주 평균", 7),
+        ("최근 1개월 평균", 30),
+        ("최근 분기 평균", 90),
+    ]
+    rows = []
+    for label, days in specs:
+        period = None
+        if days is not None:
+            period = ((end - timedelta(days=days - 1)).isoformat(), end.isoformat())
+        snap = get_quadrant_snapshot(
+            target_date=as_of, period_avg=period, period_label=label)
+        rows.append({
+            "구간": label,
+            "성장 점수": snap.get("growth"),
+            "인플레 점수": snap.get("inflation"),
+            "4분면": snap.get("quadrant_label"),
+            "VIX": snap.get("vix"),
+            "MOVE": snap.get("move"),
+            "HY 스프레드": snap.get("hy"),
+        })
+    return rows
+
+
+def _score_rule_text(keyword: str) -> str:
+    from analyzers.period_analytics import INDICATOR_SCORE_RULES
+
+    rule = INDICATOR_SCORE_RULES.get(keyword) or {}
+    thresholds = list(rule.get("thresholds") or [])
+    if keyword == "WTI_1M":
+        thresholds = [value * 100.0 for value in thresholds]
+        return " / ".join(f"{value:g}%" for value in thresholds)
+    return " / ".join(f"{value:g}" for value in thresholds)
+
+
+def _component_rows(quadrant: dict) -> list[dict]:
+    rows = []
+    for axis, key in (("성장", "components_growth"), ("인플레", "components_inflation")):
+        for item in quadrant.get(key) or []:
+            keyword = str(item.get("keyword") or "—")
+            value = item.get("value")
+            if keyword == "WTI_1M" and value is not None:
+                value = value * 100.0
+                value_label = f"{value:.2f}%"
+            elif keyword == "ICSA" and value is not None:
+                value_label = f"{value:,.0f}"
+            else:
+                value_label = f"{value:.3f}" if value is not None else "—"
+            score = item.get("score")
+            weight = item.get("weight")
+            rows.append({
+                "축": axis,
+                "지표": keyword,
+                "현재값": value_label,
+                "구간 점수": score,
+                "가중치%": weight * 100.0 if weight is not None else None,
+                "점수×가중치": score * weight if score is not None and weight is not None else None,
+                "점수 경계 3개": _score_rule_text(keyword),
+            })
+    return rows
 
 
 @st.cache_data(ttl=120, show_spinner=False)
@@ -151,10 +221,14 @@ st.markdown(
 primary = st.columns(4)
 primary[0].metric("시장 상태", state)
 primary[1].metric("경제 4분면", ctx.get("economic_quadrant") or "—")
+weather = ctx.get("vix_weather_detail") or {}
 primary[2].metric(
     "시장 기상",
-    ctx.get("vix_weather") or "—",
-    f"VIX {ctx['vix']:.2f}" if ctx.get("vix") is not None else None,
+    weather.get("label") or ctx.get("vix_weather") or "—",
+    (
+        f"VIX {ctx['vix']:.2f} · {weather.get('vix_band')}"
+        if ctx.get("vix") is not None else None
+    ),
 )
 qqq_mdd = ctx.get("qqq_mdd")
 primary[3].metric("QQQ MDD", f"{qqq_mdd * 100:.1f}%" if qqq_mdd is not None else "—")
@@ -166,10 +240,55 @@ secondary[2].metric("활성 전술", f"{len(ctx.get('active_overlays') or [])}�
 if ctx.get("active_overlays"):
     st.warning("현재 겹쳐 있는 상황: " + ", ".join(ctx["active_overlays"]))
 
+quadrant_detail = ctx.get("economic_quadrant_detail") or {}
+with st.expander("🧭 경제 4분면 산출 근거 · 현재/1주/1개월/분기 비교", expanded=False):
+    growth = quadrant_detail.get("growth")
+    inflation = quadrant_detail.get("inflation")
+    st.markdown(
+        f"**현재 판정:** 성장 `{growth:+.3f}` · 인플레 `{inflation:+.3f}` → "
+        f"**{ctx.get('economic_quadrant') or '데이터 부족'}**"
+        if growth is not None and inflation is not None
+        else "현재 성장·인플레 점수가 부족합니다."
+    )
+    st.caption(
+        "Q1은 성장 점수 > 0 이고 인플레 점수 > 0일 때입니다. 각 축은 아래 지표의 "
+        "구간점수를 가중 평균한 뒤 -3~+3으로 환산합니다."
+    )
+    as_of = str((console.get("source_as_of") or {}).get("market") or "")
+    try:
+        if as_of:
+            st.dataframe(_load_quadrant_windows(as_of), width="stretch", hide_index=True)
+    except Exception as exc:
+        st.warning(f"기간별 4분면 비교를 만들 수 없습니다: {exc}")
+    component_rows = _component_rows(quadrant_detail)
+    if component_rows:
+        st.dataframe(component_rows, width="stretch", hide_index=True)
+    st.caption(
+        "현재값은 각 지표의 최신 가용 관측을 빠르게 반영하고, 1주·1개월·분기는 영업일 "
+        "평균으로 판정의 지속성을 확인합니다. 둘 중 하나를 버리지 않고 함께 보는 방식이 "
+        "단기 노이즈와 느린 월간지표의 혼합을 가장 잘 드러냅니다."
+    )
+
+with st.expander("🌦️ 시장 기상 기준 · VIX와 Layer 0", expanded=False):
+    st.markdown(f"**현재:** {weather.get('label') or '—'} · {weather.get('reason') or '근거 없음'}")
+    st.dataframe([
+        {"표시": "🟢 순항", "VIX 기준": "20 미만", "추가 조건": "평시 운용"},
+        {"표시": "🟡 경계", "VIX 기준": "20 이상~26 미만", "추가 조건": "Layer 0 조기경보 활성"},
+        {"표시": "🟢 순항 유지", "VIX 기준": "20 이상~26 미만", "추가 조건": "Layer 0 비활성"},
+        {"표시": "🟠 주의", "VIX 기준": "26 이상~38 미만", "추가 조건": "전시 대비"},
+        {"표시": "🔴 태풍", "VIX 기준": "38 이상~48 미만", "추가 조건": "신규 매수 중지 원칙"},
+        {"표시": "🚨 비상", "VIX 기준": "48 이상", "추가 조건": "딥바이 프로토콜 강제 검토"},
+        {"표시": "🔵 반격", "VIX 기준": "20 미만 복귀", "추가 조건": "과거 경보 + QQQ 20·60일선 상향"},
+    ], width="stretch", hide_index=True)
+    st.caption("시장 기상은 변동성 환경 표시이며 VIX 하나만으로 매수·매도를 실행하지 않습니다.")
+
 st.subheader("포트폴리오 구조 상태")
 render_structure_bar(console["portfolio"]["structure_blocks"])
 band_rows = console["portfolio"]["asset_bands"]
-departures = [r for r in band_rows if (r.get("status") or {}).get("code") != "IN_BAND"]
+departures = [
+    row for row in band_rows
+    if (row.get("status") or {}).get("severity") in {"WARN", "LIMIT", "BLOCKED"}
+]
 st.caption(f"밴드 확인 필요 {len(departures)}개 · 상세한 목표·행동은 포트폴리오에서 확인")
 links = st.columns(3)
 with links[0]:

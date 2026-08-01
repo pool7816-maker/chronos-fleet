@@ -359,11 +359,11 @@ def _judge_vix_weather(vix: float | None, qqq_above_sma20: bool,
                         qqq_above_sma60: bool,
                         layer0_active: int = 0) -> str:
     """
-    VIX 기상도를 판정한다 (v2026.05.22 임계값 상향: 20/28/38/48).
+    VIX 기상도를 판정한다 (현행 임계값: 20/26/38/48).
 
     🟢 cruise:        VIX < 20            — 평시 적립
-    🟡 caution:       VIX 20~28           — Layer 0 활성 시에만 듀얼 모멘텀 격발
-    🟠 danger:        VIX 28~38           — 전시 대비 (구 caution)
+    🟡 caution:       VIX 20~26           — Layer 0 활성 시에만 듀얼 모멘텀 격발
+    🟠 danger:        VIX 26~38           — 전시 대비 (구 caution)
     🔴 storm:         VIX 38~48           — 원칙적 신규 매수 중지
     🚨 emergency:     VIX ≥ 48            — 딥바이 프로토콜 강제 검토
     🔵 counterattack: 태풍 후 QQQ 20/60 돌파 + VIX < 20
@@ -373,7 +373,7 @@ def _judge_vix_weather(vix: float | None, qqq_above_sma20: bool,
         qqq_above_sma20: QQQ가 20일선 위에 있는지
         qqq_above_sma60: QQQ가 60일선 위에 있는지
         layer0_active  : Annex D Layer 0 활성 여부 (0/1)
-                         caution(20~28) 단계는 Layer 0 활성 시에만 격발
+                         caution(20~26) 단계는 Layer 0 활성 시에만 격발
 
     Returns:
         "cruise" / "caution" / "danger" / "storm" / "emergency" / "counterattack"
@@ -391,9 +391,9 @@ def _judge_vix_weather(vix: float | None, qqq_above_sma20: bool,
         return "emergency"
     elif vix >= VIX_WEATHER["danger"]:    # 38~48
         return "storm"
-    elif vix >= VIX_WEATHER["caution"]:   # 28~38
+    elif vix >= VIX_WEATHER["caution"]:   # 26~38
         return "danger"
-    elif vix >= VIX_WEATHER["cruise"]:    # 20~28
+    elif vix >= VIX_WEATHER["cruise"]:    # 20~26
         # v2026.05.22 신규: Layer 0 활성 시에만 caution 격발
         # 비활성 시는 평시 룰 유지 (VIX 노이즈 가능성)
         return "caution" if layer0_active else "cruise"

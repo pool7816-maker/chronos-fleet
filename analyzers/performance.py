@@ -16,6 +16,8 @@
 
 from __future__ import annotations
 
+from datetime import date
+
 import pandas as pd
 
 from database import get_connection
@@ -135,6 +137,205 @@ def load_benchmark_returns(ticker: str) -> pd.Series:
     ret = s.pct_change().dropna()
     ret.name = ticker
     return ret
+
+
+def load_trade_ledger() -> pd.DataFrame:
+    """장기 성과 재구성용 거래원장. 자동 현금 leg도 보존하되 계산에서는 제외한다."""
+    con = get_connection()
+    try:
+        return pd.read_sql_query(
+            """
+            SELECT rowid AS trade_id,date,ticker,action,quantity,price,
+                   amount_krw,memo,leg_type
+            FROM trades
+            ORDER BY date ASC,rowid ASC
+            """,
+            con,
+        )
+    except Exception:
+        return pd.DataFrame()
+    finally:
+        con.close()
+
+
+def trade_ledger_coverage(trades: pd.DataFrame | None = None) -> dict:
+    """거래원장과 사람에게 보여줄 거래의 실제 범위를 요약한다."""
+    frame = trades if trades is not None else load_trade_ledger()
+    if frame is None or frame.empty:
+        return {
+            "rows": 0, "visible_rows": 0, "start": None, "end": None,
+        }
+    dates = pd.to_datetime(frame["date"], errors="coerce").dropna()
+    leg = frame.get("leg_type", pd.Series(index=frame.index, dtype=object))
+    visible = leg.fillna("").ne("AUTO_CASH")
+    return {
+        "rows": int(len(frame)),
+        "visible_rows": int(visible.sum()),
+        "start": dates.min().date() if not dates.empty else None,
+        "end": dates.max().date() if not dates.empty else None,
+    }
+
+
+def _asset_events(trades: pd.DataFrame) -> pd.DataFrame:
+    if trades is None or trades.empty:
+        return pd.DataFrame(columns=["date", "ticker", "action", "quantity"])
+    events = trades.copy()
+    events["date"] = pd.to_datetime(events["date"], errors="coerce").dt.normalize()
+    events["ticker"] = events["ticker"].astype(str).str.upper()
+    events["action"] = events["action"].astype(str).str.upper()
+    events["quantity"] = pd.to_numeric(events["quantity"], errors="coerce")
+    return events[
+        events["date"].notna()
+        & events["ticker"].ne("CASH")
+        & events["action"].isin(["BUY", "SELL"])
+        & events["quantity"].gt(0)
+    ].sort_values(["date", "trade_id"] if "trade_id" in events else ["date"])
+
+
+def initial_holdings(trades: pd.DataFrame, start_date: date | str) -> dict[str, float]:
+    """성과 시작일 직전까지의 거래를 재생해 시작 보유량을 만든다."""
+    start = pd.Timestamp(start_date).normalize()
+    holdings: dict[str, float] = {}
+    for row in _asset_events(trades).itertuples(index=False):
+        if row.date >= start:
+            break
+        ticker = str(row.ticker)
+        quantity = float(row.quantity)
+        if row.action == "BUY":
+            holdings[ticker] = holdings.get(ticker, 0.0) + quantity
+        else:
+            holdings[ticker] = max(0.0, holdings.get(ticker, 0.0) - quantity)
+    return {ticker: qty for ticker, qty in holdings.items() if qty > 1e-12}
+
+
+def required_price_tickers(trades: pd.DataFrame, start_date: date | str) -> list[str]:
+    """시작 보유와 이후 거래에 실제 필요한 가격 티커만 반환한다."""
+    start = pd.Timestamp(start_date).normalize()
+    needed = set(initial_holdings(trades, start))
+    later = _asset_events(trades)
+    needed.update(later.loc[later["date"] >= start, "ticker"].tolist())
+    return sorted(needed)
+
+
+def calculate_trade_twr(
+    trades: pd.DataFrame,
+    prices: pd.DataFrame,
+    start_date: date | str,
+) -> dict:
+    """거래원장을 재생한 투자자산 시간가중수익률 곡선.
+
+    입출금은 보유량 변경일의 수익률에서 제거하며 미배치 현금·세금·수수료는
+    포함하지 않는다. 휴일/한국 기준일 거래는 다음 미국 거래일에 매핑하고,
+    상장 전 가격을 뒤에서 채우는 bfill은 사용하지 않는다.
+    """
+    start = pd.Timestamp(start_date).normalize()
+    events = _asset_events(trades)
+    holdings = initial_holdings(trades, start)
+    needed = set(required_price_tickers(trades, start))
+    if prices is None or prices.empty:
+        return {"available": False, "reason": "price_data_empty", "curve": pd.Series(dtype=float)}
+
+    frame = prices.copy()
+    frame.index = pd.to_datetime(frame.index).tz_localize(None).normalize()
+    frame = frame[~frame.index.duplicated(keep="last")].sort_index()
+    frame.columns = [str(col).upper() for col in frame.columns]
+    for col in frame.columns:
+        frame[col] = pd.to_numeric(frame[col], errors="coerce")
+    frame = frame.loc[frame.index >= start].ffill()
+    missing = sorted(ticker for ticker in needed if ticker not in frame or frame[ticker].dropna().empty)
+    if frame.empty or missing:
+        return {
+            "available": False,
+            "reason": "missing_prices" if missing else "price_data_empty",
+            "missing_tickers": missing,
+            "curve": pd.Series(dtype=float),
+        }
+
+    market_dates = frame.index
+    mapped: dict[pd.Timestamp, list] = {}
+    skipped_after_range = 0
+    for row in events.loc[events["date"] >= start].itertuples(index=False):
+        pos = market_dates.searchsorted(row.date, side="left")
+        if pos >= len(market_dates):
+            skipped_after_range += 1
+            continue
+        mapped.setdefault(market_dates[pos], []).append(row)
+
+    nav = 100.0
+    curve: dict[pd.Timestamp, float] = {}
+    usable_return_days = 0
+    incomplete_price_days = 0
+    for idx, dt in enumerate(market_dates):
+        if idx > 0 and holdings:
+            prev = frame.iloc[idx - 1]
+            current = frame.iloc[idx]
+            active = [ticker for ticker, qty in holdings.items() if qty > 1e-12]
+            complete = all(
+                ticker in frame
+                and pd.notna(prev.get(ticker)) and float(prev[ticker]) > 0
+                and pd.notna(current.get(ticker)) and float(current[ticker]) > 0
+                for ticker in active
+            )
+            if complete:
+                previous_value = sum(holdings[t] * float(prev[t]) for t in active)
+                current_value = sum(holdings[t] * float(current[t]) for t in active)
+                if previous_value > 0:
+                    nav *= current_value / previous_value
+                    usable_return_days += 1
+            else:
+                incomplete_price_days += 1
+
+        for row in mapped.get(dt, []):
+            ticker = str(row.ticker)
+            quantity = float(row.quantity)
+            if row.action == "BUY":
+                holdings[ticker] = holdings.get(ticker, 0.0) + quantity
+            else:
+                holdings[ticker] = max(0.0, holdings.get(ticker, 0.0) - quantity)
+        if holdings:
+            curve[dt] = nav
+
+    series = pd.Series(curve, dtype=float, name="fleet")
+    return {
+        "available": len(series) >= 2,
+        "reason": None if len(series) >= 2 else "insufficient_curve",
+        "curve": series,
+        "missing_tickers": [],
+        "usable_return_days": usable_return_days,
+        "incomplete_price_days": incomplete_price_days,
+        "mapped_trade_count": sum(len(rows) for rows in mapped.values()),
+        "skipped_after_range": skipped_after_range,
+    }
+
+
+def weighted_benchmark_curve(
+    prices: pd.DataFrame,
+    benchmark: dict,
+    start_date: date | str,
+) -> pd.Series:
+    """벤치마크 구성종목을 시작일 100으로 정규화한 고정비중 비교선."""
+    if prices is None or prices.empty:
+        return pd.Series(dtype=float)
+    start = pd.Timestamp(start_date).normalize()
+    frame = prices.copy()
+    frame.index = pd.to_datetime(frame.index).tz_localize(None).normalize()
+    frame.columns = [str(col).upper() for col in frame.columns]
+    weights = {
+        str(ticker).upper(): float(weight)
+        for ticker, weight in (benchmark.get("tickers") or {}).items()
+        if float(weight) > 0
+    }
+    cols = [ticker for ticker in weights if ticker in frame and not frame[ticker].dropna().empty]
+    if not cols:
+        return pd.Series(dtype=float)
+    data = frame.loc[frame.index >= start, cols].apply(pd.to_numeric, errors="coerce").ffill().dropna()
+    if data.empty:
+        return pd.Series(dtype=float)
+    total = sum(weights[ticker] for ticker in cols)
+    normalized = data.divide(data.iloc[0])
+    curve = sum(normalized[ticker] * (weights[ticker] / total) for ticker in cols) * 100.0
+    curve.name = str(benchmark.get("name") or "benchmark")
+    return curve
 
 
 def align(fleet: pd.Series, *benchmarks: pd.Series) -> pd.DataFrame:

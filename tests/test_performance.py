@@ -127,3 +127,76 @@ def test_slice_period_uses_trading_day_window():
     assert len(perf.slice_period(df, "1년")) == 252
     assert len(perf.slice_period(df, "6개월")) == 126
     assert len(perf.slice_period(df, "3개월")) == 63
+
+
+def _trade_frame(rows):
+    return pd.DataFrame(rows, columns=[
+        "trade_id", "date", "ticker", "action", "quantity",
+    ])
+
+
+def test_trade_twr_maps_holiday_trade_to_next_market_day_without_lookahead_fill():
+    trades = _trade_frame([
+        (1, "2025-11-01", "AAA", "BUY", 1.0),  # 토요일 → 11/03
+        (2, "2025-11-04", "BBB", "BUY", 1.0),
+    ])
+    prices = pd.DataFrame(
+        {"AAA": [100.0, 110.0, 110.0], "BBB": [200.0, 200.0, 220.0]},
+        index=pd.to_datetime(["2025-11-03", "2025-11-04", "2025-11-05"]),
+    )
+    result = perf.calculate_trade_twr(trades, prices, "2025-11-01")
+    assert result["available"] is True
+    assert result["mapped_trade_count"] == 2
+    assert result["usable_return_days"] == 2
+    assert result["incomplete_price_days"] == 0
+    assert result["curve"].loc["2025-11-03"] == 100.0
+    assert abs(result["curve"].loc["2025-11-04"] - 110.0) < 1e-9
+    assert abs(result["curve"].loc["2025-11-05"] - (110.0 * 330.0 / 310.0)) < 1e-9
+
+
+def test_trade_twr_fails_closed_when_required_ticker_price_is_missing():
+    trades = _trade_frame([(1, "2025-11-01", "MISSING", "BUY", 1.0)])
+    prices = pd.DataFrame(
+        {"SPY": [100.0, 101.0]},
+        index=pd.to_datetime(["2025-11-03", "2025-11-04"]),
+    )
+    result = perf.calculate_trade_twr(trades, prices, "2025-11-01")
+    assert result["available"] is False
+    assert result["reason"] == "missing_prices"
+    assert result["missing_tickers"] == ["MISSING"]
+
+
+def test_trade_twr_reports_active_days_skipped_for_incomplete_prices():
+    trades = _trade_frame([(1, "2025-11-01", "AAA", "BUY", 1.0)])
+    prices = pd.DataFrame(
+        {"AAA": [float("nan"), 100.0, 110.0]},
+        index=pd.to_datetime(["2025-11-03", "2025-11-04", "2025-11-05"]),
+    )
+    result = perf.calculate_trade_twr(trades, prices, "2025-11-01")
+    assert result["available"] is True
+    assert result["usable_return_days"] == 1
+    assert result["incomplete_price_days"] == 1
+
+
+def test_initial_holdings_and_required_tickers_respect_selected_start():
+    trades = _trade_frame([
+        (1, "2025-10-01", "AAA", "BUY", 10.0),
+        (2, "2025-10-15", "AAA", "SELL", 4.0),
+        (3, "2025-11-10", "BBB", "BUY", 2.0),
+    ])
+    assert perf.initial_holdings(trades, "2025-11-01") == {"AAA": 6.0}
+    assert perf.required_price_tickers(trades, "2025-11-01") == ["AAA", "BBB"]
+
+
+def test_weighted_benchmark_curve_combines_declared_weights():
+    prices = pd.DataFrame(
+        {"AAA": [100.0, 110.0], "BBB": [100.0, 90.0]},
+        index=pd.to_datetime(["2025-11-03", "2025-11-04"]),
+    )
+    curve = perf.weighted_benchmark_curve(
+        prices,
+        {"name": "MIX", "tickers": {"AAA": 0.75, "BBB": 0.25}},
+        "2025-11-01",
+    )
+    assert curve.iloc[0] == 100.0
+    assert abs(curve.iloc[1] - 105.0) < 1e-9
