@@ -2673,10 +2673,19 @@ def persist_strategy_shadow(snapshot: dict) -> bool:
     readiness_json = json.dumps(readiness, ensure_ascii=False, sort_keys=True)
     with db_session(write=True) as con:
         existing = con.execute(
-            "SELECT phase FROM strategy_migration_state WHERE policy_version=?",
+            "SELECT phase, evidence_json FROM strategy_migration_state WHERE policy_version=?",
             (snapshot["policy_version"],),
         ).fetchone()
         effective_phase = existing[0] if existing else snapshot["migration_phase"]
+        try:
+            existing_evidence = json.loads(existing[1]) if existing and existing[1] else {}
+        except (TypeError, json.JSONDecodeError):
+            existing_evidence = {}
+        state_evidence = dict(existing_evidence)
+        state_evidence["operational_readiness"] = readiness
+        state_evidence["transition_plan"] = snapshot.get("transition_plan") or {}
+        evidence_json = json.dumps(
+            state_evidence, ensure_ascii=False, sort_keys=True)
         stored_snapshot = dict(snapshot)
         stored_snapshot["migration_phase"] = effective_phase
         policy_json = json.dumps(
@@ -2720,7 +2729,7 @@ def persist_strategy_shadow(snapshot: dict) -> bool:
                 updated_at=excluded.updated_at
         """, (
             snapshot["policy_version"], effective_phase,
-            1 if readiness.get("ready_now") else 0, readiness_json, now,
+            1 if readiness.get("ready_now") else 0, evidence_json, now,
         ))
     return True
 

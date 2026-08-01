@@ -1289,6 +1289,20 @@ def check_strategy_policy_health(db_path: str | None):
     else:
         _warn("STRUCTURE_READY 미충족: " + ", ".join(failed[:8]))
 
+    transition = snapshot.get("transition_plan") or {}
+    evidence = transition.get("evidence_readiness") or {}
+    if transition:
+        if evidence.get("ready_for_transition_plan"):
+            _ok(
+                f"M1 검토용 전환안 입력 준비 완료 "
+                f"(검토 {transition.get('action_count', 0)}건, 주문 OFF)"
+            )
+        else:
+            _warn(
+                "M1 전환안 입력 미충족: "
+                + ", ".join(transition.get("missing_inputs") or ["unknown"])
+            )
+
     if not state_row:
         _warn("adaptive_growth_v1 마이그레이션 상태 행이 없습니다")
         return

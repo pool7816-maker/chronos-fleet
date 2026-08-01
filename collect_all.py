@@ -1525,6 +1525,9 @@ def _collect_all_body(
                     rg, accounting.get("weights_pct") or {}),
                 accounting_valid=bool(
                     accounting.get("valid") and cash_equiv.get("valid")),
+                total_value_usd=accounting.get("total_value_usd"),
+                market_values_usd=market_values,
+                settled_cash_available_usd=settled_cash,
             )
             persist_strategy_shadow(snapshot)
             return 1

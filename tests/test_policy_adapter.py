@@ -16,6 +16,12 @@ from analyzers.policy_adapter import (
     portfolio_weights_on_total,
     validate_adaptive_policy,
 )
+from analyzers.strategy_transition import (
+    assess_m0_evidence_readiness,
+    build_structure_transition_plan,
+    resolve_strategy_authority,
+    strategy_authority_context,
+)
 from database import (
     load_latest_strategy_cash_reconciliation,
     load_latest_strategy_policy_snapshot,
@@ -147,6 +153,28 @@ def test_structure_ready_is_diagnostic_and_never_auto_promotes():
     assert out["automatic_phase_advance"] is False
 
 
+@pytest.mark.parametrize(("market_state", "qqqm_pct", "floor_pct"), [
+    ("Green", 8.0, 8.0),
+    ("Amber", 8.0, 8.0),
+    ("Orange", 7.5, 7.5),
+    ("Red", 5.0, 5.0),
+])
+def test_structure_qqqm_floor_never_conflicts_with_state_target(
+        market_state, qqqm_pct, floor_pct):
+    weights = {
+        "RSSB": 15, "EDV": 7.5, "KMLM": 7.5, "RSSY": 10,
+        "GDE": 10, "AVUV": 10, "QLD": 10, "QQQM": qqqm_pct,
+    }
+    out = assess_structure_readiness(
+        weights, market_state,
+        cash_equiv_weight_pct={"Green": 0, "Amber": 5, "Orange": 15, "Red": 20}[market_state],
+        holdings_reconciled=True, cash_reconciled=True,
+        settlement_reconciled=True,
+    )
+    assert out["qqqm_transition_floor_pct"] == floor_pct
+    assert out["checks"]["qqqm_at_or_above_state_transition_floor"] is True
+
+
 def test_invalid_accounting_denominator_blocks_structure_ready():
     out = assess_structure_readiness(
         {}, "Green", accounting_valid=False,
@@ -178,6 +206,75 @@ def test_data_block_does_not_relabel_market_state():
     assert snap["market_state"] == "Green"
     assert snap["data_quality_level"] == "blocked"
     assert snap["orders_enabled"] is False
+
+
+def test_m0_evidence_is_separate_from_post_trade_structure_targets():
+    snap = build_shadow_policy_snapshot(
+        as_of_date="2026-08-01", market_state="Green",
+        weights_pct={"CTA": 30, "QQQM": 0},
+        data_quality_level="ok", holdings_reconciled=True,
+        cash_reconciled=True, settlement_reconciled=True,
+        accounting_valid=True, total_value_usd=100_000,
+    )
+    evidence = assess_m0_evidence_readiness(snap)
+    assert evidence["ready_for_transition_plan"] is True
+    assert "cta_at_or_below_5pct" in evidence["structure_target_checks_deferred"]
+    assert snap["structure_readiness"]["ready_now"] is False
+
+
+def test_transition_plan_is_review_only_and_never_emits_orders():
+    snap = build_shadow_policy_snapshot(
+        as_of_date="2026-08-01", market_state="Green",
+        weights_pct={
+            "CTA": 20, "QUAL": 2, "QQQM": 0, "QLD": 40,
+            "RSSB": 5, "EDV": 3, "KMLM": 3, "RSSY": 3,
+            "GDE": 3, "AVUV": 3,
+        },
+        data_quality_level="ok", holdings_reconciled=True,
+        cash_reconciled=True, settlement_reconciled=True,
+        accounting_valid=True, total_value_usd=100_000,
+    )
+    plan = build_structure_transition_plan(snap)
+    assert plan["state"] == "REVIEW_ONLY"
+    assert plan["orders_enabled"] is False
+    assert plan["orders"] == []
+    assert {item["ticker"] for item in plan["actions"]} >= {
+        "CTA", "QUAL", "QQQM", "QLD", "RSSB",
+    }
+    assert all(item["indicative_value_usd"] is not None for item in plan["actions"])
+
+
+def test_missing_cash_reconciliation_blocks_plan_but_not_snapshot():
+    snap = build_shadow_policy_snapshot(
+        as_of_date="2026-08-01", market_state="Amber",
+        weights_pct={"RSSB": 15, "QLD": 20, "QQQM": 10},
+        data_quality_level="ok", holdings_reconciled=True,
+        cash_reconciled=False, settlement_reconciled=False,
+        accounting_valid=True, total_value_usd=100_000,
+    )
+    plan = snap["transition_plan"]
+    assert plan["state"] == "BLOCKED_INPUT"
+    assert plan["orders"] == []
+    assert plan["missing_inputs"] == ["cash_reconciled", "settlement_reconciled"]
+
+
+def test_strategy_authority_fails_closed_until_every_live_flag_matches():
+    snap = build_shadow_policy_snapshot(
+        as_of_date="2026-08-01", market_state="Green")
+    almost = {
+        "phase": "FULLY_LIVE", "structure_ready": 1, "momentum_ready": 1,
+        "execution_ready": 1, "fully_live": 1,
+    }
+    authority = resolve_strategy_authority(snap, almost)
+    assert authority["production_policy_version"] == "legacy_v5"
+    assert authority["adaptive_live"] is False
+    assert "snapshot_adaptive_live" in authority["failed_activation_checks"]
+
+    live_snap = dict(snap, mode="adaptive_live", orders_enabled=True)
+    live = resolve_strategy_authority(live_snap, almost)
+    assert live["production_policy_version"] == "adaptive_growth_v1"
+    assert live["adaptive_live"] is True
+    assert "생산=adaptive_growth_v1" in strategy_authority_context(live_snap, almost)
 
 
 def test_missing_market_state_fails_instead_of_guessing_green():
@@ -272,6 +369,7 @@ def test_health_reports_shadow_lock_and_readiness_without_crashing(temp_db, caps
 
     assert delta["FAIL"] == 0
     assert delta["OK"] >= 3
-    assert delta["WARN"] == 1
+    assert delta["WARN"] == 2
     assert "adaptive_growth_v1 그림자 주문 OFF" in output
     assert "STRUCTURE_READY 미충족" in output
+    assert "M1 전환안 입력 미충족" in output

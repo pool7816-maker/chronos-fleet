@@ -175,19 +175,19 @@ def _build_system_context() -> str:
             load_latest_strategy_policy_snapshot,
             load_strategy_migration_state,
         )
+        from analyzers.strategy_transition import strategy_authority_context
         _shadow = load_latest_strategy_policy_snapshot()
         _migration = load_strategy_migration_state()
         if _shadow:
             _readiness = _shadow.get("structure_readiness") or {}
+            _plan = _shadow.get("transition_plan") or {}
             parts.append(
-                f"[전략 권한 분리] 생산={_shadow.get('live_policy_version', 'legacy_v5')} | "
-                f"후보={_shadow.get('policy_version')} "
-                f"phase={(_migration or {}).get('phase', _shadow.get('migration_phase'))} "
-                f"mode={_shadow.get('mode')} orders_enabled={_shadow.get('orders_enabled')} | "
+                f"[전략 권한] {strategy_authority_context(_shadow, _migration)} | "
                 f"asof={_shadow.get('as_of_date')} | "
                 f"structure_ready={_readiness.get('ready_now')} "
                 f"failed={_readiness.get('failed_checks') or []} | "
-                "후보 목표·밴드는 현재 주문 권한이 없음"
+                f"전환 missing={_plan.get('missing_inputs') or []} | "
+                "후보가 생산 권한을 얻기 전에는 검토 수치이며 현재 주문 지시가 아님"
             )
         else:
             parts.append(
@@ -849,11 +849,12 @@ SYSTEM_PROMPT = """당신은 크로노스 함대 투자 시스템의 AI 참모�
    제시하지 마라. NEEDS_FUNDING_SOURCE이면 신규 적립/짝매도/다음 적립 대기 중
    사령관 선택 전 실행 가능하다고 말하지 마라. 필요액·현금·부족액·자금 선택지를
    누락하지 말고, 조건부 계산은 반드시 '현재 주문 지시 아님'이라고 표시하라.
-11. [v2026.08.01 정책 버전 분리] 현재 생산 정책은 legacy_v5이고
-   adaptive_growth_v1은 M0_DESIGN_SHADOW다. 새 정책의 목표·밴드·CASH_EQUIV·
-   CTA/QUAL 전환·적립 v2는 관찰 후보로만 설명하고 실제 주문 계산이나 집행 지시와
-   섞지 마라. 별도 승격과 사령관 승인 전에는 반드시 '그림자 후보·현재 주문 지시
-   아님'이라고 표시하라."""
+11. [v2026.08.01 정책 권한 라우팅] 질문마다 주입되는 [전략 권한] 블록이 현재
+   생산 정책의 정본이다. production_policy_version이 legacy_v5이면 후보 정책의
+   목표·밴드·CASH_EQUIV·CTA/QUAL 전환·적립 v2를 실제 주문 계산과 섞지 마라.
+   production_policy_version이 adaptive_growth_v1이고 adaptive_live=true,
+   orders_enabled=true인 경우에만 새 정책을 생산 권위로 사용하라. 전환안은 항상
+   검토용이며 별도 사령관 승인 전에는 '현재 주문 지시 아님'이라고 표시하라."""
 
 
 # 웹 검색(옵트인) 활성 시에만 SYSTEM_PROMPT 뒤에 덧붙이는 규율 — 일지 위계와

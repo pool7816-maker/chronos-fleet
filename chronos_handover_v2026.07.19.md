@@ -5517,6 +5517,24 @@ venv\Scripts\python.exe -X utf8 health_check.py
   스냅샷 날짜 기준 브로커 현금 3개 값을 한 번 입력해야 한다. 값은 추정하지 않는다.
 - 검증: Python **184파일 compile**, pytest **873 passed / 17 deselected**.
 
+## §63. Phase 40 — adaptive 전환 제어 시작 (2026-08-01)
+
+- M0 운영 증거와 M2 구조조건을 분리했다. CTA≤5%·QQQM 전환선은 검토용 M1
+  전환안을 만들기 위한 선행 매매조건이 아니라, 승인·체결 뒤 확인할 조건이다.
+- 최신 스냅샷에서 CTA/QUAL/QQQM/영구 코어 Floor/QLD 실효 Cap/CASH_EQUIV의
+  방향과 추정 금액을 `review_only` 전환안으로 계산한다. 주문 권한과 주문 배열은
+  항상 OFF/빈 값이며 자동 승격은 없다.
+- QQQM 초기 8% 기준은 Orange 7.5%·Red 5% 상태 목표와 충돌하지 않도록
+  `min(8%, 현재 상태 목표)`로 정합화했다.
+- ASK는 매 질문마다 정책 스냅샷과 migration 상태를 읽어 생산 권한을 동적으로
+  결정한다. FULLY_LIVE·4개 준비 플래그·adaptive_live mode·orders_enabled·정책
+  버전이 모두 맞아야 새 정책을 사용하고, 하나라도 다르면 legacy_v5로
+  fail-closed한다.
+- 남은 사용자 입력은 최신 권위 포트폴리오 날짜 기준 브로커 USD 현금·KRW 현금·
+  결제완료 USD다. 다음 정기 수집이 전환안을 재계산하지만 실매매는 하지 않는다.
+- 검증: Python **185파일 compile**, pytest **881 passed / 17 deselected**.
+- 상세: `docs/PHASE40_ADAPTIVE_TRANSITION_CONTROL.md`
+
 ---
 *이 문서를 새 대화창에 첨부하면 바로 이어서 작업할 수 있습니다.*
 *GitHub: https://github.com/pool7816-maker/chronos-fleet*

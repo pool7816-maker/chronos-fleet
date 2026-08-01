@@ -1128,20 +1128,27 @@ try:
     _shadow_policy = load_latest_strategy_policy_snapshot()
     _shadow_state = load_strategy_migration_state()
     if _shadow_policy:
+        from analyzers.strategy_transition import resolve_strategy_authority
+        _authority = resolve_strategy_authority(_shadow_policy, _shadow_state)
         _ready = _shadow_policy.get("structure_readiness") or {}
+        _transition = _shadow_policy.get("transition_plan") or {}
+        _evidence = _transition.get("evidence_readiness") or {}
         _failed = _ready.get("failed_checks") or []
         _failed_text = ", ".join(_failed[:5]) or "없음"
         if len(_failed) > 5:
             _failed_text += f" 외 {len(_failed) - 5}개"
         st.info(
             "🧪 **전략 권한 분리** — 생산 "
-            f"`{_shadow_policy.get('live_policy_version', 'legacy_v5')}` · 후보 "
+            f"`{_authority.get('production_policy_version', 'legacy_v5')}` · 후보 "
             f"`{_shadow_policy.get('policy_version', 'adaptive_growth_v1')}` "
             f"`{(_shadow_state or {}).get('phase', _shadow_policy.get('migration_phase'))}` · "
             f"주문 **{'ON' if _shadow_policy.get('orders_enabled') else 'OFF'}** · "
             f"기준일 {_shadow_policy.get('as_of_date', '—')}\n\n"
             f"구조 준비: {'충족' if _ready.get('ready_now') else '미충족'} "
-            f"({_failed_text}). 이 후보 수치는 현재 매매지시가 아닙니다."
+            f"({_failed_text}). 전환안: `{_transition.get('state', '미생성')}` "
+            f"{_transition.get('action_count', 0)}건 · "
+            f"입력 준비: {'완료' if _evidence.get('ready_for_transition_plan') else '미완료'}. "
+            "이 후보 수치는 현재 매매지시가 아닙니다."
         )
     else:
         st.warning(

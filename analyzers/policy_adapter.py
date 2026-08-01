@@ -308,9 +308,14 @@ def assess_structure_readiness(
     strategic.update({"QLD", "QQQM", "SGOV", "CTA", "QUAL", "CASH"})
     satellite_weight = sum(v for t, v in weights.items() if t not in strategic)
 
+    # 초기 구조 기준 8%가 Orange(7.5%)/Red(5%) 상태 목표보다 높아지는
+    # 모순을 막는다. 상태 목표가 더 낮으면 그 목표가 전환 최소선이다.
+    qqqm_transition_floor = min(0.08, float(bands["QQQM"]["target"]))
     checks: dict[str, bool] = {
         "cta_at_or_below_5pct": weights.get("CTA", 0.0) <= 0.05 + _EPS,
-        "qqqm_at_or_above_8pct": weights.get("QQQM", 0.0) >= 0.08 - _EPS,
+        "qqqm_at_or_above_state_transition_floor": (
+            weights.get("QQQM", 0.0) >= qqqm_transition_floor - _EPS
+        ),
         "qld_within_effective_hard_cap": weights.get("QLD", 0.0) <= float(qld_cap) + _EPS,
         "kmlm_within_hard_cap": (
             weights.get("KMLM", 0.0)
@@ -340,6 +345,7 @@ def assess_structure_readiness(
         "satellite_weight_pct": round(satellite_weight * 100.0, 4),
         "cash_equiv_weight_pct": round(cash_weight * 100.0, 4),
         "qld_effective_hard_cap_pct": round(float(qld_cap) * 100.0, 4),
+        "qqqm_transition_floor_pct": round(qqqm_transition_floor * 100.0, 4),
         "automatic_phase_advance": False,
     }
 
@@ -356,6 +362,9 @@ def build_shadow_policy_snapshot(
     settlement_reconciled: bool = False,
     qld_caps: Mapping[str, float | None] | None = None,
     accounting_valid: bool = True,
+    total_value_usd: float | None = None,
+    market_values_usd: Mapping[str, float] | None = None,
+    settled_cash_available_usd: float | None = None,
 ) -> dict:
     """M0 정책 스냅샷. 실제 주문 권한은 의도적으로 항상 비어 있다."""
     issues = validate_adaptive_policy()
@@ -381,7 +390,7 @@ def build_shadow_policy_snapshot(
         qld_effective_cap=qld_cap["cap"],
         accounting_valid=accounting_valid,
     )
-    return {
+    snapshot = {
         "as_of_date": as_of_date or date.today().isoformat(),
         "live_policy_version": LIVE_STRATEGY_POLICY["policy_version"],
         "policy_version": ADAPTIVE_GROWTH_POLICY["policy_version"],
@@ -397,7 +406,26 @@ def build_shadow_policy_snapshot(
         ),
         "cash_equiv_policy": deepcopy(ADAPTIVE_GROWTH_POLICY["cash_equiv"]),
         "structure_readiness": readiness,
+        "portfolio_accounting": {
+            "valid": bool(accounting_valid),
+            "total_value_usd": finite_or_none(total_value_usd),
+            "weights_pct": {
+                str(key).upper(): float(value)
+                for key, value in (weights_pct or {}).items()
+                if finite_or_none(value) is not None
+            },
+            "market_values_usd": {
+                str(key).upper(): float(value)
+                for key, value in (market_values_usd or {}).items()
+                if finite_or_none(value) is not None
+            },
+            "settled_cash_available_usd": finite_or_none(
+                settled_cash_available_usd),
+        },
         "orders_enabled": False,
         "orders": [],
         "promotion_required": True,
     }
+    from analyzers.strategy_transition import build_structure_transition_plan
+    snapshot["transition_plan"] = build_structure_transition_plan(snapshot)
+    return snapshot

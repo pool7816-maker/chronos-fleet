@@ -17,10 +17,16 @@ from database import (
     load_authoritative_portfolio_snapshot,
     load_latest,
     load_latest_strategy_cash_reconciliation,
+    load_latest_strategy_policy_snapshot,
+    load_strategy_migration_state,
     save_manual,
     save_strategy_cash_reconciliation,
 )
 from config import SENTIMENT_THRESHOLDS
+from analyzers.strategy_transition import (
+    build_structure_transition_plan,
+    resolve_strategy_authority,
+)
 
 
 # ══════════════════════════════════════════════════════════════════════
@@ -266,6 +272,41 @@ with st.form("form_strategy_cash_reconciliation"):
                 )
             else:
                 st.success("현금 3개 값을 같은 기준일로 저장했습니다.")
+
+try:
+    _policy_snapshot = load_latest_strategy_policy_snapshot()
+    _migration_state = load_strategy_migration_state()
+    if _policy_snapshot:
+        _transition_plan = (
+            _policy_snapshot.get("transition_plan")
+            or build_structure_transition_plan(_policy_snapshot)
+        )
+        _strategy_authority = resolve_strategy_authority(
+            _policy_snapshot, _migration_state)
+        _missing = _transition_plan.get("missing_inputs") or []
+        if _missing:
+            st.warning(
+                "전환 작업은 시작됐지만 입력 관문이 남았습니다: "
+                + ", ".join(_missing)
+                + ". 위 현금 묶음을 저장한 뒤 다음 정기 수집에서 자동 재평가됩니다."
+            )
+        else:
+            st.success(
+                f"전환 계획 입력 준비 완료 · 검토 항목 "
+                f"{_transition_plan.get('action_count', 0)}건. "
+                "아직 실매매·자동 승격은 하지 않습니다."
+            )
+        with st.expander("새 전략 전환 상태 보기"):
+            st.write(
+                f"현재 생산: {_strategy_authority['production_policy_version']} · "
+                f"단계: {_strategy_authority['phase']} · "
+                f"전환안: {_transition_plan.get('state')}"
+            )
+            if _transition_plan.get("actions"):
+                st.dataframe(_transition_plan["actions"], hide_index=True, width="stretch")
+            st.caption("표의 금액은 검토용 추정치이며 주문 수량이나 매매 지시가 아닙니다.")
+except Exception as _transition_error:
+    st.warning(f"전환 상태 조회 실패 — 기존 생산 정책은 유지됩니다: {_transition_error}")
 
 st.markdown("---")
 
