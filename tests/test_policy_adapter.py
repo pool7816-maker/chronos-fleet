@@ -242,6 +242,11 @@ def test_transition_plan_is_review_only_and_never_emits_orders():
         "CTA", "QUAL", "QQQM", "QLD", "RSSB",
     }
     assert all(item["indicative_value_usd"] is not None for item in plan["actions"])
+    assert plan["funding"]["state"] == "NEEDS_FUNDING_SOURCE"
+    assert plan["funding"]["gross_buy_required_usd"] > 0
+    assert plan["funding"]["review_sell_proceeds_usd"] > 0
+    assert plan["funding"]["cash_shortfall_pre_cost_usd"] > 0
+    assert plan["funding"]["costs_included"] is False
 
 
 def test_missing_cash_reconciliation_blocks_plan_but_not_snapshot():
@@ -256,6 +261,7 @@ def test_missing_cash_reconciliation_blocks_plan_but_not_snapshot():
     assert plan["state"] == "BLOCKED_INPUT"
     assert plan["orders"] == []
     assert plan["missing_inputs"] == ["cash_reconciled", "settlement_reconciled"]
+    assert plan["funding"]["state"] == "BLOCKED_INPUT"
 
 
 def test_strategy_authority_fails_closed_until_every_live_flag_matches():

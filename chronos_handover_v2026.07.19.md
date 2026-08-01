@@ -5524,6 +5524,8 @@ venv\Scripts\python.exe -X utf8 health_check.py
 - 최신 스냅샷에서 CTA/QUAL/QQQM/영구 코어 Floor/QLD 실효 Cap/CASH_EQUIV의
   방향과 추정 금액을 `review_only` 전환안으로 계산한다. 주문 권한과 주문 배열은
   항상 OFF/빈 값이며 자동 승격은 없다.
+- 전환안은 매수 필요액·전환 매도 조달액·결제가능 현금·비용 전 부족액을 함께
+  표시하며 부족하면 `NEEDS_FUNDING_SOURCE`로 사령관의 자금 출처 선택을 요구한다.
 - QQQM 초기 8% 기준은 Orange 7.5%·Red 5% 상태 목표와 충돌하지 않도록
   `min(8%, 현재 상태 목표)`로 정합화했다.
 - ASK는 매 질문마다 정책 스냅샷과 migration 상태를 읽어 생산 권한을 동적으로

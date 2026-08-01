@@ -141,6 +141,25 @@ def build_structure_transition_plan(snapshot: Mapping | None) -> dict:
         state = "REVIEW_NO_STRUCTURAL_ACTION"
     else:
         state = "REVIEW_ONLY"
+    buy_actions = {
+        "REVIEW_RAISE", "REVIEW_RESTORE_FLOOR", "REVIEW_BUILD_CASH"}
+    sell_actions = {"REVIEW_TRIM", "REVIEW_EXIT", "REVIEW_TRIM_CAP"}
+    gross_buy = sum(
+        float(item["indicative_value_usd"] or 0.0)
+        for item in actions if item["action"] in buy_actions)
+    gross_sell = sum(
+        float(item["indicative_value_usd"] or 0.0)
+        for item in actions if item["action"] in sell_actions)
+    settled = finite_or_none(accounting.get("settled_cash_available_usd"))
+    settled = max(0.0, float(settled or 0.0))
+    funding_available = settled + gross_sell
+    funding_shortfall = max(0.0, gross_buy - funding_available)
+    if state == "BLOCKED_INPUT":
+        funding_state = "BLOCKED_INPUT"
+    elif funding_shortfall > 0.01:
+        funding_state = "NEEDS_FUNDING_SOURCE"
+    else:
+        funding_state = "REVIEW_FUNDED_PRE_COST"
     return {
         "state": state,
         "review_only": True,
@@ -153,10 +172,27 @@ def build_structure_transition_plan(snapshot: Mapping | None) -> dict:
         "action_count": len(actions),
         "qqqm_transition_floor_pct": round(qqqm_floor * 100.0, 4),
         "missing_inputs": evidence["failed_checks"],
+        "funding": {
+            "state": funding_state,
+            "gross_buy_required_usd": round(gross_buy, 2),
+            "review_sell_proceeds_usd": round(gross_sell, 2),
+            "settled_cash_available_usd": round(settled, 2),
+            "available_pre_cost_usd": round(funding_available, 2),
+            "cash_shortfall_pre_cost_usd": round(funding_shortfall, 2),
+            "costs_included": False,
+            "options": (
+                ["NEW_CASH", "ADDITIONAL_APPROVED_SELL", "DEFER_TRANSITION"]
+                if funding_shortfall > 0.01 else []
+            ),
+        },
         "next_step": (
             "현금·보유·결제 대사와 데이터 품질을 먼저 복구"
             if state == "BLOCKED_INPUT"
-            else "사령관 검토 전에는 실행하지 않음"
+            else (
+                "자금 출처 선택과 사령관 승인 전에는 실행하지 않음"
+                if funding_state == "NEEDS_FUNDING_SOURCE"
+                else "사령관 검토 전에는 실행하지 않음"
+            )
         ),
     }
 
@@ -207,5 +243,7 @@ def strategy_authority_context(snapshot: Mapping | None, migration_state: Mappin
         f"adaptive_live={authority['adaptive_live']} | "
         f"orders_enabled={authority['orders_enabled']} | "
         f"전환안={plan.get('state')}({plan.get('action_count', 0)}건) | "
+        f"자금={((plan.get('funding') or {}).get('state'))} "
+        f"부족=${float((plan.get('funding') or {}).get('cash_shortfall_pre_cost_usd') or 0):,.2f} | "
         "표시된 생산 정책만 실제 주문 판단에 사용"
     )
