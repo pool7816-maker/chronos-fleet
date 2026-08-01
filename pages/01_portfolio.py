@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import plotly.graph_objects as go
 import streamlit as st
 
 from analyzers.operations_console import build_operations_snapshot
@@ -13,6 +14,7 @@ from ui.console_components import (
     render_health_banner,
     render_page_link,
     render_structure_bar,
+    format_percent_label,
 )
 
 
@@ -59,9 +61,56 @@ tab_structure, tab_perf, tab_risk, tab_cash, tab_transition = st.tabs([
 ])
 
 with tab_structure:
-    st.subheader(f"{console['market_context']['market_state']} 상태 자산 밴드")
-    for row in band_rows:
-        render_band_rail(row)
+    st.subheader("실제 보유 구조")
+    st.caption("막대는 현재 보유 합계입니다. 목표는 장기 전환 목적지이며 승격 전 주문 기준이 아닙니다.")
+    core_rows = [row for row in band_rows if row["block"] == "영구 코어"]
+    variable_rows = [row for row in band_rows if row["block"] == "상태 가변부"]
+    col_core, col_variable = st.columns(2)
+    with col_core:
+        st.markdown("#### 영구 코어")
+        fig = go.Figure()
+        fig.add_bar(
+            y=[row["ticker"] for row in core_rows],
+            x=[row.get("current_pct") for row in core_rows],
+            orientation="h", name="현재", marker_color="#315b8a",
+            text=[format_percent_label(row.get("current_pct")) for row in core_rows],
+            textposition="outside",
+        )
+        fig.add_scatter(
+            y=[row["ticker"] for row in core_rows],
+            x=[row.get("target_pct") for row in core_rows],
+            mode="markers", name="새 전략 목표",
+            marker={"symbol": "diamond", "size": 12, "color": "#e46f2e"},
+        )
+        fig.update_layout(height=330, margin={"l": 10, "r": 45, "t": 20, "b": 20},
+                          yaxis={"autorange": "reversed"}, xaxis_title="비중(%)",
+                          legend={"orientation": "h", "y": 1.12})
+        st.plotly_chart(fig, width="stretch")
+    with col_variable:
+        st.markdown(f"#### 상태 가변부 · {console['market_context']['market_state']}")
+        readiness = console["policy_snapshot"].get("structure_readiness") or {}
+        fig = go.Figure(go.Bar(
+            y=["현재 실제"], orientation="h",
+            x=[sum(float(row.get("current_pct") or 0) for row in variable_rows)],
+            marker_color="#315b8a", text=[
+                " · ".join(f"{row['ticker']} {format_percent_label(row.get('current_pct'))}" for row in variable_rows)
+            ], textposition="inside", name="위험자산",
+        ))
+        cash = float(readiness.get("cash_equiv_weight_pct") or 0)
+        fig.add_bar(y=["현재 실제"], x=[cash], orientation="h", marker_color="#9ca8b8",
+                    text=[f"현금성 {format_percent_label(cash)}" if cash >= 2 else ""],
+                    textposition="inside", name="현금성")
+        fig.update_layout(barmode="stack", height=190, margin={"l": 10, "r": 20, "t": 20, "b": 35},
+                          xaxis={"title": "비중(%)", "range": [0, 40]},
+                          legend={"orientation": "h", "y": 1.25})
+        st.plotly_chart(fig, width="stretch")
+        st.caption("상태별 목표 조합과 전술 제한은 전략·전술 화면에서 확인합니다.")
+
+    departures = [r for r in band_rows if (r.get("status") or {}).get("code") not in {"IN_BAND", "TARGET_ONLY"}]
+    with st.expander(f"새 전략 후보 밴드 상세 · 이탈 {len(departures)}개", expanded=bool(departures)):
+        st.info("후보 밴드는 장기 전환 나침반입니다. 현재 실제 매매 판단은 생산 정책 지시를 확인합니다.")
+        for row in band_rows:
+            render_band_rail(row)
 
 with tab_perf:
     daily_rows = console["portfolio_snapshot"].get("daily_rows") or []
@@ -112,7 +161,7 @@ with tab_cash:
 with tab_transition:
     transition = portfolio.get("transition") or {}
     funding = transition.get("funding") or {}
-    st.warning("새 전략 전환 정보는 검토용이며 주문이 아닙니다.")
+    st.info("장기 목적지는 adaptive_growth_v1입니다. 현재 전환 정보는 검토용이며 주문이 아닙니다.")
     tr = st.columns(4)
     tr[0].metric("상태", transition.get("state") or "—")
     tr[1].metric("자금", funding.get("state") or "—")
@@ -120,4 +169,7 @@ with tab_transition:
     tr[3].metric("부족액", f"${float(funding.get('cash_shortfall_pre_cost_usd') or 0):,.2f}")
     if transition.get("actions"):
         st.dataframe(transition["actions"], width="stretch", hide_index=True)
+    conflicts = console["strategy_horizons"].get("conflict_count", 0)
+    if conflicts:
+        st.warning(f"현행 지시 중 새 전략 목표와 반대 방향 {conflicts}건 — 전략·전술 화면에서 함께 검토하세요.")
     st.caption(transition.get("next_step") or "승인 전 실행하지 않습니다.")

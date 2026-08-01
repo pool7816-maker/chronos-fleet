@@ -10,6 +10,7 @@ import streamlit as st
 
 from analyzers.performance import (
     PERIOD_WINDOWS,
+    MIN_DAYS,
     align,
     available_periods,
     calculate_trade_twr,
@@ -17,6 +18,7 @@ from analyzers.performance import (
     load_benchmark_returns,
     load_fleet_returns,
     load_trade_ledger,
+    long_period_start,
     required_price_tickers,
     slice_period,
     trade_ledger_coverage,
@@ -70,8 +72,8 @@ def _summary(series: pd.Series) -> dict:
     drawdown = wealth / wealth.cummax() - 1.0
     return {
         "return": float(wealth.iloc[-1] - 1.0) * 100.0,
-        "vol": float(series.std()) * (252 ** 0.5) * 100.0,
-        "mdd": float(drawdown.min()) * 100.0,
+        "vol": float(series.std()) * (252 ** 0.5) * 100.0 if len(series) >= MIN_DAYS["volatility"] else None,
+        "mdd": float(drawdown.min()) * 100.0 if len(series) >= MIN_DAYS["mdd"] else None,
         "days": len(series),
     }
 
@@ -84,8 +86,8 @@ def _curve_summary(curve: pd.Series) -> dict:
     drawdown = rebased / rebased.cummax() - 1.0
     return {
         "return": float(rebased.iloc[-1] - 1.0) * 100.0,
-        "vol": float(returns.std()) * (252 ** 0.5) * 100.0 if len(returns) > 1 else None,
-        "mdd": float(drawdown.min()) * 100.0,
+        "vol": float(returns.std()) * (252 ** 0.5) * 100.0 if len(returns) >= MIN_DAYS["volatility"] else None,
+        "mdd": float(drawdown.min()) * 100.0 if len(returns) >= MIN_DAYS["mdd"] else None,
         "days": len(returns),
     }
 
@@ -93,24 +95,30 @@ def _curve_summary(curve: pd.Series) -> dict:
 def _render_curve_and_table(curves: dict[str, dict], *, title: str) -> None:
     fig = go.Figure()
     rows = []
-    for label, item in curves.items():
+    fleet_return = None
+    for index, (label, item) in enumerate(curves.items()):
         curve = item["curve"]
         if curve is None or curve.empty:
             continue
         summary = _curve_summary(curve)
+        if index == 0:
+            fleet_return = summary["return"]
         fig.add_trace(go.Scatter(
             x=curve.index,
             y=curve / float(curve.iloc[0]) * 100.0,
             mode="lines",
             name=label,
-            line={"width": item.get("width", 2), "color": item.get("color")},
+            line={"width": item.get("width", 2), "color": item.get("color"),
+                  "dash": "solid" if index == 0 else "dash"},
         ))
         rows.append({
             "대상": label,
-            "누적 수익률%": summary["return"],
-            "연율 변동성%": summary["vol"],
-            "최대 낙폭%": summary["mdd"],
+            "누적 수익률%": round(summary["return"], 2) if summary["return"] is not None else None,
+            "함대 대비 %p": (0.0 if index == 0 else round((summary["return"] or 0) - (fleet_return or 0), 2)),
+            "연율 변동성%": round(summary["vol"], 2) if summary["vol"] is not None else None,
+            "최대 낙폭%": round(summary["mdd"], 2) if summary["mdd"] is not None else None,
             "수익률 관측일": summary["days"],
+            "신뢰도": "기초 관찰" if summary["days"] < 63 else "3개월+" if summary["days"] < 126 else "6개월+",
         })
     if not fig.data:
         st.info("표시할 성과 곡선이 없습니다.")
@@ -124,16 +132,22 @@ def _render_curve_and_table(curves: dict[str, dict], *, title: str) -> None:
         hovermode="x unified",
     )
     st.plotly_chart(fig, width="stretch")
-    st.dataframe(rows, width="stretch", hide_index=True)
+    st.dataframe(rows, width="stretch", hide_index=True, column_config={
+        "누적 수익률%": st.column_config.NumberColumn(format="%.2f%%"),
+        "함대 대비 %p": st.column_config.NumberColumn(format="%+.2f"),
+        "연율 변동성%": st.column_config.NumberColumn(format="%.2f%%"),
+        "최대 낙폭%": st.column_config.NumberColumn(format="%.2f%%"),
+    })
 
 
 inject_console_css()
 st.title("📊 성과·벤치마크")
 st.caption("장기 거래원장 성과와 최근 일별 스냅샷 위험지표를 서로 다른 근거로 분리해 봅니다.")
 
-tab_long, tab_snapshot = st.tabs([
+tab_long, tab_snapshot, tab_observation = st.tabs([
     "장기 운용 성과 · 거래원장",
     "최근 위험·수익 · 일별 스냅샷",
+    "전략 효과 · 관찰",
 ])
 
 with tab_long:
@@ -153,11 +167,19 @@ with tab_long:
         )
 
         suggested = max(coverage["start"], date(2025, 11, 1))
+        preset = st.segmented_control(
+            "빠른 기간",
+            options=["전략 시작", "올해", "3개월", "6개월", "1년", "전체 원장", "직접 선택"],
+            default="전략 시작", key="long_perf_period",
+        ) or "전략 시작"
+        if preset != "직접 선택":
+            st.session_state["long_perf_start"] = long_period_start(
+                preset, coverage["start"], coverage["end"])
         c_start, c_bm = st.columns([1, 3])
         with c_start:
             long_start = st.date_input(
                 "성과 기준 시작일",
-                value=suggested,
+                value=st.session_state.get("long_perf_start", suggested),
                 min_value=coverage["start"],
                 max_value=coverage["end"],
                 key="long_perf_start",
@@ -258,7 +280,7 @@ with tab_snapshot:
     with c_benchmark:
         snapshot_benchmarks = st.multiselect(
             "로컬 벤치마크",
-            options=["SPY", "QQQ"],
+            options=["SPY", "QQQ", "NTSX", "RPAR"],
             default=["SPY", "QQQ"],
             key="snapshot_perf_benchmarks",
         )
@@ -267,7 +289,14 @@ with tab_snapshot:
     if df.empty or "fleet" not in df:
         st.info(f"{scope_label}의 일별 수익률 데이터가 아직 충분하지 않습니다.")
     else:
-        period_options = available_periods(len(df))
+        period_options = ["전체"]
+        ytd = slice_period(df, "올해")
+        if len(ytd) < len(df):
+            period_options.append("올해")
+        period_options.extend(
+            label for label in ("3개월", "6개월", "1년")
+            if len(df) > int(PERIOD_WINDOWS[label])
+        )
         period = st.segmented_control(
             "기간", options=period_options, default="전체", key=f"snapshot_period_{scope}"
         )
@@ -278,22 +307,28 @@ with tab_snapshot:
         unavailable = [
             f"{label} {len(df)}/{need}일"
             for label, need in PERIOD_WINDOWS.items()
-            if need is not None and len(df) <= need
+            if label not in {"전체", "올해"} and need is not None and len(df) <= need
         ]
         if unavailable:
             st.info(
-                "전체와 실제로 다른 구간을 만들 수 없는 선택은 숨겼습니다: "
+                "아직 독립된 기간을 만들 수 없어 비활성인 선택: "
                 + " · ".join(unavailable)
             )
 
-        labels = {"fleet": scope_label, "SPY": "SPY", "QQQ": "QQQ"}
-        colors = {"fleet": "#315b8a", "SPY": "#1f9d68", "QQQ": "#8a61a8"}
+        labels = {
+            "fleet": scope_label, "SPY": "SPY · 시장", "QQQ": "QQQ · 성장",
+            "NTSX": "NTSX · 효율 레버리지", "RPAR": "RPAR · 리스크패리티",
+        }
+        colors = {
+            "fleet": "#202733", "SPY": "#378ADD", "QQQ": "#8A61A8",
+            "NTSX": "#1D9E75", "RPAR": "#BA7517",
+        }
         cards = st.columns(len(view.columns))
         for col, name in zip(cards, view.columns):
             summary = _summary(view[name].dropna())
             col.metric(
                 labels.get(name, name),
-                f"{summary['return']:+.1f}%" if summary["return"] is not None else "—",
+                f"{summary['return']:+.2f}%" if summary["return"] is not None else "—",
                 f"MDD {summary['mdd']:.1f}%" if summary["mdd"] is not None else None,
             )
 
@@ -305,7 +340,8 @@ with tab_snapshot:
                 y=curve[name],
                 mode="lines",
                 name=labels.get(name, name),
-                line={"width": 3 if name == "fleet" else 2, "color": colors.get(name)},
+                line={"width": 4 if name == "fleet" else 2, "color": colors.get(name),
+                      "dash": "solid" if name == "fleet" else "dash"},
             ))
         fig.update_layout(
             height=460,
@@ -321,9 +357,77 @@ with tab_snapshot:
             summary = _summary(view[name].dropna())
             rows.append({
                 "대상": labels.get(name, name),
-                "누적 수익률%": summary["return"],
-                "연율 변동성%": summary["vol"],
-                "최대 낙폭%": summary["mdd"],
+                "누적 수익률%": round(summary["return"], 2) if summary["return"] is not None else None,
+                "함대 대비 %p": None,
+                "연율 변동성%": round(summary["vol"], 2) if summary["vol"] is not None else None,
+                "최대 낙폭%": round(summary["mdd"], 2) if summary["mdd"] is not None else None,
                 "관측일": summary["days"],
+                "신뢰도": "기초 관찰" if summary["days"] < 63 else "3개월+" if summary["days"] < 126 else "6개월+",
             })
-        st.dataframe(rows, width="stretch", hide_index=True)
+        fleet_return = next((row["누적 수익률%"] for row in rows if row["대상"] == scope_label), None)
+        for row in rows:
+            row["함대 대비 %p"] = 0.0 if row["대상"] == scope_label else (
+                round((row["누적 수익률%"] or 0) - (fleet_return or 0), 2)
+            )
+        st.dataframe(rows, width="stretch", hide_index=True, column_config={
+            "누적 수익률%": st.column_config.NumberColumn(format="%.2f%%"),
+            "함대 대비 %p": st.column_config.NumberColumn(format="%+.2f"),
+            "연율 변동성%": st.column_config.NumberColumn(format="%.2f%%"),
+            "최대 낙폭%": st.column_config.NumberColumn(format="%.2f%%"),
+        })
+
+with tab_observation:
+    st.caption("과거 시스템의 유용한 관찰 기능을 복원했습니다. 표본 관문 전에는 전략 변경·자동 폐기의 근거로 쓰지 않습니다.")
+    try:
+        from analyzers.execution_ledger import execution_rate_summary
+        from analyzers.portfolio_risk_budget import rule_review_readiness
+        from analyzers.shadow_portfolio import compute_rule_pnl_summary, load_shadow_curves
+
+        shadow = load_shadow_curves()
+        observations = 0 if shadow is None else len(shadow)
+        st.metric("그림자 관측", f"{observations}/90일", "심사 전 최소 관찰")
+        if shadow is None or shadow.empty or len(shadow) < 2:
+            st.info("B0 무개입·B1 밴드 그림자 데이터 축적 대기 중입니다.")
+        else:
+            shadow_curve = cumulative(shadow.fillna(0.0), base=100.0)
+            fig = go.Figure()
+            names = {"B0_hold": "B0 · 무개입", "B1_band": "B1 · 밴드만"}
+            for name in shadow_curve.columns:
+                fig.add_trace(go.Scatter(
+                    x=shadow_curve.index, y=shadow_curve[name], name=names.get(name, name),
+                    mode="lines", line={"width": 2, "dash": "dot"},
+                ))
+            fig.update_layout(height=330, margin={"l": 20, "r": 20, "t": 25, "b": 20},
+                              yaxis_title="시작값 100", hovermode="x unified",
+                              legend={"orientation": "h", "y": 1.12})
+            st.plotly_chart(fig, width="stretch")
+            st.caption(f"{shadow.index.min()}~{shadow.index.max()} · {observations}관측 · 소급 재구성 없음")
+
+        rule_pnl = compute_rule_pnl_summary()
+        readiness = rule_review_readiness(rule_pnl, shadow_observations=observations)
+        with st.expander("룰 P&L·재심사 준비도", expanded=False):
+            if rule_pnl.get("available"):
+                ready_by_id = {row["rule_id"]: row for row in readiness.get("rules") or []}
+                st.dataframe([{
+                    "룰": row["label"], "에피소드": row["episodes"], "측정 완료": row["measured"],
+                    "30일 합 %p": row["sum_pnl_30"] if row["measured"] else None,
+                    "90일 합 %p": row["sum_pnl_90"] if row["measured"] else None,
+                    "표본": "충족" if row["sample_ok"] else "부족",
+                    "재심사": (ready_by_id.get(row["rule_id"]) or {}).get("state", "대기"),
+                } for row in rule_pnl["rules"]], width="stretch", hide_index=True)
+                st.caption(rule_pnl["caption"] + " · 관문 통과도 자동 유지·폐기 결론은 아닙니다.")
+            else:
+                st.info("룰 귀속 에피소드 축적 대기 중입니다.")
+
+        with st.expander("룰 발동 대비 실제 집행", expanded=False):
+            execution_rows = execution_rate_summary()
+            if execution_rows:
+                st.dataframe([{
+                    "룰": row["label"], "지시 에피소드": row["episodes"],
+                    "이행": row["executed"], "미이행 확정": row["lapsed"],
+                } for row in execution_rows], width="stretch", hide_index=True)
+                st.caption("5영업일 내 같은 방향 거래를 이행으로 보는 정보성 대조이며 수량은 검증하지 않습니다.")
+            else:
+                st.info("집행 대조 가능한 BUY/SELL 에피소드가 없습니다.")
+    except Exception as exc:
+        st.warning(f"전략 효과 관찰 데이터를 읽지 못했습니다: {exc}")

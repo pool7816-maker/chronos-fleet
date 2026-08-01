@@ -50,3 +50,16 @@ def test_signature_is_order_independent_for_overlays():
     assert state_signature(overlays=["bubble", "deep_buy"], **common) == state_signature(
         overlays=["deep_buy", "bubble"], **common
     )
+
+
+def test_registry_adds_previously_hidden_tactics_without_duplicates():
+    regime = {
+        "whipsaw": {"active": True},
+        "move_band": {"active": True},
+        "golden_signal": {"triggered": 1},
+        "factor_rotation": {"switch_needed": True},
+        "skew_brake": {"active": True},
+    }
+    assert active_overlay_ids(regime) == [
+        "whipsaw", "move_band", "golden_signal", "factor_rotation", "skew"
+    ]

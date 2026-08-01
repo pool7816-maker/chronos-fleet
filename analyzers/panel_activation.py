@@ -10,38 +10,12 @@ import hashlib
 import json
 from typing import Mapping
 
+from analyzers.tactic_registry import active_tactic_ids
+
 
 def active_overlay_ids(regime: Mapping | None) -> list[str]:
     """레짐 결과에서 현재 활성인 중첩 전술 ID를 안정된 순서로 반환한다."""
-    r = regime or {}
-    active: list[str] = []
-
-    gear = str(r.get("gear_state") or "standby").casefold()
-    if gear not in {"", "standby", "none"}:
-        active.append("deep_buy")
-    if str(r.get("vix_weather") or "").casefold() == "counterattack":
-        active.append("counterattack")
-
-    cutloss = r.get("cutloss") or {}
-    if str(cutloss.get("status") or "ok").casefold() not in {"", "ok", "normal"}:
-        active.append("cutloss")
-
-    bubble = r.get("bubble_layer1") or {}
-    if str(bubble.get("tier") or "") in {"주의", "위험", "거품정점"}:
-        active.append("bubble")
-    if bool((r.get("hourglass") or {}).get("active")):
-        active.append("hourglass")
-    if bool((r.get("vix_move_joint") or {}).get("active")):
-        active.append("vix_move")
-    if str((r.get("inflation_special") or {}).get("stage") or "off") != "off":
-        active.append("inflation")
-    if str((r.get("crisis_alpha") or {}).get("stage") or "peace") != "peace":
-        active.append("crisis_alpha")
-    if bool((r.get("tlh") or {}).get("active")) or bool(
-        (r.get("year_end_tlh") or {}).get("active")
-    ):
-        active.append("tax")
-    return active
+    return active_tactic_ids(regime)
 
 
 def default_open_panels(

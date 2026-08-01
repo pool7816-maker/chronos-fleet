@@ -96,6 +96,8 @@ def test_structure_does_not_double_count_sgov_cash_equiv():
     assert blocks == {"core": 60.0, "variable": 35.0, "satellite": 4.0, "legacy": 1.0}
     # SGOV 4%는 variable의 CASH_EQUIV 8% 안에만 들어가고 위성에는 포함되지 않는다.
     assert blocks["satellite"] == 4.0
+    assert console["execution"]["state"] == "READY"
+    assert console["strategy_horizons"]["destination"]["authority"] == "REVIEW_ONLY"
 
 
 def test_data_blocked_is_not_red_market_state():
@@ -134,3 +136,31 @@ def test_absent_strategic_asset_is_zero_when_accounting_is_valid():
     qqqm = next(row for row in console["portfolio"]["asset_bands"] if row["ticker"] == "QQQM")
     assert qqqm["current_pct"] == 0.0
     assert qqqm["status"]["code"] == "BELOW_HARD"
+
+
+def test_actual_action_keeps_legacy_authority_and_marks_candidate_conflict():
+    snapshot = _policy_snapshot()
+    console = build_operations_snapshot(
+        regime={
+            "date": "2026-08-01", "actions_usable": True,
+            "data_quality": {"level": "ok"}, "annex_d_4tier": {"tier": "Green"},
+            "gear_state": "standby", "vix_weather": "cruise",
+            "action_items": [{
+                "action": "BUY", "ticker": "RSSB", "target_pct": 20.0,
+                "reason": "legacy minimum restore",
+                "execution": {"state": "NEEDS_FUNDING_SOURCE", "required_usd": 1000,
+                              "cash_available_usd": 100, "cash_shortfall_usd": 900,
+                              "funding_options": ["NEW_CONTRIBUTION"]},
+            }],
+        },
+        policy_snapshot=snapshot,
+        migration_state={"phase": "M0_DESIGN_SHADOW"},
+        portfolio_snapshot={"found": True, "date": "2026-08-01"},
+        portfolio_status={"usable_for_actions": True, "status": "complete", "date": "2026-08-01"},
+        include_collection_health=False,
+    )
+    actual = console["strategy_horizons"]["actual"]
+    assert actual["policy_version"] == "legacy_v5"
+    assert actual["actions"][0]["execution_state"] == "NEEDS_FUNDING_SOURCE"
+    assert actual["actions"][0]["transition_alignment"]["code"] == "DIVERGENT"
+    assert console["strategy_horizons"]["conflict_count"] == 1

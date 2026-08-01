@@ -17,6 +17,7 @@ from analyzers.panel_activation import (
 from analyzers.policy_adapter import policy_bands
 from analyzers.strategy_transition import resolve_strategy_authority
 from analyzers.system_health import collect_health_findings, summarize_findings
+from analyzers.tactic_registry import tactic_states
 
 
 CORE_TICKERS = tuple(ADAPTIVE_GROWTH_POLICY["permanent_core"])
@@ -206,10 +207,77 @@ def _execution_state(regime: Mapping, portfolio_status: Mapping, authority: Mapp
     if level == "hold_new_buys":
         reasons.append(str(dq.get("label") or "신규 매수 보류"))
         return "HOLD_NEW_BUYS", reasons
-    if not authority.get("adaptive_live"):
-        reasons.append("새 정책은 전환 검토 단계이며 주문 권한이 없습니다")
-        return "REVIEW_ONLY", reasons
+    # 생산 정책의 데이터·보유 게이트와 후보 정책의 승격 권한은 별개다.
+    # 후보가 REVIEW_ONLY여도 legacy_v5 실제 지시를 검토 전용으로 오표시하지 않는다.
     return "READY", reasons
+
+
+def classify_transition_alignment(
+    action: str | None,
+    current_pct: float | None,
+    candidate_target_pct: float | None,
+    proposed_pct: float | None = None,
+) -> dict:
+    """현행 방향이 후보 전략 목표와의 거리를 줄이는지 설명한다.
+
+    실제 지시를 수정하지 않는 관찰 계층이다. 동일 목표·정보성 행동·결측은 중립으로
+    두어 후보 정책이 생산 권위를 우회하지 못하게 한다.
+    """
+    direction = str(action or "").upper()
+    current = finite_or_none(current_pct)
+    target = finite_or_none(candidate_target_pct)
+    if direction not in {"BUY", "SELL"} or current is None or target is None:
+        return {"code": "NEUTRAL", "label": "전환 중립", "reason": "비교 가능한 매매 방향 또는 목표가 없습니다."}
+    proposed = finite_or_none(proposed_pct)
+    if proposed is not None:
+        before = abs(current - target)
+        after = abs(proposed - target)
+        if after + 0.05 < before:
+            return {"code": "ALIGNED", "label": "전환 정렬", "reason": "새 전략 목표와의 거리를 줄이는 방향입니다."}
+        if after > before + 0.05:
+            return {
+                "code": "DIVERGENT", "label": "전환 비정렬",
+                "reason": "현행 정책상 방향이지만 새 전략 목표와의 거리를 늘립니다. 실행 전 전환 관점 재검토가 필요합니다.",
+            }
+    delta = target - current
+    if abs(delta) <= 0.05:
+        return {"code": "NEUTRAL", "label": "전환 중립", "reason": "이미 새 전략 목표 부근입니다."}
+    aligned = (direction == "BUY" and delta > 0) or (direction == "SELL" and delta < 0)
+    if aligned:
+        return {"code": "ALIGNED", "label": "전환 정렬", "reason": "새 전략 목표와의 거리를 줄이는 방향입니다."}
+    return {
+        "code": "DIVERGENT", "label": "전환 비정렬",
+        "reason": "현행 정책상 방향이지만 새 전략 목표와의 거리를 늘립니다. 실행 전 전환 관점 재검토가 필요합니다.",
+    }
+
+
+def _actual_action_rows(regime: Mapping, candidate_bands: list[dict]) -> list[dict]:
+    by_ticker = {str(row.get("ticker") or "").upper(): row for row in candidate_bands}
+    rows = []
+    for raw in regime.get("action_items") or []:
+        if not isinstance(raw, Mapping):
+            continue
+        ticker = str(raw.get("ticker") or "").upper()
+        band = by_ticker.get(ticker) or {}
+        execution = raw.get("execution") or {}
+        alignment = classify_transition_alignment(
+            raw.get("action"), band.get("current_pct"), band.get("target_pct"),
+            finite_or_none(raw.get("target_pct")))
+        rows.append({
+            "action": str(raw.get("action") or "INFO").upper(),
+            "ticker": ticker or "—",
+            "target_pct": finite_or_none(raw.get("target_pct")),
+            "reason": raw.get("reason") or "—",
+            "execution_state": execution.get("state") or "INFO",
+            "required_usd": finite_or_none(execution.get("required_usd")),
+            "cash_available_usd": finite_or_none(execution.get("cash_available_usd")),
+            "cash_shortfall_usd": finite_or_none(execution.get("cash_shortfall_usd")),
+            "funding_options": list(execution.get("funding_options") or []),
+            "candidate_current_pct": band.get("current_pct"),
+            "candidate_target_pct": band.get("target_pct"),
+            "transition_alignment": alignment,
+        })
+    return rows
 
 
 def build_operations_snapshot(
@@ -273,7 +341,8 @@ def build_operations_snapshot(
             "transition_plan": {},
         }
 
-    overlays = active_overlay_ids(r)
+    tactics = tactic_states(r)
+    overlays = [item["id"] for item in tactics if item["active"]]
     execution_state, execution_reasons = _execution_state(r, portfolio_status or {}, auth)
     transition = snap.get("transition_plan") or {}
     funding = transition.get("funding") or {}
@@ -317,8 +386,10 @@ def build_operations_snapshot(
     weather_detail = describe_vix_weather(
         r.get("vix"), r.get("vix_weather"), layer0_active=layer0_active)
 
+    candidate_bands = _asset_band_rows(snap)
+    actual_actions = _actual_action_rows(r, candidate_bands)
     return {
-        "schema_version": "phase41.v1",
+        "schema_version": "phase44.v1",
         "generated_at_kst": datetime.now(ZoneInfo("Asia/Seoul")).isoformat(timespec="seconds"),
         "source_as_of": {
             "market": r.get("date") or snap.get("as_of_date"),
@@ -347,15 +418,34 @@ def build_operations_snapshot(
             "reasons": execution_reasons,
             "actions_usable": r.get("actions_usable", True),
         },
+        "strategy_horizons": {
+            "actual": {
+                "policy_version": auth.get("production_policy_version", "legacy_v5"),
+                "authority": "PRODUCTION",
+                "actions": actual_actions,
+            },
+            "destination": {
+                "policy_version": auth.get("candidate_policy_version", "adaptive_growth_v1"),
+                "authority": "PRODUCTION" if auth.get("adaptive_live") else "REVIEW_ONLY",
+                "market_state": market_state,
+                "bands": candidate_bands,
+                "long_term_direction": "adaptive_growth_v1을 최종 구조로 전환",
+            },
+            "conflict_count": sum(
+                1 for item in actual_actions
+                if item["transition_alignment"]["code"] == "DIVERGENT"
+            ),
+        },
         "policy_snapshot": snap,
         "portfolio_snapshot": dict(portfolio_snapshot or {}),
         "portfolio_status": dict(portfolio_status or {}),
         "portfolio": {
             "accounting": snap.get("portfolio_accounting") or {},
             "structure_blocks": _structure_blocks(snap),
-            "asset_bands": _asset_band_rows(snap),
+            "asset_bands": candidate_bands,
             "transition": transition,
         },
+        "tactics": tactics,
         "health": {**summarize_findings(findings), "findings": findings},
         "regime": r,
         "ui": {"state_signature": signature, "default_open_panels": panels},

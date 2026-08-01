@@ -77,6 +77,7 @@ def render_authority_strip(snapshot: Mapping) -> None:
     phase = escape(str(migration.get("phase") or authority.get("phase") or "—"))
     exec_state = escape(str(execution.get("state") or "—"))
     order_text = "ON" if authority.get("orders_enabled") else "OFF"
+    order_label = "실제 주문" if authority.get("adaptive_live") else "후보 주문"
     st.markdown(
         f"""
         <div class="chronos-strip">
@@ -84,7 +85,7 @@ def render_authority_strip(snapshot: Mapping) -> None:
           <span class="chronos-badge">새 정책 {candidate}</span>
           <span class="chronos-badge">단계 {phase}</span>
           <span class="chronos-badge">실행 {exec_state}</span>
-          <span class="chronos-badge">주문 {order_text}</span>
+          <span class="chronos-badge">{order_label} {order_text}</span>
         </div>
         """,
         unsafe_allow_html=True,

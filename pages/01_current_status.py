@@ -146,49 +146,23 @@ def _load_etf_rows() -> list[dict]:
 
 
 def _risk_monitor_rows(regime: dict) -> list[dict]:
-    """기존 12개 감시축을 새 전황판용 공통 행으로 정규화한다."""
-    factor = regime.get("factor_rotation") or {}
-    hourglass = regime.get("hourglass") or {}
-    whipsaw = regime.get("whipsaw") or {}
-    move = regime.get("move_band") or {}
-    inflation = regime.get("inflation_special") or {}
-    bubble = regime.get("bubble_layer1") or {}
-    tlh = regime.get("tlh") or {}
-    crisis = regime.get("crisis_alpha") or {}
-    ammo = regime.get("ammo_snapshot") or {}
-    reverse_vix = regime.get("reverse_vix") or {}
-    cutloss = regime.get("cutloss") or {}
-    skew = regime.get("skew_brake") or {}
-    active = [
-        bool(factor.get("switch_needed")),
-        bool(hourglass.get("active")),
-        bool(whipsaw.get("active") or whipsaw.get("just_triggered")),
-        move.get("band") in {"caution", "trigger", "trigger_hold", "extreme"}
-        and not bool(move.get("release")),
-        str(inflation.get("stage") or "off") != "off",
-        str(bubble.get("tier") or "") in {"주의", "위험", "거품정점"},
-        bool(tlh.get("active")),
-        str(crisis.get("stage") or "peace") != "peace",
-        bool(ammo.get("active") or ammo.get("just_created")),
-        bool(reverse_vix.get("active")),
-        str(cutloss.get("status") or "ok").casefold() not in {"ok", "normal"},
-        bool(skew.get("active")),
-    ]
-    items = [
-        ("팩터 순환", factor), ("모래시계", hourglass), ("휩소 필터", whipsaw),
-        ("MOVE 밴드", move), ("인플레 특수", inflation), ("거품 Z", bubble),
-        ("상시 TLH", tlh), ("위기 알파", crisis), ("Yellow 스냅샷", ammo),
-        ("역VIX", reverse_vix), ("QLD 컷로스", cutloss), ("SKEW 감속", skew),
-    ]
-    return [
-        {
-            "감시": name,
-            "상태": "발동" if is_active else "평시",
-            "설명": item.get("label") or item.get("reason") or "—",
-            "active": is_active,
-        }
-        for (name, item), is_active in zip(items, active)
-    ]
+    """단일 전술 레지스트리를 전황판용 공통 행으로 정규화한다."""
+    from analyzers.tactic_registry import tactic_states
+
+    rows = []
+    for item in tactic_states(regime):
+        evidence = item["evidence"]
+        detail = next(
+            (str(evidence.get(key)) for key in ("label", "reason", "status", "stage", "tier")
+             if evidence.get(key) not in (None, "")),
+            "현재 격발 근거 없음",
+        )
+        rows.append({
+            "감시": item["label"], "분류": item["category"],
+            "상태": "발동" if item["active"] else "평시",
+            "설명": detail, "active": item["active"],
+        })
+    return rows
 
 
 inject_console_css()

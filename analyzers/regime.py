@@ -3452,7 +3452,7 @@ def _judge_annex_d_4tier(layer0_active: int, layer1_active: int,
 
     🟢 Green:  L0 비활성 AND L1 점수 0
     🟡 Amber:  L0 활성 AND L1 점수 0 (조기경보 — 매수 감속만, 매도 X)
-    🟠 Orange: L0 활성 AND L1 점수 1 (or L1 점수 == 2 단독)
+    🟠 Orange: L0 활성 AND L1 점수 1
     🔴 Red:    L1 점수 ≥ 2 OR Layer 2(가격) 깨짐 (전시)
     """
     if layer1_score >= 2 or price_layer_breached:

@@ -41,10 +41,31 @@ def available_periods(n_days: int) -> list[str]:
 
 def slice_period(frame: pd.DataFrame, period: str) -> pd.DataFrame:
     """거래일 기준 기간 창을 적용한다. 알 수 없는 기간은 명시적으로 거부한다."""
+    if period == "올해":
+        if frame.empty:
+            return frame
+        end = pd.Timestamp(frame.index.max())
+        return frame.loc[pd.Timestamp(year=end.year, month=1, day=1):]
     if period not in PERIOD_WINDOWS:
         raise ValueError(f"unknown performance period: {period}")
     days = PERIOD_WINDOWS[period]
     return frame.tail(days) if days is not None else frame
+
+
+def long_period_start(label: str, coverage_start: date, coverage_end: date) -> date:
+    """거래원장 빠른 기간 선택을 실제 가용 범위 안의 시작일로 변환한다."""
+    end = pd.Timestamp(coverage_end)
+    candidates = {
+        "전략 시작": pd.Timestamp("2025-11-01"),
+        "올해": pd.Timestamp(year=end.year, month=1, day=1),
+        "3개월": end - pd.DateOffset(months=3),
+        "6개월": end - pd.DateOffset(months=6),
+        "1년": end - pd.DateOffset(years=1),
+        "전체 원장": pd.Timestamp(coverage_start),
+    }
+    if label not in candidates:
+        raise ValueError(f"unknown long performance period: {label}")
+    return max(pd.Timestamp(coverage_start), candidates[label]).date()
 
 
 def load_fleet_returns(

@@ -5607,6 +5607,36 @@ venv\Scripts\python.exe -X utf8 health_check.py
   `docs/PHASE43_HISTORY_BENCHMARK_CLARITY.md`. Python 201파일 compile,
   pytest **915 passed / 17 deselected**.
 
+## §67. Phase 44 — 실제 운용·새 전략 목적지 분리 (2026-08-02)
+
+- 생산 권위 `legacy_v5`와 장기 목적지 `adaptive_growth_v1`을 공통 읽기 모델에서
+  분리했다. 오늘의 실제 action_items와 집행 게이트를 먼저 표시하고, 후보 구조와
+  밴드는 전환 나침반으로 별도 표시한다. 후보는 계속
+  `M0_DESIGN_SHADOW / REVIEW_ONLY / orders OFF`다.
+- 현행 BUY/SELL 목표가 후보 목표와의 거리를 줄이는지 `전환 정렬/중립/비정렬`로
+  분류한다. 현재 RSSB 20% 복원은 후보 목표 15%에서 멀어지는 비정렬이며,
+  현금 부족 `NEEDS_FUNDING_SOURCE`도 함께 표시한다. 이 관찰은 현행 지시를
+  자동 변경하지 않는다.
+- 실제 데이터·보유 기본 게이트는 `READY`, 후보 권한은 `REVIEW_ONLY`로 분리했다.
+  후보 미승격 때문에 현행 생산 지시 전체가 검토 전용처럼 보이던 혼선을 제거했다.
+- 영구 코어는 현재 막대+후보 목표점, 상태 가변부는 현재/Green/Amber/Orange/Red의
+  QLD·QQQM·CASH_EQUIV 35% 누적 막대로 재구성했다. 후보 밴드 상세는 이탈 중심으로
+  접고, CASH_EQUIV는 중립 목표 추적을 유지한다.
+- 전술 목록을 17개 단일 레지스트리로 통합해 현재 전황의 12개 감시와 전략 화면의
+  9개 오버레이 드리프트를 제거했다. 활성 전술은 위에서 자동 펼치고 비활성 전술은
+  발동·해제·영향을 포함한 접힌 도감으로 제공한다.
+- Annex D 화면 근거를 실행 코드와 일치시켰다. Orange는 L0 활성+L1 1점, Red는
+  L1 2점 이상 또는 가격층 훼손이다.
+- 성과 양쪽 탭에 기간 선택을 추가하고 동일 구간 중복을 막았다. 함대 대비 %p,
+  관측일, 표본 신뢰도, 지표 최소일 관문을 표시하며 SPY/QQQ/NTSX/RPAR 역할을
+  복원했다. B0/B1 그림자·룰 P&L·집행률·재심사 준비도는 별도 관찰 탭으로 복원했다.
+- ASK는 후보 승격 전 `① 현재 실제 판단 ② 새 전략 전환 방향 ③ 충돌·다음 승인`으로
+  답하고 후보를 주문으로 제시하지 않는다. 승격 계약이 모두 충족되면 실제 판단의
+  권위만 adaptive로 자동 전환한다.
+- 전략 비중·임계·격발·자동 주문·DB schema 변경 0. 상세
+  `docs/PHASE44_STRATEGY_DESTINATION_UI.md`. Python **203파일 compile**,
+  pytest **919 passed / 17 deselected**.
+
 ---
 *이 문서를 새 대화창에 첨부하면 바로 이어서 작업할 수 있습니다.*
 *GitHub: https://github.com/pool7816-maker/chronos-fleet*
