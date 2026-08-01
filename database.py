@@ -2681,9 +2681,26 @@ def persist_strategy_shadow(snapshot: dict) -> bool:
             existing_evidence = json.loads(existing[1]) if existing and existing[1] else {}
         except (TypeError, json.JSONDecodeError):
             existing_evidence = {}
-        state_evidence = dict(existing_evidence)
-        state_evidence["operational_readiness"] = readiness
-        state_evidence["transition_plan"] = snapshot.get("transition_plan") or {}
+        # Phase 38의 evidence_json은 readiness 객체 자체였다. Phase 40부터는
+        # 운영 진단과 승격 증거를 분리하며, 과거 failed_checks/ready_now를
+        # 최상위에 남겨 최신 진단과 모순되게 보이지 않도록 정규화한다.
+        promotion_evidence = existing_evidence.get("promotion_evidence")
+        if not isinstance(promotion_evidence, dict):
+            reserved = {"operational_readiness", "transition_plan"}
+            legacy_readiness_keys = set(readiness) | {
+                "automatic_phase_advance", "cash_equiv_weight_pct", "checks",
+                "failed_checks", "market_state", "qld_effective_hard_cap_pct",
+                "qqqm_transition_floor_pct", "ready_now", "satellite_weight_pct",
+            }
+            promotion_evidence = {
+                key: value for key, value in existing_evidence.items()
+                if key not in reserved and key not in legacy_readiness_keys
+            }
+        state_evidence = {
+            "promotion_evidence": promotion_evidence,
+            "operational_readiness": readiness,
+            "transition_plan": snapshot.get("transition_plan") or {},
+        }
         evidence_json = json.dumps(
             state_evidence, ensure_ascii=False, sort_keys=True)
         stored_snapshot = dict(snapshot)

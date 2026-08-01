@@ -54,4 +54,4 @@ ASK는 고정 문구가 아니라 매 질문 시 최신 정책 스냅샷과 migr
 ## 검증
 
 - Python 185파일 compile
-- pytest `-m "not live_api"`: **881 passed / 17 deselected**
+- pytest `-m "not live_api"`: **882 passed / 17 deselected**

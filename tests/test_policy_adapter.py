@@ -331,6 +331,30 @@ def test_daily_shadow_write_preserves_separately_approved_migration_state(temp_d
     assert state["structure_ready"] == 1
 
 
+def test_shadow_write_normalizes_legacy_evidence_without_losing_promotion(temp_db):
+    snap = build_shadow_policy_snapshot(
+        as_of_date="2026-08-01", market_state="Green",
+        weights_pct={"RSSB": 15}, total_value_usd=100_000,
+        data_quality_level="ok", holdings_reconciled=True,
+        cash_reconciled=True, settlement_reconciled=True,
+    )
+    persist_strategy_shadow(snap)
+    with temp_db.conn() as con:
+        con.execute(
+            "UPDATE strategy_migration_state SET evidence_json=? "
+            "WHERE policy_version='adaptive_growth_v1'",
+            ('{"ready_now": false, "failed_checks": ["stale"], '
+             '"promotion_evidence": {"target_band_replay": true}}',),
+        )
+
+    persist_strategy_shadow(snap)
+    evidence = load_strategy_migration_state()["evidence"]
+    assert set(evidence) == {
+        "promotion_evidence", "operational_readiness", "transition_plan"}
+    assert evidence["promotion_evidence"] == {"target_band_replay": True}
+    assert "failed_checks" not in evidence
+
+
 def test_broker_cash_reconciliation_is_atomic_and_complete(temp_db):
     assert save_strategy_cash_reconciliation(
         "2026-08-01", cash_usd=100.0, cash_krw=260_000.0,

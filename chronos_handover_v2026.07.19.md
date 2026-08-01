@@ -5532,7 +5532,7 @@ venv\Scripts\python.exe -X utf8 health_check.py
   fail-closed한다.
 - 남은 사용자 입력은 최신 권위 포트폴리오 날짜 기준 브로커 USD 현금·KRW 현금·
   결제완료 USD다. 다음 정기 수집이 전환안을 재계산하지만 실매매는 하지 않는다.
-- 검증: Python **185파일 compile**, pytest **881 passed / 17 deselected**.
+- 검증: Python **185파일 compile**, pytest **882 passed / 17 deselected**.
 - 상세: `docs/PHASE40_ADAPTIVE_TRANSITION_CONTROL.md`
 
 ---
