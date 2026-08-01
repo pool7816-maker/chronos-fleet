@@ -33,6 +33,7 @@
 > v2026.07.29b (2026-07-29): **Phase 35 집행 가능성·포트폴리오 위험예산.** RSSB BUY가 데이터 blocked·현금 0.3% 상태에서도 방향 지시로 남던 실사용 격차를 방향/집행 2층으로 분리. 데이터·권위 보유·자금 출처 미확인 시 준비 버튼 잠금, 신규 적립/짝매도/다음 적립 대기 중 사령관 지정. 주식β·총노출·팩터기여 위험예산 그림자와 룰 재심사 90관측+5건 관문, §0 역할 생존/실패 티커 교체 예외를 추가. 개인 한도는 `None`, 자동 주문·비중·밴드·격발 변경 0. Python 175파일 compile + pytest **813 passed / 17 deselected**. 상세 §59.
 > v2026.08.01 (2026-08-01): **Phase 38 adaptive_growth_v1 M0 재설계.** 잘못 지정된 이전 문서 기반 Phase 37을 역커밋하고 `업데이트 예정 방법론.txt` 2,648줄/SHA를 새 단일 원천으로 전수 검토. `legacy_v5` 생산은 유지하고 새 목표·밴드·CASH_EQUIV 단일 풀·구조 준비조건을 `adaptive_shadow` 독립 어댑터와 migration 4 원장에만 기록한다. 주문 권한·자동 단계 승격·생산 비중 변경 0. 상세 §61과 `docs/PHASE38_ADAPTIVE_GROWTH_MIGRATION.md`.
 > v2026.08.01b (2026-08-01): **Phase 39 생산 안전·M0 회계 강건화.** Type 2/3·§4-2·§4-3·골든 행동 연결과 방어 우선순위 교차가드, 경계 컷로스 25/15·중복 SELL 정정, ASK 전략/음수현금 게이트와 SGOV 파킹, 브로커 현금 3종 원자 대사·현금 포함 동일 분모·상태 보존, 대시보드/ASK/health M0 가시성을 적용했다. 생산 `legacy_v5`, adaptive 주문·자동 승격 0. Python 184파일 compile + pytest **873 passed / 17 deselected**. 상세 §62.
+> v2026.08.01c (2026-08-01): **Phase 41 운용 콘솔·적응형 포트폴리오 UI.** 현재 전황과 전략·전술을 분리하고 명시적 메뉴, 영구 코어·상태 가변부·위성·구체제 잔여 구조, 자산별 soft/hard 밴드, 기존 12개 리스크 감시, 구조화 시스템 상태·안전 복구를 구현했다. 전략·격발·주문 권한·DB schema 변경 0, adaptive는 `M0_DESIGN_SHADOW / REVIEW_ONLY / orders OFF`. Python 200파일 compile + pytest **901 passed / 17 deselected**. 상세 §64와 `docs/PHASE41_OPERATIONS_CONSOLE_DESIGN.md`.
 > 마지막 업데이트: 2026-08-01
 
 
@@ -5536,6 +5537,27 @@ venv\Scripts\python.exe -X utf8 health_check.py
   결제완료 USD다. 다음 정기 수집이 전환안을 재계산하지만 실매매는 하지 않는다.
 - 검증: Python **185파일 compile**, pytest **882 passed / 17 deselected**.
 - 상세: `docs/PHASE40_ADAPTIVE_TRANSITION_CONTROL.md`
+
+## §64. Phase 41 — 운용 콘솔·적응형 포트폴리오 UI (2026-08-01)
+
+- `st.navigation` 기반 왼쪽 메뉴를 오늘의 운용·실행/기록·분석/연구·시스템으로
+  재편하고, 현재 전황·전략/전술·포트폴리오·시스템 상태/복구를 독립시켰다.
+- 현재 전황은 Green/Amber/Orange/Red, 경제 4분면, 기상/VIX, QQQ MDD,
+  딥바이·위기·중첩 전술과 기존 12개 리스크 감시를 상태 전용으로 표시한다.
+  매매 목표·자금 부족·전환 행동은 전략·전술과 포트폴리오에서만 보여준다.
+- 포트폴리오는 실제 보유를 영구 코어 60%·상태 가변부 35%·위성 0~5%·
+  구체제 잔여로 분해하고, RSSB/EDV/KMLM/RSSY/GDE/AVUV/QLD/QQQM/CASH_EQUIV의
+  현재·목표·soft/hard·실효 상한과 이탈 상태를 같은 공통 읽기 모델로 계산한다.
+- 시스템 상태·복구는 데이터 신선도/lineage, 권위 포트폴리오, 정책 스냅샷,
+  수집 결과를 WARN/LIMIT/BLOCKED/INTEGRITY와 영향 범위·복구 경로로 정규화한다.
+  화면 로드 쓰기·DDL·수집·백필·네트워크는 0이며, 수집 버튼만 지정 writer와
+  살아 있는 lease를 검사한 뒤 사용자가 명시적으로 눌렀을 때 작동한다.
+- 2026-08-01 실데이터 스모크: Q1 인플레 호황·Green, 구조 합계 100%,
+  `legacy_v5` 생산 / `adaptive_growth_v1` 후보 / `REVIEW_ONLY` / 주문 OFF 확인.
+  Streamlit 5개 핵심 화면 예외 0, Python 200파일 compile,
+  pytest **901 passed / 17 deselected**.
+- 전략 상수·격발·주문 권한·DB schema 변경 0. 상세 설계·구현 결과는
+  `docs/PHASE41_OPERATIONS_CONSOLE_DESIGN.md`.
 
 ---
 *이 문서를 새 대화창에 첨부하면 바로 이어서 작업할 수 있습니다.*

@@ -22,7 +22,7 @@ from datetime import date, timedelta
 from database import get_connection
 from config import PORTFOLIO_TICKERS, BENCHMARKS
 
-st.title("🧪 백테스트")
+st.title("🧪 백테스트 연구실")
 
 tab1, tab2, tab3 = st.tabs([
     "📊 전략 백테스트",

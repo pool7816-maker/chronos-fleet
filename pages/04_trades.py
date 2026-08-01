@@ -39,7 +39,7 @@ from config import PORTFOLIO_TICKERS, TAX_RATE, TAX_DEDUCTION
 # 관련 상수(BROADCAST_*, VERDICT_*, KIP_TAGS) 와 trade_journal/broadcast_log
 # 테이블 보장 로직 모두 제거. 매매 입력 & 포트폴리오 현황 두 탭만 유지.
 
-st.title("📅 매매 달력")
+st.title("🧾 거래·현금 기록")
 
 # Phase 31-D: 페이지 rerun에서 DDL 금지. schema는 읽기 전용으로 확인한다.
 from schema_migrations import inspect_schema

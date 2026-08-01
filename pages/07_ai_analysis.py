@@ -25,7 +25,7 @@ from datetime import date, timedelta
 from database import (get_connection, get_anthropic_key,
                       get_gemini_key, get_openai_key)
 
-st.title("🤖 AI 분석 + 정보 장교실")
+st.title("🔬 AI 정밀 분석")
 
 # ── API 키 확인 ───────────────────────────────
 ANTHROPIC_API_KEY = get_anthropic_key()

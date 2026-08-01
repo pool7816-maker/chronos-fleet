@@ -194,7 +194,7 @@ def _render_dday_caption(last_input_date, next_release_date, cycle_days, label):
 # 페이지 헤더
 # ══════════════════════════════════════════════════════════════════════
 
-st.title("✏️ 수동 입력 허브")
+st.title("🔧 입력·대사 센터")
 st.caption("자동 수집이 안 되는 지표만 수동 입력. 자동 수집 지표는 상단 패널 참조.")
 
 st.markdown("---")

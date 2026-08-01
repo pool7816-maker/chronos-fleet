@@ -24,7 +24,7 @@ from datetime import date, timedelta
 from database import get_connection
 from config import VIX_WEATHER, MOVE_THRESHOLDS, SKEW_BRAKE, HY_THRESHOLDS, SAHM_THRESHOLDS, MACRO_THRESHOLDS, SENTIMENT_THRESHOLDS, BUFFER_INDICATORS
 
-st.title("📅 과거 기록")
+st.title("📈 시장·전략 이력")
 
 tab1, tab2, tab3, tab4 = st.tabs([
     "📈 지표 트렌드",

@@ -51,8 +51,7 @@ from analyzers.execution_planner import (
 from config import ORDER_PLANNER as _ORDER_PLANNER
 
 
-st.set_page_config(page_title="AI 참모", page_icon="💬", layout="wide")
-st.title("💬 AI 참모 — 사령관 직속 자유 질문")
+st.title("💬 AI 상담")
 st.caption(
     "시스템 데이터 + 사령관 작성 일지를 모두 알고 있는 AI 에게 자유롭게 질문하세요. "
     "Multi-turn 대화 지원 (이전 맥락 유지)."

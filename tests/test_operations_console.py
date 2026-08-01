@@ -1,0 +1,116 @@
+from copy import deepcopy
+
+from analyzers.operations_console import band_position, build_operations_snapshot
+from config import ADAPTIVE_GROWTH_POLICY
+
+
+def _policy_snapshot():
+    bands = deepcopy(ADAPTIVE_GROWTH_POLICY["permanent_core"])
+    bands.update(deepcopy(ADAPTIVE_GROWTH_POLICY["growth_by_state"]["Green"]))
+    weights = {
+        "RSSB": 15.0, "EDV": 7.5, "KMLM": 7.5, "RSSY": 10.0,
+        "GDE": 10.0, "AVUV": 10.0, "QLD": 25.0, "QQQM": 2.0,
+        "SGOV": 4.0, "CTA": 1.0, "NVDA": 4.0,
+    }
+    return {
+        "as_of_date": "2026-08-01",
+        "policy_version": "adaptive_growth_v1",
+        "live_policy_version": "legacy_v5",
+        "mode": "adaptive_shadow",
+        "migration_phase": "M0_DESIGN_SHADOW",
+        "market_state": "Green",
+        "data_quality_level": "ok",
+        "bands": bands,
+        "qld_effective_cap": {
+            "cap": 0.35, "controlling_rule": "state", "candidates": {"state": 0.35}
+        },
+        "structure_readiness": {
+            "cash_equiv_weight_pct": 8.0,
+            "satellite_weight_pct": 4.0,
+            "failed_checks": ["qqqm_at_or_above_state_transition_floor"],
+        },
+        "portfolio_accounting": {
+            "valid": True, "total_value_usd": 100_000.0,
+            "weights_pct": weights, "market_values_usd": {},
+            "settled_cash_available_usd": 100.0,
+        },
+        "transition_plan": {
+            "state": "REVIEW_ONLY", "actions": [], "action_count": 0,
+            "funding": {"state": "NEEDS_FUNDING_SOURCE"},
+        },
+        "orders_enabled": False,
+        "orders": [],
+    }
+
+
+def test_band_position_uses_per_asset_thresholds():
+    band = {"hard_floor": 0.10, "soft_min": 0.11, "target": 0.15,
+            "soft_max": 0.19, "hard_cap": 0.20}
+    assert band_position(9.9, band)["code"] == "BELOW_HARD"
+    assert band_position(10.5, band)["code"] == "BELOW_SOFT"
+    assert band_position(15.2, band)["code"] == "IN_BAND"
+    assert band_position(19.5, band)["code"] == "ABOVE_SOFT"
+    assert band_position(20.1, band)["code"] == "ABOVE_HARD"
+
+
+def test_effective_cap_can_tighten_qld_band():
+    band = {"hard_floor": 0.15, "soft_min": 0.20, "target": 0.25,
+            "soft_max": 0.30, "hard_cap": 0.35}
+    assert band_position(28.0, band, effective_hard_cap_pct=27.5)["code"] == "ABOVE_HARD"
+
+
+def test_structure_does_not_double_count_sgov_cash_equiv():
+    console = build_operations_snapshot(
+        regime={
+            "date": "2026-08-01", "actions_usable": True,
+            "data_quality": {"level": "ok"}, "annex_d_4tier": {"tier": "Green"},
+            "gear_state": "standby", "vix_weather": "cruise",
+        },
+        policy_snapshot=_policy_snapshot(),
+        migration_state={"phase": "M0_DESIGN_SHADOW"},
+        portfolio_snapshot={"found": True, "date": "2026-08-01"},
+        portfolio_status={"usable_for_actions": True, "status": "complete", "date": "2026-08-01"},
+        include_collection_health=False,
+    )
+    blocks = {item["id"]: item["current_pct"] for item in console["portfolio"]["structure_blocks"]}
+    assert blocks == {"core": 60.0, "variable": 35.0, "satellite": 4.0, "legacy": 1.0}
+    # SGOV 4%는 variable의 CASH_EQUIV 8% 안에만 들어가고 위성에는 포함되지 않는다.
+    assert blocks["satellite"] == 4.0
+
+
+def test_data_blocked_is_not_red_market_state():
+    console = build_operations_snapshot(
+        regime={
+            "date": "2026-08-01", "actions_usable": True,
+            "data_quality": {"level": "blocked", "label": "VIX stale"},
+            "annex_d_4tier": {"tier": "Green"},
+            "gear_state": "standby", "vix_weather": "cruise",
+        },
+        policy_snapshot=_policy_snapshot(),
+        migration_state={"phase": "M0_DESIGN_SHADOW"},
+        portfolio_snapshot={"found": True, "date": "2026-08-01"},
+        portfolio_status={"usable_for_actions": True, "status": "complete", "date": "2026-08-01"},
+        include_collection_health=False,
+    )
+    assert console["market_context"]["market_state"] == "Green"
+    assert console["execution"]["state"] == "BLOCKED_DATA"
+
+
+def test_absent_strategic_asset_is_zero_when_accounting_is_valid():
+    snapshot = _policy_snapshot()
+    snapshot["portfolio_accounting"]["weights_pct"].pop("QQQM")
+    console = build_operations_snapshot(
+        regime={
+            "date": "2026-08-01", "actions_usable": True,
+            "data_quality": {"level": "ok"}, "annex_d_4tier": {"tier": "Green"},
+            "gear_state": "standby", "vix_weather": "cruise",
+        },
+        policy_snapshot=snapshot,
+        migration_state={"phase": "M0_DESIGN_SHADOW"},
+        portfolio_snapshot={"found": True, "date": "2026-08-01"},
+        portfolio_status={"usable_for_actions": True, "status": "complete", "date": "2026-08-01"},
+        include_collection_health=False,
+    )
+    qqqm = next(row for row in console["portfolio"]["asset_bands"] if row["ticker"] == "QQQM")
+    assert qqqm["current_pct"] == 0.0
+    assert qqqm["status"]["code"] == "BELOW_HARD"

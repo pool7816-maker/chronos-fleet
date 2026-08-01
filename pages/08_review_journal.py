@@ -34,9 +34,7 @@ from analyzers.snapshot_engine import (
 )
 
 
-st.set_page_config(page_title="투자일지 & 리뷰결산", page_icon="📓",
-                   layout="wide")
-st.title("📓 투자 일지 & 📊 리뷰 결산")
+st.title("📓 투자 일지·리뷰")
 
 
 # ──────────────────────────────────────────────────────────────────────

@@ -1,0 +1,297 @@
+"""Phase 41 운용 콘솔 공통 읽기 모델."""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Mapping
+from zoneinfo import ZoneInfo
+
+from config import ADAPTIVE_GROWTH_POLICY, LIVE_STRATEGY_POLICY
+from numeric_utils import finite_or_none
+
+from analyzers.panel_activation import (
+    active_overlay_ids,
+    default_open_panels,
+    state_signature,
+)
+from analyzers.policy_adapter import policy_bands
+from analyzers.strategy_transition import resolve_strategy_authority
+from analyzers.system_health import collect_health_findings, summarize_findings
+
+
+CORE_TICKERS = tuple(ADAPTIVE_GROWTH_POLICY["permanent_core"])
+VARIABLE_TICKERS = ("QLD", "QQQM")
+LEGACY_TICKERS = ("CTA", "QUAL")
+NON_SATELLITE = set(CORE_TICKERS) | set(VARIABLE_TICKERS) | {
+    "SGOV", "CASH", "CASH_EQUIV", *LEGACY_TICKERS,
+}
+
+
+def band_position(
+    current_pct: float | None,
+    band: Mapping | None,
+    *,
+    effective_hard_cap_pct: float | None = None,
+) -> dict:
+    """현재 비중을 자산별 soft/hard 밴드의 행동 어휘로 변환한다."""
+    value = finite_or_none(current_pct)
+    b = band or {}
+    if value is None:
+        return {"code": "NO_DATA", "label": "데이터 부족", "severity": "WARN"}
+
+    def pct(key: str) -> float | None:
+        parsed = finite_or_none(b.get(key))
+        return float(parsed) * 100.0 if parsed is not None else None
+
+    floor, soft_min, soft_max, cap = (
+        pct("hard_floor"), pct("soft_min"), pct("soft_max"), pct("hard_cap")
+    )
+    if effective_hard_cap_pct is not None:
+        cap = min(cap, effective_hard_cap_pct) if cap is not None else effective_hard_cap_pct
+    if floor is not None and value < floor:
+        return {"code": "BELOW_HARD", "label": "긴급 복원", "severity": "BLOCKED"}
+    if soft_min is not None and value < soft_min:
+        return {"code": "BELOW_SOFT", "label": "복원 우선", "severity": "LIMIT"}
+    if cap is not None and value > cap:
+        return {"code": "ABOVE_HARD", "label": "감축 검토", "severity": "BLOCKED"}
+    if soft_max is not None and value > soft_max:
+        return {"code": "ABOVE_SOFT", "label": "신규 매수 중지", "severity": "LIMIT"}
+    return {"code": "IN_BAND", "label": "정상 유지", "severity": "OK"}
+
+
+def _asset_band_rows(policy_snapshot: Mapping | None) -> list[dict]:
+    snap = policy_snapshot or {}
+    bands = snap.get("bands") or {}
+    accounting = snap.get("portfolio_accounting") or {}
+    weights = accounting.get("weights_pct") or {}
+    accounting_valid = bool(accounting.get("valid"))
+    readiness = snap.get("structure_readiness") or {}
+    qld_effective = finite_or_none((snap.get("qld_effective_cap") or {}).get("cap"))
+    qld_effective_pct = qld_effective * 100.0 if qld_effective is not None else None
+    rows = []
+    for ticker in (*CORE_TICKERS, *VARIABLE_TICKERS, "CASH_EQUIV"):
+        band = dict(bands.get(ticker) or {})
+        current = (
+            finite_or_none(readiness.get("cash_equiv_weight_pct"))
+            if ticker == "CASH_EQUIV"
+            else (
+                finite_or_none(weights.get(ticker))
+                if ticker in weights else (0.0 if accounting_valid else None)
+            )
+        )
+        effective = qld_effective_pct if ticker == "QLD" else None
+        verdict = band_position(current, band, effective_hard_cap_pct=effective)
+        rows.append({
+            "ticker": ticker,
+            "block": "영구 코어" if ticker in CORE_TICKERS else "상태 가변부",
+            "current_pct": current,
+            "target_pct": (finite_or_none(band.get("target")) or 0.0) * 100.0,
+            "soft_min_pct": (
+                finite_or_none(band.get("soft_min")) * 100.0
+                if finite_or_none(band.get("soft_min")) is not None else None
+            ),
+            "soft_max_pct": (
+                finite_or_none(band.get("soft_max")) * 100.0
+                if finite_or_none(band.get("soft_max")) is not None else None
+            ),
+            "hard_floor_pct": (
+                finite_or_none(band.get("hard_floor")) * 100.0
+                if finite_or_none(band.get("hard_floor")) is not None else None
+            ),
+            "hard_cap_pct": (
+                finite_or_none(band.get("hard_cap")) * 100.0
+                if finite_or_none(band.get("hard_cap")) is not None else None
+            ),
+            "effective_hard_cap_pct": effective,
+            "status": verdict,
+        })
+    return rows
+
+
+def _structure_blocks(policy_snapshot: Mapping | None) -> list[dict]:
+    snap = policy_snapshot or {}
+    accounting = snap.get("portfolio_accounting") or {}
+    weights = {
+        str(key).upper(): float(finite_or_none(value) or 0.0)
+        for key, value in (accounting.get("weights_pct") or {}).items()
+    }
+    readiness = snap.get("structure_readiness") or {}
+    cash_equiv = float(finite_or_none(readiness.get("cash_equiv_weight_pct")) or 0.0)
+    core = sum(weights.get(ticker, 0.0) for ticker in CORE_TICKERS)
+    variable = sum(weights.get(ticker, 0.0) for ticker in VARIABLE_TICKERS) + cash_equiv
+    legacy = sum(weights.get(ticker, 0.0) for ticker in LEGACY_TICKERS)
+    satellite = finite_or_none(readiness.get("satellite_weight_pct"))
+    if satellite is None:
+        satellite = sum(value for ticker, value in weights.items() if ticker not in NON_SATELLITE)
+    return [
+        {"id": "core", "label": "영구 코어", "current_pct": core, "target": "60%"},
+        {"id": "variable", "label": "상태 가변부", "current_pct": variable, "target": "35%"},
+        {"id": "satellite", "label": "위성", "current_pct": satellite, "target": "0~5%"},
+        {"id": "legacy", "label": "구체제 잔여", "current_pct": legacy, "target": "0%"},
+    ]
+
+
+def _execution_state(regime: Mapping, portfolio_status: Mapping, authority: Mapping) -> tuple[str, list[str]]:
+    reasons: list[str] = []
+    if regime.get("actions_usable") is False:
+        reasons.append("행동 영향 판정기 실패")
+        return "BLOCKED_DATA", reasons
+    dq = regime.get("data_quality") or {}
+    level = str(dq.get("level") or "unknown").casefold()
+    if level in {"blocked", "unknown", "missing", "error", ""}:
+        reasons.append(str(dq.get("label") or "핵심 데이터 신뢰도 부족"))
+        return "BLOCKED_DATA", reasons
+    if not portfolio_status.get("usable_for_actions"):
+        reasons.append(str(portfolio_status.get("reason") or "포트폴리오 스냅샷 사용 불가"))
+        return "BLOCKED_PORTFOLIO", reasons
+    if level == "hold_new_buys":
+        reasons.append(str(dq.get("label") or "신규 매수 보류"))
+        return "HOLD_NEW_BUYS", reasons
+    if not authority.get("adaptive_live"):
+        reasons.append("새 정책은 전환 검토 단계이며 주문 권한이 없습니다")
+        return "REVIEW_ONLY", reasons
+    return "READY", reasons
+
+
+def build_operations_snapshot(
+    *,
+    regime: Mapping | None = None,
+    quadrant_snapshot: Mapping | None = None,
+    policy_snapshot: Mapping | None = None,
+    migration_state: Mapping | None = None,
+    portfolio_snapshot: Mapping | None = None,
+    portfolio_status: Mapping | None = None,
+    include_collection_health: bool = True,
+) -> dict:
+    """주입 인자가 없을 때만 최신 정본을 읽어 공통 화면 스냅샷을 만든다."""
+    live_read = regime is None
+    if live_read:
+        from analyzers.regime import evaluate_regime
+        regime = evaluate_regime()
+    if quadrant_snapshot is None and live_read:
+        try:
+            from analyzers.period_analytics import get_quadrant_snapshot
+            quadrant_snapshot = get_quadrant_snapshot(period_label="현재")
+        except Exception:
+            quadrant_snapshot = None
+    if policy_snapshot is None:
+        from database import load_latest_strategy_policy_snapshot
+        policy_snapshot = load_latest_strategy_policy_snapshot()
+    if migration_state is None:
+        from database import load_strategy_migration_state
+        migration_state = load_strategy_migration_state()
+    if portfolio_snapshot is None:
+        from database import load_authoritative_portfolio_snapshot
+        portfolio_snapshot = load_authoritative_portfolio_snapshot()
+    if portfolio_status is None:
+        from analyzers.regime import holdings_snapshot_status
+        portfolio_status = holdings_snapshot_status()
+
+    r = dict(regime or {})
+    snap = dict(policy_snapshot or {})
+    migration = dict(migration_state or {})
+    auth = resolve_strategy_authority(snap, migration)
+    market_state = str(
+        snap.get("market_state")
+        or (r.get("annex_d_4tier") or {}).get("tier")
+        or "Unknown"
+    )
+    if market_state == "yellow":
+        market_state = "Amber"
+    elif market_state == "yellow_deep":
+        market_state = "Orange"
+    market_state = market_state.title() if market_state.casefold() in {
+        "green", "amber", "orange", "red"
+    } else market_state
+
+    if not snap and market_state in {"Green", "Amber", "Orange", "Red"}:
+        snap = {
+            "as_of_date": r.get("date"),
+            "market_state": market_state,
+            "bands": policy_bands(market_state),
+            "portfolio_accounting": {"valid": False, "weights_pct": {}},
+            "structure_readiness": {},
+            "transition_plan": {},
+        }
+
+    overlays = active_overlay_ids(r)
+    execution_state, execution_reasons = _execution_state(r, portfolio_status or {}, auth)
+    transition = snap.get("transition_plan") or {}
+    funding = transition.get("funding") or {}
+    phase = str(migration.get("phase") or snap.get("migration_phase") or "M0_DESIGN_SHADOW")
+    panels = default_open_panels(
+        market_state=market_state,
+        overlays=overlays,
+        execution_state=execution_state,
+        migration_phase=phase,
+        transition_state=transition.get("state"),
+        funding_state=funding.get("state"),
+    )
+    findings = collect_health_findings(
+        regime=r,
+        portfolio_status=portfolio_status,
+        policy_snapshot=policy_snapshot,
+        authority=auth,
+        include_collection=include_collection_health,
+    )
+    signature = state_signature(
+        as_of_date=snap.get("as_of_date") or r.get("date"),
+        market_state=market_state,
+        overlays=overlays,
+        execution_state=execution_state,
+        production_policy_version=auth.get(
+            "production_policy_version", LIVE_STRATEGY_POLICY["policy_version"]
+        ),
+        migration_phase=phase,
+        funding_state=funding.get("state"),
+    )
+    quadrant_snapshot = dict(quadrant_snapshot or r.get("quadrant_snapshot") or {})
+    quadrant = (
+        quadrant_snapshot.get("quadrant_label")
+        or quadrant_snapshot.get("quadrant")
+        or r.get("quadrant_label")
+        or r.get("quadrant")
+        or "—"
+    )
+
+    return {
+        "schema_version": "phase41.v1",
+        "generated_at_kst": datetime.now(ZoneInfo("Asia/Seoul")).isoformat(timespec="seconds"),
+        "source_as_of": {
+            "market": r.get("date") or snap.get("as_of_date"),
+            "portfolio": (portfolio_snapshot or {}).get("date"),
+            "policy": snap.get("as_of_date"),
+        },
+        "authority": auth,
+        "migration_state": migration,
+        "market_context": {
+            "economic_quadrant": quadrant,
+            "market_state": market_state,
+            "label": r.get("label") or "상태 정보 없음",
+            "active_rule": r.get("active_rule") or "—",
+            "macro_light": r.get("macro_light"),
+            "vix_weather": r.get("vix_weather"),
+            "qqq_mdd": r.get("qqq_mdd"),
+            "vix": r.get("vix"),
+            "gear_state": r.get("gear_state") or "standby",
+            "crisis_type": (r.get("crisis_scenario") or {}).get("type") or "평시",
+            "active_overlays": overlays,
+        },
+        "execution": {
+            "state": execution_state,
+            "reasons": execution_reasons,
+            "actions_usable": r.get("actions_usable", True),
+        },
+        "policy_snapshot": snap,
+        "portfolio_snapshot": dict(portfolio_snapshot or {}),
+        "portfolio_status": dict(portfolio_status or {}),
+        "portfolio": {
+            "accounting": snap.get("portfolio_accounting") or {},
+            "structure_blocks": _structure_blocks(snap),
+            "asset_bands": _asset_band_rows(snap),
+            "transition": transition,
+        },
+        "health": {**summarize_findings(findings), "findings": findings},
+        "regime": r,
+        "ui": {"state_signature": signature, "default_open_panels": panels},
+    }
