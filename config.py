@@ -264,10 +264,6 @@ RULE_TAXONOMY = {
     "GEAR_MAIN2":     "§2-D 본대 2차 격발",
     "BAND_REBALANCE": "§2-C #2 평시 밴드 복귀 (§4순위)",
     "VIX_STORM":      "§3-A VIX 태풍 신규 매수 중지 (정보성)",
-    "SKEW_DIVERGENCE":"§4-2 SKEW 다이버전스 (QLD 중단·적립 감속)",
-    "VIX_MOVE_JOINT": "§4-3 VIX+MOVE 동시 방어 (QLD 축소·SGOV 파킹)",
-    "CRISIS_TYPE3_HOLD": "Crisis Type 3 위험자산 매수 보류",
-    "CRISIS_GOLDEN":  "위기 알파 골든 시그널 (SGOV 풀 50%→QLD)",
 }
 
 # ──────────────────────────────────────────────

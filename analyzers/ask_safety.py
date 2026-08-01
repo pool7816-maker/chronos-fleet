@@ -72,63 +72,24 @@ def plan_markdown(plan: dict) -> str:
 
 def blocked_trade_reply(plan: dict) -> str:
     """차단된 주문 질문은 외부 AI를 호출하지 않고 결정론적으로 종결."""
-    state = plan.get("state")
-    if state == "BLOCKED_STRATEGY":
-        recovery = (
-            "현재 전략 해제 조건이 충족되어 action_items가 갱신되기 전에는 "
-            "위험자산 신규 주문 수량을 만들지 않습니다. SGOV 파킹 또는 명시된 "
-            "매도 지시만 별도로 검토합니다."
-        )
-    elif state == "BLOCKED_SNAPSHOT":
-        recovery = (
-            "권위 보유 스냅샷을 다시 발행하기 전에는 주문 수량을 만들지 않습니다."
-        )
-    elif state == "BLOCKED_JUDGE":
-        recovery = (
-            "실패한 판정이 정상화되어 action_items가 다시 발행되기 전에는 주문 "
-            "수량을 만들지 않습니다."
-        )
-    else:
-        recovery = (
-            "신뢰도 게이트가 해제되기 전에는 주문 수량을 만들지 않습니다. 다음 "
-            "수집에서 critical 지표가 정상화되면 같은 질문을 자동 갱신된 기준으로 "
-            "다시 계산합니다."
-        )
     return (
         plan_markdown(plan)
-        + "\n\n방향 신호와 주문 가능성은 별개입니다. " + recovery
+        + "\n\n방향 신호는 유지되지만 신뢰도 게이트가 해제되기 전에는 "
+          "신규 주문 수량을 만들지 않습니다. 다음 수집에서 critical 지표와 "
+          "권위 보유 스냅샷이 정상화되면 같은 질문을 자동 갱신된 기준으로 "
+          "다시 계산합니다."
     )
 
 
 def apply_global_trade_guard(reply: str, planning_context: dict | None) -> str:
-    """일반 질문에서도 데이터·전략 차단을 집행 지시로 오인하지 않게 고정."""
+    """일반 질문에서도 blocked 상태의 AI 문장을 집행 지시로 오인하지 않게 고정."""
     dq = (planning_context or {}).get("data_quality") or {}
-    if dq.get("level") == "blocked":
-        return (
-            "🚫 **시스템 강제 결론: 데이터 신뢰도 차단 중 — 신규 매수·매도 집행 보류**\n\n"
-            f"{dq.get('label') or 'critical 데이터 stale'}\n\n"
-            "아래 AI 설명은 분석 참고일 뿐이며, 매수를 암시하는 문장이 있더라도 "
-            "현재 집행 권한은 없습니다.\n\n---\n\n"
-            + str(reply)
-        )
-    controls = (planning_context or {}).get("strategy_controls") or {}
-    if controls.get("block_all_risk_buys"):
-        reasons = "; ".join(controls.get("reasons") or [])
-        return (
-            "🚫 **시스템 강제 결론: 현행 전략상 위험자산 신규 매수 보류**\n\n"
-            f"{reasons or '전략 방어 게이트 활성'}\n\n"
-            "매도·SGOV 파킹은 현재 action_items와 로컬 계산 결과에 한해 검토할 수 "
-            "있습니다. 아래 AI 설명은 분석 참고이며 신규 매수 권한이 아닙니다."
-            "\n\n---\n\n" + str(reply)
-        )
-    blocked_tickers = controls.get("blocked_buy_tickers") or []
-    if blocked_tickers:
-        reasons = "; ".join(controls.get("reasons") or [])
-        tickers = ", ".join(str(t) for t in blocked_tickers)
-        return (
-            f"⚠️ **시스템 전략 제한: {tickers} 신규 매수 보류**\n\n"
-            f"{reasons or '종목별 전략 게이트 활성'}\n\n"
-            "아래 AI 설명은 분석 참고이며 해당 종목의 신규 매수 권한이 아닙니다."
-            "\n\n---\n\n" + str(reply)
-        )
-    return reply
+    if dq.get("level") != "blocked":
+        return reply
+    return (
+        "🚫 **시스템 강제 결론: 데이터 신뢰도 차단 중 — 신규 매수·매도 집행 보류**\n\n"
+        f"{dq.get('label') or 'critical 데이터 stale'}\n\n"
+        "아래 AI 설명은 분석 참고일 뿐이며, 매수를 암시하는 문장이 있더라도 "
+        "현재 집행 권한은 없습니다.\n\n---\n\n"
+        + str(reply)
+    )

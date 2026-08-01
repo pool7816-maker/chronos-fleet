@@ -31,8 +31,7 @@
 > v2026.07.28 (2026-07-28): **GitHub 병렬 이력 통합·연구 TODO 종결.** 원격 위기유형(CNC) 연구와 로컬 Phase 31·32를 선형 통합. CNC 실측은 직교율 86.3%였으나 2022 DoD가 실패해 사전 AND 기준상 카드·격발 승격을 기각하고 순수 연구 코드로만 보존. 중복 섹션 번호를 §54/§55로 정리. **Python 163파일 compile + pytest 750 passed / 17 deselected.**
 > v2026.07.29 (2026-07-29): **Phase 33 DHH 반증 + Phase 34 전 자산 역할 감사.** DHH는 OOS 커버리지·증분가치 관문 실패로 승격 기각(EDV 자산 실패 아님). ARA는 역할 충실도/증분가치/중복성을 분리해 QLD·AVUV·SGOV `ROLE_OK`, KMLM·CTA `NOT_REDUNDANT`(위기 역할 표본 부족), RSSB·RSSY·GDE `PRELIMINARY`를 확정. 연구 증거 계약을 인수인계·AI 다이제스트에 반영했으며 **비중·밴드·격발 변경 0**. Python 171파일 compile + pytest **804 passed / 17 deselected**. 상세 §57~§58.
 > v2026.07.29b (2026-07-29): **Phase 35 집행 가능성·포트폴리오 위험예산.** RSSB BUY가 데이터 blocked·현금 0.3% 상태에서도 방향 지시로 남던 실사용 격차를 방향/집행 2층으로 분리. 데이터·권위 보유·자금 출처 미확인 시 준비 버튼 잠금, 신규 적립/짝매도/다음 적립 대기 중 사령관 지정. 주식β·총노출·팩터기여 위험예산 그림자와 룰 재심사 90관측+5건 관문, §0 역할 생존/실패 티커 교체 예외를 추가. 개인 한도는 `None`, 자동 주문·비중·밴드·격발 변경 0. Python 175파일 compile + pytest **813 passed / 17 deselected**. 상세 §59.
-> v2026.08.01 (2026-08-01): **Phase 37 방법론 마이그레이션 전수 감사.** `투자_방법론_버전_업데이트.txt` 157행/SHA를 고정하고 Phase 12/13의 config·판정·action·ASK·운영 데이터·테스트를 전수 대조. 기존 임계·비중은 유지하고 Type3/Type2/§4-2/§4-3/골든/guarded 25·15 컷로스의 집행 배선을 복구했다. 원백테 폴더 부재와 장기 데이터 주장 불일치는 legacy evidence로 격리. DB migration·자동 주문 0. Python 182파일 compile + pytest **848 passed / 17 deselected**. 상세 §61과 `docs/PHASE37_STRATEGY_MIGRATION_AUDIT.md`.
-> 마지막 업데이트: 2026-08-01
+> 마지막 업데이트: 2026-07-29
 
 
 ---
@@ -80,12 +79,6 @@
 53. [Phase 32 — 데이터 lineage·수집 상태 정직화](#53-phase-32--데이터-lineage수집-상태-정직화-v20260727)
 54. [AI 참모 — 모델 최신화·추론·웹 검색](#54-ai-참모--모델-최신화--추론-제어--웹-검색-20260719-후반)
 55. [위기 유형 CNC 연구와 최종 기각](#55-phase31--코요리-kip-e16-a-제3축-위기-유형cnc-20260725)
-56. [로컬·GitHub·Google Drive 3자 정본 계약](#56-로컬githubgoogle-drive-3자-정본-계약-20260728)
-57. [Phase 33 — EDV Duration Hedge Health 반증](#57-phase-33--edv-duration-hedge-health-반증-20260728)
-58. [Phase 34 — Asset Role Audit 전 자산 감사](#58-phase-34--asset-role-audit-전-자산-감사-20260729)
-59. [Phase 35 — 집행 가능성·포트폴리오 위험예산](#59-phase-35--집행-가능성포트폴리오-위험예산-20260729)
-60. [Phase 36 — ASK 집행 계산기·데이터 차단 복구](#60-phase-36--ask-집행-계산기데이터-차단-복구-20260729)
-61. [Phase 37 — 방법론 마이그레이션 전수 감사](#61-phase-37--방법론-마이그레이션-전수-감사-20260801)
 
 ---
 
@@ -5408,55 +5401,6 @@ venv\Scripts\python.exe -X utf8 health_check.py
 - 검증: DB 없는 조건 표적 3종 통과, Python 180파일 compile,
   pytest **833 passed / 17 deselected**.
 
-## §61. Phase 37 — 방법론 마이그레이션 전수 감사 (2026-08-01)
-
-### 61.1 원문 전체 확인과 판정
-
-- 원문 `G:\내 드라이브\투자_방법론_버전_업데이트.txt` 157행 전체 확인.
-- SHA-256 `218FFD47677CF892D2E325F1DDD0F9488BF30895A0CE27C196E35412FA68A033`.
-- 원문은 새 미적용 전략이 아니라 v2026.05.01/22/26/27의 Phase 12~13
-  마이그레이션 이력이다. config·판정·화면·AI 컨텍스트 대부분은 이미 존재한다.
-- 따라서 임계값·70/30·자산 비중을 다시 변경하지 않고 집행 배선만 복구했다.
-
-### 61.2 복구한 집행 공백
-
-- `analyzers/strategy_controls.py`를 순수 정책 합성 단일 공급원으로 추가.
-- Type 3는 -30% 해제 전 모든 위험자산 BUY를 제거하고 월 적립을 SGOV 100%
-  파킹한다. 매도 지시는 유지한다.
-- Type 2는 GLD/TLT/EDV 중 실제 보유한 후보를 우선 매도 대상으로 구체화하고,
-  QQQ 선발대 집행 후 Green+SMA20 회복이면 본대 1차의 3일 대기를 단축한다.
-- §4-2는 QLD 신규 BUY를 차단하고 적립 50%를 SGOV에 파킹하며 QLD 1차
-  컷로스 추세선을 SMA20으로 강화한다.
-- §4-3은 신규 전환일에만 QLD 현 비중 50% 축소 지시를 1회 만들고, 유지 상태의
-  반복 반감을 막는다. 월 적립은 SGOV에 파킹하며 MDD 전시 우선순위에 양보한다.
-- 골든 시그널은 일반 QQQ/QLD BUY를 제거하고 SGOV 통합 풀 50%→QLD 지시로
-  대체한다.
-- guarded 컷로스 25/15가 action/dashboard/ASK에서 30/20으로 덮이던 소비처를
-  판정값 기준으로 통일했다.
-- ASK에 `BLOCKED_STRATEGY`를 추가해 거래 질문과 일반 AI 답변 모두 전략 차단을
-  상위 강제 결론으로 유지한다.
-
-### 61.3 증거 한계
-
-- 원문 출처 `whipsaw_validation/`, `whipsaw_validation_v3/`와 원시 입력
-  manifest가 저장소·Drive에서 발견되지 않아 보고서 성과 숫자는 독립 재현할
-  수 없다. 기존 승인값은 유지하되 숫자는 `legacy evidence`로 분류한다.
-- 원문 “Layer 0 네 지표 모두 FRED·2000년 이전 확보 가능”은 실제 원천과
-  불일치한다. Indeed 지표는 2020년, Cboe VIX3M은 2009년부터이며 VIX3M은
-  FRED 계열이 아니다. 30년 결과에는 미기재 proxy/부분기간 정의가 필요하다.
-- Bubble rotation 부호·부분 5년 창은 기존 GAS 호환 보정 사양이므로 원근거
-  없이 변경하지 않았다.
-- 상세 조항 매트릭스·원천 링크·롤백은
-  `docs/PHASE37_STRATEGY_MIGRATION_AUDIT.md`가 정본이다.
-
-### 61.4 운영 영향
-
-- DB schema/migration, 자동 주문, 자동 입금, 자동 짝매도는 없다.
-- 월 적립은 데이터/보유/판정 게이트 → 전략 파킹 → Step 0→Step 1 70/30 순서다.
-- VIX+MOVE 50% 축소는 신규 전환 1회만이며, SGOV 가격이 없어 파킹 정수 수량을
-  확정하지 못하면 `REVIEW_REQUIRED_PARKING`으로 정직하게 남긴다.
-- 검증: Python 182파일 compile + pytest **848 passed / 17 deselected**.
-
 ---
 *이 문서를 새 대화창에 첨부하면 바로 이어서 작업할 수 있습니다.*
 *GitHub: https://github.com/pool7816-maker/chronos-fleet*
@@ -5507,5 +5451,3 @@ venv\Scripts\python.exe -X utf8 health_check.py
 *v2026.07.29b — §59 추가: Phase 35 방향/집행 가능성 분리(데이터·권위·자금 출처 게이트) + 위험예산 그림자 + 룰 재심사 90관측·5건 + 역할 생존/실패 티커 교체 예외. 자동 주문·비중·밴드·격발 변경 0.*
 
 *v2026.07.29c — §60 추가: Phase 36 ASK 결정론적 가상주문·월 적립 계산(데이터·권위·자금·비용·상한 게이트, 환율·정수수량·사후비중) + BLOCKED_DATA AI 강제 보류 + 컨텍스트 자동 갱신·다중 턴 이력 복구 + MOVE/VIX3M 1행 최신가 폐기 오류 수정·observation_date 신선도 정본화. 자동 주문 0.*
-
-*v2026.08.01 — §61 추가: Phase 37 방법론 마이그레이션 원문 157행 전수 감사 + Type3/Type2/§4-2/§4-3/골든/guarded 컷로스 action·ASK 배선 복구. 임계·비중·DB migration·자동 주문 변경 0. 원백테 부재는 legacy evidence로 격리.*

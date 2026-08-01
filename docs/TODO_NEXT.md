@@ -1,6 +1,6 @@
 # 크로노스 함대 — 남은 작업
 
-> 최종 갱신: 2026-08-01 / 통합 검증: **848 passed / 17 deselected**
+> 최종 갱신: 2026-07-29 / 통합 검증: **833 passed / 17 deselected**
 
 ## 현재 우선순위
 
@@ -18,9 +18,6 @@
    - BUY는 데이터·보유·자금 출처가 모두 확인돼야 준비 버튼 활성
 4. 선택 검증: Claude/Gemini 웹 검색을 각각 1회 실호출해 출처 각주 확인
    - 실패 시 오류가 제시하는 정확한 도구 버전만 레지스트리에서 정정
-5. 선택 증거 회수: `whipsaw_validation/`, `whipsaw_validation_v3/` 원본
-   - 미보유 시 Phase 12/13 성과 숫자는 `legacy evidence` 유지
-   - 회수 시 manifest/SHA·proxy·비용·신호 시차를 먼저 확정하고 재실행
 
 ## 완료·종결
 
@@ -43,10 +40,6 @@
   비용·자금·상한·사후 비중, 15분/원천변경 컨텍스트 자동 갱신, 다중 턴 이력 복구
   - 2026-07-29 19:33 첫 수집 완료: MOVE/VIX3M age 1, stale critical 0,
     `BLOCKED_DATA` 해제. SAHM_RULE 단일 지연으로 `degraded`(매수 차단 아님)
-- Phase 37 방법론 마이그레이션 전수 감사:
-  원문 157행/SHA 고정, Phase 12/13 기존 채택 확인, Type3·Type2·§4-2·§4-3·
-  골든·25/15 컷로스의 action/ASK 배선 복구. 임계·비중·DB migration 변경 0.
-  원백테 폴더 부재와 Layer 0 장기 데이터 주장 불일치를 증거 한계로 박제
 - GitHub Actions Linux CI 격리성 복구:
   공용 Drive DB가 없는 환경의 수집 경계 테스트 2종을 `temp_db`로 격리하고,
   유지보수 파일 목록 비교를 정렬해 Windows/Linux 순서 차이를 제거

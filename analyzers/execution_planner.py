@@ -18,7 +18,6 @@ from numeric_utils import finite_or_none
 
 BLOCKED_STATES = {
     "BLOCKED_DATA", "BLOCKED_NEW_BUY", "BLOCKED_SNAPSHOT", "BLOCKED_JUDGE",
-    "BLOCKED_STRATEGY",
 }
 
 
@@ -109,7 +108,7 @@ def _max_whole_shares(budget_usd: float, price_usd: float, cfg: dict,
     return qty
 
 
-def _gate(context: dict, action: str = "BUY", ticker: str | None = None) -> dict | None:
+def _gate(context: dict, action: str = "BUY") -> dict | None:
     status = context.get("portfolio_status") or {}
     if status and not status.get("usable_for_actions", False):
         return {"state": "BLOCKED_SNAPSHOT",
@@ -125,30 +124,6 @@ def _gate(context: dict, action: str = "BUY", ticker: str | None = None) -> dict
     if action == "BUY" and level == "hold_new_buys":
         return {"state": "BLOCKED_NEW_BUY",
                 "reason": dq.get("label") or "신규 매수 보류"}
-    if action == "BUY":
-        controls = context.get("strategy_controls") or {}
-        ticker = str(ticker or "").upper()
-        if ticker != str(controls.get("parking_ticker") or "SGOV").upper():
-            if controls.get("block_all_risk_buys"):
-                return {
-                    "state": "BLOCKED_STRATEGY",
-                    "reason": "; ".join(controls.get("reasons") or [])
-                              or "현행 전략이 위험자산 신규 매수를 보류",
-                }
-            if ticker in set(controls.get("blocked_buy_tickers") or []):
-                return {
-                    "state": "BLOCKED_STRATEGY",
-                    "reason": "; ".join(controls.get("reasons") or [])
-                              or f"현행 전략이 {ticker} 신규 매수를 보류",
-                }
-            # 평시가 아니면 action_items에 명시된 전술 BUY만 허용한다.
-            if context.get("priority") != 4:
-                allowed = set(controls.get("explicit_buy_tickers") or [])
-                if ticker not in allowed:
-                    return {
-                        "state": "BLOCKED_STRATEGY",
-                        "reason": "전시/경보에서는 현재 action_items에 명시된 매수만 계산 가능",
-                    }
     return None
 
 
@@ -192,7 +167,7 @@ def plan_order(
 ) -> dict:
     """단일 가상 주문의 정수 수량·비용·사후 비중을 계산한다."""
     action = str(action or "BUY").upper()
-    gate = _gate(context, action, ticker)
+    gate = _gate(context, action)
     if gate:
         return _blocked_result(
             gate, kind="ORDER", amount_krw=amount_krw, ticker=ticker)
@@ -355,11 +330,7 @@ def plan_contribution(
     cost_overrides: dict | None = None,
 ) -> dict:
     """§2-A Step 0 밴드 충전 → Step 1 70/30 월 적립을 정수 수량화."""
-    controls = context.get("strategy_controls") or {}
-    parking_ticker = str(controls.get("parking_ticker") or "SGOV")
-    # 전략이 위험자산을 막아도 SGOV 파킹 계산은 허용한다. 데이터·보유·판정
-    # 게이트는 동일하게 유지된다.
-    gate = _gate(context, "BUY", parking_ticker)
+    gate = _gate(context, "BUY")
     if gate:
         return _blocked_result(gate, kind="CONTRIBUTION", amount_krw=amount_krw)
     cfg = _costs(cost_overrides)
@@ -375,18 +346,13 @@ def plan_contribution(
     cash_before = float(context.get("cash_usd") or 0.0)
     total_before = float(context.get("total_value_usd") or (sum(mvs.values()) + cash_before))
     total_for_targets = total_before + contribution_usd
-    park_pct = min(1.0, max(0.0, float(controls.get("contribution_park_pct") or 0.0)))
-    park_budget = contribution_usd * park_pct
-    remaining = contribution_usd - park_budget
-    blocked_tickers = set(controls.get("blocked_buy_tickers") or [])
+    remaining = contribution_usd
     orders: list[dict] = []
 
     # Step 0: 평시 밴드 미달 자산을 목표 비중까지, 상대 부족률 큰 순서로 충전.
     deficits = []
     if context.get("priority") == 4:
         for ticker, band in (context.get("bands") or {}).items():
-            if ticker in blocked_tickers:
-                continue
             min_pct = finite_or_none(band.get("min_pct"))
             target_pct = finite_or_none(band.get("target_pct"))
             cur_mv = float(mvs.get(ticker, 0.0))
@@ -417,7 +383,6 @@ def plan_contribution(
             ranks = [x.get("ticker") for x in (split.get("rank1") or {},
                                                 split.get("rank2") or {})
                      if isinstance(x, dict) and x.get("ticker")]
-        ranks = [ticker for ticker in ranks if ticker not in blocked_tickers]
         stage_budget = remaining
         carry = 0.0
         for idx, ticker in enumerate(ranks):
@@ -449,42 +414,18 @@ def plan_contribution(
                 mvs[ticker] = mvs.get(ticker, 0.0) + order["notional_usd"]
             carry = max(0.0, requested - spent)
 
-    # 전략 파킹분은 위험자산 잔여와 섞지 않는다. SGOV 가격이 있으면 정수 수량을
-    # 계산하고, 없거나 1주 미만이면 현금으로 남겨 "파킹 미완료"를 드러낸다.
-    park_remaining = park_budget
-    if park_budget > 0:
-        park_order = _allocate(
-            parking_ticker,
-            budget_usd=park_budget,
-            notional_cap_usd=park_budget,
-            prices=prices,
-            cfg=cfg,
-            stage="STRATEGY_PARK",
-        )
-        if park_order["quantity"] > 0:
-            orders.append(park_order)
-            park_remaining -= park_order["total_cost_usd"]
-            mvs[parking_ticker] = (
-                mvs.get(parking_ticker, 0.0) + park_order["notional_usd"]
-            )
-
-    unallocated = max(0.0, remaining) + max(0.0, park_remaining)
-    cash_after = cash_before + unallocated
+    cash_after = cash_before + max(0.0, remaining)
     post_total = sum(mvs.values()) + cash_after
     for order in orders:
         order["weight_after_pct"] = round(
             mvs[order["ticker"]] / post_total * 100, 2) if post_total > 0 else None
 
-    if park_budget > 0 and not any(o.get("stage") == "STRATEGY_PARK" for o in orders):
-        state, reason = "REVIEW_REQUIRED_PARKING", (
-            f"전략상 {parking_ticker} 파킹 필요하나 가격/정수 수량 확인 불가"
-        )
-    elif not orders:
+    if not orders:
         state, reason = "NO_WHOLE_SHARE", "적립금으로 유효 후보 정수 1주를 매수할 수 없음"
     elif not cfg.get("costs_configured"):
         state, reason = "REVIEW_REQUIRED_COSTS", "증권사 수수료·환전 스프레드 미설정 — 추정 계산"
     else:
-        state, reason = "READY_PLAN", "전략 게이트→Step 0→Step 1·정수 수량·한도·비용 확인 완료"
+        state, reason = "READY_PLAN", "Step 0→Step 1·정수 수량·한도·비용 확인 완료"
     return {
         "kind": "CONTRIBUTION",
         "state": state,
@@ -502,11 +443,7 @@ def plan_contribution(
         "cash_shortfall_usd": 0.0,
         "cash_before_usd": round(cash_before, 2),
         "orders": orders,
-        "unallocated_usd": round(unallocated, 2),
-        "strategy_controls": controls,
-        "strategy_park_pct": round(park_pct, 4),
-        "strategy_park_usd": round(park_budget, 2),
-        "strategy_park_ticker": parking_ticker,
+        "unallocated_usd": round(max(0.0, remaining), 2),
         "cash_after_usd": round(cash_after, 2),
         "post_exposure": _exposure(mvs, cash_after),
         "costs_configured": bool(cfg.get("costs_configured")),
@@ -577,21 +514,11 @@ def build_planning_context(regime_result: dict) -> dict:
             "max_pct": max_dec * 100,
             "max_label": label,
         }
-    # §2-E conditional cut-loss is an action cap, not just a dashboard label.
-    # Keep ASK post-trade weight calculations on the same 30/20↔25/15 target.
-    cutloss = regime_result.get("cutloss") or {}
-    if "QLD" in bands and cutloss.get("status") in ("cutloss_1", "cutloss_2"):
-        target_key = "tier2_target" if cutloss.get("status") == "cutloss_2" else "tier1_target"
-        cut_cap = finite_or_none(cutloss.get(target_key))
-        if cut_cap is not None and cut_cap < bands["QLD"]["max_pct"]:
-            bands["QLD"]["max_pct"] = cut_cap
-            bands["QLD"]["max_label"] = f"§2-E {cutloss.get('mode', 'peacetime')} 컷로스"
     momentum_rank = [
         t for t, _ret in momentum_rows
         if (mvs.get(t, 0.0) / total * 100 if total > 0 else 0.0)
         < (bands.get(t) or {}).get("max_pct", 100.0)
     ]
-    from analyzers.strategy_controls import build_strategy_controls
     return {
         "built_at": datetime.now().astimezone().isoformat(timespec="seconds"),
         "portfolio_asof": auth.get("date"),
@@ -600,12 +527,6 @@ def build_planning_context(regime_result: dict) -> dict:
         "actions_usable": regime_result.get("actions_usable", True),
         "data_quality": regime_result.get("data_quality"),
         "priority": regime_result.get("priority"),
-        "qqq_mdd": regime_result.get("qqq_mdd"),
-        "action_items": regime_result.get("action_items") or [],
-        "crisis_scenario": regime_result.get("crisis_scenario") or {},
-        "annex_d_4tier": regime_result.get("annex_d_4tier") or {},
-        "skew_divergence": regime_result.get("skew_divergence") or {},
-        "vix_move_joint": regime_result.get("vix_move_joint") or {},
         "cash_usd": round(cash, 2),
         "total_value_usd": round(total, 2),
         "market_values": mvs,
@@ -616,5 +537,4 @@ def build_planning_context(regime_result: dict) -> dict:
         "bands": bands,
         "accumulation_split": regime_result.get("accumulation_split"),
         "momentum_rank": momentum_rank,
-        "strategy_controls": build_strategy_controls(regime_result),
     }

@@ -705,15 +705,13 @@ def _judge_move_band(move: float | None, tlt_1m: float | None,
 # ★ v4.0 신규: QLD 컷로스 상태 판정 (§2-E)
 # ──────────────────────────────────────────────
 
-def _judge_qld_cutloss(holdings: dict, cutloss_mode: str = "peacetime",
-                       skew_tightened: bool = False) -> dict:
+def _judge_qld_cutloss(holdings: dict, cutloss_mode: str = "peacetime") -> dict:
     """
     QLD 컷로스 룰 상태를 판정한다 (v2026.05.22 Phase 12-③ 조건부화).
 
     Args:
         holdings:     현재 보유 비중 dict
         cutloss_mode: 'peacetime' (30/20) / 'guarded' (25/15, Annex D Amber 이상)
-        skew_tightened: §4-2 활성 시 1차 추세선을 SMA60 대신 SMA20으로 강화
 
     Returns:
         {
@@ -752,19 +750,17 @@ def _judge_qld_cutloss(holdings: dict, cutloss_mode: str = "peacetime",
     try:
         con = get_connection()
         cur = con.execute("""
-            SELECT sma20_st, sma60_st, sma120_st FROM portfolio_etf
+            SELECT sma60_st, sma120_st FROM portfolio_etf
             WHERE ticker='QQQ'
             AND date = (SELECT MAX(date) FROM portfolio_etf WHERE ticker='QQQ')
         """)
         row = cur.fetchone()
         con.close()
-        sma20_st  = row[0] if row else ""
-        sma60_st  = row[1] if row else ""
-        sma120_st = row[2] if row else ""
+        sma60_st  = row[0] if row else ""
+        sma120_st = row[1] if row else ""
     except Exception:
-        sma20_st = sma60_st = sma120_st = ""
+        sma60_st = sma120_st = ""
 
-    sma20_broken  = "붕괴" in (sma20_st or "")
     sma60_broken  = "붕괴" in (sma60_st or "")
     sma120_broken = "붕괴" in (sma120_st or "")
 
@@ -778,15 +774,14 @@ def _judge_qld_cutloss(holdings: dict, cutloss_mode: str = "peacetime",
             "label":        f"🚨 2차 컷로스 ({mode_label}) — QQQ 120일선 붕괴 → "
                             f"QLD {qld_pct:.1f}%→{tier2_target_pct:.0f}%",
         }
-    elif (sma60_broken or (skew_tightened and sma20_broken)) and qld_pct > tier1_target_pct:
-        trigger_line = "20일선(§4-2 강화)" if skew_tightened and sma20_broken else "60일선"
+    elif sma60_broken and qld_pct > tier1_target_pct:
         return {
             "status":       "cutloss_1",
             "current_pct":  qld_pct,
             "mode":         cutloss_mode,
             "tier1_target": tier1_target_pct,
             "tier2_target": tier2_target_pct,
-            "label":        f"⚠️ 1차 컷로스 ({mode_label}) — QQQ {trigger_line} 붕괴 → "
+            "label":        f"⚠️ 1차 컷로스 ({mode_label}) — QQQ 60일선 붕괴 → "
                             f"QLD {qld_pct:.1f}%→{tier1_target_pct:.0f}%",
         }
     else:
@@ -2414,7 +2409,9 @@ def _build_action_items(priority: int, qqq_mdd: float | None,
        ("SGOV"는 매수 대상이 SGOV일 때만. "QLD" or "QQQ"는 매수 대상 명시)
     ─────────────────────────────────────────────────────────────────
     """
-    from config import PORTFOLIO_TICKERS, MDD_LEVELS, MACRO_LIGHT_RULES
+    from config import (
+        PORTFOLIO_TICKERS, MDD_LEVELS, QLD_CUTLOSS, MACRO_LIGHT_RULES
+    )
 
     items = []
     target = {p["ticker"]: p["weight"] * 100
@@ -2484,18 +2481,18 @@ def _build_action_items(priority: int, qqq_mdd: float | None,
     if cutloss["status"] == "cutloss_2":
         items.append({
             "action": "SELL", "ticker": "QLD",
-            "target_pct": cutloss["tier2_target"],
+            "target_pct": QLD_CUTLOSS["trigger_sma120"]["to_pct"],
             "current_pct": cutloss["current_pct"],
             "reason": cutloss["label"],
-            "weapon": "SGOV" if priority in (0, 1, 2) else "SPY",
+            "weapon": "QLD",
         })
     elif cutloss["status"] == "cutloss_1":
         items.append({
             "action": "SELL", "ticker": "QLD",
-            "target_pct": cutloss["tier1_target"],
+            "target_pct": QLD_CUTLOSS["trigger_sma60"]["to_pct"],
             "current_pct": cutloss["current_pct"],
             "reason": cutloss["label"],
-            "weapon": "SGOV" if priority in (0, 1, 2) else "SPY",
+            "weapon": "QLD",
         })
 
     # ── 역VIX 수확 지시 ──────────────────────────────────────────────
@@ -2982,11 +2979,21 @@ def _build_action_items(priority: int, qqq_mdd: float | None,
             # ★ QLD 특수 처리 (§2-C #1 Let Run + §2-E 이중 상한) ─────────
             if ticker == "QLD":
                 cls = (cutloss or {}).get("status", "ok")
-                # 컷로스 지시는 함수 선두에서 우선순위와 무관하게 이미 1회 생성.
-                # 여기서 다시 만들면 중복되고 guarded 25/15를 30/20으로 덮어쓴다.
-                if cls in ("cutloss_1", "cutloss_2"):
-                    continue
-                if c_pct > max_pct:
+                if cls == "cutloss_2":
+                    items.append({
+                        "action": "SELL", "ticker": "QLD",
+                        "target_pct": 20.0, "current_pct": round(c_pct, 1),
+                        "reason": "§2-E Layer 2 컷로스 2차 — QQQ 120일선 붕괴 → 20%",
+                        "weapon": "SPY",      # v2026.05.01: 시장 노출 유지
+                    })
+                elif cls == "cutloss_1":
+                    items.append({
+                        "action": "SELL", "ticker": "QLD",
+                        "target_pct": 30.0, "current_pct": round(c_pct, 1),
+                        "reason": "§2-E Layer 2 컷로스 1차 — QQQ 60일선 붕괴 → 30%",
+                        "weapon": "SPY",
+                    })
+                elif c_pct > max_pct:
                     items.append({
                         "action": "SELL", "ticker": "QLD",
                         "target_pct": max_pct, "current_pct": round(c_pct, 1),
@@ -3685,7 +3692,6 @@ def _judge_vix_move_joint(vix: float | None, move: float | None) -> dict:
 
     return {
         "active":         1 if active else 0,
-        "just_triggered": bool(active and not prev_active),
         "vix":            vix,
         "move":           move,
         "vix_settled":    vix_settled,
@@ -4330,20 +4336,16 @@ def run_regime(
     # ── ★ v4.0: SEMI 신호 판정 ─────────────────
     semi = _judge_semi_signals(vix, sahm, move, hy, qqq_above_sma60)
 
+    # ── ★ v4.0 + v2026.05.22 Phase 12-③: QLD 컷로스 (조건부 임계값) ──
+    # cutloss_mode 는 Layer 0 활성 여부에 따라 결정됨 (위에서 계산)
+    cutloss = _judge_qld_cutloss(holdings, cutloss_mode=cutloss_mode)
+
     # ── ★ v2026.05.27 Phase 13-③: §4-2 SKEW Divergence + §4-3 VIX+MOVE Joint ──
     skew_divergence = _judge_skew_divergence(skew, vix)
     vix_move_joint  = _judge_vix_move_joint(vix, move)
     # v2026.06.12: §4-3 상태 영속 — ACTIVE 전환일이 triggered_at 으로 기록되어
     # 60일 자동 만료/조기 해제의 기준점이 된다 (save=True 시에만 저장).
     hysteresis["VIX_MOVE_JOINT"] = "ACTIVE" if vix_move_joint["active"] else "INACTIVE"
-
-    # ── ★ v4.0 + Phase 12/13: QLD 컷로스 ──────────────────────────────
-    # Layer 0가 목표 비중(30/20↔25/15)을, §4-2가 1차 추세선(60d→20d)을 결정.
-    cutloss = _judge_qld_cutloss(
-        holdings,
-        cutloss_mode=cutloss_mode,
-        skew_tightened=bool(skew_divergence.get("active")),
-    )
 
     # ── ★ v2026.05.27 Phase 13-②: Crisis Type Classifier ──
     crisis_scenario = _classify_crisis_type(qqq_mdd)
@@ -4613,23 +4615,6 @@ def run_regime(
         move_band,
         inflation_special,   # v4.8 옵션 B-④
         bubble_layer1,       # v2026.05.01 옵션 C-②
-    )
-
-    # Phase 37: Phase 13 판정이 카드/AI 문구에만 머물고 실제 action_items에
-    # 연결되지 않던 공백 복구. 임계값은 바꾸지 않고 선언된 우선순위만 합성한다.
-    from analyzers.strategy_controls import apply_declared_action_overrides
-    action_items = apply_declared_action_overrides(
-        action_items,
-        priority=priority,
-        qqq_mdd=qqq_mdd,
-        holdings=holdings,
-        crisis_scenario=crisis_scenario,
-        golden_signal=golden_signal,
-        skew_divergence=skew_divergence,
-        vix_move_joint=vix_move_joint,
-        macro_light=macro_light,
-        sma20_days=sma20_days,
-        gear_state=gear_state,
     )
 
     # ── Phase A: 보유 데이터 권위/신선도 게이트 ──────────────────────────

@@ -83,7 +83,6 @@ def test_vix_move_joint_active(temp_db):
     temp_db.add_series("MOVE", [120, 118, 116, 100])
     out = regime._judge_vix_move_joint(31, 120)
     assert out["active"] == 1, out
-    assert out["just_triggered"] is True
 
 
 def test_vix_move_joint_inactive(temp_db):
@@ -99,7 +98,6 @@ def test_vix_move_joint_holds_until_release(temp_db):
     temp_db.add_series("MOVE", [112, 113, 114])   # 조기해제(<110) 아님
     out = regime._judge_vix_move_joint(27, 112)
     assert out["active"] == 1, out
-    assert out["just_triggered"] is False
     assert out["days_active"] == 10
     assert "유지 중" in out["label"]
 
@@ -218,23 +216,6 @@ def test_golden_signal_blocked_by_boundary():
                                        boundary_alert=True)
     assert out["triggered"] == 0
     assert out["blocked_by_boundary"] is True
-
-
-def test_skew_tightens_qld_cutloss_to_sma20_and_25pct(temp_db):
-    with temp_db.conn() as c:
-        c.execute(
-            "INSERT OR REPLACE INTO portfolio_etf"
-            "(date,ticker,price,sma20_st,sma60_st,sma120_st) VALUES(?,?,?,?,?,?)",
-            ("2026-08-01", "QQQ", 100.0, "🔴 붕괴", "정상", "정상"),
-        )
-    normal = regime._judge_qld_cutloss(
-        {"QLD": 40.0}, cutloss_mode="guarded", skew_tightened=False)
-    tightened = regime._judge_qld_cutloss(
-        {"QLD": 40.0}, cutloss_mode="guarded", skew_tightened=True)
-    assert normal["status"] == "ok"
-    assert tightened["status"] == "cutloss_1"
-    assert tightened["tier1_target"] == 25.0
-    assert "20일선" in tightened["label"]
 
 
 # ── v2026.06.13 버그 헌팅: 주말 복제 행 윈도우 (TLT 1M / MA5) ───────────

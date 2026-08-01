@@ -18,8 +18,7 @@ def _context(**overrides):
         "total_value_usd": 10_000.0,
         "market_values": {"QLD": 2500.0, "RSSB": 1500.0, "KMLM": 1000.0,
                           "CTA": 1000.0, "SGOV": 3000.0},
-        "prices": {"QLD": 100.0, "RSSB": 50.0, "KMLM": 40.0, "CTA": 25.0,
-                   "SGOV": 100.0},
+        "prices": {"QLD": 100.0, "RSSB": 50.0, "KMLM": 40.0, "CTA": 25.0},
         "price_asof": {"QLD": "2026-07-29", "RSSB": "2026-07-29",
                        "KMLM": "2026-07-29", "CTA": "2026-07-29"},
         "bands": {
@@ -34,7 +33,6 @@ def _context(**overrides):
             "rank2": {"ticker": "CTA", "pct": 0.3},
         },
         "momentum_rank": ["KMLM", "CTA", "QLD"],
-        "strategy_controls": {},
     }
     base.update(overrides)
     return base
@@ -133,59 +131,3 @@ def test_costs_unconfigured_keeps_plan_non_executable():
     assert out["state"] == "REVIEW_REQUIRED_COSTS"
     assert out["quantity"] > 0
     assert out["executable"] is False
-
-
-def test_type3_blocks_direct_risk_buy_but_parks_contribution():
-    controls = {
-        "block_all_risk_buys": True, "blocked_buy_tickers": [],
-        "explicit_buy_tickers": [], "contribution_park_pct": 1.0,
-        "parking_ticker": "SGOV",
-        "reasons": ["Crisis Type 3: -30% 해제 전 위험자산 매수 보류"],
-    }
-    ctx = _context(strategy_controls=controls)
-    order = plan_order(
-        ctx, ticker="QLD", amount_krw=1_000_000,
-        funding_source="NEW_CONTRIBUTION", cost_overrides=_costs())
-    contribution = plan_contribution(
-        ctx, amount_krw=1_000_000, cost_overrides=_costs())
-    assert order["state"] == "BLOCKED_STRATEGY"
-    assert contribution["state"] == "READY_PLAN"
-    assert contribution["strategy_park_pct"] == 1.0
-    assert {o["ticker"] for o in contribution["orders"]} == {"SGOV"}
-    assert {o["stage"] for o in contribution["orders"]} == {"STRATEGY_PARK"}
-
-
-def test_skew_blocks_qld_and_parks_half_of_contribution():
-    controls = {
-        "block_all_risk_buys": False, "blocked_buy_tickers": ["QLD"],
-        "explicit_buy_tickers": [], "contribution_park_pct": 0.5,
-        "parking_ticker": "SGOV", "reasons": ["§4-2 SKEW 다이버전스"],
-    }
-    ctx = _context(strategy_controls=controls)
-    blocked = plan_order(
-        ctx, ticker="QLD", amount_krw=1_000_000,
-        funding_source="NEW_CONTRIBUTION", cost_overrides=_costs())
-    contribution = plan_contribution(
-        ctx, amount_krw=1_000_000, cost_overrides=_costs())
-    assert blocked["state"] == "BLOCKED_STRATEGY"
-    assert contribution["strategy_park_pct"] == 0.5
-    assert any(o["ticker"] == "SGOV" and o["stage"] == "STRATEGY_PARK"
-               for o in contribution["orders"])
-    assert all(o["ticker"] != "QLD" for o in contribution["orders"])
-
-
-def test_alert_allows_only_explicit_tactical_buy():
-    controls = {
-        "block_all_risk_buys": False, "blocked_buy_tickers": [],
-        "explicit_buy_tickers": ["QLD"], "contribution_park_pct": 1.0,
-        "parking_ticker": "SGOV", "reasons": ["전시/경보"],
-    }
-    ctx = _context(priority=2, strategy_controls=controls)
-    allowed = plan_order(
-        ctx, ticker="QLD", amount_krw=200_000,
-        funding_source="NEW_CONTRIBUTION", cost_overrides=_costs())
-    blocked = plan_order(
-        ctx, ticker="RSSB", amount_krw=200_000,
-        funding_source="NEW_CONTRIBUTION", cost_overrides=_costs())
-    assert allowed["state"] == "READY_PLAN"
-    assert blocked["state"] == "BLOCKED_STRATEGY"
