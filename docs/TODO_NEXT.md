@@ -6,8 +6,9 @@
 
 1. Phase 38 `adaptive_growth_v1` M0 관찰
    - 현재 생산은 `legacy_v5`, 새 정책은 `M0_DESIGN_SHADOW`·주문 권한 없음
-   - migration 4 적용 뒤 다음 지정 기록자 수집에서 정책 스냅샷 생성 확인
-   - 보유·현금·결제가능액 대사 입력을 확정하기 전 STRUCTURE_READY 승격 금지
+   - migration 4와 첫 정책 스냅샷은 2026-08-01 적용·확인 완료
+   - 현재 미충족: CTA≤5%, QQQM≥8%, 현금 대사, 결제가능액 대사
+   - 위 조건과 월말 2회 연속 관문을 충족하기 전 STRUCTURE_READY 승격 금지
 2. 스마트 적립 v2 검증 기반 구축
    - 3/6/12개월 총수익률·SGOV 초과수익·63일 변동성·60일 상관의 as-of 계약
    - 최소 252영업일, 월말 가상판정 12회, no-lookahead/비용/회전율 관문
@@ -32,7 +33,8 @@
 - Phase 38 M0 기반: 잘못 지정된 이전 방법론 기반 Phase 37을 이력 보존 방식으로
   철회. 올바른 2,648줄 문서/SHA를 기준으로 `adaptive_growth_v1` 버전 상수,
   독립 policy adapter, CASH_EQUIV 단일 풀, migration 4 정책 원장,
-  수집 그림자 스냅샷, ASK 정책 권한 분리를 구현. 생산 비중·주문 변경 0
+  수집 그림자 스냅샷, ASK 정책 권한 분리를 구현. 공용 DB migration 4와 첫
+  Green/M0 스냅샷 적용 완료. 생산 비중·주문 변경 0
 
 - Phase 31 단일 권위·쓰기 경계 복구: 완료
 - Phase 31-G health 신호대잡음 정비: 완료

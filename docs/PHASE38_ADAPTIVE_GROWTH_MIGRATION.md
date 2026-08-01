@@ -110,3 +110,11 @@
 통제권을 가지며 전환을 따라잡기 위해 밀린 금액을 일괄 집행하지 않는다.
 
 검증 기준선: Python 182파일 compile, pytest `845 passed / 17 deselected`.
+
+## 8. 첫 운영 상태
+
+- 2026-08-01 공용 DB migration 4 적용·백업·4/4 compatibility 확인 완료
+- 같은 날 지정 기록자 수집으로 첫 `adaptive_growth_v1` 스냅샷 기록 완료
+- 상태: Green / M0 / adaptive_shadow / orders disabled
+- STRUCTURE_READY 미충족: CTA≤5%, QQQM≥8%, 현금 대사, 결제가능액 대사
+- readiness·momentum·execution·fully_live 플래그는 모두 0

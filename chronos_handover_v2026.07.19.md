@@ -5444,7 +5444,6 @@ venv\Scripts\python.exe -X utf8 health_check.py
 
 ### 61.4 후속 관문
 
-- migration 4 운영 적용과 첫 정책 스냅샷 확인
 - 보유·현금·결제가능액 대사 입력 확정
 - 목표/밴드 리플레이·골든 테스트·252영업일·월말 가상판정 12회
 - no-lookahead·비용·회전율·복원-only 대비 위험조정성과 검증
@@ -5452,6 +5451,19 @@ venv\Scripts\python.exe -X utf8 health_check.py
 
 위 관문 전에는 새 상태 엔진, QQQM 위기 선발대, CTA/QUAL 전환 주문,
 3/6/12개월 모멘텀, M1/M3/M4 생산 적용을 하지 않는다.
+
+### 61.5 첫 운영 적용
+
+- 공용 DB migration 4 적용 완료. 적용 전 SQLite 백업
+  `chronos_20260801_120503.db` 생성, 사후 schema 4/4 compatible 확인.
+- 2026-08-01 12:05 KST 지정 기록자 수집 성공. 최초 정책 스냅샷은
+  `legacy_v5 → adaptive_growth_v1 / adaptive_shadow / Green /
+  M0_DESIGN_SHADOW / orders_enabled=false`다.
+- CASH_EQUIV 0.3382%, 위성 4.7303%, QLD 실효 Hard Cap 35%로 계산됐다.
+- STRUCTURE_READY 미충족은 CTA 5% 초과, QQQM 8% 미달, 현금 대사 미확정,
+  결제가능액 대사 미확정 네 가지다. `structure_ready/momentum_ready/
+  execution_ready/fully_live`는 모두 0이고 자동 승격도 false다.
+- 수집은 별도 백업 `chronos_20260801_120526.db` 뒤 정상 종료했다.
 
 ---
 *이 문서를 새 대화창에 첨부하면 바로 이어서 작업할 수 있습니다.*

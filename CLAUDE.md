@@ -180,7 +180,7 @@ Co-Authored-By: Codex Opus 4.8 <noreply@anthropic.com>
 - `measure_reviews.py` — **Phase 14 일지 절단·토큰·비용 측정** (count_tokens)
 - `database.py` — 공용 DB fail-closed 해상 + secondary query_only + SQLite CRUD
 - `schema_migrations.py` / `migrate_db.py` — 명시적 version/checksum migration
-  (v3: indicator lineage + collection run/stage)
+  (v3: indicator lineage + collection run/stage, v4: adaptive 정책 원장)
 - `collect_lease.py` — 지정 기록자 + 단일 수집 lease
 - `analyzers/regime.py` — 레짐 판정·action_items 생성 (run_regime(save=True/False), evaluate_regime, _judge_*, _build_action_items)
 - `analyzers/period_analytics.py` — 4분면 좌표 + period_snapshot 일별 (Phase 8)
