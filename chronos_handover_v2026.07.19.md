@@ -5464,6 +5464,9 @@ venv\Scripts\python.exe -X utf8 health_check.py
   결제가능액 대사 미확정 네 가지다. `structure_ready/momentum_ready/
   execution_ready/fully_live`는 모두 0이고 자동 승격도 false다.
 - 수집은 별도 백업 `chronos_20260801_120526.db` 뒤 정상 종료했다.
+- 최종 health check는 **OK 107 / WARN 3 / FAIL 0**. WARN은 기존 관찰 항목인
+  GDP 나우캐스트 지연과 RSSB·KMLM 1년 상관이며 schema 4, 최근 수집,
+  lineage, writer, lease, 임계표 정합은 모두 정상이다.
 
 ---
 *이 문서를 새 대화창에 첨부하면 바로 이어서 작업할 수 있습니다.*
