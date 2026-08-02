@@ -87,6 +87,24 @@
 - 현재 시장·보유·현금 값에는 반드시 기준일을 붙인다.
 - 과거 화면 수치나 완료 당시 테스트 수를 현재값처럼 재사용하지 않는다.
 
+### 1.3 새 방법론 원천 봉인
+
+`adaptive_growth_v1`의 승인된 원천은 다음 파일 하나다.
+
+| 항목 | 봉인값 |
+|---|---|
+| 원천 | `G:\내 드라이브\업데이트 예정 방법론.txt` |
+| SHA-256 | `228614281C0E3BADA773CC06BF91A177A40F14EC108F50DAB03A47DE3E0E7CD7` |
+| 규모 | 2,648줄 · 80,989 bytes |
+| 코드 봉인 | `config.py`의 methodology source name/hash |
+
+먼저 전달됐던 `투자_방법론_버전_업데이트.txt`는 잘못된 원천이다. 이를 기준으로
+만든 Phase 37 변경·결론은 철회됐으며 현재 방법론의 보조 근거로도 사용하지 않는다.
+
+방법론 원천이 바뀌면 파일 이름만 교체하지 않는다. 새 SHA, 새 정책 버전, 기존
+스냅샷 재현 검사, 전환 영향표, 사용자 승인을 함께 남긴 뒤에만 생산 권한 승격을
+검토한다. 해시가 맞지 않거나 원천이 둘 이상이면 자동 선택하지 않고 차단한다.
+
 ---
 
 ## 2. 시스템 개요와 장기 설계 철학
@@ -652,6 +670,31 @@ venv\Scripts\python.exe -X utf8 health_check.py
 - 장기 가격 조회: 개인정보 안내 뒤 사용자 버튼에서만 외부 조회
 - 위험 일회성 도구: 기본 dry-run + `--apply` + writer/schema/backup preflight
 
+### 10.6 모듈 책임과 변경 영향
+
+| 책임 | 주 정본·모듈 | 함께 확인할 소비처 |
+|---|---|---|
+| 정책 버전·비중·밴드 | `config.py`, `analyzers/policy_adapter.py`, `analyzers/strategy_transition.py` | 전략·포트폴리오 UI, ASK, 정책 스냅샷, 전환 상태 |
+| 생산 판정·행동 | `analyzers/regime.py`, 전략 제어·집행 계획 모듈 | action log, 활성 전술, 알림, AI 컨텍스트 |
+| 운용 읽기 모델 | `analyzers/operations_console.py`, `analyzers/tactic_registry.py`, 패널 활성화/UI 모듈 | 현재 전황, 전략·전술, 포트폴리오, 시스템 상태 |
+| 수집·lineage | `collect_all.py`, `collectors/`, `database.py` | health, 신선도 게이트, 기간 문서, 전략 판정 |
+| 보유·현금·세금 | `analyzers/portfolio_state.py`, 포지션 원장·기준점·세금 모듈 | 거래 입력, 집행 가능성, 성과, ASK |
+| 성과·벤치마크 | `analyzers/performance.py`, `analyzers/snapshot_engine.py`, 성과 페이지 | 거래원장 TWR, 일별 스냅샷, 벤치마크 교집합 |
+| AI 모델·상담 | `ai_models.py`, `ai_context.py`, ASK 안전·계획 모듈, AI 페이지 | 모델 ID, 세 시간축, 데이터·현금·한도 게이트 |
+| 스키마·복구·동기화 | `schema_migrations.py`, `migrate_db.py`, `health_check.py`, `backup_db.py`, `handover_sync.py` | 공용 DB, GitHub, Drive 미러, 복구 절차 |
+
+변경 유형별 최소 영향 검사는 다음과 같다.
+
+- 정책 비중·밴드: 두 정책 버전, 합계·상하한, 전환 단계, UI, ASK, 스냅샷 replay
+- 지표·임계: 수집 source, observation date, 결측 처리, 판정 소비처, 임계 자동 문서
+- DB 컬럼·테이블: 명시 migration, checksum, writer/query-only, 백업·복원, 테스트 fixture
+- 페이지·메뉴: `app.py`, 화면 책임, 로드 무쓰기·무네트워크, 현재/목적지 시간축
+- AI 모델·프롬프트: 단일 모델 레지스트리, 공급자 호출, 세 시간축, 차단 게이트
+- 현금·거래 의미: 브로커 대사, 결제완료액, 배당·수수료·환율, TWR·세금 소비처
+
+한 파일만 고치면 끝난다고 가정하지 않는다. 위 표의 소비처를 검색하고, 수치
+정본과 설명 정본이 함께 움직였는지 회귀 테스트로 확인한다.
+
 ---
 
 ## 11. 화면 구조
@@ -1025,6 +1068,8 @@ WARN만으로 자동 매도하거나 전략을 바꾸지 않는다.
 - `docs/EMERGENCY_PROTOCOL.md`
 - `docs/PORTFOLIO_AUTHORITY_DESIGN.md`
 - `docs/STRATEGY_REVIEW_v2026.07.04.md`
+- `docs/HISTORY_INDEX.md` — 초기 기반부터 Phase 44까지 채택·기각·철회 색인
+- `docs/archive/HANDOVER_LEGACY_MANIFEST_v2026.07.19.md` — 구 전문 Git 복구 봉인
 
 ### 19.4 재개 체크리스트
 
@@ -1037,6 +1082,10 @@ WARN만으로 자동 매도하거나 전략을 바꾸지 않는다.
 5. `git status`와 현재 branch
 6. `health_check.py`
 7. 작업에 필요한 Phase 설계서
+
+Phase 1~13의 정확한 과거 문장·구조가 필요하면 역사 색인에서 범위를 확인한 뒤
+legacy 매니페스트가 봉인한 Git 객체를 읽는다. 구 문서를 현재 정본 위에 복원하거나
+구 TODO를 재실행하지 않는다.
 
 이 순서만 따르면 과거의 완료 명령이나 폐기 설계를 새 TODO로 오인하지 않는다.
 

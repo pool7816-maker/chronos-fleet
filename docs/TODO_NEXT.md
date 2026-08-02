@@ -149,8 +149,10 @@ M0/M1에서는 실주문과 연결하지 않는다.
 | Phase 38~40 | adaptive M0와 전환 제어 완료 | `docs/PHASE38_*`~`PHASE40_*` |
 | Phase 41~44 | 운용 UI·성과·두 시간축 완료 | `docs/PHASE41_*`~`PHASE44_*` |
 
-과거 Phase 1~30의 세부 완료 내역과 당시 명령은 Git 이력과 각 설계서에서 찾는다.
-이 파일에는 다시 실행해야 할 작업만 둔다.
+과거 Phase 1~13의 흐름은 `docs/HISTORY_INDEX.md`에서 먼저 찾고, 정확한 구 문장이
+필요할 때만 `docs/archive/HANDOVER_LEGACY_MANIFEST_v2026.07.19.md`가 봉인한 Git
+원문을 읽는다. Phase 14~44는 역사 색인과 각 Phase 설계서가 연결한다. 이 파일에는
+다시 실행해야 할 작업만 둔다.
 
 ## 다음 세션 시작 순서
 

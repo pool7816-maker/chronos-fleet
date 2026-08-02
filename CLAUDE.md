@@ -172,90 +172,74 @@
 - `b0fd934` Phase 12-⑧ — pages/09_ask.py 신규 💬 AI 참모 (2026-05-22)
 - `1a2fa7f` Phase 11 — 투자일지/리뷰결산 신규 페이지 (2026-05-08)
 
-## 커밋 메시지 관례 (Korean)
-```
-feat(v2026.05.08-Phase11): 투자일지/리뷰결산 신규 페이지 + 매매달력 정리
+## 커밋 메시지
 
-- pages/08_review_journal.py 신규 (📓 투자일지 + 📊 리뷰결산 두 탭)
-- analyzers/market_review_reader.py — G드라이브 멀티 PC reader
-- 04_trades 5탭 → 2탭 단순화 (-1990줄)
-- DROP TABLE: trade_journal/broadcast_log/review_settlement/prediction_verdict
+변경 목적과 범위를 짧고 사실적으로 적는다. 예:
 
-Co-Authored-By: Codex Opus 4.8 <noreply@anthropic.com>
+```text
+docs(v2026.08.02): 인수인계 연속성 색인과 복구 봉인 추가
 ```
 
-## 주요 파일
-- `config.py` — 임계값·룰 상수 (MOVE_THRESHOLDS, WHIPSAW_FILTER, SKEW_BRAKE, INFLATION_SPECIAL, BUBBLE_LAYER1)
-- `ai_models.py` — **Phase 14-⑥ AI 모델 단일 레지스트리** (AI_MODELS provider/api_id/label + Gemini 호출 헬퍼). 모델 ID 변경은 여기 한 곳만.
-- `health_check.py` — **Phase 14-③ 시스템 점검** (경로/secrets/스키마/신선도 [OK/WARN/FAIL])
-- `backup_db.py` — DB 백업 (sqlite backup API, backups/ 최근 60개 유지)
-- `measure_reviews.py` — **Phase 14 일지 절단·토큰·비용 측정** (count_tokens)
-- `database.py` — 공용 DB fail-closed 해상 + secondary query_only + SQLite CRUD
-- `schema_migrations.py` / `migrate_db.py` — 명시적 version/checksum migration
-  (v3: indicator lineage + collection run/stage, v4: adaptive 정책 원장)
-- `collect_lease.py` — 지정 기록자 + 단일 수집 lease
-- `analyzers/regime.py` — 레짐 판정·action_items 생성 (run_regime(save=True/False), evaluate_regime, _judge_*, _build_action_items)
-- `analyzers/period_analytics.py` — 4분면 좌표 + period_snapshot 일별 (Phase 8)
-- `analyzers/cycle_phase.py` — **Phase 18-③ 경기 사이클 국면 라벨러** (선행/동행/후행 3축 추세 다수결 → 회복/성장/둔화/침체. 정보성 — 매매 연결 ❌)
-- `analyzers/bubble_zscore.py` — §2-E Layer 1 거품 Composite Z-score (옵션 D)
-- `analyzers/snapshot_engine.py` — Phase 9 누적 문서 엔진 (compute_period_aggregate, build_*_document, rebuild_recent)
-- `analyzers/portfolio_state.py` — Phase 10-B 함대 일별 자동 스냅샷 (auto_snapshot_portfolio_state)
-- `analyzers/market_review_reader.py` — Phase 11 G드라이브 멀티 PC reader
-- `pages/01_dashboard.py` — 메인 전황판 UI (5탭 + 4분면 + Annex D 4단계 패널 + 선행 좌표)
-- `pages/04_trades.py` — 매매달력 (2탭: 매매 입력 + 포트폴리오 현황 + 함대 시계열)
-- `pages/07_ai_analysis.py` — AI 분석 (Opus 5/Fable 5/Gemini 3.6/ChatGPT + Layer 0/1 자동 컨텍스트, ai_models 사용)
-- `pages/08_review_journal.py` — Phase 11 (투자일지 + 리뷰결산)
-- `pages/09_ask.py` — **Phase 12-⑧ 신규 💬 AI 참모 chat-style** (multi-turn + 일지 자동 컨텍스트, _JOURNAL_CAP 전문 포함)
-- `collect_all.py` — 매일 09/15 KST 지정 기록자 수집 + lease + 3상태 stage 원장 +
-  indicator lineage + period_snapshot/portfolio_daily_state/period_document
+실제로 작업하지 않은 사람·모델을 `Co-Authored-By`로 만들지 않는다. Phase 번호는
+공식 설계 계열에 속할 때만 사용하고, 번호가 충돌하면 주제명을 함께 적는다.
 
-## DB 테이블 (활성)
-- `regime_log`, `action_log`, `hysteresis_state`, `ammo_snapshot`, `factor_position`
-- `market_indicators`, `portfolio_etf`, `qqq_sma`, `put_call_history`
-- `manual_indicators`, `portfolio_holdings`, `trades`
-- **`period_snapshot`** (일별 4분면 + 거품), **`period_document`** (주/월/분기/연간 누적 회고)
-- **`portfolio_daily_state`** (일별 함대 자동 스냅샷)
-- **`early_warning_log`** (Phase 12 — Layer 0 조기경보 일별)
-- **`scenario_log`** (Phase 13 — Crisis Type 진입/전환 이력)
-- **`indicator_meta`** (Phase 32 — 지표 source/관측일/확보시각/run/파생 입력)
-- **`collection_run`**, **`collection_stage`** (Phase 32 — 수집 실행·단계 3상태 원장)
-- **`strategy_policy_snapshot`**, **`strategy_migration_state`** (Phase 38 —
-  adaptive_growth_v1 M0 그림자 정책·전환 상태, 주문 권한 없음)
-- `external_intelligence` (미사용)
+## 현재 모듈 책임
 
-## 자산 교체 운영 절차 ⭐ (Phase 15)
-**위성 추가/교체**: 작업 0. trades 에 매매만 기록하면 매일 수집이 자동 인식
-→ yfinance 가격을 portfolio_etf 에 저장(`portfolio_state.auto_snapshot`) → 익일부터
-daily_ret·성과리포트 자동. (config 코어가 아닌 티커는 전부 위성 자동 분류.)
+- `config.py` — 현행·목적지 정책 버전, 비중·밴드, 임계·운영 상수
+- `analyzers/policy_adapter.py` / `analyzers/strategy_transition.py` —
+  `adaptive_growth_v1` 읽기 모델과 M0→M1→M2 전환 제어
+- `analyzers/regime.py` — 생산 레짐 판정과 행동 생성
+- `analyzers/operations_console.py` — 현재 생산과 장기 목적지를 합성한 운용 읽기 모델
+- `analyzers/tactic_registry.py` — 17개 전술 설명 단일 정본
+- `analyzers/portfolio_state.py`와 포지션 원장·세금 모듈 — 보유·현금·성과 입력
+- `analyzers/performance.py` / `analyzers/snapshot_engine.py` — 장기 원장·최근 스냅샷 성과
+- `ai_models.py` / `ai_context.py` / ASK 안전·계획 모듈 — 모델·컨텍스트·실행 게이트
+- `database.py` / `schema_migrations.py` / `migrate_db.py` — 공용 DB 권위와 명시 migration
+- `collect_all.py` / `collectors/` / `collect_lease.py` — 수집·lineage·단일 기록자
+- `health_check.py` / `backup_db.py` / `handover_sync.py` — 점검·복구·3자 동기화
 
-**코어 자산 교체** (예: QLD → 다른 ETF): **`config.PORTFOLIO_TICKERS` 에 한 줄 등록**이 전부.
-```python
-{"ticker": "NEW", "weight": 0.10, "min": 0.07, "max": 0.14,
- "survival": 0.05, "label_kr": "설명"},   # weight 합 = 1.0 유지
-```
-- 등록 안 하면: 코드는 안 깨지나 **위성으로 강등** → 가격·성과는 나오되 70/30 적립·밴드 등
-  **전략 로직에서 누락**. 정식 편입하려면 반드시 등록.
-- 성과 리포트(`analyzers/performance.py`)·daily_state 는 **티커 비의존**이라 코드 수정 불필요.
-- ⚠️ 미국 ETF 는 한국시간 기준 1일 지연(월요일 종가 → 화요일 새벽 반영). daily_ret=0 인
-  월/일요일은 정상 (성과리포트가 0 자동 필터). 버그 아님.
+정확한 변경 영향표는 `chronos_handover_v2026.08.02.md` §10.6을 따른다.
 
-## regime_log 신규 컬럼
-**Phase 12 (v2026.05.22)**: `layer0_score / layer1_score / light_4tier / amber_first_seen / cutloss_mode`
-**Phase 13 (v2026.05.27)**: `scenario_type / panic_release / golden_signal / skew_divergence / vix_move_joint`
+## 자산·정책 변경 계약
 
-## DROP된 테이블 (Phase 11)
-- ❌ `trade_journal` — G드라이브 시장 분석 폴더로 대체
-- ❌ `broadcast_log` — 사용자 미사용 의도
-- ❌ `review_settlement` — period_document.commander_note 로 대체
-- ❌ `prediction_verdict` — broadcast_log 종속
+위성 매매는 거래원장에 기록하면 가격·성과 계열이 자동 인식할 수 있다. 그러나
+코어 또는 상태 가변부의 정식 편입·교체는 한 줄짜리 티커 등록이 아니다. 반드시
+다음을 함께 검토한다.
+
+1. `legacy_v5` 실제 생산과 `adaptive_growth_v1` 장기 목적지 중 어느 정책을 바꾸는지
+2. 정책 버전, 목표·soft/hard 밴드, 합계와 상하한
+3. 역할 분류(영구/가변/위성/구체제)와 전환 단계
+4. 전략·포트폴리오 UI, ASK, 집행 가능성, 정책 스냅샷 소비처
+5. replay·회귀 검사와 사용자 승인
+
+새 목적지 정책은 현재 `M0_DESIGN_SHADOW / REVIEW_ONLY / orders OFF`다. 코드에
+등록됐다는 이유만으로 실제 주문 권한을 주지 않는다.
+
+## DB 계약과 역사
+
+활성 테이블·migration 정본은 현재 인수인계서 §10과 `schema_migrations.py`다.
+`trade_journal`, `broadcast_log`, `review_settlement`, `prediction_verdict`는 제거된
+레거시이며 자동 생성하지 않는다. 앱 로드에서 DB write·DDL·수집·백필·네트워크를
+발생시키지 않는다.
+
+완료·기각·철회 이력은 `docs/HISTORY_INDEX.md`에서 찾는다. Phase 1~13의 정확한
+구 문서가 필요하면 `docs/archive/HANDOVER_LEGACY_MANIFEST_v2026.07.19.md`의 Git
+복구 경로를 사용한다. 구 문서의 TODO·비중·페이지·명령은 현행 권위가 아니다.
 
 ## 페이지 구조 (사이드바 순서)
-1. `dashboard` — 5탭 (현재/주간/월간/분기/연간 + 4분면 + 누적 회고)
-2. `manual input` — 수동 입력 허브
-3. `history` — 과거 기록
-4. `trades` — 매매달력 2탭 (매매 입력 + 포트폴리오 현황 + 함대 시계열)
-5. `comparison` — 포트폴리오 vs BM
-6. `backtest` — 백테스트
-7. `ai analysis` — AI 분석 (Claude/Gemini 4모델 + fleet_state 자동 컨텍스트)
-8. **`review journal`** — Phase 11 (📓 투자일지 + 📊 리뷰결산)
-9. **`ask`** — **Phase 12-⑧ 신규 💬 AI 참모** (chat-style multi-turn + 시스템/함대/일지 자동 컨텍스트)
+
+1. 현재 전황
+2. 전략·전술
+3. 포트폴리오
+4. AI 상담
+5. 거래·현금 기록
+6. 입력·대사 센터
+7. 투자 일지·리뷰
+8. 시장·전략 이력
+9. AI 정밀 분석
+10. 백테스트 연구실
+11. 성과·벤치마크
+12. 시스템 상태·복구
+
+페이지 추가·이름 변경 시 `app.py`, 인수인계서 §11, 이 목록과 페이지 smoke test를
+함께 갱신한다.

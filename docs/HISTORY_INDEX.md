@@ -1,0 +1,333 @@
+# 크로노스 함대 — 역사·결정 색인
+
+> 목적: 현재 정본을 비대하게 만들지 않으면서 과거 설계의 채택·기각·철회와
+> 복구 경로를 한 곳에서 찾게 한다.
+>
+> 권위: 이 문서는 역사 색인이지 현재 전략의 수치 정본이 아니다. 현재 운용은
+> `chronos_handover_v2026.08.02.md`, 코드, `docs/THRESHOLDS.md`를 따른다.
+
+## 1. 상태 어휘
+
+| 상태 | 의미 |
+|---|---|
+| 생산 | 현재 판정·표시·운영에서 사용 |
+| 관찰 | 계산·기록하되 주문 권한 없음 |
+| 정보성 | 설명·연구용이며 격발과 분리 |
+| 후보 | 구현 또는 승격 전 설계 |
+| 기각 | 검증을 통과하지 못해 생산 연결 금지 |
+| 철회 | 잘못된 원천·전제 때문에 결과 전체를 권위에서 제외 |
+| 완료 | 작업은 끝났지만 현재 사용 여부는 별도 권위로 판단 |
+
+같은 Phase 번호가 서로 다른 연구에 재사용된 경우 이름까지 함께 본다. 특히
+`Phase 31 위기 성격 연구`와 `Phase 31 운영 무결성`은 별개의 계열이다.
+
+## 2. 초기 기반과 Phase 8 이전
+
+초기 v4.2~v4.8 계열은 다음 기반을 만들었다.
+
+- 시장·포트폴리오 대시보드와 수동 입력
+- Green/Amber/Orange/Red 레짐과 단계별 행동
+- 거래 기록, 보유·현금, TWR 성과, 투자 일지
+- 외부 AI 분석 컨텍스트와 API 연결
+- QQQ SMA, VIX·MOVE·SKEW·put/call, 거시·노동 지표 수집
+- 딥바이·컷로스·모래시계·버블 등 전략·전술의 초기 배선
+- 데이터 지연, 미국장 시차, 결측과 실패를 구분하려는 운영 원칙
+
+당시 전문은 현행 트리에서 제거했지만 Git에 봉인돼 있다. 문장·스키마 단위의
+복구가 필요하면 `docs/archive/HANDOVER_LEGACY_MANIFEST_v2026.07.19.md`를 따른다.
+
+## 3. Phase 8~13 — 상태·문서·AI 기반
+
+### Phase 8 — 경제 4분면과 기간 스냅샷
+
+- 성장·인플레 좌표, 일별 `period_snapshot`, 4분면 시각화 구축
+- 거품 Composite Z와 동적 밴드 표시 기반 추가
+- 상태: 생산/정보성 혼합. 현재 판정 정의는 현행 인수인계서 §5가 우선
+
+### Phase 9 — 계층적 기간 문서
+
+- 주·월·분기·연간 `period_document`와 누적 회고 엔진 구축
+- 동일 데이터를 기간별로 재해석하고 AI 컨텍스트에 공급
+- 상태: 생산 데이터 계열. 과거 UI 배치는 권위 아님
+
+### Phase 10 — 포트폴리오 일별 상태
+
+- `portfolio_daily_state`와 함대 시계열 구축
+- 보유·가격·전략 상태를 일별 스냅샷으로 고정
+- 상태: 생산 기반. 현재 권위 보유 계약은 현행 인수인계서 §8
+
+### Phase 11 — 일지·리뷰 분리
+
+- 투자 일지와 리뷰 결산을 별도 화면으로 분리
+- Google Drive 시장 분석 reader 도입
+- `trade_journal`, `broadcast_log`, `review_settlement`,
+  `prediction_verdict` 제거
+- 상태: 완료. 제거 테이블을 현재 스키마로 되살리지 않음
+
+### Phase 12 — Annex D와 AI 상담
+
+- Layer 0/1 조기경보, 4단계 신호등, ASK 대화 화면 도입
+- 컨텍스트 계층과 일지 참조를 분리
+- 상태: 생산 기반. 주문 답변의 최신 안전 계약은 Phase 36·39·40
+
+### Phase 13 — Crisis Type와 겹치는 전술
+
+- Crisis Type 분류, §4-2/§4-3, 골든 시그널, SKEW divergence 구축
+- 70/30 적립 원칙과 위기별 행동 연결
+- 상태: `legacy_v5` 생산 브리지의 일부. 장기 목적지 자체는 Phase 38 이후가 우선
+
+## 4. Phase 14~20 — 운영 경화와 가시성
+
+### Phase 14 — 운영 기반 정비
+
+- 백업, health check, 모델 레지스트리, 판정 순수함수 분리, 골든·스키마 테스트
+- 핵심 원칙: 정비가 투자 룰 판정을 몰래 바꾸지 않음
+- 문서: `docs/PHASE14_HARDENING_PLAN.md`
+- 상태: 생산 기반
+
+### Phase 15 — 성과와 위성 자산
+
+- 함대 성과 리포트, 위성 가격 자동 인식, 고용지표 보강
+- 미국 ETF의 한국시간 1일 시차와 무거래일 0수익 처리 명시
+- 문서: `docs/PHASE15_PERF_REPORT_PLAN.md`
+- 상태: 생산 기반. 성과 권위의 최신 계약은 Phase 43
+
+### Phase 16 — 스마트 적립
+
+- 모멘텀·변동성·상관관계 기반 적립 배분을 설계
+- 표본·승격 관문 부족으로 자동 주문에 연결하지 않음
+- 문서: `docs/PHASE16_SMART_ACCUMULATION_DESIGN.md`
+- 상태: 후보/관찰
+
+### Phase 17 — 대시보드 정리
+
+- 핵심 판정과 상세 거시·노동 지표를 접기 구조로 재배치
+- 판정 로직과 DB는 건드리지 않는 UI 정리
+- 문서: `docs/PHASE17_DASHBOARD_CLEANUP_DESIGN.md`
+- 상태: 완료, 이후 Phase 41~44 UI가 최신
+
+### Phase 18 — 경기 사이클 동행축
+
+- 선행·동행·후행 3축 다수결로 회복/성장/둔화/침체 라벨 제공
+- ICSA 회복 신호의 직접 격발 연결은 채택하지 않음
+- 문서: `docs/PHASE18_CYCLE_COINCIDENT_DESIGN.md`
+- 상태: 정보성
+
+### Phase 19 — 데이터 신뢰와 위험노출
+
+- 데이터 신뢰도 게이트, 실질 위험노출, 시스템 전수 감사
+- 화면의 경고와 실제 주문 제한을 분리
+- 문서: `docs/PHASE19_RISK_VISIBILITY_DESIGN.md`
+- 상태: 생산 기반
+
+### Phase 20 — 시나리오 리플레이와 신선도
+
+- Scenario Replay, 동적 노출, 관찰 로그, 데이터 신선도 4층 구축
+- 스케줄러를 앱 세션이 아닌 지속 실행 경로로 이동
+- 문서: `docs/PHASE20_SCENARIO_REPLAY_DESIGN.md`
+- 상태: 생산/연구 혼합
+
+## 5. Phase 21~30 — 지표·계좌·실사용 검증
+
+### Phase 21 — 실현 인플레 축
+
+- 인플레 축을 보강하고 시계열·임계 정합을 검증
+- 문서: `docs/PHASE21_REALIZED_INFLATION_DESIGN.md`
+- 상태: 생산 기반
+
+### Phase 22·22A — 미사용 지표와 금융스트레스
+
+- 수집만 하던 지표의 실제 소비처를 감사
+- STLFSI 기반 Systemic 확증과 노동 보조 신호는 유용성을 검토했으나 자동 격발
+  승격은 기각 또는 정보성으로 제한
+- 문서: `docs/PHASE22_UNUSED_INDICATOR_ACTIVATION_DESIGN.md`,
+  `docs/PHASE22A_SYSTEMIC_STRESS_DESIGN.md`
+- 상태: 정보성/기각
+
+### Phase 23 — 룰 귀속
+
+- B0 보유, B1 밴드, 실제 운용의 반사실 그림자 원장 구축
+- 룰별 에피소드 효과는 근사치이며 최소 관측 전 판정 금지
+- 문서: `docs/PHASE23_RULE_ATTRIBUTION_DESIGN.md`
+- 상태: 관찰
+
+### Phase 24 — 세속 약세장 리플레이
+
+- 2000~2002 S9 리플레이로 새 카트리지와 방어 규칙 검증
+- 자동 룰 추가는 기각; 모래시계 등 기존 구조의 보존 근거만 남김
+- 문서: `docs/PHASE24_SECULAR_BEAR_REPLAY_DESIGN.md`
+- 상태: 연구 완료/신규 승격 기각
+
+### Phase 25 — 가드레일 퀵윈
+
+- CI, 임계 자동 문서, 비상 프로토콜, 회귀·정합 검사를 강화
+- 문서: `docs/PHASE25_GUARDRAIL_QUICKWINS_DESIGN.md`
+- 상태: 생산 기반
+
+### Phase 26 — 계좌 분리 추적
+
+- 연금저축·IRP·ISA 분리 모델을 설계
+- 복잡성과 현재 필요를 대조해 생산 계좌 권위로 승격하지 않음
+- 문서: `docs/PHASE26_ACCOUNT_TRACKING_DESIGN.md`
+- 상태: 후보/기각
+
+### Phase 27 — 실사용 강건화
+
+- 현금, 배당, split, 휴장일, 음수 현금·미수 표시 등 현실 예외 처리
+- 문서: `docs/PHASE27_REAL_WORLD_ROBUSTNESS_DESIGN.md`
+- 상태: 생산 기반
+
+### Phase 28 — 상용 시스템 격차
+
+- 텔레그램 상태 전환, 유동성, 거래 대사, FOMC 등 실용 격차 검토
+- 비용 대비 가치가 낮거나 중복되는 제안은 기각
+- 문서: `docs/PHASE28_COMMERCIAL_GAP_DESIGN.md`
+- 상태: 선택 생산/기각 혼합
+
+### Phase 29 — 리뷰 격차
+
+- 실행 원장, 상관관계, 탄약 상태 등 분기 리뷰용 정보 보강
+- 신규 격발 룰 없이 정보성으로 제한
+- 문서: `docs/PHASE29_REVIEW_GAP_DESIGN.md`
+- 상태: 정보성
+
+### Phase 30 — 기술 신호
+
+- 거래량 robust z 등 기술 신호의 증분가치 검토
+- 전략 격발에는 연결하지 않고 보조 정보로 유지
+- 문서: `docs/PHASE30_TECHNICAL_SIGNAL_DESIGN.md`
+- 상태: 정보성
+
+## 6. Phase 31~37 — 권위 복구와 실행 안전
+
+### Phase 31 — 위기 성격 제3축 연구
+
+- 디플레/인플레 위기 성격 분류의 증분가치를 검토
+- 현행 생산 권위로 자동 승격하지 않음
+- 문서: `docs/PHASE31_CRISIS_NATURE_DESIGN.md`
+- 상태: 연구/기각
+
+### Phase 31 — 운영 무결성
+
+- 공용 DB fail-closed, 지정 기록자, 보조 PC `query_only`, 수집 lease,
+  명시 migration, UI 무쓰기 계약 확립
+- 문서: `docs/PHASE31_OPERATIONAL_INTEGRITY_DESIGN.md`
+- 상태: 생산 핵심 계약
+
+### Phase 31-G — health 신호대잡음
+
+- 절전·지연·실패를 구분하고 중복 경고를 줄임
+- 문서: `docs/PHASE31G_HEALTH_SIGNAL_AUDIT.md`
+- 상태: 생산 기반
+
+### Phase 32 — 데이터 lineage
+
+- 관측일, 확보 시각, materialization 날짜를 분리
+- 수집 run/stage를 `ok/degraded/failed`로 고정
+- 문서: `docs/PHASE32_DATA_LINEAGE_DESIGN.md`
+- 상태: 생산 핵심 계약
+
+### Phase 33 — 장기채 DHH
+
+- EDV 장기채 하방 헤지 건강도를 OOS로 검증
+- 증분효과가 승격 기준을 충족하지 않아 생산 승격 기각
+- 문서: `docs/PHASE33_DURATION_HEDGE_HEALTH_DESIGN.md`
+- 상태: 연구 완료/기각
+
+### Phase 34 — 자산 역할 감사
+
+- QLD, KMLM/CTA, SGOV 등 전체·위성·증분 역할을 감사
+- 자동 비중 변경 없이 역할과 중복을 기록
+- 문서: `docs/PHASE34_ASSET_ROLE_AUDIT_DESIGN.md`
+- 상태: 연구 완료
+
+### Phase 35 — 위험예산과 집행 가능성
+
+- 방향 신호와 실제 집행 가능성을 분리
+- 필요액·가용 현금·부족액·자금 선택지를 계산하되 자동 매도·주문 없음
+- 문서: `docs/PHASE35_PORTFOLIO_RISK_BUDGET_DESIGN.md`
+- 상태: 생산/관찰
+
+### Phase 36 — ASK 실행 계획
+
+- 가상 주문, 월 적립, 환율·정수 수량·수수료·매수 후 비중 계산
+- 데이터·현금·한도 게이트와 `BLOCKED_DATA` 신규 매수 보류를 AI 전체에 적용
+- 문서: `docs/PHASE36_ASK_EXECUTION_PLANNER_DESIGN.md`
+- 상태: 생산 안전 계약
+
+### Phase 37 — 잘못된 방법론 원천 사건
+
+- 철회된 `투자_방법론_버전_업데이트.txt`를 원천으로 한 변경은 전부 권위에서 제외
+- 이후 올바른 `업데이트 예정 방법론.txt`를 SHA로 봉인해 재설계
+- 상태: 철회. Phase 37 결론을 현재 전략 근거로 재사용 금지
+
+## 7. Phase 38~44 — 새 전략 목적지와 운용 UI
+
+### Phase 38 — `adaptive_growth_v1` M0
+
+- 올바른 2,648줄 원천을 기준으로 영구 코어·상태 가변부·위성 구조 구축
+- 기존 생산과 분리된 그림자 정책·migration 상태 추가
+- 문서: `docs/PHASE38_ADAPTIVE_GROWTH_MIGRATION.md`
+- 상태: M0 설계 그림자, 주문 권한 없음
+
+### Phase 39 — 생산 안전과 회계
+
+- Phase 37 철회 과정에서 함께 빠진 기존 생산 행동만 복구
+- 현금·배당·ASK fail-closed와 M0 회계 관문 강화
+- 문서: `docs/PHASE39_PRODUCTION_SAFETY_M0_HARDENING.md`
+- 상태: 생산 안전 계약
+
+### Phase 40 — 전환 제어
+
+- M0→M1→M2 전환 상태와 단계별 권한 라우팅 구축
+- 자동 승격·자동 주문 없이 사용자 승인과 체결 확인을 요구
+- 문서: `docs/PHASE40_ADAPTIVE_TRANSITION_CONTROL.md`
+- 상태: 생산 제어, 전략은 전환 중
+
+### Phase 41 — 운용 콘솔
+
+- 현재 상태, 전략·전술, 포트폴리오, 건강 화면을 책임별로 분리
+- 문서: `docs/PHASE41_OPERATIONS_CONSOLE_DESIGN.md`
+- 상태: 구현 완료. 세부 UI는 Phase 42~44가 최신
+
+### Phase 42 — 실사용 UI 정합
+
+- 현금 대사 UX, SAHM cadence, Claude Opus 5 모델 표기, 밴드 소수점·현금 표시 정리
+- 문서: `docs/PHASE42_OPERATIONAL_POLISH.md`
+- 상태: 생산
+
+### Phase 43 — 이력과 성과
+
+- 2024년 이후 거래원장 복구, 장기 원장과 최근 일별 스냅샷 분리
+- SPY·QQQ 외 위험균형 벤치마크와 기간 선택 정합
+- 문서: `docs/PHASE43_HISTORY_BENCHMARK_CLARITY.md`
+- 상태: 생산. 표본 교집합 한계는 화면에 명시
+
+### Phase 44 — 실제 운용과 목적지 분리
+
+- `legacy_v5` 실제 생산과 `adaptive_growth_v1` 장기 목적지를 두 시간축으로 표시
+- 영구/가변/위성 구분, 17개 전술 SSOT, 장기적으로 새 전략을 향하는 AI 답변 정렬
+- 문서: `docs/PHASE44_STRATEGY_DESTINATION_UI.md`
+- 상태: 생산 UI·M0 목적지 표시, 자동 승격 없음
+
+## 8. 주제별 빠른 탐색
+
+| 바꾸려는 것 | 먼저 볼 역사 | 현재 권위 |
+|---|---|---|
+| 전략 비중·밴드 | Phase 13, 33~40, 44 | 인수인계서 §3~7, `config.py` |
+| 시장 지표·레짐 | Phase 8, 18~22, 30~32 | 인수인계서 §5·§10, `analyzers/regime.py` |
+| 보유·현금·세금 | Phase 10, 15, 26~29, 35, 39 | 인수인계서 §8, 포트폴리오·원장 모듈 |
+| AI 상담·모델 | Phase 12, 14, 35~36, 39~42, 44 | 인수인계서 §6·§12, `ai_models.py`, `ai_context.py` |
+| 화면·성과 | Phase 15, 17, 19, 41~44 | 인수인계서 §9·§11, `app.py` |
+| DB·수집·복구 | Phase 14, 20, 25, 27~32, 39 | 인수인계서 §10·§13~14 |
+
+## 9. 이력이 문서에 없을 때
+
+1. 현재 정본과 `docs/TODO_NEXT.md`에서 현행 상태를 먼저 확인한다.
+2. 이 색인에서 관련 Phase와 상태를 찾는다.
+3. Phase 14 이후는 대응 설계서를 읽는다.
+4. Phase 1~13 또는 정확한 과거 문장이 필요하면 legacy 매니페스트의 Git 객체를
+   읽는다.
+5. 그래도 코드와 문서가 다르면 코드를 검증하고 문서 drift로 기록한다. 임의로
+   과거 계약을 되살리지 않는다.
+

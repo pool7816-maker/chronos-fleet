@@ -227,5 +227,7 @@ venv\Scripts\python.exe -X utf8 handover_sync.py --check
 - `collection_run` / `collection_stage` — 수집 실행·단계 3상태 원장
 - `config.py` — 임계값·운영 상수
 - `ai_models.py` — AI 모델 레지스트리 / `collect_all.py` — 일일 수집
+- `docs/HISTORY_INDEX.md` — 초기 기반~Phase 44의 채택·기각·철회와 근거 문서 색인
+- `docs/archive/HANDOVER_LEGACY_MANIFEST_v2026.07.19.md` — 구 인수인계서 원문 복구 봉인
 - 개발 규칙: **`CLAUDE.md`**, 전략·운용 정본:
   **`chronos_handover_v2026.08.02.md`** 참조
