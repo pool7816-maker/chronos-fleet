@@ -16,7 +16,7 @@ import subprocess
 import tempfile
 
 
-HANDOVER_FILENAME = "chronos_handover_v2026.07.19.md"
+HANDOVER_FILENAME = "chronos_handover_v2026.08.02.md"
 REMOTE_NAME = "origin"
 REMOTE_BRANCH = "master"
 TARGET_ENV = "CHRONOS_HANDOVER_MIRROR"

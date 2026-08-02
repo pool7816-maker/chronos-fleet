@@ -2,7 +2,7 @@
 
 ## 프로젝트 개요
 - Python/Streamlit 1.55 기반 투자 포트폴리오 관리 시스템
-- 방법론/인수인계: 저장소 `chronos_handover_v2026.07.19.md`
+- 방법론/인수인계: 저장소 `chronos_handover_v2026.08.02.md`
 - DB (공용): `G:\내 드라이브\chronos-fleet-db\chronos.db`
 
 ## 실행 환경
@@ -96,7 +96,8 @@
 
 4. **사용자 검증**
    - Streamlit 재시작 + 브라우저 Ctrl+Shift+R
-   - 문제 시 되돌리기: `git reset --hard <이전-master-커밋>`
+   - 문제 시 변경 범위와 Git 이력을 먼저 확인한 뒤 안전한 역커밋을 만든다.
+     사용자 변경이 있는 작업 폴더에 `git reset --hard`를 사용하지 않는다.
 
 5. **승인된 원격 배포·인계**
    - `git push origin master`

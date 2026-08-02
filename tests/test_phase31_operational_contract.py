@@ -81,7 +81,7 @@ def test_operator_docs_pin_phase31_contract():
     readme = _read("README.md")
     claude = _read("CLAUDE.md")
     emergency = _read("docs/EMERGENCY_PROTOCOL.md")
-    handover = _read("chronos_handover_v2026.07.19.md")
+    handover = _read("chronos_handover_v2026.08.02.md")
 
     for text in (readme, claude, emergency, handover):
         assert "로컬 자동 폴백" in text
@@ -92,7 +92,8 @@ def test_operator_docs_pin_phase31_contract():
     assert "CHRONOS_WRITER_HOST" in readme
     assert "페이지 단순 로드" in claude
     assert "백업본 자체를 먼저 검증" in emergency
-    assert "## 52. Phase 31" in handover
+    assert "## 10. 데이터·DB 아키텍처" in handover
+    assert "## 18. 구 인수인계서 전수 감사 처분" in handover
 
 
 def test_ci_keeps_linux_full_suite_and_windows_313_smoke():

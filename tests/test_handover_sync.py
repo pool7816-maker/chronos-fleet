@@ -28,6 +28,21 @@ def test_copy_atomic_verified_replaces_stale_mirror(tmp_path):
     assert not list(target_dir.glob(f".{HANDOVER_FILENAME}.*.tmp"))
 
 
+def test_copy_atomic_verified_creates_new_dated_mirror(tmp_path):
+    source_dir = tmp_path / "repo"
+    target_dir = tmp_path / "drive"
+    source_dir.mkdir()
+    target_dir.mkdir()
+    source = source_dir / HANDOVER_FILENAME
+    target = target_dir / HANDOVER_FILENAME
+    source.write_text("오늘 날짜 전면 재작성\n", encoding="utf-8")
+
+    result = copy_atomic_verified(source, target)
+
+    assert target.read_bytes() == source.read_bytes()
+    assert result == sha256_file(source)
+
+
 def test_copy_refuses_wrong_target_filename(tmp_path):
     source = tmp_path / HANDOVER_FILENAME
     source.write_text("source", encoding="utf-8")

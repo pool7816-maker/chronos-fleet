@@ -1,7 +1,7 @@
 # 크로노스 함대 — 에이전트 기본 계약
 
 이 저장소에서 작업하기 전 `CLAUDE.md`, 최신
-`chronos_handover_v2026.07.19.md`, `docs/TODO_NEXT.md`를 먼저 읽는다.
+`chronos_handover_v2026.08.02.md`, `docs/TODO_NEXT.md`를 먼저 읽는다.
 세부 전략·DB·운영 안전 계약은 `CLAUDE.md`와 인수인계서가 정본이다.
 
 ## 변경 작업

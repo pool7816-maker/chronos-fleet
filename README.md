@@ -146,7 +146,7 @@ venv\Scripts\python.exe -X utf8 -m pytest -q
 ### 8.1 로컬·GitHub·Google Drive 인수인계서 동기화
 
 정본은 Git으로 추적되는 로컬 `master`와 실제 GitHub `origin/master`다.
-Google Drive의 `chronos_handover_v2026.07.19.md`는 그 정본의 미러다.
+Google Drive의 `chronos_handover_v2026.08.02.md`는 그 정본의 미러다.
 
 ```bat
 :: 읽기 전용 3자 일치 검사
@@ -189,15 +189,25 @@ venv\Scripts\python.exe -X utf8 handover_sync.py --check
 **위성(개별주·소액 ETF) 추가/교체**: 할 일 없음. `04 매매` 페이지에 매매만 기록하면
 다음날부터 성과 리포트에 자동 반영 (가격·수익률 자동 수집).
 
-**코어 자산 교체** (예: QLD → 다른 ETF로 주력 변경): `config.py` 의 `PORTFOLIO_TICKERS`
-목록에 한 줄 추가/수정하면 끝. 형식:
+**코어 자산 교체**는 현재 생산 정책과 장기 목적지를 구분한다.
+
+- `legacy_v5`가 생산인 동안 `config.py`의 `PORTFOLIO_TICKERS`가 실제 목표와
+  밴드의 정본이다.
+- `adaptive_growth_v1`의 코어 변경은 `ADAPTIVE_GROWTH_POLICY`의 새 버전,
+  replay·golden tests, 그림자 관찰, 전환 계획, 사용자 승인이 필요하다.
+- 한 정책만 바꾸면 UI·ASK·전환 정렬이 어긋나므로 “한 줄 수정으로 끝”으로
+  취급하지 않는다.
+
+현행 생산 정책에 등록하는 형식:
 ```python
 {"ticker": "NEW", "weight": 0.10, "min": 0.07, "max": 0.14,
  "survival": 0.05, "label_kr": "한글 설명"},
 ```
-- `weight`(목표비중) 전체 합이 1.0(=100%) 이 되도록 맞출 것.
+- 현행 `weight` 합계는 1.0(=100%)을 유지한다.
 - **등록 안 하면** 그 자산은 "위성"으로 처리됨 → 성과는 보이지만 70/30 적립·밴드 같은
   전략 판정에선 빠짐. 주력으로 쓸 거면 반드시 등록.
+- 변경 전후 두 정책의 목적과 승격 상태를 인수인계서와 방법론 다이제스트에 함께
+  기록한다.
 - 참고: 미국장이라 한국 월요일엔 전일(금) 가격이 잡혀 그날 수익률 0 으로 보일 수 있음 →
   화요일에 정상화 (정상 동작, 성과 리포트가 자동 보정).
 
@@ -205,7 +215,10 @@ venv\Scripts\python.exe -X utf8 handover_sync.py --check
 
 ## 11. 주요 구조
 
-- `app.py` — 진입점 / `pages/01~09_*.py` — 사이드바 페이지
+- `app.py` — 진입점 / 현재 전황·전략·포트폴리오·AI·운영·연구 페이지 라우팅
+- `analyzers/operations_console.py` — 실제 생산과 장기 목적지를 합성한 읽기 모델
+- `analyzers/tactic_registry.py` — 17개 전술 설명 단일 레지스트리
+- `analyzers/policy_adapter.py` / `strategy_transition.py` — adaptive 정책·전환 계획
 - `analyzers/regime.py` — 레짐 판정 엔진 (`run_regime(save=True/False)`)
 - `database.py` — 공용 DB fail-closed 해상·보조 PC 강제 읽기 전용·CRUD
 - `schema_migrations.py` / `migrate_db.py` — 명시적 스키마 버전 관리
@@ -214,4 +227,5 @@ venv\Scripts\python.exe -X utf8 handover_sync.py --check
 - `collection_run` / `collection_stage` — 수집 실행·단계 3상태 원장
 - `config.py` — 임계값·운영 상수
 - `ai_models.py` — AI 모델 레지스트리 / `collect_all.py` — 일일 수집
-- 개발 규칙·히스토리: **`CLAUDE.md`** 참조
+- 개발 규칙: **`CLAUDE.md`**, 전략·운용 정본:
+  **`chronos_handover_v2026.08.02.md`** 참조
