@@ -3,6 +3,7 @@
 > 전면 정리: 2026-08-02
 >
 > 상세 정본: `chronos_handover_v2026.08.02.md`
+> 신전략 방법론 정본: `docs/INVESTMENT_METHODOLOGY_ADAPTIVE_GROWTH_V1.md`
 > 원칙: 완료 이력과 과거 실행 명령을 TODO로 다시 적지 않는다.
 
 ## 현재 상태

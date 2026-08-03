@@ -6,7 +6,7 @@
 >
 > 운영 데이터 기준: 2026-08-02 14:02 KST 공용 DB 읽기 전용 검산
 >
-> 문서 성격: 투자방법론, 실제 주문 권한, 데이터·DB·운영 계약을 잇는 최상위 안내서
+> 문서 성격: 상세 투자방법론과 실제 주문 권한·데이터·DB·운영 계약을 잇는 최상위 안내서
 
 이 문서는 이전 인수인계서에 새 기록을 덧붙인 개정판이 아니다. 2026-07-19판
 5,689줄 전체의 제목·본문·코드 덤프·완료 기록을 다시 분류하고, 현재 코드와
@@ -68,10 +68,11 @@
 1. 실행 코드와 버전 정책(`config.py`, 판정·게이트 모듈)
 2. 공용 DB의 최신 권위 스냅샷과 migration 상태
 3. `docs/THRESHOLDS.md` — 코드에서 자동 생성된 수치 임계 정본
-4. 이 인수인계서 — 구조·의도·운영 계약의 정본
-5. `docs/METHODOLOGY_DIGEST.md` — AI 주입용 압축본
-6. Phase 설계서와 연구 보고서 — 결정 근거와 이력
-7. 투자 일지·외부 AI 의견 — 독립 참고자료
+4. `docs/INVESTMENT_METHODOLOGY_ADAPTIVE_GROWTH_V1.md` — 신전략 투자 논리·전략·전술의 상세 정본
+5. 이 인수인계서 — 구현 상태·권한·DB·운영 계약의 정본
+6. `docs/METHODOLOGY_DIGEST.md` — AI 주입용 신전략 압축본
+7. Phase 설계서와 연구 보고서 — 결정 근거와 이력
+8. 투자 일지·외부 AI 의견 — 독립 참고자료
 
 일지나 외부 의견이 시스템과 다르면 평균 내거나 섞지 않고 `⚖️ 관점 차이`로
 병기한다. 전략·밴드·주문·한도를 실제로 바꾸려면 코드 정본과 승격 절차를 바꿔야
@@ -1055,6 +1056,7 @@ WARN만으로 자동 매도하거나 전략을 바꾸지 않는다.
 
 ### 19.3 핵심 문서
 
+- `docs/INVESTMENT_METHODOLOGY_ADAPTIVE_GROWTH_V1.md`
 - `docs/PHASE38_ADAPTIVE_GROWTH_MIGRATION.md`
 - `docs/PHASE39_PRODUCTION_SAFETY_M0_HARDENING.md`
 - `docs/PHASE40_ADAPTIVE_TRANSITION_CONTROL.md`
@@ -1081,7 +1083,8 @@ WARN만으로 자동 매도하거나 전략을 바꾸지 않는다.
 4. `handover_sync.py --check`
 5. `git status`와 현재 branch
 6. `health_check.py`
-7. 작업에 필요한 Phase 설계서
+7. 전략·전술·ASK 작업이면 `docs/INVESTMENT_METHODOLOGY_ADAPTIVE_GROWTH_V1.md`
+8. 작업에 필요한 Phase 설계서
 
 Phase 1~13의 정확한 과거 문장·구조가 필요하면 역사 색인에서 범위를 확인한 뒤
 legacy 매니페스트가 봉인한 Git 객체를 읽는다. 구 문서를 현재 정본 위에 복원하거나

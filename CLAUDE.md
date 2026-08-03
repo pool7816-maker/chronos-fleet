@@ -2,7 +2,9 @@
 
 ## 프로젝트 개요
 - Python/Streamlit 1.55 기반 투자 포트폴리오 관리 시스템
-- 방법론/인수인계: 저장소 `chronos_handover_v2026.08.02.md`
+- 구현 상태·운용 인수인계: 저장소 `chronos_handover_v2026.08.02.md`
+- 신전략 투자 논리·전략·전술 상세 정본:
+  `docs/INVESTMENT_METHODOLOGY_ADAPTIVE_GROWTH_V1.md`
 - DB (공용): `G:\내 드라이브\chronos-fleet-db\chronos.db`
 
 ## 실행 환경
@@ -199,6 +201,9 @@ docs(v2026.08.02): 인수인계 연속성 색인과 복구 봉인 추가
 - `health_check.py` / `backup_db.py` / `handover_sync.py` — 점검·복구·3자 동기화
 
 정확한 변경 영향표는 `chronos_handover_v2026.08.02.md` §10.6을 따른다.
+전략·전술·ASK 의미를 바꾸는 작업은
+`docs/INVESTMENT_METHODOLOGY_ADAPTIVE_GROWTH_V1.md`와 AI용
+`docs/METHODOLOGY_DIGEST.md`의 정합도 함께 확인한다.
 
 ## 자산·정책 변경 계약
 
