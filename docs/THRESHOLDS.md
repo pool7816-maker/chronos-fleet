@@ -760,6 +760,14 @@
 | promotion_gates.no_major_conflicts | True |
 | promotion_gates.commander_approval | True |
 
+## 브로커 현금 대사 (Phase 45) — `CASH_RECONCILIATION_POLICY`
+*가격 스냅샷과 현금 사건을 분리하는 사건 기반 유효성*
+
+| 키 | 값 |
+|---|---|
+| carry_forward_max_business_days | 5 |
+| ledger_tolerance_usd | 0.05 |
+
 ## 비히클 생존 예외 (Phase 35) — `VEHICLE_SURVIVAL_POLICY`
 *역할 생존·티커 교체 허용, 승인형·자동 교체 금지*
 

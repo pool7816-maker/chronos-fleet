@@ -366,14 +366,14 @@ def test_broker_cash_reconciliation_is_atomic_and_complete(temp_db):
         "2026-08-01", cash_usd=100.0, cash_krw=260_000.0,
         settled_cash_available_usd=75.0, memo="broker check")
     out = load_latest_strategy_cash_reconciliation()
-    assert out == {
-        "found": True,
-        "date": "2026-08-01",
-        "cash_usd": 100.0,
-        "cash_krw": 260_000.0,
-        "settled_cash_available_usd": 75.0,
-        "valid": True,
-    }
+    assert out["found"] is True
+    assert out["date"] == "2026-08-01"
+    assert out["cash_usd"] == 100.0
+    assert out["cash_krw"] == 260_000.0
+    assert out["settled_cash_available_usd"] == 75.0
+    assert out["memo"] == "broker check"
+    assert out["observed_at"]
+    assert out["valid"] is True
     assert temp_db.count("manual_indicators") == 3
 
 

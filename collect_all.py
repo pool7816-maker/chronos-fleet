@@ -1434,6 +1434,7 @@ def _collect_all_body(
         # 이 단계는 관찰용이며 실제 주문/현재 PORTFOLIO_TICKERS를 변경하지 않는다.
         def _do_strategy_policy_snapshot():
             from analyzers.exposure import _load_cash_usd
+            from analyzers.cash_reconciliation import evaluate_cash_reconciliation
             from numeric_utils import finite_or_none
             from analyzers.policy_adapter import (
                 build_shadow_policy_snapshot, cash_equiv_values,
@@ -1442,6 +1443,7 @@ def _collect_all_body(
             )
             from database import (
                 load_authoritative_portfolio_snapshot,
+                load_cash_ledger_evidence,
                 load_latest_strategy_cash_reconciliation,
                 persist_strategy_shadow,
             )
@@ -1454,14 +1456,14 @@ def _collect_all_body(
             }
             ledger_cash_usd = float(_load_cash_usd())
             broker_cash = load_latest_strategy_cash_reconciliation()
-            broker_same_date = bool(
-                broker_cash.get("found") and broker_cash.get("valid")
-                and broker_cash.get("date") == auth.get("date")
+            cash_evidence = load_cash_ledger_evidence()
+            cash_status = evaluate_cash_reconciliation(
+                broker_cash,
+                portfolio_date=auth.get("date"),
+                ledger_cash_usd=ledger_cash_usd,
+                latest_cash_event=cash_evidence.get("latest_cash_event"),
             )
-            cash_reconciled = bool(
-                broker_same_date
-                and abs(float(broker_cash["cash_usd"]) - ledger_cash_usd) <= 0.01
-            )
+            cash_reconciled = bool(cash_status.get("accounting_ready"))
             cash_usd = (
                 float(broker_cash["cash_usd"])
                 if cash_reconciled else ledger_cash_usd
@@ -1469,7 +1471,7 @@ def _collect_all_body(
             cash_krw = float(broker_cash["cash_krw"]) if cash_reconciled else 0.0
             settled_cash = (
                 float(broker_cash["settled_cash_available_usd"])
-                if broker_same_date else None
+                if cash_status.get("settlement_ready") else None
             )
             con = get_connection()
             try:
@@ -1486,6 +1488,16 @@ def _collect_all_body(
                 cash_reconciled = False
                 cash_usd = ledger_cash_usd
                 cash_krw = 0.0
+                settled_cash = None
+                cash_status = {
+                    **cash_status,
+                    "ready": False,
+                    "accounting_ready": False,
+                    "settlement_ready": False,
+                    "status": "BLOCKED_FX",
+                    "label": "원화 환산 차단",
+                    "reason": "KRW 현금이 있지만 같은 기준일 이하의 유효한 환율이 없습니다.",
+                }
             cash_equiv = cash_equiv_values(
                 market_values,
                 cash_usd=cash_usd,
@@ -1518,7 +1530,7 @@ def _collect_all_body(
                 ),
                 cash_reconciled=cash_reconciled,
                 settlement_reconciled=bool(
-                    broker_same_date
+                    cash_status.get("settlement_ready")
                     and cash_equiv.get("settlement_status") == "VERIFIED"
                 ),
                 qld_caps=legacy_qld_caps(
@@ -1528,6 +1540,8 @@ def _collect_all_body(
                 total_value_usd=accounting.get("total_value_usd"),
                 market_values_usd=market_values,
                 settled_cash_available_usd=settled_cash,
+                cash_equiv_details=cash_equiv,
+                cash_reconciliation_status=cash_status,
             )
             persist_strategy_shadow(snapshot)
             return 1

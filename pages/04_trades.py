@@ -34,6 +34,10 @@ from database import (
     save_trade, create_trade_group, mark_portfolio_snapshot_dirty,
 )
 from config import PORTFOLIO_TICKERS, TAX_RATE, TAX_DEDUCTION
+from ui.cash_reconciliation_panel import (
+    render_cash_balance_summary,
+    render_cash_reconciliation_panel,
+)
 
 # Phase 11: 투자일지/방송아카이브/리뷰결산 모두 pages/08_review_journal.py 로 이동.
 # 관련 상수(BROADCAST_*, VERDICT_*, KIP_TAGS) 와 trade_journal/broadcast_log
@@ -291,6 +295,7 @@ if is_tab1:
 
     st.subheader("💵 현금 입출금")
     st.caption("원화 → 달러 환전 또는 입출금 기록. trades 테이블에 CASH 티커로 저장됩니다.")
+    _cash_reconciliation_view = render_cash_balance_summary()
 
     cash_date = st.date_input("날짜", value=date.today(), key="cash_date")  # T4: 폼 밖
     _fx_cash = _fx_for_date(cash_date)
@@ -328,6 +333,13 @@ if is_tab1:
                 con.close()
                 _notify(f"✅ 현금 기록 완료: {cash_type} {krw_val:,.0f}원", icon="✅")
                 st.rerun()
+
+    render_cash_reconciliation_panel(
+        key_prefix="trades",
+        heading=False,
+        show_summary=False,
+        force_collapsed=True,
+    )
 
     st.markdown("---")
 
@@ -1108,64 +1120,14 @@ if is_tab5:
     )
 
     try:
-        con = get_connection()
-        cur = con.execute("""
-            SELECT ticker, action, quantity, price, amount_krw, date
-            FROM trades ORDER BY date ASC
-        """)
-        all_trades = cur.fetchall()
-        con.close()
+        from analyzers.tax_estimator import load_tax_estimate
 
-        buy_queue     = {}
-        realized_rows = []
-
-        for ticker, action, qty, price_usd, amount_krw, t_date in all_trades:
-            if ticker == "CASH":  # 현금 입출금은 세금 계산 제외
-                continue
-            price_per  = amount_krw / qty if qty and qty > 0 else 0
-            trade_year = int(t_date[:4])
-
-            if action == "BUY":
-                if ticker not in buy_queue:
-                    buy_queue[ticker] = []
-                buy_queue[ticker].append((qty, price_per, t_date))
-
-            elif action == "SELL":
-                if ticker not in buy_queue or not buy_queue[ticker]:
-                    continue
-                sell_total = amount_krw or 0
-                cost_total = 0.0
-                remaining  = qty
-
-                while remaining > 0 and buy_queue.get(ticker):
-                    b_qty, b_price, b_date = buy_queue[ticker][0]
-                    use = min(remaining, b_qty)
-                    cost_total += use * b_price
-                    remaining  -= use
-                    if use == b_qty:
-                        buy_queue[ticker].pop(0)
-                    else:
-                        buy_queue[ticker][0] = (b_qty - use, b_price, b_date)
-
-                gain = sell_total - cost_total
-
-                if trade_year == selected_year:
-                    realized_rows.append({
-                        "날짜":   t_date,
-                        "티커":   ticker,
-                        "수량":   f"{qty:.2f}주",
-                        "실현손익": gain,
-                    })
-
-        # ①: 헤드라인은 대시보드와 동일한 새 추정 엔진(_calc_realized_gains) 사용
-        #     (확실분/상한형/경고). 아래 realized_rows 는 종목별 참고 상세로만 유지.
-        from analyzers.regime import _calc_realized_gains
-        _est = _calc_realized_gains(selected_year)
-        _known  = _est.get("known_gain_krw", 0)
-        _upper  = _est.get("upper_gain_krw", 0)
-        _status = _est.get("tax_status", "COMPLETE_INTERNAL_ESTIMATE")
-        _cov    = _est.get("coverage_ratio")
-        _aff    = _est.get("affected_tickers", ())
+        _estimate = load_tax_estimate(selected_year)
+        _known = _estimate.known_gain_krw
+        _upper = _estimate.upper_gain_krw
+        _status = _estimate.status
+        _cov = _estimate.coverage_ratio
+        _aff = _estimate.affected_tickers
 
         taxable   = max(0, _known - TAX_DEDUCTION)
         tax_amount = taxable * TAX_RATE
@@ -1201,24 +1163,50 @@ if is_tab5:
             st.progress(0.0)
             st.info(f"{selected_year}년 실현 손실(확실분) {abs(_known):,.0f}원 — 세금 없음")
 
-        if realized_rows:
-            st.markdown(f"**{selected_year}년 실현 손익 상세 (참고 — 종목별 매도, 원가0 기준)**")
+        if _estimate.sale_details:
+            st.markdown(f"**{selected_year}년 실현 손익 상세 (기업행동·보유 기준점 반영)**")
+            realized_rows = []
+            for sale in _estimate.sale_details:
+                if sale.realized_krw is not None:
+                    krw_display = f"{sale.realized_krw:+,.0f}원"
+                    state = "계산 완료"
+                elif sale.status == "KRW_COST_REQUIRED":
+                    krw_display = "원화 취득원가 확인 필요"
+                    state = "USD 손익만 확인"
+                else:
+                    krw_display = "계산 불가"
+                    state = "자료 확인 필요"
+                usd_display = (
+                    f"${sale.realized_usd:+,.2f}"
+                    if sale.realized_usd is not None else "—"
+                )
+                realized_rows.append({
+                    "날짜": sale.date,
+                    "티커": sale.ticker,
+                    "수량": f"{sale.quantity:g}주",
+                    "USD 손익": usd_display,
+                    "원화 실현손익": krw_display,
+                    "상태": state,
+                })
             df_r = pd.DataFrame(realized_rows)
 
             def _color_gain(val):
                 try:
-                    v = float(str(val).replace(",","").replace("원","").replace("+",""))
+                    v = float(
+                        str(val).replace(",", "").replace("원", "")
+                        .replace("$", "").replace("+", "")
+                    )
                     if v > 0: return "color: #1D9E75; font-weight:500"
                     if v < 0: return "color: #D85A30; font-weight:500"
                 except (TypeError, ValueError): pass
                 return ""
 
-            df_r["실현손익_표시"] = df_r["실현손익"].map(lambda v: f"{v:+,.0f}원")
-            df_show = df_r[["날짜","티커","수량","실현손익_표시"]].rename(
-                columns={"실현손익_표시": "실현손익"}
-            )
-            styled = df_show.style.map(_color_gain, subset=["실현손익"])
+            styled = df_r.style.map(_color_gain, subset=["USD 손익", "원화 실현손익"])
             st.dataframe(styled, width='stretch', hide_index=True)
+            st.caption(
+                "분할·병합 이후 평단은 보유 기준점을 사용합니다. 원화 총취득원가가 없는 기준점은 "
+                "달러 손익만 표시하며, 원화 손익과 세금에는 포함하지 않습니다."
+            )
         else:
             st.info(f"{selected_year}년 실현 손익 내역이 없습니다.")
 

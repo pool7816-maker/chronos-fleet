@@ -117,6 +117,12 @@ def _gate(context: dict, action: str = "BUY", ticker: str | None = None) -> dict
     if context.get("actions_usable") is False:
         return {"state": "BLOCKED_JUDGE",
                 "reason": "행동 영향 판정 일부 실패 — fail-closed"}
+    cash_status = context.get("cash_reconciliation") or {}
+    if action == "BUY" and cash_status and not cash_status.get("settlement_ready", False):
+        return {
+            "state": "BLOCKED_CASH",
+            "reason": cash_status.get("reason") or "브로커 현금·결제가능액 재확인 필요",
+        }
     cash = finite_or_none(context.get("cash_usd"))
     if action == "BUY" and cash is not None and cash < -0.01:
         return {
@@ -534,7 +540,13 @@ def build_planning_context(regime_result: dict) -> dict:
     """운영 DB를 읽어 순수 계산기에 전달할 권위 스냅샷을 만든다."""
     from analyzers.exposure import _load_cash_usd
     from analyzers.regime import _get_asset_band
-    from database import get_connection, load_authoritative_portfolio_snapshot
+    from analyzers.cash_reconciliation import evaluate_cash_reconciliation
+    from database import (
+        get_connection,
+        load_authoritative_portfolio_snapshot,
+        load_cash_ledger_evidence,
+        load_latest_strategy_cash_reconciliation,
+    )
 
     auth = load_authoritative_portfolio_snapshot()
     rows = auth.get("daily_rows", []) if auth.get("found") else []
@@ -552,8 +564,24 @@ def build_planning_context(regime_result: dict) -> dict:
         str(r["ticker"]): auth.get("price_asof") or auth.get("date")
         for r in rows if r.get("ticker")
     }
-    cash = float(_load_cash_usd())
-    total = sum(mvs.values()) + cash
+    ledger_cash = float(_load_cash_usd())
+    broker_cash = load_latest_strategy_cash_reconciliation()
+    cash_evidence = load_cash_ledger_evidence()
+    cash_status = evaluate_cash_reconciliation(
+        broker_cash,
+        portfolio_date=auth.get("date"),
+        ledger_cash_usd=ledger_cash,
+        latest_cash_event=cash_evidence.get("latest_cash_event"),
+    )
+    accounting_cash = (
+        float(broker_cash["cash_usd"])
+        if cash_status.get("accounting_ready") else ledger_cash
+    )
+    cash = (
+        float(broker_cash["settled_cash_available_usd"])
+        if cash_status.get("settlement_ready") else accounting_cash
+    )
+    total = sum(mvs.values()) + accounting_cash
 
     fx_rate = fx_asof = None
     momentum_rows = []
@@ -629,6 +657,8 @@ def build_planning_context(regime_result: dict) -> dict:
         "skew_divergence": regime_result.get("skew_divergence") or {},
         "vix_move_joint": regime_result.get("vix_move_joint") or {},
         "cash_usd": round(cash, 2),
+        "cash_accounting_usd": round(accounting_cash, 2),
+        "cash_reconciliation": cash_status,
         "total_value_usd": round(total, 2),
         "market_values": mvs,
         "prices": prices,

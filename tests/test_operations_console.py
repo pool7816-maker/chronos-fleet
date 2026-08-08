@@ -96,6 +96,11 @@ def test_structure_does_not_double_count_sgov_cash_equiv():
     assert blocks == {"core": 60.0, "variable": 35.0, "satellite": 4.0, "legacy": 1.0}
     # SGOV 4%는 variable의 CASH_EQUIV 8% 안에만 들어가고 위성에는 포함되지 않는다.
     assert blocks["satellite"] == 4.0
+    cash_row = next(
+        row for row in console["portfolio"]["asset_bands"]
+        if row["ticker"] == "CASH_EQUIV"
+    )
+    assert cash_row["current_value_usd"] == 8_000.0
     assert console["execution"]["state"] == "READY"
     assert console["strategy_horizons"]["destination"]["authority"] == "REVIEW_ONLY"
 

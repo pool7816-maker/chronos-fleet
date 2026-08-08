@@ -37,6 +37,25 @@ class TaxIssue:
 
 
 @dataclass
+class TaxSaleDetail:
+    """매도 1건의 표시용 계산 결과.
+
+    원화 취득원가가 없더라도 분할 보정된 USD 평단이 있으면 달러 손익은 별도로
+    보여준다. 원화 손익은 결코 USD 손익이나 원가0으로 추정하지 않는다.
+    """
+    trade_id: int | None
+    date: str
+    ticker: str
+    quantity: float
+    status: str
+    realized_krw: float | None = None
+    known_gain_krw: float = 0.0
+    unresolved_proceeds_krw: float = 0.0
+    realized_usd: float | None = None
+    reason: str | None = None
+
+
+@dataclass
 class TaxEstimate:
     year: int
     status: str
@@ -47,6 +66,7 @@ class TaxEstimate:
     year_sell_count: int = 0
     affected_tickers: tuple = ()
     issues: list = field(default_factory=list)
+    sale_details: list[TaxSaleDetail] = field(default_factory=list)
 
     @property
     def tax_available(self) -> bool:
@@ -104,7 +124,7 @@ def build_tax_estimate(year: int, trades: list[dict],
         if (t.get("leg_type") == "AUTO_CASH") and t.get("trade_group_id"):
             group_cash_krw[t["trade_group_id"]] = t.get("amount_krw")
 
-    queues: dict = {}        # ticker -> [{qty, cost_per, quality}]
+    queues: dict = {}        # ticker -> [{qty, cost_per, cost_per_usd, quality}]
     corrupt: dict = {}       # ticker -> bool
     known_gain = 0.0
     unresolved_proceeds = 0.0
@@ -113,6 +133,7 @@ def build_tax_estimate(year: int, trades: list[dict],
     year_sells = 0
     affected: set = set()
     issues: list = []
+    sale_details: list[TaxSaleDetail] = []
 
     def _consume(tk, qty):
         remaining = qty
@@ -132,11 +153,21 @@ def build_tax_estimate(year: int, trades: list[dict],
             if (cp.get("as_of_date") or "") <= (upto_date or ""):
                 corrupt[tk] = False
                 queues[tk] = []
-                if cp.get("quantity") and cp.get("cost_krw") is not None and float(cp["quantity"]) > 0:
+                if cp.get("quantity") and float(cp["quantity"]) > 0:
+                    cp_qty = float(cp["quantity"])
+                    cp_cost_krw = cp.get("cost_krw")
                     queues[tk].append({
-                        "qty": float(cp["quantity"]),
-                        "cost_per": float(cp["cost_krw"]) / float(cp["quantity"]),
-                        "quality": "EXACT"})
+                        "qty": cp_qty,
+                        "cost_per": (
+                            float(cp_cost_krw) / cp_qty
+                            if cp_cost_krw not in (None, "") else None
+                        ),
+                        "cost_per_usd": (
+                            float(cp["cost_usd"])
+                            if cp.get("cost_usd") not in (None, "") else None
+                        ),
+                        "quality": "EXACT" if cp_cost_krw not in (None, "") else "UNKNOWN",
+                    })
                 cp["_applied"] = True
 
     for t in rows:
@@ -156,14 +187,23 @@ def build_tax_estimate(year: int, trades: list[dict],
 
         if act == "BUY":
             cost_per, quality = _lot_cost(t, group_cash_krw)
+            try:
+                cost_per_usd = float(t.get("price")) if t.get("price") not in (None, "") else None
+            except (TypeError, ValueError):
+                cost_per_usd = None
             queues.setdefault(tk, []).append(
-                {"qty": qty, "cost_per": cost_per, "quality": quality})
+                {"qty": qty, "cost_per": cost_per, "cost_per_usd": cost_per_usd,
+                 "quality": quality})
             continue
 
         # ── SELL ──
         amt = t.get("amount_krw")
         proceeds = float(amt) if (amt not in (None, "") and float(amt) > 0) else None
         sell_per = (proceeds / qty) if proceeds else None
+        try:
+            sell_per_usd = float(t.get("price")) if t.get("price") not in (None, "") else None
+        except (TypeError, ValueError):
+            sell_per_usd = None
         if ty == year:
             year_sells += 1
             total_proceeds_year += proceeds or 0.0
@@ -174,6 +214,10 @@ def build_tax_estimate(year: int, trades: list[dict],
                 affected.add(tk)
                 issues.append(TaxIssue(tk, t.get("id"), t.get("date") or "",
                                        "MISSING_SELL_AMOUNT", qty, None))
+                sale_details.append(TaxSaleDetail(
+                    trade_id=t.get("id"), date=t.get("date") or "", ticker=tk,
+                    quantity=qty, status="UNAVAILABLE", reason="MISSING_SELL_AMOUNT",
+                ))
             continue
 
         if corrupt.get(tk):                  # 오염 종목 → 전체 매도 불확실(carry-forward)
@@ -183,6 +227,12 @@ def build_tax_estimate(year: int, trades: list[dict],
                 affected.add(tk)
                 issues.append(TaxIssue(tk, t.get("id"), t.get("date") or "",
                                        "UNVERIFIED_AFTER_OVERSELL", qty, proceeds))
+                sale_details.append(TaxSaleDetail(
+                    trade_id=t.get("id"), date=t.get("date") or "", ticker=tk,
+                    quantity=qty, status="UNRESOLVED",
+                    unresolved_proceeds_krw=proceeds,
+                    reason="UNVERIFIED_AFTER_OVERSELL",
+                ))
             if _material_oversell(over, qty, sell_per):
                 corrupt[tk] = True
             continue
@@ -192,6 +242,8 @@ def build_tax_estimate(year: int, trades: list[dict],
         known_cost = 0.0
         known_qty = 0.0
         unknown_qty = 0.0
+        usd_cost = 0.0
+        usd_known_qty = 0.0
         while remaining > _EPS and queues.get(tk):
             lot = queues[tk][0]
             take = min(remaining, lot["qty"])
@@ -200,6 +252,9 @@ def build_tax_estimate(year: int, trades: list[dict],
                 known_qty += take
             else:
                 unknown_qty += take
+            if lot.get("cost_per_usd") is not None:
+                usd_cost += take * float(lot["cost_per_usd"])
+                usd_known_qty += take
             lot["qty"] -= take
             remaining -= take
             if lot["qty"] <= _EPS:
@@ -211,14 +266,31 @@ def build_tax_estimate(year: int, trades: list[dict],
         unresolved_p = unresolved_qty * sell_per
 
         if ty == year:
-            known_gain += known_proceeds - known_cost
+            sale_known_gain = known_proceeds - known_cost
+            known_gain += sale_known_gain
             known_proceeds_year += known_proceeds
+            reason = None
             if unresolved_qty > _EPS:
                 unresolved_proceeds += unresolved_p
                 affected.add(tk)
                 reason = "OVER_SELL" if over_qty > _EPS else "UNKNOWN_COST_LOT"
                 issues.append(TaxIssue(tk, t.get("id"), t.get("date") or "",
                                        reason, round(unresolved_qty, 6), unresolved_p))
+            usd_complete = (
+                sell_per_usd is not None
+                and over_qty <= _EPS
+                and abs(usd_known_qty - qty) <= _EPS
+            )
+            sale_details.append(TaxSaleDetail(
+                trade_id=t.get("id"), date=t.get("date") or "", ticker=tk,
+                quantity=qty,
+                status="COMPLETE" if unresolved_qty <= _EPS else "KRW_COST_REQUIRED",
+                realized_krw=(sale_known_gain if unresolved_qty <= _EPS else None),
+                known_gain_krw=sale_known_gain,
+                unresolved_proceeds_krw=unresolved_p,
+                realized_usd=((qty * sell_per_usd) - usd_cost if usd_complete else None),
+                reason=reason,
+            ))
         if over_qty > _EPS:
             corrupt[tk] = True
 
@@ -238,7 +310,7 @@ def build_tax_estimate(year: int, trades: list[dict],
         known_gain_krw=known_gain, upper_gain_krw=upper_gain,
         unresolved_proceeds_krw=unresolved_proceeds, coverage_ratio=coverage,
         year_sell_count=year_sells, affected_tickers=tuple(sorted(affected)),
-        issues=issues)
+        issues=issues, sale_details=sale_details)
 
 
 def load_trades_for_tax(con=None) -> list[dict]:
@@ -249,11 +321,28 @@ def load_trades_for_tax(con=None) -> list[dict]:
         con = get_connection()
     try:
         rows = con.execute(
-            "SELECT rowid, date, action, ticker, quantity, amount_krw, "
+            "SELECT rowid, date, action, ticker, quantity, price, amount_krw, "
             "       trade_group_id, leg_type FROM trades").fetchall()
     finally:
         if own:
             con.close()
     return [{"id": r[0], "date": r[1], "action": r[2], "ticker": r[3],
-             "quantity": r[4], "amount_krw": r[5], "trade_group_id": r[6],
-             "leg_type": r[7]} for r in rows]
+             "quantity": r[4], "price": r[5], "amount_krw": r[6],
+             "trade_group_id": r[7], "leg_type": r[8]} for r in rows]
+
+
+def load_tax_estimate(year: int, con=None) -> TaxEstimate:
+    """거래와 기업행동 기준점을 같은 DB 시점에서 읽어 단일 추정을 만든다."""
+    from database import get_connection
+    from analyzers.position_checkpoint import load_checkpoints
+
+    own = con is None
+    if own:
+        con = get_connection()
+    try:
+        trades = load_trades_for_tax(con=con)
+        checkpoints = load_checkpoints(con=con)
+        return build_tax_estimate(year, trades, checkpoints=checkpoints)
+    finally:
+        if own:
+            con.close()

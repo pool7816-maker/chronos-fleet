@@ -148,13 +148,33 @@ with tab_risk:
         st.warning(f"위험노출 조회 실패: {exc}")
 
 with tab_cash:
+    from ui.cash_reconciliation_panel import load_cash_reconciliation_view
+
+    live_cash = load_cash_reconciliation_view()
+    live_cash_status = live_cash.get("status") or {}
+    live_reconciliation = live_cash.get("reconciliation") or {}
     readiness = console["policy_snapshot"].get("structure_readiness") or {}
     cash_pct = readiness.get("cash_equiv_weight_pct")
-    settled = accounting.get("settled_cash_available_usd")
-    cc = st.columns(3)
+    settled = (
+        live_reconciliation.get("settled_cash_available_usd")
+        if live_cash_status.get("settlement_ready")
+        else accounting.get("settled_cash_available_usd")
+    )
+    cash_value = accounting.get("cash_equiv_value_usd")
+    if cash_value is None and total is not None and cash_pct is not None:
+        cash_value = float(total) * float(cash_pct) / 100.0
+    cc = st.columns(4)
     cc[0].metric("현금성 비중", f"{float(cash_pct):.2f}%" if cash_pct is not None else "—")
-    cc[1].metric("결제 가능 USD", f"${float(settled):,.2f}" if settled is not None else "—")
-    cc[2].metric("현재 상태 목표", f"{next((r['target_pct'] for r in band_rows if r['ticker']=='CASH_EQUIV'), 0):.1f}%")
+    cc[1].metric("CASH_EQUIV 총액", f"${float(cash_value):,.2f}" if cash_value is not None else "—")
+    cc[2].metric("결제 가능 USD", f"${float(settled):,.2f}" if settled is not None else "—")
+    cc[3].metric("현재 상태 목표", f"{next((r['target_pct'] for r in band_rows if r['ticker']=='CASH_EQUIV'), 0):.1f}%")
+    cash_status = live_cash_status or accounting.get("cash_reconciliation") or {}
+    if cash_status:
+        st.caption(
+            f"현금 대사: {cash_status.get('label', '—')} · "
+            f"확인 {cash_status.get('reconciliation_date') or '—'} · "
+            f"{cash_status.get('reason') or ''}"
+        )
     render_page_link("pages/02_manual_input.py", label="현금·대사 입력", icon="🔧")
     render_page_link("pages/04_trades.py", label="거래·배당 기록", icon="🧾")
 

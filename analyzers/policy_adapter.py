@@ -365,6 +365,8 @@ def build_shadow_policy_snapshot(
     total_value_usd: float | None = None,
     market_values_usd: Mapping[str, float] | None = None,
     settled_cash_available_usd: float | None = None,
+    cash_equiv_details: Mapping | None = None,
+    cash_reconciliation_status: Mapping | None = None,
 ) -> dict:
     """M0 정책 스냅샷. 실제 주문 권한은 의도적으로 항상 비어 있다."""
     issues = validate_adaptive_policy()
@@ -421,6 +423,13 @@ def build_shadow_policy_snapshot(
             },
             "settled_cash_available_usd": finite_or_none(
                 settled_cash_available_usd),
+            "sgov_value_usd": finite_or_none(
+                (cash_equiv_details or {}).get("sgov_value_usd")),
+            "cash_value_usd": finite_or_none(
+                (cash_equiv_details or {}).get("cash_value_usd")),
+            "cash_equiv_value_usd": finite_or_none(
+                (cash_equiv_details or {}).get("cash_equiv_value_usd")),
+            "cash_reconciliation": dict(cash_reconciliation_status or {}),
         },
         "orders_enabled": False,
         "orders": [],

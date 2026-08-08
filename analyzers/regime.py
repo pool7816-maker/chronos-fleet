@@ -1813,13 +1813,8 @@ def _calc_realized_gains(year: int) -> dict:
     }
     # T1: 로트·매도조각 단위 추정 엔진(tax_estimator)로 위임. 종목 Boolean 영구차단 폐기.
     try:
-        from analyzers.tax_estimator import build_tax_estimate, load_trades_for_tax
-        try:                                        # T3 체크포인트(있으면 사용)
-            from analyzers.position_checkpoint import load_checkpoints
-            _cps = load_checkpoints()
-        except Exception:
-            _cps = None
-        est = build_tax_estimate(year, load_trades_for_tax(), checkpoints=_cps)
+        from analyzers.tax_estimator import load_tax_estimate
+        est = load_tax_estimate(year)
     except Exception as e:
         print(f"[Warning] tax_estimate 실패 ({year}): {e}")
         return base

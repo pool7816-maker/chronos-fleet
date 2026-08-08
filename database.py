@@ -765,10 +765,13 @@ def load_latest_strategy_cash_reconciliation() -> dict:
         if not row:
             return {"found": False, "date": None}
         date_str = row[0]
-        values = dict(con.execute(f"""
-            SELECT keyword, value FROM manual_indicators
+        detail_rows = con.execute(f"""
+            SELECT keyword, value, memo, created_at FROM manual_indicators
             WHERE date=? AND keyword IN ({placeholders})
-        """, (date_str, *_STRATEGY_CASH_KEYS)).fetchall())
+        """, (date_str, *_STRATEGY_CASH_KEYS)).fetchall()
+        values = {item[0]: item[1] for item in detail_rows}
+        observed_at = max((item[3] for item in detail_rows if item[3]), default=None)
+        memo = next((item[2] for item in detail_rows if item[2]), "")
     parsed = {key: finite_or_none(values.get(key)) for key in _STRATEGY_CASH_KEYS}
     valid = all(value is not None and value >= 0 for value in parsed.values())
     return {
@@ -777,7 +780,33 @@ def load_latest_strategy_cash_reconciliation() -> dict:
         "cash_usd": parsed["BROKER_CASH_USD"],
         "cash_krw": parsed["BROKER_CASH_KRW"],
         "settled_cash_available_usd": parsed["BROKER_SETTLED_CASH_USD"],
+        "observed_at": observed_at,
+        "memo": memo,
         "valid": valid,
+    }
+
+
+def load_cash_ledger_evidence() -> dict:
+    """CASH 거래원장 잔고와 마지막 현금 영향 행을 읽는다."""
+    with db_session(write=False) as con:
+        balance_row = con.execute("""
+            SELECT SUM(CASE WHEN action='BUY' THEN quantity ELSE -quantity END)
+            FROM trades WHERE ticker='CASH'
+        """).fetchone()
+        last = con.execute("""
+            SELECT rowid, date, action, quantity, amount_krw, memo, created_at,
+                   trade_group_id, leg_type
+            FROM trades WHERE ticker='CASH'
+            ORDER BY created_at DESC, rowid DESC LIMIT 1
+        """).fetchone()
+    event = None
+    if last:
+        keys = ("id", "date", "action", "quantity", "amount_krw", "memo",
+                "created_at", "trade_group_id", "leg_type")
+        event = dict(zip(keys, last))
+    return {
+        "ledger_cash_usd": float((balance_row or [0.0])[0] or 0.0),
+        "latest_cash_event": event,
     }
 
 

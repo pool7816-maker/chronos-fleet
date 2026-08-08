@@ -14,19 +14,17 @@ import streamlit as st
 from datetime import date, datetime, timedelta
 from database import (
     get_connection,
-    load_authoritative_portfolio_snapshot,
     load_latest,
-    load_latest_strategy_cash_reconciliation,
     load_latest_strategy_policy_snapshot,
     load_strategy_migration_state,
     save_manual,
-    save_strategy_cash_reconciliation,
 )
 from config import SENTIMENT_THRESHOLDS
 from analyzers.strategy_transition import (
     build_structure_transition_plan,
     resolve_strategy_authority,
 )
+from ui.cash_reconciliation_panel import render_cash_reconciliation_panel
 
 
 # ══════════════════════════════════════════════════════════════════════
@@ -201,93 +199,10 @@ st.markdown("---")
 
 
 # ══════════════════════════════════════════════════════════════════════
-# M0 전략 현금·결제가능액 대사
+# 현금·결제가능액 대사
 # ══════════════════════════════════════════════════════════════════════
 
-st.subheader("💵 브로커 현금 대사 (M0 관찰용)")
-st.caption(
-    "브로커 화면의 USD 현금·KRW 현금·결제완료 USD를 한 번에 저장합니다. "
-    "세 값의 기준일은 최신 포트폴리오 스냅샷 날짜와 같아야 하며, 저장만으로 "
-    "새 전략이 실주문 상태로 승격되지는 않습니다."
-)
-_cash_latest = load_latest_strategy_cash_reconciliation()
-_auth_snapshot = load_authoritative_portfolio_snapshot()
-_cash_date_default = date.today()
-if _auth_snapshot.get("date"):
-    try:
-        _cash_date_default = datetime.strptime(
-            _auth_snapshot["date"], "%Y-%m-%d").date()
-    except ValueError:
-        pass
-
-_cash_matches_snapshot = bool(
-    _cash_latest.get("found")
-    and _cash_latest.get("valid")
-    and _cash_latest.get("date") == _auth_snapshot.get("date")
-)
-if _cash_latest.get("found"):
-    _cash_status = "정상 묶음" if _cash_latest.get("valid") else "값 오류"
-    st.info(
-        f"최근 대사: {_cash_latest.get('date')} · {_cash_status} · "
-        f"USD ${(_cash_latest.get('cash_usd') or 0):,.2f} · "
-        f"KRW ₩{(_cash_latest.get('cash_krw') or 0):,.0f} · "
-        f"결제완료 ${(_cash_latest.get('settled_cash_available_usd') or 0):,.2f}"
-    )
-else:
-    st.warning("아직 완전한 현금 대사 묶음이 없습니다. M0 구조 준비는 통과하지 않습니다.")
-
-if _cash_matches_snapshot:
-    st.success(
-        "현재 포트폴리오 기준일의 현금 대사가 완료됐습니다. 지금 다시 입력할 필요가 없습니다. "
-        "입출금·환전·미결제 주문으로 금액이 바뀌거나 새 기준일 스냅샷이 생길 때만 갱신하세요."
-    )
-elif _auth_snapshot.get("date"):
-    st.warning(
-        f"최신 포트폴리오 기준일 {_auth_snapshot['date']}과 일치하는 현금 대사가 필요합니다."
-    )
-
-with st.expander("현금 값 변경·재대사", expanded=not _cash_matches_snapshot):
-    with st.form("form_strategy_cash_reconciliation"):
-        _cash_cols = st.columns(2)
-        with _cash_cols[0]:
-            _cash_asof = st.date_input(
-                "브로커 기준일", value=_cash_date_default, key="strategy_cash_asof")
-            _broker_cash_usd = st.number_input(
-                "USD 현금", min_value=0.0,
-                value=float(_cash_latest.get("cash_usd") or 0.0),
-                step=1.0, format="%.2f", key="strategy_cash_usd")
-        with _cash_cols[1]:
-            _broker_cash_krw = st.number_input(
-                "KRW 현금", min_value=0.0,
-                value=float(_cash_latest.get("cash_krw") or 0.0),
-                step=1000.0, format="%.0f", key="strategy_cash_krw")
-            _settled_cash_usd = st.number_input(
-                "결제완료·주문가능 USD", min_value=0.0,
-                value=float(_cash_latest.get("settled_cash_available_usd") or 0.0),
-                step=1.0, format="%.2f", key="strategy_settled_cash_usd")
-        _cash_memo = st.text_input(
-            "대사 메모 (선택)", key="strategy_cash_memo",
-            placeholder="예: 브로커 잔고 화면 확인")
-        _cash_submit = st.form_submit_button("💾 현금 3개 값 원자 저장")
-        if _cash_submit:
-            try:
-                save_strategy_cash_reconciliation(
-                    _cash_asof.isoformat(),
-                    cash_usd=_broker_cash_usd,
-                    cash_krw=_broker_cash_krw,
-                    settled_cash_available_usd=_settled_cash_usd,
-                    memo=_cash_memo,
-                )
-            except Exception as _cash_error:
-                st.error(f"현금 대사 저장 실패 — 기존 묶음은 보존됩니다: {_cash_error}")
-            else:
-                if _auth_snapshot.get("date") != _cash_asof.isoformat():
-                    st.warning(
-                        "저장은 완료됐지만 최신 포트폴리오 스냅샷 날짜와 다릅니다. "
-                        "다음 수집의 M0 현금 대사는 아직 통과하지 않습니다."
-                    )
-                else:
-                    st.success("현금 3개 값을 같은 기준일로 저장했습니다.")
+render_cash_reconciliation_panel(key_prefix="manual")
 
 try:
     _policy_snapshot = load_latest_strategy_policy_snapshot()

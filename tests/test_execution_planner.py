@@ -197,6 +197,18 @@ def test_negative_cash_blocks_new_order_and_contribution():
     assert plan_contribution(ctx, amount_krw=200_000)["state"] == "BLOCKED_CASH"
 
 
+def test_stale_broker_cash_blocks_new_order_and_contribution():
+    ctx = _context(cash_reconciliation={
+        "settlement_ready": False,
+        "reason": "마지막 확인 후 6영업일이 지났습니다.",
+    })
+    assert plan_order(
+        ctx, ticker="QLD", amount_krw=200_000,
+        funding_source="NEW_CONTRIBUTION",
+    )["state"] == "BLOCKED_CASH"
+    assert plan_contribution(ctx, amount_krw=200_000)["state"] == "BLOCKED_CASH"
+
+
 def test_block_all_forces_full_parking_even_if_ratio_is_malformed():
     controls = {
         "block_all_risk_buys": True, "blocked_buy_tickers": [],

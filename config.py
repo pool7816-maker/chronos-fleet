@@ -241,6 +241,15 @@ LIVE_STRATEGY_POLICY = {
     "mode": "live",
 }
 
+# 브로커 현금 대사는 가격만 바뀐 일일 포트폴리오 스냅샷 때문에 무효화하지 않는다.
+# 마지막 확인 뒤 CASH 원장 사건이 없고 USD 원장과 일치할 때만 제한 기간 이월한다.
+# 실제 입출금·배당·환전·자산 매매의 CASH 짝행이 생기면 즉시 재확인이 필요하다.
+CASH_RECONCILIATION_POLICY = {
+    "carry_forward_max_business_days": 5,
+    # 소수주·환율 역산에서 생기는 센트 미만 누적 오차만 허용한다.
+    "ledger_tolerance_usd": 0.05,
+}
+
 ADAPTIVE_GROWTH_POLICY = {
     "policy_version": "adaptive_growth_v1",
     "mode": "adaptive_shadow",

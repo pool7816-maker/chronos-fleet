@@ -7,6 +7,8 @@ from typing import Mapping
 
 import streamlit as st
 
+from numeric_utils import finite_or_none
+
 
 STATE_COLORS = {
     "Green": "#1f9d68",
@@ -206,9 +208,14 @@ def render_band_rail(row: Mapping) -> None:
     status = row.get("status") or {}
     ticker = escape(str(row.get("ticker")))
     target = model["values"]["target_pct"]
+    current_value = finite_or_none(row.get("current_value_usd"))
+    value_label = (
+        f" · ${float(current_value):,.2f}" if current_value is not None else ""
+    )
     title = (
         f"**{ticker}** · 현재 {format_percent_label(current)} · "
-        f"목표 {format_percent_label(target)} · {escape(str(status.get('label') or '—'))}"
+        f"목표 {format_percent_label(target)}{value_label} · "
+        f"{escape(str(status.get('label') or '—'))}"
         if current is not None else f"**{ticker}** · 현재 데이터 없음"
     )
     st.markdown(title)
@@ -225,7 +232,7 @@ def render_band_rail(row: Mapping) -> None:
         )
         st.markdown(
             '<div class="chronos-band-legend">'
-            f'<span class="chronos-band-chip chronos-cash-chip">현재 {format_percent_label(current)}</span>'
+            f'<span class="chronos-band-chip chronos-cash-chip">현재 {format_percent_label(current)}{value_label}</span>'
             f'<span class="chronos-band-chip chronos-cash-chip">상태 목표 {format_percent_label(target)}</span>'
             '<span class="chronos-band-chip">Hard/Soft 밴드 없음</span></div>',
             unsafe_allow_html=True,

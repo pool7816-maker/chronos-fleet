@@ -140,6 +140,7 @@ def _context_fingerprint() -> str:
             get_connection,
             get_trade_revision,
             load_authoritative_portfolio_snapshot,
+            load_latest_strategy_cash_reconciliation,
         )
         with get_connection() as con:
             row = con.execute(
@@ -153,6 +154,13 @@ def _context_fingerprint() -> str:
             "source_revision": auth.get("source_revision"),
             "dirty": auth.get("dirty"),
             "latest_attempt_status": auth.get("latest_attempt_status"),
+        }
+        cash = load_latest_strategy_cash_reconciliation()
+        payload["cash_reconciliation"] = {
+            key: cash.get(key) for key in (
+                "date", "cash_usd", "cash_krw",
+                "settled_cash_available_usd", "observed_at", "valid",
+            )
         }
     except Exception as exc:
         payload["db_error"] = type(exc).__name__
@@ -198,6 +206,12 @@ def _build_system_context() -> str:
             f"[컨텍스트 기준] 생성 {_pc.get('built_at')} | "
             f"보유 {_pc.get('portfolio_asof')} rev={_pc.get('portfolio_revision')} | "
             f"환율 관측 {_pc.get('fx_asof')} | critical age={_critical}"
+        )
+        _cash_status = _pc.get("cash_reconciliation") or {}
+        parts.append(
+            f"[현금 집행 게이트] {_cash_status.get('status', 'MISSING')} | "
+            f"{_cash_status.get('reason', '브로커 현금 대사 없음')} | "
+            f"결제가능=${_pc.get('cash_usd')}"
         )
     except Exception as _stamp_exc:
         parts.append(f"[컨텍스트 기준] 계산 실패: {_stamp_exc}")

@@ -145,6 +145,10 @@ def _asset_band_rows(policy_snapshot: Mapping | None) -> list[dict]:
             "ticker": ticker,
             "block": "영구 코어" if ticker in CORE_TICKERS else "상태 가변부",
             "current_pct": current,
+            "current_value_usd": (
+                finite_or_none(accounting.get("cash_equiv_value_usd"))
+                if ticker == "CASH_EQUIV" else None
+            ),
             "target_pct": (finite_or_none(band.get("target")) or 0.0) * 100.0,
             "soft_min_pct": (
                 finite_or_none(band.get("soft_min")) * 100.0
@@ -165,6 +169,10 @@ def _asset_band_rows(policy_snapshot: Mapping | None) -> list[dict]:
             "effective_hard_cap_pct": effective,
             "status": verdict,
         })
+        if ticker == "CASH_EQUIV" and rows[-1]["current_value_usd"] is None:
+            total = finite_or_none(accounting.get("total_value_usd"))
+            if total is not None and current is not None:
+                rows[-1]["current_value_usd"] = float(total) * float(current) / 100.0
     return rows
 
 

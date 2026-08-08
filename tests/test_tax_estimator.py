@@ -122,3 +122,25 @@ def test_deterministic_same_day_order():
          _t(1, "2026-01-01", "BUY", "QLD", 10, 1_000_000)]
     b = list(reversed(a))
     assert build_tax_estimate(2026, a).known_gain_krw == build_tax_estimate(2026, b).known_gain_krw
+
+
+def test_split_checkpoint_without_krw_cost_never_invents_negative_gain():
+    """CRWD 사례: 분할 후 USD 평단은 알지만 원화 총취득원가는 아직 없다."""
+    tr = [{
+        "id": 10, "date": "2026-07-16", "action": "SELL", "ticker": "CRWD",
+        "quantity": 1.0, "price": 208.94, "amount_krw": 310_902.72,
+        "trade_group_id": None, "leg_type": None,
+    }]
+    cps = {"CRWD": [{
+        "as_of_date": "2026-07-08", "quantity": 4.0,
+        "cost_usd": 109.6975, "cost_krw": None,
+    }]}
+    e = build_tax_estimate(2026, tr, checkpoints=cps)
+    assert e.status == STATUS_PARTIAL
+    assert e.known_gain_krw == 0.0
+    assert len(e.sale_details) == 1
+    sale = e.sale_details[0]
+    assert sale.realized_krw is None
+    assert sale.status == "KRW_COST_REQUIRED"
+    assert abs(sale.realized_usd - 99.2425) < 1e-6
+    assert not any(issue.reason == "OVER_SELL" for issue in e.issues)
