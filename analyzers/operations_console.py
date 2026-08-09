@@ -300,6 +300,7 @@ def build_operations_snapshot(
 ) -> dict:
     """주입 인자가 없을 때만 최신 정본을 읽어 공통 화면 스냅샷을 만든다."""
     live_read = regime is None
+    live_policy_read = policy_snapshot is None
     if live_read:
         from analyzers.regime import evaluate_regime
         regime = evaluate_regime()
@@ -321,6 +322,13 @@ def build_operations_snapshot(
     if portfolio_status is None:
         from analyzers.regime import holdings_snapshot_status
         portfolio_status = holdings_snapshot_status()
+    if live_policy_read and policy_snapshot:
+        try:
+            from analyzers.cash_accounting import overlay_cash_on_policy_snapshot
+            policy_snapshot = overlay_cash_on_policy_snapshot(dict(policy_snapshot))
+        except Exception:
+            # 저장된 정책은 안전한 폴백이다. 현금 읽기 실패를 화면 전체 실패로 키우지 않는다.
+            pass
 
     r = dict(regime or {})
     snap = dict(policy_snapshot or {})

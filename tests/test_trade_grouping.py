@@ -27,6 +27,19 @@ def _count(temp_db, where="", params=()):
         return c.execute(f"SELECT COUNT(*) FROM trades {where}", params).fetchone()[0]
 
 
+def test_reconciliation_audit_leg_cannot_be_edited_or_deleted(temp_db):
+    with temp_db.conn() as con:
+        cur = con.execute(
+            "INSERT INTO trades(date,ticker,action,quantity,price,amount_krw,memo,leg_type) "
+            "VALUES('2026-08-09','CASH','BUY',0.07,1.0,NULL,'[잔고대사]',"
+            "'RECONCILIATION')")
+        trade_id = cur.lastrowid
+    assert db.update_trade(
+        trade_id, "2026-08-09", "BUY", "CASH", 1.0, 1.0, 0.0, "tamper") is False
+    assert db.delete_trade(trade_id) is False
+    assert _count(temp_db, "WHERE rowid=?", (trade_id,)) == 1
+
+
 # ── create_trade_group: 원자 + 같은 group_id ─────────────────────
 def test_create_group_shares_id(temp_db):
     with temp_db.conn() as c:

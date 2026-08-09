@@ -767,6 +767,8 @@
 |---|---|
 | carry_forward_max_business_days | 5 |
 | ledger_tolerance_usd | 0.05 |
+| ledger_adjustment_epsilon_usd | 0.005 |
+| material_adjustment_usd | 10 |
 
 ## 비히클 생존 예외 (Phase 35) — `VEHICLE_SURVIVAL_POLICY`
 *역할 생존·티커 교체 허용, 승인형·자동 교체 금지*

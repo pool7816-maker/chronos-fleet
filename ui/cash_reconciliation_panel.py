@@ -6,32 +6,17 @@ from datetime import date, datetime
 
 import streamlit as st
 
-from analyzers.cash_reconciliation import evaluate_cash_reconciliation
-from database import (
-    load_authoritative_portfolio_snapshot,
-    load_cash_ledger_evidence,
-    load_latest_strategy_cash_reconciliation,
-    save_strategy_cash_reconciliation,
+from analyzers.cash_accounting import (
+    build_live_cash_accounting_view,
+    refresh_latest_strategy_cash_policy,
 )
+from config import CASH_RECONCILIATION_POLICY
+from database import save_strategy_cash_reconciliation
 
 
 def load_cash_reconciliation_view() -> dict:
     """현금 대사, 거래원장, 권위 포트폴리오를 같은 읽기 모델로 합친다."""
-    reconciliation = load_latest_strategy_cash_reconciliation()
-    evidence = load_cash_ledger_evidence()
-    portfolio = load_authoritative_portfolio_snapshot()
-    status = evaluate_cash_reconciliation(
-        reconciliation,
-        portfolio_date=portfolio.get("date"),
-        ledger_cash_usd=evidence.get("ledger_cash_usd"),
-        latest_cash_event=evidence.get("latest_cash_event"),
-    )
-    return {
-        "reconciliation": reconciliation,
-        "evidence": evidence,
-        "portfolio": portfolio,
-        "status": status,
-    }
+    return build_live_cash_accounting_view()
 
 
 def _status_message(status: dict) -> None:
@@ -70,6 +55,18 @@ def render_cash_balance_summary(view: dict | None = None) -> dict:
     ledger = evidence.get("ledger_cash_usd")
     cols[3].metric("거래원장 USD", f"${float(ledger):,.2f}" if ledger is not None else "—")
     _status_message(status)
+    adjustment = evidence.get("latest_reconciliation_adjustment") or {}
+    if adjustment:
+        signed = float(adjustment.get("quantity") or 0.0) * (
+            1.0 if adjustment.get("action") == "BUY" else -1.0)
+        text = (
+            f"최근 자동 원장 조정 {adjustment.get('date') or '—'} · "
+            f"{signed:+,.2f} USD · 거래 #{adjustment.get('id') or '—'}"
+        )
+        if abs(signed) >= float(CASH_RECONCILIATION_POLICY["material_adjustment_usd"]):
+            st.warning(text + " — 차이가 커서 누락 매매·배당·수수료가 없는지 확인하세요.")
+        else:
+            st.caption(text)
     st.caption(
         f"브로커 확인 {recon.get('date') or '없음'} · "
         f"포트폴리오 {view['portfolio'].get('date') or '없음'} · "
@@ -85,7 +82,7 @@ def render_cash_reconciliation_panel(
     show_summary: bool = True,
     force_collapsed: bool = False,
 ) -> dict:
-    """브로커 잔고 직접 확인 폼. 거래원장 CASH 행은 수정하지 않는다."""
+    """브로커 권위 잔고 저장과 CASH 원장 조정을 한 번에 수행하는 폼."""
     toast_key = f"_{key_prefix}_cash_reconciliation_toast"
     if toast_key in st.session_state:
         st.toast(st.session_state.pop(toast_key), icon="✅")
@@ -93,7 +90,8 @@ def render_cash_reconciliation_panel(
         st.subheader("💵 브로커 현금 대사")
         st.caption(
             "브로커의 USD·KRW·결제 가능액을 한 묶음으로 확인합니다. "
-            "이 입력은 거래나 입출금을 만들지 않고 현재 잔고만 대사합니다."
+            "USD 차이는 거래원장에 잔고대사 조정으로 자동 기록되며 선택한 분류에 "
+            "따라 성과형 조정 또는 외부 입출금으로 처리됩니다."
         )
     view = load_cash_reconciliation_view()
     if show_summary:
@@ -108,9 +106,10 @@ def render_cash_reconciliation_panel(
         except ValueError:
             pass
     expanded = False if force_collapsed else not bool(view["status"].get("ready"))
-    with st.expander("브로커 잔고 맞추기 · 거래원장 수정 아님", expanded=expanded):
+    with st.expander("브로커 잔고 맞추기 · 원장 자동 조정", expanded=expanded):
         st.caption(
             "금액이 변하지 않았다면 이전 값 그대로 저장할 수 있습니다. "
+            "USD 차이는 한 번에 원장에 반영되고 포트폴리오 비중도 즉시 다시 계산됩니다. "
             "가격 스냅샷 날짜만 바뀐 경우에는 자동 이월되므로 매일 저장할 필요가 없습니다."
         )
         with st.form(f"{key_prefix}_cash_reconciliation_form"):
@@ -140,16 +139,45 @@ def render_cash_reconciliation_panel(
                 "대사 메모 (선택)", value=str(recon.get("memo") or ""),
                 key=f"{key_prefix}_cash_memo", placeholder="예: 브로커 잔고 화면 확인",
             )
+            adjustment_label = st.selectbox(
+                "원장 차이 분류",
+                [
+                    "이자·수수료·소액 오차 (성과 반영)",
+                    "외부 입출금·신규 자금 (성과 제외)",
+                ],
+                key=f"{key_prefix}_cash_adjustment_type",
+                help=(
+                    "브로커 잔고와 원장에 차이가 있을 때만 사용됩니다. "
+                    "새 투자금이나 인출이면 외부 입출금을 선택하세요."
+                ),
+            )
             submitted = st.form_submit_button("💾 브로커 잔고 확인 저장")
             if submitted:
                 try:
-                    save_strategy_cash_reconciliation(
+                    adjustment_type = (
+                        "RECONCILIATION_EXTERNAL"
+                        if adjustment_label.startswith("외부") else "RECONCILIATION"
+                    )
+                    save_result = save_strategy_cash_reconciliation(
                         as_of.isoformat(), cash_usd=cash_usd, cash_krw=cash_krw,
                         settled_cash_available_usd=settled, memo=memo,
+                        adjustment_type=adjustment_type,
                     )
                 except Exception as exc:
                     st.error(f"현금 대사 저장 실패 — 기존 묶음은 보존됩니다: {exc}")
                 else:
-                    st.session_state[toast_key] = "브로커 현금 잔고를 한 묶음으로 저장했습니다."
+                    refresh_error = None
+                    try:
+                        refresh_latest_strategy_cash_policy()
+                    except Exception as exc:
+                        refresh_error = str(exc)
+                    delta = float(save_result.get("ledger_adjustment_usd") or 0.0)
+                    if abs(delta) >= float(CASH_RECONCILIATION_POLICY["ledger_adjustment_epsilon_usd"]):
+                        message = f"브로커 잔고 저장 및 CASH 원장 {delta:+,.2f} USD 자동 조정 완료"
+                    else:
+                        message = "브로커 잔고 저장 완료 · CASH 원장은 이미 일치합니다."
+                    if refresh_error:
+                        message += " · 정책 화면 갱신은 다음 로드에서 재시도합니다."
+                    st.session_state[toast_key] = message
                     st.rerun()
     return view

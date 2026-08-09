@@ -429,7 +429,7 @@ def _calc_bm_curve(trades_df: pd.DataFrame, hist_df: pd.DataFrame, bm: dict) -> 
         r"\[자동현금동기화\]|\[REBAL\]|\[REPLACE\]", na=False, regex=True)
     cash_events = t_df[
         (t_df["ticker"] == "CASH") &
-        ((_lt == "EXTERNAL_CASH") | _legacy)
+        (_lt.isin(["EXTERNAL_CASH", "RECONCILIATION_EXTERNAL"]) | _legacy)
     ].copy()
     
     if cash_events.empty:

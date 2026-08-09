@@ -715,16 +715,27 @@ def save_strategy_cash_reconciliation(
     cash_krw: float,
     settled_cash_available_usd: float,
     memo: str = "",
-) -> bool:
-    """브로커 현금 3개 값을 같은 기준일에 원자적으로 저장한다.
+    adjustment_type: str = "RECONCILIATION",
+) -> dict:
+    """브로커 현금 3개 값과 USD CASH 원장을 한 번에 원자 대사한다.
 
     일부 값만 저장되면 전략 분모와 주문 가능액이 서로 다른 시점을 가리키므로,
-    일반 ``save_manual`` 세 번 호출 대신 하나의 트랜잭션으로 묶는다.
+    일반 ``save_manual`` 세 번 호출 대신 하나의 트랜잭션으로 묶는다. 브로커 USD와
+    거래원장 차이는 ``RECONCILIATION`` 또는 ``RECONCILIATION_EXTERNAL`` leg로
+    기록한다. 둘 다 장부를 권위 브로커 잔고에 맞춘 감사용 조정이며, 후자만 외부
+    입출금 성과 현금흐름으로 분류한다.
+
+    현금 외 보유수량·가격은 바뀌지 않으므로 최신 complete 스냅샷이 깨끗하면 같은
+    트랜잭션에서 기존 시장가로 비중만 다시 계산하고 revision을 전진시킨다.
     """
+    from config import CASH_RECONCILIATION_POLICY
+
     try:
-        datetime.strptime(str(as_of_date), "%Y-%m-%d")
+        parsed_as_of = datetime.strptime(str(as_of_date), "%Y-%m-%d").date()
     except (TypeError, ValueError) as exc:
         raise ValueError("as_of_date must be YYYY-MM-DD") from exc
+    if parsed_as_of > datetime.now(KST).date():
+        raise ValueError("cash reconciliation date cannot be in the future")
     values = {
         "BROKER_CASH_USD": finite_or_none(cash_usd),
         "BROKER_CASH_KRW": finite_or_none(cash_krw),
@@ -736,7 +747,68 @@ def save_strategy_cash_reconciliation(
             "broker cash values must be finite and non-negative: "
             + ", ".join(invalid)
         )
+    if (values["BROKER_SETTLED_CASH_USD"]
+            > values["BROKER_CASH_USD"] + 0.01):
+        raise ValueError("settled cash cannot exceed broker USD cash")
+    adjustment_type = str(adjustment_type or "").upper()
+    if adjustment_type not in {"RECONCILIATION", "RECONCILIATION_EXTERNAL"}:
+        raise ValueError("invalid cash reconciliation adjustment type")
+
+    result = {
+        "saved": False,
+        "ledger_before_usd": None,
+        "ledger_after_usd": None,
+        "ledger_adjustment_usd": 0.0,
+        "adjustment_trade_id": None,
+        "portfolio_reweighted": False,
+        "portfolio_refresh_reason": None,
+    }
     with db_session(write=True) as con:
+        latest_date_row = con.execute("""
+            SELECT MAX(date) FROM manual_indicators
+            WHERE keyword IN (?, ?, ?)
+        """, _STRATEGY_CASH_KEYS).fetchone()
+        latest_date = str(latest_date_row[0]) if latest_date_row and latest_date_row[0] else None
+        if latest_date and str(as_of_date) < latest_date:
+            raise ValueError(
+                f"cash reconciliation date cannot precede latest bundle: {latest_date}")
+        balance_row = con.execute("""
+            SELECT SUM(CASE WHEN action='BUY' THEN quantity ELSE -quantity END)
+            FROM trades WHERE ticker='CASH'
+        """).fetchone()
+        ledger_before = float((balance_row or [0.0])[0] or 0.0)
+        revision_before = get_trade_revision(con)
+        result["ledger_before_usd"] = ledger_before
+
+        delta = round(float(values["BROKER_CASH_USD"]) - ledger_before, 8)
+        epsilon = float(CASH_RECONCILIATION_POLICY["ledger_adjustment_epsilon_usd"])
+        if abs(delta) >= epsilon:
+            action = "BUY" if delta > 0 else "SELL"
+            group_id = uuid.uuid4().hex
+            direction = "+" if delta > 0 else "-"
+            prefix = (
+                "[잔고대사-외부입출금]"
+                if adjustment_type == "RECONCILIATION_EXTERNAL" else "[잔고대사]"
+            )
+            note = (
+                f"{prefix} 브로커 USD ${ledger_before:,.2f} → "
+                f"${float(values['BROKER_CASH_USD']):,.2f} "
+                f"({direction}${abs(delta):,.2f})"
+            )
+            if memo:
+                note += f" | {str(memo).strip()}"
+            cur = con.execute("""
+                INSERT INTO trades
+                    (date,ticker,action,quantity,price,amount_krw,memo,
+                     trade_group_id,leg_type)
+                VALUES (?, 'CASH', ?, ?, 1.0, NULL, ?, ?, ?)
+            """, (
+                str(as_of_date), action, abs(delta), note, group_id,
+                adjustment_type,
+            ))
+            result["ledger_adjustment_usd"] = delta
+            result["adjustment_trade_id"] = int(cur.lastrowid)
+
         con.executemany("""
             INSERT INTO manual_indicators(date, keyword, value, memo)
             VALUES (?, ?, ?, ?)
@@ -747,7 +819,95 @@ def save_strategy_cash_reconciliation(
             (str(as_of_date), key, float(values[key]), str(memo or ""))
             for key in _STRATEGY_CASH_KEYS
         ])
-    return True
+
+        reweight = _reweight_latest_snapshot_for_cash(
+            con,
+            cash_usd=float(values["BROKER_CASH_USD"]),
+            cash_krw=float(values["BROKER_CASH_KRW"]),
+            revision_before=revision_before,
+        )
+        result["portfolio_reweighted"] = bool(reweight["updated"])
+        result["portfolio_refresh_reason"] = reweight["reason"]
+        result["ledger_after_usd"] = float(values["BROKER_CASH_USD"])
+        result["saved"] = True
+    return result
+
+
+def _reweight_latest_snapshot_for_cash(
+    con,
+    *,
+    cash_usd: float,
+    cash_krw: float,
+    revision_before: int,
+) -> dict:
+    """네트워크 없이 최신 complete 보유 비중의 현금 분모만 다시 계산한다."""
+    meta = con.execute("""
+        SELECT date, dirty_since, source_revision
+        FROM portfolio_snapshot_meta
+        WHERE published_at IS NOT NULL ORDER BY date DESC LIMIT 1
+    """).fetchone()
+    if not meta:
+        return {"updated": False, "reason": "NO_PUBLISHED_SNAPSHOT"}
+    snapshot_date, dirty_since, source_revision = meta
+    if dirty_since is not None:
+        return {"updated": False, "reason": "SNAPSHOT_ALREADY_DIRTY"}
+    if source_revision is not None and int(source_revision) != int(revision_before):
+        return {"updated": False, "reason": "SNAPSHOT_REVISION_ALREADY_STALE"}
+
+    rows = con.execute("""
+        SELECT ticker, market_value_usd
+        FROM portfolio_daily_state WHERE date=?
+    """, (snapshot_date,)).fetchall()
+    holding_count = con.execute(
+        "SELECT COUNT(*) FROM portfolio_holdings WHERE date=?",
+        (snapshot_date,),
+    ).fetchone()[0]
+    if len(rows) != int(holding_count or 0):
+        mark_portfolio_snapshot_dirty(con=con)
+        return {"updated": False, "reason": "SNAPSHOT_ROWSET_MISMATCH"}
+    market_values = {}
+    for ticker, value in rows:
+        parsed = finite_or_none(value)
+        if not ticker or parsed is None or parsed < 0:
+            mark_portfolio_snapshot_dirty(con=con)
+            return {"updated": False, "reason": "INVALID_MARKET_VALUE"}
+        market_values[str(ticker)] = float(parsed)
+
+    krw_in_usd = 0.0
+    if cash_krw > 0:
+        fx_row = con.execute("""
+            SELECT value FROM market_indicators
+            WHERE keyword='USD/KRW' AND value IS NOT NULL AND date<=?
+            ORDER BY date DESC LIMIT 1
+        """, (snapshot_date,)).fetchone()
+        fx = finite_or_none(fx_row[0]) if fx_row else None
+        if fx is None or fx <= 0:
+            mark_portfolio_snapshot_dirty(con=con)
+            return {"updated": False, "reason": "MISSING_OR_INVALID_FX"}
+        krw_in_usd = float(cash_krw) / float(fx)
+
+    total = sum(market_values.values()) + float(cash_usd) + krw_in_usd
+    if total <= 0:
+        mark_portfolio_snapshot_dirty(con=con)
+        return {"updated": False, "reason": "NON_POSITIVE_TOTAL"}
+
+    for ticker, value in market_values.items():
+        weight = value / total * 100.0
+        con.execute(
+            "UPDATE portfolio_daily_state SET weight_pct=? WHERE date=? AND ticker=?",
+            (weight, snapshot_date, ticker),
+        )
+        con.execute(
+            "UPDATE portfolio_holdings SET weight_pct=? WHERE date=? AND ticker=?",
+            (weight, snapshot_date, ticker),
+        )
+    current_revision = get_trade_revision(con)
+    if source_revision is not None:
+        con.execute(
+            "UPDATE portfolio_snapshot_meta SET source_revision=? WHERE date=?",
+            (current_revision, snapshot_date),
+        )
+    return {"updated": True, "reason": "CASH_DENOMINATOR_REWEIGHTED"}
 
 
 def load_latest_strategy_cash_reconciliation() -> dict:
@@ -797,6 +957,15 @@ def load_cash_ledger_evidence() -> dict:
             SELECT rowid, date, action, quantity, amount_krw, memo, created_at,
                    trade_group_id, leg_type
             FROM trades WHERE ticker='CASH'
+              AND COALESCE(leg_type, '') NOT IN
+                  ('RECONCILIATION', 'RECONCILIATION_EXTERNAL')
+            ORDER BY created_at DESC, rowid DESC LIMIT 1
+        """).fetchone()
+        adjustment = con.execute("""
+            SELECT rowid, date, action, quantity, amount_krw, memo, created_at,
+                   trade_group_id, leg_type
+            FROM trades WHERE ticker='CASH'
+              AND leg_type IN ('RECONCILIATION', 'RECONCILIATION_EXTERNAL')
             ORDER BY created_at DESC, rowid DESC LIMIT 1
         """).fetchone()
     event = None
@@ -804,9 +973,15 @@ def load_cash_ledger_evidence() -> dict:
         keys = ("id", "date", "action", "quantity", "amount_krw", "memo",
                 "created_at", "trade_group_id", "leg_type")
         event = dict(zip(keys, last))
+    latest_adjustment = None
+    if adjustment:
+        keys = ("id", "date", "action", "quantity", "amount_krw", "memo",
+                "created_at", "trade_group_id", "leg_type")
+        latest_adjustment = dict(zip(keys, adjustment))
     return {
         "ledger_cash_usd": float((balance_row or [0.0])[0] or 0.0),
         "latest_cash_event": event,
+        "latest_reconciliation_adjustment": latest_adjustment,
     }
 
 
@@ -1932,11 +2107,15 @@ def delete_trade(row_id: int) -> bool:
     try:
         with db_session(write=True) as con:
             row = con.execute(
-                "SELECT date, ticker, amount_krw, trade_group_id FROM trades WHERE rowid = ?",
+                "SELECT date, ticker, amount_krw, trade_group_id, leg_type "
+                "FROM trades WHERE rowid = ?",
                 (row_id,)).fetchone()
             if not row:
                 return False                       # 없는 row
-            target_date, target_ticker, target_amount, group_id = row
+            target_date, target_ticker, target_amount, group_id, leg_type = row
+            if leg_type in {"RECONCILIATION", "RECONCILIATION_EXTERNAL"}:
+                print("[database] 잔고대사 조정행 직접 삭제 거부 — 새 브로커 대사로 정정")
+                return False
 
             if group_id:
                 con.execute("DELETE FROM trades WHERE trade_group_id = ?", (group_id,))
@@ -1990,6 +2169,9 @@ def update_trade(row_id: int, date_str: str, action: str, ticker: str,
             if not row:
                 return False                       # 없는 row
             group_id, leg_type = row[0], row[1]
+            if leg_type in {"RECONCILIATION", "RECONCILIATION_EXTERNAL"}:
+                print("[database] 잔고대사 조정행 직접 수정 거부 — 새 브로커 대사로 정정")
+                return False
 
             con.execute("""
                 UPDATE trades
@@ -2268,7 +2450,8 @@ def create_trade_group(con, legs: list[dict]) -> str:
     mark_portfolio_snapshot_dirty + commit). 반환: group_id.
 
     legs[i]: {date, ticker, action, quantity, price, amount_krw, memo, leg_type}
-             leg_type ∈ {ASSET, AUTO_CASH, EXTERNAL_CASH}.
+             leg_type ∈ {ASSET, AUTO_CASH, EXTERNAL_CASH, RECONCILIATION,
+                         RECONCILIATION_EXTERNAL}.
     """
     group_id = uuid.uuid4().hex
     for lg in legs:

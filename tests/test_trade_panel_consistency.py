@@ -45,6 +45,16 @@ def test_05_oversell_warning_respects_approval():
     assert "_unresolved_os" in src and "과거 승인 over_sell" in src
 
 
+def test_broker_reconciliation_is_auditable_and_twr_classified():
+    trades = _read("pages/04_trades.py")
+    comparison = _read("pages/05_comparison.py")
+    assert '"RECONCILIATION", "RECONCILIATION_EXTERNAL"' in trades
+    assert "is_locked_cash = is_auto_cash or is_reconciliation" in trades
+    assert 'disabled=(not del_chk) or is_locked_cash' in trades
+    assert 'RECONCILIATION_EXTERNAL' in comparison
+    assert '_lt.isin(["EXTERNAL_CASH", "RECONCILIATION_EXTERNAL"])' in comparison
+
+
 # ── ③b 히스테리시스 소액 적응 자릿수 ────────────────────────────
 def test_03b_hysteresis_small_value_precision():
     src = _read("pages/01_dashboard.py")

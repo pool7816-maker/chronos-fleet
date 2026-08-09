@@ -248,6 +248,10 @@ CASH_RECONCILIATION_POLICY = {
     "carry_forward_max_business_days": 5,
     # 소수주·환율 역산에서 생기는 센트 미만 누적 오차만 허용한다.
     "ledger_tolerance_usd": 0.05,
+    # 브로커 입력은 센트 단위 권위값이다. 반 센트 미만만 부동소수점 잡음으로 본다.
+    "ledger_adjustment_epsilon_usd": 0.005,
+    # 자동 반영은 계속하되 큰 조정은 누락 매매·배당 가능성을 화면에서 경고한다.
+    "material_adjustment_usd": 10.0,
 }
 
 ADAPTIVE_GROWTH_POLICY = {

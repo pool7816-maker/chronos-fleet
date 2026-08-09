@@ -23,10 +23,14 @@ from analyzers.strategy_transition import (
     strategy_authority_context,
 )
 from database import (
+    get_trade_revision,
+    load_authoritative_portfolio_snapshot,
+    load_cash_ledger_evidence,
     load_latest_strategy_cash_reconciliation,
     load_latest_strategy_policy_snapshot,
     load_strategy_migration_state,
     persist_strategy_shadow,
+    publish_portfolio_snapshot,
     save_strategy_cash_reconciliation,
 )
 
@@ -362,9 +366,11 @@ def test_shadow_write_normalizes_legacy_evidence_without_losing_promotion(temp_d
 
 
 def test_broker_cash_reconciliation_is_atomic_and_complete(temp_db):
-    assert save_strategy_cash_reconciliation(
+    result = save_strategy_cash_reconciliation(
         "2026-08-01", cash_usd=100.0, cash_krw=260_000.0,
         settled_cash_available_usd=75.0, memo="broker check")
+    assert result["saved"] is True
+    assert result["ledger_adjustment_usd"] == 100.0
     out = load_latest_strategy_cash_reconciliation()
     assert out["found"] is True
     assert out["date"] == "2026-08-01"
@@ -375,6 +381,94 @@ def test_broker_cash_reconciliation_is_atomic_and_complete(temp_db):
     assert out["observed_at"]
     assert out["valid"] is True
     assert temp_db.count("manual_indicators") == 3
+    with temp_db.conn() as con:
+        adjustment = con.execute(
+            "SELECT action,quantity,leg_type,amount_krw FROM trades").fetchone()
+    assert adjustment == ("BUY", 100.0, "RECONCILIATION", None)
+    evidence = load_cash_ledger_evidence()
+    assert evidence["ledger_cash_usd"] == 100.0
+    assert evidence["latest_cash_event"] is None
+    assert evidence["latest_reconciliation_adjustment"]["quantity"] == 100.0
+
+
+def test_repeated_broker_reconciliation_is_idempotent_and_correction_is_delta(temp_db):
+    first = save_strategy_cash_reconciliation(
+        "2026-08-01", cash_usd=100.0, cash_krw=0.0,
+        settled_cash_available_usd=100.0)
+    second = save_strategy_cash_reconciliation(
+        "2026-08-01", cash_usd=100.0, cash_krw=0.0,
+        settled_cash_available_usd=100.0)
+    third = save_strategy_cash_reconciliation(
+        "2026-08-01", cash_usd=99.7, cash_krw=0.0,
+        settled_cash_available_usd=99.7)
+    assert first["ledger_adjustment_usd"] == 100.0
+    assert second["ledger_adjustment_usd"] == 0.0
+    assert third["ledger_adjustment_usd"] == -0.3
+    with temp_db.conn() as con:
+        rows = con.execute(
+            "SELECT action,quantity FROM trades ORDER BY rowid").fetchall()
+    assert rows == [("BUY", 100.0), ("SELL", 0.3)]
+    assert load_cash_ledger_evidence()["ledger_cash_usd"] == pytest.approx(99.7)
+
+
+def test_cash_reconciliation_reweights_clean_snapshot_without_collection(temp_db):
+    daily = [{
+        "ticker": "QLD", "shares": 9.0, "current_price": 100.0,
+        "market_value_usd": 900.0, "weight_pct": 100.0,
+    }]
+    holdings = [{"ticker": "QLD", "weight_pct": 100.0}]
+    assert publish_portfolio_snapshot(
+        "2026-08-01", daily, holdings,
+        source_revision=get_trade_revision(), price_asof="2026-08-01",
+    )["status"] == "complete"
+
+    result = save_strategy_cash_reconciliation(
+        "2026-08-01", cash_usd=100.0, cash_krw=0.0,
+        settled_cash_available_usd=100.0)
+    auth = load_authoritative_portfolio_snapshot()
+    assert result["portfolio_reweighted"] is True
+    assert auth["dirty"] is False
+    assert auth["holdings"]["QLD"] == pytest.approx(90.0)
+    assert auth["daily_rows"][0]["weight_pct"] == pytest.approx(90.0)
+
+
+def test_settled_cash_above_broker_cash_is_rejected_atomically(temp_db):
+    with pytest.raises(ValueError, match="settled cash"):
+        save_strategy_cash_reconciliation(
+            "2026-08-01", cash_usd=100.0, cash_krw=0.0,
+            settled_cash_available_usd=101.0)
+    assert temp_db.count("manual_indicators") == 0
+    assert temp_db.count("trades") == 0
+
+
+def test_external_broker_difference_is_classified_without_second_cash_entry(temp_db):
+    result = save_strategy_cash_reconciliation(
+        "2026-08-01", cash_usd=300.0, cash_krw=0.0,
+        settled_cash_available_usd=300.0,
+        adjustment_type="RECONCILIATION_EXTERNAL",
+    )
+    assert result["ledger_adjustment_usd"] == 300.0
+    with temp_db.conn() as con:
+        leg_type, memo = con.execute(
+            "SELECT leg_type,memo FROM trades").fetchone()
+    assert leg_type == "RECONCILIATION_EXTERNAL"
+    assert "외부입출금" in memo
+    assert load_cash_ledger_evidence()["latest_cash_event"] is None
+
+
+def test_out_of_order_or_future_reconciliation_cannot_rewrite_current_cash(temp_db):
+    save_strategy_cash_reconciliation(
+        "2026-08-01", cash_usd=100.0, cash_krw=0.0,
+        settled_cash_available_usd=100.0)
+    with pytest.raises(ValueError, match="precede latest bundle"):
+        save_strategy_cash_reconciliation(
+            "2026-07-31", cash_usd=50.0, cash_krw=0.0,
+            settled_cash_available_usd=50.0)
+    with pytest.raises(ValueError, match="future"):
+        save_strategy_cash_reconciliation(
+            "2999-01-01", cash_usd=50.0, cash_krw=0.0,
+            settled_cash_available_usd=50.0)
+    assert load_cash_ledger_evidence()["ledger_cash_usd"] == 100.0
 
 
 @pytest.mark.parametrize("bad", [-1.0, float("nan"), float("inf")])

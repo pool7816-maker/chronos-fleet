@@ -153,16 +153,14 @@ with tab_cash:
     live_cash = load_cash_reconciliation_view()
     live_cash_status = live_cash.get("status") or {}
     live_reconciliation = live_cash.get("reconciliation") or {}
-    readiness = console["policy_snapshot"].get("structure_readiness") or {}
-    cash_pct = readiness.get("cash_equiv_weight_pct")
+    live_cash_equiv = live_cash.get("cash_equiv") or {}
+    cash_pct = live_cash.get("cash_equiv_weight_pct")
     settled = (
         live_reconciliation.get("settled_cash_available_usd")
         if live_cash_status.get("settlement_ready")
         else accounting.get("settled_cash_available_usd")
     )
-    cash_value = accounting.get("cash_equiv_value_usd")
-    if cash_value is None and total is not None and cash_pct is not None:
-        cash_value = float(total) * float(cash_pct) / 100.0
+    cash_value = live_cash_equiv.get("cash_equiv_value_usd")
     cc = st.columns(4)
     cc[0].metric("현금성 비중", f"{float(cash_pct):.2f}%" if cash_pct is not None else "—")
     cc[1].metric("CASH_EQUIV 총액", f"${float(cash_value):,.2f}" if cash_value is not None else "—")
@@ -175,6 +173,11 @@ with tab_cash:
             f"확인 {cash_status.get('reconciliation_date') or '—'} · "
             f"{cash_status.get('reason') or ''}"
         )
+    st.caption(
+        f"구성: SGOV ${float(live_cash_equiv.get('sgov_value_usd') or 0):,.2f} + "
+        f"USD/KRW 현금 ${float(live_cash_equiv.get('cash_value_usd') or 0):,.2f} · "
+        "브로커 잔고 저장 즉시 반영"
+    )
     render_page_link("pages/02_manual_input.py", label="현금·대사 입력", icon="🔧")
     render_page_link("pages/04_trades.py", label="거래·배당 기록", icon="🧾")
 

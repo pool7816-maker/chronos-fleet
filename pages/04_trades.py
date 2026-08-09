@@ -487,6 +487,7 @@ if is_tab1:
         filter_type = st.selectbox(
             "구분 필터",
             ["전체", "포트폴리오", "위성(SATELLITE)", "현금(CASH)",
+             "잔고대사 조정",
              "신규투자(INVEST)", "비중조절(REBAL)", "종목교체(REPLACE)"],
             key="t1_filter_type"
         )
@@ -525,6 +526,9 @@ if is_tab1:
             where_clauses.append("memo LIKE '%[SATELLITE]%'")
         elif filter_type == "현금(CASH)":
             where_clauses.append("ticker = 'CASH'")
+        elif filter_type == "잔고대사 조정":
+            where_clauses.append(
+                "leg_type IN ('RECONCILIATION', 'RECONCILIATION_EXTERNAL')")
         elif filter_type == "신규투자(INVEST)":
             where_clauses.append("memo LIKE '%[INVEST]%'")
         elif filter_type == "비중조절(REBAL)":
@@ -556,7 +560,8 @@ if is_tab1:
             FROM trades
         """).fetchone()
         cur = con.execute(f"""
-            SELECT date, ticker, action, quantity, price, amount_krw, memo
+            SELECT date, ticker, action, quantity, price, amount_krw, memo,
+                   COALESCE(leg_type, '')
             FROM trades {where_sql}
             ORDER BY date DESC, rowid DESC{limit_sql}
         """, params)
@@ -564,19 +569,31 @@ if is_tab1:
         con.close()
 
         if rows:
-            df = pd.DataFrame(rows, columns=["날짜", "티커", "액션", "수량", "가격(USD)", "원화금액", "메모"])
+            df = pd.DataFrame(rows, columns=[
+                "날짜", "티커", "액션", "수량", "가격(USD)", "원화금액", "메모", "원장유형"])
             df["가격(USD)"] = df["가격(USD)"].map(lambda v: f"${v:.2f}" if v else "N/A")
             df["원화금액"]  = df["원화금액"].map(lambda v: f"{v:,.0f}원" if v else "N/A")
 
             def _display_action(row):
+                if row["원장유형"] in {"RECONCILIATION", "RECONCILIATION_EXTERNAL"}:
+                    return "🔄 잔고증가" if row["액션"] == "BUY" else "🔄 잔고감소"
                 if row["티커"] == "CASH":
                     return "💵 입금" if row["액션"] == "BUY" else "💸 출금"
                 return row["액션"]
             df["액션"] = df.apply(_display_action, axis=1)
+            df["원장유형"] = df["원장유형"].map({
+                "RECONCILIATION": "잔고대사",
+                "RECONCILIATION_EXTERNAL": "잔고대사·외부 입출금",
+                "EXTERNAL_CASH": "외부 입출금",
+                "AUTO_CASH": "매매 자동현금",
+                "DIVIDEND": "배당",
+                "ASSET": "자산 거래",
+                "": "레거시",
+            }).fillna(df["원장유형"])
 
             def _color_action(val):
-                if val in ("BUY", "💵 입금"):  return "color: #1D9E75; font-weight:500"
-                if val in ("SELL", "💸 출금"): return "color: #D85A30; font-weight:500"
+                if val in ("BUY", "💵 입금", "🔄 잔고증가"):  return "color: #1D9E75; font-weight:500"
+                if val in ("SELL", "💸 출금", "🔄 잔고감소"): return "color: #D85A30; font-weight:500"
                 return ""
 
             styled = df.style.map(_color_action, subset=["액션"])
@@ -658,9 +675,15 @@ if is_tab1:
                 is_cash = (str(target_data['ticker']).upper() == "CASH")
                 # F: 자동현금 leg 직접 편집 잠금 — 짝 주식 거래에서만 수정/삭제
                 is_auto_cash = str(target_data.get('leg_type') or "") == "AUTO_CASH"
+                is_reconciliation = str(target_data.get('leg_type') or "") in {
+                    "RECONCILIATION", "RECONCILIATION_EXTERNAL"}
+                is_locked_cash = is_auto_cash or is_reconciliation
                 if is_auto_cash:
                     st.warning("⚠️ 이 행은 **[자동현금동기화] leg** 입니다. 짝 주식 거래를 "
                                "수정/삭제하면 자동으로 함께 처리됩니다. (직접 편집·삭제 잠금)")
+                elif is_reconciliation:
+                    st.info("이 행은 브로커 잔고 저장으로 생성된 **잔고대사 감사 행**입니다. "
+                            "수정·삭제하지 않고 브로커 잔고를 다시 저장하면 반대 조정이 자동 기록됩니다.")
 
                 col1, col2, col3 = st.columns(3)
                 
@@ -687,10 +710,14 @@ if is_tab1:
                     if is_cash:
                         edit_price = 1.0  # 현금은 단가 1.0 고정
                         qty_c = float(target_data['quantity'])
-                        amt_c = float(target_data['amount_krw'])
+                        amt_c = (
+                            float(target_data['amount_krw'])
+                            if pd.notna(target_data['amount_krw']) else 0.0)
                         ex_rate = (amt_c / qty_c) if qty_c > 0 else 1500.0
                         st.text_input("당시 적용 환율 (참고용)", value=f"{ex_rate:,.2f} 원/$", disabled=True)
-                        edit_amount = st.number_input("투입된 원화 총액 (원)", value=float(target_data['amount_krw']), step=1000.0)
+                        edit_amount = st.number_input(
+                            "투입된 원화 총액 (원)", value=amt_c, step=1000.0,
+                            disabled=is_reconciliation)
                     else:
                         edit_price = st.number_input("체결 단가 ($)", value=float(target_data['price']), step=1.0, format="%.2f")
                         edit_amount = st.number_input("투입 원화 금액 (원)", value=float(target_data['amount_krw']), step=1000.0)
@@ -715,7 +742,7 @@ if is_tab1:
                 
                 with col_btn1:
                     if st.button("💾 위 내용으로 덮어쓰기 (수정)", width='stretch',
-                                 disabled=is_auto_cash):
+                                 disabled=is_locked_cash):
                         # 최종 메모 생성 (유형 태그 결합)
                         final_memo = f"[{edit_type}] {edit_memo_text}".strip()
 
@@ -730,13 +757,13 @@ if is_tab1:
                     del_chk = st.checkbox(
                         "삭제 확인 (되돌릴 수 없음)",
                         key=f"del_trade_confirm_{target_rowid}",
-                        disabled=is_auto_cash,
+                        disabled=is_locked_cash,
                     )
                     if st.button(
                         "🗑️ 영구 삭제",
                         type="primary",
                         width='stretch',
-                        disabled=(not del_chk) or is_auto_cash,
+                        disabled=(not del_chk) or is_locked_cash,
                     ):
                         if delete_trade(target_rowid):
                             _notify(f"🗑️ ID {target_rowid} 삭제 완료", icon="⚠️")
