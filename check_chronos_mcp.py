@@ -24,6 +24,7 @@ EXPECTED_TOOLS = [
     "chronos_plan_contribution",
     "chronos_explain_evidence",
 ]
+SCOPE_REQUEST = "크로노스: MCP 읽기 전용 라이브 점검"
 
 
 async def _schema_check() -> dict:
@@ -50,21 +51,43 @@ async def _stdio_check() -> dict:
             names = [tool.name for tool in listed.tools]
             if names != EXPECTED_TOOLS:
                 raise RuntimeError(f"unexpected stdio tool set: {names}")
-            called = await session.call_tool("chronos_get_current_status", {})
+            ambiguous = await session.call_tool(
+                "chronos_get_current_status",
+                {"request_text": "현재 상태를 알려줘"},
+            )
+            ambiguous_body = dict(ambiguous.structured_content or {})
+            if (
+                ambiguous.is_error
+                or ambiguous_body.get("ok") is not False
+                or (ambiguous_body.get("error") or {}).get("code")
+                != "CHRONOS_SCOPE_REQUIRED"
+            ):
+                raise RuntimeError(
+                    "ambiguous non-Chronos request was not blocked before data access"
+                )
+            called = await session.call_tool(
+                "chronos_get_current_status", {"request_text": SCOPE_REQUEST})
             structured = dict(called.structured_content or {})
             if called.is_error or not structured.get("ok"):
                 raise RuntimeError(
                     f"live status failed: {structured.get('error') or called.content}"
                 )
             probes = {
-                "authority": ("chronos_get_strategy_authority", {}),
+                "authority": (
+                    "chronos_get_strategy_authority",
+                    {"request_text": SCOPE_REQUEST},
+                ),
                 "packet": (
                     "chronos_get_decision_packet",
-                    {"question": "현재 실전 전략과 목적지 전략 차이를 알려줘"},
+                    {"question": "크로노스: 현재 실전 전략과 목적지 전략 차이를 알려줘"},
                 ),
                 "tactics": (
                     "chronos_get_tactics",
-                    {"active_only": True, "include_evidence": False},
+                    {
+                        "request_text": SCOPE_REQUEST,
+                        "active_only": True,
+                        "include_evidence": False,
+                    },
                 ),
                 "order": (
                     "chronos_plan_order",
@@ -72,15 +95,19 @@ async def _stdio_check() -> dict:
                         "ticker": "QLD",
                         "amount_krw": 1_000_000,
                         "funding_source": "UNSPECIFIED",
+                        "request_text": "크로노스: QLD 100만원 가상 주문을 계산해줘",
                     },
                 ),
                 "contribution": (
                     "chronos_plan_contribution",
-                    {"amount_krw": 1_000_000},
+                    {
+                        "amount_krw": 1_000_000,
+                        "request_text": "크로노스: 월 적립금 100만원을 배분해줘",
+                    },
                 ),
                 "evidence": (
                     "chronos_explain_evidence",
-                    {"ref": "data_quality"},
+                    {"ref": "data_quality", "request_text": SCOPE_REQUEST},
                 ),
             }
             probe_results = {}
@@ -98,6 +125,7 @@ async def _stdio_check() -> dict:
                 "server": initialized.server_info.name,
                 "version": initialized.server_info.version,
                 "tools": names,
+                "ambiguous_request_blocked": True,
                 "packet_identity": structured.get("packet_identity"),
                 "production_policy": (
                     (structured.get("authority") or {}).get("production") or {}

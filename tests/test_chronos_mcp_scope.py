@@ -1,0 +1,60 @@
+from pathlib import Path
+import tomllib
+
+from check_chronos_mcp_scope import EXPECTED_TOOLS, check_scope
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def test_bundled_advisor_project_config_is_exact_and_explicit(tmp_path):
+    source = ROOT / "config" / "chronos-advisor"
+    project = tmp_path / "chronos-advisor"
+    (project / ".codex").mkdir(parents=True)
+    (project / ".codex" / "config.toml").write_text(
+        (source / ".codex" / "config.toml").read_text(encoding="utf-8"),
+        encoding="utf-8",
+    )
+    (project / "AGENTS.md").write_text(
+        (source / "AGENTS.md").read_text(encoding="utf-8"),
+        encoding="utf-8",
+    )
+    user_config = tmp_path / "user-config.toml"
+    user_config.write_text(
+        '[mcp_servers.node_repl]\ncommand = "node"\n',
+        encoding="utf-8",
+    )
+
+    result = check_scope(project, user_config)
+
+    assert result["ok"] is True
+    assert all(result["checks"].values())
+    assert set(EXPECTED_TOOLS) == set(
+        tomllib.loads(
+            (project / ".codex" / "config.toml").read_text(encoding="utf-8")
+        )["mcp_servers"]["chronos"]["enabled_tools"]
+    )
+
+
+def test_scope_check_rejects_global_chronos(tmp_path):
+    source = ROOT / "config" / "chronos-advisor"
+    project = tmp_path / "chronos-advisor"
+    (project / ".codex").mkdir(parents=True)
+    (project / ".codex" / "config.toml").write_text(
+        (source / ".codex" / "config.toml").read_text(encoding="utf-8"),
+        encoding="utf-8",
+    )
+    (project / "AGENTS.md").write_text(
+        (source / "AGENTS.md").read_text(encoding="utf-8"),
+        encoding="utf-8",
+    )
+    user_config = tmp_path / "user-config.toml"
+    user_config.write_text(
+        '[mcp_servers.chronos]\ncommand = "python"\n',
+        encoding="utf-8",
+    )
+
+    result = check_scope(project, user_config)
+
+    assert result["ok"] is False
+    assert result["checks"]["global_chronos_absent"] is False

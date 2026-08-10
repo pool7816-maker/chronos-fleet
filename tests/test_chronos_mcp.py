@@ -5,6 +5,7 @@ import pytest
 from chronos_mcp.server import build_server
 from chronos_mcp.service import (
     ChronosToolService,
+    ExplicitScopeRequired,
     LivePacketLoader,
     ToolOutputTooLarge,
 )
@@ -19,6 +20,7 @@ TOOL_NAMES = [
     "chronos_plan_contribution",
     "chronos_explain_evidence",
 ]
+SCOPE = "크로노스: 현재 투자 시스템 상태를 확인해줘"
 
 
 def _packet(*, execution_state="NOT_REQUESTED", extra=None):
@@ -106,8 +108,9 @@ def test_service_preserves_two_strategy_horizons_cash_and_blocked_state():
     loader = FakeLoader(execution_state="BLOCKED_DATA")
     service = ChronosToolService(loader)
 
-    status = service.get_current_status()
+    status = service.get_current_status(SCOPE)
     order = service.plan_order(
+        "크로노스: QLD 100만원 매수안을 계산해줘",
         "QLD", 1_000_000, funding_source="EXISTING_CASH")
 
     assert status["authority"]["production"]["policy_version"] == "legacy_v5"
@@ -121,8 +124,9 @@ def test_service_preserves_two_strategy_horizons_cash_and_blocked_state():
 def test_tactics_are_complete_and_evidence_is_opt_in():
     service = ChronosToolService(FakeLoader())
 
-    all_rows = service.get_tactics()
-    active = service.get_tactics(active_only=True, include_evidence=True)
+    all_rows = service.get_tactics(SCOPE)
+    active = service.get_tactics(
+        SCOPE, active_only=True, include_evidence=True)
 
     assert all_rows["expected_count"] == all_rows["returned_count"] == 17
     assert all("evidence" not in item for item in all_rows["catalog"])
@@ -132,7 +136,7 @@ def test_tactics_are_complete_and_evidence_is_opt_in():
 
 def test_evidence_ref_is_allowlisted_and_output_is_bounded():
     service = ChronosToolService(FakeLoader())
-    result = service.explain_evidence("cash")
+    result = service.explain_evidence(SCOPE, "cash")
     assert result["ref"] == "cash"
     assert result["evidence"]["settled_available_usd"] == 224.17
 
@@ -141,17 +145,29 @@ def test_evidence_ref_is_allowlisted_and_output_is_bounded():
         max_output_chars=100,
     )
     with pytest.raises(ToolOutputTooLarge):
-        tiny.get_decision_packet("현재 상태")
+        tiny.get_decision_packet(SCOPE)
 
 
 def test_order_input_limits_reject_invalid_costs_and_amounts():
     service = ChronosToolService(FakeLoader())
     with pytest.raises(ValueError, match="amount_krw"):
-        service.plan_order("QLD", 0)
+        service.plan_order(SCOPE, "QLD", 0)
     with pytest.raises(ValueError, match="commission_bps"):
-        service.plan_order("QLD", 100_000, commission_bps=1_001)
+        service.plan_order(SCOPE, "QLD", 100_000, commission_bps=1_001)
     with pytest.raises(ValueError, match="ticker"):
-        service.plan_order("../secret", 100_000)
+        service.plan_order(SCOPE, "../secret", 100_000)
+
+
+def test_explicit_scope_gate_blocks_before_any_data_read():
+    loader = FakeLoader()
+    service = ChronosToolService(loader)
+
+    with pytest.raises(ExplicitScopeRequired, match="크로노스"):
+        service.get_current_status("현재 상태를 알려줘")
+    with pytest.raises(ExplicitScopeRequired, match="크로노스"):
+        service.get_decision_packet("QLD 100만원 매수 어때?")
+
+    assert loader.calls == []
 
 
 def test_live_loader_carries_explicit_order_intent_into_packet(monkeypatch):
@@ -202,6 +218,7 @@ def test_server_exposes_only_seven_read_only_allowlisted_tools():
     assert all(tool.annotations.open_world_hint is False for tool in tools)
 
     order_schema = tools[4].input_schema
+    assert "request_text" in order_schema["required"]
     assert order_schema["properties"]["action"]["enum"] == ["BUY", "SELL"]
     assert "NEXT_CONTRIBUTION_WAIT" not in (
         order_schema["properties"]["funding_source"]["enum"]
@@ -214,7 +231,8 @@ def test_server_exposes_only_seven_read_only_allowlisted_tools():
         "tactics", "cash", "transition",
     }
 
-    result = asyncio.run(server.call_tool("chronos_get_current_status", {}))
+    result = asyncio.run(server.call_tool(
+        "chronos_get_current_status", {"request_text": SCOPE}))
     assert result.is_error is False
     assert result.structured_content["ok"] is True
 
@@ -224,9 +242,39 @@ def test_server_turns_failures_into_fail_closed_recovery_result():
         raise RuntimeError("database unavailable")
 
     server = build_server(ChronosToolService(broken_loader))
-    result = asyncio.run(server.call_tool("chronos_get_current_status", {}))
+    result = asyncio.run(server.call_tool(
+        "chronos_get_current_status", {"request_text": SCOPE}))
 
     assert result.is_error is False
     assert result.structured_content["ok"] is False
     assert result.structured_content["error"]["code"] == "CHRONOS_UNAVAILABLE"
     assert "추측하면 안 됩니다" in result.structured_content["error"]["recovery"]
+
+
+def test_server_keeps_legacy_diagnostics_off_mcp_stdout(capsys):
+    def noisy_broken_loader(_question, _request=None):
+        print("legacy database diagnostic")
+        raise RuntimeError("database unavailable")
+
+    server = build_server(ChronosToolService(noisy_broken_loader))
+    result = asyncio.run(server.call_tool(
+        "chronos_get_current_status", {"request_text": SCOPE}))
+    captured = capsys.readouterr()
+
+    assert result.structured_content["error"]["code"] == "CHRONOS_UNAVAILABLE"
+    assert captured.out == ""
+    assert "legacy database diagnostic" in captured.err
+
+
+def test_server_rejects_ambiguous_non_chronos_request_without_db_read():
+    loader = FakeLoader()
+    server = build_server(ChronosToolService(loader))
+    result = asyncio.run(server.call_tool(
+        "chronos_get_current_status",
+        {"request_text": "내 컴퓨터 현재 상태를 알려줘"},
+    ))
+
+    assert result.is_error is False
+    assert result.structured_content["ok"] is False
+    assert result.structured_content["error"]["code"] == "CHRONOS_SCOPE_REQUIRED"
+    assert loader.calls == []

@@ -1038,8 +1038,13 @@ P47-C에서 네이티브 AI 앱용 로컬 MCP 서버도 구현했다.
 - 서버 프로세스의 `CHRONOS_FORCE_READ_ONLY=1`과 SQLite `query_only` 이중 방어
 - 임의 SQL·파일경로·수집·migration·실주문 도구 없음
 - Codex TOML, Claude JSON 연결 예시와 `check_chronos_mcp.py --live` stdio 점검기
-- 이 데스크톱의 Codex 사용자 설정에 `chronos` 등록·TOML 검증 완료. 앱을 완전히
-  재시작한 뒤 새 작업부터 도구 7개가 노출된다. Claude 실행 파일은 아직 없음
+- 사용자 전역 Codex 설정에서는 `chronos`를 제거하고 `D:\chronos-advisor` 전용
+  프로젝트에만 등록했다. 매 메시지가 `크로노스:`/`CHRONOS:`로 시작해야 DB 읽기를
+  허용하며, 일반 프로젝트와 접두어 없는 질문에는 도구가 개입하지 않는다
+- 기존 수집기의 진단 출력은 MCP JSON-RPC 표준 출력을 오염시키지 않도록 stderr로
+  격리한다. DB 장애도 프로토콜 파손 대신 구조화된 `CHRONOS_UNAVAILABLE`로 닫힌다
+- `check_chronos_mcp_scope.py`가 전역 미등록·전용 프로젝트·도구 allowlist·AGENTS
+  활성화 계약을 함께 검증한다. Claude 실행 파일은 아직 없음
 
 Codex 설정은 클라이언트가 다시 시작된 다음 새 작업부터 도구를 인식한다. 이 변경이
 ASK 화면 안에서 구독형 AI를 바로 호출하는 것은 아니다. 남은 P47-D 이후는 공식
@@ -1064,6 +1069,7 @@ standalone CLI/SDK 기반 Codex·Claude 월정액 ASK adapter와 provider 상태
 | Drive 문서가 정본을 역전 | Git 우선, SHA 검증 미러 | 수동 복사본을 정본으로 편집 금지 |
 | AI 공급자별 사실·과금 표류 | Phase 47 공통 패킷·라우터·응답 가드, 네이티브 MCP 7개 도구 | ASK 내 월정액 adapter 전에는 기존 ASK API 경로 유지 |
 | AI 도구가 운영 DB를 변경 | MCP read-only 주석 + 프로세스 강제 `query_only` | 클라이언트에는 쓰기·수집·주문 도구를 추가하지 않음 |
+| 일반 질문을 투자 질문으로 오해 | 전역 MCP 제거 + 전용 프로젝트 + 매 메시지 `크로노스:` hard gate | 접두어를 AI가 대신 만들지 않음 |
 
 ---
 
@@ -1124,7 +1130,8 @@ standalone CLI/SDK 기반 Codex·Claude 월정액 ASK adapter와 provider 상태
   API provider와 공통 응답 guard 분리, ASK 그림자 생성. 기존 프롬프트·전략·주문·
   schema 변경 없음
 - Phase 47-C: Codex·Claude 네이티브 앱용 읽기 전용 MCP 7개 도구, SQLite
-  `query_only`, 출력 한도, fail-closed 오류, Codex/Claude 연결 예시와 stdio live 점검
+  `query_only`, 출력 한도, fail-closed 오류, 전용 프로젝트 격리와 명시 접두어,
+  Codex/Claude 연결 예시와 stdio live 점검
 
 ### 19.2 기반 안전 계열
 

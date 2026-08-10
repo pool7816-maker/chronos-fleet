@@ -1,0 +1,21 @@
+[mcp_servers.chronos]
+command = "D:\\chronos-fleet\\venv\\Scripts\\python.exe"
+args = ["-X", "utf8", "D:\\chronos-fleet\\chronos_mcp_server.py"]
+cwd = "D:\\chronos-fleet"
+startup_timeout_sec = 30
+tool_timeout_sec = 120
+enabled = true
+required = true
+default_tools_approval_mode = "writes"
+enabled_tools = [
+  "chronos_get_current_status",
+  "chronos_get_strategy_authority",
+  "chronos_get_decision_packet",
+  "chronos_get_tactics",
+  "chronos_plan_order",
+  "chronos_plan_contribution",
+  "chronos_explain_evidence",
+]
+
+[mcp_servers.chronos.env]
+CHRONOS_DB_PATH = "G:\\내 드라이브\\chronos-fleet-db\\chronos.db"

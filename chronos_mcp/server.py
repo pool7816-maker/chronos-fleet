@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+from contextlib import redirect_stdout
 import os
+import sys
 from typing import Any, Literal
 
 from mcp.server.mcpserver import MCPServer
 from mcp_types import ToolAnnotations
 
-from chronos_mcp.service import ChronosToolService
+from chronos_mcp.service import ChronosToolService, ExplicitScopeRequired
 
 
 READ_ONLY = ToolAnnotations(
@@ -21,7 +23,24 @@ READ_ONLY = ToolAnnotations(
 
 def _safe_call(callable_, *args, **kwargs) -> dict[str, Any]:
     try:
-        return callable_(*args, **kwargs)
+        # MCP stdio reserves stdout for JSON-RPC. Some legacy collectors still
+        # print diagnostics, so keep those messages on stderr.
+        with redirect_stdout(sys.stderr):
+            return callable_(*args, **kwargs)
+    except ExplicitScopeRequired as exc:
+        return {
+            "ok": False,
+            "tool_schema_version": "chronos.readonly_tools.v1",
+            "error": {
+                "code": "CHRONOS_SCOPE_REQUIRED",
+                "message": str(exc),
+                "recovery": (
+                    "Chronos 투자상담을 원하는 경우에만 현재 사용자 메시지를 "
+                    "'크로노스:'로 시작해 다시 요청하세요. 일반 질문이면 이 도구를 "
+                    "사용하지 말고 일반 문맥으로 답하세요."
+                ),
+            },
+        }
     except (TypeError, ValueError) as exc:
         return {
             "ok": False,
@@ -54,36 +73,39 @@ def build_server(service: ChronosToolService | None = None) -> MCPServer:
             "결정론 가상 주문을 읽기 전용으로 제공한다."
         ),
         instructions=(
-            "DecisionPacket의 생산 전략과 실행 게이트가 최우선이다. 목적지 전략은 "
+            "현재 사용자 메시지가 정확히 '크로노스:' 또는 'CHRONOS:'로 시작할 때만 "
+            "이 서버 도구를 호출한다. request_text에는 현재 사용자 메시지 원문을 그대로 "
+            "전달하며 접두어를 만들어 넣지 않는다. 그 외 질문에는 이 서버를 사용하지 "
+            "않는다. DecisionPacket의 생산 전략과 실행 게이트가 최우선이다. 목적지 전략은 "
             "adaptive_live가 참이 되기 전까지 REVIEW_ONLY다. BLOCKED_* 상태에서는 "
             "신규 매수를 권하지 말고 원인과 복구 조건만 설명한다. 이 서버는 DB 쓰기, "
             "수집, 마이그레이션, 실제 주문을 수행하지 않는다."
         ),
-        version="1.0.0",
+        version="1.1.0",
         log_level="ERROR",
     )
 
     @server.tool(
         name="chronos_get_current_status",
-        description="현재 시장·포트폴리오·현금·활성 전술·전환·실행 상태를 조회한다.",
+        description="현재 메시지가 '크로노스:'로 시작할 때만 시장·포트폴리오·현금·전술 상태를 조회한다. request_text는 사용자 원문 그대로여야 한다.",
         annotations=READ_ONLY,
         structured_output=True,
     )
-    def get_current_status() -> dict[str, Any]:
-        return _safe_call(tools.get_current_status)
+    def get_current_status(request_text: str) -> dict[str, Any]:
+        return _safe_call(tools.get_current_status, request_text)
 
     @server.tool(
         name="chronos_get_strategy_authority",
-        description="현재 생산 전략과 목적지 전략의 권위, 전환 단계와 승격 관문을 조회한다.",
+        description="명시적 '크로노스:' 요청에서만 생산/목적지 전략 권위와 전환 관문을 조회한다. request_text는 사용자 원문 그대로여야 한다.",
         annotations=READ_ONLY,
         structured_output=True,
     )
-    def get_strategy_authority() -> dict[str, Any]:
-        return _safe_call(tools.get_strategy_authority)
+    def get_strategy_authority(request_text: str) -> dict[str, Any]:
+        return _safe_call(tools.get_strategy_authority, request_text)
 
     @server.tool(
         name="chronos_get_decision_packet",
-        description="질문에 맞는 최신 전체 DecisionPacket을 생성한다. 주문 문장은 결정론 계산을 먼저 적용한다.",
+        description="'크로노스:'로 시작하는 질문에만 최신 DecisionPacket을 생성한다. question은 사용자 원문 그대로여야 한다.",
         annotations=READ_ONLY,
         structured_output=True,
     )
@@ -92,27 +114,30 @@ def build_server(service: ChronosToolService | None = None) -> MCPServer:
 
     @server.tool(
         name="chronos_get_tactics",
-        description="17개 전술의 활성 상태·발동·해제·영향을 조회한다.",
+        description="명시적 '크로노스:' 요청에서만 17개 전술 상태를 조회한다. request_text는 사용자 원문 그대로여야 한다.",
         annotations=READ_ONLY,
         structured_output=True,
     )
     def get_tactics(
+        request_text: str,
         active_only: bool = False,
         include_evidence: bool = False,
     ) -> dict[str, Any]:
         return _safe_call(
             tools.get_tactics,
+            request_text,
             active_only=active_only,
             include_evidence=include_evidence,
         )
 
     @server.tool(
         name="chronos_plan_order",
-        description="환율·정수 수량·비용·현금·한도·사후 비중 게이트를 적용한 단일 가상 주문을 계산한다. 실제 주문은 하지 않는다.",
+        description="명시적 '크로노스:' 요청에서만 단일 가상 주문을 계산한다. request_text는 사용자 원문 그대로여야 하며 실제 주문은 하지 않는다.",
         annotations=READ_ONLY,
         structured_output=True,
     )
     def plan_order(
+        request_text: str,
         ticker: str,
         amount_krw: int,
         action: Literal["BUY", "SELL"] = "BUY",
@@ -127,6 +152,7 @@ def build_server(service: ChronosToolService | None = None) -> MCPServer:
     ) -> dict[str, Any]:
         return _safe_call(
             tools.plan_order,
+            request_text,
             ticker,
             amount_krw,
             action=action,
@@ -139,11 +165,12 @@ def build_server(service: ChronosToolService | None = None) -> MCPServer:
 
     @server.tool(
         name="chronos_plan_contribution",
-        description="월 적립금에 데이터·현금·전략·한도·정수 수량·비용 게이트를 적용한 가상 배분을 계산한다.",
+        description="명시적 '크로노스:' 요청에서만 월 적립 가상 배분을 계산한다. request_text는 사용자 원문 그대로여야 한다.",
         annotations=READ_ONLY,
         structured_output=True,
     )
     def plan_contribution(
+        request_text: str,
         amount_krw: int,
         commission_bps: float | None = None,
         minimum_commission_usd: float | None = None,
@@ -151,6 +178,7 @@ def build_server(service: ChronosToolService | None = None) -> MCPServer:
     ) -> dict[str, Any]:
         return _safe_call(
             tools.plan_contribution,
+            request_text,
             amount_krw,
             commission_bps=commission_bps,
             minimum_commission_usd=minimum_commission_usd,
@@ -159,17 +187,18 @@ def build_server(service: ChronosToolService | None = None) -> MCPServer:
 
     @server.tool(
         name="chronos_explain_evidence",
-        description="허용된 Chronos 근거 묶음을 조회한다. 임의 파일 경로나 SQL은 받지 않는다.",
+        description="명시적 '크로노스:' 요청에서만 허용된 근거 묶음을 조회한다. request_text는 사용자 원문 그대로이며 임의 경로·SQL은 받지 않는다.",
         annotations=READ_ONLY,
         structured_output=True,
     )
     def explain_evidence(
+        request_text: str,
         ref: Literal[
             "methodology", "thresholds", "data_quality",
             "strategy_authority", "tactics", "cash", "transition",
         ],
     ) -> dict[str, Any]:
-        return _safe_call(tools.explain_evidence, ref)
+        return _safe_call(tools.explain_evidence, request_text, ref)
 
     return server
 

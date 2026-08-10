@@ -147,10 +147,13 @@ venv\Scripts\python.exe -X utf8 -m pytest -q
 
 Phase 47-C의 로컬 MCP 서버는 API 키 없이 사용자가 로그인한 네이티브 AI 앱에
 Chronos DecisionPacket과 가상 주문 계산을 읽기 전용으로 제공한다.
+사용자 전역에는 등록하지 않고 `D:\chronos-advisor` 전용 프로젝트에서만 노출한다.
+도구 사용은 매 메시지의 `크로노스:` 접두어가 있어야 한다.
 
 ```bat
 venv\Scripts\python.exe -X utf8 check_chronos_mcp.py
 venv\Scripts\python.exe -X utf8 check_chronos_mcp.py --live
+venv\Scripts\python.exe -X utf8 check_chronos_mcp_scope.py
 ```
 
 도구는 현재 상태·전략 권위·전체 패킷·17개 전술·단일 주문·월 적립·근거 조회

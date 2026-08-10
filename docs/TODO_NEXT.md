@@ -94,6 +94,8 @@ Phase 46 배포 시 기존 CASH 원장 $224.09996과 차이 약 $0.07은 잔고�
 - 완료: 생산/목적지/전환/17개 전술/현금/실행 게이트 DecisionPacket v1
 - 완료: 질문마다 패킷을 `SHADOW_NOT_SENT`로 생성·검증, 기존 프롬프트에는 미전송
 - 완료: Codex·Claude 네이티브 앱용 읽기 전용 Chronos MCP 7개 도구와 stdio 점검기
+- 완료: 사용자 전역 MCP 제거, 전용 `D:\chronos-advisor` 프로젝트 격리,
+  매 메시지 `크로노스:` 명시 게이트
 - 다음: 공식 standalone CLI/SDK 기반 Codex·Claude 월정액 ASK adapter
 - 다음: API 요청별 과금 동의 UI와 provider 상태 표시
 

@@ -8,6 +8,7 @@ JSON 객체로만 제공한다.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import re
 from typing import Callable, Literal, Mapping, Protocol
 
 from advisor.contracts import canonical_json, normalize_json_value
@@ -31,6 +32,29 @@ FundingSource = Literal[
     "PAIRED_SELL",
 ]
 OrderAction = Literal["BUY", "SELL"]
+_EXPLICIT_SCOPE = re.compile(
+    r"^\s*(?:크로노스|chronos)\s*[:：]\s*\S",
+    flags=re.IGNORECASE,
+)
+
+
+class ExplicitScopeRequired(ValueError):
+    """현재 사용자 문장이 Chronos 상담을 명시하지 않은 경우."""
+
+
+def require_explicit_scope(request_text: str) -> str:
+    """`크로노스:`/`CHRONOS:`로 시작하는 사용자 원문만 허용한다."""
+    text = str(request_text or "").strip()
+    if not text or len(text) > 2_000:
+        raise ExplicitScopeRequired(
+            "현재 사용자 요청 원문은 1~2000자여야 하며 '크로노스:'로 시작해야 합니다."
+        )
+    if not _EXPLICIT_SCOPE.match(text):
+        raise ExplicitScopeRequired(
+            "Chronos 도구는 현재 사용자 메시지가 '크로노스:' 또는 "
+            "'CHRONOS:'로 시작할 때만 사용할 수 있습니다."
+        )
+    return text
 
 
 class ToolOutputTooLarge(RuntimeError):
@@ -171,8 +195,9 @@ class ChronosToolService:
     def _identity(packet: Mapping) -> dict:
         return dict(packet.get("identity") or {})
 
-    def get_current_status(self) -> dict:
-        packet = self._load("현재 Chronos 상태를 보여줘")
+    def get_current_status(self, request_text: str) -> dict:
+        request_text = require_explicit_scope(request_text)
+        packet = self._load(request_text)
         portfolio = dict(packet.get("portfolio") or {})
         tactics = dict(packet.get("tactics") or {})
         return self._result("chronos_get_current_status", {
@@ -196,8 +221,9 @@ class ChronosToolService:
             "execution": packet.get("execution") or {},
         })
 
-    def get_strategy_authority(self) -> dict:
-        packet = self._load("현재 전략 권위와 전환 상태를 보여줘")
+    def get_strategy_authority(self, request_text: str) -> dict:
+        request_text = require_explicit_scope(request_text)
+        packet = self._load(request_text)
         return self._result("chronos_get_strategy_authority", {
             "packet_identity": self._identity(packet),
             "authority": packet.get("authority") or {},
@@ -206,18 +232,18 @@ class ChronosToolService:
         })
 
     def get_decision_packet(self, question: str) -> dict:
-        question = str(question or "").strip()
-        if not question or len(question) > 2_000:
-            raise ValueError("question must contain 1 to 2000 characters")
+        question = require_explicit_scope(question)
         packet = self._load(question)
         return self._result("chronos_get_decision_packet", {"decision_packet": packet})
 
     def get_tactics(
         self,
+        request_text: str,
         active_only: bool = False,
         include_evidence: bool = False,
     ) -> dict:
-        packet = self._load("현재 전술 상태와 활성 근거를 보여줘")
+        request_text = require_explicit_scope(request_text)
+        packet = self._load(request_text)
         tactics = dict(packet.get("tactics") or {})
         catalog = []
         for raw in tactics.get("catalog") or []:
@@ -239,6 +265,7 @@ class ChronosToolService:
 
     def plan_order(
         self,
+        request_text: str,
         ticker: str,
         amount_krw: int,
         action: OrderAction = "BUY",
@@ -248,6 +275,7 @@ class ChronosToolService:
         minimum_commission_usd: float | None = None,
         fx_spread_bps: float | None = None,
     ) -> dict:
+        request_text = require_explicit_scope(request_text)
         ticker = str(ticker or "").strip().upper()
         if not ticker or len(ticker) > 12 or not ticker.replace("-", "").isalnum():
             raise ValueError("ticker must be a valid 1 to 12 character symbol")
@@ -255,7 +283,6 @@ class ChronosToolService:
             raise ValueError("amount_krw must be between 1 and 10000000000")
         costs = _cost_overrides(
             commission_bps, minimum_commission_usd, fx_spread_bps)
-        question = f"{ticker} {int(amount_krw):,}원 {action} 가상 주문"
         request = {
             "kind": "ORDER",
             "ticker": ticker,
@@ -265,7 +292,7 @@ class ChronosToolService:
             "limit_price_usd": limit_price_usd,
             "cost_overrides": costs,
         }
-        packet = self._load(question, request)
+        packet = self._load(request_text, request)
         return self._result("chronos_plan_order", {
             "packet_identity": self._identity(packet),
             "authority": packet.get("authority") or {},
@@ -275,22 +302,23 @@ class ChronosToolService:
 
     def plan_contribution(
         self,
+        request_text: str,
         amount_krw: int,
         commission_bps: float | None = None,
         minimum_commission_usd: float | None = None,
         fx_spread_bps: float | None = None,
     ) -> dict:
+        request_text = require_explicit_scope(request_text)
         if int(amount_krw) <= 0 or int(amount_krw) > 10_000_000_000:
             raise ValueError("amount_krw must be between 1 and 10000000000")
         costs = _cost_overrides(
             commission_bps, minimum_commission_usd, fx_spread_bps)
-        question = f"월 적립금 {int(amount_krw):,}원 배분 가상 계산"
         request = {
             "kind": "CONTRIBUTION",
             "amount_krw": int(amount_krw),
             "cost_overrides": costs,
         }
-        packet = self._load(question, request)
+        packet = self._load(request_text, request)
         return self._result("chronos_plan_contribution", {
             "packet_identity": self._identity(packet),
             "authority": packet.get("authority") or {},
@@ -298,8 +326,9 @@ class ChronosToolService:
             "execution": packet.get("execution") or {},
         })
 
-    def explain_evidence(self, ref: EvidenceRef) -> dict:
-        packet = self._load(f"{ref} 근거를 설명해줘")
+    def explain_evidence(self, request_text: str, ref: EvidenceRef) -> dict:
+        request_text = require_explicit_scope(request_text)
+        packet = self._load(request_text)
         selectors: dict[str, Callable[[Mapping], object]] = {
             "methodology": lambda p: p.get("methodology") or {},
             "thresholds": lambda p: {

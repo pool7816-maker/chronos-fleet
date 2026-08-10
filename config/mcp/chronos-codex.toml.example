@@ -1,9 +1,23 @@
-# Codex 사용자 설정(~/.codex/config.toml)에 이 블록을 합친다.
-# 실제 DB 위치가 다르면 CHRONOS_DB_PATH만 바꾼다.
+# 전용 Chronos 상담 프로젝트의 .codex/config.toml로만 사용한다.
+# 사용자 전역 ~/.codex/config.toml에는 넣지 않는다.
 [mcp_servers.chronos]
 command = "D:\\chronos-fleet\\venv\\Scripts\\python.exe"
 args = ["-X", "utf8", "D:\\chronos-fleet\\chronos_mcp_server.py"]
-env = { CHRONOS_DB_PATH = "G:\\내 드라이브\\chronos-fleet-db\\chronos.db" }
+cwd = "D:\\chronos-fleet"
 startup_timeout_sec = 30
 tool_timeout_sec = 120
 enabled = true
+required = true
+default_tools_approval_mode = "writes"
+enabled_tools = [
+  "chronos_get_current_status",
+  "chronos_get_strategy_authority",
+  "chronos_get_decision_packet",
+  "chronos_get_tactics",
+  "chronos_plan_order",
+  "chronos_plan_contribution",
+  "chronos_explain_evidence",
+]
+
+[mcp_servers.chronos.env]
+CHRONOS_DB_PATH = "G:\\내 드라이브\\chronos-fleet-db\\chronos.db"
