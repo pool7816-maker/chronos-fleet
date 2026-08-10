@@ -1038,6 +1038,8 @@ P47-C에서 네이티브 AI 앱용 로컬 MCP 서버도 구현했다.
 - 서버 프로세스의 `CHRONOS_FORCE_READ_ONLY=1`과 SQLite `query_only` 이중 방어
 - 임의 SQL·파일경로·수집·migration·실주문 도구 없음
 - Codex TOML, Claude JSON 연결 예시와 `check_chronos_mcp.py --live` stdio 점검기
+- 이 데스크톱의 Codex 사용자 설정에 `chronos` 등록·TOML 검증 완료. 앱을 완전히
+  재시작한 뒤 새 작업부터 도구 7개가 노출된다. Claude 실행 파일은 아직 없음
 
 Codex 설정은 클라이언트가 다시 시작된 다음 새 작업부터 도구를 인식한다. 이 변경이
 ASK 화면 안에서 구독형 AI를 바로 호출하는 것은 아니다. 남은 P47-D 이후는 공식
