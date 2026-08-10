@@ -971,10 +971,11 @@ WARN만으로 자동 매도하거나 전략을 바꾸지 않는다.
 1. 최신 기준일 현금·결제 대사
 2. 실제 증권사 수수료·최소 수수료·환전 스프레드 입력
 3. M1 전환안의 자금 출처와 사용자 승인 여부 결정
-4. 스마트 적립 v2의 252영업일·12가상월 증거 축적
-5. 그림자 90관측·룰별 5에피소드 축적
-6. 사용자 위험헌법 입력
-7. 월말 구조 준비 2회 연속과 최종 승격 검토
+4. Phase 47 공급자 중립 AI 참모를 기존 API parity부터 단계 구현
+5. 스마트 적립 v2의 252영업일·12가상월 증거 축적
+6. 그림자 90관측·룰별 5에피소드 축적
+7. 사용자 위험헌법 입력
+8. 월말 구조 준비 2회 연속과 최종 승격 검토
 
 ### 16.2 사용자 위험헌법 미입력
 
@@ -996,6 +997,23 @@ WARN만으로 자동 매도하거나 전략을 바꾸지 않는다.
 - 새 Python 3.14 앱을 충분히 관찰한 뒤 `venv-py313-broken-20260809` 복구본 정리
 - Python 3.14 pytest가 100% 결과 출력 뒤 종료를 지연하는 원인 점검
 
+### 16.4 공급자 중립 AI 참모
+
+2026-08-10 `docs/PHASE47_PROVIDER_NEUTRAL_ADVISOR_DESIGN.md`에 상세 설계를
+확정했다. 아직 런타임 코드는 바꾸지 않았으며 현재 ASK는 기존 API 경로로 동작한다.
+
+구현 목표는 Chronos가 생산 전략, 목적지 전략, 전환 단계, 데이터 상태, 레짐,
+17개 전술, 보유·현금과 결정론 실행 게이트를 DecisionPacket으로 확정하고, Codex·
+Claude·Gemini API·향후 로컬 모델은 같은 패킷을 설명하게 만드는 것이다. Codex와
+Claude는 네이티브 앱의 읽기 전용 Chronos 도구와 ASK 내 월정액 adapter 두 경로를
+제공한다. 월정액 실패 시 유료 API로 자동 전환하지 않으며 API는 명시 과금 동의가
+있는 요청에서만 사용한다. Gemini 월정액은 공식 자동화 인증 지원 확인 전 비활성이다.
+
+새 전략 전환 권한은 공급자가 아니라 기존 Phase 40 관문이 계속 결정한다. 전환 전
+답변은 현재 실제 판단→목적지 방향→충돌/승인 순서를 지키고, `FULLY_LIVE` 승격 뒤
+다음 패킷부터 adaptive가 production 권한을 자동 획득한다. 어느 단계에서도 AI에 DB
+쓰기·정책 변경·주문 실행 권한을 주지 않는다.
+
 ---
 
 ## 17. 알려진 한계와 실패 방지
@@ -1012,6 +1030,7 @@ WARN만으로 자동 매도하거나 전략을 바꾸지 않는다.
 | 페이지가 DB를 바꿈 | UI 무쓰기 회귀 계약 | 명시 버튼은 실제 쓰기이므로 주의 |
 | 다중 PC 동시 수집 | 지정 기록자 + lease + query_only | 기록자 이전은 계획적으로 수행 |
 | Drive 문서가 정본을 역전 | Git 우선, SHA 검증 미러 | 수동 복사본을 정본으로 편집 금지 |
+| AI 공급자별 사실·과금 표류 | Phase 47 공통 패킷·라우터·응답 가드 설계 | 구현 전에는 기존 ASK API 경로 유지 |
 
 ---
 
@@ -1068,6 +1087,9 @@ WARN만으로 자동 매도하거나 전략을 바꾸지 않는다.
   금액 표시, 분할 기준점 기반 단일 세금 상세
 - Phase 46: 브로커 잔고 단일 입력으로 CASH 원장·포트폴리오·정책 즉시 동기화,
   성과형/외부입출금 조정 분리, 감사 행 잠금
+- Phase 47: 생산/목적지/전환/17개 전술/실행 게이트를 공통 DecisionPacket으로
+  고정하고 Codex·Claude 월정액, API, 향후 로컬 모델을 교체 가능한 설명 계층으로
+  연결하는 설계 확정. 구현·전략·주문·schema 변경 없음
 
 ### 19.2 기반 안전 계열
 
@@ -1090,13 +1112,14 @@ WARN만으로 자동 매도하거나 전략을 바꾸지 않는다.
 - `docs/PHASE43_HISTORY_BENCHMARK_CLARITY.md`
 - `docs/PHASE44_STRATEGY_DESTINATION_UI.md`
 - `docs/PHASE46_CASH_SINGLE_ENTRY_RECONCILIATION.md`
+- `docs/PHASE47_PROVIDER_NEUTRAL_ADVISOR_DESIGN.md`
 - `docs/METHODOLOGY_DIGEST.md`
 - `docs/THRESHOLDS.md`
 - `docs/TODO_NEXT.md`
 - `docs/EMERGENCY_PROTOCOL.md`
 - `docs/PORTFOLIO_AUTHORITY_DESIGN.md`
 - `docs/STRATEGY_REVIEW_v2026.07.04.md`
-- `docs/HISTORY_INDEX.md` — 초기 기반부터 Phase 44까지 채택·기각·철회 색인
+- `docs/HISTORY_INDEX.md` — 초기 기반부터 Phase 47까지 채택·기각·철회 색인
 - `docs/archive/HANDOVER_LEGACY_MANIFEST_v2026.07.19.md` — 구 전문 Git 복구 봉인
 
 ### 19.4 재개 체크리스트

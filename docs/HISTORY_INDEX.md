@@ -323,6 +323,17 @@
 - 문서: `docs/PHASE46_CASH_SINGLE_ENTRY_RECONCILIATION.md`
 - 상태: 생산
 
+### Phase 47 — 공급자 중립 AI 참모 설계
+
+- ASK와 네이티브 AI 앱이 공유할 DecisionPacket, 읽기 전용 Chronos 도구,
+  Codex·Claude 월정액/API/local adapter 경계를 설계
+- 생산/목적지/전환/17개 전술/현금/실행 게이트는 Chronos가 확정하고 AI는
+  설명만 담당하도록 권한을 고정
+- 월정액 실패 시 유료 API silent fallback 금지, Gemini 월정액은 공식 지원 확인 전
+  비활성
+- 문서: `docs/PHASE47_PROVIDER_NEUTRAL_ADVISOR_DESIGN.md`
+- 상태: 설계 확정, 구현 전. 전략·주문·schema·현행 ASK 동작 변경 없음
+
 ## 8. 주제별 빠른 탐색
 
 | 바꾸려는 것 | 먼저 볼 역사 | 현재 권위 |
@@ -330,7 +341,7 @@
 | 전략 비중·밴드 | Phase 13, 33~40, 44 | 인수인계서 §3~7, `config.py` |
 | 시장 지표·레짐 | Phase 8, 18~22, 30~32 | 인수인계서 §5·§10, `analyzers/regime.py` |
 | 보유·현금·세금 | Phase 10, 15, 26~29, 35, 39, 45~46 | 인수인계서 §8, 포트폴리오·원장 모듈 |
-| AI 상담·모델 | Phase 12, 14, 35~36, 39~42, 44 | 인수인계서 §6·§12, `ai_models.py`, `ai_context.py` |
+| AI 상담·모델 | Phase 12, 14, 35~36, 39~42, 44, 47 | 인수인계서 §6·§12, Phase 47 설계, `ai_models.py`, `ai_context.py` |
 | 화면·성과 | Phase 15, 17, 19, 41~44 | 인수인계서 §9·§11, `app.py` |
 | DB·수집·복구 | Phase 14, 20, 25, 27~32, 39 | 인수인계서 §10·§13~14 |
 
