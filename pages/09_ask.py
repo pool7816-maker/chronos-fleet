@@ -30,6 +30,7 @@ import json
 import os
 import streamlit as st
 from datetime import date, datetime, timedelta
+from pathlib import Path
 from typing import Optional
 
 from analyzers.ai_context import fmt_number as _fmt   # H: None/NaN 안전 포맷
@@ -48,11 +49,75 @@ from config import ORDER_PLANNER as _ORDER_PLANNER
 from advisor.context_builder import (
     build_live_decision_packet as _build_live_decision_packet,
 )
+from advisor.contracts import (
+    AdvisorRequest as _AdvisorRequest,
+    AuthMode as _AuthMode,
+    ProviderCapabilities as _ProviderCapabilities,
+    ProviderHealth as _ProviderHealth,
+    ProviderStatus as _ProviderStatus,
+    canonical_json as _canonical_json,
+)
 from advisor.providers.api import (
     available_api_models as _available_api_models,
     call_api_chat as _call_api_chat,
 )
+from advisor.providers.codex_subscription import (
+    CodexSubscriptionError as _CodexSubscriptionError,
+    CodexSubscriptionProvider as _CodexSubscriptionProvider,
+)
 from advisor.response_guard import finalize_provider_reply as _finalize_provider_reply
+from advisor.router import route_provider as _route_provider
+
+
+@st.cache_resource(show_spinner=False)
+def _codex_subscription_provider() -> _CodexSubscriptionProvider:
+    return _CodexSubscriptionProvider()
+
+
+@st.cache_data(ttl=30, show_spinner=False)
+def _probe_codex_subscription() -> _ProviderStatus:
+    return _codex_subscription_provider().probe()
+
+
+def _api_provider_status(models: dict[str, str]) -> _ProviderStatus:
+    ready = bool(models)
+    return _ProviderStatus(
+        provider_id="paid_api",
+        health=_ProviderHealth.READY if ready else _ProviderHealth.UNAVAILABLE,
+        auth_mode=_AuthMode.API_KEY,
+        billing_label="별도 사용량 과금 API",
+        capabilities=_ProviderCapabilities(
+            structured_output=False,
+            conversation_resume=True,
+            local_subscription_auth=False,
+            tool_calling=True,
+            usage_reporting=False,
+        ),
+        detail=(
+            f"사용 가능한 API 모델 {len(models)}개"
+            if ready else "secrets.json에 사용 가능한 API key가 없습니다."
+        ),
+    )
+
+
+def _native_conversation_prompt(current_message: str, visible_messages: list[dict]) -> str:
+    recent = visible_messages[-6:]
+    history = "\n\n".join(
+        f"[{('사용자' if item.get('role') == 'user' else 'AI 참모')}]\n{item.get('content', '')}"
+        for item in recent
+    )
+    if not history:
+        return current_message
+    return f"[최근 대화 — 참고 문맥이며 DecisionPacket보다 하위 권위]\n{history}\n\n{current_message}"
+
+
+@st.cache_data(show_spinner=False)
+def _advisor_response_schema() -> dict:
+    schema_path = (
+        Path(__file__).resolve().parents[1]
+        / "advisor" / "schemas" / "advisor_response_v1.json"
+    )
+    return json.loads(schema_path.read_text(encoding="utf-8"))
 
 
 @st.cache_data(ttl=60, show_spinner=False)
@@ -969,25 +1034,69 @@ if "ask_ctx_fingerprint" not in st.session_state:
 if "ask_ctx_built_at" not in st.session_state:
     st.session_state.ask_ctx_built_at = None
 if "ask_decision_packet" not in st.session_state:
-    # P47-B shadow: 기존 프롬프트에는 아직 보내지 않고 schema·권위·hash만 검증한다.
+    # 질문마다 새 패킷을 만들고, 선택한 provider가 native일 때만 전송한다.
     st.session_state.ask_decision_packet = None
 if "ask_decision_packet_error" not in st.session_state:
     st.session_state.ask_decision_packet_error = None
+if "ask_provider_meta" not in st.session_state:
+    st.session_state.ask_provider_meta = {}
 
-# 사용 가능한 모델 동적 필터 (API 키 없으면 비표시) — provider adapter 경계
+# 공급자 상태는 인증 내용을 읽지 않고 각 공식 실행 경로의 상태만 확인한다.
+_codex_status = _probe_codex_subscription()
 _available_models = _available_api_models()
-if not _available_models:
-    _available_models = {"none": "❌ API 키 없음 (secrets.json 확인)"}
+_api_status = _api_provider_status(_available_models)
+_provider_statuses = {
+    "codex_subscription": _codex_status,
+    "paid_api": _api_status,
+}
+_provider_labels = {
+    "codex_subscription": "Codex · ChatGPT 로그인 (월정액)",
+    "paid_api": "기존 AI API (별도 사용량 과금)",
+}
 
 # ── 컨트롤 패널 ──
 ctrl_col1, ctrl_col2, ctrl_col3 = st.columns([2, 3, 1])
 with ctrl_col1:
-    sel_model = st.selectbox(
-        "AI 모델",
-        list(_available_models.keys()),
-        format_func=lambda k: _available_models[k],
-        key="ask_model",
+    sel_provider = st.selectbox(
+        "AI 연결 경로",
+        list(_provider_labels.keys()),
+        format_func=lambda key: _provider_labels[key],
+        key="ask_provider",
     )
+    _selected_status = _provider_statuses[sel_provider]
+    if _selected_status.health is _ProviderHealth.READY:
+        st.success(
+            f"READY · {_selected_status.billing_label}\n\n"
+            f"{_selected_status.detail or ''}"
+        )
+    else:
+        st.warning(
+            f"{_selected_status.health.value} · {_selected_status.billing_label}\n\n"
+            f"{_selected_status.detail or ''}"
+        )
+    if sel_provider == "paid_api":
+        _api_options = _available_models or {
+            "none": "❌ 사용 가능한 API 키 없음"
+        }
+        sel_model = st.selectbox(
+            "API 모델",
+            list(_api_options.keys()),
+            format_func=lambda key: _api_options[key],
+            key="ask_model",
+        )
+        allow_paid_api = st.checkbox(
+            "이번 질문의 별도 API 과금에 동의",
+            value=False,
+            key="ask_paid_api_consent",
+            help="체크하지 않으면 API를 호출하지 않습니다. Codex 경로로 자동 전환하지도 않습니다.",
+        )
+    else:
+        sel_model = "codex-default"
+        allow_paid_api = False
+        st.caption(
+            "질문마다 이 화면이 최신 DecisionPacket을 만든 뒤 빈 임시 세션으로 보냅니다. "
+            "다른 Codex 작업·채팅의 문맥은 섞이지 않습니다."
+        )
 with ctrl_col2:
     st.write("**컨텍스트 자동 주입**")
     sub_c0, sub_c1, sub_c2, sub_c4, sub_c3 = st.columns(5)
@@ -1024,6 +1133,7 @@ with ctrl_col3:
         st.session_state.ask_ctx_built_at = None
         st.session_state.ask_decision_packet = None
         st.session_state.ask_decision_packet_error = None
+        st.session_state.ask_provider_meta = {}
         st.rerun()
 
 # ── 응답 설정 (추론 강도·모드·최대 토큰) — v2026.07.19 (Responses API 정합) ──
@@ -1054,18 +1164,20 @@ with st.expander("🧠 응답 설정 — 추론 강도·모드 · 최대 출력 
             help="응답 길이 상한(캡 — 짧으면 다 안 씀, 낭비 없음). 추론 토큰이 "
                  "이 예산을 답변과 공유 → high/xhigh 는 자동으로 24K/32K 하한 상향.")
     with rc3:
-        sel_web = st.checkbox(
+        sel_web_requested = st.checkbox(
             "🌐 웹 검색", value=False, key="ask_web",
             help="옵트인(기본 OFF). 켜면 AI 가 뉴스·최근 사건을 자동 검색 "
                  "(OpenAI web_search / Claude web_search / Gemini google_search). "
                  "웹 결과는 '🌐 외부 정보'로 격리 — 시스템 판정을 덮지 못하고 "
                  "출처 각주가 붙음.")
+    sel_web = bool(sel_web_requested and sel_provider == "paid_api")
     st.caption(
         f"현재: 추론 **{sel_effort}** / 모드 **{sel_mode}** · 최대 "
         f"**{sel_max_tokens:,}토큰**(강도별 자동 상향)"
         + ("  · 🌐 **웹 검색 ON** (외부 정보 격리 — 시스템=정본, 출처 각주)"
            if sel_web else "")
-        + " — medium/standard=공급자 기본. ⚠️ none/xhigh 는 모델별 미수용 시 오류.")
+        + " — Codex 월정액 경로는 자체 기본 모델·추론 설정을 사용하며 웹 검색을 허용하지 않습니다. "
+          "API 경로에서만 위 설정과 웹 검색을 적용합니다.")
 
 with st.expander("💱 주문 계산 비용 — 증권사 수수료·환전 스프레드", expanded=False):
     pc1, pc2, pc3, pc4 = st.columns(4)
@@ -1303,8 +1415,8 @@ if user_q:
     except Exception as _plan_exc:
         api_user_msg += f"\n\n[로컬 주문 계산 실패 — 실행 금지] {_plan_exc}"
 
-    # P47-B shadow: 현행 프롬프트·공급자 답변을 바꾸지 않고 공통 판단 패킷을
-    # 병행 생성한다. 다음 단계의 월정액/MCP adapter는 이 패킷만 전달한다.
+    # 모든 공급자에 앞서 동일한 판단 패킷을 만든다. Codex와 명시 동의한 API 모두
+    # 이 패킷을 실행 권위로 받고, 기존 장문 문맥은 설명용 하위 근거로만 유지한다.
     try:
         if _regime_result is None or _planning_ctx is None:
             raise RuntimeError("regime/planning context unavailable")
@@ -1321,7 +1433,7 @@ if user_q:
         st.session_state.ask_ctx_meta = {
             **(st.session_state.get("ask_ctx_meta") or {}),
             "decision_packet": _packet.get("identity") or {},
-            "decision_packet_mode": "SHADOW_NOT_SENT",
+            "decision_packet_mode": "BUILT_NOT_SENT",
         }
     except Exception as _packet_exc:
         st.session_state.ask_decision_packet = None
@@ -1329,9 +1441,15 @@ if user_q:
             f"{type(_packet_exc).__name__}: {_packet_exc}"
         )
 
+    _api_transport_msg = api_user_msg
+    if st.session_state.ask_decision_packet:
+        _api_transport_msg += (
+            "\n\n[DecisionPacket v1 — 아래 JSON이 실행 권위이며 이전 숫자보다 우선]\n"
+            + _canonical_json(st.session_state.ask_decision_packet)
+        )
     st.session_state.ask_messages.append({"role": "user", "content": user_q})
     st.session_state.ask_api_messages.append(
-        {"role": "user", "content": api_user_msg})
+        {"role": "user", "content": _api_transport_msg})
     with st.chat_message("user"):
         st.markdown(user_q)
 
@@ -1340,15 +1458,133 @@ if user_q:
             # 강제 차단 주문 질문은 외부 모델 호출 자체를 생략한다.
             _guarded = _finalize_provider_reply(
                 "", _planning_ctx, _plan, provider_called=False)
+            st.session_state.ask_provider_meta = {
+                "provider": "local_deterministic_guard",
+                "auth_mode": "local",
+                "model": "none",
+                "status": "PROVIDER_SKIPPED_BLOCKED_PLAN",
+                "packet_mode": "LOCAL_BLOCKED_PROVIDER_SKIPPED",
+            }
+            st.session_state.ask_ctx_meta["decision_packet_mode"] = (
+                "LOCAL_BLOCKED_PROVIDER_SKIPPED"
+            )
         else:
-            with st.spinner(f"🤖 {_available_models.get(sel_model, sel_model)} 분석 중..."):
-                _provider_reply = _call_claude_chat(
-                    st.session_state.ask_api_messages, model=sel_model,
-                    max_tokens=sel_max_tokens,
-                    effort=sel_effort, mode=sel_mode,
-                    web_search=sel_web)
-            _guarded = _finalize_provider_reply(
-                _provider_reply, _planning_ctx, _plan, provider_called=True)
+            _route = _route_provider(
+                sel_provider,
+                _provider_statuses,
+                allow_paid_api=bool(allow_paid_api),
+            )
+            if not _route.allowed:
+                _provider_reply = (
+                    "AI 연결을 실행하지 않았습니다. "
+                    f"선택 경로 상태: `{_route.reason}`. "
+                    "다른 공급자로 자동 전환하지 않습니다."
+                )
+                _guarded = _finalize_provider_reply(
+                    _provider_reply, _planning_ctx, _plan, provider_called=False)
+                st.session_state.ask_provider_meta = {
+                    "provider": sel_provider,
+                    "auth_mode": _selected_status.auth_mode.value,
+                    "model": sel_model,
+                    "status": _route.reason,
+                    "packet_mode": "PROVIDER_NOT_CALLED",
+                }
+                st.session_state.ask_ctx_meta["decision_packet_mode"] = (
+                    "PROVIDER_NOT_CALLED"
+                )
+            elif sel_provider == "codex_subscription":
+                if not st.session_state.ask_decision_packet:
+                    _provider_reply = (
+                        "DecisionPacket 생성에 실패해 Codex를 호출하지 않았습니다. "
+                        "실행 권위가 불완전한 상태에서는 답변을 추측하지 않습니다. "
+                        f"오류: {st.session_state.ask_decision_packet_error or 'unknown'}"
+                    )
+                    _guarded = _finalize_provider_reply(
+                        _provider_reply, _planning_ctx, _plan, provider_called=False)
+                    st.session_state.ask_provider_meta = {
+                        "provider": sel_provider,
+                        "auth_mode": _selected_status.auth_mode.value,
+                        "model": sel_model,
+                        "status": "DECISION_PACKET_FAILED",
+                        "packet_mode": "PROVIDER_NOT_CALLED",
+                    }
+                    st.session_state.ask_ctx_meta["decision_packet_mode"] = (
+                        "PROVIDER_NOT_CALLED"
+                    )
+                else:
+                    _packet_identity = st.session_state.ask_decision_packet["identity"]
+                    _request = _AdvisorRequest(
+                        request_id=(
+                            f"{_packet_identity['packet_id']}_"
+                            f"{hashlib.sha256(user_q.encode('utf-8')).hexdigest()[:10]}"
+                        ),
+                        packet=st.session_state.ask_decision_packet,
+                        user_prompt=_native_conversation_prompt(
+                            api_user_msg,
+                            st.session_state.ask_messages[:-1],
+                        ),
+                        response_schema=_advisor_response_schema(),
+                        timeout_seconds=300,
+                    )
+                    try:
+                        with st.spinner("🤖 Codex 월정액 경로로 분석 중..."):
+                            _native_response = _codex_subscription_provider().invoke(_request)
+                        _guarded = _finalize_provider_reply(
+                            _native_response.text,
+                            _planning_ctx,
+                            _plan,
+                            provider_called=True,
+                        )
+                        st.session_state.ask_provider_meta = {
+                            "provider": _native_response.provider,
+                            "auth_mode": _native_response.auth_mode.value,
+                            "model": _native_response.model,
+                            "status": "COMPLETED",
+                            "packet_mode": "SENT_CODEX_SUBSCRIPTION",
+                            "usage": dict(_native_response.usage or {}),
+                        }
+                        st.session_state.ask_ctx_meta["decision_packet_mode"] = (
+                            "SENT_CODEX_SUBSCRIPTION"
+                        )
+                    except _CodexSubscriptionError as _native_exc:
+                        _provider_reply = (
+                            "Codex 월정액 경로가 안전하게 완료되지 않아 답변을 폐기했습니다. "
+                            "유료 API로 자동 전환하지 않았습니다. "
+                            f"오류: {_native_exc}"
+                        )
+                        _guarded = _finalize_provider_reply(
+                            _provider_reply, _planning_ctx, _plan, provider_called=False)
+                        st.session_state.ask_provider_meta = {
+                            "provider": sel_provider,
+                            "auth_mode": _selected_status.auth_mode.value,
+                            "model": sel_model,
+                            "status": "FAILED_SAFE",
+                            "packet_mode": "SENT_BUT_RESPONSE_REJECTED",
+                        }
+                        st.session_state.ask_ctx_meta["decision_packet_mode"] = (
+                            "SENT_BUT_RESPONSE_REJECTED"
+                        )
+            else:
+                with st.spinner(
+                    f"🤖 {_available_models.get(sel_model, sel_model)} API 분석 중..."
+                ):
+                    _provider_reply = _call_claude_chat(
+                        st.session_state.ask_api_messages, model=sel_model,
+                        max_tokens=sel_max_tokens,
+                        effort=sel_effort, mode=sel_mode,
+                        web_search=sel_web)
+                _guarded = _finalize_provider_reply(
+                    _provider_reply, _planning_ctx, _plan, provider_called=True)
+                st.session_state.ask_provider_meta = {
+                    "provider": "paid_api",
+                    "auth_mode": "api_key",
+                    "model": sel_model,
+                    "status": "COMPLETED",
+                    "packet_mode": "SENT_PAID_API",
+                }
+                st.session_state.ask_ctx_meta["decision_packet_mode"] = (
+                    "SENT_PAID_API"
+                )
         reply = _guarded.text
         st.markdown(reply)
 
@@ -1361,10 +1597,14 @@ if st.session_state.ask_messages:
     st.markdown("---")
     btn_c1, btn_c2 = st.columns([1, 3])
     with btn_c1:
+        _provider_meta = st.session_state.get("ask_provider_meta") or {}
+        _export_provider = _provider_meta.get("provider") or sel_provider
+        _export_model = _provider_meta.get("model") or sel_model
         export_md = (
             "# AI 참모 대화 기록\n\n"
             f"**일시**: {date.today().isoformat()}\n"
-            f"**모델**: {_available_models.get(sel_model, sel_model)}\n"
+            f"**연결 경로**: {_export_provider}\n"
+            f"**모델**: {_available_models.get(_export_model, _export_model)}\n"
             f"**대화 턴**: {len(st.session_state.ask_messages) // 2}\n\n"
             "---\n\n"
         )
@@ -1393,16 +1633,32 @@ if st.session_state.ask_messages:
             (st.session_state.get("ask_decision_packet") or {}).get("identity") or {}
         )
         if _packet_identity:
+            _packet_mode = str(_meta.get("decision_packet_mode") or "BUILT_NOT_SENT")
+            _mode_labels = {
+                "SENT_CODEX_SUBSCRIPTION": "Codex 월정액 경로에 전송 완료",
+                "SENT_PAID_API": "명시 동의한 유료 API 경로에 전송 완료",
+                "LOCAL_BLOCKED_PROVIDER_SKIPPED": "로컬 차단으로 외부 전송 안 함",
+                "PROVIDER_NOT_CALLED": "연결 미실행",
+                "SENT_BUT_RESPONSE_REJECTED": "전송했으나 안전검사로 응답 폐기",
+                "BUILT_NOT_SENT": "생성 완료·아직 미전송",
+            }
             st.caption(
-                "🧭 DecisionPacket v1 그림자 검증 · "
+                "🧭 DecisionPacket v1 · "
                 f"`{_packet_identity.get('packet_id')}` · "
                 f"기준 {_packet_identity.get('as_of') or '—'} · "
-                "현재 API 프롬프트에는 아직 보내지 않음"
+                f"{_mode_labels.get(_packet_mode, _packet_mode)}"
             )
         elif st.session_state.get("ask_decision_packet_error"):
             st.warning(
-                "DecisionPacket 그림자 생성 실패 — 현재 API 답변에는 영향이 없습니다. "
+                "DecisionPacket 생성 실패 — Codex 월정액 경로는 호출하지 않습니다. "
                 f"{st.session_state.ask_decision_packet_error}"
+            )
+        _provider_meta = st.session_state.get("ask_provider_meta") or {}
+        if _provider_meta:
+            st.caption(
+                "🔌 마지막 연결 · "
+                f"{_provider_meta.get('provider')} / {_provider_meta.get('auth_mode')} / "
+                f"{_provider_meta.get('model')} · 상태 {_provider_meta.get('status')}"
             )
 
     # ── (v2026.07.12) 이 대화에 실제 주입된 컨텍스트 전체 가시화 ──

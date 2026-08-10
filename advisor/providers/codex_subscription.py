@@ -1,0 +1,366 @@
+"""저장된 ChatGPT 로그인을 쓰는 Codex 비대화형 ASK adapter.
+
+인증 파일을 직접 읽지 않고 공식 ``codex exec`` 경로만 사용한다. ASK 호출은
+빈 임시 폴더, read-only sandbox, ephemeral session, 사용자 설정·rules 제외로
+실행한다. 모델이 셸·파일·MCP·웹 도구를 호출하면 응답을 폐기한다.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+from typing import Callable, Mapping, Sequence
+
+from advisor.contracts import (
+    AdvisorRequest,
+    AdvisorResponse,
+    AuthMode,
+    ProviderCapabilities,
+    ProviderHealth,
+    ProviderStatus,
+    canonical_json,
+    validate_decision_packet,
+)
+
+
+PROVIDER_ID = "codex_subscription"
+MAX_STDOUT_CHARS = 2_000_000
+MAX_STDERR_CHARS = 200_000
+FORBIDDEN_ITEM_TYPES = {
+    "command_execution",
+    "file_change",
+    "mcp_tool_call",
+    "web_search",
+    "computer_use",
+    "dynamic_tool_call",
+}
+RESPONSE_FIELDS = (
+    "summary",
+    "current_production_judgement",
+    "destination_transition_direction",
+    "alignment_and_conflicts",
+    "execution_constraints",
+    "active_tactics",
+    "evidence_refs",
+    "uncertainties",
+)
+ADVISOR_INSTRUCTION = """You are the explanation layer for the Chronos investment system.
+Use only the supplied DecisionPacket and current conversation excerpt. Do not call tools,
+run commands, read files, browse the web, or infer missing market data. The packet's
+production authority, data gates, cash, deterministic execution plan, transition phase,
+and active tactics are immutable. Never promote the destination policy or turn REVIEW_ONLY
+into an order. Answer in Korean and conform exactly to the supplied JSON schema. If facts
+are missing, put them in uncertainties instead of guessing."""
+
+
+class CodexSubscriptionError(RuntimeError):
+    """구독형 Codex 실행이 안전하게 완료되지 못한 경우."""
+
+
+def _candidate_binaries(env: Mapping[str, str] | None = None) -> list[Path]:
+    values = dict(env or os.environ)
+    candidates: list[Path] = []
+    explicit = str(values.get("CHRONOS_CODEX_BIN") or "").strip()
+    if explicit:
+        candidates.append(Path(explicit))
+    on_path = shutil.which("codex", path=values.get("PATH"))
+    if on_path:
+        candidates.append(Path(on_path))
+    local_app_raw = str(values.get("LOCALAPPDATA") or "").strip()
+    if local_app_raw:
+        local_app = Path(local_app_raw)
+        bundled = local_app / "OpenAI" / "Codex" / "bin"
+        if bundled.is_dir():
+            discovered = list(bundled.glob("*/codex.exe"))
+            def _modified_at(path: Path) -> float:
+                try:
+                    return path.stat().st_mtime
+                except OSError:
+                    return 0.0
+            candidates.extend(sorted(
+                discovered,
+                key=_modified_at,
+                reverse=True,
+            ))
+    unique: list[Path] = []
+    seen: set[str] = set()
+    for candidate in candidates:
+        try:
+            key = str(candidate.resolve()) if candidate.exists() else str(candidate)
+        except OSError:
+            key = str(candidate)
+        if key not in seen:
+            seen.add(key)
+            unique.append(candidate)
+    return unique
+
+
+def find_codex_binary(env: Mapping[str, str] | None = None) -> Path | None:
+    for candidate in _candidate_binaries(env):
+        if candidate.is_file():
+            return candidate.resolve()
+    return None
+
+
+def _subscription_env(env: Mapping[str, str] | None = None) -> dict[str, str]:
+    safe = dict(env or os.environ)
+    for key in (
+        "OPENAI_API_KEY",
+        "CODEX_API_KEY",
+        "ANTHROPIC_API_KEY",
+        "GEMINI_API_KEY",
+        "CHRONOS_DB_PATH",
+    ):
+        safe.pop(key, None)
+    safe["NO_COLOR"] = "1"
+    return safe
+
+
+def _validate_structured(value: object) -> dict:
+    if not isinstance(value, dict):
+        raise CodexSubscriptionError("Codex final response is not a JSON object")
+    missing = [field for field in RESPONSE_FIELDS if field not in value]
+    if missing:
+        raise CodexSubscriptionError(
+            "Codex response schema fields missing: " + ", ".join(missing))
+    for field in RESPONSE_FIELDS[:6]:
+        if not isinstance(value[field], str):
+            raise CodexSubscriptionError(f"Codex response field must be text: {field}")
+    for field in RESPONSE_FIELDS[6:]:
+        if not isinstance(value[field], list) or not all(
+            isinstance(item, str) for item in value[field]
+        ):
+            raise CodexSubscriptionError(f"Codex response field must be text list: {field}")
+    return value
+
+
+def render_structured_response(value: Mapping[str, object]) -> str:
+    sections = [
+        (None, str(value["summary"])),
+        ("현재 생산 전략 판단", str(value["current_production_judgement"])),
+        ("목적지 전략과 전환 방향", str(value["destination_transition_direction"])),
+        ("정렬·충돌", str(value["alignment_and_conflicts"])),
+        ("실행 제약", str(value["execution_constraints"])),
+        ("활성 전술", str(value["active_tactics"])),
+    ]
+    parts: list[str] = []
+    for title, body in sections:
+        if title:
+            parts.append(f"### {title}\n\n{body}")
+        else:
+            parts.append(body)
+    refs = list(value.get("evidence_refs") or [])
+    if refs:
+        parts.append("**근거 식별자:** " + ", ".join(f"`{item}`" for item in refs))
+    uncertainties = list(value.get("uncertainties") or [])
+    if uncertainties:
+        parts.append("**불확실성:**\n\n" + "\n".join(f"- {item}" for item in uncertainties))
+    return "\n\n".join(parts)
+
+
+def _parse_jsonl(stdout: str) -> tuple[dict, dict | None, str | None]:
+    final_text: str | None = None
+    usage: dict | None = None
+    thread_id: str | None = None
+    for raw_line in stdout.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        try:
+            event = json.loads(line)
+        except json.JSONDecodeError as exc:
+            raise CodexSubscriptionError("Codex JSONL stream is malformed") from exc
+        event_type = str(event.get("type") or "")
+        if event_type == "thread.started":
+            thread_id = str(event.get("thread_id") or "") or None
+        if event_type in {"error", "turn.failed"}:
+            raise CodexSubscriptionError(
+                str(event.get("message") or event.get("error") or event_type))
+        item = event.get("item") or {}
+        item_type = str(item.get("type") or "")
+        if item_type in FORBIDDEN_ITEM_TYPES:
+            raise CodexSubscriptionError(
+                f"Codex attempted forbidden tool activity: {item_type}")
+        if event_type == "item.completed" and item_type == "agent_message":
+            final_text = str(item.get("text") or "").strip()
+        if event_type == "turn.completed":
+            usage = dict(event.get("usage") or {}) or None
+    if not final_text:
+        raise CodexSubscriptionError("Codex completed without a final agent message")
+    try:
+        structured = json.loads(final_text)
+    except json.JSONDecodeError as exc:
+        raise CodexSubscriptionError("Codex final response is not valid JSON") from exc
+    return _validate_structured(structured), usage, thread_id
+
+
+class CodexSubscriptionProvider:
+    provider_id = PROVIDER_ID
+
+    def __init__(
+        self,
+        codex_bin: str | Path | None = None,
+        *,
+        runner: Callable[..., subprocess.CompletedProcess] = subprocess.run,
+        env: Mapping[str, str] | None = None,
+        schema_path: str | Path | None = None,
+    ) -> None:
+        self._env_source = dict(env or os.environ)
+        self._codex_bin = (
+            Path(codex_bin).resolve() if codex_bin else find_codex_binary(self._env_source)
+        )
+        self._runner = runner
+        self._schema_path = Path(schema_path or (
+            Path(__file__).resolve().parents[1] / "schemas" / "advisor_response_v1.json"
+        ))
+
+    @property
+    def codex_bin(self) -> Path | None:
+        return self._codex_bin
+
+    def _run(self, args: Sequence[str], **kwargs) -> subprocess.CompletedProcess:
+        if self._codex_bin is None:
+            raise CodexSubscriptionError("Codex CLI executable not found")
+        return self._runner(
+            [str(self._codex_bin), *args],
+            env=_subscription_env(self._env_source),
+            **kwargs,
+        )
+
+    def probe(self) -> ProviderStatus:
+        capabilities = ProviderCapabilities(
+            structured_output=True,
+            conversation_resume=False,
+            local_subscription_auth=True,
+            tool_calling=False,
+            usage_reporting=True,
+        )
+        if self._codex_bin is None:
+            return ProviderStatus(
+                self.provider_id,
+                ProviderHealth.UNAVAILABLE,
+                AuthMode.SUBSCRIPTION_NATIVE,
+                "ChatGPT/Codex 월정액",
+                capabilities,
+                "공식 Codex CLI 또는 CHRONOS_CODEX_BIN을 찾지 못했습니다.",
+            )
+        try:
+            version = self._run(
+                ["--version"], capture_output=True, text=True, timeout=10, check=False)
+            login = self._run(
+                ["login", "status"], capture_output=True, text=True, timeout=10, check=False)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            return ProviderStatus(
+                self.provider_id,
+                ProviderHealth.ERROR,
+                AuthMode.SUBSCRIPTION_NATIVE,
+                "ChatGPT/Codex 월정액",
+                capabilities,
+                f"Codex 로컬 상태 확인 실패: {type(exc).__name__}: {exc}",
+            )
+        login_text = f"{login.stdout}\n{login.stderr}".strip()
+        version_text = f"{version.stdout}\n{version.stderr}".strip()
+        if login.returncode == 0 and "chatgpt" in login_text.lower():
+            return ProviderStatus(
+                self.provider_id,
+                ProviderHealth.READY,
+                AuthMode.SUBSCRIPTION_NATIVE,
+                "ChatGPT/Codex 월정액",
+                capabilities,
+                version_text or "Codex CLI · ChatGPT 로그인 확인",
+            )
+        if "api key" in login_text.lower():
+            return ProviderStatus(
+                self.provider_id,
+                ProviderHealth.POLICY_UNVERIFIED,
+                AuthMode.SUBSCRIPTION_NATIVE,
+                "ChatGPT/Codex 월정액",
+                capabilities,
+                "현재 Codex가 API key 인증입니다. 월정액 경로로 간주하지 않습니다.",
+            )
+        return ProviderStatus(
+            self.provider_id,
+            ProviderHealth.LOGIN_REQUIRED,
+            AuthMode.SUBSCRIPTION_NATIVE,
+            "ChatGPT/Codex 월정액",
+            capabilities,
+            login_text or "Codex에서 Sign in with ChatGPT가 필요합니다.",
+        )
+
+    def invoke(self, request: AdvisorRequest) -> AdvisorResponse:
+        validate_decision_packet(request.packet)
+        status = self.probe()
+        if status.health is not ProviderHealth.READY:
+            raise CodexSubscriptionError(
+                f"Codex subscription is not ready: {status.health.value}")
+        if not self._schema_path.is_file():
+            raise CodexSubscriptionError("Advisor response schema file is missing")
+        try:
+            configured_schema = json.loads(self._schema_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise CodexSubscriptionError("Advisor response schema is unreadable") from exc
+        if canonical_json(request.response_schema) != canonical_json(configured_schema):
+            raise CodexSubscriptionError("Advisor request schema does not match v1 contract")
+        payload = canonical_json({
+            "decision_packet": request.packet,
+            "current_conversation": request.user_prompt,
+        })
+        prompt = (
+            ADVISOR_INSTRUCTION
+            + "\n\nThe following JSON is the complete request payload:\n"
+            + payload
+        )
+        with tempfile.TemporaryDirectory(prefix="chronos-advisor-") as runtime:
+            try:
+                completed = self._run(
+                    [
+                        "exec",
+                        "--ephemeral",
+                        "--sandbox", "read-only",
+                        "--skip-git-repo-check",
+                        "--ignore-user-config",
+                        "--ignore-rules",
+                        "--json",
+                        "--output-schema", str(self._schema_path),
+                        "-C", runtime,
+                        "-",
+                    ],
+                    input=prompt,
+                    capture_output=True,
+                    text=True,
+                    timeout=max(10, min(int(request.timeout_seconds), 600)),
+                    check=False,
+                    cwd=runtime,
+                )
+            except subprocess.TimeoutExpired as exc:
+                raise CodexSubscriptionError(
+                    f"Codex response timed out after {request.timeout_seconds}s") from exc
+        stdout = completed.stdout or ""
+        stderr = completed.stderr or ""
+        if len(stdout) > MAX_STDOUT_CHARS or len(stderr) > MAX_STDERR_CHARS:
+            raise CodexSubscriptionError("Codex process output exceeded the safety limit")
+        if completed.returncode != 0:
+            detail = stderr.strip().splitlines()[-1] if stderr.strip() else "unknown error"
+            raise CodexSubscriptionError(f"Codex exec failed: {detail[:500]}")
+        structured, usage, thread_id = _parse_jsonl(stdout)
+        warnings = (f"ephemeral_thread={thread_id}",) if thread_id else ()
+        return AdvisorResponse(
+            request_id=request.request_id,
+            provider=self.provider_id,
+            model="codex-default",
+            auth_mode=AuthMode.SUBSCRIPTION_NATIVE,
+            text=render_structured_response(structured),
+            structured=structured,
+            usage=usage,
+            finish_reason="completed",
+            warnings=warnings,
+        )
+
+    def cancel(self, request_id: str) -> None:
+        # Phase 47-D1은 요청별 child process와 timeout을 사용한다. Streamlit의
+        # 동기식 버튼 호출 중 별도 취소 핸들은 노출하지 않는다.
+        return None

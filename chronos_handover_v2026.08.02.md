@@ -27,13 +27,10 @@
 | 장기 목적지 | `adaptive_growth_v1` | 영구 코어 60% + 상태 가변부 35% + 위성 0~5% |
 | 후보 단계 | `M0_DESIGN_SHADOW` | 계산·표시·검토만 허용, 주문과 자동 승격 금지 |
 | 후보 주문 권한 | OFF | 후보 밴드 이탈이 곧 주문 지시라는 뜻이 아님 |
-| 현재 시장 상태 | Green | 2026-08-02 정책 스냅샷 기준 |
-| 현재 전술 | 활성 0개 | 17개 전술 레지스트리 기준 |
-| 실제 실행 게이트 | `READY` | 데이터·보유 스냅샷은 실제 판단에 사용 가능 |
-| 실제 지시 | RSSB BUY → 20% | 현행 정책의 Min 복원 지시 |
-| 실제 자금 상태 | `NEEDS_FUNDING_SOURCE` | 필요 $2,898.24, 확인 현금 $224.10, 부족 $2,674.14 |
-| 전환 정렬 | `DIVERGENT` | RSSB 20% 복원은 새 목표 15%에서 멀어짐 |
-| DB 건전성 | FAIL 0 | 2026-08-02 health: OK 109 / WARN 6 / FAIL 0 |
+| 시장·전술·건강 | 동적 | 현재 전황 또는 최신 DecisionPacket이 권위 |
+| 실제 실행 게이트·지시 | 동적 | 생산 정책과 질문 시점 데이터로 다시 계산 |
+| 실제 자금 상태 | 동적 | 필요액·결제가능 현금·부족액·비용을 패킷에서 함께 확인 |
+| 전환 정렬 | 동적 | 생산 지시와 목적지 밴드의 질문 시점 비교 |
 
 ### 0.2 해석 원칙
 
@@ -48,11 +45,12 @@
 
 ### 0.3 지금 사용자에게 필요한 일
 
-- 2026-08-09 브로커 USD·결제가능액 $224.17, KRW ₩0이 입력됐다. 브로커 저장 한
-  번으로 CASH 원장 차이 약 $0.07을 감사 조정하고 포트폴리오·정책·ASK까지 같은
-  값으로 맞춘다. 같은 차이를 현금 입금으로 다시 입력하지 않는다.
-- RSSB BUY를 실행하려면 신규 적립, 승인된 짝매도, 다음 적립까지 대기 중 하나를
-  사용자가 선택해야 한다. 시스템은 자금을 임의로 만들거나 자동 매도하지 않는다.
+- 마지막 브로커 대사는 한 번의 저장으로 CASH 원장·포트폴리오·정책·ASK에 동시에
+  반영됐다. 같은 차이를 현금 입금으로 다시 입력하지 않는다. 현금 사건 또는 화면이
+  안내하는 5영업일 재확인 때만 갱신한다.
+- 생산 정책의 매수 후보가 `NEEDS_FUNDING_SOURCE`이면 신규 적립, 승인된 짝매도,
+  다음 적립까지 대기 중 하나를 사용자가 선택한다. 시스템은 자금을 임의로 만들거나
+  자동 매도하지 않는다. 정확한 현재 수치는 최신 DecisionPacket을 확인한다.
 - 새 전략 전환 매매는 아직 하지 않는다. CTA 축소와 QQQM 확보는 M1 검토안의
   후보이며, 실제 체결 뒤 M2에서 구조를 확인한다.
 
@@ -892,6 +890,8 @@ Drive 파일을 검증된 임시 파일로 원자 교체한다. Drive를 저장�
 
 ### 15.2 후보 구조 관찰
 
+아래 표는 2026-08-02 설계 검증 당시의 **역사 스냅샷**이며 현재 주문 입력이 아니다.
+현재 구조·자산별 밴드는 포트폴리오 화면 또는 최신 DecisionPacket을 사용한다.
 동일 총자산 분모 기준:
 
 | 블록 | 현재 | 목적지 |
@@ -925,15 +925,15 @@ QQQM 미달은 후보 구조 경보다. 후보 주문 권한이 꺼져 있으므
 - CTA ≤ 5%
 - QQQM ≥ Green 전환 floor 8%
 
-현금·결제가능액은 2026-08-09 사건 기반 판정에서 현재 유효하다. 이후 현금 사건
-또는 5영업일 시효가 발생하면 다시 미충족으로 돌아간다.
+현금·결제가능액의 유효성은 마지막 브로커 대사와 이후 현금 사건, 5영업일 시효로
+동적으로 판단한다. 현재 상태는 거래·현금 기록 또는 최신 DecisionPacket을 확인한다.
 
 검토용 M1 방향:
 
-- CTA 8.44% → 5% 검토 축소, 예상 매도재원 약 $2,067.50
-- QQQM 0% → 8% 검토 확보, 예상 필요액 약 $4,812.29
-- 사전 비용 제외 부족액 약 $2,744.79
-- 상태 `BLOCKED_INPUT`, 주문 0개
+- CTA를 5% 이하로 검토 축소
+- QQQM을 Green 전환 floor 8% 이상으로 검토 확보
+- 현재 비중·매도재원·필요액·부족액·상태는 최신 패킷에서 재계산
+- 후보 주문은 사용자 승인 전 0개
 
 이는 주문서가 아니다. 최신 현금 대사, 비용, 자금 출처, 사용자 승인이 필요하다.
 
@@ -948,7 +948,10 @@ QQQM 미달은 후보 구조 경보다. 후보 주문 권한이 꺼져 있으므
 - 2026-08-09 `venv`를 Python 3.14.3으로 재구성하고 Streamlit health 200 및
   Streamlit 1.55.0·Pandas 2.3.3·NumPy 2.4.4 import를 확인했다. 삭제된 Python
   3.13을 가리키던 구환경은 `venv-py313-broken-20260809`로 보존한다.
-- Phase 47-A/B 기준 Python 223개 compile과 비실 API 전체 963개가 통과했다.
+- Phase 47-D1 기준 Python 235개 compile과 비실 API 전체 987개가 통과했고 17개
+  `live_api` 테스트는 기본 suite에서 제외됐다. 저장된 ChatGPT 로그인은 공식 Codex
+  CLI에서 확인했으며 동일한 ephemeral/read-only/schema 옵션의 실제 구조화 호출도
+  성공했다.
   ASK·패킷·라우터·응답 가드·전체 페이지 무쓰기 핵심 회귀 42개도 별도 통과했다.
   정식 Drive DB를 지정한 실데이터 패킷과 Streamlit health 200도 확인했다.
   Python 3.14에서 pytest가 결과 출력 뒤 종료를 지연하는
@@ -1002,8 +1005,8 @@ WARN만으로 자동 매도하거나 전략을 바꾸지 않는다.
 ### 16.4 공급자 중립 AI 참모
 
 2026-08-10 `docs/PHASE47_PROVIDER_NEUTRAL_ADVISOR_DESIGN.md`에 상세 설계를
-확정하고 P47-A/B를 구현했다. 현재 ASK의 기존 API 선택·프롬프트·답변 의미는
-유지한다.
+확정하고 P47-A/B/C/D1을 구현했다. ASK 기본 경로는 저장된 ChatGPT 로그인을 쓰는
+Codex 월정액이며 기존 API는 명시적인 요청별 과금 동의가 있을 때만 선택할 수 있다.
 
 구현 목표는 Chronos가 생산 전략, 목적지 전략, 전환 단계, 데이터 상태, 레짐,
 17개 전술, 보유·현금과 결정론 실행 게이트를 DecisionPacket으로 확정하고, Codex·
@@ -1017,16 +1020,19 @@ Claude는 네이티브 앱의 읽기 전용 Chronos 도구와 ASK 내 월정액 
 다음 패킷부터 adaptive가 production 권한을 자동 획득한다. 어느 단계에서도 AI에 DB
 쓰기·정책 변경·주문 실행 권한을 주지 않는다.
 
-P47-A/B의 현재 생산 상태:
+P47-A/B/C/D1의 현재 생산 상태:
 
 - 기존 OpenAI·Anthropic·Gemini API 호출을 `advisor/providers/api.py`로 분리
 - 차단·전역 거래·계획 우선순위를 `advisor/response_guard.py`로 단일화
 - DecisionPacket v1이 생산/목적지/전환, 데이터, 시장, 보유·현금, 17개 전술,
   결정론 계획과 방법론 hash를 병행 생성
-- ASK에는 packet ID·기준일만 표시하며 `SHADOW_NOT_SENT`이므로 기존 AI에 아직
-  전송하지 않음
-- 실데이터 smoke: 생산 `legacy_v5`, 목적지 `adaptive_growth_v1`,
-  `M0_DESIGN_SHADOW`, 전술 17개, 결제가능 현금 $224.17
+- ASK는 질문마다 최신 패킷을 만들고 기본 Codex 경로에 전송하며 packet ID·기준일·
+  공급자·인증/과금 경로·전송 상태를 표시
+- `codex exec`는 ChatGPT 로그인만 READY로 인정하고 API key 인증은 월정액으로
+  오인하지 않음
+- 빈 임시 폴더, read-only sandbox, ephemeral thread, 사용자 설정·rules 제외,
+  구조화 출력 schema를 사용하고 명령·파일·MCP·웹 활동이 나타난 응답은 폐기
+- 차단 질문은 외부 공급자 호출 0회, Codex 실패 때 API 자동 전환 0회
 
 P47-C에서 네이티브 AI 앱용 로컬 MCP 서버도 구현했다.
 
@@ -1046,10 +1052,12 @@ P47-C에서 네이티브 AI 앱용 로컬 MCP 서버도 구현했다.
 - `check_chronos_mcp_scope.py`가 전역 미등록·전용 프로젝트·도구 allowlist·AGENTS
   활성화 계약을 함께 검증한다. Claude 실행 파일은 아직 없음
 
-Codex 설정은 클라이언트가 다시 시작된 다음 새 작업부터 도구를 인식한다. 이 변경이
-ASK 화면 안에서 구독형 AI를 바로 호출하는 것은 아니다. 남은 P47-D 이후는 공식
-standalone CLI/SDK 기반 Codex·Claude 월정액 ASK adapter와 provider 상태·API 과금
-동의 UI다. Gemini 월정액은 공식 지원 확인 전 비활성이다.
+네이티브 앱의 MCP 경로는 전용 `D:\chronos-advisor` 작업에서 `크로노스:` 접두어를
+사용하는 별도 표면이다. ASK 내 Codex 경로는 이와 달리 질문 버튼이 새 ephemeral
+세션을 직접 만들므로 다른 Codex 작업·일반 채팅 문맥과 섞이지 않는다. 남은 P47-E는
+Claude Code 설치·구독 로그인이 준비됐을 때의 선택 adapter이며, P47-G는 실사용
+사실 일치율·설명 품질·guard 거부율 관찰이다. Gemini 월정액은 공식 지원 확인 전
+비활성이다.
 
 ---
 
@@ -1067,7 +1075,7 @@ standalone CLI/SDK 기반 Codex·Claude 월정액 ASK adapter와 provider 상태
 | 페이지가 DB를 바꿈 | UI 무쓰기 회귀 계약 | 명시 버튼은 실제 쓰기이므로 주의 |
 | 다중 PC 동시 수집 | 지정 기록자 + lease + query_only | 기록자 이전은 계획적으로 수행 |
 | Drive 문서가 정본을 역전 | Git 우선, SHA 검증 미러 | 수동 복사본을 정본으로 편집 금지 |
-| AI 공급자별 사실·과금 표류 | Phase 47 공통 패킷·라우터·응답 가드, 네이티브 MCP 7개 도구 | ASK 내 월정액 adapter 전에는 기존 ASK API 경로 유지 |
+| AI 공급자별 사실·과금 표류 | Phase 47 공통 패킷·응답 guard, Codex 월정액 기본 경로, API 명시 동의 | P47-G 실사용 사실 일치율·guard 거부율 관찰 |
 | AI 도구가 운영 DB를 변경 | MCP read-only 주석 + 프로세스 강제 `query_only` | 클라이언트에는 쓰기·수집·주문 도구를 추가하지 않음 |
 | 일반 질문을 투자 질문으로 오해 | 전역 MCP 제거 + 전용 프로젝트 + 매 메시지 `크로노스:` hard gate | 접두어를 AI가 대신 만들지 않음 |
 
@@ -1132,6 +1140,9 @@ standalone CLI/SDK 기반 Codex·Claude 월정액 ASK adapter와 provider 상태
 - Phase 47-C: Codex·Claude 네이티브 앱용 읽기 전용 MCP 7개 도구, SQLite
   `query_only`, 출력 한도, fail-closed 오류, 전용 프로젝트 격리와 명시 접두어,
   Codex/Claude 연결 예시와 stdio live 점검
+- Phase 47-D1: ASK의 Codex ChatGPT 로그인 경로, ephemeral/read-only 구조화 실행,
+  provider 상태·과금 표시, 도구 활동 응답 폐기, API 요청별 명시 동의와 silent
+  fallback 금지
 
 ### 19.2 기반 안전 계열
 

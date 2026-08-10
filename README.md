@@ -160,7 +160,24 @@ venv\Scripts\python.exe -X utf8 check_chronos_mcp_scope.py
 7개다. DB 연결은 서버 프로세스에서 `query_only`로 강제하며 수집·migration·실제
 주문 기능은 없다. 연결 예시와 장애 복구는 `docs/PHASE47_READONLY_MCP.md`를 본다.
 
-### 8.2 로컬·GitHub·Google Drive 인수인계서 동기화
+### 8.2 ASK에서 ChatGPT/Codex 월정액 사용
+
+AI 상담의 기본 연결 경로는 로컬 Codex의 저장된 ChatGPT 로그인이다. 질문마다 최신
+DecisionPacket을 만들고 빈 임시 폴더의 read-only·ephemeral 세션에 전송하므로 다른
+Codex 작업이나 일반 채팅 문맥이 섞이지 않는다. Codex가 API key로 로그인된 상태는
+월정액 READY로 인정하지 않는다. 기존 OpenAI·Anthropic·Gemini API는 별도 과금
+경로이며 화면에서 해당 경로와 요청별 동의를 직접 선택했을 때만 호출된다. 어느
+경로도 실패 시 다른 공급자로 자동 전환하지 않는다.
+
+```bat
+:: 설치·ChatGPT 로그인 상태만 확인
+venv\Scripts\python.exe -X utf8 check_codex_subscription.py
+
+:: 최신 DecisionPacket으로 실제 월정액 구조화 호출 1회
+venv\Scripts\python.exe -X utf8 check_codex_subscription.py --live
+```
+
+### 8.3 로컬·GitHub·Google Drive 인수인계서 동기화
 
 정본은 Git으로 추적되는 로컬 `master`와 실제 GitHub `origin/master`다.
 Google Drive의 `chronos_handover_v2026.08.02.md`는 그 정본의 미러다.

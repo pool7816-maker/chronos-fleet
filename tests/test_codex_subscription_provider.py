@@ -1,0 +1,168 @@
+import json
+from pathlib import Path
+import subprocess
+
+import pytest
+
+from advisor.contracts import AdvisorRequest, finalize_decision_packet
+from advisor.providers.codex_subscription import (
+    CodexSubscriptionError,
+    CodexSubscriptionProvider,
+    _subscription_env,
+)
+
+
+ROOT = Path(__file__).resolve().parents[1]
+SCHEMA = ROOT / "advisor" / "schemas" / "advisor_response_v1.json"
+
+
+def _packet():
+    return finalize_decision_packet(
+        {
+            "question": {"raw": "현재 상태"},
+            "authority": {
+                "production": {"policy_version": "legacy_v5"},
+                "destination": {"policy_version": "adaptive_growth_v1"},
+            },
+            "data_quality": {"level": "ok"},
+            "market": {"market_state": "Green"},
+            "portfolio": {"cash": {"settled_available_usd": 224.17}},
+            "tactics": {"catalog": [], "expected_ids": []},
+            "transition": {"automatic_promotion": False},
+            "execution": {"state": "READY"},
+            "methodology": {},
+            "research": {},
+            "evidence": [],
+        },
+        built_at="2026-08-10T21:00:00+09:00",
+        as_of="2026-08-09",
+    )
+
+
+def _response():
+    return {
+        "summary": "현재는 관찰 단계입니다.",
+        "current_production_judgement": "legacy_v5가 생산 권위입니다.",
+        "destination_transition_direction": "adaptive는 검토 전용입니다.",
+        "alignment_and_conflicts": "충돌을 분리합니다.",
+        "execution_constraints": "자동 주문하지 않습니다.",
+        "active_tactics": "활성 전술 없음",
+        "evidence_refs": ["packet:test"],
+        "uncertainties": [],
+    }
+
+
+class FakeRunner:
+    def __init__(self, *, tool_type=None, login="Logged in using ChatGPT"):
+        self.calls = []
+        self.tool_type = tool_type
+        self.login = login
+
+    def __call__(self, command, **kwargs):
+        self.calls.append((command, kwargs))
+        if command[-2:] == ["login", "status"]:
+            return subprocess.CompletedProcess(command, 0, self.login, "")
+        if command[-1:] == ["--version"]:
+            return subprocess.CompletedProcess(command, 0, "codex-cli 1.2.3", "")
+        events = [
+            {"type": "thread.started", "thread_id": "thread-test"},
+            {"type": "turn.started"},
+        ]
+        if self.tool_type:
+            events.append({
+                "type": "item.completed",
+                "item": {"type": self.tool_type, "id": "unsafe"},
+            })
+        events.extend([
+            {
+                "type": "item.completed",
+                "item": {
+                    "type": "agent_message",
+                    "text": json.dumps(_response(), ensure_ascii=False),
+                },
+            },
+            {"type": "turn.completed", "usage": {"input_tokens": 100}},
+        ])
+        stdout = "\n".join(json.dumps(event, ensure_ascii=False) for event in events)
+        return subprocess.CompletedProcess(command, 0, stdout, "progress")
+
+
+def _provider(tmp_path, runner):
+    binary = tmp_path / "codex.exe"
+    binary.write_text("stub", encoding="utf-8")
+    return CodexSubscriptionProvider(
+        binary,
+        runner=runner,
+        env={"OPENAI_API_KEY": "must-not-leak", "PATH": "test"},
+        schema_path=SCHEMA,
+    )
+
+
+def test_probe_accepts_only_chatgpt_login(tmp_path):
+    ready = _provider(tmp_path, FakeRunner()).probe()
+    assert ready.health.value == "READY"
+    assert ready.auth_mode.value == "subscription_native"
+
+    api_key = _provider(
+        tmp_path, FakeRunner(login="Logged in using an API key"))
+    assert api_key.probe().health.value == "POLICY_UNVERIFIED"
+
+
+def test_invoke_is_ephemeral_read_only_and_strips_api_keys(tmp_path):
+    runner = FakeRunner()
+    provider = _provider(tmp_path, runner)
+    request = AdvisorRequest(
+        "req-1", _packet(), "현재 상태", json.loads(SCHEMA.read_text(encoding="utf-8")), 30)
+
+    response = provider.invoke(request)
+
+    command, kwargs = runner.calls[-1]
+    assert "--ephemeral" in command
+    assert command[command.index("--sandbox") + 1] == "read-only"
+    assert "--ignore-user-config" in command
+    assert "--ignore-rules" in command
+    assert "--json" in command
+    assert command[-1] == "-"
+    assert "complete request payload" in kwargs["input"]
+    assert request.packet["identity"]["packet_id"] in kwargs["input"]
+    assert "OPENAI_API_KEY" not in kwargs["env"]
+    assert response.provider == "codex_subscription"
+    assert response.usage["input_tokens"] == 100
+    assert "legacy_v5" in response.text
+
+
+@pytest.mark.parametrize("tool_type", [
+    "command_execution", "file_change", "mcp_tool_call", "web_search",
+])
+def test_invoke_rejects_any_tool_activity(tmp_path, tool_type):
+    provider = _provider(tmp_path, FakeRunner(tool_type=tool_type))
+    request = AdvisorRequest(
+        "req-2", _packet(), "현재", json.loads(SCHEMA.read_text(encoding="utf-8")), 30)
+
+    with pytest.raises(CodexSubscriptionError, match="forbidden tool activity"):
+        provider.invoke(request)
+
+
+def test_subscription_environment_never_passes_provider_keys():
+    clean = _subscription_env({
+        "OPENAI_API_KEY": "a",
+        "CODEX_API_KEY": "b",
+        "ANTHROPIC_API_KEY": "c",
+        "GEMINI_API_KEY": "d",
+        "CHRONOS_DB_PATH": "secret-path",
+        "PATH": "ok",
+    })
+    assert clean["PATH"] == "ok"
+    assert all("KEY" not in key for key in clean)
+    assert "CHRONOS_DB_PATH" not in clean
+
+
+def test_invoke_rejects_schema_drift_before_exec(tmp_path):
+    runner = FakeRunner()
+    provider = _provider(tmp_path, runner)
+    request = AdvisorRequest("req-schema", _packet(), "현재", {"type": "object"}, 30)
+
+    with pytest.raises(CodexSubscriptionError, match="does not match v1 contract"):
+        provider.invoke(request)
+
+    assert not any("exec" in command for command, _kwargs in runner.calls)

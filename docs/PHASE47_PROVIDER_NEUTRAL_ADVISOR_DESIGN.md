@@ -1,7 +1,7 @@
 # Phase 47 — 공급자 중립 AI 참모 설계
 
 > 설계 기준일: 2026-08-10
-> 상태: **P47-A/B 구현 · DecisionPacket 그림자 검증 · P47-C 이후 대기**
+> 상태: **P47-A/B/C/D1 구현 · Codex 월정액 ASK 기본 경로 · P47-E/G 대기**
 > 범위: ASK의 판단 컨텍스트·AI 공급자 경계·월정액/로컬/API 라우팅
 > 비범위: 전략 승격, 실제 주문, DB schema 변경, 기존 API 호출 경로 즉시 교체
 
@@ -517,9 +517,11 @@ builder가 호출한다. 계산을 복제하지 않는다.
 
 ### P47-D — Codex 월정액 ASK adapter
 
-- 공식 standalone CLI 또는 SDK 설치·로그인 probe
-- 구조화 출력, timeout, 취소, 오류 매핑
-- WindowsApps 실행 파일에 대한 직접 의존 제거
+- **D1 완료**: 공식 Codex CLI와 저장된 ChatGPT 로그인만 허용하는 로컬 probe
+- **D1 완료**: 구조화 출력, timeout, 오류 매핑, ephemeral/read-only/빈 작업 폴더
+- **D1 완료**: API key 인증은 월정액으로 오인하지 않고 `POLICY_UNVERIFIED`
+- **D1 완료**: 도구·파일·명령·웹 호출이 나타난 응답은 폐기
+- 후속: 실제 사용량 제한·취소 UX와 장기 관찰
 
 ### P47-E — Claude 월정액 adapter
 
@@ -529,7 +531,7 @@ builder가 호출한다. 계산을 복제하지 않는다.
 
 ### P47-F — 선택 공급자 확장
 
-- 명시 과금 동의가 있는 API fallback UI
+- **완료**: 명시 과금 동의가 있는 API 선택 UI와 provider 상태 표시
 - Gemini 월정액은 공식 지원 확인 때만 설계 해제
 - 로컬 모델은 구조화 출력·guard 통과율 기준 충족 뒤 추가
 
@@ -609,12 +611,13 @@ Phase 47 구현은 다음을 모두 만족해야 완료다.
 - AI가 DB·정책·주문을 쓰는 경로 0개
 - 전체 compile, `pytest -m "not live_api"`, UI 무쓰기 회귀 통과
 
-이 기준을 통과하기 전에는 기존 ASK API 경로를 제거하지 않는다. 새 adapter는
-그림자·선택 기능으로 시작하고, 실사용이 검증된 뒤 기본 경로를 바꾼다.
+기존 ASK API 경로는 호환 선택지로 유지하되 별도 과금 동의가 없으면 호출하지 않는다.
+Codex adapter는 기본 경로로 시작하며, P47-G에서 실사용 사실 일치율과 guard 거부율을
+관찰한다. 공급자 기본값은 전략 권한이나 주문 권한을 바꾸지 않는다.
 
 ## 18. 구현 기록 — 2026-08-10
 
-P47-A/B를 다음 범위로 구현했다.
+P47-A/B/C/D1을 다음 범위로 구현했다.
 
 - `advisor/contracts.py`: DecisionPacket v1, 안정 hash, 필수 섹션·권위·실행 상태
   검증, provider request/response/status 공통 계약
@@ -626,20 +629,34 @@ P47-A/B를 다음 범위로 구현했다.
   다른 공급자로 silent fallback하지 않는 순수 라우터
 - `advisor/response_guard.py`: 차단 계획, 전역 거래 가드, 결정론 계획을 공급자 답변보다
   우선하는 공통 후처리
-- `pages/09_ask.py`: 질문 시 DecisionPacket을 그림자로 병행 생성하고 ID·기준일만
-  표시. 패킷은 아직 기존 API 프롬프트에 보내지 않음
+- `pages/09_ask.py`: Codex 월정액을 기본 경로로 표시하고 질문마다 만든 최신
+  DecisionPacket을 전송. 기존 API도 명시 과금 동의를 받은 요청에서만 같은 패킷을
+  받고, 어떤 실패에서도 다른 공급자로 자동 전환하지 않음
+- `advisor/providers/codex_subscription.py`: 공식 `codex exec`를 저장된 ChatGPT
+  로그인으로만 실행. API key 환경변수 제거, 빈 임시 폴더, read-only sandbox,
+  ephemeral session, 사용자 설정·rules 제외, 구조화 JSON 응답 검증과 도구 활동 거부
+- `advisor/schemas/advisor_response_v1.json`: 현재 생산 판단, 목적지 방향, 충돌,
+  실행 제약, 활성 전술, 근거와 불확실성의 공급자 중립 출력 schema
 
-실데이터 읽기 전용 smoke에서 패킷은 다음 권위를 확인했다.
+실데이터 읽기 전용 smoke에서 패킷의 생산·목적지·전환·17개 전술·결제가능 현금
+권위가 확인됐다. 이 문서에는 변하는 금액을 복사하지 않으며 실제 값은 최신 패킷이
+권위다.
 
-- 생산 `legacy_v5`
-- 목적지 `adaptive_growth_v1`
-- 단계 `M0_DESIGN_SHADOW`
-- 전술 catalog 17개
-- 결제가능 현금 $224.17
+현재 ASK 동작은 다음과 같다.
 
-현재 사용자 동작은 바뀌지 않는다. ASK는 기존 API 모델 선택과 기존 프롬프트를
-그대로 사용하고, 차단 질문은 계속 외부 호출을 생략한다. Codex·Claude 월정액,
-읽기 전용 MCP 도구, API 과금 동의 UI는 아직 연결하지 않았다.
+- 차단 주문 질문은 공급자를 전혀 호출하지 않고 기존 결정론 답변만 반환
+- Codex 질문은 현재 ASK의 최근 대화와 최신 시스템 문맥을 함께 보내되 DecisionPacket을
+  불변 실행 권위로 고정
+- 매 요청은 새 ephemeral thread이므로 다른 Codex 작업·일반 채팅 문맥과 섞이지 않음
+- 응답에 명령·파일·MCP·웹 활동이 있거나 schema가 깨지면 답변 폐기
+- Codex 실패 시 기존 API 호출 0회, 사용자가 API 경로와 과금 동의를 직접 골라야 함
+- adaptive가 승격되면 별도 프롬프트 수정 없이 다음 패킷의 production authority가 전환
+
+검증 결과는 Python 235개 compile, `pytest -m "not live_api"` 987개 통과·17개 제외다.
+공식 Codex CLI의 저장된 ChatGPT 로그인을 확인했고, 실제 1회 구조화 smoke에서
+ephemeral/read-only/사용자 설정 제외/output schema 경로와 JSONL usage 응답이
+정상임을 확인했다. `check_codex_subscription.py`는 기본 probe와 명시적 `--live`
+재검사를 제공한다.
 
 ## 19. 공식 제품 근거와 확인 경계
 

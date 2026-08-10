@@ -21,7 +21,8 @@ def test_ask_persists_real_api_history_and_refresh_context():
     assert "ask_api_messages" in ASK
     assert "_context_refresh_required" in ASK
     assert "[시스템 컨텍스트 갱신" in ASK
-    assert "_call_claude_chat(\n                    st.session_state.ask_api_messages" in ASK
+    assert "_call_claude_chat(" in ASK
+    assert "st.session_state.ask_api_messages, model=sel_model" in ASK
 
 
 def test_blocked_trade_skips_provider_call_and_prompt_is_absolute():
