@@ -1,0 +1,264 @@
+"""Chronos 판단 결과를 공급자 중립 DecisionPacket v1으로 조립한다."""
+
+from __future__ import annotations
+
+import hashlib
+from datetime import datetime
+from pathlib import Path
+from typing import Mapping
+from zoneinfo import ZoneInfo
+
+from advisor.contracts import finalize_decision_packet
+from analyzers.execution_planner import parse_trade_intent
+from analyzers.tactic_registry import TACTIC_REGISTRY, tactic_states
+from config import ADAPTIVE_GROWTH_POLICY, LIVE_STRATEGY_POLICY
+
+
+_ROOT = Path(__file__).resolve().parents[1]
+_METHODOLOGY_FILES = (
+    "docs/INVESTMENT_METHODOLOGY_ADAPTIVE_GROWTH_V1.md",
+    "docs/METHODOLOGY_DIGEST.md",
+    "docs/THRESHOLDS.md",
+)
+
+
+def _document_evidence() -> list[dict]:
+    rows = []
+    for relative in _METHODOLOGY_FILES:
+        path = _ROOT / relative
+        try:
+            raw = path.read_bytes()
+            rows.append({
+                "ref": relative,
+                "sha256": hashlib.sha256(raw).hexdigest(),
+                "size_bytes": len(raw),
+                "authority": "EXECUTION_AUTHORITY",
+            })
+        except OSError as exc:
+            rows.append({
+                "ref": relative,
+                "sha256": None,
+                "size_bytes": None,
+                "authority": "EXECUTION_AUTHORITY",
+                "error": type(exc).__name__,
+            })
+    return rows
+
+
+def _holdings(planning: Mapping) -> list[dict]:
+    values = planning.get("market_values") or {}
+    prices = planning.get("prices") or {}
+    asof = planning.get("price_asof") or {}
+    total = float(planning.get("total_value_usd") or 0.0)
+    return [
+        {
+            "ticker": str(ticker),
+            "market_value_usd": value,
+            "weight_pct": (float(value) / total * 100.0) if total > 0 else None,
+            "price_usd": prices.get(ticker),
+            "price_asof": asof.get(ticker),
+        }
+        for ticker, value in sorted(values.items())
+    ]
+
+
+def assemble_decision_packet(
+    question: str,
+    *,
+    regime: Mapping,
+    operations_snapshot: Mapping,
+    planning_context: Mapping,
+    intent: Mapping | None = None,
+    execution_plan: Mapping | None = None,
+    built_at: str | None = None,
+) -> dict:
+    """이미 계산된 읽기 전용 결과를 단일 패킷으로 조립한다."""
+    r = dict(regime or {})
+    ops = dict(operations_snapshot or {})
+    planning = dict(planning_context or {})
+    intent = dict(intent or parse_trade_intent(question))
+    plan = dict(execution_plan or {})
+    authority_raw = dict(ops.get("authority") or {})
+    horizons = dict(ops.get("strategy_horizons") or {})
+    actual = dict(horizons.get("actual") or {})
+    destination = dict(horizons.get("destination") or {})
+    source_as_of = dict(ops.get("source_as_of") or {})
+    tactics_catalog = list(ops.get("tactics") or tactic_states(r))
+    active_tactics = [
+        str(item.get("id")) for item in tactics_catalog if item.get("active")
+    ]
+    transition_plan = dict((ops.get("portfolio") or {}).get("transition") or {})
+    migration = dict(ops.get("migration_state") or {})
+    generated = built_at or datetime.now(ZoneInfo("Asia/Seoul")).isoformat(
+        timespec="seconds")
+    execution_state = str(
+        plan.get("state")
+        or ((ops.get("execution") or {}).get("state"))
+        or "NOT_REQUESTED"
+    )
+
+    sections = {
+        "question": {
+            "raw": question,
+            "intent": intent,
+        },
+        "authority": {
+            "production": {
+                "policy_version": authority_raw.get("production_policy_version")
+                or actual.get("policy_version")
+                or LIVE_STRATEGY_POLICY["policy_version"],
+                "authority": "EXECUTION_AUTHORITY",
+                "actions": actual.get("actions") or [],
+            },
+            "destination": {
+                "policy_version": authority_raw.get("candidate_policy_version")
+                or destination.get("policy_version")
+                or ADAPTIVE_GROWTH_POLICY["policy_version"],
+                "authority": destination.get("authority") or "REVIEW_ONLY",
+                "market_state": destination.get("market_state"),
+                "bands": destination.get("bands") or [],
+                "long_term_direction": destination.get("long_term_direction"),
+            },
+            "migration_phase": authority_raw.get("phase")
+            or migration.get("phase")
+            or "M0_DESIGN_SHADOW",
+            "adaptive_live": bool(authority_raw.get("adaptive_live")),
+            "candidate_orders_enabled": bool(authority_raw.get("orders_enabled")),
+            "activation_checks": authority_raw.get("authority_checks") or {},
+            "failed_activation_checks": authority_raw.get(
+                "failed_activation_checks") or [],
+            "conflict_count": horizons.get("conflict_count") or 0,
+        },
+        "data_quality": {
+            "level": (planning.get("data_quality") or {}).get("level") or "unknown",
+            "detail": planning.get("data_quality") or {},
+            "actions_usable": planning.get("actions_usable", False),
+            "source_as_of": source_as_of,
+            "portfolio_revision": planning.get("portfolio_revision"),
+            "health": ops.get("health") or {},
+        },
+        "market": {
+            **dict(ops.get("market_context") or {}),
+            "priority": planning.get("priority"),
+            "annex_d_4tier": r.get("annex_d_4tier") or {},
+            "layer0": r.get("layer0") or {},
+            "layer1": r.get("layer1") or {},
+            "strategy_controls": planning.get("strategy_controls") or {},
+        },
+        "portfolio": {
+            "as_of": planning.get("portfolio_asof") or source_as_of.get("portfolio"),
+            "revision": planning.get("portfolio_revision"),
+            "total_value_usd": planning.get("total_value_usd"),
+            "cash": {
+                "settled_available_usd": planning.get("cash_usd"),
+                "accounting_usd": planning.get("cash_accounting_usd"),
+                "reconciliation": planning.get("cash_reconciliation") or {},
+            },
+            "holdings": _holdings(planning),
+            "bands": planning.get("bands") or {},
+            "accounting": (ops.get("portfolio") or {}).get("accounting") or {},
+            "structure_blocks": (ops.get("portfolio") or {}).get(
+                "structure_blocks") or [],
+        },
+        "tactics": {
+            "catalog": tactics_catalog,
+            "expected_ids": [str(item["id"]) for item in TACTIC_REGISTRY],
+            "active_ids": active_tactics,
+            "active_count": len(active_tactics),
+            "authority": "EXPLANATORY_WITH_OVERRIDE_EVIDENCE",
+        },
+        "transition": {
+            "migration_state": migration,
+            "plan": transition_plan,
+            "strategy_horizons": horizons,
+            "automatic_promotion": False,
+        },
+        "execution": {
+            "state": execution_state,
+            "intent": intent,
+            "plan": plan or None,
+            "production_gate": ops.get("execution") or {},
+            "provider_may_override": False,
+        },
+        "methodology": {
+            "production_policy_version": LIVE_STRATEGY_POLICY["policy_version"],
+            "destination_policy_version": ADAPTIVE_GROWTH_POLICY["policy_version"],
+            "documents": _document_evidence(),
+            "priority_order": [
+                "DATA_AUTHORITY",
+                "VEHICLE_INTEGRITY",
+                "PORTFOLIO_RISK",
+                "MARKET_AND_CRISIS",
+                "TACTIC_OVERRIDES",
+                "HARD_FLOOR_CAP",
+                "SOFT_BAND_TARGET",
+                "EXECUTION_70_30",
+                "TAX_AND_COST",
+            ],
+        },
+        "research": {
+            "authority": "RESEARCH_ONLY",
+            "included": False,
+            "results": [],
+        },
+        "evidence": [
+            {
+                "ref": "analyzers.regime.run_regime(save=False)",
+                "as_of": source_as_of.get("market") or r.get("date"),
+                "authority": "EXECUTION_AUTHORITY",
+            },
+            {
+                "ref": "analyzers.operations_console.build_operations_snapshot",
+                "as_of": source_as_of,
+                "authority": "EXECUTION_AUTHORITY",
+            },
+            {
+                "ref": "analyzers.execution_planner.build_planning_context",
+                "as_of": planning.get("built_at"),
+                "authority": "EXECUTION_AUTHORITY",
+            },
+        ],
+    }
+    as_of = (
+        source_as_of.get("portfolio")
+        or planning.get("portfolio_asof")
+        or source_as_of.get("market")
+        or r.get("date")
+    )
+    return finalize_decision_packet(sections, built_at=generated, as_of=as_of)
+
+
+def build_live_decision_packet(
+    question: str,
+    *,
+    regime: Mapping,
+    planning_context: Mapping,
+    quadrant_snapshot: Mapping | None = None,
+    intent: Mapping | None = None,
+    execution_plan: Mapping | None = None,
+    built_at: str | None = None,
+) -> dict:
+    """질문 action 뒤 DB 읽기만 사용해 최신 운용 스냅샷과 패킷을 만든다."""
+    from analyzers.operations_console import build_operations_snapshot
+
+    quadrant = dict(quadrant_snapshot or {})
+    if not quadrant:
+        try:
+            from analyzers.period_analytics import get_quadrant_snapshot
+
+            quadrant = get_quadrant_snapshot(period_label="현재") or {}
+        except Exception:
+            quadrant = {}
+    operations = build_operations_snapshot(
+        regime=regime,
+        quadrant_snapshot=quadrant,
+    )
+    return assemble_decision_packet(
+        question,
+        regime=regime,
+        operations_snapshot=operations,
+        planning_context=planning_context,
+        intent=intent,
+        execution_plan=execution_plan,
+        built_at=built_at,
+    )

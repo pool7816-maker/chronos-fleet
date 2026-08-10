@@ -1,0 +1,148 @@
+from advisor.context_builder import assemble_decision_packet, build_live_decision_packet
+from analyzers.tactic_registry import TACTIC_REGISTRY
+
+
+def _regime():
+    return {
+        "date": "2026-08-09",
+        "priority": 1,
+        "actions_usable": True,
+        "data_quality": {"level": "ok", "label": "정상"},
+        "gear_state": "standby",
+        "vix_weather": "cruise",
+        "annex_d_4tier": {"tier": "Green"},
+        "layer0": {"active": False},
+        "layer1": {"label": "평시"},
+        "golden_signal": {"triggered": True},
+    }
+
+
+def _operations(*, adaptive_live=False):
+    production = "adaptive_growth_v1" if adaptive_live else "legacy_v5"
+    return {
+        "source_as_of": {
+            "market": "2026-08-09",
+            "portfolio": "2026-08-09",
+            "policy": "2026-08-09",
+        },
+        "authority": {
+            "production_policy_version": production,
+            "candidate_policy_version": "adaptive_growth_v1",
+            "phase": "FULLY_LIVE" if adaptive_live else "M0_DESIGN_SHADOW",
+            "adaptive_live": adaptive_live,
+            "orders_enabled": adaptive_live,
+            "authority_checks": {"phase_fully_live": adaptive_live},
+            "failed_activation_checks": [] if adaptive_live else ["phase_fully_live"],
+        },
+        "migration_state": {
+            "phase": "FULLY_LIVE" if adaptive_live else "M0_DESIGN_SHADOW"
+        },
+        "market_context": {
+            "market_state": "Green",
+            "economic_quadrant": "Q1 — 인플레 호황",
+            "vix": 15.99,
+        },
+        "execution": {"state": "READY", "actions_usable": True},
+        "strategy_horizons": {
+            "actual": {"policy_version": production, "actions": []},
+            "destination": {
+                "policy_version": "adaptive_growth_v1",
+                "authority": "PRODUCTION" if adaptive_live else "REVIEW_ONLY",
+                "bands": [],
+            },
+            "conflict_count": 1,
+        },
+        "portfolio": {
+            "accounting": {"weights_pct": {"QLD": 26.0}},
+            "structure_blocks": [],
+            "transition": {
+                "state": "REVIEW_ONLY",
+                "orders_enabled": False,
+                "funding": {"state": "NEEDS_FUNDING_SOURCE"},
+            },
+        },
+        "health": {"level": "ok", "findings": []},
+    }
+
+
+def _planning():
+    return {
+        "built_at": "2026-08-10T12:00:00+09:00",
+        "portfolio_asof": "2026-08-09",
+        "portfolio_revision": "rev-1",
+        "actions_usable": True,
+        "data_quality": {"level": "ok"},
+        "priority": 1,
+        "cash_usd": 224.17,
+        "cash_accounting_usd": 224.17,
+        "cash_reconciliation": {"status": "OK", "accounting_ready": True},
+        "total_value_usd": 10000.0,
+        "market_values": {"QLD": 2600.0, "RSSB": 1500.0},
+        "prices": {"QLD": 130.0, "RSSB": 25.0},
+        "price_asof": {"QLD": "2026-08-09", "RSSB": "2026-08-09"},
+        "bands": {"QLD": {"min_pct": 15.0, "target_pct": 25.0, "max_pct": 35.0}},
+        "strategy_controls": {"block_all_risk_buys": False},
+    }
+
+
+def test_packet_contains_two_strategy_horizons_all_tactics_and_cash():
+    packet = assemble_decision_packet(
+        "QLD 100만원 매수 어때?",
+        regime=_regime(),
+        operations_snapshot=_operations(),
+        planning_context=_planning(),
+        intent={
+            "kind": "ORDER",
+            "ticker": "QLD",
+            "amount_krw": 1_000_000,
+            "confidence": "high",
+        },
+        execution_plan={
+            "state": "NEEDS_FUNDING_SOURCE",
+            "cash_available_usd": 224.17,
+            "cash_shortfall_usd": 500.0,
+        },
+        built_at="2026-08-10T12:00:00+09:00",
+    )
+    assert packet["authority"]["production"]["policy_version"] == "legacy_v5"
+    assert packet["authority"]["destination"]["policy_version"] == "adaptive_growth_v1"
+    assert packet["authority"]["candidate_orders_enabled"] is False
+    assert packet["portfolio"]["cash"]["settled_available_usd"] == 224.17
+    assert packet["execution"]["state"] == "NEEDS_FUNDING_SOURCE"
+    assert packet["execution"]["provider_may_override"] is False
+    assert len(packet["tactics"]["catalog"]) == len(TACTIC_REGISTRY) == 17
+    assert packet["tactics"]["active_ids"] == ["golden_signal"]
+    assert all(item["sha256"] for item in packet["methodology"]["documents"])
+
+
+def test_packet_switches_production_only_after_authority_is_live():
+    packet = assemble_decision_packet(
+        "현재 전략은?",
+        regime=_regime(),
+        operations_snapshot=_operations(adaptive_live=True),
+        planning_context=_planning(),
+        built_at="2026-08-10T12:00:00+09:00",
+    )
+    assert packet["authority"]["production"]["policy_version"] == "adaptive_growth_v1"
+    assert packet["authority"]["adaptive_live"] is True
+    assert packet["authority"]["candidate_orders_enabled"] is True
+
+
+def test_live_builder_passes_current_quadrant_to_operations(monkeypatch):
+    captured = {}
+
+    def fake_operations(**kwargs):
+        captured.update(kwargs)
+        return _operations()
+
+    monkeypatch.setattr(
+        "analyzers.operations_console.build_operations_snapshot", fake_operations)
+    packet = build_live_decision_packet(
+        "현재 4분면은?",
+        regime=_regime(),
+        planning_context=_planning(),
+        quadrant_snapshot={"quadrant_label": "Q1 — 인플레 호황"},
+        built_at="2026-08-10T12:00:00+09:00",
+    )
+    assert captured["quadrant_snapshot"]["quadrant_label"].startswith("Q1")
+    assert packet["market"]["economic_quadrant"] == "Q1 — 인플레 호황"

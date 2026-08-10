@@ -87,14 +87,15 @@ Phase 46 배포 시 기존 CASH 원장 $224.09996과 차이 약 $0.07은 잔고�
 
 ### 6. 공급자 중립 AI 참모 구현
 
-`docs/PHASE47_PROVIDER_NEUTRAL_ADVISOR_DESIGN.md`에 구현 계약을 확정했다. 현재
-ASK의 API 호출 경로는 아직 그대로이며 설계만 완료됐다. 다음 순서로 구현한다.
+`docs/PHASE47_PROVIDER_NEUTRAL_ADVISOR_DESIGN.md`에 구현 계약을 확정했고 P47-A/B를
+완료했다.
 
-1. ASK의 context·provider·response guard를 UI에서 분리하되 기존 API 동작 유지
-2. 생산/목적지/전환/17개 전술/현금/실행 게이트를 담는 DecisionPacket v1 구축
-3. Codex·Claude 네이티브 앱용 읽기 전용 Chronos 도구 제공
-4. 공식 standalone CLI/SDK를 이용한 Codex·Claude 월정액 ASK adapter 추가
-5. API는 명시 과금 동의가 있을 때만 fallback, silent fallback은 금지
+- 완료: ASK의 API provider·response guard를 UI에서 분리, 기존 API 동작 유지
+- 완료: 생산/목적지/전환/17개 전술/현금/실행 게이트 DecisionPacket v1
+- 완료: 질문마다 패킷을 `SHADOW_NOT_SENT`로 생성·검증, 기존 프롬프트에는 미전송
+- 다음: Codex·Claude 네이티브 앱용 읽기 전용 Chronos 도구
+- 다음: 공식 standalone CLI/SDK 기반 Codex·Claude 월정액 ASK adapter
+- 다음: API 요청별 과금 동의 UI와 provider 상태 표시
 
 Gemini 월정액은 공식 자동화·인증 지원이 확인되기 전 비활성이다. 공급자 변경은
 전략 승격이나 실제 주문 권한을 바꾸지 않는다.

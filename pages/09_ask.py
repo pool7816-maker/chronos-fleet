@@ -32,14 +32,10 @@ import streamlit as st
 from datetime import date, datetime, timedelta
 from typing import Optional
 
-from database import get_anthropic_key, get_gemini_key, get_openai_key
 from analyzers.ai_context import fmt_number as _fmt   # H: None/NaN 안전 포맷
 from analyzers.ask_safety import (
-    apply_global_trade_guard as _apply_global_trade_guard,
-    blocked_trade_reply as _blocked_trade_reply,
     context_refresh_required as _context_refresh_required,
     plan_for_ai as _plan_for_ai,
-    plan_markdown as _plan_markdown,
 )
 from analyzers.execution_planner import (
     BLOCKED_STATES as _BLOCKED_PLAN_STATES,
@@ -49,6 +45,14 @@ from analyzers.execution_planner import (
     plan_order as _plan_order,
 )
 from config import ORDER_PLANNER as _ORDER_PLANNER
+from advisor.context_builder import (
+    build_live_decision_packet as _build_live_decision_packet,
+)
+from advisor.providers.api import (
+    available_api_models as _available_api_models,
+    call_api_chat as _call_api_chat,
+)
+from advisor.response_guard import finalize_provider_reply as _finalize_provider_reply
 
 
 @st.cache_data(ttl=60, show_spinner=False)
@@ -95,26 +99,10 @@ except Exception as _authority_banner_exc:
 # ──────────────────────────────────────────────────────────────────────
 # AI 모델 정의는 ai_models.py 단일 레지스트리에서 가져온다 (Phase 14-⑥)
 from ai_models import (
-    MODEL_LABELS as _MODEL_OPTIONS,
-    GEMINI_KEYS as _GEMINI_MODELS,
-    GEMINI_ID_MAP as _GEMINI_ID_MAP,
-    OPENAI_KEYS as _OPENAI_MODELS,
-    OPENAI_RESPONSES_URL as _OPENAI_URL,
-    available_labels as _available_labels,
-    gemini_generation_config as _gemini_gen_cfg,
-    parse_gemini_text as _parse_gemini,
-    openai_responses_payload as _openai_payload,
-    parse_responses_text as _parse_openai,
     REASONING_EFFORTS as _REASONING_EFFORTS,
     DEFAULT_EFFORT as _DEFAULT_EFFORT,
     REASONING_MODES as _REASONING_MODES,
     DEFAULT_MODE as _DEFAULT_MODE,
-    effective_max_tokens as _eff_max_tokens,
-    claude_reasoning as _claude_reasoning,
-    WEB_SEARCH_TOOL_CLAUDE as _WEB_TOOL_CLAUDE,
-    WEB_SEARCH_TOOL_GEMINI as _WEB_TOOL_GEMINI,
-    web_sources_footnote as _web_footnote,
-    rate_limit_wait_seconds as _rate_limit_wait,
 )
 
 # 컨텍스트 총예산 (v2026.07.16) — Claude 입력 한도(200K 토큰) 방어.
@@ -943,181 +931,22 @@ WEB_SEARCH_ADDENDUM = """
    · 출처가 부실하거나 확실치 않으면 단정하지 말고 그대로 밝혀라(추측 금지)."""
 
 
-def _call_gemini_chat(messages: list, model: str,
-                       max_tokens: int = 8000,
-                       effort: str | None = None,
-                       mode: str | None = None,
-                       web_search: bool = False) -> str:
-    """Gemini API multi-turn 호출 (effort/mode 는 Flash 동적 자동 — 미적용).
-
-    web_search: 옵트인 — google_search grounding 도구 + 외부정보 격리 규율.
-    """
-    api_key = get_gemini_key()
-    if not api_key:
-        return "❌ GEMINI_API_KEY 가 secrets.json 에 없습니다."
-    gmodel = _GEMINI_ID_MAP.get(model, model)
-    sys_prompt = SYSTEM_PROMPT + (WEB_SEARCH_ADDENDUM if web_search else "")
-    try:
-        import requests
-        url = (f"https://generativelanguage.googleapis.com/v1beta/models/"
-               f"{gmodel}:generateContent?key={api_key}")
-        # messages → Gemini contents (role: user/model)
-        contents = []
-        for m in messages:
-            role = "user" if m["role"] == "user" else "model"
-            contents.append({"role": role, "parts": [{"text": m["content"]}]})
-        payload = {
-            "system_instruction": {"parts": [{"text": sys_prompt}]},
-            "contents": contents,
-            "generationConfig": _gemini_gen_cfg(max_tokens),
-        }
-        if web_search:                          # Google Search grounding (옵트인)
-            payload["tools"] = [_WEB_TOOL_GEMINI]
-        import time
-        for _attempt in range(2):               # rate limit 시 1회 자동 재시도
-            resp = requests.post(url, json=payload,
-                                 timeout=240 if web_search else 120)
-            try:
-                data = resp.json()
-            except ValueError:
-                return f"⚠️ Gemini 응답 파싱 실패 (HTTP {resp.status_code})"
-            _wait = _rate_limit_wait(data)
-            if _wait is not None and _attempt == 0:
-                time.sleep(_wait)
-                continue
-            return _parse_gemini(data)          # 오류 dict 도 _parse_gemini 가 표면화
-    except requests.exceptions.Timeout:
-        return "⚠️ Gemini API 타임아웃."
-    except Exception as e:
-        return f"❌ Gemini API 호출 실패: {e}"
-
-
-def _call_openai_chat(messages: list, model: str,
-                       max_tokens: int = 8000,
-                       effort: str | None = None,
-                       mode: str | None = None,
-                       web_search: bool = False) -> str:
-    """OpenAI Responses API multi-turn 호출 (v2026.07.19 — effort+mode+웹검색).
-
-    effort: none/low/medium/high/xhigh → reasoning.effort.
-    mode:   standard/pro → reasoning.mode (Responses API 전용).
-    web_search: 옵트인 — 내장 web_search 도구 + 외부정보 격리 규율 주입.
-    """
-    api_key = get_openai_key()
-    if not api_key:
-        return "❌ OPENAI_API_KEY 가 secrets.json 에 없습니다."
-    sys_prompt = SYSTEM_PROMPT + (WEB_SEARCH_ADDENDUM if web_search else "")
-    # 웹검색 시 검색+추론 왕복이 길어 타임아웃 여유 확대
-    _timeout = 240 if web_search else 120
-    payload = _openai_payload(model, sys_prompt, messages, max_tokens,
-                              effort=effort, mode=mode, web_search=web_search)
-    try:
-        import requests, time
-        for _attempt in range(2):                # rate limit 시 1회 자동 재시도
-            resp = requests.post(
-                _OPENAI_URL,
-                headers={"Authorization": f"Bearer {api_key}",
-                         "content-type": "application/json"},
-                json=payload, timeout=_timeout,
-            )
-            # 4xx 도 본문에 error.message 가 오므로 raise 전에 파싱 시도
-            try:
-                data = resp.json()
-            except ValueError:
-                resp.raise_for_status()
-                return "⚠️ OpenAI 응답 파싱 실패"
-            _wait = _rate_limit_wait(data)
-            if _wait is not None and _attempt == 0:
-                time.sleep(_wait)                # 권장 대기 후 1회 재시도
-                continue
-            return _parse_openai(data)
-    except requests.exceptions.Timeout:
-        return f"⚠️ OpenAI API 타임아웃 ({_timeout}초 초과)."
-    except Exception as e:
-        return f"❌ OpenAI API 호출 실패: {e}"
-
-
 def _call_claude_chat(messages: list, model: str,
                        max_tokens: int = 8000,
                        effort: str | None = None,
                        mode: str | None = None,
                        web_search: bool = False) -> str:
-    """
-    AI multi-turn 호출 — Claude / Gemini / OpenAI 모델 자동 분기.
-
-    effort: 추론 강도(none~xhigh). Claude 는 none 외에 확장 사고(adaptive) 활성.
-    mode:   OpenAI reasoning.mode(standard/pro) — Claude/Gemini 무관.
-    web_search: 옵트인 — 3공급자 모두 지원(OpenAI/Claude/Gemini 각 내장 도구).
-    max_tokens: 강도별 자동 상향 적용(추론 토큰이 답변과 예산 공유하므로).
-    """
-    max_tokens = _eff_max_tokens(max_tokens, effort)   # 자동 상향(캡 — 낭비 없음)
-    if model in _GEMINI_MODELS:
-        return _call_gemini_chat(messages, model, max_tokens, effort, mode,
-                                  web_search)
-    if model in _OPENAI_MODELS:
-        return _call_openai_chat(messages, model, max_tokens, effort, mode,
-                                  web_search)
-
-    # Claude (Anthropic API)
-    api_key = get_anthropic_key()
-    if not api_key:
-        return "❌ ANTHROPIC_API_KEY 가 secrets.json 에 없습니다."
-    try:
-        import requests
-        headers = {
-            "x-api-key":         api_key,
-            "anthropic-version": "2023-06-01",
-            "content-type":      "application/json",
-        }
-        payload = {
-            "model":      model,
-            "max_tokens": max_tokens,
-            "system":     SYSTEM_PROMPT + (WEB_SEARCH_ADDENDUM if web_search else ""),
-            "messages":   messages,
-        }
-        # 추론 강도(신식 API) — thinking.adaptive + output_config.effort.
-        # 'none'/None 이면 미주입(표준 추론·무회귀). 실측 정정 2026-07-19.
-        _think, _out_cfg = _claude_reasoning(effort)
-        if _think and _out_cfg:
-            payload["thinking"] = _think
-            payload["output_config"] = _out_cfg
-        if web_search:                       # Anthropic 내장 web_search 도구(옵트인)
-            payload["tools"] = [_WEB_TOOL_CLAUDE]
-        import time
-        for _attempt in range(2):            # rate limit 시 1회 자동 재시도
-            resp = requests.post(
-                "https://api.anthropic.com/v1/messages",
-                headers=headers, json=payload,
-                timeout=240 if web_search else 120,
-            )
-            try:
-                data = resp.json()
-            except ValueError:
-                return f"⚠️ Claude 응답 파싱 실패 (HTTP {resp.status_code})"
-            _wait = _rate_limit_wait(data)
-            if _wait is not None and _attempt == 0:
-                time.sleep(_wait)
-                continue
-            _err = (data.get("error") or {}).get("message")
-            if _err:
-                return f"❌ Claude 오류: {_err}"
-            # type=='text' 블록 결합(확장 사고 thinking·web_search 결과 블록 제외)
-            # + text 블록의 citations(웹 출처) 수집 → 각주.
-            _texts, _pairs = [], []
-            for _blk in (data.get("content") or []):
-                if _blk.get("type") == "text" and _blk.get("text"):
-                    _texts.append(_blk["text"])
-                    for _cit in (_blk.get("citations") or []):
-                        if _cit.get("url"):
-                            _pairs.append((_cit["url"], _cit.get("title")))
-            _joined = "\n".join(_texts).strip()
-            if _joined:
-                return _joined + _web_footnote(_pairs)
-            return f"(빈 응답) — raw: {data}"
-    except requests.exceptions.Timeout:
-        return "⚠️ API 타임아웃. Opus 5는 정밀 모델이므로 Fable 5나 Gemini Flash도 시도해 보세요."
-    except Exception as e:
-        return f"❌ API 호출 실패: {e}"
+    """기존 UI 계약을 유지하는 공급자 중립 API adapter 연결점."""
+    return _call_api_chat(
+        messages,
+        model,
+        max_tokens=max_tokens,
+        effort=effort,
+        mode=mode,
+        web_search=web_search,
+        system_prompt=SYSTEM_PROMPT,
+        web_search_addendum=WEB_SEARCH_ADDENDUM,
+    )
 
 
 # ──────────────────────────────────────────────────────────────────────
@@ -1139,11 +968,14 @@ if "ask_ctx_fingerprint" not in st.session_state:
     st.session_state.ask_ctx_fingerprint = None
 if "ask_ctx_built_at" not in st.session_state:
     st.session_state.ask_ctx_built_at = None
+if "ask_decision_packet" not in st.session_state:
+    # P47-B shadow: 기존 프롬프트에는 아직 보내지 않고 schema·권위·hash만 검증한다.
+    st.session_state.ask_decision_packet = None
+if "ask_decision_packet_error" not in st.session_state:
+    st.session_state.ask_decision_packet_error = None
 
-# 사용 가능한 모델 동적 필터 (API 키 없으면 비표시) — ai_models 레지스트리 기반
-_available_models = _available_labels(bool(get_anthropic_key()),
-                                      bool(get_gemini_key()),
-                                      bool(get_openai_key()))
+# 사용 가능한 모델 동적 필터 (API 키 없으면 비표시) — provider adapter 경계
+_available_models = _available_api_models()
 if not _available_models:
     _available_models = {"none": "❌ API 키 없음 (secrets.json 확인)"}
 
@@ -1190,6 +1022,8 @@ with ctrl_col3:
         st.session_state.ask_ctx_meta = {}
         st.session_state.ask_ctx_fingerprint = None
         st.session_state.ask_ctx_built_at = None
+        st.session_state.ask_decision_packet = None
+        st.session_state.ask_decision_packet_error = None
         st.rerun()
 
 # ── 응답 설정 (추론 강도·모드·최대 토큰) — v2026.07.19 (Responses API 정합) ──
@@ -1444,9 +1278,11 @@ if user_q:
     _intent = _parse_trade_intent(user_q)
     _plan = None
     _planning_ctx = None
+    _regime_result = None
     try:
         from analyzers.regime import run_regime as _run_regime
-        _planning_ctx = _build_planning_context(_run_regime(save=False))
+        _regime_result = _run_regime(save=False)
+        _planning_ctx = _build_planning_context(_regime_result)
         if _intent.get("confidence") == "high":
             if _intent.get("kind") == "CONTRIBUTION":
                 _plan = _plan_contribution(
@@ -1467,6 +1303,32 @@ if user_q:
     except Exception as _plan_exc:
         api_user_msg += f"\n\n[로컬 주문 계산 실패 — 실행 금지] {_plan_exc}"
 
+    # P47-B shadow: 현행 프롬프트·공급자 답변을 바꾸지 않고 공통 판단 패킷을
+    # 병행 생성한다. 다음 단계의 월정액/MCP adapter는 이 패킷만 전달한다.
+    try:
+        if _regime_result is None or _planning_ctx is None:
+            raise RuntimeError("regime/planning context unavailable")
+        _packet = _build_live_decision_packet(
+            user_q,
+            regime=_regime_result,
+            planning_context=_planning_ctx,
+            intent=_intent,
+            execution_plan=_plan,
+            built_at=_now.isoformat(timespec="seconds"),
+        )
+        st.session_state.ask_decision_packet = _packet
+        st.session_state.ask_decision_packet_error = None
+        st.session_state.ask_ctx_meta = {
+            **(st.session_state.get("ask_ctx_meta") or {}),
+            "decision_packet": _packet.get("identity") or {},
+            "decision_packet_mode": "SHADOW_NOT_SENT",
+        }
+    except Exception as _packet_exc:
+        st.session_state.ask_decision_packet = None
+        st.session_state.ask_decision_packet_error = (
+            f"{type(_packet_exc).__name__}: {_packet_exc}"
+        )
+
     st.session_state.ask_messages.append({"role": "user", "content": user_q})
     st.session_state.ask_api_messages.append(
         {"role": "user", "content": api_user_msg})
@@ -1476,17 +1338,18 @@ if user_q:
     with st.chat_message("assistant"):
         if _plan and _plan.get("state") in _BLOCKED_PLAN_STATES:
             # 강제 차단 주문 질문은 외부 모델 호출 자체를 생략한다.
-            reply = _blocked_trade_reply(_plan)
+            _guarded = _finalize_provider_reply(
+                "", _planning_ctx, _plan, provider_called=False)
         else:
             with st.spinner(f"🤖 {_available_models.get(sel_model, sel_model)} 분석 중..."):
-                reply = _call_claude_chat(
+                _provider_reply = _call_claude_chat(
                     st.session_state.ask_api_messages, model=sel_model,
                     max_tokens=sel_max_tokens,
                     effort=sel_effort, mode=sel_mode,
                     web_search=sel_web)
-            reply = _apply_global_trade_guard(reply, _planning_ctx)
-            if _plan:
-                reply = _plan_markdown(_plan) + "\n\n---\n\n" + reply
+            _guarded = _finalize_provider_reply(
+                _provider_reply, _planning_ctx, _plan, provider_called=True)
+        reply = _guarded.text
         st.markdown(reply)
 
     st.session_state.ask_messages.append({"role": "assistant", "content": reply})
@@ -1526,6 +1389,21 @@ if st.session_state.ask_messages:
             f"일지 {len(_meta.get('journal_sources') or [])}건 · "
             f"매매 {len(_meta.get('trade_records') or [])}건 주입"
         )
+        _packet_identity = (
+            (st.session_state.get("ask_decision_packet") or {}).get("identity") or {}
+        )
+        if _packet_identity:
+            st.caption(
+                "🧭 DecisionPacket v1 그림자 검증 · "
+                f"`{_packet_identity.get('packet_id')}` · "
+                f"기준 {_packet_identity.get('as_of') or '—'} · "
+                "현재 API 프롬프트에는 아직 보내지 않음"
+            )
+        elif st.session_state.get("ask_decision_packet_error"):
+            st.warning(
+                "DecisionPacket 그림자 생성 실패 — 현재 API 답변에는 영향이 없습니다. "
+                f"{st.session_state.ask_decision_packet_error}"
+            )
 
     # ── (v2026.07.12) 이 대화에 실제 주입된 컨텍스트 전체 가시화 ──
     _meta = st.session_state.get("ask_ctx_meta") or {}

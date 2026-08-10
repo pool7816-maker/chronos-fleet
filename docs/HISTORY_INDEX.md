@@ -332,7 +332,8 @@
 - 월정액 실패 시 유료 API silent fallback 금지, Gemini 월정액은 공식 지원 확인 전
   비활성
 - 문서: `docs/PHASE47_PROVIDER_NEUTRAL_ADVISOR_DESIGN.md`
-- 상태: 설계 확정, 구현 전. 전략·주문·schema·현행 ASK 동작 변경 없음
+- 상태: P47-A/B 생산 코드 반영. API adapter·공통 guard 분리와 DecisionPacket
+  그림자 생성까지 완료. 월정액/MCP 미연결, 전략·주문·DB schema 변경 없음
 
 ## 8. 주제별 빠른 탐색
 

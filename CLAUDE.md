@@ -114,9 +114,10 @@
 - ❌ worktree 삭제 전 머지 확인 누락
 
 ### 최근 히스토리 참고
-- Phase 47 — ASK와 네이티브 AI 앱이 공유하는 DecisionPacket, 읽기 전용 Chronos
-  도구, Codex·Claude 월정액/API/local adapter와 무과금 silent fallback 금지 설계.
-  구현 전이며 전략·주문·schema·현행 ASK 동작 변경 없음 (2026-08-10)
+- Phase 47-A/B — API provider·공통 응답 가드를 ASK UI에서 분리하고 생산/목적지/
+  전환/17개 전술/현금/실행 게이트 DecisionPacket v1을 그림자로 병행 생성.
+  기존 프롬프트에는 미전송, 월정액/MCP 미연결, 전략·주문·schema 변경 없음
+  (2026-08-10)
 - Phase 46 — 브로커 잔고 저장 한 번으로 CASH 원장 delta 자동 조정, 외부 입출금과
   성과형 잔고 보정 분리, 포트폴리오 비중·그림자 정책 즉시 갱신, 감사 행 잠금
   (2026-08-09)

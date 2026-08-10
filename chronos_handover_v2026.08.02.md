@@ -948,8 +948,10 @@ QQQM 미달은 후보 구조 경보다. 후보 주문 권한이 꺼져 있으므
 - 2026-08-09 `venv`를 Python 3.14.3으로 재구성하고 Streamlit health 200 및
   Streamlit 1.55.0·Pandas 2.3.3·NumPy 2.4.4 import를 확인했다. 삭제된 Python
   3.13을 가리키던 구환경은 `venv-py313-broken-20260809`로 보존한다.
-- 비실 API 전체 952개가 실패 표식 없이 100% 실행됐고, 변경 관련 73개와 화면
-  3개는 별도 통과했다. Python 3.14에서 pytest가 결과 출력 뒤 종료를 지연하는
+- Phase 47-A/B 기준 Python 223개 compile과 비실 API 전체 963개가 통과했다.
+  ASK·패킷·라우터·응답 가드·전체 페이지 무쓰기 핵심 회귀 42개도 별도 통과했다.
+  정식 Drive DB를 지정한 실데이터 패킷과 Streamlit health 200도 확인했다.
+  Python 3.14에서 pytest가 결과 출력 뒤 종료를 지연하는
   현상은 테스트 러너 정비 항목이며 앱 런타임에는 영향이 없다.
 
 관찰 WARN:
@@ -1000,7 +1002,8 @@ WARN만으로 자동 매도하거나 전략을 바꾸지 않는다.
 ### 16.4 공급자 중립 AI 참모
 
 2026-08-10 `docs/PHASE47_PROVIDER_NEUTRAL_ADVISOR_DESIGN.md`에 상세 설계를
-확정했다. 아직 런타임 코드는 바꾸지 않았으며 현재 ASK는 기존 API 경로로 동작한다.
+확정하고 P47-A/B를 구현했다. 현재 ASK의 기존 API 선택·프롬프트·답변 의미는
+유지한다.
 
 구현 목표는 Chronos가 생산 전략, 목적지 전략, 전환 단계, 데이터 상태, 레짐,
 17개 전술, 보유·현금과 결정론 실행 게이트를 DecisionPacket으로 확정하고, Codex·
@@ -1013,6 +1016,20 @@ Claude는 네이티브 앱의 읽기 전용 Chronos 도구와 ASK 내 월정액 
 답변은 현재 실제 판단→목적지 방향→충돌/승인 순서를 지키고, `FULLY_LIVE` 승격 뒤
 다음 패킷부터 adaptive가 production 권한을 자동 획득한다. 어느 단계에서도 AI에 DB
 쓰기·정책 변경·주문 실행 권한을 주지 않는다.
+
+P47-A/B의 현재 생산 상태:
+
+- 기존 OpenAI·Anthropic·Gemini API 호출을 `advisor/providers/api.py`로 분리
+- 차단·전역 거래·계획 우선순위를 `advisor/response_guard.py`로 단일화
+- DecisionPacket v1이 생산/목적지/전환, 데이터, 시장, 보유·현금, 17개 전술,
+  결정론 계획과 방법론 hash를 병행 생성
+- ASK에는 packet ID·기준일만 표시하며 `SHADOW_NOT_SENT`이므로 기존 AI에 아직
+  전송하지 않음
+- 실데이터 smoke: 생산 `legacy_v5`, 목적지 `adaptive_growth_v1`,
+  `M0_DESIGN_SHADOW`, 전술 17개, 결제가능 현금 $224.17
+
+남은 P47-C 이후는 읽기 전용 Chronos 도구, Codex·Claude 월정액 adapter, provider
+상태·API 과금 동의 UI다. Gemini 월정액은 공식 지원 확인 전 비활성이다.
 
 ---
 
@@ -1030,7 +1047,7 @@ Claude는 네이티브 앱의 읽기 전용 Chronos 도구와 ASK 내 월정액 
 | 페이지가 DB를 바꿈 | UI 무쓰기 회귀 계약 | 명시 버튼은 실제 쓰기이므로 주의 |
 | 다중 PC 동시 수집 | 지정 기록자 + lease + query_only | 기록자 이전은 계획적으로 수행 |
 | Drive 문서가 정본을 역전 | Git 우선, SHA 검증 미러 | 수동 복사본을 정본으로 편집 금지 |
-| AI 공급자별 사실·과금 표류 | Phase 47 공통 패킷·라우터·응답 가드 설계 | 구현 전에는 기존 ASK API 경로 유지 |
+| AI 공급자별 사실·과금 표류 | Phase 47 공통 패킷 그림자·라우터·응답 가드 | 월정액 연결 전에는 기존 ASK API 경로 유지 |
 
 ---
 
@@ -1087,9 +1104,9 @@ Claude는 네이티브 앱의 읽기 전용 Chronos 도구와 ASK 내 월정액 
   금액 표시, 분할 기준점 기반 단일 세금 상세
 - Phase 46: 브로커 잔고 단일 입력으로 CASH 원장·포트폴리오·정책 즉시 동기화,
   성과형/외부입출금 조정 분리, 감사 행 잠금
-- Phase 47: 생산/목적지/전환/17개 전술/실행 게이트를 공통 DecisionPacket으로
-  고정하고 Codex·Claude 월정액, API, 향후 로컬 모델을 교체 가능한 설명 계층으로
-  연결하는 설계 확정. 구현·전략·주문·schema 변경 없음
+- Phase 47-A/B: 생산/목적지/전환/17개 전술/실행 게이트 DecisionPacket v1,
+  API provider와 공통 응답 guard 분리, ASK 그림자 생성. 기존 프롬프트·전략·주문·
+  schema 변경 없음
 
 ### 19.2 기반 안전 계열
 

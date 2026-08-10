@@ -1,7 +1,7 @@
 # Phase 47 — 공급자 중립 AI 참모 설계
 
 > 설계 기준일: 2026-08-10
-> 상태: **설계 확정 · 구현 전**
+> 상태: **P47-A/B 구현 · DecisionPacket 그림자 검증 · P47-C 이후 대기**
 > 범위: ASK의 판단 컨텍스트·AI 공급자 경계·월정액/로컬/API 라우팅
 > 비범위: 전략 승격, 실제 주문, DB schema 변경, 기존 API 호출 경로 즉시 교체
 
@@ -612,7 +612,36 @@ Phase 47 구현은 다음을 모두 만족해야 완료다.
 이 기준을 통과하기 전에는 기존 ASK API 경로를 제거하지 않는다. 새 adapter는
 그림자·선택 기능으로 시작하고, 실사용이 검증된 뒤 기본 경로를 바꾼다.
 
-## 18. 공식 제품 근거와 확인 경계
+## 18. 구현 기록 — 2026-08-10
+
+P47-A/B를 다음 범위로 구현했다.
+
+- `advisor/contracts.py`: DecisionPacket v1, 안정 hash, 필수 섹션·권위·실행 상태
+  검증, provider request/response/status 공통 계약
+- `advisor/context_builder.py`: 생산/목적지/전환, 데이터 품질, 시장, 보유·현금,
+  17개 전술, 실행 계획, 방법론 문서 hash를 단일 패킷으로 조립
+- `advisor/providers/api.py`: 기존 OpenAI·Anthropic·Gemini API 인증·네트워크 코드를
+  Streamlit 페이지 밖으로 이동. payload·재시도·timeout·웹검색 의미는 유지
+- `advisor/router.py`: 요청한 공급자만 평가하고 API 과금 동의 없이는 API를 차단.
+  다른 공급자로 silent fallback하지 않는 순수 라우터
+- `advisor/response_guard.py`: 차단 계획, 전역 거래 가드, 결정론 계획을 공급자 답변보다
+  우선하는 공통 후처리
+- `pages/09_ask.py`: 질문 시 DecisionPacket을 그림자로 병행 생성하고 ID·기준일만
+  표시. 패킷은 아직 기존 API 프롬프트에 보내지 않음
+
+실데이터 읽기 전용 smoke에서 패킷은 다음 권위를 확인했다.
+
+- 생산 `legacy_v5`
+- 목적지 `adaptive_growth_v1`
+- 단계 `M0_DESIGN_SHADOW`
+- 전술 catalog 17개
+- 결제가능 현금 $224.17
+
+현재 사용자 동작은 바뀌지 않는다. ASK는 기존 API 모델 선택과 기존 프롬프트를
+그대로 사용하고, 차단 질문은 계속 외부 호출을 생략한다. Codex·Claude 월정액,
+읽기 전용 MCP 도구, API 과금 동의 UI는 아직 연결하지 않았다.
+
+## 19. 공식 제품 근거와 확인 경계
 
 - OpenAI Codex 인증: ChatGPT 계정 또는 API 키 로그인을 지원한다.
   <https://learn.chatgpt.com/docs/auth>
