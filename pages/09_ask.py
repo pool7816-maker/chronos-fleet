@@ -49,6 +49,9 @@ from config import ORDER_PLANNER as _ORDER_PLANNER
 from advisor.context_builder import (
     build_live_decision_packet as _build_live_decision_packet,
 )
+from advisor.context_envelope import (
+    build_context_envelope as _build_context_envelope,
+)
 from advisor.contracts import (
     AdvisorRequest as _AdvisorRequest,
     AuthMode as _AuthMode,
@@ -64,6 +67,12 @@ from advisor.providers.api import (
 from advisor.providers.codex_subscription import (
     CodexSubscriptionError as _CodexSubscriptionError,
     CodexSubscriptionProvider as _CodexSubscriptionProvider,
+)
+from advisor.model_policy import (
+    CODEX_REASONING_DEFAULT as _CODEX_REASONING_DEFAULT,
+    CODEX_REASONING_HIGH_STAKES as _CODEX_REASONING_HIGH_STAKES,
+    CODEX_SUBSCRIPTION_MODEL as _CODEX_SUBSCRIPTION_MODEL,
+    select_codex_reasoning_effort as _select_codex_reasoning_effort,
 )
 from advisor.response_guard import finalize_provider_reply as _finalize_provider_reply
 from advisor.router import route_provider as _route_provider
@@ -98,17 +107,6 @@ def _api_provider_status(models: dict[str, str]) -> _ProviderStatus:
             if ready else "secrets.json에 사용 가능한 API key가 없습니다."
         ),
     )
-
-
-def _native_conversation_prompt(current_message: str, visible_messages: list[dict]) -> str:
-    recent = visible_messages[-6:]
-    history = "\n\n".join(
-        f"[{('사용자' if item.get('role') == 'user' else 'AI 참모')}]\n{item.get('content', '')}"
-        for item in recent
-    )
-    if not history:
-        return current_message
-    return f"[최근 대화 — 참고 문맥이며 DecisionPacket보다 하위 권위]\n{history}\n\n{current_message}"
 
 
 @st.cache_data(show_spinner=False)
@@ -1038,6 +1036,10 @@ if "ask_decision_packet" not in st.session_state:
     st.session_state.ask_decision_packet = None
 if "ask_decision_packet_error" not in st.session_state:
     st.session_state.ask_decision_packet_error = None
+if "ask_context_envelope" not in st.session_state:
+    st.session_state.ask_context_envelope = None
+if "ask_context_envelope_error" not in st.session_state:
+    st.session_state.ask_context_envelope_error = None
 if "ask_provider_meta" not in st.session_state:
     st.session_state.ask_provider_meta = {}
 
@@ -1091,11 +1093,13 @@ with ctrl_col1:
             help="체크하지 않으면 API를 호출하지 않습니다. Codex 경로로 자동 전환하지도 않습니다.",
         )
     else:
-        sel_model = "codex-default"
+        sel_model = _CODEX_SUBSCRIPTION_MODEL
         allow_paid_api = False
         st.caption(
-            "질문마다 이 화면이 최신 DecisionPacket을 만든 뒤 빈 임시 세션으로 보냅니다. "
-            "다른 Codex 작업·채팅의 문맥은 섞이지 않습니다."
+            f"모델 `{_CODEX_SUBSCRIPTION_MODEL}` 고정 · 일반 질문 "
+            f"`{_CODEX_REASONING_DEFAULT}` · 주문·전략 질문 "
+            f"`{_CODEX_REASONING_HIGH_STAKES}`. 질문마다 DecisionPacket과 선택한 "
+            "전체 컨텍스트를 빈 임시 세션으로 보내므로 다른 Codex 작업·채팅과 섞이지 않습니다."
         )
 with ctrl_col2:
     st.write("**컨텍스트 자동 주입**")
@@ -1133,6 +1137,8 @@ with ctrl_col3:
         st.session_state.ask_ctx_built_at = None
         st.session_state.ask_decision_packet = None
         st.session_state.ask_decision_packet_error = None
+        st.session_state.ask_context_envelope = None
+        st.session_state.ask_context_envelope_error = None
         st.session_state.ask_provider_meta = {}
         st.rerun()
 
@@ -1388,6 +1394,7 @@ if user_q:
 
     # 주문/적립 질문은 로컬 결정론적 계산을 먼저 수행해 AI가 결과를 바꾸지 못하게 한다.
     _intent = _parse_trade_intent(user_q)
+    _native_turn_prompt = user_q
     _plan = None
     _planning_ctx = None
     _regime_result = None
@@ -1411,9 +1418,13 @@ if user_q:
                     cost_overrides=_planner_cost_overrides,
                 )
             if _plan:
-                api_user_msg += "\n\n" + _plan_for_ai(_plan)
+                _plan_context = _plan_for_ai(_plan)
+                api_user_msg += "\n\n" + _plan_context
+                _native_turn_prompt += "\n\n" + _plan_context
     except Exception as _plan_exc:
-        api_user_msg += f"\n\n[로컬 주문 계산 실패 — 실행 금지] {_plan_exc}"
+        _plan_failure = f"[로컬 주문 계산 실패 — 실행 금지] {_plan_exc}"
+        api_user_msg += "\n\n" + _plan_failure
+        _native_turn_prompt += "\n\n" + _plan_failure
 
     # 모든 공급자에 앞서 동일한 판단 패킷을 만든다. Codex와 명시 동의한 API 모두
     # 이 패킷을 실행 권위로 받고, 기존 장문 문맥은 설명용 하위 근거로만 유지한다.
@@ -1439,6 +1450,36 @@ if user_q:
         st.session_state.ask_decision_packet = None
         st.session_state.ask_decision_packet_error = (
             f"{type(_packet_exc).__name__}: {_packet_exc}"
+        )
+
+    # Codex는 매 질문마다 새 임시 세션이다. 따라서 선택된 장문 문맥 전문과 최근
+    # 대화를 ContextEnvelope v2로 다시 묶어야 후속 질문도 첫 질문과 동등하다.
+    _codex_effort = _select_codex_reasoning_effort(user_q, _intent)
+    if st.session_state.ask_decision_packet:
+        try:
+            st.session_state.ask_context_envelope = _build_context_envelope(
+                selected_context=st.session_state.ask_ctx_cached or "(컨텍스트 비활성)",
+                context_meta=st.session_state.get("ask_ctx_meta") or {},
+                visible_messages=st.session_state.ask_messages,
+                current_question=user_q,
+                packet_identity=(
+                    st.session_state.ask_decision_packet.get("identity") or {}
+                ),
+                built_at=_now.isoformat(timespec="seconds"),
+            )
+            st.session_state.ask_context_envelope_error = None
+            st.session_state.ask_ctx_meta["context_envelope"] = (
+                st.session_state.ask_context_envelope.get("identity") or {}
+            )
+        except Exception as _envelope_exc:
+            st.session_state.ask_context_envelope = None
+            st.session_state.ask_context_envelope_error = (
+                f"{type(_envelope_exc).__name__}: {_envelope_exc}"
+            )
+    else:
+        st.session_state.ask_context_envelope = None
+        st.session_state.ask_context_envelope_error = (
+            "DecisionPacket이 없어 ContextEnvelope를 만들지 않았습니다."
         )
 
     _api_transport_msg = api_user_msg
@@ -1493,11 +1534,15 @@ if user_q:
                     "PROVIDER_NOT_CALLED"
                 )
             elif sel_provider == "codex_subscription":
-                if not st.session_state.ask_decision_packet:
+                if (
+                    not st.session_state.ask_decision_packet
+                    or not st.session_state.ask_context_envelope
+                ):
                     _provider_reply = (
-                        "DecisionPacket 생성에 실패해 Codex를 호출하지 않았습니다. "
-                        "실행 권위가 불완전한 상태에서는 답변을 추측하지 않습니다. "
-                        f"오류: {st.session_state.ask_decision_packet_error or 'unknown'}"
+                        "DecisionPacket 또는 ContextEnvelope 생성에 실패해 Codex를 "
+                        "호출하지 않았습니다. 실행 권위와 선택 문맥이 모두 완전하지 "
+                        "않으면 답변을 추측하지 않습니다. 오류 코드: "
+                        "`CONTEXT_INCOMPLETE`. AI 상담을 초기화한 뒤 다시 질문하세요."
                     )
                     _guarded = _finalize_provider_reply(
                         _provider_reply, _planning_ctx, _plan, provider_called=False)
@@ -1505,8 +1550,13 @@ if user_q:
                         "provider": sel_provider,
                         "auth_mode": _selected_status.auth_mode.value,
                         "model": sel_model,
-                        "status": "DECISION_PACKET_FAILED",
+                        "status": "CONTEXT_INCOMPLETE",
                         "packet_mode": "PROVIDER_NOT_CALLED",
+                        "technical_detail": (
+                            st.session_state.ask_decision_packet_error
+                            or st.session_state.ask_context_envelope_error
+                            or "unknown"
+                        ),
                     }
                     st.session_state.ask_ctx_meta["decision_packet_mode"] = (
                         "PROVIDER_NOT_CALLED"
@@ -1519,12 +1569,12 @@ if user_q:
                             f"{hashlib.sha256(user_q.encode('utf-8')).hexdigest()[:10]}"
                         ),
                         packet=st.session_state.ask_decision_packet,
-                        user_prompt=_native_conversation_prompt(
-                            api_user_msg,
-                            st.session_state.ask_messages[:-1],
-                        ),
+                        user_prompt=_native_turn_prompt,
                         response_schema=_advisor_response_schema(),
                         timeout_seconds=300,
+                        context_envelope=st.session_state.ask_context_envelope,
+                        model=_CODEX_SUBSCRIPTION_MODEL,
+                        reasoning_effort=_codex_effort,
                     )
                     try:
                         with st.spinner("🤖 Codex 월정액 경로로 분석 중..."):
@@ -1542,6 +1592,11 @@ if user_q:
                             "status": "COMPLETED",
                             "packet_mode": "SENT_CODEX_SUBSCRIPTION",
                             "usage": dict(_native_response.usage or {}),
+                            "reasoning_effort": _codex_effort,
+                            "context_envelope": (
+                                st.session_state.ask_context_envelope.get("identity")
+                                or {}
+                            ),
                         }
                         st.session_state.ask_ctx_meta["decision_packet_mode"] = (
                             "SENT_CODEX_SUBSCRIPTION"
@@ -1549,8 +1604,8 @@ if user_q:
                     except _CodexSubscriptionError as _native_exc:
                         _provider_reply = (
                             "Codex 월정액 경로가 안전하게 완료되지 않아 답변을 폐기했습니다. "
-                            "유료 API로 자동 전환하지 않았습니다. "
-                            f"오류: {_native_exc}"
+                            "유료 API로 자동 전환하지 않았습니다.\n\n"
+                            f"{_native_exc.user_markdown()}"
                         )
                         _guarded = _finalize_provider_reply(
                             _provider_reply, _planning_ctx, _plan, provider_called=False)
@@ -1558,8 +1613,10 @@ if user_q:
                             "provider": sel_provider,
                             "auth_mode": _selected_status.auth_mode.value,
                             "model": sel_model,
-                            "status": "FAILED_SAFE",
+                            "status": _native_exc.code.value,
                             "packet_mode": "SENT_BUT_RESPONSE_REJECTED",
+                            "error": _native_exc.as_dict(include_technical=True),
+                            "reasoning_effort": _codex_effort,
                         }
                         st.session_state.ask_ctx_meta["decision_packet_mode"] = (
                             "SENT_BUT_RESPONSE_REJECTED"
@@ -1625,7 +1682,7 @@ if st.session_state.ask_messages:
         _meta = st.session_state.get("ask_ctx_meta") or {}
         st.caption(
             f"💬 대화: 사령관 {n_user}회 / AI {n_ai}회 | "
-            f"컨텍스트: {ctx_size:,} 자 (첫 질문 시점 캐시) | "
+            f"컨텍스트: {ctx_size:,} 자 (Codex에는 질문마다 재전송) | "
             f"일지 {len(_meta.get('journal_sources') or [])}건 · "
             f"매매 {len(_meta.get('trade_records') or [])}건 주입"
         )
@@ -1648,6 +1705,13 @@ if st.session_state.ask_messages:
                 f"기준 {_packet_identity.get('as_of') or '—'} · "
                 f"{_mode_labels.get(_packet_mode, _packet_mode)}"
             )
+            _envelope_identity = _meta.get("context_envelope") or {}
+            if _envelope_identity:
+                st.caption(
+                    "📦 ContextEnvelope v2 · "
+                    f"`{_envelope_identity.get('envelope_id')}` · "
+                    "선택 컨텍스트 전문 + 최근 대화 6개 · 패킷과 해시 결속"
+                )
         elif st.session_state.get("ask_decision_packet_error"):
             st.warning(
                 "DecisionPacket 생성 실패 — Codex 월정액 경로는 호출하지 않습니다. "
@@ -1658,13 +1722,26 @@ if st.session_state.ask_messages:
             st.caption(
                 "🔌 마지막 연결 · "
                 f"{_provider_meta.get('provider')} / {_provider_meta.get('auth_mode')} / "
-                f"{_provider_meta.get('model')} · 상태 {_provider_meta.get('status')}"
+                f"{_provider_meta.get('model')} · "
+                f"추론 {_provider_meta.get('reasoning_effort') or '—'} · "
+                f"상태 {_provider_meta.get('status')}"
             )
+            _provider_error = _provider_meta.get("error") or {}
+            if _provider_error:
+                with st.expander("🛠️ 마지막 AI 연결 오류 상세·복구", expanded=False):
+                    st.markdown(
+                        f"**오류 코드:** `{_provider_error.get('code') or 'UNKNOWN'}`\n\n"
+                        f"{_provider_error.get('message') or ''}"
+                    )
+                    for _step in _provider_error.get("recovery_steps") or []:
+                        st.markdown(f"- {_step}")
+                    if _provider_error.get("technical_detail"):
+                        st.code(str(_provider_error["technical_detail"]))
 
     # ── (v2026.07.12) 이 대화에 실제 주입된 컨텍스트 전체 가시화 ──
     _meta = st.session_state.get("ask_ctx_meta") or {}
     if _meta.get("sections"):
-        with st.expander("📄 이 대화에 주입된 컨텍스트 상세 (첫 질문 시점 기준)",
+        with st.expander("📄 이 대화에 주입된 컨텍스트 상세 (현재 캐시·매 질문 재전송)",
                           expanded=False):
             st.markdown("**섹션 구성 (주입 순서)**")
             st.dataframe(_meta["sections"], hide_index=True, width="stretch")

@@ -5,6 +5,9 @@ import subprocess
 import pytest
 
 from advisor.contracts import AdvisorRequest, finalize_decision_packet
+from advisor.context_envelope import build_context_envelope
+from advisor.errors import AdvisorErrorCode
+from advisor.model_policy import CODEX_SUBSCRIPTION_MODEL
 from advisor.providers.codex_subscription import (
     CodexSubscriptionError,
     CodexSubscriptionProvider,
@@ -50,6 +53,35 @@ def _response():
         "evidence_refs": ["packet:test"],
         "uncertainties": [],
     }
+
+
+def _envelope(packet):
+    return build_context_envelope(
+        selected_context="[방법론] 전체 선택 문맥",
+        context_meta={
+            "sections": [{"섹션": "방법론", "분량(자)": "14"}],
+            "built_at": "2026-08-10T20:59:00+09:00",
+            "fingerprint": "ctx-test",
+        },
+        visible_messages=[{"role": "user", "content": "이전 질문"}],
+        current_question="현재 상태",
+        packet_identity=packet["identity"],
+        built_at="2026-08-10T21:00:00+09:00",
+    )
+
+
+def _request(request_id="req-1", *, effort="high", schema=None):
+    packet = _packet()
+    return AdvisorRequest(
+        request_id,
+        packet,
+        "현재 상태",
+        schema or json.loads(SCHEMA.read_text(encoding="utf-8")),
+        30,
+        context_envelope=_envelope(packet),
+        model=CODEX_SUBSCRIPTION_MODEL,
+        reasoning_effort=effort,
+    )
 
 
 class FakeRunner:
@@ -111,8 +143,7 @@ def test_probe_accepts_only_chatgpt_login(tmp_path):
 def test_invoke_is_ephemeral_read_only_and_strips_api_keys(tmp_path):
     runner = FakeRunner()
     provider = _provider(tmp_path, runner)
-    request = AdvisorRequest(
-        "req-1", _packet(), "현재 상태", json.loads(SCHEMA.read_text(encoding="utf-8")), 30)
+    request = _request()
 
     response = provider.invoke(request)
 
@@ -121,14 +152,21 @@ def test_invoke_is_ephemeral_read_only_and_strips_api_keys(tmp_path):
     assert command[command.index("--sandbox") + 1] == "read-only"
     assert "--ignore-user-config" in command
     assert "--ignore-rules" in command
+    assert "--strict-config" in command
+    assert command[command.index("--model") + 1] == "gpt-5.6-sol"
+    assert command[command.index("-c") + 1] == 'model_reasoning_effort="high"'
     assert "--json" in command
     assert command[-1] == "-"
     assert "complete request payload" in kwargs["input"]
     assert request.packet["identity"]["packet_id"] in kwargs["input"]
+    assert request.context_envelope["identity"]["envelope_id"] in kwargs["input"]
+    assert "전체 선택 문맥" in kwargs["input"]
     assert "OPENAI_API_KEY" not in kwargs["env"]
     assert response.provider == "codex_subscription"
+    assert response.model == "gpt-5.6-sol"
     assert response.usage["input_tokens"] == 100
     assert "legacy_v5" in response.text
+    assert "reasoning_effort=high" in response.warnings
 
 
 @pytest.mark.parametrize("tool_type", [
@@ -136,11 +174,12 @@ def test_invoke_is_ephemeral_read_only_and_strips_api_keys(tmp_path):
 ])
 def test_invoke_rejects_any_tool_activity(tmp_path, tool_type):
     provider = _provider(tmp_path, FakeRunner(tool_type=tool_type))
-    request = AdvisorRequest(
-        "req-2", _packet(), "현재", json.loads(SCHEMA.read_text(encoding="utf-8")), 30)
+    request = _request("req-2")
 
-    with pytest.raises(CodexSubscriptionError, match="forbidden tool activity"):
+    with pytest.raises(CodexSubscriptionError) as exc_info:
         provider.invoke(request)
+    assert exc_info.value.code is AdvisorErrorCode.FORBIDDEN_ACTIVITY
+    assert "forbidden tool activity" in (exc_info.value.technical_detail or "")
 
 
 def test_subscription_environment_never_passes_provider_keys():
@@ -160,9 +199,39 @@ def test_subscription_environment_never_passes_provider_keys():
 def test_invoke_rejects_schema_drift_before_exec(tmp_path):
     runner = FakeRunner()
     provider = _provider(tmp_path, runner)
-    request = AdvisorRequest("req-schema", _packet(), "현재", {"type": "object"}, 30)
+    request = _request("req-schema", schema={"type": "object"})
 
-    with pytest.raises(CodexSubscriptionError, match="does not match v1 contract"):
+    with pytest.raises(CodexSubscriptionError) as exc_info:
         provider.invoke(request)
+    assert exc_info.value.code is AdvisorErrorCode.OUTPUT_SCHEMA_CHANGED
+    assert "does not match v1 contract" in (exc_info.value.technical_detail or "")
 
     assert not any("exec" in command for command, _kwargs in runner.calls)
+
+
+def test_invoke_passes_max_effort_for_high_stakes_request(tmp_path):
+    runner = FakeRunner()
+    response = _provider(tmp_path, runner).invoke(
+        _request("req-max", effort="max"))
+
+    command, _kwargs = runner.calls[-1]
+    assert command[command.index("-c") + 1] == 'model_reasoning_effort="max"'
+    assert "reasoning_effort=max" in response.warnings
+
+
+def test_invoke_fails_closed_without_context_envelope(tmp_path):
+    provider = _provider(tmp_path, FakeRunner())
+    packet = _packet()
+    request = AdvisorRequest(
+        "req-no-context",
+        packet,
+        "현재",
+        json.loads(SCHEMA.read_text(encoding="utf-8")),
+        30,
+        model=CODEX_SUBSCRIPTION_MODEL,
+        reasoning_effort="high",
+    )
+
+    with pytest.raises(CodexSubscriptionError) as exc_info:
+        provider.invoke(request)
+    assert exc_info.value.code is AdvisorErrorCode.CONTEXT_INCOMPLETE

@@ -25,6 +25,20 @@ from advisor.contracts import (
     canonical_json,
     validate_decision_packet,
 )
+from advisor.context_envelope import (
+    ContextEnvelopeError,
+    validate_context_envelope,
+)
+from advisor.errors import (
+    AdvisorErrorCode,
+    AdvisorRuntimeError,
+    classify_process_failure,
+)
+from advisor.model_policy import (
+    CODEX_REASONING_DEFAULT,
+    CODEX_SUBSCRIPTION_MODEL,
+    validate_codex_model_policy,
+)
 
 
 PROVIDER_ID = "codex_subscription"
@@ -49,7 +63,7 @@ RESPONSE_FIELDS = (
     "uncertainties",
 )
 ADVISOR_INSTRUCTION = """You are the explanation layer for the Chronos investment system.
-Use only the supplied DecisionPacket and current conversation excerpt. Do not call tools,
+Use only the supplied DecisionPacket, ContextEnvelope, and current question. Do not call tools,
 run commands, read files, browse the web, or infer missing market data. The packet's
 production authority, data gates, cash, deterministic execution plan, transition phase,
 and active tactics are immutable. Never promote the destination policy or turn REVIEW_ONLY
@@ -57,7 +71,7 @@ into an order. Answer in Korean and conform exactly to the supplied JSON schema.
 are missing, put them in uncertainties instead of guessing."""
 
 
-class CodexSubscriptionError(RuntimeError):
+class CodexSubscriptionError(AdvisorRuntimeError):
     """구독형 Codex 실행이 안전하게 완료되지 못한 경우."""
 
 
@@ -122,19 +136,32 @@ def _subscription_env(env: Mapping[str, str] | None = None) -> dict[str, str]:
 
 def _validate_structured(value: object) -> dict:
     if not isinstance(value, dict):
-        raise CodexSubscriptionError("Codex final response is not a JSON object")
+        raise CodexSubscriptionError(
+            AdvisorErrorCode.OUTPUT_SCHEMA_CHANGED,
+            technical_detail="Codex final response is not a JSON object",
+        )
     missing = [field for field in RESPONSE_FIELDS if field not in value]
     if missing:
         raise CodexSubscriptionError(
-            "Codex response schema fields missing: " + ", ".join(missing))
+            AdvisorErrorCode.OUTPUT_SCHEMA_CHANGED,
+            technical_detail=(
+                "Codex response schema fields missing: " + ", ".join(missing)
+            ),
+        )
     for field in RESPONSE_FIELDS[:6]:
         if not isinstance(value[field], str):
-            raise CodexSubscriptionError(f"Codex response field must be text: {field}")
+            raise CodexSubscriptionError(
+                AdvisorErrorCode.OUTPUT_SCHEMA_CHANGED,
+                technical_detail=f"Codex response field must be text: {field}",
+            )
     for field in RESPONSE_FIELDS[6:]:
         if not isinstance(value[field], list) or not all(
             isinstance(item, str) for item in value[field]
         ):
-            raise CodexSubscriptionError(f"Codex response field must be text list: {field}")
+            raise CodexSubscriptionError(
+                AdvisorErrorCode.OUTPUT_SCHEMA_CHANGED,
+                technical_detail=f"Codex response field must be text list: {field}",
+            )
     return value
 
 
@@ -173,28 +200,47 @@ def _parse_jsonl(stdout: str) -> tuple[dict, dict | None, str | None]:
         try:
             event = json.loads(line)
         except json.JSONDecodeError as exc:
-            raise CodexSubscriptionError("Codex JSONL stream is malformed") from exc
+            raise CodexSubscriptionError(
+                AdvisorErrorCode.CAPABILITY_CHANGED,
+                technical_detail="Codex JSONL stream is malformed",
+            ) from exc
         event_type = str(event.get("type") or "")
         if event_type == "thread.started":
             thread_id = str(event.get("thread_id") or "") or None
         if event_type in {"error", "turn.failed"}:
             raise CodexSubscriptionError(
-                str(event.get("message") or event.get("error") or event_type))
+                classify_process_failure(
+                    str(event.get("message") or event.get("error") or event_type)
+                ),
+                technical_detail=str(
+                    event.get("message") or event.get("error") or event_type
+                ),
+            )
         item = event.get("item") or {}
         item_type = str(item.get("type") or "")
         if item_type in FORBIDDEN_ITEM_TYPES:
             raise CodexSubscriptionError(
-                f"Codex attempted forbidden tool activity: {item_type}")
+                AdvisorErrorCode.FORBIDDEN_ACTIVITY,
+                technical_detail=(
+                    f"Codex attempted forbidden tool activity: {item_type}"
+                ),
+            )
         if event_type == "item.completed" and item_type == "agent_message":
             final_text = str(item.get("text") or "").strip()
         if event_type == "turn.completed":
             usage = dict(event.get("usage") or {}) or None
     if not final_text:
-        raise CodexSubscriptionError("Codex completed without a final agent message")
+        raise CodexSubscriptionError(
+            AdvisorErrorCode.OUTPUT_SCHEMA_CHANGED,
+            technical_detail="Codex completed without a final agent message",
+        )
     try:
         structured = json.loads(final_text)
     except json.JSONDecodeError as exc:
-        raise CodexSubscriptionError("Codex final response is not valid JSON") from exc
+        raise CodexSubscriptionError(
+            AdvisorErrorCode.OUTPUT_SCHEMA_CHANGED,
+            technical_detail="Codex final response is not valid JSON",
+        ) from exc
     return _validate_structured(structured), usage, thread_id
 
 
@@ -224,7 +270,10 @@ class CodexSubscriptionProvider:
 
     def _run(self, args: Sequence[str], **kwargs) -> subprocess.CompletedProcess:
         if self._codex_bin is None:
-            raise CodexSubscriptionError("Codex CLI executable not found")
+            raise CodexSubscriptionError(
+                AdvisorErrorCode.CLI_NOT_FOUND,
+                technical_detail="Codex CLI executable not found",
+            )
         return self._runner(
             [str(self._codex_bin), *args],
             env=_subscription_env(self._env_source),
@@ -295,19 +344,66 @@ class CodexSubscriptionProvider:
         validate_decision_packet(request.packet)
         status = self.probe()
         if status.health is not ProviderHealth.READY:
+            status_codes = {
+                ProviderHealth.UNAVAILABLE: AdvisorErrorCode.CLI_NOT_FOUND,
+                ProviderHealth.LOGIN_REQUIRED: AdvisorErrorCode.LOGIN_REQUIRED,
+                ProviderHealth.POLICY_UNVERIFIED: AdvisorErrorCode.AUTH_MODE_API_KEY,
+                ProviderHealth.RATE_LIMITED: AdvisorErrorCode.RATE_LIMITED,
+            }
             raise CodexSubscriptionError(
-                f"Codex subscription is not ready: {status.health.value}")
+                status_codes.get(status.health, AdvisorErrorCode.PROCESS_FAILED),
+                technical_detail=(
+                    f"Codex subscription is not ready: {status.health.value}; "
+                    f"{status.detail or ''}"
+                ),
+            )
+        model = request.model or CODEX_SUBSCRIPTION_MODEL
+        reasoning_effort = request.reasoning_effort or CODEX_REASONING_DEFAULT
+        try:
+            validate_codex_model_policy(model, reasoning_effort)
+        except ValueError as exc:
+            raise CodexSubscriptionError(
+                AdvisorErrorCode.MODEL_UNAVAILABLE,
+                technical_detail=str(exc),
+            ) from exc
+        if request.context_envelope is None:
+            raise CodexSubscriptionError(
+                AdvisorErrorCode.CONTEXT_INCOMPLETE,
+                technical_detail="AdvisorRequest.context_envelope is required",
+            )
+        try:
+            validate_context_envelope(
+                request.context_envelope,
+                expected_packet_id=str(request.packet["identity"]["packet_id"]),
+            )
+        except ContextEnvelopeError as exc:
+            raise CodexSubscriptionError(
+                AdvisorErrorCode.CONTEXT_INCOMPLETE,
+                technical_detail=str(exc),
+            ) from exc
         if not self._schema_path.is_file():
-            raise CodexSubscriptionError("Advisor response schema file is missing")
+            raise CodexSubscriptionError(
+                AdvisorErrorCode.OUTPUT_SCHEMA_CHANGED,
+                technical_detail="Advisor response schema file is missing",
+            )
         try:
             configured_schema = json.loads(self._schema_path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError) as exc:
-            raise CodexSubscriptionError("Advisor response schema is unreadable") from exc
+            raise CodexSubscriptionError(
+                AdvisorErrorCode.OUTPUT_SCHEMA_CHANGED,
+                technical_detail="Advisor response schema is unreadable",
+            ) from exc
         if canonical_json(request.response_schema) != canonical_json(configured_schema):
-            raise CodexSubscriptionError("Advisor request schema does not match v1 contract")
+            raise CodexSubscriptionError(
+                AdvisorErrorCode.OUTPUT_SCHEMA_CHANGED,
+                technical_detail=(
+                    "Advisor request schema does not match v1 contract"
+                ),
+            )
         payload = canonical_json({
             "decision_packet": request.packet,
-            "current_conversation": request.user_prompt,
+            "context_envelope": request.context_envelope,
+            "current_question": request.user_prompt,
         })
         prompt = (
             ADVISOR_INSTRUCTION
@@ -324,6 +420,9 @@ class CodexSubscriptionProvider:
                         "--skip-git-repo-check",
                         "--ignore-user-config",
                         "--ignore-rules",
+                        "--strict-config",
+                        "--model", model,
+                        "-c", f'model_reasoning_effort="{reasoning_effort}"',
                         "--json",
                         "--output-schema", str(self._schema_path),
                         "-C", runtime,
@@ -338,26 +437,41 @@ class CodexSubscriptionProvider:
                 )
             except subprocess.TimeoutExpired as exc:
                 raise CodexSubscriptionError(
-                    f"Codex response timed out after {request.timeout_seconds}s") from exc
+                    AdvisorErrorCode.TIMEOUT,
+                    technical_detail=(
+                        f"Codex response timed out after {request.timeout_seconds}s"
+                    ),
+                ) from exc
+            except OSError as exc:
+                raise CodexSubscriptionError(
+                    AdvisorErrorCode.PROCESS_FAILED,
+                    technical_detail=f"Codex process launch failed: {type(exc).__name__}: {exc}",
+                ) from exc
         stdout = completed.stdout or ""
         stderr = completed.stderr or ""
         if len(stdout) > MAX_STDOUT_CHARS or len(stderr) > MAX_STDERR_CHARS:
-            raise CodexSubscriptionError("Codex process output exceeded the safety limit")
+            raise CodexSubscriptionError(
+                AdvisorErrorCode.OUTPUT_TOO_LARGE,
+                technical_detail="Codex process output exceeded the safety limit",
+            )
         if completed.returncode != 0:
             detail = stderr.strip().splitlines()[-1] if stderr.strip() else "unknown error"
-            raise CodexSubscriptionError(f"Codex exec failed: {detail[:500]}")
+            raise CodexSubscriptionError(
+                classify_process_failure(detail),
+                technical_detail=f"Codex exec failed: {detail[:500]}",
+            )
         structured, usage, thread_id = _parse_jsonl(stdout)
         warnings = (f"ephemeral_thread={thread_id}",) if thread_id else ()
         return AdvisorResponse(
             request_id=request.request_id,
             provider=self.provider_id,
-            model="codex-default",
+            model=model,
             auth_mode=AuthMode.SUBSCRIPTION_NATIVE,
             text=render_structured_response(structured),
             structured=structured,
             usage=usage,
             finish_reason="completed",
-            warnings=warnings,
+            warnings=warnings + (f"reasoning_effort={reasoning_effort}",),
         )
 
     def cancel(self, request_id: str) -> None:

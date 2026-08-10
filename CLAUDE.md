@@ -114,6 +114,10 @@
 - ❌ worktree 삭제 전 머지 확인 누락
 
 ### 최근 히스토리 참고
+- Phase 47-D2 — ContextEnvelope v2로 ephemeral 후속 질문마다 선택 컨텍스트 전문과
+  최근 대화를 재전송하고 packet hash 결속. Codex 월정액은 `gpt-5.6-sol` 명시 고정,
+  일반 `high`/주문·전략 `max`, 안정 오류 코드·복구 UX 추가. 전략·주문·DB 변경 없음
+  (2026-08-11)
 - Phase 47-A/B — API provider·공통 응답 가드를 ASK UI에서 분리하고 생산/목적지/
   전환/17개 전술/현금/실행 게이트 DecisionPacket v1을 그림자로 병행 생성.
   기존 프롬프트에는 미전송, 월정액/MCP 미연결, 전략·주문·schema 변경 없음

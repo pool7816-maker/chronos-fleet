@@ -1005,7 +1005,7 @@ WARN만으로 자동 매도하거나 전략을 바꾸지 않는다.
 ### 16.4 공급자 중립 AI 참모
 
 2026-08-10 `docs/PHASE47_PROVIDER_NEUTRAL_ADVISOR_DESIGN.md`에 상세 설계를
-확정하고 P47-A/B/C/D1을 구현했다. ASK 기본 경로는 저장된 ChatGPT 로그인을 쓰는
+확정하고 P47-A/B/C/D1/D2를 구현했다. ASK 기본 경로는 저장된 ChatGPT 로그인을 쓰는
 Codex 월정액이며 기존 API는 명시적인 요청별 과금 동의가 있을 때만 선택할 수 있다.
 
 구현 목표는 Chronos가 생산 전략, 목적지 전략, 전환 단계, 데이터 상태, 레짐,
@@ -1020,7 +1020,7 @@ Claude는 네이티브 앱의 읽기 전용 Chronos 도구와 ASK 내 월정액 
 다음 패킷부터 adaptive가 production 권한을 자동 획득한다. 어느 단계에서도 AI에 DB
 쓰기·정책 변경·주문 실행 권한을 주지 않는다.
 
-P47-A/B/C/D1의 현재 생산 상태:
+P47-A/B/C/D1/D2의 현재 생산 상태:
 
 - 기존 OpenAI·Anthropic·Gemini API 호출을 `advisor/providers/api.py`로 분리
 - 차단·전역 거래·계획 우선순위를 `advisor/response_guard.py`로 단일화
@@ -1033,6 +1033,13 @@ P47-A/B/C/D1의 현재 생산 상태:
 - 빈 임시 폴더, read-only sandbox, ephemeral thread, 사용자 설정·rules 제외,
   구조화 출력 schema를 사용하고 명령·파일·MCP·웹 활동이 나타난 응답은 폐기
 - 차단 질문은 외부 공급자 호출 0회, Codex 실패 때 API 자동 전환 0회
+- 모든 Codex 질문은 ContextEnvelope v2로 선택한 방법론·시스템·보유·거래·일지
+  전문과 최근 대화 6개를 다시 전송하고 packet ID와 hash로 결속
+- Codex 모델은 `gpt-5.6-sol`로 명시 고정하며 일반 질문은 `high`, 주문·적립·전략·
+  전환 질문은 `max`. 실제 적용값을 화면과 호출 메타데이터에 표시
+- CLI·로그인·인증·모델·한도·timeout·schema·금지 도구 오류는 안정 코드와 원인·
+  복구 절차로 표시하며 기술 상세와 분리
+- D2 검증: Python 239개 compile, 비실 API 997개 통과·17개 제외
 
 P47-C에서 네이티브 AI 앱용 로컬 MCP 서버도 구현했다.
 
@@ -1054,7 +1061,9 @@ P47-C에서 네이티브 AI 앱용 로컬 MCP 서버도 구현했다.
 
 네이티브 앱의 MCP 경로는 전용 `D:\chronos-advisor` 작업에서 `크로노스:` 접두어를
 사용하는 별도 표면이다. ASK 내 Codex 경로는 이와 달리 질문 버튼이 새 ephemeral
-세션을 직접 만들므로 다른 Codex 작업·일반 채팅 문맥과 섞이지 않는다. 남은 P47-E는
+세션을 직접 만들므로 다른 Codex 작업·일반 채팅 문맥과 섞이지 않는다. 후속 질문도
+각 턴에 선택 컨텍스트 전문을 다시 받으므로 첫 턴 문맥에 암묵적으로 의존하지 않는다.
+다음 우선순위는 외부 리서치 패킷, ASK–MCP 문맥 동등성, P47-G 평가다. 남은 P47-E는
 Claude Code 설치·구독 로그인이 준비됐을 때의 선택 adapter이며, P47-G는 실사용
 사실 일치율·설명 품질·guard 거부율 관찰이다. Gemini 월정액은 공식 지원 확인 전
 비활성이다.

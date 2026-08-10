@@ -72,6 +72,9 @@ class AdvisorRequest:
     user_prompt: str
     response_schema: Mapping[str, Any]
     timeout_seconds: int = 120
+    context_envelope: Mapping[str, Any] | None = None
+    model: str | None = None
+    reasoning_effort: str | None = None
 
 
 @dataclass(frozen=True)

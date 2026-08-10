@@ -27,6 +27,25 @@ def test_ask_sends_packet_to_native_codex_but_keeps_legacy_api_explicit():
     assert "_canonical_json(st.session_state.ask_decision_packet)" in ASK
     assert "_AdvisorRequest(" in ASK
     assert "st.session_state.ask_decision_packet" in ASK
+    assert "_build_context_envelope(" in ASK
+    assert "context_envelope=st.session_state.ask_context_envelope" in ASK
+    assert "selected_context=st.session_state.ask_ctx_cached" in ASK
+
+
+def test_native_codex_model_and_effort_are_explicit_not_user_config_defaults():
+    assert "sel_model = _CODEX_SUBSCRIPTION_MODEL" in ASK
+    assert "model=_CODEX_SUBSCRIPTION_MODEL" in ASK
+    assert "reasoning_effort=_codex_effort" in ASK
+    assert "user_prompt=_native_turn_prompt" in ASK
+    assert "_native_turn_prompt += \"\\n\\n\" + _plan_failure" in ASK
+    assert "_select_codex_reasoning_effort(user_q, _intent)" in ASK
+    assert 'model="codex-default"' not in CODEX_ADAPTER
+
+
+def test_native_codex_errors_are_structured_and_never_trigger_paid_fallback():
+    assert "_native_exc.user_markdown()" in ASK
+    assert '"status": _native_exc.code.value' in ASK
+    assert '"error": _native_exc.as_dict(include_technical=True)' in ASK
 
 
 def test_ask_has_explicit_paid_api_consent_and_no_silent_fallback():

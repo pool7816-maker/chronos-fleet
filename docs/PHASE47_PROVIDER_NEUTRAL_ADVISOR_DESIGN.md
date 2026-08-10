@@ -1,7 +1,7 @@
 # Phase 47 — 공급자 중립 AI 참모 설계
 
 > 설계 기준일: 2026-08-10
-> 상태: **P47-A/B/C/D1 구현 · Codex 월정액 ASK 기본 경로 · P47-E/G 대기**
+> 상태: **P47-A/B/C/D1/D2 구현 · Codex 월정액 ASK 기본 경로 · 외부 리서치/P47-G 대기**
 > 범위: ASK의 판단 컨텍스트·AI 공급자 경계·월정액/로컬/API 라우팅
 > 비범위: 전략 승격, 실제 주문, DB schema 변경, 기존 API 호출 경로 즉시 교체
 
@@ -521,7 +521,16 @@ builder가 호출한다. 계산을 복제하지 않는다.
 - **D1 완료**: 구조화 출력, timeout, 오류 매핑, ephemeral/read-only/빈 작업 폴더
 - **D1 완료**: API key 인증은 월정액으로 오인하지 않고 `POLICY_UNVERIFIED`
 - **D1 완료**: 도구·파일·명령·웹 호출이 나타난 응답은 폐기
-- 후속: 실제 사용량 제한·취소 UX와 장기 관찰
+- **D2 완료**: `ContextEnvelope v2`가 선택한 방법론·시스템·함대·매매·일지
+  전문과 최근 대화 6개를 모든 ephemeral 질문에 다시 전송
+- **D2 완료**: envelope hash·ID를 DecisionPacket ID와 결속하고 누락·변조·패킷
+  불일치는 `CONTEXT_INCOMPLETE`로 fail-closed
+- **D2 완료**: 월정액 모델은 `gpt-5.6-sol`로 명시 고정. 일반 설명은 `high`,
+  주문·적립·전략·전환 등 품질 우선 질문은 `max`
+- **D2 완료**: 로그인·인증 방식·모델·CLI 계약·한도·timeout·출력 schema·금지 도구
+  오류를 안정 코드, 사용자 안내, 복구 절차, 기술 상세로 분리
+- 후속: 외부 리서치 패킷, ASK–네이티브 MCP 동등성, 실제 사용량 제한·취소 UX,
+  장기 관찰
 
 ### P47-E — Claude 월정액 adapter
 
@@ -658,6 +667,28 @@ ephemeral/read-only/사용자 설정 제외/output schema 경로와 JSONL usage 
 정상임을 확인했다. `check_codex_subscription.py`는 기본 probe와 명시적 `--live`
 재검사를 제공한다.
 
+## 18.1 D2 보강 기록 — 2026-08-11
+
+P47-D1의 매 요청 ephemeral 격리는 다른 Codex 작업 문맥이 섞이지 않는 장점이 있지만,
+후속 질문이 첫 턴의 장문 선택 컨텍스트를 상속하지 못하는 결함이 있었다. D2는 세션
+재개에 의존하지 않고 매 턴 완결 payload를 보내는 방식으로 이를 해결했다.
+
+- `advisor/context_envelope.py`: `chronos.context_envelope.v2`, 전문 보존, 최근 대화
+  6개, 원천·감축 메타데이터, packet 결속 hash
+- `advisor/model_policy.py`: `gpt-5.6-sol` 명시 고정과 결정론적 `high`/`max` 선택
+- `advisor/errors.py`: 안정 오류 코드와 사용자 메시지·복구 절차·기술 상세 분리
+- `advisor/providers/codex_subscription.py`: `--model`, 추론 강도 config, envelope
+  전송·검증, 계약 변화 시 silent failure 대신 fail-closed
+- `pages/09_ask.py`: 모델·추론 정책, envelope ID, 질문마다 전문 재전송, 오류 코드와
+  복구 경로를 화면에 표시
+
+이 변경은 전략·전술·주문 계산·DB schema·승격 권한을 바꾸지 않는다. 외부 웹검색은
+여전히 구독형 ASK 안에서 금지되며, 다음 단계에서 내부 결정 패킷과 분리된 출처 고정
+리서치 패킷으로만 추가한다.
+
+검증은 Python 239개 전체 compile과 `pytest -m "not live_api"` 997개 통과·17개
+제외로 완료했다.
+
 ## 19. 공식 제품 근거와 확인 경계
 
 - OpenAI Codex 인증: ChatGPT 계정 또는 API 키 로그인을 지원한다.
@@ -667,6 +698,11 @@ ephemeral/read-only/사용자 설정 제외/output schema 경로와 JSONL usage 
 - OpenAI Codex 비대화형 실행: `codex exec`, JSONL, 저장된 인증, sandbox·권한
   구성을 제공한다.
   <https://learn.chatgpt.com/docs/non-interactive-mode>
+- OpenAI GPT-5.6 Sol: 복잡한 전문 작업용 frontier 모델이며 구조화 출력을 지원한다.
+  <https://developers.openai.com/api/docs/models/gpt-5.6-sol>
+- OpenAI GPT-5.6 지침: `high`/`xhigh`은 측정된 품질 이득이 있을 때, `max`는 가장
+  어려운 품질 우선 작업에 사용한다.
+  <https://developers.openai.com/api/docs/guides/latest-model>
 - Anthropic Claude Code 시작: Claude Pro/Max 계정 로그인을 지원한다.
   <https://docs.anthropic.com/en/docs/claude-code/getting-started>
 - Anthropic Claude Code CLI: print mode, JSON/stream JSON, resume와 permission

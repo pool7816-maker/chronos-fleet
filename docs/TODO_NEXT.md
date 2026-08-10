@@ -83,7 +83,7 @@
 ### 6. 공급자 중립 AI 참모 구현
 
 `docs/PHASE47_PROVIDER_NEUTRAL_ADVISOR_DESIGN.md`에 구현 계약을 확정했고
-P47-A/B/C/D1과 API 명시 동의 UI를 완료했다.
+P47-A/B/C/D1/D2와 API 명시 동의 UI를 완료했다.
 
 - 완료: ASK의 API provider·response guard를 UI에서 분리, 기존 API 동작 유지
 - 완료: 생산/목적지/전환/17개 전술/현금/실행 게이트 DecisionPacket v1
@@ -94,8 +94,17 @@ P47-A/B/C/D1과 API 명시 동의 UI를 완료했다.
   매 메시지 `크로노스:` 명시 게이트
 - 완료: Codex provider 상태·인증 경로 표시, 빈 임시 폴더·read-only·ephemeral 실행,
   구조화 응답과 도구 사용 거부, 실패 시 API silent fallback 금지
+- 완료: ContextEnvelope v2로 선택한 전체 문맥과 최근 대화를 모든 후속 질문에 재전송,
+  packet ID와 hash 결속, 누락·변조 fail-closed
+- 완료: Codex 월정액 모델 `gpt-5.6-sol` 명시 고정, 일반 `high`, 주문·전략·전환
+  질문 `max`, 적용값 화면·감사 메타데이터 표시
+- 완료: 안정 오류 코드와 사용자용 원인·영향·복구 경로, 기술 상세 분리
 - 완료: 기존 API는 요청별 별도 과금 동의가 있을 때만 호출
-- 다음: ASK 실사용 질문으로 Codex 설명 품질·guard 거부율을 관찰하고 P47-G 승격
+- 다음 1: 외부 리서치 패킷과 내부 판단/외부 사실 분리 UI
+- 다음 2: ASK–네이티브 MCP ContextEnvelope 의미 동등성
+- 다음 3: 호출 감사 메타데이터와 P47-G 대표질문 평가·guard 거부율 관찰
+- 다음 4: 사용자 비용·위험헌법 입력 뒤 M1 전환안 계산·검토
+- 장기: 증거 축적 뒤 adaptive 승격 심사
 - 선택: Claude Code 설치·구독 로그인이 준비되면 P47-E adapter 구현
 
 Gemini 월정액은 공식 자동화·인증 지원이 확인되기 전 비활성이다. 공급자 변경은
