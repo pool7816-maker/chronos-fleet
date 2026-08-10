@@ -206,7 +206,9 @@ def get_connection():
     # Phase 31-F: designated writer 정책을 수집 진입점뿐 아니라 모든 공용 DB
     # 연결에 강제한다. secondary PC의 명시적 UI 입력이나 누락된 유틸 쓰기도
     # SQLite가 거부하며, local-dev 격리 DB는 테스트/개발을 위해 쓰기를 허용한다.
-    if target.mode == "shared":
+    if _env_truthy("CHRONOS_FORCE_READ_ONLY"):
+        con.execute("PRAGMA query_only=ON")
+    elif target.mode == "shared":
         from collect_lease import is_primary_writer
         if not is_primary_writer():
             con.execute("PRAGMA query_only=ON")

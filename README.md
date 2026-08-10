@@ -143,7 +143,21 @@ venv\Scripts\python.exe -X utf8 -m pytest -q
 - AI 모델 ID 변경은 **`ai_models.py` 한 곳만** 수정.
 - 일지 토큰/비용 측정: `python -X utf8 measure_reviews.py [--rate <단가>]`
 
-### 8.1 로컬·GitHub·Google Drive 인수인계서 동기화
+### 8.1 Codex·Claude 구독 앱에서 Chronos 조회
+
+Phase 47-C의 로컬 MCP 서버는 API 키 없이 사용자가 로그인한 네이티브 AI 앱에
+Chronos DecisionPacket과 가상 주문 계산을 읽기 전용으로 제공한다.
+
+```bat
+venv\Scripts\python.exe -X utf8 check_chronos_mcp.py
+venv\Scripts\python.exe -X utf8 check_chronos_mcp.py --live
+```
+
+도구는 현재 상태·전략 권위·전체 패킷·17개 전술·단일 주문·월 적립·근거 조회
+7개다. DB 연결은 서버 프로세스에서 `query_only`로 강제하며 수집·migration·실제
+주문 기능은 없다. 연결 예시와 장애 복구는 `docs/PHASE47_READONLY_MCP.md`를 본다.
+
+### 8.2 로컬·GitHub·Google Drive 인수인계서 동기화
 
 정본은 Git으로 추적되는 로컬 `master`와 실제 GitHub `origin/master`다.
 Google Drive의 `chronos_handover_v2026.08.02.md`는 그 정본의 미러다.

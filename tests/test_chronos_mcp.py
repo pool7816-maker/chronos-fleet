@@ -1,0 +1,232 @@
+import asyncio
+
+import pytest
+
+from chronos_mcp.server import build_server
+from chronos_mcp.service import (
+    ChronosToolService,
+    LivePacketLoader,
+    ToolOutputTooLarge,
+)
+
+
+TOOL_NAMES = [
+    "chronos_get_current_status",
+    "chronos_get_strategy_authority",
+    "chronos_get_decision_packet",
+    "chronos_get_tactics",
+    "chronos_plan_order",
+    "chronos_plan_contribution",
+    "chronos_explain_evidence",
+]
+
+
+def _packet(*, execution_state="NOT_REQUESTED", extra=None):
+    catalog = [
+        {
+            "id": f"tactic-{index}",
+            "label": f"전술 {index}",
+            "category": "테스트",
+            "trigger": "조건",
+            "release": "해제",
+            "impact": "영향",
+            "active": index == 1,
+            "evidence": {"value": index},
+        }
+        for index in range(1, 18)
+    ]
+    packet = {
+        "identity": {
+            "schema_version": "chronos.decision_packet.v1",
+            "packet_id": "dp_test",
+            "packet_hash": "abc",
+            "built_at": "2026-08-10T12:00:00+09:00",
+            "as_of": "2026-08-10",
+        },
+        "question": {"raw": "test", "intent": {}},
+        "authority": {
+            "production": {"policy_version": "legacy_v5"},
+            "destination": {
+                "policy_version": "adaptive_growth_v1",
+                "authority": "REVIEW_ONLY",
+            },
+            "migration_phase": "M0_DESIGN_SHADOW",
+            "adaptive_live": False,
+        },
+        "data_quality": {"level": "ok", "actions_usable": True},
+        "market": {"market_state": "Green", "economic_quadrant": "Q1"},
+        "portfolio": {
+            "as_of": "2026-08-10",
+            "revision": "rev-1",
+            "total_value_usd": 10_000.0,
+            "cash": {
+                "settled_available_usd": 224.17,
+                "accounting_usd": 224.17,
+            },
+            "holdings": [{"ticker": "QLD", "weight_pct": 25.0}],
+            "bands": {"QLD": {"target_pct": 25.0, "max_pct": 35.0}},
+        },
+        "tactics": {
+            "catalog": catalog,
+            "expected_ids": [item["id"] for item in catalog],
+            "active_ids": ["tactic-1"],
+            "active_count": 1,
+        },
+        "transition": {"migration_state": {"phase": "M0_DESIGN_SHADOW"}},
+        "execution": {
+            "state": execution_state,
+            "plan": {"state": execution_state},
+            "production_gate": {"state": execution_state},
+            "provider_may_override": False,
+        },
+        "methodology": {
+            "documents": [{"ref": "docs/THRESHOLDS.md", "sha256": "def"}],
+            "priority_order": ["DATA_AUTHORITY", "HARD_FLOOR_CAP"],
+        },
+        "research": {"authority": "RESEARCH_ONLY", "included": False},
+        "evidence": [{"ref": "analyzers.regime.run_regime(save=False)"}],
+    }
+    if extra:
+        packet.update(extra)
+    return packet
+
+
+class FakeLoader:
+    def __init__(self, *, execution_state="NOT_REQUESTED", extra=None):
+        self.calls = []
+        self.execution_state = execution_state
+        self.extra = extra
+
+    def __call__(self, question, execution_request=None):
+        self.calls.append((question, dict(execution_request or {})))
+        return _packet(execution_state=self.execution_state, extra=self.extra)
+
+
+def test_service_preserves_two_strategy_horizons_cash_and_blocked_state():
+    loader = FakeLoader(execution_state="BLOCKED_DATA")
+    service = ChronosToolService(loader)
+
+    status = service.get_current_status()
+    order = service.plan_order(
+        "QLD", 1_000_000, funding_source="EXISTING_CASH")
+
+    assert status["authority"]["production"]["policy_version"] == "legacy_v5"
+    assert status["authority"]["destination"]["policy_version"] == "adaptive_growth_v1"
+    assert status["portfolio"]["cash"]["settled_available_usd"] == 224.17
+    assert order["execution"]["state"] == "BLOCKED_DATA"
+    assert order["execution"]["provider_may_override"] is False
+    assert loader.calls[-1][1]["funding_source"] == "EXISTING_CASH"
+
+
+def test_tactics_are_complete_and_evidence_is_opt_in():
+    service = ChronosToolService(FakeLoader())
+
+    all_rows = service.get_tactics()
+    active = service.get_tactics(active_only=True, include_evidence=True)
+
+    assert all_rows["expected_count"] == all_rows["returned_count"] == 17
+    assert all("evidence" not in item for item in all_rows["catalog"])
+    assert active["returned_count"] == 1
+    assert active["catalog"][0]["evidence"] == {"value": 1}
+
+
+def test_evidence_ref_is_allowlisted_and_output_is_bounded():
+    service = ChronosToolService(FakeLoader())
+    result = service.explain_evidence("cash")
+    assert result["ref"] == "cash"
+    assert result["evidence"]["settled_available_usd"] == 224.17
+
+    tiny = ChronosToolService(
+        FakeLoader(extra={"oversized": "x" * 2_000}),
+        max_output_chars=100,
+    )
+    with pytest.raises(ToolOutputTooLarge):
+        tiny.get_decision_packet("현재 상태")
+
+
+def test_order_input_limits_reject_invalid_costs_and_amounts():
+    service = ChronosToolService(FakeLoader())
+    with pytest.raises(ValueError, match="amount_krw"):
+        service.plan_order("QLD", 0)
+    with pytest.raises(ValueError, match="commission_bps"):
+        service.plan_order("QLD", 100_000, commission_bps=1_001)
+    with pytest.raises(ValueError, match="ticker"):
+        service.plan_order("../secret", 100_000)
+
+
+def test_live_loader_carries_explicit_order_intent_into_packet(monkeypatch):
+    captured = {}
+    monkeypatch.setattr(
+        "analyzers.regime.run_regime", lambda **_kwargs: {"date": "2026-08-10"})
+    monkeypatch.setattr(
+        "analyzers.execution_planner.build_planning_context",
+        lambda _regime: {"prices": {"QLD": 100.0}},
+    )
+    monkeypatch.setattr(
+        "analyzers.execution_planner.plan_order",
+        lambda _planning, **kwargs: {"state": "READY_PLAN", **kwargs},
+    )
+
+    def fake_packet(_question, **kwargs):
+        captured.update(kwargs)
+        return _packet(execution_state=kwargs["execution_plan"]["state"])
+
+    monkeypatch.setattr(
+        "advisor.context_builder.build_live_decision_packet", fake_packet)
+    LivePacketLoader()(
+        "QLD 명시 가상 주문",
+        {
+            "kind": "ORDER",
+            "ticker": "QLD",
+            "amount_krw": 1_000_000,
+            "action": "BUY",
+            "funding_source": "EXISTING_CASH",
+        },
+    )
+
+    assert captured["intent"]["confidence"] == "high"
+    assert captured["intent"]["ticker"] == "QLD"
+    assert captured["execution_plan"]["funding_source"] == "EXISTING_CASH"
+
+
+def test_server_exposes_only_seven_read_only_allowlisted_tools():
+    async def inspect_tools():
+        server = build_server(ChronosToolService(FakeLoader()))
+        tools = await server.list_tools()
+        return server, tools
+
+    server, tools = asyncio.run(inspect_tools())
+    assert [tool.name for tool in tools] == TOOL_NAMES
+    assert all(tool.annotations.read_only_hint is True for tool in tools)
+    assert all(tool.annotations.destructive_hint is False for tool in tools)
+    assert all(tool.annotations.open_world_hint is False for tool in tools)
+
+    order_schema = tools[4].input_schema
+    assert order_schema["properties"]["action"]["enum"] == ["BUY", "SELL"]
+    assert "NEXT_CONTRIBUTION_WAIT" not in (
+        order_schema["properties"]["funding_source"]["enum"]
+    )
+    assert "sql" not in order_schema["properties"]
+    assert "path" not in order_schema["properties"]
+    evidence_schema = tools[6].input_schema
+    assert set(evidence_schema["properties"]["ref"]["enum"]) == {
+        "methodology", "thresholds", "data_quality", "strategy_authority",
+        "tactics", "cash", "transition",
+    }
+
+    result = asyncio.run(server.call_tool("chronos_get_current_status", {}))
+    assert result.is_error is False
+    assert result.structured_content["ok"] is True
+
+
+def test_server_turns_failures_into_fail_closed_recovery_result():
+    def broken_loader(_question, _request=None):
+        raise RuntimeError("database unavailable")
+
+    server = build_server(ChronosToolService(broken_loader))
+    result = asyncio.run(server.call_tool("chronos_get_current_status", {}))
+
+    assert result.is_error is False
+    assert result.structured_content["ok"] is False
+    assert result.structured_content["error"]["code"] == "CHRONOS_UNAVAILABLE"
+    assert "추측하면 안 됩니다" in result.structured_content["error"]["recovery"]

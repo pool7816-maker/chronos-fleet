@@ -1,0 +1,15 @@
+{
+  "mcpServers": {
+    "chronos": {
+      "command": "D:\\chronos-fleet\\venv\\Scripts\\python.exe",
+      "args": [
+        "-X",
+        "utf8",
+        "D:\\chronos-fleet\\chronos_mcp_server.py"
+      ],
+      "env": {
+        "CHRONOS_DB_PATH": "G:\\내 드라이브\\chronos-fleet-db\\chronos.db"
+      }
+    }
+  }
+}

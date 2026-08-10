@@ -73,6 +73,28 @@ def test_local_dev_connection_remains_writable(temp_db):
         con.close()
 
 
+def test_explicit_read_only_process_forces_query_only_on_local_db(
+    temp_db, monkeypatch,
+):
+    import database
+
+    monkeypatch.setenv("CHRONOS_FORCE_READ_ONLY", "1")
+    con = database.get_connection()
+    try:
+        assert con.execute("PRAGMA query_only").fetchone()[0] == 1
+        try:
+            con.execute(
+                "INSERT INTO manual_indicators(date,keyword,value) "
+                "VALUES('2026-08-10','MCP_WRITE_PROBE',1)"
+            )
+        except Exception as exc:
+            assert "readonly" in str(exc).lower()
+        else:  # pragma: no cover - SQLite 계약이 깨진 경우
+            raise AssertionError("forced read-only connection accepted a write")
+    finally:
+        con.close()
+
+
 def test_backup_retention_is_sixty_generations():
     assert backup_db.DEFAULT_KEEP == 60
 

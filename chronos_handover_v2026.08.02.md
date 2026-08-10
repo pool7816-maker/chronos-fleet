@@ -1028,8 +1028,21 @@ P47-A/B의 현재 생산 상태:
 - 실데이터 smoke: 생산 `legacy_v5`, 목적지 `adaptive_growth_v1`,
   `M0_DESIGN_SHADOW`, 전술 17개, 결제가능 현금 $224.17
 
-남은 P47-C 이후는 읽기 전용 Chronos 도구, Codex·Claude 월정액 adapter, provider
-상태·API 과금 동의 UI다. Gemini 월정액은 공식 지원 확인 전 비활성이다.
+P47-C에서 네이티브 AI 앱용 로컬 MCP 서버도 구현했다.
+
+- 공식 `mcp==2.0.0` SDK의 stdio 서버와 7개 `chronos_*` 도구
+- 현재 상태, 전략 권위, 전체 DecisionPacket, 17개 전술, 단일 주문, 월 적립,
+  allowlist 근거 조회
+- 모든 도구의 read-only/non-destructive/idempotent/closed-world 주석과 최대 출력
+  150,000자 제한
+- 서버 프로세스의 `CHRONOS_FORCE_READ_ONLY=1`과 SQLite `query_only` 이중 방어
+- 임의 SQL·파일경로·수집·migration·실주문 도구 없음
+- Codex TOML, Claude JSON 연결 예시와 `check_chronos_mcp.py --live` stdio 점검기
+
+Codex 설정은 클라이언트가 다시 시작된 다음 새 작업부터 도구를 인식한다. 이 변경이
+ASK 화면 안에서 구독형 AI를 바로 호출하는 것은 아니다. 남은 P47-D 이후는 공식
+standalone CLI/SDK 기반 Codex·Claude 월정액 ASK adapter와 provider 상태·API 과금
+동의 UI다. Gemini 월정액은 공식 지원 확인 전 비활성이다.
 
 ---
 
@@ -1047,7 +1060,8 @@ P47-A/B의 현재 생산 상태:
 | 페이지가 DB를 바꿈 | UI 무쓰기 회귀 계약 | 명시 버튼은 실제 쓰기이므로 주의 |
 | 다중 PC 동시 수집 | 지정 기록자 + lease + query_only | 기록자 이전은 계획적으로 수행 |
 | Drive 문서가 정본을 역전 | Git 우선, SHA 검증 미러 | 수동 복사본을 정본으로 편집 금지 |
-| AI 공급자별 사실·과금 표류 | Phase 47 공통 패킷 그림자·라우터·응답 가드 | 월정액 연결 전에는 기존 ASK API 경로 유지 |
+| AI 공급자별 사실·과금 표류 | Phase 47 공통 패킷·라우터·응답 가드, 네이티브 MCP 7개 도구 | ASK 내 월정액 adapter 전에는 기존 ASK API 경로 유지 |
+| AI 도구가 운영 DB를 변경 | MCP read-only 주석 + 프로세스 강제 `query_only` | 클라이언트에는 쓰기·수집·주문 도구를 추가하지 않음 |
 
 ---
 
@@ -1107,6 +1121,8 @@ P47-A/B의 현재 생산 상태:
 - Phase 47-A/B: 생산/목적지/전환/17개 전술/실행 게이트 DecisionPacket v1,
   API provider와 공통 응답 guard 분리, ASK 그림자 생성. 기존 프롬프트·전략·주문·
   schema 변경 없음
+- Phase 47-C: Codex·Claude 네이티브 앱용 읽기 전용 MCP 7개 도구, SQLite
+  `query_only`, 출력 한도, fail-closed 오류, Codex/Claude 연결 예시와 stdio live 점검
 
 ### 19.2 기반 안전 계열
 
@@ -1130,6 +1146,7 @@ P47-A/B의 현재 생산 상태:
 - `docs/PHASE44_STRATEGY_DESTINATION_UI.md`
 - `docs/PHASE46_CASH_SINGLE_ENTRY_RECONCILIATION.md`
 - `docs/PHASE47_PROVIDER_NEUTRAL_ADVISOR_DESIGN.md`
+- `docs/PHASE47_READONLY_MCP.md`
 - `docs/METHODOLOGY_DIGEST.md`
 - `docs/THRESHOLDS.md`
 - `docs/TODO_NEXT.md`
