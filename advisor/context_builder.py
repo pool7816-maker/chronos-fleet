@@ -78,6 +78,23 @@ def assemble_decision_packet(
     planning = dict(planning_context or {})
     intent = dict(intent or parse_trade_intent(question))
     plan = dict(execution_plan or {})
+    if plan:
+        if not plan.get("tax_basis_evidence"):
+            tax = dict(plan.get("tax_preview") or {})
+            raw_status = str(tax.get("status") or "UNAVAILABLE").upper()
+            status = ("COMPLETE" if raw_status == "COMPLETE"
+                      else "PARTIAL" if "PARTIAL" in raw_status or raw_status == "KRW_COST_REQUIRED"
+                      else "UNAVAILABLE")
+            plan["tax_basis_evidence"] = {
+                "status": status,
+                "fifo_tax_preview_status": raw_status,
+                "current_profit_claim_allowed": False,
+                "average_cost_claim_allowed": False,
+                "reason": "가상 매도 FIFO와 브로커 전체 포지션 평단은 동일 증거가 아님",
+            }
+        from analyzers.execution_lineage import finalize_execution_plan
+
+        plan = finalize_execution_plan(plan, planning)
     authority_raw = dict(ops.get("authority") or {})
     horizons = dict(ops.get("strategy_horizons") or {})
     actual = dict(horizons.get("actual") or {})
@@ -121,6 +138,10 @@ def assemble_decision_packet(
         }
 
     sections = {
+        "time_basis": {
+            **dict(planning.get("as_of_matrix") or {}),
+            "decision_generated_at": generated,
+        },
         "question": {
             "raw": question,
             "intent": intent,
@@ -217,6 +238,14 @@ def assemble_decision_packet(
             "plan": plan or None,
             "production_gate": ops.get("execution") or {},
             "provider_may_override": False,
+            "quantity_authority": (
+                {
+                    "plan_id": plan.get("plan_id"),
+                    "plan_hash": plan.get("plan_hash"),
+                    "rule": "LOCAL_CALCULATOR_ONLY",
+                    "model_arithmetic_allowed": False,
+                } if plan else None
+            ),
         },
         "methodology": {
             "production_policy_version": LIVE_STRATEGY_POLICY["policy_version"],

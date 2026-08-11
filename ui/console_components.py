@@ -97,8 +97,10 @@ def render_authority_strip(snapshot: Mapping) -> None:
 def render_asof(snapshot: Mapping) -> None:
     source = snapshot.get("source_as_of") or {}
     st.caption(
-        f"시장 {source.get('market') or '—'} · 포트폴리오 {source.get('portfolio') or '—'} · "
-        f"정책 {source.get('policy') or '—'} · 화면 생성 {snapshot.get('generated_at_kst') or '—'}"
+        f"판정 생성 {snapshot.get('generated_at_kst') or '—'} · "
+        f"시장 관측 {source.get('market') or '—'} · "
+        f"포트폴리오 스냅샷 {source.get('portfolio') or '—'} · "
+        f"정책 기준 {source.get('policy') or '—'}"
     )
 
 

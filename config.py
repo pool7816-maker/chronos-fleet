@@ -455,6 +455,8 @@ ORDER_PLANNER = {
     "fx_spread_bps": 0.0,
     "costs_configured": False,
     "context_ttl_minutes": 15,
+    "max_portfolio_age_trading_sessions": 1,
+    "max_price_age_trading_sessions": 1,
 }
 
 # 사령관의 손실 감내도·원화 생활부채를 코드가 추측하지 않도록 미결값은 None으로

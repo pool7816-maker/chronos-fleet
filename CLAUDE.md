@@ -114,6 +114,10 @@
 - ❌ worktree 삭제 전 머지 확인 누락
 
 ### 최근 히스토리 참고
+- Phase 53 — 판정·수집·시장·포트폴리오·종목가격·현금·정책 기준일 분리,
+  XNYS 거래일 `STALE_EXECUTION_INPUTS`, 0주 목적지 가격 보완. ASK/MCP 11개 도구가
+  짝매도·신규자금 M1·딥바이를 공통 계산하고 plan ID·연속 매매 세션·불완전
+  FIFO/평단 발언 제한 적용. 실제 주문·adaptive 권한·DB 쓰기 불변 (2026-08-11)
 - Phase 52 — 자동 수집을 정확한 `venv`와 stdlib 런처로 고정하고 import 이전 실패도
   별도 런타임 원장에 기록. 최근 실패·정체가 DB 과거 성공에 가려지지 않음. ASK는
   주문형 로컬 완결을 기본으로 하고 Codex 단일 호출·30분 회로 차단·정성 설명 v3를
@@ -130,7 +134,7 @@
   `legacy_v5`, adaptive live 잠금·legacy silent fallback 차단 유지 (2026-08-11)
 - Phase 47-D4 — 네이티브 MCP 첫 호출용 전체 DecisionPacket+ContextEnvelope 번들,
   ASK 의미 범위 8종·packet ID 결속·90K/150K 문맥 예산, 네이티브 세션/ASK ephemeral
-  대화 전송 차이 명시. 읽기 전용 도구 8개, 전략·주문·DB 불변 (2026-08-11)
+  대화 전송 차이 명시. 당시 읽기 전용 도구 8개(Phase 53에서 11개), 전략·주문·DB 불변 (2026-08-11)
 - Phase 47-D3 — 유료 API의 원시 검색 출처·검색어·실제 모델을 DecisionPacket과 결속한
   ExternalResearchPacket v1, 내부 판단/외부 근거 분리 UI, `RESEARCH_ONLY` 권한과
   출처 없음·공급자 실패·위험 URL·변조·이전 턴 승격 방어. Codex 웹 금지와 전략·주문·

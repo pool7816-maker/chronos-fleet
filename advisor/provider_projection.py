@@ -37,6 +37,16 @@ def build_provider_decision_brief(packet: Mapping[str, Any]) -> dict:
     portfolio = dict(packet.get("portfolio") or {})
     tactics = dict(packet.get("tactics") or {})
     execution = dict(packet.get("execution") or {})
+    execution_plan = dict(execution.get("plan") or {})
+    basis = dict(execution_plan.get("tax_basis_evidence") or {})
+    if not basis:
+        tax = dict(execution_plan.get("tax_preview") or {})
+        basis = {
+            "status": tax.get("status") or "UNAVAILABLE",
+            "current_profit_claim_allowed": False,
+            "average_cost_claim_allowed": False,
+            "reason": "브로커 평단과 전체 FIFO 로트 완전성은 별도 증거가 필요",
+        }
     methodology = dict(packet.get("methodology") or {})
     health = dict(data_quality.get("health") or {})
 
@@ -44,6 +54,7 @@ def build_provider_decision_brief(packet: Mapping[str, Any]) -> dict:
         "schema_version": PROVIDER_BRIEF_SCHEMA_VERSION,
         "identity": _pick(
             identity, "packet_id", "packet_hash", "as_of", "built_at"),
+        "time_basis": packet.get("time_basis") or {},
         "authority": {
             "production": _pick(
                 production, "policy_version", "authority", "actions"),
@@ -79,7 +90,7 @@ def build_provider_decision_brief(packet: Mapping[str, Any]) -> dict:
             "authority", "destination_factor_rotation_enabled"),
         "execution": _pick(
             execution, "state", "intent", "production_gate",
-            "provider_may_override"),
+            "provider_may_override", "quantity_authority"),
         "methodology": {
             **_pick(
                 methodology, "production_policy_version",
@@ -91,6 +102,7 @@ def build_provider_decision_brief(packet: Mapping[str, Any]) -> dict:
             ],
         },
     }
+    brief["execution"]["tax_basis_evidence"] = basis
     return normalize_json_value(_rounded(brief))
 
 

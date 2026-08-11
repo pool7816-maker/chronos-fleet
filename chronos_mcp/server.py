@@ -84,7 +84,7 @@ def build_server(service: ChronosToolService | None = None) -> MCPServer:
             "없는 구조화 계산이 필요할 때만 추가 호출한다. 클라이언트가 별도로 웹을 "
             "검색했다면 외부 정보·RESEARCH_ONLY로 표시하고 이 번들의 판단을 덮지 않는다."
         ),
-        version="1.2.0",
+        version="1.3.0",
         log_level="ERROR",
     )
 
@@ -198,6 +198,49 @@ def build_server(service: ChronosToolService | None = None) -> MCPServer:
             commission_bps=commission_bps,
             minimum_commission_usd=minimum_commission_usd,
             fx_spread_bps=fx_spread_bps,
+        )
+
+    @server.tool(
+        name="chronos_plan_paired_rebalance",
+        description="'크로노스:' 요청의 전환 짝매도를 ASK와 같은 결정론 계산기로 검토한다. 실제 주문은 하지 않는다.",
+        annotations=READ_ONLY,
+        structured_output=True,
+    )
+    def plan_paired_rebalance(
+        request_text: str, source_ticker: str,
+        source_target_weight_pct: float, destination_ticker: str,
+        conditional_exit: bool = False,
+    ) -> dict[str, Any]:
+        return _safe_call(
+            tools.plan_paired_rebalance, request_text, source_ticker,
+            source_target_weight_pct, destination_ticker,
+            conditional_exit=conditional_exit,
+        )
+
+    @server.tool(
+        name="chronos_plan_m1_transition",
+        description="'크로노스:' 요청에서 CTA 축소→QQQM 확보와 신규자금·부족액을 단계별 M1 검토안으로 계산한다.",
+        annotations=READ_ONLY,
+        structured_output=True,
+    )
+    def plan_m1_transition(
+        request_text: str, new_capital_krw: int = 0,
+    ) -> dict[str, Any]:
+        return _safe_call(tools.plan_m1_transition, request_text, new_capital_krw)
+
+    @server.tool(
+        name="chronos_plan_deep_buy_scenario",
+        description="'크로노스:' 요청에서 MDD와 가용자금을 신전략 딥바이 그림자 시나리오로 계산한다.",
+        annotations=READ_ONLY,
+        structured_output=True,
+    )
+    def plan_deep_buy_scenario(
+        request_text: str, qqq_mdd_pct: float,
+        available_capital_krw: int = 0,
+    ) -> dict[str, Any]:
+        return _safe_call(
+            tools.plan_deep_buy_scenario, request_text, qqq_mdd_pct,
+            available_capital_krw,
         )
 
     @server.tool(

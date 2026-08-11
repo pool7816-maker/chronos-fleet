@@ -2,7 +2,7 @@
 
 > 전면 재작성일: 2026-08-02 KST
 >
-> 코드 기준: 2026-08-11 Phase 52 수집·ASK 실패 가시성/반복 차단까지 감사
+> 코드 기준: 2026-08-11 Phase 53 실행 기준일 계보·계산기 동등화까지 감사
 >
 > 운영 데이터 기준: 2026-08-02 14:02 KST 공용 DB 읽기 전용 검산
 >
@@ -1002,6 +1002,11 @@ QQQM 미달은 후보 구조 경보다. 후보 주문 권한이 꺼져 있으므
   정성 설명 v3와 숫자 주장 거부를 추가했다. Python 262개 compile과 비실 API
   1,074개가 통과했고 `live_api` 17개는 제외했다. 실제 공급자 호출·과금·운영 DB
   쓰기는 하지 않았다.
+- Phase 53은 판정·수집·시장·포트폴리오·종목가격·현금·정책 기준일을 분리하고,
+  XNYS 신선도 게이트·ASK/MCP 11개 도구·짝매도/M1/딥바이 공통 계산·plan ID·
+  세금/평단 발언 제한을 추가했다. Python 265개 compile과 비실 API 1,081개가
+  통과했고 `live_api` 17개는 제외했다. 공용 DB는 읽기 전용으로 QQQM 0주 가격
+  보완과 M1 부족액 계산만 검증했으며 공급자 호출·과금·운영 DB 쓰기는 하지 않았다.
 
 관찰 WARN:
 
@@ -1183,13 +1188,16 @@ Claude Code 설치·구독 로그인이 준비됐을 때의 선택 adapter이며
 | 현금 0·이중입력 | 원자 대사, 자동 원장 delta, 사건 기반 5일 이월 | 차이의 성과/외부입출금 분류 |
 | 기업행동 전 원가로 거짓 손익 | 분할 기준점 단일 FIFO, USD/KRW 품질 분리 | 원화 총취득원가는 증권사 자료 필요 |
 | 짧은 성과표본 과장 | 기간 비활성, 관측일·표본 표시 | 장기 TWR도 계좌 총수익률은 아님 |
-| 최신 수집일과 원천 관측일 혼동 | lineage 분리 | 공식 cadence 해석 필요 |
+| 최신 수집일과 원천 관측일 혼동 | 판정·수집·시장·포트폴리오·종목가격·현금·정책 기준일 분리 | 공식 cadence 해석 필요 |
+| 오래된 가격으로 그럴듯한 수량 생성 | XNYS 거래일 신선도와 `STALE_EXECUTION_INPUTS` | 방향 설명과 주문 계산을 혼동 금지 |
 | 단일 상관 경보로 매도 | 장·단기 병기, 관찰 우선 | 구조 감사와 역할 이탈을 혼동 금지 |
 | 연구 과적합 | OOS·독립 에피소드·SHA | 표본 성숙까지 시간 필요 |
 | 페이지가 DB를 바꿈 | UI 무쓰기 회귀 계약 | 명시 버튼은 실제 쓰기이므로 주의 |
 | 다중 PC 동시 수집 | 지정 기록자 + lease + query_only | 기록자 이전은 계획적으로 수행 |
 | Drive 문서가 정본을 역전 | Git 우선, SHA 검증 미러 | 수동 복사본을 정본으로 편집 금지 |
 | AI 공급자별 사실·과금 표류 | Phase 47 공통 패킷·응답 guard, Codex 월정액 기본 경로, API 명시 동의 | P47-G 실사용 사실 일치율·guard 거부율 관찰 |
+| ASK와 네이티브 AI 수량 불일치 | 공통 계산기와 plan ID·hash, 모델 자체 산술 금지 | plan ID가 다르면 수량 비교 금지 |
+| 불완전 원가로 수익·평단 단정 | 세금·평단 증거 COMPLETE/PARTIAL/UNAVAILABLE와 언어 guard | 증권사 전체 평단은 별도 확인 |
 | 장문 ASK·복합 주문이 TIMEOUT 또는 구일지에 오염 | 주문형 로컬 완결, 압축 최신 문맥, 단일 호출·회로 차단 | 심층 해설은 사용자가 필요할 때만 켬 |
 | AI 도구가 운영 DB를 변경 | MCP read-only 주석 + 프로세스 강제 `query_only` | 클라이언트에는 쓰기·수집·주문 도구를 추가하지 않음 |
 | 일반 질문을 투자 질문으로 오해 | 전역 MCP 제거 + 전용 프로젝트 + 매 메시지 `크로노스:` hard gate | 접두어를 AI가 대신 만들지 않음 |
@@ -1252,7 +1260,7 @@ Claude Code 설치·구독 로그인이 준비됐을 때의 선택 adapter이며
 - Phase 47-A/B: 생산/목적지/전환/17개 전술/실행 게이트 DecisionPacket v1,
   API provider와 공통 응답 guard 분리, ASK 그림자 생성. 기존 프롬프트·전략·주문·
   schema 변경 없음
-- Phase 47-C/D4: Codex·Claude 네이티브 앱용 읽기 전용 MCP 8개 도구, SQLite
+- Phase 47-C/D4: Codex·Claude 네이티브 앱용 읽기 전용 MCP 기반, SQLite
   `query_only`, 출력 한도, fail-closed 오류, 전용 프로젝트 격리와 명시 접두어,
   첫 호출 DecisionPacket+ContextEnvelope 의미 동등 번들, Codex/Claude 연결 예시와
   stdio live 점검
@@ -1271,6 +1279,9 @@ Claude Code 설치·구독 로그인이 준비됐을 때의 선택 adapter이며
   `high` 주문 추론·payload·부분 실패 감사. Phase 52에서 자동 재시도 폐기
 - Phase 52: 수집 import 이전 런타임 원장·과거 성공 은폐 차단, ASK 로컬 기본 완결,
   정성 설명 v3·단일 호출·30분 회로 차단. 전략·주문·DB 불변
+- Phase 53: 판정·수집·시장·포트폴리오·종목별 가격·현금·정책 기준일 계보,
+  XNYS 거래일 `STALE_EXECUTION_INPUTS`, 0주 목적지 가격 보완, 읽기 전용 MCP 11개,
+  짝매도·M1·딥바이 공통 계산기와 plan ID·연속 매매 세션, 불완전 FIFO/평단 발언 제한
 
 ### 19.2 기반 안전 계열
 
@@ -1298,6 +1309,7 @@ Claude Code 설치·구독 로그인이 준비됐을 때의 선택 adapter이며
 - `docs/P47_G_ADVISOR_EVALUATION.md`
 - `docs/PHASE50_ASK_MULTILEG_LATENCY_GUARD.md`
 - `docs/PHASE51_ASK_LOCAL_COMPLETE_PROVIDER_RESILIENCE.md`
+- `docs/PHASE53_EXECUTION_LINEAGE_AND_CALCULATOR_PARITY.md`
 - `docs/METHODOLOGY_DIGEST.md`
 - `docs/THRESHOLDS.md`
 - `docs/TODO_NEXT.md`

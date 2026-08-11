@@ -113,9 +113,13 @@ class LivePacketLoader:
         from advisor.context_builder import build_live_decision_packet
         from analyzers.execution_planner import (
             build_planning_context,
+            attach_paired_tax_preview,
             parse_trade_intent,
             plan_contribution,
+            plan_deep_buy_scenario,
+            plan_m1_transition,
             plan_order,
+            plan_paired_rebalance,
         )
         from analyzers.regime import run_regime
 
@@ -160,6 +164,44 @@ class LivePacketLoader:
             execution_plan = plan_contribution(
                 planning,
                 amount_krw=int(request.get("amount_krw") or 0),
+                cost_overrides=cost_overrides,
+            )
+        elif request.get("kind") == "PAIRED_REBALANCE":
+            cost_overrides = request.get("cost_overrides")
+            if cost_overrides is None:
+                from analyzers.user_constraints import load_effective_user_constraints
+
+                cost_overrides = load_effective_user_constraints()["execution_costs"]
+            execution_plan = plan_paired_rebalance(
+                planning,
+                source_ticker=str(request.get("source_ticker") or "").upper(),
+                source_target_weight_pct=float(request.get("target_weight_pct") or 0),
+                destination_ticker=str(request.get("destination_ticker") or "").upper(),
+                conditional_exit=bool(request.get("conditional_exit")),
+                cost_overrides=cost_overrides,
+            )
+            execution_plan = attach_paired_tax_preview(execution_plan, planning)
+        elif request.get("kind") in {"M1_TRANSITION", "FUNDING_SHORTFALL"}:
+            cost_overrides = request.get("cost_overrides")
+            if cost_overrides is None:
+                from analyzers.user_constraints import load_effective_user_constraints
+
+                cost_overrides = load_effective_user_constraints()["execution_costs"]
+            execution_plan = plan_m1_transition(
+                planning,
+                new_capital_krw=int(request.get("new_capital_krw") or 0),
+                cost_overrides=cost_overrides,
+            )
+        elif request.get("kind") == "DEEP_BUY_SCENARIO":
+            cost_overrides = request.get("cost_overrides")
+            if cost_overrides is None:
+                from analyzers.user_constraints import load_effective_user_constraints
+
+                cost_overrides = load_effective_user_constraints()["execution_costs"]
+            execution_plan = plan_deep_buy_scenario(
+                planning,
+                qqq_mdd_pct=request.get("qqq_mdd_pct"),
+                available_capital_krw=int(request.get("available_capital_krw") or 0),
                 cost_overrides=cost_overrides,
             )
 
@@ -358,6 +400,64 @@ class ChronosToolService:
             "packet_identity": self._identity(packet),
             "authority": packet.get("authority") or {},
             "data_quality": packet.get("data_quality") or {},
+            "execution": packet.get("execution") or {},
+        })
+
+    def plan_paired_rebalance(
+        self, request_text: str, source_ticker: str,
+        source_target_weight_pct: float, destination_ticker: str,
+        conditional_exit: bool = False,
+    ) -> dict:
+        request_text = require_explicit_scope(request_text)
+        source = str(source_ticker or "").strip().upper()
+        destination = str(destination_ticker or "").strip().upper()
+        if not source or not destination or source == destination:
+            raise ValueError("different source_ticker and destination_ticker are required")
+        if not 0 <= float(source_target_weight_pct) < 100:
+            raise ValueError("source_target_weight_pct must be between 0 and 100")
+        packet = self._load(request_text, {
+            "kind": "PAIRED_REBALANCE", "source_ticker": source,
+            "target_weight_pct": float(source_target_weight_pct),
+            "destination_ticker": destination,
+            "conditional_exit": bool(conditional_exit),
+        })
+        return self._result("chronos_plan_paired_rebalance", {
+            "packet_identity": self._identity(packet),
+            "execution": packet.get("execution") or {},
+        })
+
+    def plan_m1_transition(
+        self, request_text: str, new_capital_krw: int = 0,
+    ) -> dict:
+        request_text = require_explicit_scope(request_text)
+        if int(new_capital_krw) < 0 or int(new_capital_krw) > 10_000_000_000:
+            raise ValueError("new_capital_krw must be between 0 and 10000000000")
+        packet = self._load(request_text, {
+            "kind": "M1_TRANSITION", "new_capital_krw": int(new_capital_krw),
+        })
+        return self._result("chronos_plan_m1_transition", {
+            "packet_identity": self._identity(packet),
+            "authority": packet.get("authority") or {},
+            "transition": packet.get("transition") or {},
+            "execution": packet.get("execution") or {},
+        })
+
+    def plan_deep_buy_scenario(
+        self, request_text: str, qqq_mdd_pct: float,
+        available_capital_krw: int = 0,
+    ) -> dict:
+        request_text = require_explicit_scope(request_text)
+        if not 0 <= abs(float(qqq_mdd_pct)) <= 100:
+            raise ValueError("qqq_mdd_pct must be between -100 and 100")
+        if int(available_capital_krw) < 0 or int(available_capital_krw) > 10_000_000_000:
+            raise ValueError("available_capital_krw must be between 0 and 10000000000")
+        packet = self._load(request_text, {
+            "kind": "DEEP_BUY_SCENARIO", "qqq_mdd_pct": float(qqq_mdd_pct),
+            "available_capital_krw": int(available_capital_krw),
+        })
+        return self._result("chronos_plan_deep_buy_scenario", {
+            "packet_identity": self._identity(packet),
+            "authority": packet.get("authority") or {},
             "execution": packet.get("execution") or {},
         })
 

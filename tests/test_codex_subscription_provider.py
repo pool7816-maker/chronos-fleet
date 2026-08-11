@@ -12,6 +12,7 @@ from advisor.providers.codex_subscription import (
     CodexSubscriptionError,
     CodexSubscriptionProvider,
     _subscription_env,
+    _validate_tax_basis_language,
 )
 
 
@@ -304,3 +305,16 @@ def test_timeout_reports_progress_and_never_retries(tmp_path):
     assert "last_event=turn.started" in (exc_info.value.technical_detail or "")
     assert "automatic_retry=false" in (exc_info.value.technical_detail or "")
     assert sum("exec" in command for command, _ in runner.calls) == 1
+
+
+def test_incomplete_basis_blocks_profit_and_average_cost_assertions():
+    packet = {"execution": {"plan": {"tax_basis_evidence": {
+        "status": "PARTIAL", "current_profit_claim_allowed": False,
+        "average_cost_claim_allowed": False,
+    }}}}
+    with pytest.raises(CodexSubscriptionError) as profit:
+        _validate_tax_basis_language({"explanation": "CTA는 현재 수익 중입니다."}, packet)
+    assert profit.value.code is AdvisorErrorCode.FACT_MISMATCH
+    with pytest.raises(CodexSubscriptionError) as average:
+        _validate_tax_basis_language({"explanation": "추가 매수하면 평단이 낮아집니다."}, packet)
+    assert average.value.code is AdvisorErrorCode.FACT_MISMATCH

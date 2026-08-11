@@ -46,7 +46,12 @@ from analyzers.execution_planner import (
     plan_contribution_for_policy as _plan_contribution,
     plan_order_for_policy as _plan_order,
     plan_paired_rebalance as _plan_paired_rebalance,
+    plan_m1_transition as _plan_m1_transition,
+    plan_deep_buy_scenario as _plan_deep_buy_scenario,
+    attach_paired_tax_preview as _attach_paired_tax_preview,
 )
+from analyzers.execution_lineage import finalize_execution_plan as _finalize_execution_plan
+from analyzers.trade_session import resolve_trade_session as _resolve_trade_session
 from analyzers.user_constraints import load_effective_user_constraints as _load_user_constraints
 from config import ORDER_PLANNER as _ORDER_PLANNER
 from advisor.context_builder import (
@@ -1155,6 +1160,8 @@ if "ask_last_audit" not in st.session_state:
     st.session_state.ask_last_audit = {}
 if "ask_last_sent_context" not in st.session_state:
     st.session_state.ask_last_sent_context = None
+if "ask_trade_session" not in st.session_state:
+    st.session_state.ask_trade_session = None
 
 # 공급자 상태는 인증 내용을 읽지 않고 각 공식 실행 경로의 상태만 확인한다.
 _codex_probe_status = _probe_codex_subscription()
@@ -1289,6 +1296,7 @@ with ctrl_col3:
         st.session_state.ask_provider_meta = {}
         st.session_state.ask_last_audit = {}
         st.session_state.ask_last_sent_context = None
+        st.session_state.ask_trade_session = None
         st.rerun()
 
 # ── 응답 설정 (추론 강도·모드·최대 토큰) — v2026.07.19 (Responses API 정합) ──
@@ -1576,7 +1584,9 @@ if user_q:
         api_user_msg = user_q
 
     # 주문/적립 질문은 로컬 결정론적 계산을 먼저 수행해 AI가 결과를 바꾸지 못하게 한다.
-    _intent = _parse_trade_intent(user_q)
+    _intent, _trade_session = _resolve_trade_session(
+        user_q, previous=st.session_state.get("ask_trade_session"))
+    st.session_state.ask_trade_session = _trade_session
     _native_turn_prompt = user_q
     _plan = None
     _planning_ctx = None
@@ -1585,7 +1595,7 @@ if user_q:
         from analyzers.regime import run_regime as _run_regime
         _regime_result = _run_regime(save=False)
         _planning_ctx = _build_planning_context(_regime_result)
-        if _intent.get("confidence") == "high":
+        if _intent.get("confidence") in {"high", "session"}:
             if _intent.get("kind") == "CONTRIBUTION":
                 _plan = _plan_contribution(
                     _planning_ctx, amount_krw=_intent["amount_krw"],
@@ -1609,24 +1619,24 @@ if user_q:
                     conditional_exit=bool(_intent.get("conditional_exit")),
                     cost_overrides=_planner_cost_overrides,
                 )
-                if _plan.get("sell_quantity"):
-                    try:
-                        from analyzers.tax_estimator import (
-                            preview_hypothetical_sale as _preview_hypothetical_sale,
-                        )
-                        _plan["tax_preview"] = _preview_hypothetical_sale(
-                            ticker=_intent["source_ticker"],
-                            quantity=_plan["sell_quantity"],
-                            price_usd=_plan["sell_price_usd"],
-                            fx_rate=_planning_ctx.get("fx_rate"),
-                            trade_date=date.today().isoformat(),
-                        )
-                    except Exception as _tax_exc:
-                        _plan["tax_preview"] = {
-                            "status": "UNAVAILABLE",
-                            "reason": f"가상 세금 계산 실패: {type(_tax_exc).__name__}",
-                        }
+                _plan = _attach_paired_tax_preview(
+                    _plan, _planning_ctx, trade_date=date.today().isoformat())
+            elif _intent.get("kind") in {"M1_TRANSITION", "FUNDING_SHORTFALL"}:
+                _plan = _plan_m1_transition(
+                    _planning_ctx,
+                    new_capital_krw=int(_intent.get("amount_krw") or 0),
+                    cost_overrides=_planner_cost_overrides,
+                )
+            elif _intent.get("kind") == "DEEP_BUY_SCENARIO":
+                _mdd_match = re.search(r"(?:MDD|하락)\s*-?(\d+(?:\.\d+)?)", user_q, re.I)
+                _plan = _plan_deep_buy_scenario(
+                    _planning_ctx,
+                    qqq_mdd_pct=(float(_mdd_match.group(1)) if _mdd_match else None),
+                    available_capital_krw=int(_intent.get("amount_krw") or 0),
+                    cost_overrides=_planner_cost_overrides,
+                )
             if _plan:
+                _plan = _finalize_execution_plan(_plan, _planning_ctx)
                 _plan_context = _plan_for_ai(_plan)
                 api_user_msg += "\n\n" + _plan_context
     except Exception as _plan_exc:

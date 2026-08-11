@@ -9,7 +9,8 @@ from __future__ import annotations
 
 import math
 import re
-from datetime import datetime
+import json
+from datetime import date, datetime
 from typing import Any
 
 from config import ADAPTIVE_GROWTH_POLICY, ORDER_PLANNER, PORTFOLIO_TICKERS
@@ -20,6 +21,7 @@ BLOCKED_STATES = {
     "BLOCKED_DATA", "BLOCKED_NEW_BUY", "BLOCKED_SNAPSHOT", "BLOCKED_JUDGE",
     "BLOCKED_STRATEGY", "BLOCKED_CASH", "BLOCKED_POLICY_AUTHORITY",
     "BLOCKED_POLICY_ENGINE",
+    "STALE_EXECUTION_INPUTS",
 }
 
 
@@ -76,7 +78,17 @@ def parse_trade_intent(text: str, known_tickers: list[str] | None = None) -> dic
         and target_weight_pct is not None
         and sell and buy and paired_funding
     )
-    if paired_rebalance:
+    m1_transition = bool(re.search(r"(?:M1|전환)", raw, re.IGNORECASE)) and bool(
+        re.search(r"신규\s*자금|새\s*돈|추가\s*납입|CTA|QQQM|부족액", raw, re.IGNORECASE))
+    deep_buy = bool(re.search(r"딥\s*바이|급락\s*매수|MDD\s*-?\d|하락\s*시나리오", raw, re.IGNORECASE))
+    shortfall = bool(re.search(r"부족액|얼마나\s*(?:더\s*)?필요|자금\s*부족", raw))
+    if deep_buy:
+        kind, action = "DEEP_BUY_SCENARIO", "REVIEW"
+    elif m1_transition:
+        kind, action = "M1_TRANSITION", "REVIEW"
+    elif shortfall:
+        kind, action = "FUNDING_SHORTFALL", "REVIEW"
+    elif paired_rebalance:
         kind, action = "PAIRED_REBALANCE", "SELL_BUY"
     elif contribution:
         kind, action = "CONTRIBUTION", "BUY"
@@ -114,7 +126,7 @@ def parse_trade_intent(text: str, known_tickers: list[str] | None = None) -> dic
         "funding_source": funding,
         "limit_price_usd": float(limit_match.group(1)) if limit_match else None,
         "confidence": (
-            "high" if paired_rebalance
+            "high" if paired_rebalance or m1_transition or deep_buy or shortfall
             else "high" if kind and amount and (ticker or contribution)
             else "low"
         ),
@@ -151,6 +163,19 @@ def _max_whole_shares(budget_usd: float, price_usd: float, cfg: dict,
 
 
 def _gate(context: dict, action: str = "BUY", ticker: str | None = None) -> dict | None:
+    # 구형 단위 테스트/설명 문맥에는 matrix가 없을 수 있다. 운영 계산은 항상
+    # matrix를 넣고, 그 경우에만 정수 수량 생성 전 거래일 신선도를 강제한다.
+    if context.get("as_of_matrix"):
+        from analyzers.execution_lineage import assess_execution_freshness
+
+        freshness = assess_execution_freshness(
+            context, tickers=[ticker] if ticker else list(context.get("prices") or {}))
+        if freshness["state"] == "STALE_EXECUTION_INPUTS":
+            return {
+                "state": "STALE_EXECUTION_INPUTS",
+                "reason": "가격 또는 포트폴리오 기준일이 거래 계산 허용 범위를 초과",
+                "execution_freshness": freshness,
+            }
     status = context.get("portfolio_status") or {}
     if status and not status.get("usable_for_actions", False):
         return {"state": "BLOCKED_SNAPSHOT",
@@ -915,6 +940,8 @@ def build_planning_context(regime_result: dict) -> dict:
     total = sum(mvs.values()) + accounting_cash
 
     fx_rate = fx_asof = None
+    last_successful_collection_at = None
+    collection_source_asof = {}
     momentum_rows = []
     with get_connection() as con:
         row = con.execute("""
@@ -935,6 +962,42 @@ def build_planning_context(regime_result: dict) -> dict:
                   AND ticker IN ({}) AND ret_1m IS NOT NULL
                 ORDER BY ret_1m DESC
             """.format(",".join("?" for _ in core)), core).fetchall()
+        # 0주 목적지 자산(예: QQQM)도 계산에 가격이 필요하다. 보유 스냅샷의
+        # 평가가격을 우선하고, 없는 종목만 종목별 최신 ETF 관측으로 보완한다.
+        tracked = set(core)
+        tracked.update((ADAPTIVE_GROWTH_POLICY.get("permanent_core") or {}).keys())
+        for state_bands in (ADAPTIVE_GROWTH_POLICY.get("growth_by_state") or {}).values():
+            tracked.update((state_bands or {}).keys())
+        tracked.update((ADAPTIVE_GROWTH_POLICY.get("legacy_sleeve") or {}).keys())
+        if tracked:
+            price_rows = con.execute("""
+                SELECT p.ticker, p.price, p.date
+                FROM portfolio_etf p
+                JOIN (
+                    SELECT ticker, MAX(date) AS max_date
+                    FROM portfolio_etf
+                    WHERE ticker IN ({}) AND price IS NOT NULL
+                    GROUP BY ticker
+                ) latest ON latest.ticker=p.ticker AND latest.max_date=p.date
+                WHERE p.price IS NOT NULL
+            """.format(",".join("?" for _ in tracked)), sorted(tracked)).fetchall()
+            for ticker_value, price_value, asof_value in price_rows:
+                ticker_key = str(ticker_value).upper()
+                if ticker_key not in prices and finite_or_none(price_value) is not None:
+                    prices[ticker_key] = float(price_value)
+                    price_asof[ticker_key] = asof_value
+        collection_row = con.execute("""
+            SELECT finished_at, source_asof_json
+            FROM collection_run
+            WHERE status IN ('ok', 'degraded') AND exit_code=0
+            ORDER BY finished_at DESC LIMIT 1
+        """).fetchone()
+        if collection_row:
+            last_successful_collection_at = collection_row[0]
+            try:
+                collection_source_asof = json.loads(collection_row[1] or "{}")
+            except (TypeError, json.JSONDecodeError):
+                collection_source_asof = {}
 
     hg_active = bool((regime_result.get("hourglass") or {}).get("active"))
     infl_state = (regime_result.get("inflation_special") or {}).get("stage", "off")
@@ -993,8 +1056,30 @@ def build_planning_context(regime_result: dict) -> dict:
             "reason": f"전략 권한 조회 실패: {type(exc).__name__}",
             "legacy_fallback_allowed": False,
         }
+    built_at = datetime.now().astimezone().isoformat(timespec="seconds")
+    policy_asof = (
+        (strategy_authority or {}).get("as_of_date")
+        or (load_latest_strategy_policy_snapshot() or {}).get("as_of_date")
+        or auth.get("date")
+    )
+    cash_asof = (broker_cash or {}).get("as_of_date") or (broker_cash or {}).get("date")
+    market_asof = (
+        collection_source_asof.get("market")
+        or regime_result.get("date")
+        or auth.get("price_asof")
+    )
+    as_of_matrix = {
+        "decision_generated_at": built_at,
+        "last_successful_collection_at": last_successful_collection_at,
+        "market_observation_date": market_asof,
+        "portfolio_snapshot_date": auth.get("date"),
+        "price_observation_dates": price_asof,
+        "cash_reconciliation_date": cash_asof,
+        "policy_as_of_date": policy_asof,
+    }
     return {
-        "built_at": datetime.now().astimezone().isoformat(timespec="seconds"),
+        "built_at": built_at,
+        "as_of_matrix": as_of_matrix,
         "market_state": (
             (regime_result.get("annex_d_4tier") or {}).get("state")
             or regime_result.get("market_state")
@@ -1078,3 +1163,142 @@ def plan_contribution_for_policy(context: dict, **kwargs) -> dict:
             amount_krw=kwargs.get("amount_krw"),
         )
     return plan_contribution(context, **kwargs)
+
+
+def plan_m1_transition(
+    context: dict, *, new_capital_krw: int = 0,
+    cta_target_weight_pct: float = 5.0, qqqm_target_weight_pct: float = 8.0,
+    cost_overrides: dict | None = None,
+) -> dict:
+    """CTA 축소→QQQM 구조 확보를 신규자금과 함께 계산하는 M1 검토안."""
+    from analyzers.execution_lineage import finalize_execution_plan
+
+    base = {"kind": "M1_TRANSITION", "review_only": True,
+            "orders_enabled": False, "orders": [], "executable": False}
+    gate = _gate(context, "SELL", "CTA") or _gate(context, "BUY", "QQQM")
+    if gate:
+        return finalize_execution_plan({**base, **gate}, context)
+    total = float(context.get("total_value_usd") or 0.0)
+    fx = finite_or_none(context.get("fx_rate"))
+    prices = context.get("prices") or {}
+    cta_px, qqqm_px = finite_or_none(prices.get("CTA")), finite_or_none(prices.get("QQQM"))
+    if total <= 0 or not fx or not cta_px or not qqqm_px:
+        return finalize_execution_plan({**base, "state": "NEEDS_INPUT",
+            "reason": "총자산·환율·CTA/QQQM 가격 필요"}, context)
+    cfg = _costs(cost_overrides)
+    mvs = context.get("market_values") or {}
+    cta_mv = float(mvs.get("CTA") or 0.0)
+    qqqm_mv = float(mvs.get("QQQM") or 0.0)
+    new_usd = max(0.0, int(new_capital_krw or 0) / float(fx))
+    sell_required = max(0.0, cta_mv - total * cta_target_weight_pct / 100.0)
+    sell_qty = min(int(math.floor(cta_mv / cta_px + 1e-9)),
+                   int(math.floor(sell_required / cta_px + 1e-9)))
+    sell_notional = sell_qty * cta_px
+    sell_fee = _commission(sell_notional, cfg)
+    buy_required = max(0.0, (total + new_usd) * qqqm_target_weight_pct / 100.0 - qqqm_mv)
+    available = max(0.0, sell_notional - sell_fee) + new_usd
+    buy_budget = min(available, buy_required)
+    buy_qty = _max_whole_shares(buy_budget, qqqm_px, cfg)
+    buy_notional = buy_qty * qqqm_px
+    buy_fee = _commission(buy_notional, cfg)
+    shortfall = max(0.0, buy_required - available)
+    actions = []
+    if sell_qty:
+        actions.append({"stage": "M1_1_LEGACY_TRIM", "action": "SELL", "ticker": "CTA",
+                        "quantity": sell_qty, "price_usd": round(cta_px, 4),
+                        "notional_usd": round(sell_notional, 2),
+                        "commission_usd": round(sell_fee, 2)})
+    if buy_qty:
+        actions.append({"stage": "M1_2_QQQM_STRUCTURE", "action": "BUY", "ticker": "QQQM",
+                        "quantity": buy_qty, "price_usd": round(qqqm_px, 4),
+                        "notional_usd": round(buy_notional, 2),
+                        "commission_usd": round(buy_fee, 2)})
+    state = "REVIEW_ONLY" if shortfall <= 0.01 else "NEEDS_FUNDING_SOURCE"
+    plan = {
+        **base, "state": state,
+        "reason": "adaptive 목적지 M1 구조 검토안이며 사용자 승인 전 주문이 아님",
+        "new_capital_krw": int(new_capital_krw or 0),
+        "new_capital_usd": round(new_usd, 2),
+        "funding_required_usd": round(buy_required, 2),
+        "funding_available_usd": round(available, 2),
+        "cash_shortfall_usd": round(shortfall, 2),
+        "funding_options": (["NEW_CASH", "ADDITIONAL_APPROVED_SELL", "DEFER_TRANSITION"]
+                            if shortfall > 0.01 else []),
+        "orders": actions,
+        "stages": ["M1_1_LEGACY_TRIM", "M1_2_QQQM_STRUCTURE", "M1_3_RECONCILE"],
+        "tax_basis_evidence": {
+            "status": "UNAVAILABLE", "current_profit_claim_allowed": False,
+            "average_cost_claim_allowed": False,
+            "reason": "브로커 평단과 완전한 FIFO 로트가 결속되지 않은 M1 구조 계산",
+        },
+    }
+    return finalize_execution_plan(plan, context)
+
+
+def plan_deep_buy_scenario(
+    context: dict, *, qqq_mdd_pct: float | None = None,
+    available_capital_krw: int = 0, cost_overrides: dict | None = None,
+) -> dict:
+    """신전략 딥바이 지시를 정수 수량으로 투영하는 REVIEW_ONLY 시나리오."""
+    from analyzers.adaptive_engine import adaptive_mdd_directive
+    from analyzers.execution_lineage import finalize_execution_plan
+
+    mdd = finite_or_none(qqq_mdd_pct)
+    if mdd is not None and mdd > 0:
+        mdd = -mdd
+    directive = adaptive_mdd_directive(
+        qqq_mdd=mdd if mdd is not None else finite_or_none(context.get("qqq_mdd")),
+        market_state=str(context.get("market_state") or "Green"),
+        gear_state=(context.get("crisis_scenario") or {}).get("gear_state"),
+        risk_buys_blocked=bool((context.get("strategy_controls") or {}).get("block_all_risk_buys")),
+        data_ready=(context.get("data_quality") or {}).get("level") not in {"blocked", "unknown"},
+    )
+    base = {"kind": "DEEP_BUY_SCENARIO", "state": directive.get("state"),
+            "directive": directive, "review_only": True, "orders_enabled": False,
+            "orders": [], "executable": False}
+    review_action = next((a for a in directive.get("actions") or []
+                          if a.get("action") == "REVIEW_BUY"), None)
+    if not review_action:
+        return finalize_execution_plan(base, context)
+    ticker = str(review_action.get("ticker") or "").upper()
+    gate = _gate(context, "BUY", ticker)
+    if gate:
+        return finalize_execution_plan({**base, **gate}, context)
+    fx, price = finite_or_none(context.get("fx_rate")), finite_or_none(
+        (context.get("prices") or {}).get(ticker))
+    if not fx or not price or available_capital_krw <= 0:
+        return finalize_execution_plan({**base, "state": "NEEDS_INPUT",
+            "reason": "딥바이 가상 수량에는 가용 신규자금·환율·종목 가격 필요"}, context)
+    cfg = _costs(cost_overrides)
+    budget = available_capital_krw / fx * float(review_action.get("funding_fraction") or 0.0)
+    qty = _max_whole_shares(budget, price, cfg)
+    notional = qty * price
+    fee = _commission(notional, cfg)
+    base["orders"] = [{"stage": directive.get("level"), "action": "REVIEW_BUY",
+                       "ticker": ticker, "quantity": qty, "price_usd": round(price, 4),
+                       "notional_usd": round(notional, 2), "commission_usd": round(fee, 2)}]
+    base["state"] = "REVIEW_ONLY"
+    base["reason"] = "딥바이 그림자 지시의 가상 계산이며 생산 주문 권한 없음"
+    return finalize_execution_plan(base, context)
+
+
+def attach_paired_tax_preview(plan: dict, context: dict, *, trade_date: str | None = None) -> dict:
+    """ASK와 MCP가 같은 FIFO 가상매도 근거 상태를 붙이도록 하는 공통 후처리."""
+    if str(plan.get("kind")) != "PAIRED_REBALANCE" or not plan.get("sell_quantity"):
+        return plan
+    try:
+        from analyzers.tax_estimator import preview_hypothetical_sale
+
+        plan["tax_preview"] = preview_hypothetical_sale(
+            ticker=str(plan.get("source_ticker") or ""),
+            quantity=plan["sell_quantity"],
+            price_usd=plan["sell_price_usd"],
+            fx_rate=context.get("fx_rate"),
+            trade_date=trade_date or date.today().isoformat(),
+        )
+    except Exception as exc:
+        plan["tax_preview"] = {
+            "status": "UNAVAILABLE",
+            "reason": f"가상 세금 계산 실패: {type(exc).__name__}",
+        }
+    return plan

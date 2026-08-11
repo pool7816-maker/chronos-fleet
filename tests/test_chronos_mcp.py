@@ -19,6 +19,9 @@ TOOL_NAMES = [
     "chronos_get_tactics",
     "chronos_plan_order",
     "chronos_plan_contribution",
+    "chronos_plan_paired_rebalance",
+    "chronos_plan_m1_transition",
+    "chronos_plan_deep_buy_scenario",
     "chronos_explain_evidence",
 ]
 SCOPE = "크로노스: 현재 투자 시스템 상태를 확인해줘"
@@ -120,6 +123,20 @@ def test_service_preserves_two_strategy_horizons_cash_and_blocked_state():
     assert order["execution"]["state"] == "BLOCKED_DATA"
     assert order["execution"]["provider_may_override"] is False
     assert loader.calls[-1][1]["funding_source"] == "EXISTING_CASH"
+
+
+def test_transition_calculators_share_loader_and_remain_read_only():
+    loader = FakeLoader(execution_state="REVIEW_ONLY")
+    service = ChronosToolService(loader)
+    paired = service.plan_paired_rebalance(
+        "크로노스: QLD를 줄여 CTA 대신 QQQM 확보", "QLD", 25, "QQQM")
+    m1 = service.plan_m1_transition("크로노스: M1 신규자금 포함", 1_000_000)
+    deep = service.plan_deep_buy_scenario("크로노스: MDD -20 딥바이", -20, 1_000_000)
+    assert paired["execution"]["provider_may_override"] is False
+    assert m1["execution"]["provider_may_override"] is False
+    assert deep["execution"]["provider_may_override"] is False
+    assert [call[1]["kind"] for call in loader.calls] == [
+        "PAIRED_REBALANCE", "M1_TRANSITION", "DEEP_BUY_SCENARIO"]
 
 
 def test_advisor_context_uses_one_packet_and_preserves_identity(monkeypatch):
@@ -230,7 +247,7 @@ def test_live_loader_carries_explicit_order_intent_into_packet(monkeypatch):
     assert captured["execution_plan"]["funding_source"] == "EXISTING_CASH"
 
 
-def test_server_exposes_only_eight_read_only_allowlisted_tools():
+def test_server_exposes_only_allowlisted_read_only_tools():
     async def inspect_tools():
         server = build_server(ChronosToolService(FakeLoader()))
         tools = await server.list_tools()
@@ -254,7 +271,7 @@ def test_server_exposes_only_eight_read_only_allowlisted_tools():
     )
     assert "sql" not in order_schema["properties"]
     assert "path" not in order_schema["properties"]
-    evidence_schema = tools[7].input_schema
+    evidence_schema = tools[-1].input_schema
     assert set(evidence_schema["properties"]["ref"]["enum"]) == {
         "methodology", "thresholds", "data_quality", "strategy_authority",
         "tactics", "cash", "transition",

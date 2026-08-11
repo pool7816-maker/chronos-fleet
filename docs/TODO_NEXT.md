@@ -1,7 +1,7 @@
 # 크로노스 함대 — 다음 작업
 
 > 전면 정리: 2026-08-02 · 공급자 중립 AI 참모: 2026-08-10 ·
-> adaptive 그림자 실행 엔진·ASK/수집 실패 가시성 강화: 2026-08-11
+> adaptive 그림자 실행 엔진·ASK/수집 실패 가시성·실행 계보: 2026-08-11
 >
 > 상세 정본: `chronos_handover_v2026.08.02.md`
 > 신전략 방법론 정본: `docs/INVESTMENT_METHODOLOGY_ADAPTIVE_GROWTH_V1.md`
@@ -97,7 +97,7 @@ P47-A/B/C/D1/D2/D3/D4와 API 명시 동의 UI를 완료했다.
 - 완료: 생산/목적지/전환/17개 전술/현금/실행 게이트 DecisionPacket v1
 - 완료: ASK 기본 경로에서 질문마다 패킷을 생성·검증하고 저장된 ChatGPT 로그인의
   Codex 비대화형 세션에 전송
-- 완료: Codex·Claude 네이티브 앱용 읽기 전용 Chronos MCP 8개 도구와 stdio 점검기
+- 완료: Codex·Claude 네이티브 앱용 읽기 전용 Chronos MCP 11개 도구와 stdio 점검기
 - 완료: 사용자 전역 MCP 제거, 전용 `D:\chronos-advisor` 프로젝트 격리,
   매 메시지 `크로노스:` 명시 게이트
 - 완료: Codex provider 상태·인증 경로 표시, 빈 임시 폴더·read-only·ephemeral 실행,
@@ -127,6 +127,11 @@ P47-A/B/C/D1/D2/D3/D4와 API 명시 동의 UI를 완료했다.
 - 완료: 자동 수집은 `venv\Scripts\python.exe`를 직접 사용하고 import 전부터
   `logs/collect_runtime_status.json`에 running/ok/failed를 원자 기록. 최근 런타임 실패·
   장기 정체가 DB의 과거 성공 행에 가려지지 않도록 건강상태 BLOCKED/INTEGRITY 우선
+- 완료: 판정 생성·수집 성공·시장·포트폴리오·종목별 가격·현금·정책 기준일 분리,
+  XNYS 거래일 신선도 초과 시 `STALE_EXECUTION_INPUTS`로 수량 계산 차단
+- 완료: 짝매도·신규자금 M1·딥바이의 ASK/MCP 공통 계산기와 `plan_id`·hash 결속,
+  관련 후속 질문의 연속 매매 세션
+- 완료: FIFO/브로커 평단 증거 상태가 불완전할 때 수익·평단 방향 단정 금지
 - 관찰 중: 구조화 평가 가능 실사용 30회까지 사실 일치율·provider 응답 거부율·
   guard 개입률 축적. 유료 API 자유문은 v2 adapter 전까지 비교 승격 근거에서 제외
 - 다음 1: 확정된 비용·위험 의미 모드를 운영 DB에 한 번 저장한 뒤 M1 전환안의

@@ -62,6 +62,10 @@ _DETERMINISTIC_NUMBER_PATTERN = re.compile(
     r"(?:[$₩]\s*\d|\d[\d,.]*\s*(?:%|퍼센트|달러|원|주|USD|KRW))",
     re.IGNORECASE,
 )
+_PROFIT_ASSERTION_PATTERN = re.compile(r"(?:현재|지금).{0,12}(?:수익\s*중|수익권|이익\s*중)")
+_AVERAGE_COST_ASSERTION_PATTERN = re.compile(
+    r"(?:평단|평균\s*단가).{0,20}(?:올라|내려|낮아|높아|개선|악화)|"
+    r"(?:추가\s*매수|물타기).{0,20}(?:평단|평균\s*단가)")
 ADVISOR_INSTRUCTION = """You are the optional explanation layer for the Chronos investment system.
 Use only the supplied DecisionBrief, ContextEnvelope, and current question. Do not call tools,
 run commands, read files, browse the web, or infer missing market data. The packet's
@@ -69,7 +73,10 @@ production authority, data gates, cash, deterministic execution plan, transition
 and active tactics are immutable. Copy packet_id exactly and include packet:<packet_id>
 in evidence_refs. Do not restate order quantities, fees, weights, tax values, or other
 deterministic numbers; the local renderer owns those facts. Explain the meaning and tradeoffs
-qualitatively. Never promote the destination policy or turn REVIEW_ONLY into an order.
+qualitatively. If tax_basis_evidence does not explicitly allow a claim, never assert that a
+position is currently profitable or that an additional purchase raises/lowers average cost.
+Report the evidence status as COMPLETE, PARTIAL, or UNAVAILABLE instead. Never promote the
+destination policy or turn REVIEW_ONLY into an order.
 Answer in Korean and conform exactly to the supplied JSON schema. If facts are missing,
 put them in uncertainties instead of guessing."""
 
@@ -173,6 +180,22 @@ def _validate_structured(value: object) -> dict:
             ),
         )
     return value
+
+
+def _validate_tax_basis_language(value: Mapping[str, object], packet: Mapping) -> None:
+    plan = dict((packet.get("execution") or {}).get("plan") or {})
+    basis = dict(plan.get("tax_basis_evidence") or {})
+    text = str(value.get("explanation") or "")
+    if not basis.get("current_profit_claim_allowed") and _PROFIT_ASSERTION_PATTERN.search(text):
+        raise CodexSubscriptionError(
+            AdvisorErrorCode.FACT_MISMATCH,
+            technical_detail="profit assertion prohibited by incomplete FIFO/broker evidence",
+        )
+    if not basis.get("average_cost_claim_allowed") and _AVERAGE_COST_ASSERTION_PATTERN.search(text):
+        raise CodexSubscriptionError(
+            AdvisorErrorCode.FACT_MISMATCH,
+            technical_detail="average-cost assertion prohibited by incomplete broker evidence",
+        )
 
 
 def render_structured_response(value: Mapping[str, object]) -> str:
@@ -490,6 +513,7 @@ class CodexSubscriptionProvider:
                 technical_detail=f"Codex exec failed: {detail[:500]}",
             )
         structured, usage, thread_id = _parse_jsonl(stdout)
+        _validate_tax_basis_language(structured, request.packet)
         evaluation = evaluate_structured_response(request.packet, structured)
         if evaluation.status not in {"PASS", "PASS_IDENTITY_ONLY"}:
             detail = ", ".join(
