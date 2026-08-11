@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "summary": {"type": "string"},
+    "current_production_judgement": {"type": "string"},
+    "destination_transition_direction": {"type": "string"},
+    "alignment_and_conflicts": {"type": "string"},
+    "execution_constraints": {"type": "string"},
+    "active_tactics": {"type": "string"},
+    "packet_id": {"type": "string"},
+    "deterministic_facts_json": {"type": "string"},
+    "evidence_refs": {
+      "type": "array",
+      "items": {"type": "string"}
+    },
+    "uncertainties": {
+      "type": "array",
+      "items": {"type": "string"}
+    }
+  },
+  "required": [
+    "summary",
+    "current_production_judgement",
+    "destination_transition_direction",
+    "alignment_and_conflicts",
+    "execution_constraints",
+    "active_tactics",
+    "packet_id",
+    "deterministic_facts_json",
+    "evidence_refs",
+    "uncertainties"
+  ],
+  "additionalProperties": false
+}

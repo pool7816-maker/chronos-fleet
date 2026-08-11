@@ -1069,6 +1069,22 @@ P47-C/D4에서 네이티브 AI 앱용 로컬 MCP 서버와 ASK 의미 동등 문
 - `check_chronos_mcp_scope.py`가 전역 미등록·전용 프로젝트·도구 allowlist·AGENTS
   활성화 계약을 함께 검증한다. Claude 실행 파일은 아직 없음
 
+P47-G에서 ASK 호출 감사와 사실 일치 평가를 추가했다.
+
+- AdvisorResponse v2가 packet ID와 결정론 사실 JSON을 설명문과 별도로 반환하고,
+  생산/목적지/단계/기준일/현금/전술/실행 계획이 한 항목이라도 다르면
+  `FACT_MISMATCH`로 응답을 폐기한다
+- 질문 실행 뒤에만 ignored `logs/advisor_audit.jsonl`에 원문 없는 감사 행을 남긴다.
+  질문·답변·일지·인증정보는 저장하지 않고 해시, packet/envelope identity,
+  provider/model/auth, 시간, 숫자 usage, 가드·평가만 기록한다
+- 대표 6문항 각 5회인 구조화 호출 30회를 최소 관찰 바닥으로 둔다. 사실 일치 100%와
+  응답 거부 0건이어도 기본 provider 검토 준비일 뿐 전략·주문·adaptive 권한을
+  자동 변경하지 않는다
+- 기존 유료 API 자유문은 `NOT_GRADED_UNSTRUCTURED`다. v2 adapter 전에는 공급자 간
+  사실 일치 승격 근거가 아니다
+- P47-G 검증: Python 248개 compile, 비실 API 1018개 통과·17개 제외. 실제 공급자
+  호출·과금 없음
+
 네이티브 앱의 MCP 경로는 전용 `D:\chronos-advisor` 작업에서 `크로노스:` 접두어를
 사용하는 별도 표면이다. ASK 내 Codex 경로는 이와 달리 질문 버튼이 새 ephemeral
 세션을 직접 만들므로 다른 Codex 작업·일반 채팅 문맥과 섞이지 않는다. 후속 질문도
@@ -1166,6 +1182,9 @@ Claude Code 설치·구독 로그인이 준비됐을 때의 선택 adapter이며
 - Phase 47-D2/D3: ContextEnvelope v2의 매 턴 전문 재전송·packet 결속, 모델·추론
   정책·안정 오류 코드, ExternalResearchPacket v1과 내부 판단/외부 근거 분리,
   `RESEARCH_ONLY` 권한·출처 검증. 전략·주문·DB 변경 없음
+- Phase 47-G: AdvisorResponse v2 결정론 사실 echo, 불일치 응답 폐기, 원문 없는
+  호출 감사 ID·시간·usage·가드·평가 기록, 대표 6문항과 최소 30회 관찰 계약.
+  공급자 평가는 전략·주문·adaptive 승격 권한과 분리
 
 ### 19.2 기반 안전 계열
 
@@ -1190,6 +1209,7 @@ Claude Code 설치·구독 로그인이 준비됐을 때의 선택 adapter이며
 - `docs/PHASE46_CASH_SINGLE_ENTRY_RECONCILIATION.md`
 - `docs/PHASE47_PROVIDER_NEUTRAL_ADVISOR_DESIGN.md`
 - `docs/PHASE47_READONLY_MCP.md`
+- `docs/P47_G_ADVISOR_EVALUATION.md`
 - `docs/METHODOLOGY_DIGEST.md`
 - `docs/THRESHOLDS.md`
 - `docs/TODO_NEXT.md`

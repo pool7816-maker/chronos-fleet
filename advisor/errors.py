@@ -16,6 +16,7 @@ class AdvisorErrorCode(str, Enum):
     TIMEOUT = "TIMEOUT"
     CONTEXT_INCOMPLETE = "CONTEXT_INCOMPLETE"
     OUTPUT_SCHEMA_CHANGED = "OUTPUT_SCHEMA_CHANGED"
+    FACT_MISMATCH = "FACT_MISMATCH"
     FORBIDDEN_ACTIVITY = "FORBIDDEN_ACTIVITY"
     PROCESS_FAILED = "PROCESS_FAILED"
     OUTPUT_TOO_LARGE = "OUTPUT_TOO_LARGE"
@@ -63,6 +64,11 @@ _DEFAULT_MESSAGES: dict[AdvisorErrorCode, tuple[str, tuple[str, ...]]] = {
     AdvisorErrorCode.OUTPUT_SCHEMA_CHANGED: (
         "Codex 답변 형식이 크로노스 안전 계약과 맞지 않아 폐기했습니다.",
         ("Codex 호환성 검사를 다시 실행하세요.", "문제가 반복되면 앱 업데이트가 필요합니다."),
+    ),
+    AdvisorErrorCode.FACT_MISMATCH: (
+        "AI 답변의 핵심 사실이 최신 크로노스 판단과 일치하지 않아 폐기했습니다.",
+        ("같은 질문을 다시 시도하세요.",
+         "반복되면 마지막 연결의 감사 ID와 오류 상세를 확인하세요."),
     ),
     AdvisorErrorCode.FORBIDDEN_ACTIVITY: (
         "읽기 전용 상담에서 허용되지 않은 도구 사용이 감지되어 답변을 폐기했습니다.",

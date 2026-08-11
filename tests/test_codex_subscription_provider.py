@@ -7,6 +7,7 @@ import pytest
 from advisor.contracts import AdvisorRequest, finalize_decision_packet
 from advisor.context_envelope import build_context_envelope
 from advisor.errors import AdvisorErrorCode
+from advisor.evaluation import deterministic_facts_json
 from advisor.model_policy import CODEX_SUBSCRIPTION_MODEL
 from advisor.providers.codex_subscription import (
     CodexSubscriptionError,
@@ -16,7 +17,7 @@ from advisor.providers.codex_subscription import (
 
 
 ROOT = Path(__file__).resolve().parents[1]
-SCHEMA = ROOT / "advisor" / "schemas" / "advisor_response_v1.json"
+SCHEMA = ROOT / "advisor" / "schemas" / "advisor_response_v2.json"
 
 
 def _packet():
@@ -43,6 +44,7 @@ def _packet():
 
 
 def _response():
+    packet = _packet()
     return {
         "summary": "현재는 관찰 단계입니다.",
         "current_production_judgement": "legacy_v5가 생산 권위입니다.",
@@ -50,7 +52,9 @@ def _response():
         "alignment_and_conflicts": "충돌을 분리합니다.",
         "execution_constraints": "자동 주문하지 않습니다.",
         "active_tactics": "활성 전술 없음",
-        "evidence_refs": ["packet:test"],
+        "packet_id": packet["identity"]["packet_id"],
+        "deterministic_facts_json": deterministic_facts_json(packet),
+        "evidence_refs": [f"packet:{packet['identity']['packet_id']}"],
         "uncertainties": [],
     }
 
@@ -159,6 +163,7 @@ def test_invoke_is_ephemeral_read_only_and_strips_api_keys(tmp_path):
     assert command[-1] == "-"
     assert "complete request payload" in kwargs["input"]
     assert request.packet["identity"]["packet_id"] in kwargs["input"]
+    assert "deterministic_facts" in kwargs["input"]
     assert request.context_envelope["identity"]["envelope_id"] in kwargs["input"]
     assert "전체 선택 문맥" in kwargs["input"]
     assert "OPENAI_API_KEY" not in kwargs["env"]
@@ -167,6 +172,32 @@ def test_invoke_is_ephemeral_read_only_and_strips_api_keys(tmp_path):
     assert response.usage["input_tokens"] == 100
     assert "legacy_v5" in response.text
     assert "reasoning_effort=high" in response.warnings
+
+
+def test_invoke_rejects_deterministic_fact_mismatch(tmp_path):
+    class MismatchRunner(FakeRunner):
+        def __call__(self, command, **kwargs):
+            completed = super().__call__(command, **kwargs)
+            if "exec" not in command:
+                return completed
+            events = [json.loads(line) for line in completed.stdout.splitlines()]
+            for event in events:
+                item = event.get("item") or {}
+                if item.get("type") == "agent_message":
+                    value = json.loads(item["text"])
+                    facts = json.loads(value["deterministic_facts_json"])
+                    facts["settled_cash_usd"] = 999999
+                    value["deterministic_facts_json"] = json.dumps(facts)
+                    item["text"] = json.dumps(value, ensure_ascii=False)
+            return subprocess.CompletedProcess(
+                command, 0,
+                "\n".join(json.dumps(event, ensure_ascii=False) for event in events),
+                "",
+            )
+
+    with pytest.raises(CodexSubscriptionError) as exc_info:
+        _provider(tmp_path, MismatchRunner()).invoke(_request("req-mismatch"))
+    assert exc_info.value.code is AdvisorErrorCode.FACT_MISMATCH
 
 
 @pytest.mark.parametrize("tool_type", [
@@ -204,7 +235,7 @@ def test_invoke_rejects_schema_drift_before_exec(tmp_path):
     with pytest.raises(CodexSubscriptionError) as exc_info:
         provider.invoke(request)
     assert exc_info.value.code is AdvisorErrorCode.OUTPUT_SCHEMA_CHANGED
-    assert "does not match v1 contract" in (exc_info.value.technical_detail or "")
+    assert "does not match v2 contract" in (exc_info.value.technical_detail or "")
 
     assert not any("exec" in command for command, _kwargs in runner.calls)
 

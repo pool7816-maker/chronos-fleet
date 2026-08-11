@@ -76,3 +76,11 @@ def test_ask_has_explicit_paid_api_consent_and_no_silent_fallback():
 def test_ask_uses_provider_neutral_response_guard():
     assert "_finalize_provider_reply(" in ASK
     assert "외부 모델 호출 자체를 생략" in ASK
+
+
+def test_ask_records_privacy_safe_audit_after_explicit_question_only():
+    assert "_build_advisor_audit(" in ASK
+    assert "_append_advisor_audit(_audit_record)" in ASK
+    assert "question=user_q" in ASK
+    assert "_evaluate_structured_response(" in ASK
+    assert ASK.index("if user_q:") < ASK.index("_append_advisor_audit(_audit_record)")

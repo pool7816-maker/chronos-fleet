@@ -558,8 +558,11 @@ builder가 호출한다. 계산을 복제하지 않는다.
 
 ### P47-G — 그림자 비교와 승격
 
-- 같은 packet을 공급자별로 실행해 결정론 사실 일치율 측정
-- 모델 설명 품질과 guard 거부율을 별도 평가
+- **구현 완료**: 같은 packet에서 뽑은 결정론 사실 echo를 exact compare하고
+  불일치 응답은 `FACT_MISMATCH`로 폐기
+- **구현 완료**: 원문 없는 호출 감사 메타데이터와 사실 일치율·provider 응답
+  거부율·guard 개입률을 분리 관찰
+- **관찰 중**: 구조화 평가 가능 호출 30회와 대표 6문항 분포 축적
 - 충분한 실사용 관찰 뒤 기본 provider를 선택하되 전략 권한은 변경하지 않음
 
 ## 15. 검증 계획
@@ -749,6 +752,32 @@ P47-D1의 매 요청 ephemeral 격리는 다른 Codex 작업 문맥이 섞이지
 
 검증은 Python 243개 전체 compile, `pytest -m "not live_api"` 1010개 통과·17개
 제외, MCP 1.2.0 실제 stdio·운영 DB·Google Drive 읽기 smoke로 완료했다.
+
+## 18.4 P47-G 평가·감사 기록 — 2026-08-11
+
+설명 문장에 숫자가 들어 있는지만 검색하는 방식은 사실 일치를 증명하지 못한다.
+따라서 `AdvisorResponse v2`는 사용자에게 보여줄 설명과 별도로 packet ID와 결정론
+사실 JSON을 echo한다.
+
+- `advisor/evaluation.py`: 대표 6문항, packet의 생산/목적지/단계/기준일/현금/전술/
+  실행 계획 사실 묶음, exact compare와 packet 근거 검사
+- `advisor/schemas/advisor_response_v2.json`: `packet_id`와
+  `deterministic_facts_json`을 필수화. 표현은 자유지만 결정론 사실은 동일해야 함
+- `advisor/providers/codex_subscription.py`: 공급자 응답이 사실 echo를 바꾸거나
+  `packet:<packet_id>` 근거를 누락하면 `FACT_MISMATCH`로 원문을 폐기
+- `advisor/audit.py`: 질문·답변·일지 원문을 제외하고 해시, packet/envelope identity,
+  provider/model/auth, 시간, 숫자 usage, 가드·평가만 ignored JSONL에 기록
+- `pages/09_ask.py`: 사용자 질문 action 뒤에만 감사 행을 쓰고 마지막 감사 ID와
+  사실검증 상태를 표시. 페이지 load와 공용 DB에는 쓰지 않음
+- `check_advisor_evaluations.py`: 네트워크 호출 없이 대표질문 계약과 누적 지표를 확인
+
+30개 구조화 호출은 대표 6문항을 각 5회 보는 최소 관찰 바닥이다. 사실 일치 100%와
+provider 응답 거부 0건이어도 공급자 검토 준비일 뿐 자동 전환하지 않는다. 기존 유료
+API 자유문은 `NOT_GRADED_UNSTRUCTURED`이며 v2 adapter 전까지 공급자 간 사실 일치
+승격 근거로 사용하지 않는다. 상세 정의는 `docs/P47_G_ADVISOR_EVALUATION.md`다.
+
+검증은 Python 248개 전체 compile과 `pytest -m "not live_api"` 1018개 통과·17개
+제외로 완료했다. 실제 공급자 호출·과금은 수행하지 않았다.
 
 ## 19. 공식 제품 근거와 확인 경계
 

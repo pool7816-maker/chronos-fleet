@@ -34,6 +34,10 @@ from advisor.errors import (
     AdvisorRuntimeError,
     classify_process_failure,
 )
+from advisor.evaluation import (
+    deterministic_facts_json,
+    evaluate_structured_response,
+)
 from advisor.model_policy import (
     CODEX_REASONING_DEFAULT,
     CODEX_SUBSCRIPTION_MODEL,
@@ -59,14 +63,17 @@ RESPONSE_FIELDS = (
     "alignment_and_conflicts",
     "execution_constraints",
     "active_tactics",
+    "packet_id",
+    "deterministic_facts_json",
     "evidence_refs",
     "uncertainties",
 )
 ADVISOR_INSTRUCTION = """You are the explanation layer for the Chronos investment system.
-Use only the supplied DecisionPacket, ContextEnvelope, and current question. Do not call tools,
+Use only the supplied DecisionPacket, ContextEnvelope, deterministic_facts, and current question. Do not call tools,
 run commands, read files, browse the web, or infer missing market data. The packet's
 production authority, data gates, cash, deterministic execution plan, transition phase,
-and active tactics are immutable. Never promote the destination policy or turn REVIEW_ONLY
+and active tactics are immutable. Copy packet_id exactly. Serialize deterministic_facts exactly
+as JSON into deterministic_facts_json and include packet:<packet_id> in evidence_refs. Never promote the destination policy or turn REVIEW_ONLY
 into an order. Answer in Korean and conform exactly to the supplied JSON schema. If facts
 are missing, put them in uncertainties instead of guessing."""
 
@@ -148,13 +155,13 @@ def _validate_structured(value: object) -> dict:
                 "Codex response schema fields missing: " + ", ".join(missing)
             ),
         )
-    for field in RESPONSE_FIELDS[:6]:
+    for field in RESPONSE_FIELDS[:8]:
         if not isinstance(value[field], str):
             raise CodexSubscriptionError(
                 AdvisorErrorCode.OUTPUT_SCHEMA_CHANGED,
                 technical_detail=f"Codex response field must be text: {field}",
             )
-    for field in RESPONSE_FIELDS[6:]:
+    for field in RESPONSE_FIELDS[8:]:
         if not isinstance(value[field], list) or not all(
             isinstance(item, str) for item in value[field]
         ):
@@ -261,7 +268,7 @@ class CodexSubscriptionProvider:
         )
         self._runner = runner
         self._schema_path = Path(schema_path or (
-            Path(__file__).resolve().parents[1] / "schemas" / "advisor_response_v1.json"
+            Path(__file__).resolve().parents[1] / "schemas" / "advisor_response_v2.json"
         ))
 
     @property
@@ -397,11 +404,12 @@ class CodexSubscriptionProvider:
             raise CodexSubscriptionError(
                 AdvisorErrorCode.OUTPUT_SCHEMA_CHANGED,
                 technical_detail=(
-                    "Advisor request schema does not match v1 contract"
+                    "Advisor request schema does not match v2 contract"
                 ),
             )
         payload = canonical_json({
             "decision_packet": request.packet,
+            "deterministic_facts": json.loads(deterministic_facts_json(request.packet)),
             "context_envelope": request.context_envelope,
             "current_question": request.user_prompt,
         })
@@ -461,6 +469,15 @@ class CodexSubscriptionProvider:
                 technical_detail=f"Codex exec failed: {detail[:500]}",
             )
         structured, usage, thread_id = _parse_jsonl(stdout)
+        evaluation = evaluate_structured_response(request.packet, structured)
+        if evaluation.status != "PASS":
+            detail = ", ".join(
+                (*evaluation.mismatch_paths, *evaluation.missing_evidence_refs)
+            ) or evaluation.status
+            raise CodexSubscriptionError(
+                AdvisorErrorCode.FACT_MISMATCH,
+                technical_detail=f"deterministic response evaluation failed: {detail}",
+            )
         warnings = (f"ephemeral_thread={thread_id}",) if thread_id else ()
         return AdvisorResponse(
             request_id=request.request_id,

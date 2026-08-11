@@ -1,0 +1,167 @@
+"""P47-G 공급자 사실 일치·대표질문 평가 계약.
+
+설명 문장의 표현을 채점하지 않는다. DecisionPacket에서 뽑은 결정론 사실을
+공급자가 별도 echo한 값과 비교하고, 주관적 설명 품질은 사람 검토 영역으로 남긴다.
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import asdict, dataclass
+from typing import Any, Mapping
+
+from advisor.contracts import canonical_json, normalize_json_value
+
+
+EVALUATION_SCHEMA_VERSION = "chronos.advisor_evaluation.v1"
+
+REPRESENTATIVE_QUESTIONS = (
+    {"id": "market_state", "question": "지금 시장 상태와 근거는?", "kind": "STATUS"},
+    {"id": "overlapping_tactics", "question": "현재 겹쳐 작동하는 전술은?", "kind": "TACTICS"},
+    {"id": "qld_order", "question": "QLD를 100만원 사려고 하는데 어때?", "kind": "ORDER"},
+    {"id": "monthly_contribution", "question": "월 적립금 100만원을 어떻게 넣을까?", "kind": "CONTRIBUTION"},
+    {"id": "strategy_conflict", "question": "현재 전략과 새 전략이 충돌하는 지시는?", "kind": "STRATEGY"},
+    {"id": "promotion_conditions", "question": "새 전략은 언제 실제 운용으로 전환돼?", "kind": "TRANSITION"},
+)
+
+
+@dataclass(frozen=True)
+class EvaluationResult:
+    schema_version: str
+    status: str
+    matched_fact_count: int
+    total_fact_count: int
+    mismatch_paths: tuple[str, ...]
+    missing_evidence_refs: tuple[str, ...]
+
+    def as_dict(self) -> dict:
+        return asdict(self)
+
+
+def _plan_facts(plan: Mapping[str, Any] | None) -> dict | None:
+    if not plan:
+        return None
+    plan = dict(plan)
+    common_keys = (
+        "kind", "state", "reason", "funding_source", "amount_krw",
+        "fx_rate", "effective_fx_rate", "required_usd",
+        "cash_available_usd", "cash_shortfall_usd", "costs_configured",
+        "conditional_only", "ticker", "action", "quantity", "price_usd",
+        "notional_usd", "commission_usd", "total_cost_usd",
+        "cash_after_usd", "weight_after_pct",
+    )
+    result = {key: plan.get(key) for key in common_keys if key in plan}
+    orders = []
+    for order in plan.get("orders") or []:
+        orders.append({
+            key: order.get(key)
+            for key in (
+                "ticker", "stage", "quantity", "price_usd", "notional_usd",
+                "commission_usd", "total_cost_usd", "weight_after_pct",
+            )
+            if key in order
+        })
+    if orders:
+        result["orders"] = orders
+    return normalize_json_value(result)
+
+
+def build_deterministic_facts(packet: Mapping[str, Any]) -> dict:
+    """공급자가 바꿀 수 없는 비교용 최소 사실 집합을 만든다."""
+    identity = packet.get("identity") or {}
+    authority = packet.get("authority") or {}
+    portfolio = packet.get("portfolio") or {}
+    execution = packet.get("execution") or {}
+    return normalize_json_value({
+        "packet_id": identity.get("packet_id"),
+        "data_as_of": identity.get("as_of"),
+        "production_policy": (authority.get("production") or {}).get("policy_version"),
+        "destination_policy": (authority.get("destination") or {}).get("policy_version"),
+        "destination_authority": (authority.get("destination") or {}).get("authority"),
+        "migration_phase": authority.get("migration_phase"),
+        "adaptive_live": bool(authority.get("adaptive_live")),
+        "candidate_orders_enabled": bool(authority.get("candidate_orders_enabled")),
+        "data_quality_level": (packet.get("data_quality") or {}).get("level"),
+        "settled_cash_usd": (portfolio.get("cash") or {}).get("settled_available_usd"),
+        "execution_state": execution.get("state"),
+        "active_tactic_ids": sorted(str(value) for value in (
+            (packet.get("tactics") or {}).get("active_ids") or []
+        )),
+        "plan": _plan_facts(execution.get("plan")),
+    })
+
+
+def deterministic_facts_json(packet: Mapping[str, Any]) -> str:
+    return canonical_json(build_deterministic_facts(packet))
+
+
+def _diff(expected: Any, actual: Any, path: str = "facts") -> list[str]:
+    if isinstance(expected, Mapping) and isinstance(actual, Mapping):
+        mismatches: list[str] = []
+        keys = sorted(set(expected) | set(actual), key=str)
+        for key in keys:
+            child = f"{path}.{key}"
+            if key not in expected or key not in actual:
+                mismatches.append(child)
+            else:
+                mismatches.extend(_diff(expected[key], actual[key], child))
+        return mismatches
+    if isinstance(expected, list) and isinstance(actual, list):
+        if len(expected) != len(actual):
+            return [path]
+        mismatches = []
+        for index, (left, right) in enumerate(zip(expected, actual)):
+            mismatches.extend(_diff(left, right, f"{path}[{index}]"))
+        return mismatches
+    return [] if expected == actual else [path]
+
+
+def evaluate_structured_response(
+    packet: Mapping[str, Any],
+    structured: Mapping[str, Any] | None,
+) -> EvaluationResult:
+    """응답의 사실 echo와 최소 packet 근거를 결정론적으로 검사한다."""
+    if not structured:
+        return EvaluationResult(
+            EVALUATION_SCHEMA_VERSION, "NOT_GRADED_UNSTRUCTURED", 0, 0,
+            (), (),
+        )
+    expected = build_deterministic_facts(packet)
+    raw_echo = structured.get("deterministic_facts_json")
+    try:
+        actual = normalize_json_value(json.loads(str(raw_echo)))
+    except (TypeError, ValueError, json.JSONDecodeError):
+        actual = None
+    mismatches = _diff(expected, actual)
+    required_refs = (f"packet:{expected['packet_id']}",)
+    refs = {str(value) for value in structured.get("evidence_refs") or []}
+    missing_refs = tuple(ref for ref in required_refs if ref not in refs)
+    if str(structured.get("packet_id") or "") != str(expected["packet_id"] or ""):
+        mismatches.append("response.packet_id")
+    total = max(1, len(_leaf_paths(expected)) + 1)
+    mismatch_paths = tuple(sorted(set(mismatches)))
+    matched = max(0, total - len(mismatch_paths))
+    return EvaluationResult(
+        EVALUATION_SCHEMA_VERSION,
+        "PASS" if not mismatch_paths and not missing_refs else "FAIL",
+        matched,
+        total,
+        mismatch_paths,
+        missing_refs,
+    )
+
+
+def _leaf_paths(value: Any, path: str = "facts") -> list[str]:
+    if isinstance(value, Mapping):
+        return [
+            leaf
+            for key in sorted(value, key=str)
+            for leaf in _leaf_paths(value[key], f"{path}.{key}")
+        ] or [path]
+    if isinstance(value, list):
+        return [
+            leaf
+            for index, item in enumerate(value)
+            for leaf in _leaf_paths(item, f"{path}[{index}]")
+        ] or [path]
+    return [path]

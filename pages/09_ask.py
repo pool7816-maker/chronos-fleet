@@ -28,6 +28,7 @@
 import hashlib
 import json
 import os
+import time
 import streamlit as st
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -48,6 +49,10 @@ from analyzers.execution_planner import (
 from config import ORDER_PLANNER as _ORDER_PLANNER
 from advisor.context_builder import (
     build_live_decision_packet as _build_live_decision_packet,
+)
+from advisor.audit import (
+    append_advisor_audit as _append_advisor_audit,
+    build_advisor_audit as _build_advisor_audit,
 )
 from advisor.context_envelope import (
     build_context_envelope as _build_context_envelope,
@@ -76,6 +81,7 @@ from advisor.model_policy import (
     select_codex_reasoning_effort as _select_codex_reasoning_effort,
 )
 from advisor.response_guard import finalize_provider_reply as _finalize_provider_reply
+from advisor.evaluation import evaluate_structured_response as _evaluate_structured_response
 from advisor.research import (
     build_external_research_packet as _build_external_research_packet,
     research_history_notice as _research_history_notice,
@@ -118,7 +124,7 @@ def _api_provider_status(models: dict[str, str]) -> _ProviderStatus:
 def _advisor_response_schema() -> dict:
     schema_path = (
         Path(__file__).resolve().parents[1]
-        / "advisor" / "schemas" / "advisor_response_v1.json"
+        / "advisor" / "schemas" / "advisor_response_v2.json"
     )
     return json.loads(schema_path.read_text(encoding="utf-8"))
 
@@ -1124,6 +1130,8 @@ if "ask_context_envelope_error" not in st.session_state:
     st.session_state.ask_context_envelope_error = None
 if "ask_provider_meta" not in st.session_state:
     st.session_state.ask_provider_meta = {}
+if "ask_last_audit" not in st.session_state:
+    st.session_state.ask_last_audit = {}
 
 # 공급자 상태는 인증 내용을 읽지 않고 각 공식 실행 경로의 상태만 확인한다.
 _codex_status = _probe_codex_subscription()
@@ -1222,6 +1230,7 @@ with ctrl_col3:
         st.session_state.ask_context_envelope = None
         st.session_state.ask_context_envelope_error = None
         st.session_state.ask_provider_meta = {}
+        st.session_state.ask_last_audit = {}
         st.rerun()
 
 # ── 응답 설정 (추론 강도·모드·최대 토큰) — v2026.07.19 (Responses API 정합) ──
@@ -1454,6 +1463,9 @@ user_q = st.chat_input("질문을 입력하세요... (예: 100만원 월적립 �
 if user_q:
     # 매 턴 저비용 fingerprint를 확인하고, 원천 변경 또는 TTL 만료 시 갱신한다.
     _now = datetime.now().astimezone()
+    _audit_started_at = _now.isoformat(timespec="milliseconds")
+    _audit_started_perf = time.perf_counter()
+    _response_evaluation = None
     _fingerprint = _context_fingerprint()
     _refresh, _refresh_reason = _context_refresh_required(
         st.session_state.ask_ctx_fingerprint,
@@ -1706,6 +1718,10 @@ if user_q:
                             _plan,
                             provider_called=True,
                         )
+                        _response_evaluation = _evaluate_structured_response(
+                            st.session_state.ask_decision_packet,
+                            _native_response.structured,
+                        ).as_dict()
                         st.session_state.ask_provider_meta = {
                             "provider": _native_response.provider,
                             "auth_mode": _native_response.auth_mode.value,
@@ -1718,6 +1734,7 @@ if user_q:
                                 st.session_state.ask_context_envelope.get("identity")
                                 or {}
                             ),
+                            "evaluation": _response_evaluation,
                         }
                         st.session_state.ask_ctx_meta["decision_packet_mode"] = (
                             "SENT_CODEX_SUBSCRIPTION"
@@ -1739,6 +1756,11 @@ if user_q:
                             "error": _native_exc.as_dict(include_technical=True),
                             "reasoning_effort": _codex_effort,
                         }
+                        if _native_exc.code.value == "FACT_MISMATCH":
+                            _response_evaluation = {
+                                "schema_version": "chronos.advisor_evaluation.v1",
+                                "status": "FAIL",
+                            }
                         st.session_state.ask_ctx_meta["decision_packet_mode"] = (
                             "SENT_BUT_RESPONSE_REJECTED"
                         )
@@ -1777,6 +1799,9 @@ if user_q:
                         )
                 _guarded = _finalize_provider_reply(
                     _provider_reply, _planning_ctx, _plan, provider_called=True)
+                _response_evaluation = _evaluate_structured_response(
+                    st.session_state.ask_decision_packet, None
+                ).as_dict()
                 st.session_state.ask_provider_meta = {
                     "provider": "paid_api",
                     "auth_mode": "api_key",
@@ -1786,6 +1811,7 @@ if user_q:
                     "external_research": (
                         (_external_research_packet or {}).get("identity") or {}
                     ),
+                    "evaluation": _response_evaluation,
                 }
                 if _external_research_packet:
                     st.session_state.ask_ctx_meta["external_research"] = (
@@ -1811,6 +1837,46 @@ if user_q:
     st.session_state.ask_messages.append(_assistant_message)
     st.session_state.ask_api_messages.append(
         {"role": "assistant", "content": _api_history_reply})
+
+    # 원문 질문·답변·일지·인증정보는 저장하지 않는다. 사용자 질문 action마다
+    # 해시·패킷·공급자·시간·가드·평가 메타데이터 한 줄만 남긴다.
+    _audit_completed = datetime.now().astimezone()
+    _audit_packet = st.session_state.get("ask_decision_packet") or {}
+    _audit_packet_id = (
+        (_audit_packet.get("identity") or {}).get("packet_id") or "no_packet"
+    )
+    _audit_request_id = (
+        f"{_audit_packet_id}_"
+        f"{hashlib.sha256(user_q.encode('utf-8')).hexdigest()[:10]}"
+    )
+    try:
+        _audit_record = _build_advisor_audit(
+            request_id=_audit_request_id,
+            question=user_q,
+            packet=_audit_packet,
+            context_envelope=st.session_state.get("ask_context_envelope"),
+            provider_meta=st.session_state.get("ask_provider_meta") or {},
+            guarded_response=_guarded,
+            evaluation=(
+                _response_evaluation
+                or (st.session_state.get("ask_provider_meta") or {}).get("evaluation")
+            ),
+            started_at=_audit_started_at,
+            completed_at=_audit_completed.isoformat(timespec="milliseconds"),
+            duration_ms=round((time.perf_counter() - _audit_started_perf) * 1000),
+        )
+        _append_advisor_audit(_audit_record)
+        st.session_state.ask_last_audit = {
+            "audit_id": _audit_record["audit_id"],
+            "status": "RECORDED",
+            "evaluation": _audit_record.get("evaluation") or {},
+        }
+    except Exception as _audit_exc:
+        st.session_state.ask_last_audit = {
+            "audit_id": None,
+            "status": "AUDIT_WRITE_FAILED",
+            "error_type": type(_audit_exc).__name__,
+        }
 
 # ── 하단 부수 기능 ──
 if st.session_state.ask_messages:
@@ -1921,6 +1987,15 @@ if st.session_state.ask_messages:
                         st.markdown(f"- {_step}")
                     if _provider_error.get("technical_detail"):
                         st.code(str(_provider_error["technical_detail"]))
+        _last_audit = st.session_state.get("ask_last_audit") or {}
+        if _last_audit:
+            _eval = _last_audit.get("evaluation") or {}
+            st.caption(
+                "🧾 마지막 호출 감사 · "
+                f"`{_last_audit.get('audit_id') or '기록 실패'}` · "
+                f"감사 {_last_audit.get('status')} · "
+                f"사실검증 {_eval.get('status') or '해당 없음'}"
+            )
 
     # ── (v2026.07.12) 이 대화에 실제 주입된 컨텍스트 전체 가시화 ──
     _meta = st.session_state.get("ask_ctx_meta") or {}
