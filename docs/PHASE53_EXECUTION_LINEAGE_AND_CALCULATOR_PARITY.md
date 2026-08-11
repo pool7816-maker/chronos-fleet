@@ -53,9 +53,10 @@ FIFO 가상 매도 결과와 브로커 전체 포지션 평단은 다른 증거�
 ## 실패 처리와 검증
 
 - 수집 import 이전 실패도 런타임 상태 파일에 남고 DB 과거 성공이 덮지 못한다.
+- 기본 `health_check.py`는 비히클 월 캐시가 없다고 yfinance를 무제한 호출하지 않는다.
+  네트워크 갱신은 `CHRONOS_HEALTH_ALLOW_NETWORK=1`로 명시한 경우만 수행한다.
 - Codex TIMEOUT은 자동 재시도하거나 유료 API로 자동 전환하지 않는다.
 - Python 265개 compile
-- `pytest -m "not live_api"`: 1081 passed, 17 deselected
+- `pytest -m "not live_api"`: 1082 passed, 17 deselected
 - 실제 공용 DB 읽기 전용 검증: QQQM 0주 목적지 가격 관측일 보완, M1 두 단계와
   비용 후 부족액·plan ID 생성 확인
-

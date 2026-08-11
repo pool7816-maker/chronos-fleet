@@ -119,3 +119,16 @@ def test_stale_month_cache_refetches(tmp_path):
     d = _run_counts(hc.check_vehicle_health, db, fetch=fake_fetch)
     assert len(calls) == 8
     assert d["FAIL"] == 0 and d["OK"] >= 8
+
+
+def test_default_health_never_starts_uncapped_vehicle_network(tmp_path, monkeypatch):
+    db = str(tmp_path / "chronos.db")
+    open(db, "wb").close()
+    monkeypatch.delenv("CHRONOS_HEALTH_ALLOW_NETWORK", raising=False)
+    monkeypatch.setattr(
+        hc, "_fetch_vehicle_stats",
+        lambda _ticker: (_ for _ in ()).throw(AssertionError("network called")),
+    )
+    delta = _run_counts(hc.check_vehicle_health, db)
+    assert delta["WARN"] == 1
+    assert not (tmp_path / "vehicle_check.json").exists()

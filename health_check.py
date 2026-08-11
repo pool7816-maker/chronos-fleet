@@ -1196,6 +1196,12 @@ def check_vehicle_health(db_path: str | None, fetch=None):
         stats = cached.get("stats", {})
         src = f"캐시({month} 조회분)"
     else:
+        allow_network = os.environ.get("CHRONOS_HEALTH_ALLOW_NETWORK") == "1"
+        if fetch is None and not allow_network:
+            _warn(
+                "이번 달 비히클 캐시 없음 — 기본 health는 외부 네트워크를 호출하지 않음. "
+                "명시 갱신 시 CHRONOS_HEALTH_ALLOW_NETWORK=1로 실행")
+            return
         fetch = fetch or _fetch_vehicle_stats
         stats = {t["ticker"]: fetch(t["ticker"]) for t in core}
         try:
