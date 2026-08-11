@@ -8,6 +8,7 @@ import streamlit as st
 
 from analyzers.user_constraints import (
     RISK_FIELDS,
+    RISK_MODE_OPTIONS,
     constraint_readiness,
     load_effective_user_constraints,
 )
@@ -23,6 +24,25 @@ _RISK_LABELS = {
     "annual_net_contribution_krw": "연간 신규 적립 예정액 (원)",
     "annual_withdrawal_krw": "연간 인출 예정액 (원)",
 }
+
+_MODE_LABELS = {
+    "UNSET": "미정",
+    "FIXED_LIMIT": "고정 한도",
+    "OBSERVATION_ONLY": "관찰 전용",
+    "TACTICAL_LADDER": "MDD 전술 사다리 우선",
+    "INTERNAL_ACCOUNT": "계좌 안에 확보",
+    "EXTERNAL_RESERVE": "계좌 밖에 별도 확보",
+    "FIXED_PLAN": "고정 계획",
+    "FLEXIBLE": "유동적",
+    "NONE_PLANNED": "없음",
+}
+
+_MODE_ORDER = (
+    "UNSET", "FIXED_LIMIT", "OBSERVATION_ONLY", "TACTICAL_LADDER",
+    "INTERNAL_ACCOUNT", "EXTERNAL_RESERVE", "FIXED_PLAN", "FLEXIBLE", "NONE_PLANNED",
+)
+
+_NUMERIC_MODES = {"FIXED_LIMIT", "INTERNAL_ACCOUNT", "FIXED_PLAN"}
 
 
 def _display(value: object, *, mdd: bool = False) -> str:
@@ -50,6 +70,7 @@ def render_user_constraints_panel(*, key_prefix: str = "constraints") -> None:
     bundle = load_effective_user_constraints()
     costs = bundle["execution_costs"]
     risk = bundle["risk_policy"]
+    risk_modes = bundle["risk_modes"]
     readiness = constraint_readiness(bundle)
 
     with st.expander("🧭 주문 비용·위험헌법 (M1 검토 입력)", expanded=False):
@@ -95,16 +116,29 @@ def render_user_constraints_panel(*, key_prefix: str = "constraints") -> None:
             )
 
             st.markdown("**개인 위험·자금 한도**")
-            st.caption("모르는 값은 비워둘 수 있습니다. 빈 항목은 추측하지 않고 미결로 표시합니다.")
+            st.caption(
+                "숫자 한도뿐 아니라 관찰 전용·유동적·해당 없음·MDD 전술 우선을 "
+                "명시할 수 있습니다. 미정만 검토 입력 누락으로 남습니다.")
             r1, r2 = st.columns(2)
             raw = {}
+            raw_modes = {}
             fields = list(RISK_FIELDS)
             for index, field in enumerate(fields):
                 column = r1 if index % 2 == 0 else r2
+                options = [mode for mode in _MODE_ORDER if mode in RISK_MODE_OPTIONS[field]]
+                current_mode = risk_modes.get(field, "UNSET")
+                raw_modes[field] = column.selectbox(
+                    f"{_RISK_LABELS[field]} · 방식",
+                    options=options,
+                    index=options.index(current_mode) if current_mode in options else 0,
+                    format_func=lambda value: _MODE_LABELS[value],
+                    key=f"{key_prefix}_{field}_mode",
+                )
                 raw[field] = column.text_input(
-                    _RISK_LABELS[field],
+                    f"{_RISK_LABELS[field]} · 값",
                     value=_display(risk.get(field), mdd=field == "max_portfolio_mdd_pct"),
                     key=f"{key_prefix}_{field}",
+                    disabled=raw_modes[field] not in _NUMERIC_MODES,
                     help=("예: 30 입력 시 내부에는 -30% 한도로 저장"
                           if field == "max_portfolio_mdd_pct" else None),
                 )
@@ -116,13 +150,18 @@ def render_user_constraints_panel(*, key_prefix: str = "constraints") -> None:
 
         if submitted:
             try:
-                risk_policy = {
-                    field: _optional_number(
-                        raw[field], _RISK_LABELS[field],
-                        mdd=field == "max_portfolio_mdd_pct",
-                    )
-                    for field in RISK_FIELDS
-                }
+                risk_policy = {}
+                for field in RISK_FIELDS:
+                    mode = raw_modes[field]
+                    if mode in _NUMERIC_MODES:
+                        risk_policy[field] = _optional_number(
+                            raw[field], _RISK_LABELS[field],
+                            mdd=field == "max_portfolio_mdd_pct",
+                        )
+                    elif mode in {"EXTERNAL_RESERVE", "NONE_PLANNED"}:
+                        risk_policy[field] = 0.0
+                    else:
+                        risk_policy[field] = None
                 save_user_investment_constraints(
                     as_of.isoformat(),
                     execution_costs={
@@ -132,6 +171,7 @@ def render_user_constraints_panel(*, key_prefix: str = "constraints") -> None:
                         "fx_spread_bps": fx_spread,
                     },
                     risk_policy=risk_policy,
+                    risk_modes=raw_modes,
                     memo=memo,
                 )
             except Exception as exc:

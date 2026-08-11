@@ -23,6 +23,29 @@ RISK_FIELDS = (
     "annual_withdrawal_krw",
 )
 
+RISK_MODE_DEFAULTS = {
+    "max_equity_beta": "UNSET",
+    "max_gross_exposure": "UNSET",
+    "max_portfolio_mdd_pct": "UNSET",
+    "max_nasdaq_equivalent_pct": "UNSET",
+    "min_krw_emergency_months": "UNSET",
+    "annual_net_contribution_krw": "UNSET",
+    "annual_withdrawal_krw": "UNSET",
+}
+
+RISK_MODE_OPTIONS = {
+    "max_equity_beta": {"UNSET", "FIXED_LIMIT", "OBSERVATION_ONLY"},
+    "max_gross_exposure": {"UNSET", "FIXED_LIMIT", "OBSERVATION_ONLY"},
+    "max_portfolio_mdd_pct": {
+        "UNSET", "FIXED_LIMIT", "OBSERVATION_ONLY", "TACTICAL_LADDER"},
+    "max_nasdaq_equivalent_pct": {"UNSET", "FIXED_LIMIT", "OBSERVATION_ONLY"},
+    "min_krw_emergency_months": {"UNSET", "INTERNAL_ACCOUNT", "EXTERNAL_RESERVE"},
+    "annual_net_contribution_krw": {"UNSET", "FIXED_PLAN", "FLEXIBLE", "NONE_PLANNED"},
+    "annual_withdrawal_krw": {"UNSET", "FIXED_PLAN", "FLEXIBLE", "NONE_PLANNED"},
+}
+
+_NUMERIC_REQUIRED_MODES = {"FIXED_LIMIT", "INTERNAL_ACCOUNT", "FIXED_PLAN"}
+
 
 def _number(value: Any) -> float | None:
     parsed = finite_or_none(value)
@@ -41,6 +64,7 @@ def default_user_constraints() -> dict:
             **dict(PORTFOLIO_RISK_POLICY),
             "observation_only": True,
         },
+        "risk_modes": dict(RISK_MODE_DEFAULTS),
         "memo": "",
         "updated_at": None,
     }
@@ -53,6 +77,25 @@ def normalize_user_constraints(bundle: Mapping[str, Any] | None) -> dict:
     costs.update(dict(raw.get("execution_costs") or {}))
     risks = dict(defaults["risk_policy"])
     risks.update(dict(raw.get("risk_policy") or {}))
+    modes = dict(RISK_MODE_DEFAULTS)
+    modes.update({
+        str(key): str(value or "UNSET").strip().upper()
+        for key, value in dict(raw.get("risk_modes") or {}).items()
+        if key in RISK_MODE_DEFAULTS
+    })
+    # Phase 48 숫자 전용 저장행은 mode 필드가 없다. 기존에 명시 저장된 숫자는
+    # 고정값으로 해석해 하위 호환하고, 새 UI에서 의미 mode를 다시 선택할 수 있다.
+    if not raw.get("risk_modes"):
+        for key in RISK_FIELDS:
+            if _number(risks.get(key)) is None:
+                continue
+            if key in {"max_equity_beta", "max_gross_exposure",
+                       "max_portfolio_mdd_pct", "max_nasdaq_equivalent_pct"}:
+                modes[key] = "FIXED_LIMIT"
+            elif key == "min_krw_emergency_months":
+                modes[key] = "INTERNAL_ACCOUNT"
+            else:
+                modes[key] = "FIXED_PLAN"
     normalized = {
         "found": bool(raw.get("found")),
         "as_of_date": raw.get("as_of_date"),
@@ -64,6 +107,7 @@ def normalize_user_constraints(bundle: Mapping[str, Any] | None) -> dict:
             "observation_only": True,
             **{key: _number(risks.get(key)) for key in RISK_FIELDS},
         },
+        "risk_modes": modes,
         "memo": str(raw.get("memo") or ""),
         "updated_at": raw.get("updated_at"),
     }
@@ -74,6 +118,7 @@ def normalize_user_constraints(bundle: Mapping[str, Any] | None) -> dict:
 def validate_user_constraints(bundle: Mapping[str, Any]) -> None:
     costs = bundle.get("execution_costs") or {}
     risks = bundle.get("risk_policy") or {}
+    modes = bundle.get("risk_modes") or {}
     errors: list[str] = []
     ranges = {
         "commission_bps": (0.0, 500.0),
@@ -94,6 +139,13 @@ def validate_user_constraints(bundle: Mapping[str, Any]) -> None:
             errors.append(f"{key} must be between {low:g} and {high:g}")
     for key in RISK_FIELDS:
         value = _number(risks.get(key))
+        mode = str(modes.get(key) or "UNSET").strip().upper()
+        if mode not in RISK_MODE_OPTIONS[key]:
+            errors.append(f"invalid risk mode for {key}: {mode}")
+            continue
+        if mode in _NUMERIC_REQUIRED_MODES and value is None:
+            errors.append(f"{key} requires a numeric value in {mode} mode")
+            continue
         if value is None:
             continue
         low, high = ranges[key]
@@ -107,11 +159,17 @@ def constraint_readiness(bundle: Mapping[str, Any] | None) -> dict:
     normalized = normalize_user_constraints(bundle)
     costs = normalized["execution_costs"]
     risk = normalized["risk_policy"]
-    missing_risk = [key for key in RISK_FIELDS if risk.get(key) is None]
+    modes = normalized["risk_modes"]
+    missing_risk = [
+        key for key in RISK_FIELDS
+        if modes.get(key) == "UNSET"
+        or (modes.get(key) in _NUMERIC_REQUIRED_MODES and risk.get(key) is None)
+    ]
     return {
         "costs_configured": bool(costs["costs_configured"]),
         "missing_risk_fields": missing_risk,
         "risk_policy_defined": not missing_risk,
+        "risk_modes": modes,
         "ready_for_m1_review": bool(costs["costs_configured"] and not missing_risk),
         "automatic_phase_advance": False,
     }

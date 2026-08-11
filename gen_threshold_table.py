@@ -106,6 +106,8 @@ REGISTRY = [
      "90관측+측정 5건 전 유지·강등·폐기 심사 금지"),
     ("adaptive_growth_v1 (Phase 38 M0)",    "ADAPTIVE_GROWTH_POLICY",
      "그림자 정책 후보 — legacy_v5 생산 유지, 주문 권한 없음"),
+    ("adaptive 실행 엔진 잠금 (Phase 49)",  "ADAPTIVE_RUNTIME_POLICY",
+     "결정론적 그림자 계산 ON, live 주문 OFF, adaptive 선택 시 legacy 폴백 금지"),
     ("브로커 현금 대사 (Phase 45)",         "CASH_RECONCILIATION_POLICY",
      "가격 스냅샷과 현금 사건을 분리하는 사건 기반 유효성"),
     ("비히클 생존 예외 (Phase 35)",         "VEHICLE_SURVIVAL_POLICY",

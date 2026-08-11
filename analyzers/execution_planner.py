@@ -18,7 +18,8 @@ from numeric_utils import finite_or_none
 
 BLOCKED_STATES = {
     "BLOCKED_DATA", "BLOCKED_NEW_BUY", "BLOCKED_SNAPSHOT", "BLOCKED_JUDGE",
-    "BLOCKED_STRATEGY", "BLOCKED_CASH",
+    "BLOCKED_STRATEGY", "BLOCKED_CASH", "BLOCKED_POLICY_AUTHORITY",
+    "BLOCKED_POLICY_ENGINE",
 }
 
 
@@ -545,7 +546,9 @@ def build_planning_context(regime_result: dict) -> dict:
         get_connection,
         load_authoritative_portfolio_snapshot,
         load_cash_ledger_evidence,
+        load_latest_strategy_policy_snapshot,
         load_latest_strategy_cash_reconciliation,
+        load_strategy_migration_state,
     )
 
     auth = load_authoritative_portfolio_snapshot()
@@ -642,6 +645,26 @@ def build_planning_context(regime_result: dict) -> dict:
 
     from analyzers.strategy_controls import build_strategy_controls
     controls = build_strategy_controls(regime_result)
+    try:
+        from analyzers.strategy_transition import resolve_strategy_authority
+        from analyzers.adaptive_engine import adaptive_runtime_contract
+
+        strategy_authority = resolve_strategy_authority(
+            load_latest_strategy_policy_snapshot(),
+            load_strategy_migration_state(),
+        )
+        policy_runtime = adaptive_runtime_contract(strategy_authority)
+    except Exception as exc:
+        strategy_authority = {
+            "production_policy_version": "legacy_v5",
+            "adaptive_live": False,
+            "orders_enabled": False,
+        }
+        policy_runtime = {
+            "state": "BLOCKED_POLICY_AUTHORITY",
+            "reason": f"전략 권한 조회 실패: {type(exc).__name__}",
+            "legacy_fallback_allowed": False,
+        }
     return {
         "built_at": datetime.now().astimezone().isoformat(timespec="seconds"),
         "portfolio_asof": auth.get("date"),
@@ -669,4 +692,55 @@ def build_planning_context(regime_result: dict) -> dict:
         "accumulation_split": regime_result.get("accumulation_split"),
         "momentum_rank": momentum_rank,
         "strategy_controls": controls,
+        "strategy_authority": strategy_authority,
+        "policy_runtime": policy_runtime,
     }
+
+
+def _policy_engine_gate(context: dict) -> dict | None:
+    """adaptive가 선택됐는데 전용 live planner가 없으면 legacy 혼용을 차단한다."""
+    runtime = context.get("policy_runtime") or {}
+    runtime_state = str(runtime.get("state") or "")
+    if runtime_state.startswith("BLOCKED_"):
+        return {
+            "state": runtime_state,
+            "reason": runtime.get("reason") or "전략 권한 또는 실행 엔진 상태를 확인할 수 없음",
+        }
+    authority = context.get("strategy_authority") or {}
+    selected = str(authority.get("production_policy_version") or "legacy_v5")
+    if selected == "legacy_v5":
+        return None
+    return {
+        "state": "BLOCKED_POLICY_ENGINE",
+        "reason": runtime.get("reason") or (
+            f"{selected} 전용 live 주문 계산기가 승격되지 않아 legacy 계산을 사용하지 않음"),
+    }
+
+
+def plan_order_for_policy(context: dict, **kwargs) -> dict:
+    """선택된 생산 정책에 맞는 주문 계산기로 라우팅한다.
+
+    현재 adaptive는 그림자 전용이므로 정책 플래그가 잘못 켜지면 주문 계산을
+    차단한다. legacy로의 silent fallback은 하지 않는다.
+    """
+    gate = _policy_engine_gate(context)
+    if gate:
+        return _blocked_result(
+            gate,
+            kind="ORDER",
+            amount_krw=kwargs.get("amount_krw"),
+            ticker=kwargs.get("ticker"),
+        )
+    return plan_order(context, **kwargs)
+
+
+def plan_contribution_for_policy(context: dict, **kwargs) -> dict:
+    """선택된 생산 정책에 맞는 월 적립 계산기로 라우팅한다."""
+    gate = _policy_engine_gate(context)
+    if gate:
+        return _blocked_result(
+            gate,
+            kind="CONTRIBUTION",
+            amount_krw=kwargs.get("amount_krw"),
+        )
+    return plan_contribution(context, **kwargs)

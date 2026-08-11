@@ -729,12 +729,38 @@ _USER_CONSTRAINT_KEYS = {
         "risk_policy", "annual_withdrawal_krw"),
 }
 
+_USER_CONSTRAINT_MODE_KEYS = {
+    "USER_MODE_MAX_EQUITY_BETA": "max_equity_beta",
+    "USER_MODE_MAX_GROSS_EXPOSURE": "max_gross_exposure",
+    "USER_MODE_MAX_PORTFOLIO_MDD": "max_portfolio_mdd_pct",
+    "USER_MODE_MAX_NASDAQ_EQUIVALENT": "max_nasdaq_equivalent_pct",
+    "USER_MODE_EMERGENCY_FUND": "min_krw_emergency_months",
+    "USER_MODE_ANNUAL_CONTRIBUTION": "annual_net_contribution_krw",
+    "USER_MODE_ANNUAL_WITHDRAWAL": "annual_withdrawal_krw",
+}
+
+_USER_CONSTRAINT_MODE_CODES = {
+    "UNSET": 0.0,
+    "FIXED_LIMIT": 1.0,
+    "OBSERVATION_ONLY": 2.0,
+    "TACTICAL_LADDER": 3.0,
+    "INTERNAL_ACCOUNT": 4.0,
+    "EXTERNAL_RESERVE": 5.0,
+    "FIXED_PLAN": 6.0,
+    "FLEXIBLE": 7.0,
+    "NONE_PLANNED": 8.0,
+}
+_USER_CONSTRAINT_CODE_MODES = {
+    value: key for key, value in _USER_CONSTRAINT_MODE_CODES.items()
+}
+
 
 def save_user_investment_constraints(
     as_of_date: str,
     *,
     execution_costs: dict,
     risk_policy: dict,
+    risk_modes: dict | None = None,
     memo: str = "",
 ) -> dict:
     """주문 비용과 사용자 위험헌법을 한 날짜의 원자적 묶음으로 저장한다."""
@@ -751,6 +777,7 @@ def save_user_investment_constraints(
         "as_of_date": str(as_of_date),
         "execution_costs": execution_costs,
         "risk_policy": risk_policy,
+        "risk_modes": risk_modes or {},
         "memo": memo,
     })
     rows = []
@@ -759,6 +786,12 @@ def save_user_investment_constraints(
         if field == "costs_configured":
             value = 1.0 if value else 0.0
         rows.append((str(as_of_date), keyword, value, str(memo or "")))
+    for keyword, field in _USER_CONSTRAINT_MODE_KEYS.items():
+        mode = str((bundle.get("risk_modes") or {}).get(field) or "UNSET")
+        rows.append((
+            str(as_of_date), keyword,
+            _USER_CONSTRAINT_MODE_CODES[mode], str(memo or ""),
+        ))
     with db_session(write=True) as con:
         con.executemany("""
             INSERT INTO manual_indicators(date, keyword, value, memo)
@@ -777,6 +810,7 @@ def save_user_investment_constraints(
 def load_latest_user_investment_constraints() -> dict:
     """비용·위험헌법 전 필드가 함께 저장된 최신 묶음을 읽는다."""
     keywords = tuple(_USER_CONSTRAINT_KEYS)
+    all_keywords = keywords + tuple(_USER_CONSTRAINT_MODE_KEYS)
     placeholders = ",".join("?" for _ in keywords)
     with db_session(write=False) as con:
         row = con.execute(f"""
@@ -790,17 +824,19 @@ def load_latest_user_investment_constraints() -> dict:
         if not row:
             return {"found": False, "as_of_date": None}
         as_of_date = str(row[0])
+        all_placeholders = ",".join("?" for _ in all_keywords)
         detail = con.execute(f"""
             SELECT keyword, value, memo, created_at
             FROM manual_indicators
-            WHERE date=? AND keyword IN ({placeholders})
-        """, (as_of_date, *keywords)).fetchall()
+            WHERE date=? AND keyword IN ({all_placeholders})
+        """, (as_of_date, *all_keywords)).fetchall()
     values = {str(item[0]): item[1] for item in detail}
     result = {
         "found": True,
         "as_of_date": as_of_date,
         "execution_costs": {},
         "risk_policy": {"observation_only": True},
+        "risk_modes": {},
         "memo": next((str(item[2]) for item in detail if item[2]), ""),
         "updated_at": max((item[3] for item in detail if item[3]), default=None),
     }
@@ -809,6 +845,11 @@ def load_latest_user_investment_constraints() -> dict:
         if field == "costs_configured":
             value = bool(value)
         result[section][field] = value
+    for keyword, field in _USER_CONSTRAINT_MODE_KEYS.items():
+        raw_code = values.get(keyword)
+        if raw_code is not None:
+            result["risk_modes"][field] = _USER_CONSTRAINT_CODE_MODES.get(
+                float(raw_code), "UNSET")
     return result
 
 
@@ -3082,6 +3123,62 @@ def load_latest_strategy_policy_snapshot(
         return json.loads(row[0])
     except (TypeError, json.JSONDecodeError):
         return None
+
+
+def load_adaptive_hard_cap_streaks(
+    policy_version: str = "adaptive_growth_v1",
+    *,
+    completed_months: int = 24,
+) -> dict[str, int]:
+    """완료된 월의 마지막 정책 스냅샷으로 Hard Cap 연속 초과 월을 계산한다.
+
+    현재 진행 중인 달은 월말 지속성에 포함하지 않는다. 일별 정책 행을 추가
+    저장하거나 schema를 바꾸지 않는 읽기 전용 파생값이다.
+    """
+    current_month = _now_kst()[:7]
+    with db_session(write=False) as con:
+        rows = con.execute("""
+            SELECT as_of_date, policy_json
+            FROM strategy_policy_snapshot
+            WHERE policy_version=? AND substr(as_of_date, 1, 7) < ?
+            ORDER BY as_of_date DESC
+        """, (policy_version, current_month)).fetchall()
+    monthly = []
+    seen_months = set()
+    for as_of_date, raw in rows:
+        month = str(as_of_date)[:7]
+        if month in seen_months:
+            continue
+        seen_months.add(month)
+        try:
+            monthly.append(json.loads(raw))
+        except (TypeError, json.JSONDecodeError):
+            continue
+        if len(monthly) >= max(1, int(completed_months)):
+            break
+
+    tickers = set()
+    for snapshot in monthly:
+        tickers.update((snapshot.get("bands") or {}).keys())
+    streaks = {}
+    for ticker in tickers:
+        streak = 0
+        for snapshot in monthly:
+            accounting = snapshot.get("portfolio_accounting") or {}
+            weights = accounting.get("weights_pct") or {}
+            band = (snapshot.get("bands") or {}).get(ticker) or {}
+            current = finite_or_none(weights.get(ticker))
+            cap = finite_or_none(band.get("hard_cap"))
+            if ticker == "QLD":
+                effective = finite_or_none(
+                    (snapshot.get("qld_effective_cap") or {}).get("cap"))
+                if effective is not None:
+                    cap = min(cap, effective) if cap is not None else effective
+            if current is None or cap is None or current <= cap * 100.0 + 1e-9:
+                break
+            streak += 1
+        streaks[str(ticker).upper()] = streak
+    return streaks
 
 
 def load_strategy_migration_state(

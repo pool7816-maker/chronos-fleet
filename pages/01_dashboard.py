@@ -1539,7 +1539,8 @@ with tab_now:
                     f"신규 적립만 사용하면 약 ${_new:,.0f}, 또는 짝매도·다음 적립 "
                     "대기 중 자금 출처를 지정해야 합니다.")
             elif execution_state in ("BLOCKED_DATA", "BLOCKED_NEW_BUY",
-                                     "BLOCKED_SNAPSHOT"):
+                                     "BLOCKED_SNAPSHOT", "BLOCKED_POLICY_AUTHORITY",
+                                     "BLOCKED_POLICY_ENGINE"):
                 st.error(f"🚫 집행 차단 — {execution.get('reason', '확인 필요')}")
             elif execution_state in ("READY_CASH", "READY_SELL"):
                 st.caption(f"✅ 집행 준비 가능 — {execution.get('reason', '')}")

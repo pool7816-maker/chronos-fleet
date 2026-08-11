@@ -350,6 +350,33 @@ ADAPTIVE_GROWTH_POLICY = {
     },
 }
 
+# adaptive_growth_v1 실행 엔진 권한. 그림자 계산은 허용하지만 실제 생산 주문
+# 라우팅은 replay·증거·사용자 승격을 마치기 전까지 별도 잠금한다. DB의 phase나
+# snapshot 플래그만 바꿔 이 잠금을 우회할 수 없다.
+ADAPTIVE_RUNTIME_POLICY = {
+    "shadow_engine_enabled": True,
+    "live_execution_enabled": False,
+    "planner_version": "adaptive_shadow_v1",
+    "legacy_fallback_when_selected": False,
+    "factor_rotation_enabled": False,
+    "deep_buy": {
+        # 구전략의 40/60 교전 체급을 유지하되 1배수 선발대 비히클을 QQQM으로
+        # 명시한다. 실제 수량은 여전히 데이터·현금·승인 게이트를 통과해야 한다.
+        "scout_ticker": "QQQM",
+        "main_ticker": "QLD",
+        # MDD 교전은 상태별 정상 적립을 덮어쓰는 별도 전술이다. MDD가 Red를
+        # 만든 경우에도 스스로 비활성화되지 않도록 상태와 무관한 40% 선발대로 둔다.
+        "scout_fraction": 0.40,
+        "main_fraction_after_confirmation": 0.60,
+        "level3_immediate_all_in": False,
+    },
+    "hard_cap_persistence": {
+        "month_end_streak": 2,
+        "immediate_excess_pct_points": 2.0,
+        "natural_dilution_max_months": 2,
+    },
+}
+
 # ──────────────────────────────────────────────
 # P23: 반사실 그림자 원장 (결재 2026-07-04 — 관찰 전용, 신규 격발 룰 0)
 # ──────────────────────────────────────────────

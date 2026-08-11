@@ -114,7 +114,18 @@ def tactic_states(regime: Mapping | None) -> list[dict]:
                 evidence = {source: evidence}
             else:
                 evidence = dict(evidence)
-        rows.append({**spec, "active": _active(spec["id"], r), "evidence": evidence})
+        active = _active(spec["id"], r)
+        destination_enabled = spec["id"] != "factor_rotation"
+        rows.append({
+            **spec,
+            "active": active,
+            "production_legacy_enabled": True,
+            "destination_enabled": destination_enabled,
+            "destination_active": bool(active and destination_enabled),
+            "destination_status": (
+                "ENABLED" if destination_enabled else "ABOLISHED_IN_ADAPTIVE"),
+            "evidence": evidence,
+        })
     return rows
 
 

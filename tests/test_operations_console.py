@@ -35,7 +35,11 @@ def _policy_snapshot():
         },
         "portfolio_accounting": {
             "valid": True, "total_value_usd": 100_000.0,
-            "weights_pct": weights, "market_values_usd": {},
+            "weights_pct": weights,
+            "market_values_usd": {
+                ticker: weight * 1_000.0 for ticker, weight in weights.items()
+            },
+            "cash_equiv_value_usd": 8_000.0,
             "settled_cash_available_usd": 100.0,
         },
         "transition_plan": {
@@ -103,6 +107,8 @@ def test_structure_does_not_double_count_sgov_cash_equiv():
     assert cash_row["current_value_usd"] == 8_000.0
     assert console["execution"]["state"] == "READY"
     assert console["strategy_horizons"]["destination"]["authority"] == "REVIEW_ONLY"
+    shadow = console["strategy_horizons"]["destination"]["shadow_decision"]
+    assert shadow["accounting"]["total_value_usd"] == 100_000.0
 
 
 def test_data_blocked_is_not_red_market_state():

@@ -96,6 +96,28 @@ def assemble_decision_packet(
         or ((ops.get("execution") or {}).get("state"))
         or "NOT_REQUESTED"
     )
+    from analyzers.adaptive_engine import plan_question_shadow
+
+    policy_snapshot = dict(ops.get("policy_snapshot") or {})
+    qld_effective = (policy_snapshot.get("qld_effective_cap") or {}).get("cap")
+    try:
+        destination_question_plan = plan_question_shadow(
+            intent=intent,
+            planning_context=planning,
+            market_state=(ops.get("market_context") or {}).get("market_state") or "Green",
+            economic_quadrant=(ops.get("market_context") or {}).get("economic_quadrant"),
+            qld_effective_cap_pct=(float(qld_effective) * 100.0
+                                   if qld_effective is not None else None),
+        )
+    except Exception as exc:
+        destination_question_plan = {
+            "schema_version": "adaptive_question_shadow.v1",
+            "policy_version": ADAPTIVE_GROWTH_POLICY["policy_version"],
+            "state": "BLOCKED_ENGINE",
+            "reason": f"신전략 질문별 그림자 계산 실패: {type(exc).__name__}",
+            "review_only": True,
+            "orders_enabled": False,
+        }
 
     sections = {
         "question": {
@@ -118,6 +140,8 @@ def assemble_decision_packet(
                 "market_state": destination.get("market_state"),
                 "bands": destination.get("bands") or [],
                 "long_term_direction": destination.get("long_term_direction"),
+                "shadow_decision": destination.get("shadow_decision") or {},
+                "question_plan": destination_question_plan,
             },
             "migration_phase": authority_raw.get("phase")
             or migration.get("phase")
@@ -167,7 +191,18 @@ def assemble_decision_packet(
             "expected_ids": [str(item["id"]) for item in TACTIC_REGISTRY],
             "active_ids": active_tactics,
             "active_count": len(active_tactics),
+            "destination_enabled_ids": [
+                str(item.get("id")) for item in tactics_catalog
+                if item.get("destination_enabled")
+            ],
+            "destination_active_ids": [
+                str(item.get("id")) for item in tactics_catalog
+                if item.get("destination_active")
+            ],
             "authority": "EXPLANATORY_WITH_OVERRIDE_EVIDENCE",
+            "destination_factor_rotation_enabled": bool(
+                ((destination.get("shadow_decision") or {}).get(
+                    "factor_rotation_enabled"))),
         },
         "transition": {
             "migration_state": migration,

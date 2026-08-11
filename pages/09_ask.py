@@ -43,8 +43,8 @@ from analyzers.execution_planner import (
     BLOCKED_STATES as _BLOCKED_PLAN_STATES,
     build_planning_context as _build_planning_context,
     parse_trade_intent as _parse_trade_intent,
-    plan_contribution as _plan_contribution,
-    plan_order as _plan_order,
+    plan_contribution_for_policy as _plan_contribution,
+    plan_order_for_policy as _plan_order,
 )
 from analyzers.user_constraints import load_effective_user_constraints as _load_user_constraints
 from config import ORDER_PLANNER as _ORDER_PLANNER
@@ -971,7 +971,8 @@ SYSTEM_PROMPT = """당신은 크로노스 함대 투자 시스템의 AI 참모�
    구분해 인용하라. [거래량 확인]은 정보성(격발 무연결)임을 항상 밝혀라.
 10. [v2026.07.29 방향≠주문·강제 게이트] 로컬 계산 결과와 execution.state는
    AI 의견보다 상위 정본이다. BLOCKED_DATA/BLOCKED_NEW_BUY/BLOCKED_SNAPSHOT/
-   BLOCKED_JUDGE/BLOCKED_STRATEGY/BLOCKED_CASH이면 신규 매수·매도·적립을
+   BLOCKED_JUDGE/BLOCKED_STRATEGY/BLOCKED_CASH/BLOCKED_POLICY_AUTHORITY/
+   BLOCKED_POLICY_ENGINE이면 신규 매수·매도·적립을
    **반드시 보류**하고 수량을 주문처럼
    제시하지 마라. NEEDS_FUNDING_SOURCE이면 신규 적립/짝매도/다음 적립 대기 중
    사령관 선택 전 실행 가능하다고 말하지 마라. 필요액·현금·부족액·자금 선택지를

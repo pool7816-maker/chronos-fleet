@@ -18,6 +18,10 @@ from analyzers.policy_adapter import policy_bands
 from analyzers.strategy_transition import resolve_strategy_authority
 from analyzers.system_health import collect_health_findings, summarize_findings
 from analyzers.tactic_registry import tactic_states
+from analyzers.adaptive_engine import (
+    adaptive_runtime_contract,
+    build_adaptive_shadow_decision,
+)
 
 
 CORE_TICKERS = tuple(ADAPTIVE_GROWTH_POLICY["permanent_core"])
@@ -298,6 +302,7 @@ def build_operations_snapshot(
     portfolio_status: Mapping | None = None,
     user_constraints: Mapping | None = None,
     risk_budget: Mapping | None = None,
+    hard_cap_streaks: Mapping[str, int] | None = None,
     include_collection_health: bool = True,
 ) -> dict:
     """주입 인자가 없을 때만 최신 정본을 읽어 공통 화면 스냅샷을 만든다."""
@@ -318,6 +323,15 @@ def build_operations_snapshot(
     if migration_state is None:
         from database import load_strategy_migration_state
         migration_state = load_strategy_migration_state()
+    if hard_cap_streaks is None and live_policy_read:
+        try:
+            from database import load_adaptive_hard_cap_streaks
+
+            hard_cap_streaks = load_adaptive_hard_cap_streaks()
+        except Exception:
+            # 보조 지속성 파생값 조회 실패가 화면 전체를 깨뜨리지는 않되, 임의로
+            # 초과 지속을 인정해 매도 검토를 만들지도 않는다.
+            hard_cap_streaks = {}
     if portfolio_snapshot is None:
         from database import load_authoritative_portfolio_snapshot
         portfolio_snapshot = load_authoritative_portfolio_snapshot()
@@ -336,6 +350,7 @@ def build_operations_snapshot(
     snap = dict(policy_snapshot or {})
     migration = dict(migration_state or {})
     auth = resolve_strategy_authority(snap, migration)
+    runtime_contract = adaptive_runtime_contract(auth)
     market_state = str(
         snap.get("market_state")
         or (r.get("annex_d_4tier") or {}).get("tier")
@@ -362,6 +377,9 @@ def build_operations_snapshot(
     tactics = tactic_states(r)
     overlays = [item["id"] for item in tactics if item["active"]]
     execution_state, execution_reasons = _execution_state(r, portfolio_status or {}, auth)
+    if runtime_contract["state"] == "BLOCKED_POLICY_ENGINE":
+        execution_state = "BLOCKED_POLICY_ENGINE"
+        execution_reasons = [runtime_contract["reason"]]
     # 저장 스냅샷의 전환안은 사용자 비용·위험 입력보다 오래됐을 수 있다. 화면과
     # DecisionPacket은 읽기 시점의 유효 입력으로 항상 다시 계산한다.
     try:
@@ -390,6 +408,10 @@ def build_operations_snapshot(
         "available": False,
         "reason": "위험예산이 주입되지 않음",
     })
+    risk_override = any(
+        str(row.get("state")) == "BREACH"
+        for row in ((risk_budget.get("policy") or {}).get("checks") or [])
+    )
     funding = transition.get("funding") or {}
     phase = str(migration.get("phase") or snap.get("migration_phase") or "M0_DESIGN_SHADOW")
     panels = default_open_panels(
@@ -433,6 +455,50 @@ def build_operations_snapshot(
 
     candidate_bands = _asset_band_rows(snap)
     actual_actions = _actual_action_rows(r, candidate_bands)
+    accounting = snap.get("portfolio_accounting") or {}
+    adaptive_market_values = {
+        str(ticker).upper(): value
+        for ticker, value in (accounting.get("market_values_usd") or {}).items()
+        if str(ticker).upper() not in {"SGOV", "CASH_EQUIV"}
+    }
+    try:
+        from analyzers.strategy_controls import build_strategy_controls
+
+        adaptive_controls = build_strategy_controls(r)
+    except Exception:
+        adaptive_controls = {"block_all_risk_buys": True}
+    try:
+        adaptive_shadow = build_adaptive_shadow_decision(
+            authority=auth,
+            market_state=market_state,
+            # cash_equiv_value_usd가 SGOV+현금을 이미 포함하므로 분모에 SGOV를
+            # 다시 더하지 않는다.
+            market_values_usd=adaptive_market_values,
+            cash_equiv_value_usd=float(
+                finite_or_none(accounting.get("cash_equiv_value_usd")) or 0.0),
+            qqq_mdd=finite_or_none(r.get("qqq_mdd")),
+            gear_state=r.get("gear_state"),
+            economic_quadrant=quadrant,
+            qld_effective_cap_pct=(
+                finite_or_none((snap.get("qld_effective_cap") or {}).get("cap")) * 100.0
+                if finite_or_none((snap.get("qld_effective_cap") or {}).get("cap")) is not None
+                else None
+            ),
+            month_end_streaks=hard_cap_streaks or {},
+            risk_override=risk_override,
+            sma20_confirmed=int(r.get("qqq_sma20_days") or 0) >= 3,
+            sma60_confirmed="추세 유지" in str(r.get("qqq_sma60_status") or ""),
+            risk_buys_blocked=bool(adaptive_controls.get("block_all_risk_buys")),
+        )
+    except Exception as exc:
+        adaptive_shadow = {
+            "schema_version": "adaptive_shadow_decision.v1",
+            "policy_version": ADAPTIVE_GROWTH_POLICY["policy_version"],
+            "review_only": True,
+            "orders_enabled": False,
+            "state": "BLOCKED_ENGINE",
+            "reason": f"adaptive 그림자 계산 실패: {type(exc).__name__}",
+        }
     return {
         "schema_version": "phase44.v1",
         "generated_at_kst": datetime.now(ZoneInfo("Asia/Seoul")).isoformat(timespec="seconds"),
@@ -462,6 +528,7 @@ def build_operations_snapshot(
             "state": execution_state,
             "reasons": execution_reasons,
             "actions_usable": r.get("actions_usable", True),
+            "policy_runtime": runtime_contract,
         },
         "strategy_horizons": {
             "actual": {
@@ -475,6 +542,7 @@ def build_operations_snapshot(
                 "market_state": market_state,
                 "bands": candidate_bands,
                 "long_term_direction": "adaptive_growth_v1을 최종 구조로 전환",
+                "shadow_decision": adaptive_shadow,
             },
             "conflict_count": sum(
                 1 for item in actual_actions

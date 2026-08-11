@@ -114,6 +114,10 @@
 - ❌ worktree 삭제 전 머지 확인 누락
 
 ### 최근 히스토리 참고
+- Phase 49 — `adaptive_growth_v1` 결정론적 그림자 실행 엔진: 상태·4분면 밴드,
+  신규자금, Hard Cap 지속성·매도금, 위성 2/5%, QQQM→QLD MDD 사다리, 모멘텀
+  증거 관문, ASK 질문별 목적지 모의판정과 위험헌법 의미 모드. 실제 주문은
+  `legacy_v5`, adaptive live 잠금·legacy silent fallback 차단 유지 (2026-08-11)
 - Phase 47-D4 — 네이티브 MCP 첫 호출용 전체 DecisionPacket+ContextEnvelope 번들,
   ASK 의미 범위 8종·packet ID 결속·90K/150K 문맥 예산, 네이티브 세션/ASK ephemeral
   대화 전송 차이 명시. 읽기 전용 도구 8개, 전략·주문·DB 불변 (2026-08-11)

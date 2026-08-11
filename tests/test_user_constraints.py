@@ -34,6 +34,18 @@ def _costs() -> dict:
     }
 
 
+def _semantic_modes() -> dict:
+    return {
+        "max_equity_beta": "OBSERVATION_ONLY",
+        "max_gross_exposure": "OBSERVATION_ONLY",
+        "max_portfolio_mdd_pct": "TACTICAL_LADDER",
+        "max_nasdaq_equivalent_pct": "OBSERVATION_ONLY",
+        "min_krw_emergency_months": "EXTERNAL_RESERVE",
+        "annual_net_contribution_krw": "FLEXIBLE",
+        "annual_withdrawal_krw": "NONE_PLANNED",
+    }
+
+
 def test_defaults_are_explicitly_unconfirmed_and_incomplete():
     out = constraint_readiness(default_user_constraints())
     assert out["costs_configured"] is False
@@ -58,12 +70,30 @@ def test_constraints_save_and_load_as_one_nullable_bundle(temp_db):
         as_of, execution_costs=_costs(), risk_policy=risk, memo="브로커·개인 한도 확인")
     loaded = load_latest_user_investment_constraints()
 
-    assert saved["row_count"] == 11
+    assert saved["row_count"] == 18
     assert loaded["found"] is True
     assert loaded["as_of_date"] == as_of
     assert loaded["execution_costs"]["commission_bps"] == 7.0
     assert loaded["risk_policy"]["annual_withdrawal_krw"] is None
     assert loaded["memo"] == "브로커·개인 한도 확인"
+
+
+def test_semantic_modes_can_complete_policy_without_invented_numbers(temp_db):
+    as_of = date.today().isoformat()
+    modes = _semantic_modes()
+    risk = {key: None for key in _complete_risk()}
+    risk["min_krw_emergency_months"] = 0.0
+    risk["annual_withdrawal_krw"] = 0.0
+    saved = save_user_investment_constraints(
+        as_of, execution_costs=_costs(), risk_policy=risk,
+        risk_modes=modes, memo="계좌 외 비상자금·유동 적립·MDD 사다리")
+    loaded = load_latest_user_investment_constraints()
+    ready = constraint_readiness(loaded)
+
+    assert saved["risk_modes"]["max_portfolio_mdd_pct"] == "TACTICAL_LADDER"
+    assert loaded["risk_modes"] == modes
+    assert ready["risk_policy_defined"] is True
+    assert ready["ready_for_m1_review"] is True
 
 
 def test_future_constraint_bundle_is_rejected_without_rows(temp_db):

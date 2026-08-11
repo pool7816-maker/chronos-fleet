@@ -14,6 +14,19 @@ def test_blocked_plan_never_uses_provider_reply():
     assert "10주" not in result.text
 
 
+def test_policy_engine_block_never_uses_provider_reply():
+    result = finalize_provider_reply(
+        "adaptive로 바로 매수하세요.",
+        {"data_quality": {"level": "ok"}},
+        {"kind": "ORDER", "state": "BLOCKED_POLICY_ENGINE",
+         "reason": "adaptive live engine locked"},
+        provider_called=False,
+    )
+    assert result.rejected is True
+    assert result.reason == "BLOCKED_POLICY_ENGINE"
+    assert "바로 매수" not in result.text
+
+
 def test_nonblocked_plan_is_prepended_and_global_guard_remains_dominant():
     plan = {
         "kind": "ORDER",

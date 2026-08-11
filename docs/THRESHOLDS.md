@@ -761,6 +761,25 @@
 | promotion_gates.no_major_conflicts | True |
 | promotion_gates.commander_approval | True |
 
+## adaptive 실행 엔진 잠금 (Phase 49) — `ADAPTIVE_RUNTIME_POLICY`
+*결정론적 그림자 계산 ON, live 주문 OFF, adaptive 선택 시 legacy 폴백 금지*
+
+| 키 | 값 |
+|---|---|
+| shadow_engine_enabled | True |
+| live_execution_enabled | False |
+| planner_version | adaptive_shadow_v1 |
+| legacy_fallback_when_selected | False |
+| factor_rotation_enabled | False |
+| deep_buy.scout_ticker | QQQM |
+| deep_buy.main_ticker | QLD |
+| deep_buy.scout_fraction | 0.4 |
+| deep_buy.main_fraction_after_confirmation | 0.6 |
+| deep_buy.level3_immediate_all_in | False |
+| hard_cap_persistence.month_end_streak | 2 |
+| hard_cap_persistence.immediate_excess_pct_points | 2 |
+| hard_cap_persistence.natural_dilution_max_months | 2 |
+
 ## 브로커 현금 대사 (Phase 45) — `CASH_RECONCILIATION_POLICY`
 *가격 스냅샷과 현금 사건을 분리하는 사건 기반 유효성*
 

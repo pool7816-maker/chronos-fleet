@@ -39,19 +39,30 @@ def exposure_contributions(weights: dict[str, float]) -> list[dict]:
     return rows
 
 
-def evaluate_policy(exposure: dict, policy: dict | None = None) -> dict:
+def evaluate_policy(
+    exposure: dict,
+    policy: dict | None = None,
+    risk_modes: dict | None = None,
+) -> dict:
     """명시된 수치만 판정한다. None 정책을 임의 숫자로 보충하지 않는다."""
     policy = policy or PORTFOLIO_RISK_POLICY
+    modes = dict(risk_modes or {})
     checks = []
     pairs = (
         ("max_equity_beta", "equity_beta", "max"),
         ("max_gross_exposure", "gross", "max"),
+        ("max_portfolio_mdd_pct", "portfolio_mdd_pct", "min"),
         ("max_nasdaq_equivalent_pct", "nasdaq_equivalent_pct", "max"),
     )
     for policy_key, metric_key, direction in pairs:
         limit = finite_or_none(policy.get(policy_key))
         value = finite_or_none(exposure.get(metric_key))
-        if limit is None:
+        mode = str(modes.get(policy_key) or (
+            "FIXED_LIMIT" if limit is not None else "UNSET"))
+        if mode in {"OBSERVATION_ONLY", "TACTICAL_LADDER"}:
+            checks.append({"policy": policy_key, "state": mode,
+                           "value": value, "limit": None})
+        elif limit is None:
             checks.append({"policy": policy_key, "state": "UNSET",
                            "value": value, "limit": None})
         elif value is None:
@@ -62,19 +73,23 @@ def evaluate_policy(exposure: dict, policy: dict | None = None) -> dict:
             checks.append({"policy": policy_key,
                            "state": "BREACH" if breached else "WITHIN",
                            "value": value, "limit": limit})
-    missing = [
-        key for key in (
+    all_fields = (
             "max_equity_beta", "max_gross_exposure", "max_portfolio_mdd_pct",
             "max_nasdaq_equivalent_pct",
             "min_krw_emergency_months", "annual_net_contribution_krw",
             "annual_withdrawal_krw",
         )
-        if policy.get(key) is None
-    ]
+    missing = []
+    for key in all_fields:
+        mode = str(modes.get(key) or (
+            "FIXED_LIMIT" if policy.get(key) is not None else "UNSET"))
+        if mode == "UNSET":
+            missing.append(key)
     return {
         "state": "NEEDS_COMMANDER_INPUT" if missing else "POLICY_DEFINED",
         "missing": missing,
         "checks": checks,
+        "risk_modes": modes,
         "observation_only": bool(policy.get("observation_only", True)),
     }
 
@@ -92,6 +107,7 @@ def build_risk_budget_snapshot(
     cash_pct: float = 0.0,
     asof: str | None = None,
     policy: dict | None = None,
+    risk_modes: dict | None = None,
 ) -> dict:
     from analyzers.exposure import compute_exposure
 
@@ -137,7 +153,7 @@ def build_risk_budget_snapshot(
             "below_floor": ammo is not None
             and ammo < AMMO_FLOOR["min_pct"] * 100.0,
         },
-        "policy": evaluate_policy(current, policy),
+        "policy": evaluate_policy(current, policy, risk_modes),
     }
 
 
@@ -172,6 +188,7 @@ def load_current_risk_budget() -> dict:
         cash_pct=cash_pct,
         asof=auth.get("date"),
         policy=constraints["risk_policy"],
+        risk_modes=constraints.get("risk_modes"),
     )
     result["user_constraints_as_of"] = constraints.get("as_of_date")
     return result

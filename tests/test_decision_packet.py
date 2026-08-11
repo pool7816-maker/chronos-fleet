@@ -6,6 +6,7 @@ def _regime():
     return {
         "date": "2026-08-09",
         "priority": 1,
+        "fx_rate": 1400.0,
         "actions_usable": True,
         "data_quality": {"level": "ok", "label": "정상"},
         "gear_state": "standby",
@@ -117,6 +118,8 @@ def test_packet_contains_two_strategy_horizons_all_tactics_and_cash():
     assert packet["authority"]["production"]["policy_version"] == "legacy_v5"
     assert packet["authority"]["destination"]["policy_version"] == "adaptive_growth_v1"
     assert packet["authority"]["candidate_orders_enabled"] is False
+    assert packet["authority"]["destination"]["question_plan"]["orders_enabled"] is False
+    assert packet["authority"]["destination"]["question_plan"]["review_only"] is True
     assert packet["portfolio"]["cash"]["settled_available_usd"] == 224.17
     assert packet["portfolio"]["risk_budget"]["policy"]["state"] == "POLICY_DEFINED"
     assert packet["portfolio"]["user_constraints"]["execution_costs"]["commission_bps"] == 7.0
