@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any, Iterable, Mapping
 
 from advisor.contracts import canonical_json, normalize_json_value
+from advisor.evaluation import REPRESENTATIVE_QUESTIONS
 
 
 AUDIT_SCHEMA_VERSION = "chronos.advisor_audit.v1"
@@ -60,6 +61,11 @@ def build_advisor_audit(
     )
     execution = (packet or {}).get("execution") or {}
     question_sha = hashlib.sha256(question.encode("utf-8")).hexdigest()
+    representative_case_id = next((
+        str(item["id"])
+        for item in REPRESENTATIVE_QUESTIONS
+        if question.strip() == str(item["question"]).strip()
+    ), None)
     body = normalize_json_value({
         "schema_version": AUDIT_SCHEMA_VERSION,
         "surface": surface,
@@ -68,6 +74,7 @@ def build_advisor_audit(
             "sha256": question_sha,
             "characters": len(question),
             "intent_kind": (((packet or {}).get("question") or {}).get("intent") or {}).get("kind"),
+            "representative_case_id": representative_case_id,
         },
         "packet": _identity(
             packet_identity, "packet_id", "packet_hash", "as_of", "built_at"),
@@ -151,6 +158,14 @@ def summarize_advisor_audits(records: Iterable[Mapping[str, Any]]) -> dict:
     passed = [row for row in graded if (row.get("evaluation") or {}).get("status") == "PASS"]
     rejected = [row for row in called if (row.get("guard") or {}).get("rejected")]
     intercepted = [row for row in rows if (row.get("guard") or {}).get("applied")]
+    case_counts = {
+        str(item["id"]): sum(
+            1 for row in graded
+            if (row.get("question") or {}).get("representative_case_id") == item["id"]
+        )
+        for item in REPRESENTATIVE_QUESTIONS
+    }
+    representative_ready = all(count >= 5 for count in case_counts.values())
     return {
         "total_requests": len(rows),
         "provider_calls": len(called),
@@ -158,6 +173,10 @@ def summarize_advisor_audits(records: Iterable[Mapping[str, Any]]) -> dict:
         "fact_pass_rate_pct": round(len(passed) / len(graded) * 100, 2) if graded else None,
         "provider_rejection_rate_pct": round(len(rejected) / len(called) * 100, 2) if called else None,
         "guard_intervention_rate_pct": round(len(intercepted) / len(rows) * 100, 2) if rows else None,
-        "promotion_ready": bool(len(graded) >= 30 and len(passed) == len(graded) and not rejected),
+        "representative_case_counts": case_counts,
+        "promotion_ready": bool(
+            representative_ready and len(passed) == len(graded) and not rejected
+        ),
         "minimum_graded_calls": 30,
+        "minimum_per_representative_case": 5,
     }

@@ -24,6 +24,7 @@ def main() -> None:
         "interpretation": {
             "fact_pass_requirement": "100% of graded structured calls",
             "minimum_graded_calls": 30,
+            "minimum_per_representative_case": 5,
             "automatic_provider_switch": False,
             "strategy_authority_changed": False,
             "unstructured_provider": "NOT_GRADED_UNSTRUCTURED",

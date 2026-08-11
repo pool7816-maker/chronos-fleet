@@ -776,7 +776,7 @@ provider 응답 거부 0건이어도 공급자 검토 준비일 뿐 자동 전�
 API 자유문은 `NOT_GRADED_UNSTRUCTURED`이며 v2 adapter 전까지 공급자 간 사실 일치
 승격 근거로 사용하지 않는다. 상세 정의는 `docs/P47_G_ADVISOR_EVALUATION.md`다.
 
-검증은 Python 248개 전체 compile과 `pytest -m "not live_api"` 1018개 통과·17개
+검증은 Python 248개 전체 compile과 `pytest -m "not live_api"` 1019개 통과·17개
 제외로 완료했다. 실제 공급자 호출·과금은 수행하지 않았다.
 
 ## 19. 공식 제품 근거와 확인 경계

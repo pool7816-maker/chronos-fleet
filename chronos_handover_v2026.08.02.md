@@ -1082,7 +1082,7 @@ P47-G에서 ASK 호출 감사와 사실 일치 평가를 추가했다.
   자동 변경하지 않는다
 - 기존 유료 API 자유문은 `NOT_GRADED_UNSTRUCTURED`다. v2 adapter 전에는 공급자 간
   사실 일치 승격 근거가 아니다
-- P47-G 검증: Python 248개 compile, 비실 API 1018개 통과·17개 제외. 실제 공급자
+- P47-G 검증: Python 248개 compile, 비실 API 1019개 통과·17개 제외. 실제 공급자
   호출·과금 없음
 
 네이티브 앱의 MCP 경로는 전용 `D:\chronos-advisor` 작업에서 `크로노스:` 접두어를

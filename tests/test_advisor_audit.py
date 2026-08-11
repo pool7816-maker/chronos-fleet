@@ -45,12 +45,32 @@ def test_audit_persists_only_allowlisted_metadata(tmp_path):
 
 
 def test_summary_requires_30_perfect_graded_calls_for_observation_readiness():
-    rows = [{
-        "guard": {"provider_called": True, "applied": False, "rejected": False},
-        "evaluation": {"status": "PASS"},
-    } for _ in range(30)]
+    case_ids = [
+        "market_state", "overlapping_tactics", "qld_order",
+        "monthly_contribution", "strategy_conflict", "promotion_conditions",
+    ]
+    rows = [
+        {
+            "question": {"representative_case_id": case_id},
+            "guard": {"provider_called": True, "applied": False, "rejected": False},
+            "evaluation": {"status": "PASS"},
+        }
+        for case_id in case_ids
+        for _ in range(5)
+    ]
     summary = summarize_advisor_audits(rows)
     assert summary["fact_pass_rate_pct"] == 100.0
     assert summary["promotion_ready"] is True
     rows[-1]["evaluation"]["status"] = "FAIL"
     assert summarize_advisor_audits(rows)["promotion_ready"] is False
+
+
+def test_thirty_calls_without_all_six_representative_cases_are_not_ready():
+    rows = [{
+        "question": {"representative_case_id": "market_state"},
+        "guard": {"provider_called": True, "applied": False, "rejected": False},
+        "evaluation": {"status": "PASS"},
+    } for _ in range(30)]
+    summary = summarize_advisor_audits(rows)
+    assert summary["fact_pass_rate_pct"] == 100.0
+    assert summary["promotion_ready"] is False
