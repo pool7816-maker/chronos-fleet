@@ -55,6 +55,7 @@ def build_advisor_audit(
     provider = dict(provider_meta or {})
     research = provider.get("external_research") or {}
     error = provider.get("error") or {}
+    retry = provider.get("retry") or {}
     response_rejected = provider.get("packet_mode") == "SENT_BUT_RESPONSE_REJECTED"
     provider_called = bool(
         getattr(guarded_response, "provider_called", False) or response_rejected
@@ -88,6 +89,10 @@ def build_advisor_audit(
             "status": provider.get("status"),
             "packet_mode": provider.get("packet_mode"),
             "error_code": error.get("code"),
+            "retry_count": retry.get("count"),
+            "initial_error_code": retry.get("initial_error_code"),
+            "initial_context_characters": retry.get("initial_context_characters"),
+            "retry_context_characters": retry.get("retry_context_characters"),
         },
         "execution": {
             "state": execution.get("state"),

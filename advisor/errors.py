@@ -54,7 +54,8 @@ _DEFAULT_MESSAGES: dict[AdvisorErrorCode, tuple[str, tuple[str, ...]]] = {
     ),
     AdvisorErrorCode.TIMEOUT: (
         "Codex 응답 시간이 제한을 초과했습니다.",
-        ("질문을 그대로 다시 시도하세요.", "반복되면 컨텍스트 범위를 줄여 확인하세요."),
+        ("자동 축약 재시도까지 실패했다면 잠시 후 같은 질문을 다시 시도하세요.",
+         "반복되면 원문 심층 모드를 끄고 연결 상태를 확인하세요."),
     ),
     AdvisorErrorCode.CONTEXT_INCOMPLETE: (
         "선택한 시스템 문맥을 완전하게 묶지 못해 Codex 호출을 중단했습니다.",

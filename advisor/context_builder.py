@@ -108,6 +108,7 @@ def assemble_decision_packet(
             economic_quadrant=(ops.get("market_context") or {}).get("economic_quadrant"),
             qld_effective_cap_pct=(float(qld_effective) * 100.0
                                    if qld_effective is not None else None),
+            execution_plan=plan,
         )
     except Exception as exc:
         destination_question_plan = {

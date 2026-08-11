@@ -27,7 +27,7 @@ def select_codex_reasoning_effort(
     parsed = dict(intent or {})
     if (
         parsed.get("confidence") == "high"
-        and parsed.get("kind") in {"ORDER", "CONTRIBUTION"}
+        and parsed.get("kind") in {"ORDER", "CONTRIBUTION", "PAIRED_REBALANCE"}
     ):
         return CODEX_REASONING_HIGH_STAKES
     lowered = str(question or "").lower()

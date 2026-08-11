@@ -30,7 +30,10 @@ def test_ask_sends_packet_to_native_codex_but_keeps_legacy_api_explicit():
     assert "st.session_state.ask_decision_packet" in ASK
     assert "_build_context_envelope(" in ASK
     assert "context_envelope=st.session_state.ask_context_envelope" in ASK
-    assert "selected_context=st.session_state.ask_ctx_cached" in ASK
+    assert "selected_context=_codex_selected_context" in ASK
+    assert "_build_trade_decision_context(" in ASK
+    assert "_build_retry_context(" in ASK
+    assert "_RETRY_CONTEXT_PROFILE" in ASK
 
 
 def test_native_codex_model_and_effort_are_explicit_not_user_config_defaults():
@@ -47,6 +50,8 @@ def test_native_codex_errors_are_structured_and_never_trigger_paid_fallback():
     assert "_native_exc.user_markdown()" in ASK
     assert '"status": _native_exc.code.value' in ASK
     assert '"error": _native_exc.as_dict(include_technical=True)' in ASK
+    assert '_first_native_exc.code.value == "TIMEOUT"' in ASK
+    assert '"count": 1' in ASK
 
 
 def test_paid_web_search_is_separate_external_research_packet():

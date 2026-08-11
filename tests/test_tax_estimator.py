@@ -7,14 +7,39 @@
 # (순수 함수 — DB 무관)
 # ══════════════════════════════════════════════════════════════════════
 
+import sqlite3
+
 from analyzers.tax_estimator import (
-    build_tax_estimate, STATUS_COMPLETE, STATUS_PARTIAL, STATUS_UNAVAILABLE,
+    build_tax_estimate, preview_hypothetical_sale,
+    STATUS_COMPLETE, STATUS_PARTIAL, STATUS_UNAVAILABLE,
 )
 
 
 def _t(i, d, act, tk, qty, amt=None, gid=None, leg=None):
     return {"id": i, "date": d, "action": act, "ticker": tk,
             "quantity": qty, "amount_krw": amt, "trade_group_id": gid, "leg_type": leg}
+
+
+def test_hypothetical_sale_preview_is_read_only_and_fifo_based():
+    con = sqlite3.connect(":memory:")
+    con.execute(
+        "CREATE TABLE trades (date TEXT, action TEXT, ticker TEXT, quantity REAL, "
+        "price REAL, amount_krw REAL, trade_group_id TEXT, leg_type TEXT)")
+    con.execute(
+        "INSERT INTO trades VALUES (?,?,?,?,?,?,?,?)",
+        ("2026-01-05", "BUY", "QLD", 10, 100, 1_300_000, "g1", "ASSET"),
+    )
+    before_count = con.execute("SELECT COUNT(*) FROM trades").fetchone()[0]
+    preview = preview_hypothetical_sale(
+        ticker="QLD", quantity=2, price_usd=150, fx_rate=1300,
+        trade_date="2026-08-11", con=con)
+    after_count = con.execute("SELECT COUNT(*) FROM trades").fetchone()[0]
+    assert before_count == after_count == 1
+    assert preview["status"] == "COMPLETE"
+    assert preview["annual_estimate_after_status"] == STATUS_COMPLETE
+    assert preview["realized_gain_usd"] == 100.0
+    assert preview["realized_gain_krw"] == 130_000
+    assert preview["estimated_incremental_tax_krw"] == 0
 
 
 # ── 깨끗한 경우 → COMPLETE + 확실분 정확 ────────────────────────

@@ -26,6 +26,12 @@ def test_audit_persists_only_allowlisted_metadata(tmp_path):
             "auth_mode": "subscription_native", "status": "COMPLETED",
             "usage": {"input_tokens": 10, "secret_note": "do not store"},
             "technical_detail": "C:/private/path",
+            "retry": {
+                "count": 1, "initial_error_code": "TIMEOUT",
+                "initial_context_characters": 12000,
+                "retry_context_characters": 1800,
+                "retry_envelope_id": "ce_secret_not_allowlisted",
+            },
         },
         guarded_response=GuardedResponse("답변 원문", True, False, False, "PASSED"),
         evaluation={"status": "PASS"},
@@ -37,7 +43,12 @@ def test_audit_persists_only_allowlisted_metadata(tmp_path):
     assert "답변 원문" not in raw
     assert "private/path" not in raw
     assert "secret_note" not in raw
+    assert "ce_secret_not_allowlisted" not in raw
     assert record["usage"] == {"input_tokens": 10}
+    assert record["provider"]["retry_count"] == 1
+    assert record["provider"]["initial_error_code"] == "TIMEOUT"
+    assert record["provider"]["initial_context_characters"] == 12000
+    assert record["provider"]["retry_context_characters"] == 1800
 
     path = tmp_path / "audit.jsonl"
     append_advisor_audit(record, path)

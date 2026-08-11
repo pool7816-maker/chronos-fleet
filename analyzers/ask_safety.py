@@ -56,6 +56,29 @@ def plan_markdown(plan: dict) -> str:
             f"부족 ${plan.get('cash_shortfall_usd')}",
             f"- 선택지: {', '.join(plan.get('funding_options') or [])}",
         ])
+    if plan.get("kind") == "PAIRED_REBALANCE" and plan.get("orders"):
+        lines.extend([
+            f"- 1차: {plan.get('source_ticker')} **{plan.get('sell_quantity')}주 매도** "
+            f"· ${plan.get('sell_notional_usd')} · 수수료 ${plan.get('sell_commission_usd')}",
+            f"- 2차: {plan.get('destination_ticker')} **{plan.get('buy_quantity')}주 매수** "
+            f"· ${plan.get('buy_notional_usd')} · 수수료 ${plan.get('buy_commission_usd')}",
+            f"- 비중: {plan.get('source_ticker')} "
+            f"{plan.get('source_weight_before_pct')}% → {plan.get('source_weight_after_pct')}% / "
+            f"{plan.get('destination_ticker')} "
+            f"{plan.get('destination_weight_before_pct')}% → "
+            f"{plan.get('destination_weight_after_pct')}%",
+            f"- 즉시 수수료 ${plan.get('immediate_commission_usd')} · "
+            f"향후 조건부 재매도까지 현재가 가정 ${plan.get('estimated_three_leg_commission_usd')}",
+            f"- 전환 정렬: `{((plan.get('policy_assessment') or {}).get('overall_transition_alignment') or 'REVIEW')}`",
+        ])
+        tax = plan.get("tax_preview") or {}
+        if tax:
+            lines.append(
+                f"- 가상 세금: `{tax.get('status')}` · 원화 실현손익 "
+                f"{tax.get('realized_gain_krw') if tax.get('realized_gain_krw') is not None else '확인 필요'}원 · "
+                f"추가 예상세액 {tax.get('estimated_incremental_tax_krw') if tax.get('estimated_incremental_tax_krw') is not None else '확인 필요'}원")
+        if plan.get("settlement_confirmation_required"):
+            lines.append("- 매도대금 재사용 가능 시점은 주문 직전 브로커 결제 규칙을 확인해야 합니다.")
     orders = plan.get("orders") or []
     if plan.get("kind") == "CONTRIBUTION" and orders:
         lines.append("- 계산 주문:")

@@ -114,6 +114,10 @@
 - ❌ worktree 삭제 전 머지 확인 누락
 
 ### 최근 히스토리 참고
+- Phase 50 — ASK `PAIRED_REBALANCE` 다중 매매 해석, 목표비중 정수 매도·매도금
+  정수 매수·수수료·FIFO 세금·사후비중·생산/목적지 정렬 계산. 주문형 Codex 축약
+  문맥과 동일 패킷 TIMEOUT 1회 자동 복구, 실제 전송 크기·재시도 감사. 자동 주문·
+  API fallback·adaptive 권한 변경 없음 (2026-08-11)
 - Phase 49 — `adaptive_growth_v1` 결정론적 그림자 실행 엔진: 상태·4분면 밴드,
   신규자금, Hard Cap 지속성·매도금, 위성 2/5%, QQQM→QLD MDD 사다리, 모멘텀
   증거 관문, ASK 질문별 목적지 모의판정과 위험헌법 의미 모드. 실제 주문은

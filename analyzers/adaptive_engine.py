@@ -612,6 +612,7 @@ def plan_question_shadow(
     market_state: str,
     economic_quadrant: str | None = None,
     qld_effective_cap_pct: float | None = None,
+    execution_plan: Mapping | None = None,
 ) -> dict:
     """ASK 주문·적립 질문에 목적지 전략의 별도 모의판정을 붙인다.
 
@@ -641,6 +642,47 @@ def plan_question_shadow(
         return {
             **base, "state": "BLOCKED_DATA",
             "reason": data_quality.get("label") or "행동 데이터가 준비되지 않아 신전략 매수를 보류",
+        }
+    if kind == "PAIRED_REBALANCE":
+        source = str(parsed_intent.get("source_ticker") or "").upper()
+        destination = str(parsed_intent.get("destination_ticker") or "").upper()
+        plan = dict(execution_plan or {})
+        legacy_sleeve = ADAPTIVE_GROWTH_POLICY.get("legacy_sleeve") or {}
+        destination_blocked = (
+            destination in legacy_sleeve
+            and (legacy_sleeve.get(destination) or {}).get("new_buys") is False
+        )
+        destination_policy = (
+            (plan.get("policy_assessment") or {}).get("destination") or {})
+        return {
+            **base,
+            "state": (
+                "BLOCKED_DESTINATION_TICKER" if destination_blocked
+                else "REVIEW_REQUIRED"),
+            "reason": (
+                f"{destination} 신규매수는 adaptive 목적지 전환과 비정렬"
+                if destination_blocked else
+                "두 다리 주문은 목적지 밴드·매도금 규칙을 함께 검토해야 함"
+            ),
+            "source_ticker": source,
+            "destination_ticker": destination,
+            "legs": [
+                {
+                    "action": "SELL_TO_WEIGHT",
+                    "ticker": source,
+                    "target_weight_pct": parsed_intent.get("target_weight_pct"),
+                    "weight_after_pct": plan.get("source_weight_after_pct"),
+                    "alignment": destination_policy.get("source_leg") or "REVIEW",
+                },
+                {
+                    "action": "BUY_WITH_PROCEEDS",
+                    "ticker": destination,
+                    "weight_after_pct": plan.get("destination_weight_after_pct"),
+                    "alignment": "DIVERGENT" if destination_blocked else "REVIEW",
+                },
+            ],
+            "overall_transition_alignment": (
+                "DIVERGENT" if destination_blocked else "REVIEW"),
         }
     fx = finite_or_none(context.get("fx_rate"))
     if amount_krw is None or amount_krw <= 0 or fx is None or fx <= 0:

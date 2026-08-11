@@ -1,7 +1,7 @@
 # 크로노스 함대 — 다음 작업
 
 > 전면 정리: 2026-08-02 · 공급자 중립 AI 참모: 2026-08-10 ·
-> adaptive 그림자 실행 엔진: 2026-08-11
+> adaptive 그림자 실행 엔진·ASK 다중 매매 지연 복구: 2026-08-11
 >
 > 상세 정본: `chronos_handover_v2026.08.02.md`
 > 신전략 방법론 정본: `docs/INVESTMENT_METHODOLOGY_ADAPTIVE_GROWTH_V1.md`
@@ -102,8 +102,8 @@ P47-A/B/C/D1/D2/D3/D4와 API 명시 동의 UI를 완료했다.
   매 메시지 `크로노스:` 명시 게이트
 - 완료: Codex provider 상태·인증 경로 표시, 빈 임시 폴더·read-only·ephemeral 실행,
   구조화 응답과 도구 사용 거부, 실패 시 API silent fallback 금지
-- 완료: ContextEnvelope v2로 선택한 전체 문맥과 최근 대화를 모든 후속 질문에 재전송,
-  packet ID와 hash 결속, 누락·변조 fail-closed
+- 완료: ContextEnvelope v2의 packet ID·hash 결속과 누락·변조 fail-closed. 일반·심층
+  질문은 선택 전문, 주문형 질문은 핵심 방법론·로컬 계획의 축약 프로필을 사용
 - 완료: Codex 월정액 모델 `gpt-5.6-sol` 명시 고정, 일반 `high`, 주문·전략·전환
   질문 `max`, 적용값 화면·감사 메타데이터 표시
 - 완료: 안정 오류 코드와 사용자용 원인·영향·복구 경로, 기술 상세 분리
@@ -116,6 +116,10 @@ P47-A/B/C/D1/D2/D3/D4와 API 명시 동의 UI를 완료했다.
   ContextEnvelope를 묶고 ASK 의미 범위·packet ID·문맥 예산을 검증
 - 완료: 원문을 저장하지 않는 ASK 호출 감사 JSONL, 마지막 감사 ID 표시,
   P47-G 대표 6문항·결정론 사실 echo·불일치 응답 폐기
+- 완료: QLD 목표비중 매도금으로 CTA를 사는 유형의 `PAIRED_REBALANCE`를 정수
+  두 다리·수수료·FIFO 세금·사후비중으로 계산하고 adaptive 비정렬을 별도 차단
+- 완료: 주문형 Codex TIMEOUT 시 같은 패킷·모델·추론으로 최소 문맥 1회 자동
+  재시도, API 자동 전환 금지, 실제 전송 프로필·크기·재시도 감사 표시
 - 관찰 중: 구조화 평가 가능 실사용 30회까지 사실 일치율·provider 응답 거부율·
   guard 개입률 축적. 유료 API 자유문은 v2 adapter 전까지 비교 승격 근거에서 제외
 - 다음 1: 확정된 비용·위험 의미 모드를 운영 DB에 한 번 저장한 뒤 M1 전환안의

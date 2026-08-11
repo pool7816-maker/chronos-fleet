@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import date
 
 _EPS = 1e-9
 
@@ -346,3 +347,98 @@ def load_tax_estimate(year: int, con=None) -> TaxEstimate:
     finally:
         if own:
             con.close()
+
+
+def preview_hypothetical_sale(
+    *,
+    ticker: str,
+    quantity: float,
+    price_usd: float,
+    fx_rate: float,
+    trade_date: str | None = None,
+    con=None,
+) -> dict:
+    """현재 FIFO 원장에 가상 매도 한 건을 더해 매도별 손익·세금을 미리 본다.
+
+    실제 체결·DB 쓰기는 전혀 하지 않는다. 원화 매도대금은 질문 시점 환율을 쓴
+    조건부 추정이며 증권사 양도소득 자료가 최종 권위다.
+    """
+    from config import TAX_DEDUCTION, TAX_RATE
+    from database import get_connection
+    from analyzers.position_checkpoint import load_checkpoints
+
+    tk = str(ticker or "").upper()
+    qty = float(quantity or 0.0)
+    px = float(price_usd or 0.0)
+    fx = float(fx_rate or 0.0)
+    as_of = str(trade_date or date.today().isoformat())[:10]
+    if not tk or qty <= _EPS or px <= 0 or fx <= 0:
+        return {
+            "status": "UNAVAILABLE",
+            "reason": "유효한 종목·수량·가격·환율 필요",
+        }
+    own = con is None
+    if own:
+        con = get_connection()
+    try:
+        trades = load_trades_for_tax(con=con)
+        checkpoints = load_checkpoints(con=con)
+    finally:
+        if own:
+            con.close()
+    year = int(as_of[:4])
+    before = build_tax_estimate(year, trades, checkpoints=checkpoints)
+    synthetic_id = max(
+        (int(row.get("id") or 0) for row in trades), default=0) + 1
+    proceeds_krw = qty * px * fx
+    hypothetical = {
+        "id": synthetic_id,
+        "date": as_of,
+        "action": "SELL",
+        "ticker": tk,
+        "quantity": qty,
+        "price": px,
+        "amount_krw": proceeds_krw,
+        "trade_group_id": "ASK_HYPOTHETICAL_NOT_SAVED",
+        "leg_type": "ASSET",
+    }
+    after = build_tax_estimate(
+        year, [*trades, hypothetical], checkpoints=checkpoints)
+    sale = next(
+        (item for item in after.sale_details if item.trade_id == synthetic_id), None)
+    if sale is None:
+        return {
+            "status": "UNAVAILABLE",
+            "reason": "가상 매도 FIFO 상세를 만들지 못함",
+        }
+    exact_annual = before.status == STATUS_COMPLETE and after.status == STATUS_COMPLETE
+    incremental_tax = None
+    if exact_annual:
+        before_tax = max(0.0, before.known_gain_krw - float(TAX_DEDUCTION)) * float(TAX_RATE)
+        after_tax = max(0.0, after.known_gain_krw - float(TAX_DEDUCTION)) * float(TAX_RATE)
+        incremental_tax = after_tax - before_tax
+    return {
+        "status": sale.status,
+        "reason": sale.reason,
+        "ticker": tk,
+        "quantity": round(qty, 6),
+        "trade_date": as_of,
+        "price_usd": round(px, 4),
+        "fx_rate_assumption": round(fx, 4),
+        "gross_proceeds_usd": round(qty * px, 2),
+        "gross_proceeds_krw": round(proceeds_krw),
+        "realized_gain_usd": (
+            round(sale.realized_usd, 2) if sale.realized_usd is not None else None),
+        "realized_gain_krw": (
+            round(sale.realized_krw) if sale.realized_krw is not None else None),
+        "known_gain_krw": round(sale.known_gain_krw),
+        "unresolved_proceeds_krw": round(sale.unresolved_proceeds_krw),
+        "annual_estimate_before_status": before.status,
+        "annual_estimate_after_status": after.status,
+        "estimated_incremental_tax_krw": (
+            round(incremental_tax) if incremental_tax is not None else None),
+        "tax_rate": float(TAX_RATE),
+        "deduction_krw": float(TAX_DEDUCTION),
+        "authority": "INTERNAL_ESTIMATE_BROKER_FINAL",
+        "saved": False,
+    }

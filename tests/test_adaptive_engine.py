@@ -271,6 +271,33 @@ def test_question_shadow_enforces_satellite_caps():
     assert result["limits"]["classification"] == "SATELLITE"
 
 
+def test_question_shadow_blocks_paired_buy_into_legacy_cta():
+    result = plan_question_shadow(
+        intent={
+            "kind": "PAIRED_REBALANCE", "source_ticker": "QLD",
+            "destination_ticker": "CTA", "target_weight_pct": 25.0,
+        },
+        execution_plan={
+            "source_weight_after_pct": 24.9,
+            "destination_weight_after_pct": 12.0,
+            "policy_assessment": {
+                "destination": {"source_leg": "ALIGNED"},
+            },
+        },
+        planning_context={
+            "actions_usable": True,
+            "data_quality": {"level": "ok"},
+            "market_values": _values(),
+        },
+        market_state="Green",
+    )
+    assert result["state"] == "BLOCKED_DESTINATION_TICKER"
+    assert result["orders_enabled"] is False
+    assert result["overall_transition_alignment"] == "DIVERGENT"
+    assert result["legs"][0]["alignment"] == "ALIGNED"
+    assert result["legs"][1]["alignment"] == "DIVERGENT"
+
+
 def test_completed_month_policy_snapshots_drive_hard_cap_streak(temp_db, monkeypatch):
     from analyzers.policy_adapter import build_shadow_policy_snapshot
     import database

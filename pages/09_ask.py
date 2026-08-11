@@ -45,6 +45,7 @@ from analyzers.execution_planner import (
     parse_trade_intent as _parse_trade_intent,
     plan_contribution_for_policy as _plan_contribution,
     plan_order_for_policy as _plan_order,
+    plan_paired_rebalance as _plan_paired_rebalance,
 )
 from analyzers.user_constraints import load_effective_user_constraints as _load_user_constraints
 from config import ORDER_PLANNER as _ORDER_PLANNER
@@ -57,6 +58,13 @@ from advisor.audit import (
 )
 from advisor.context_envelope import (
     build_context_envelope as _build_context_envelope,
+)
+from advisor.context_profiles import (
+    RETRY_CONTEXT_PROFILE as _RETRY_CONTEXT_PROFILE,
+    TRADE_CONTEXT_PROFILE as _TRADE_CONTEXT_PROFILE,
+    build_retry_context as _build_retry_context,
+    build_trade_decision_context as _build_trade_decision_context,
+    select_context_profile as _select_context_profile,
 )
 from advisor.contracts import (
     AdvisorRequest as _AdvisorRequest,
@@ -1134,6 +1142,8 @@ if "ask_provider_meta" not in st.session_state:
     st.session_state.ask_provider_meta = {}
 if "ask_last_audit" not in st.session_state:
     st.session_state.ask_last_audit = {}
+if "ask_last_sent_context" not in st.session_state:
+    st.session_state.ask_last_sent_context = None
 
 # 공급자 상태는 인증 내용을 읽지 않고 각 공식 실행 경로의 상태만 확인한다.
 _codex_status = _probe_codex_subscription()
@@ -1190,8 +1200,8 @@ with ctrl_col1:
         st.caption(
             f"모델 `{_CODEX_SUBSCRIPTION_MODEL}` 고정 · 일반 질문 "
             f"`{_CODEX_REASONING_DEFAULT}` · 주문·전략 질문 "
-            f"`{_CODEX_REASONING_HIGH_STAKES}`. 질문마다 DecisionPacket과 선택한 "
-            "전체 컨텍스트를 빈 임시 세션으로 보내므로 다른 Codex 작업·채팅과 섞이지 않습니다."
+            f"`{_CODEX_REASONING_HIGH_STAKES}`. 질문마다 DecisionPacket과 질문형태별 "
+            "문맥 프로필을 빈 임시 세션으로 보내므로 다른 Codex 작업·채팅과 섞이지 않습니다."
         )
 with ctrl_col2:
     st.write("**컨텍스트 자동 주입**")
@@ -1211,13 +1221,19 @@ with ctrl_col2:
         use_fleet = st.checkbox("☑ 함대", value=True, key="ask_ctx_fleet",
                                   help="portfolio_daily_state 최신")
     with sub_c4:
-        use_trades = st.checkbox("☑ 매매", value=True, key="ask_ctx_trades",
+        use_trades = st.checkbox("☑ 매매", value=False, key="ask_ctx_trades",
                                    help="trades 실체결 최근 N건 (현금 원장·"
                                         "자동 동기화 제외, 배당 표기 — 펼침에서 "
                                         "N 조절)")
     with sub_c3:
-        use_journal = st.checkbox("☑ 일지", value=True, key="ask_ctx_journal",
+        use_journal = st.checkbox("☑ 일지", value=False, key="ask_ctx_journal",
                                     help="G드라이브 일지 종류 (펼침에서 세부 선택)")
+    deep_context = st.checkbox(
+        "🧠 원문 심층 모드 (느림)", value=False, key="ask_deep_context",
+        help=("매매·적립 질문도 선택한 일지·전체 거래·임계표를 그대로 보냅니다. "
+              "기본 OFF에서는 DecisionPacket과 관련 방법론만 보내 타임아웃과 "
+              "구전략 혼입을 줄입니다."),
+    )
 with ctrl_col3:
     if st.button("🗑️ 초기화", use_container_width=True,
                   help="대화 + 컨텍스트 캐시 모두 초기화"):
@@ -1233,6 +1249,7 @@ with ctrl_col3:
         st.session_state.ask_context_envelope_error = None
         st.session_state.ask_provider_meta = {}
         st.session_state.ask_last_audit = {}
+        st.session_state.ask_last_sent_context = None
         st.rerun()
 
 # ── 응답 설정 (추론 강도·모드·최대 토큰) — v2026.07.19 (Responses API 정합) ──
@@ -1542,6 +1559,32 @@ if user_q:
                     limit_price_usd=_intent.get("limit_price_usd"),
                     cost_overrides=_planner_cost_overrides,
                 )
+            elif _intent.get("kind") == "PAIRED_REBALANCE":
+                _plan = _plan_paired_rebalance(
+                    _planning_ctx,
+                    source_ticker=_intent["source_ticker"],
+                    source_target_weight_pct=_intent["target_weight_pct"],
+                    destination_ticker=_intent["destination_ticker"],
+                    conditional_exit=bool(_intent.get("conditional_exit")),
+                    cost_overrides=_planner_cost_overrides,
+                )
+                if _plan.get("sell_quantity"):
+                    try:
+                        from analyzers.tax_estimator import (
+                            preview_hypothetical_sale as _preview_hypothetical_sale,
+                        )
+                        _plan["tax_preview"] = _preview_hypothetical_sale(
+                            ticker=_intent["source_ticker"],
+                            quantity=_plan["sell_quantity"],
+                            price_usd=_plan["sell_price_usd"],
+                            fx_rate=_planning_ctx.get("fx_rate"),
+                            trade_date=date.today().isoformat(),
+                        )
+                    except Exception as _tax_exc:
+                        _plan["tax_preview"] = {
+                            "status": "UNAVAILABLE",
+                            "reason": f"가상 세금 계산 실패: {type(_tax_exc).__name__}",
+                        }
             if _plan:
                 _plan_context = _plan_for_ai(_plan)
                 api_user_msg += "\n\n" + _plan_context
@@ -1577,25 +1620,52 @@ if user_q:
             f"{type(_packet_exc).__name__}: {_packet_exc}"
         )
 
-    # Codex는 매 질문마다 새 임시 세션이다. 따라서 선택된 장문 문맥 전문과 최근
-    # 대화를 ContextEnvelope v2로 다시 묶어야 후속 질문도 첫 질문과 동등하다.
+    # Codex는 매 질문마다 새 임시 세션이다. 주문·적립은 DecisionPacket과 관련
+    # 방법론만 보내고, 일반 질문 또는 명시한 심층 모드만 선택 원문을 전송한다.
     _codex_effort = _select_codex_reasoning_effort(user_q, _intent)
     if st.session_state.ask_decision_packet:
         try:
+            _codex_context_profile = _select_context_profile(
+                _intent, deep_context=bool(deep_context))
+            _codex_selected_context = (
+                st.session_state.ask_ctx_cached or "(컨텍스트 비활성)")
+            _codex_context_meta = dict(st.session_state.get("ask_ctx_meta") or {})
+            if _codex_context_profile == _TRADE_CONTEXT_PROFILE:
+                _digest_path = Path(__file__).resolve().parents[1] / "docs" / "METHODOLOGY_DIGEST.md"
+                _digest_text = _digest_path.read_text(encoding="utf-8")
+                _codex_selected_context, _compact_meta = _build_trade_decision_context(
+                    methodology_digest=_digest_text,
+                    intent=_intent,
+                    execution_plan=_plan,
+                    built_at=_now.isoformat(timespec="seconds"),
+                    fingerprint=_fingerprint,
+                    refresh_reason=_refresh_reason,
+                )
+                _codex_context_meta = {**_codex_context_meta, **_compact_meta}
             st.session_state.ask_context_envelope = _build_context_envelope(
-                selected_context=st.session_state.ask_ctx_cached or "(컨텍스트 비활성)",
-                context_meta=st.session_state.get("ask_ctx_meta") or {},
+                selected_context=_codex_selected_context,
+                context_meta=_codex_context_meta,
                 visible_messages=st.session_state.ask_messages,
                 current_question=user_q,
                 packet_identity=(
                     st.session_state.ask_decision_packet.get("identity") or {}
                 ),
                 built_at=_now.isoformat(timespec="seconds"),
+                context_profile=_codex_context_profile,
             )
+            st.session_state.ask_last_sent_context = _codex_selected_context
             st.session_state.ask_context_envelope_error = None
             st.session_state.ask_ctx_meta["context_envelope"] = (
                 st.session_state.ask_context_envelope.get("identity") or {}
             )
+            st.session_state.ask_ctx_meta["codex_context_profile"] = (
+                _codex_context_profile)
+            st.session_state.ask_ctx_meta["codex_context_characters"] = len(
+                _codex_selected_context)
+            st.session_state.ask_ctx_meta["codex_sections"] = (
+                _codex_context_meta.get("sections") or [])
+            st.session_state.ask_ctx_meta["codex_profile_exclusions"] = (
+                _codex_context_meta.get("profile_exclusions") or [])
         except Exception as _envelope_exc:
             st.session_state.ask_context_envelope = None
             st.session_state.ask_context_envelope_error = (
@@ -1705,6 +1775,8 @@ if user_q:
                     )
                 else:
                     _packet_identity = st.session_state.ask_decision_packet["identity"]
+                    _native_timeout = (
+                        180 if _codex_context_profile == _TRADE_CONTEXT_PROFILE else 300)
                     _request = _AdvisorRequest(
                         request_id=(
                             f"{_packet_identity['packet_id']}_"
@@ -1713,14 +1785,76 @@ if user_q:
                         packet=st.session_state.ask_decision_packet,
                         user_prompt=_native_turn_prompt,
                         response_schema=_advisor_response_schema(),
-                        timeout_seconds=300,
+                        timeout_seconds=_native_timeout,
                         context_envelope=st.session_state.ask_context_envelope,
                         model=_CODEX_SUBSCRIPTION_MODEL,
                         reasoning_effort=_codex_effort,
                     )
+                    _retry_meta = {"attempted": False, "count": 0}
                     try:
                         with st.spinner("🤖 Codex 월정액 경로로 분석 중..."):
-                            _native_response = _codex_subscription_provider().invoke(_request)
+                            try:
+                                _native_response = _codex_subscription_provider().invoke(_request)
+                            except _CodexSubscriptionError as _first_native_exc:
+                                if not (
+                                    _first_native_exc.code.value == "TIMEOUT"
+                                    and _codex_context_profile == _TRADE_CONTEXT_PROFILE
+                                ):
+                                    raise
+                                _retry_text, _retry_context_meta = _build_retry_context(
+                                    packet_id=_packet_identity["packet_id"],
+                                    execution_plan=_plan,
+                                )
+                                _retry_context_meta.update({
+                                    "built_at": _now.isoformat(timespec="seconds"),
+                                    "fingerprint": _fingerprint,
+                                })
+                                _retry_envelope = _build_context_envelope(
+                                    selected_context=_retry_text,
+                                    context_meta=_retry_context_meta,
+                                    visible_messages=[],
+                                    current_question=user_q,
+                                    packet_identity=_packet_identity,
+                                    built_at=datetime.now().astimezone().isoformat(
+                                        timespec="seconds"),
+                                    context_profile=_RETRY_CONTEXT_PROFILE,
+                                )
+                                _retry_request = _AdvisorRequest(
+                                    request_id=_request.request_id + "_retry1",
+                                    packet=_request.packet,
+                                    user_prompt=_request.user_prompt,
+                                    response_schema=_request.response_schema,
+                                    timeout_seconds=120,
+                                    context_envelope=_retry_envelope,
+                                    model=_request.model,
+                                    reasoning_effort=_request.reasoning_effort,
+                                )
+                                _retry_meta = {
+                                    "attempted": True,
+                                    "count": 1,
+                                    "initial_error_code": "TIMEOUT",
+                                    "initial_context_characters": (
+                                        st.session_state.ask_context_envelope.get(
+                                            "selected_context", {}).get("characters")),
+                                    "retry_context_characters": len(_retry_text),
+                                    "retry_envelope_id": (
+                                        (_retry_envelope.get("identity") or {}).get(
+                                            "envelope_id")),
+                                }
+                                st.session_state.ask_context_envelope = _retry_envelope
+                                st.session_state.ask_last_sent_context = _retry_text
+                                st.session_state.ask_ctx_meta["context_envelope"] = (
+                                    _retry_envelope.get("identity") or {})
+                                st.session_state.ask_ctx_meta["codex_context_profile"] = (
+                                    _RETRY_CONTEXT_PROFILE)
+                                st.session_state.ask_ctx_meta["codex_context_characters"] = len(
+                                    _retry_text)
+                                st.session_state.ask_ctx_meta["codex_sections"] = (
+                                    _retry_context_meta.get("sections") or [])
+                                st.session_state.ask_ctx_meta["codex_profile_exclusions"] = (
+                                    _retry_context_meta.get("profile_exclusions") or [])
+                                _native_response = _codex_subscription_provider().invoke(
+                                    _retry_request)
                         _guarded = _finalize_provider_reply(
                             _native_response.text,
                             _planning_ctx,
@@ -1744,6 +1878,7 @@ if user_q:
                                 or {}
                             ),
                             "evaluation": _response_evaluation,
+                            "retry": _retry_meta,
                         }
                         st.session_state.ask_ctx_meta["decision_packet_mode"] = (
                             "SENT_CODEX_SUBSCRIPTION"
@@ -1752,7 +1887,9 @@ if user_q:
                         _provider_reply = (
                             "Codex 월정액 경로가 안전하게 완료되지 않아 답변을 폐기했습니다. "
                             "유료 API로 자동 전환하지 않았습니다.\n\n"
-                            f"{_native_exc.user_markdown()}"
+                            + ("같은 DecisionPacket의 자동 축약 재시도도 완료되지 않았습니다.\n\n"
+                               if _retry_meta.get("attempted") else "")
+                            + f"{_native_exc.user_markdown()}"
                         )
                         _guarded = _finalize_provider_reply(
                             _provider_reply, _planning_ctx, _plan, provider_called=False)
@@ -1764,6 +1901,7 @@ if user_q:
                             "packet_mode": "SENT_BUT_RESPONSE_REJECTED",
                             "error": _native_exc.as_dict(include_technical=True),
                             "reasoning_effort": _codex_effort,
+                            "retry": _retry_meta,
                         }
                         if _native_exc.code.value == "FACT_MISMATCH":
                             _response_evaluation = {
@@ -1929,13 +2067,18 @@ if st.session_state.ask_messages:
     with btn_c2:
         n_user = sum(1 for m in st.session_state.ask_messages if m["role"] == "user")
         n_ai   = sum(1 for m in st.session_state.ask_messages if m["role"] == "assistant")
-        ctx_size = len(st.session_state.ask_ctx_cached or "")
+        _actual_context = (
+            st.session_state.get("ask_last_sent_context")
+            or st.session_state.ask_ctx_cached or "")
+        ctx_size = len(_actual_context)
         _meta = st.session_state.get("ask_ctx_meta") or {}
+        _context_profile = str(
+            _meta.get("codex_context_profile") or "ask_selected_full_v1")
         st.caption(
             f"💬 대화: 사령관 {n_user}회 / AI {n_ai}회 | "
-            f"컨텍스트: {ctx_size:,} 자 (Codex에는 질문마다 재전송) | "
-            f"일지 {len(_meta.get('journal_sources') or [])}건 · "
-            f"매매 {len(_meta.get('trade_records') or [])}건 주입"
+            f"마지막 실제 전송 문맥: {ctx_size:,} 자 · `{_context_profile}` | "
+            f"원문 선택 일지 {len(_meta.get('journal_sources') or [])}건 · "
+            f"매매 {len(_meta.get('trade_records') or [])}건"
         )
         _packet_identity = (
             (st.session_state.get("ask_decision_packet") or {}).get("identity") or {}
@@ -1961,7 +2104,7 @@ if st.session_state.ask_messages:
                 st.caption(
                     "📦 ContextEnvelope v2 · "
                     f"`{_envelope_identity.get('envelope_id')}` · "
-                    "선택 컨텍스트 전문 + 최근 대화 6개 · 패킷과 해시 결속"
+                    f"`{_context_profile}` · 패킷과 해시 결속"
                 )
         elif st.session_state.get("ask_decision_packet_error"):
             st.warning(
@@ -1984,6 +2127,14 @@ if st.session_state.ask_messages:
                     f"`{_research_identity.get('packet_id') or '—'}` · "
                     f"DecisionPacket `{_research_identity.get('decision_packet_id') or '—'}`와 "
                     "분리 결속"
+                )
+            _retry = _provider_meta.get("retry") or {}
+            if _retry.get("attempted"):
+                st.caption(
+                    "⏱️ 자동 복구 · 최초 TIMEOUT 뒤 같은 DecisionPacket으로 "
+                    f"최소 문맥 1회 재시도 · "
+                    f"{int(_retry.get('initial_context_characters') or 0):,}자 → "
+                    f"{int(_retry.get('retry_context_characters') or 0):,}자"
                 )
             _provider_error = _provider_meta.get("error") or {}
             if _provider_error:
@@ -2009,34 +2160,47 @@ if st.session_state.ask_messages:
     # ── (v2026.07.12) 이 대화에 실제 주입된 컨텍스트 전체 가시화 ──
     _meta = st.session_state.get("ask_ctx_meta") or {}
     if _meta.get("sections"):
-        with st.expander("📄 이 대화에 주입된 컨텍스트 상세 (현재 캐시·매 질문 재전송)",
+        with st.expander("📄 마지막 실제 전송 문맥 상세",
                           expanded=False):
-            st.markdown("**섹션 구성 (주입 순서)**")
-            st.dataframe(_meta["sections"], hide_index=True, width="stretch")
+            _actual_sections = _meta.get("codex_sections") or _meta["sections"]
+            _actual_context = (
+                st.session_state.get("ask_last_sent_context")
+                or st.session_state.ask_ctx_cached or "")
+            st.markdown(
+                f"**문맥 프로필:** `{_meta.get('codex_context_profile') or 'ask_selected_full_v1'}`"
+            )
+            st.markdown("**섹션 구성 (실제 전송 순서)**")
+            st.dataframe(_actual_sections, hide_index=True, width="stretch")
+            _excluded = _meta.get("codex_profile_exclusions") or []
+            if _excluded:
+                st.caption("축약 프로필 제외 항목: " + ", ".join(_excluded))
+            _profile_excludes_raw = bool(_excluded)
             _js = _meta.get("journal_sources") or []
-            if _js:
+            if _js and not _profile_excludes_raw:
                 st.markdown(f"**📚 일지 출처 ({len(_js)}건)**")
                 st.dataframe(_js, hide_index=True, width="stretch")
             _tr = _meta.get("trade_records") or []
-            if _tr:
+            if _tr and not _profile_excludes_raw:
                 st.markdown(f"**🧾 매매 기록 ({len(_tr)}건)**")
                 st.dataframe(_tr, hide_index=True, width="stretch")
             _bd = _meta.get("budget_dropped") or []
-            if _bd:
+            if _bd and not _profile_excludes_raw:
                 st.markdown(f"**✂️ 예산 감축으로 제외된 일지 ({len(_bd)}건)** — "
                             f"총예산 {_CTX_BUDGET_CHARS:,}자 초과분, 오래된 순")
                 st.dataframe(_bd, hide_index=True, width="stretch")
             st.markdown("**전문 — AI 가 받은 그대로**")
             st.text_area("주입 컨텍스트 전문",
-                         st.session_state.ask_ctx_cached or "",
+                         _actual_context,
                          height=360, disabled=True,
                          label_visibility="collapsed")
             st.download_button(
                 "📥 컨텍스트 전문 다운로드 (.txt)",
-                data=st.session_state.ask_ctx_cached or "",
+                data=_actual_context,
                 file_name=f"ask_context_{date.today().isoformat()}.txt",
                 mime="text/plain")
-            st.caption("새 일지/매매/옵션 변경 반영은 🗑️ 초기화 후 다음 첫 질문부터.")
+            st.caption(
+                "주문형 질문은 원문 심층 모드를 켜지 않는 한 오래된 일지·전체 거래내역을 "
+                "제외하고 DecisionPacket과 핵심 방법론만 보냅니다.")
 
 # ── 빈 상태 안내 ──
 if not st.session_state.ask_messages:

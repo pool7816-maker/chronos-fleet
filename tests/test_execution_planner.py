@@ -3,6 +3,7 @@ from analyzers.execution_planner import (
     parse_trade_intent,
     plan_contribution,
     plan_order,
+    plan_paired_rebalance,
 )
 
 
@@ -57,6 +58,71 @@ def test_parse_korean_amounts_and_intent():
     out = parse_trade_intent("월 적립금 100만원 어떻게 넣을까?")
     assert out["kind"] == "CONTRIBUTION"
     assert out["funding_source"] == "NEW_CONTRIBUTION"
+
+
+def test_parse_paired_rebalance_with_target_and_conditional_exit():
+    out = parse_trade_intent(
+        "현재 QLD 비중을 25%까지 줄이고, 그 매도금으로 CTA를 추가 매수해 "
+        "평단을 낮춘 뒤 반등하면 CTA를 빨리 정리하려고 해.")
+    assert out["kind"] == "PAIRED_REBALANCE"
+    assert out["action"] == "SELL_BUY"
+    assert out["source_ticker"] == "QLD"
+    assert out["destination_ticker"] == "CTA"
+    assert out["target_weight_pct"] == 25.0
+    assert out["funding_source"] == "PAIRED_SELL"
+    assert out["conditional_exit"] is True
+    assert out["confidence"] == "high"
+    shorthand = parse_trade_intent(
+        "QLD 비중 25퍼까지 줄이고 팔아서 CTA 추가 매수 후 반등하면 정리")
+    assert shorthand["kind"] == "PAIRED_REBALANCE"
+    assert shorthand["target_weight_pct"] == 25.0
+
+
+def test_paired_rebalance_respects_target_and_flags_transition_conflict():
+    ctx = _context(
+        market_state="Green",
+        market_values={
+            "QLD": 3000.0, "RSSB": 1500.0, "KMLM": 1000.0,
+            "CTA": 800.0, "SGOV": 2700.0,
+        },
+    )
+    out = plan_paired_rebalance(
+        ctx, source_ticker="QLD", source_target_weight_pct=25.0,
+        destination_ticker="CTA", conditional_exit=True,
+        cost_overrides=_costs(),
+    )
+    assert out["state"] == "REVIEW_REQUIRED_TRANSITION_CONFLICT"
+    assert [leg["action"] for leg in out["orders"]] == ["SELL", "BUY"]
+    assert all(isinstance(leg["quantity"], int) for leg in out["orders"])
+    assert out["source_weight_after_pct"] <= 25.0
+    assert out["destination_weight_after_pct"] > out["destination_weight_before_pct"]
+    assert out["estimated_three_leg_commission_usd"] > out["immediate_commission_usd"]
+    assert out["policy_assessment"]["overall_transition_alignment"] == "DIVERGENT"
+    assert out["executable"] is False
+
+
+def test_paired_rebalance_blocked_data_emits_no_orders():
+    ctx = _context(data_quality={"level": "blocked", "label": "stale"})
+    out = plan_paired_rebalance(
+        ctx, source_ticker="QLD", source_target_weight_pct=20.0,
+        destination_ticker="CTA", cost_overrides=_costs())
+    assert out["state"] == "BLOCKED_DATA"
+    assert out["orders"] == []
+    assert out["executable"] is False
+
+
+def test_paired_rebalance_uses_authoritative_share_count_not_mv_inference():
+    ctx = _context(
+        market_values={
+            "QLD": 3000.0, "RSSB": 1500.0, "KMLM": 1000.0,
+            "CTA": 800.0, "SGOV": 2700.0,
+        },
+        quantities={"QLD": 3.0},
+    )
+    out = plan_paired_rebalance(
+        ctx, source_ticker="QLD", source_target_weight_pct=0.0,
+        destination_ticker="CTA", cost_overrides=_costs())
+    assert out["sell_quantity"] == 3
     out = parse_trade_intent("QLD 100만원을 95달러 지정가로 새 돈으로 매수")
     assert out["limit_price_usd"] == 95.0
     assert out["funding_source"] == "NEW_CONTRIBUTION"

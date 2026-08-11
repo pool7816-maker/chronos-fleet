@@ -12,7 +12,7 @@ import re
 from datetime import datetime
 from typing import Any
 
-from config import ORDER_PLANNER, PORTFOLIO_TICKERS
+from config import ADAPTIVE_GROWTH_POLICY, ORDER_PLANNER, PORTFOLIO_TICKERS
 from numeric_utils import finite_or_none
 
 
@@ -43,17 +43,42 @@ def parse_trade_intent(text: str, known_tickers: list[str] | None = None) -> dic
     """ASK의 대표적인 한국어 주문·적립 문장을 보수적으로 구조화한다."""
     raw = str(text or "")
     upper = raw.upper()
-    tickers = known_tickers or [p["ticker"] for p in PORTFOLIO_TICKERS]
-    ticker = next(
-        (t for t in sorted(tickers, key=len, reverse=True)
-         if re.search(rf"(?<![A-Z0-9]){re.escape(t.upper())}(?![A-Z0-9])", upper)),
-        None,
-    )
+    if known_tickers is None:
+        adaptive = ADAPTIVE_GROWTH_POLICY
+        adaptive_tickers = set((adaptive.get("permanent_core") or {}).keys())
+        for state_bands in (adaptive.get("growth_by_state") or {}).values():
+            adaptive_tickers.update((state_bands or {}).keys())
+        adaptive_tickers.update((adaptive.get("legacy_sleeve") or {}).keys())
+        tickers = [p["ticker"] for p in PORTFOLIO_TICKERS]
+        tickers.extend(sorted(adaptive_tickers - set(tickers)))
+    else:
+        tickers = list(known_tickers)
+    ticker_hits: list[tuple[int, str]] = []
+    for item in sorted(set(tickers), key=len, reverse=True):
+        match = re.search(
+            rf"(?<![A-Z0-9]){re.escape(item.upper())}(?![A-Z0-9])", upper)
+        if match:
+            ticker_hits.append((match.start(), item.upper()))
+    ticker_mentions = [item for _start, item in sorted(ticker_hits)]
+    ticker = ticker_mentions[0] if ticker_mentions else None
     amount = parse_krw_amount(raw)
     contribution = bool(re.search(r"월\s*적립|적립금|적립|입금|추가\s*납입", raw))
     buy = bool(re.search(r"매수|사려고|살까|살래|사면|사고\s*싶|구매", raw))
     sell = bool(re.search(r"매도|팔려고|팔까|팔면|정리", raw))
-    if contribution:
+    target_match = re.search(
+        r"비중(?:을|은)?\s*(\d+(?:\.\d+)?)\s*(?:%|퍼센트|프로|퍼)\s*까지\s*"
+        r"(?:줄|낮|축소|매도)", raw)
+    target_weight_pct = float(target_match.group(1)) if target_match else None
+    paired_funding = bool(re.search(
+        r"매도\s*금|매도대금|판\s*돈|팔아서|팔고\s*(?:남은\s*)?(?:돈|금액)", raw))
+    paired_rebalance = bool(
+        len(ticker_mentions) >= 2
+        and target_weight_pct is not None
+        and sell and buy and paired_funding
+    )
+    if paired_rebalance:
+        kind, action = "PAIRED_REBALANCE", "SELL_BUY"
+    elif contribution:
         kind, action = "CONTRIBUTION", "BUY"
     elif ticker and (buy or sell):
         kind, action = "ORDER", ("SELL" if sell and not buy else "BUY")
@@ -62,7 +87,7 @@ def parse_trade_intent(text: str, known_tickers: list[str] | None = None) -> dic
     funding = (
         "NEW_CONTRIBUTION" if contribution or re.search(r"새\s*돈|신규\s*자금", raw)
         else "EXISTING_CASH" if re.search(r"현금으로|보유\s*현금", raw)
-        else "PAIRED_SELL" if re.search(r"짝\s*매도|팔아서", raw)
+        else "PAIRED_SELL" if paired_funding or re.search(r"짝\s*매도|팔아서", raw)
         else "UNSPECIFIED"
     )
     limit_match = re.search(
@@ -70,14 +95,29 @@ def parse_trade_intent(text: str, known_tickers: list[str] | None = None) -> dic
         raw,
         re.IGNORECASE,
     )
+    source_ticker = ticker_mentions[0] if paired_rebalance else None
+    destination_ticker = ticker_mentions[1] if paired_rebalance else None
+    conditional_exit = bool(
+        destination_ticker
+        and re.search(r"(?:반등|오르|회복).{0,20}(?:정리|매도|팔)", raw)
+    )
     return {
         "kind": kind,
         "action": action,
         "ticker": ticker,
+        "ticker_mentions": ticker_mentions,
+        "source_ticker": source_ticker,
+        "destination_ticker": destination_ticker,
+        "target_weight_pct": target_weight_pct,
+        "conditional_exit": conditional_exit,
         "amount_krw": amount,
         "funding_source": funding,
         "limit_price_usd": float(limit_match.group(1)) if limit_match else None,
-        "confidence": "high" if kind and amount and (ticker or contribution) else "low",
+        "confidence": (
+            "high" if paired_rebalance
+            else "high" if kind and amount and (ticker or contribution)
+            else "low"
+        ),
         "raw": raw,
     }
 
@@ -338,6 +378,284 @@ def plan_order(
     }
 
 
+def _distance_alignment(before_pct: float, after_pct: float,
+                        target_pct: float | None) -> str:
+    if target_pct is None:
+        return "UNASSESSED"
+    before_gap = abs(float(before_pct) - float(target_pct))
+    after_gap = abs(float(after_pct) - float(target_pct))
+    if after_gap + 1e-9 < before_gap:
+        return "ALIGNED"
+    if after_gap > before_gap + 1e-9:
+        return "DIVERGENT"
+    return "NEUTRAL"
+
+
+def plan_paired_rebalance(
+    context: dict,
+    *,
+    source_ticker: str,
+    source_target_weight_pct: float,
+    destination_ticker: str,
+    conditional_exit: bool = False,
+    cost_overrides: dict | None = None,
+) -> dict:
+    """목표비중 매도금으로 다른 자산을 사는 두 다리 가상 주문을 계산한다.
+
+    정수 수량, 두 번의 수수료, 매매 후 비중과 생산/목적지 정렬을 같은 스냅샷에서
+    계산한다. 향후 반등 매도는 가격·시점이 없으므로 주문으로 만들지 않고 현재가
+    기준 추가 회전비용만 별도 표시한다.
+    """
+    source = str(source_ticker or "").upper()
+    destination = str(destination_ticker or "").upper()
+    target = finite_or_none(source_target_weight_pct)
+    base = {
+        "kind": "PAIRED_REBALANCE",
+        "source_ticker": source,
+        "destination_ticker": destination,
+        "funding_source": "PAIRED_SELL",
+        "conditional_exit": bool(conditional_exit),
+        "orders": [],
+        "executable": False,
+        "conditional_only": True,
+    }
+    if not source or not destination or source == destination:
+        return {**base, "state": "NEEDS_INPUT",
+                "reason": "서로 다른 매도·매수 종목이 필요"}
+    if target is None or target < 0 or target >= 100:
+        return {**base, "state": "NEEDS_INPUT",
+                "reason": "0% 이상 100% 미만의 매도 후 목표비중 필요"}
+
+    sell_gate = _gate(context, "SELL", source)
+    if sell_gate:
+        return _blocked_result(sell_gate, kind="PAIRED_REBALANCE", ticker=source) | base
+    buy_gate = _gate(context, "BUY", destination)
+    if buy_gate:
+        return _blocked_result(
+            buy_gate, kind="PAIRED_REBALANCE", ticker=destination) | base
+
+    cfg = _costs(cost_overrides)
+    mvs = {str(k).upper(): float(v) for k, v in
+           (context.get("market_values") or {}).items()}
+    cash = float(context.get("cash_usd") or 0.0)
+    total_before = float(context.get("total_value_usd") or
+                         (sum(mvs.values()) + cash))
+    source_price = finite_or_none((context.get("prices") or {}).get(source))
+    destination_price = finite_or_none(
+        (context.get("prices") or {}).get(destination))
+    source_mv = float(mvs.get(source, 0.0))
+    destination_mv = float(mvs.get(destination, 0.0))
+    if total_before <= 0 or source_price is None or source_price <= 0:
+        return {**base, "state": "NEEDS_INPUT",
+                "reason": "유효한 총자산과 매도 종목 가격 필요"}
+    if destination_price is None or destination_price <= 0:
+        return {**base, "state": "NEEDS_INPUT",
+                "reason": "유효한 매수 종목 가격 필요"}
+
+    source_before_pct = source_mv / total_before * 100.0
+    destination_before_pct = destination_mv / total_before * 100.0
+    sell_gap_usd = source_mv - total_before * target / 100.0
+    if sell_gap_usd <= 1e-9:
+        return {
+            **base, "state": "NO_SELL_REQUIRED",
+            "reason": f"{source} 현재 비중이 이미 목표 {target:.2f}% 이하",
+            "source_weight_before_pct": round(source_before_pct, 4),
+            "source_target_weight_pct": round(target, 4),
+        }
+
+    authoritative_quantity = finite_or_none(
+        (context.get("quantities") or {}).get(source))
+    max_whole_holding = max(0, int(math.floor(
+        authoritative_quantity + 1e-9
+        if authoritative_quantity is not None
+        else source_mv / source_price + 1e-9)))
+    sell_qty = min(max_whole_holding,
+                   max(0, int(math.ceil(sell_gap_usd / source_price - 1e-12))))
+
+    def _simulate(quantity: int) -> dict:
+        sell_notional_value = quantity * source_price
+        sell_fee_value = _commission(sell_notional_value, cfg)
+        net_proceeds_value = max(0.0, sell_notional_value - sell_fee_value)
+        buy_quantity = _max_whole_shares(
+            net_proceeds_value, destination_price, cfg)
+        buy_notional_value = buy_quantity * destination_price
+        buy_fee_value = _commission(buy_notional_value, cfg)
+        residual_value = max(
+            0.0, net_proceeds_value - buy_notional_value - buy_fee_value)
+        simulated_mvs = dict(mvs)
+        simulated_mvs[source] = max(
+            0.0, source_mv - sell_notional_value)
+        simulated_mvs[destination] = destination_mv + buy_notional_value
+        simulated_cash = cash + residual_value
+        simulated_total = sum(simulated_mvs.values()) + simulated_cash
+        return {
+            "sell_notional": sell_notional_value,
+            "sell_fee": sell_fee_value,
+            "net_proceeds": net_proceeds_value,
+            "buy_qty": buy_quantity,
+            "buy_notional": buy_notional_value,
+            "buy_fee": buy_fee_value,
+            "residual": residual_value,
+            "post_mvs": simulated_mvs,
+            "post_cash": simulated_cash,
+            "post_total": simulated_total,
+            "source_after_pct": (
+                simulated_mvs[source] / simulated_total * 100.0
+                if simulated_total else 0.0),
+            "destination_after_pct": (
+                simulated_mvs[destination] / simulated_total * 100.0
+                if simulated_total else 0.0),
+        }
+
+    simulated = _simulate(sell_qty)
+    # 수수료로 총자산 분모가 줄면 단순 명목 계산은 지정 상한을 소폭 넘을 수 있다.
+    # 정수 주식 제약 안에서 목표비중 이하가 될 때까지 매도 수량을 보수적으로 올린다.
+    while (sell_qty < max_whole_holding
+           and simulated["source_after_pct"] > target + 1e-9):
+        sell_qty += 1
+        simulated = _simulate(sell_qty)
+
+    sell_notional = simulated["sell_notional"]
+    sell_fee = simulated["sell_fee"]
+    net_proceeds = simulated["net_proceeds"]
+    buy_qty = simulated["buy_qty"]
+    buy_notional = simulated["buy_notional"]
+    buy_fee = simulated["buy_fee"]
+    residual = simulated["residual"]
+    post_mvs = simulated["post_mvs"]
+    post_cash = simulated["post_cash"]
+    post_total = simulated["post_total"]
+    source_after_pct = simulated["source_after_pct"]
+    destination_after_pct = simulated["destination_after_pct"]
+
+    bands = context.get("bands") or {}
+    source_band = bands.get(source) or {}
+    destination_band = bands.get(destination) or {}
+    production_source_target = finite_or_none(source_band.get("target_pct"))
+    production_destination_target = finite_or_none(
+        destination_band.get("target_pct"))
+    production_destination_max = finite_or_none(destination_band.get("max_pct"))
+    production_alignment = {
+        "policy_version": ((context.get("strategy_authority") or {}).get(
+            "production_policy_version") or "legacy_v5"),
+        "source_leg": _distance_alignment(
+            source_before_pct, source_after_pct, production_source_target),
+        "destination_leg": _distance_alignment(
+            destination_before_pct, destination_after_pct,
+            production_destination_target),
+        "destination_max_pct": production_destination_max,
+    }
+    if (production_destination_max is not None
+            and destination_after_pct > production_destination_max + 1e-9):
+        production_alignment["destination_leg"] = "DIVERGENT_HARD_CAP"
+
+    adaptive = ADAPTIVE_GROWTH_POLICY
+    market_state = str(context.get("market_state") or "Green")
+    adaptive_bands = (adaptive.get("growth_by_state") or {}).get(
+        market_state, {})
+    adaptive_source_target = finite_or_none(
+        (adaptive_bands.get(source) or {}).get("target"))
+    if adaptive_source_target is not None:
+        adaptive_source_target *= 100.0
+    legacy_sleeve = adaptive.get("legacy_sleeve") or {}
+    destination_new_buys = not (
+        destination in legacy_sleeve
+        and (legacy_sleeve.get(destination) or {}).get("new_buys") is False
+    )
+    destination_rule = (
+        "BLOCKED_NEW_BUY" if not destination_new_buys else "REVIEW_BAND")
+    adaptive_destination_target = finite_or_none(
+        (adaptive_bands.get(destination) or {}).get("target"))
+    if adaptive_destination_target is not None:
+        adaptive_destination_target *= 100.0
+    destination_alignment = (
+        "DIVERGENT" if not destination_new_buys
+        else _distance_alignment(
+            destination_before_pct, destination_after_pct,
+            adaptive_destination_target)
+    )
+    destination_assessment = {
+        "policy_version": adaptive.get("policy_version"),
+        "authority": "REVIEW_ONLY",
+        "source_leg": _distance_alignment(
+            source_before_pct, source_after_pct, adaptive_source_target),
+        "destination_leg": destination_alignment,
+        "destination_rule": destination_rule,
+        "orders_enabled": False,
+    }
+
+    future_sell_fee = _commission(buy_notional, cfg) if conditional_exit else 0.0
+    immediate_fees = sell_fee + buy_fee
+    if sell_qty <= 0:
+        state, reason = "NO_WHOLE_SHARE", "목표비중까지 줄일 정수 매도 수량이 없음"
+    elif buy_qty <= 0:
+        state, reason = "NO_WHOLE_SHARE", "매도 순대금으로 매수 종목 1주를 살 수 없음"
+    elif not cfg.get("costs_configured"):
+        state, reason = "REVIEW_REQUIRED_COSTS", "증권사 비용 미확정 — 조건부 계산"
+    elif not destination_new_buys:
+        state = "REVIEW_REQUIRED_TRANSITION_CONFLICT"
+        reason = (
+            f"현행 생산 밴드상 검토 가능해도 {destination} 신규매수는 "
+            "adaptive 목적지와 비정렬")
+    else:
+        state = "REVIEW_REQUIRED"
+        reason = "두 다리 주문의 세금 로트·결제 가능 시점·사용자 승인을 재확인해야 함"
+
+    return {
+        **base,
+        "state": state,
+        "reason": reason,
+        "source_target_weight_pct": round(target, 4),
+        "source_weight_before_pct": round(source_before_pct, 4),
+        "source_weight_after_pct": round(source_after_pct, 4),
+        "destination_weight_before_pct": round(destination_before_pct, 4),
+        "destination_weight_after_pct": round(destination_after_pct, 4),
+        "sell_quantity": sell_qty,
+        "sell_price_usd": round(source_price, 4),
+        "sell_notional_usd": round(sell_notional, 2),
+        "sell_commission_usd": round(sell_fee, 2),
+        "net_sell_proceeds_usd": round(net_proceeds, 2),
+        "buy_quantity": buy_qty,
+        "buy_price_usd": round(destination_price, 4),
+        "buy_notional_usd": round(buy_notional, 2),
+        "buy_commission_usd": round(buy_fee, 2),
+        "residual_cash_usd": round(residual, 2),
+        "cash_before_usd": round(cash, 2),
+        "cash_after_usd": round(post_cash, 2),
+        "total_value_before_usd": round(total_before, 2),
+        "total_value_after_usd": round(post_total, 2),
+        "immediate_commission_usd": round(immediate_fees, 2),
+        "conditional_exit_commission_at_current_price_usd": round(
+            future_sell_fee, 2),
+        "estimated_three_leg_commission_usd": round(
+            immediate_fees + future_sell_fee, 2),
+        "fx_conversion_required": False,
+        "settlement_confirmation_required": True,
+        "tax_preview": None,
+        "orders": [
+            {
+                "leg": 1, "action": "SELL", "ticker": source,
+                "quantity": sell_qty, "price_usd": round(source_price, 4),
+                "notional_usd": round(sell_notional, 2),
+                "commission_usd": round(sell_fee, 2),
+            },
+            {
+                "leg": 2, "action": "BUY", "ticker": destination,
+                "quantity": buy_qty, "price_usd": round(destination_price, 4),
+                "notional_usd": round(buy_notional, 2),
+                "commission_usd": round(buy_fee, 2),
+            },
+        ],
+        "policy_assessment": {
+            "production": production_alignment,
+            "destination": destination_assessment,
+            "overall_transition_alignment": (
+                "DIVERGENT" if not destination_new_buys else "REVIEW"),
+        },
+        "costs_configured": bool(cfg.get("costs_configured")),
+    }
+
+
 def _allocate(
     ticker: str,
     *,
@@ -563,6 +881,11 @@ def build_planning_context(regime_result: dict) -> dict:
         for r in rows
         if r.get("ticker") and finite_or_none(r.get("current_price")) is not None
     }
+    quantities = {
+        str(r["ticker"]): float(r["shares"])
+        for r in rows
+        if r.get("ticker") and finite_or_none(r.get("shares")) is not None
+    }
     price_asof = {
         str(r["ticker"]): auth.get("price_asof") or auth.get("date")
         for r in rows if r.get("ticker")
@@ -667,6 +990,11 @@ def build_planning_context(regime_result: dict) -> dict:
         }
     return {
         "built_at": datetime.now().astimezone().isoformat(timespec="seconds"),
+        "market_state": (
+            (regime_result.get("annex_d_4tier") or {}).get("state")
+            or regime_result.get("market_state")
+            or "Green"
+        ),
         "portfolio_asof": auth.get("date"),
         "portfolio_revision": auth.get("source_revision"),
         "portfolio_status": regime_result.get("portfolio_status"),
@@ -684,6 +1012,7 @@ def build_planning_context(regime_result: dict) -> dict:
         "cash_reconciliation": cash_status,
         "total_value_usd": round(total, 2),
         "market_values": mvs,
+        "quantities": quantities,
         "prices": prices,
         "price_asof": price_asof,
         "fx_rate": fx_rate,

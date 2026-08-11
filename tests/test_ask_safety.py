@@ -5,6 +5,7 @@ from analyzers.ask_safety import (
     blocked_trade_reply,
     context_refresh_required,
     plan_for_ai,
+    plan_markdown,
 )
 
 
@@ -67,3 +68,34 @@ def test_plan_for_ai_preserves_full_funding_fields():
     assert '"required_usd": 1000' in text
     assert '"cash_shortfall_usd": 900' in text
     assert "PAIRED_SELL" in text
+
+
+def test_paired_plan_markdown_survives_provider_failure_as_local_conclusion():
+    text = plan_markdown({
+        "kind": "PAIRED_REBALANCE",
+        "state": "REVIEW_REQUIRED_TRANSITION_CONFLICT",
+        "reason": "CTA 신규매수는 adaptive 목적지와 비정렬",
+        "source_ticker": "QLD", "destination_ticker": "CTA",
+        "sell_quantity": 3, "sell_notional_usd": 450,
+        "sell_commission_usd": 0.32,
+        "buy_quantity": 10, "buy_notional_usd": 440,
+        "buy_commission_usd": 0.31,
+        "source_weight_before_pct": 26.4, "source_weight_after_pct": 24.9,
+        "destination_weight_before_pct": 7.7,
+        "destination_weight_after_pct": 8.4,
+        "immediate_commission_usd": 0.63,
+        "estimated_three_leg_commission_usd": 0.94,
+        "policy_assessment": {"overall_transition_alignment": "DIVERGENT"},
+        "tax_preview": {
+            "status": "COMPLETE", "realized_gain_krw": 120_000,
+            "estimated_incremental_tax_krw": 0,
+        },
+        "settlement_confirmation_required": True,
+        "orders": [{"action": "SELL"}, {"action": "BUY"}],
+        "conditional_only": True,
+    })
+    assert "REVIEW_REQUIRED_TRANSITION_CONFLICT" in text
+    assert "QLD **3주 매도**" in text
+    assert "CTA **10주 매수**" in text
+    assert "DIVERGENT" in text
+    assert "현재 주문 지시가 아닙니다" in text
