@@ -25,6 +25,17 @@ REPRESENTATIVE_QUESTIONS = (
 )
 
 
+def _rounded_facts(value: Any) -> Any:
+    """공급자 echo와 로컬 비교에서 이진 부동소수 노이즈를 제거한다."""
+    if isinstance(value, Mapping):
+        return {str(key): _rounded_facts(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_rounded_facts(item) for item in value]
+    if isinstance(value, float):
+        return round(value, 4)
+    return value
+
+
 @dataclass(frozen=True)
 class EvaluationResult:
     schema_version: str
@@ -48,7 +59,16 @@ def _plan_facts(plan: Mapping[str, Any] | None) -> dict | None:
         "cash_available_usd", "cash_shortfall_usd", "costs_configured",
         "conditional_only", "ticker", "action", "quantity", "price_usd",
         "notional_usd", "commission_usd", "total_cost_usd",
-        "cash_after_usd", "weight_after_pct",
+        "cash_after_usd", "weight_after_pct", "source_ticker",
+        "destination_ticker", "source_target_weight_pct",
+        "source_weight_before_pct", "source_weight_after_pct",
+        "destination_weight_before_pct", "destination_weight_after_pct",
+        "sell_quantity", "sell_price_usd", "sell_notional_usd",
+        "sell_commission_usd", "buy_quantity", "buy_price_usd",
+        "buy_notional_usd", "buy_commission_usd",
+        "immediate_commission_usd", "estimated_three_leg_commission_usd",
+        "residual_cash_usd", "portfolio_asof", "source_price_asof",
+        "destination_price_asof", "fx_asof", "settlement_confirmation_required",
     )
     result = {key: plan.get(key) for key in common_keys if key in plan}
     orders = []
@@ -56,14 +76,28 @@ def _plan_facts(plan: Mapping[str, Any] | None) -> dict | None:
         orders.append({
             key: order.get(key)
             for key in (
-                "ticker", "stage", "quantity", "price_usd", "notional_usd",
+                "ticker", "action", "leg", "stage", "quantity", "price_usd", "notional_usd",
                 "commission_usd", "total_cost_usd", "weight_after_pct",
             )
             if key in order
         })
     if orders:
         result["orders"] = orders
-    return normalize_json_value(result)
+    if plan.get("policy_assessment") is not None:
+        result["policy_assessment"] = plan.get("policy_assessment")
+    tax = dict(plan.get("tax_preview") or {})
+    if tax:
+        result["tax_preview"] = {
+            key: tax.get(key)
+            for key in (
+                "status", "authority", "realized_gain_usd",
+                "realized_gain_krw", "known_gain_krw",
+                "estimated_incremental_tax_krw",
+                "annual_estimate_before_status", "annual_estimate_after_status",
+            )
+            if key in tax
+        }
+    return normalize_json_value(_rounded_facts(result))
 
 
 def build_deterministic_facts(packet: Mapping[str, Any]) -> dict:
@@ -72,7 +106,7 @@ def build_deterministic_facts(packet: Mapping[str, Any]) -> dict:
     authority = packet.get("authority") or {}
     portfolio = packet.get("portfolio") or {}
     execution = packet.get("execution") or {}
-    return normalize_json_value({
+    return normalize_json_value(_rounded_facts({
         "packet_id": identity.get("packet_id"),
         "data_as_of": identity.get("as_of"),
         "production_policy": (authority.get("production") or {}).get("policy_version"),
@@ -88,7 +122,7 @@ def build_deterministic_facts(packet: Mapping[str, Any]) -> dict:
             (packet.get("tactics") or {}).get("active_ids") or []
         )),
         "plan": _plan_facts(execution.get("plan")),
-    })
+    }))
 
 
 def deterministic_facts_json(packet: Mapping[str, Any]) -> str:

@@ -8,6 +8,22 @@ import json
 from datetime import datetime, timedelta
 
 
+def _display_number(value, digits: int = 2) -> str:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return "—"
+    rendered = f"{number:,.{digits}f}"
+    return rendered.rstrip("0").rstrip(".")
+
+
+def _display_krw(value) -> str:
+    try:
+        return f"₩{float(value):,.0f}"
+    except (TypeError, ValueError):
+        return "계산 보류"
+
+
 def context_refresh_required(
     cached_fingerprint: str | None,
     built_at: datetime | None,
@@ -57,26 +73,64 @@ def plan_markdown(plan: dict) -> str:
             f"- 선택지: {', '.join(plan.get('funding_options') or [])}",
         ])
     if plan.get("kind") == "PAIRED_REBALANCE" and plan.get("orders"):
+        assessment = plan.get("policy_assessment") or {}
+        production = assessment.get("production") or {}
+        destination = assessment.get("destination") or {}
+        overall = assessment.get("overall_transition_alignment") or "REVIEW"
         lines.extend([
             f"- 1차: {plan.get('source_ticker')} **{plan.get('sell_quantity')}주 매도** "
-            f"· ${plan.get('sell_notional_usd')} · 수수료 ${plan.get('sell_commission_usd')}",
+            f"· ${_display_number(plan.get('sell_notional_usd'))} · "
+            f"수수료 ${_display_number(plan.get('sell_commission_usd'))}",
             f"- 2차: {plan.get('destination_ticker')} **{plan.get('buy_quantity')}주 매수** "
-            f"· ${plan.get('buy_notional_usd')} · 수수료 ${plan.get('buy_commission_usd')}",
+            f"· ${_display_number(plan.get('buy_notional_usd'))} · "
+            f"수수료 ${_display_number(plan.get('buy_commission_usd'))}",
             f"- 비중: {plan.get('source_ticker')} "
-            f"{plan.get('source_weight_before_pct')}% → {plan.get('source_weight_after_pct')}% / "
+            f"{_display_number(plan.get('source_weight_before_pct'))}% → "
+            f"{_display_number(plan.get('source_weight_after_pct'))}% / "
             f"{plan.get('destination_ticker')} "
-            f"{plan.get('destination_weight_before_pct')}% → "
-            f"{plan.get('destination_weight_after_pct')}%",
-            f"- 즉시 수수료 ${plan.get('immediate_commission_usd')} · "
-            f"향후 조건부 재매도까지 현재가 가정 ${plan.get('estimated_three_leg_commission_usd')}",
-            f"- 전환 정렬: `{((plan.get('policy_assessment') or {}).get('overall_transition_alignment') or 'REVIEW')}`",
+            f"{_display_number(plan.get('destination_weight_before_pct'))}% → "
+            f"{_display_number(plan.get('destination_weight_after_pct'))}%",
+            f"- 현행 생산 전략: {plan.get('source_ticker')} 축소 "
+            f"`{production.get('source_leg') or 'UNASSESSED'}` / "
+            f"{plan.get('destination_ticker')} 매수 "
+            f"`{production.get('destination_leg') or 'UNASSESSED'}`",
+            f"- adaptive 목적지: {plan.get('source_ticker')} 축소 "
+            f"`{destination.get('source_leg') or 'UNASSESSED'}` / "
+            f"{plan.get('destination_ticker')} 매수 "
+            f"`{destination.get('destination_leg') or 'UNASSESSED'}` · "
+            f"규칙 `{destination.get('destination_rule') or 'REVIEW'}`",
+            f"- 즉시 수수료 ${_display_number(plan.get('immediate_commission_usd'))} · "
+            f"향후 조건부 재매도까지 현재가 가정 "
+            f"${_display_number(plan.get('estimated_three_leg_commission_usd'))}",
+            f"- 전환 정렬: `{overall}`",
         ])
+        if overall == "DIVERGENT":
+            lines.append(
+                f"- **로컬 결론:** {plan.get('source_ticker')} 축소는 목적지에 가까워지지만, "
+                f"그 매도금을 {plan.get('destination_ticker')}에 다시 넣는 조합은 보류합니다. "
+                "전환계획의 허용 목적지를 별도로 재계산해야 합니다.")
         tax = plan.get("tax_preview") or {}
         if tax:
+            incremental_tax = tax.get("estimated_incremental_tax_krw")
+            if incremental_tax is None:
+                annual_status = tax.get("annual_estimate_after_status") or "UNKNOWN"
+                incremental_text = (
+                    f"연간 추정 `{annual_status}` — 추가 예상세액 계산 보류")
+            else:
+                incremental_text = f"추가 예상세액 {_display_krw(incremental_tax)}"
             lines.append(
-                f"- 가상 세금: `{tax.get('status')}` · 원화 실현손익 "
-                f"{tax.get('realized_gain_krw') if tax.get('realized_gain_krw') is not None else '확인 필요'}원 · "
-                f"추가 예상세액 {tax.get('estimated_incremental_tax_krw') if tax.get('estimated_incremental_tax_krw') is not None else '확인 필요'}원")
+                f"- 가상 세금: 매도 로트 `{tax.get('status')}` · "
+                f"원화 실현손익 {_display_krw(tax.get('realized_gain_krw'))} · "
+                f"{incremental_text}")
+        lines.append(
+            "- 비용 추정에는 표시된 수수료만 포함하며 호가 스프레드·슬리피지·"
+            "체결 사이 가격변동은 포함하지 않습니다.")
+        if plan.get("portfolio_asof"):
+            lines.append(
+                f"- 기준일: 포트폴리오 {plan.get('portfolio_asof')} · "
+                f"{plan.get('source_ticker')} 가격 {plan.get('source_price_asof') or '—'} · "
+                f"{plan.get('destination_ticker')} 가격 "
+                f"{plan.get('destination_price_asof') or '—'}")
         if plan.get("settlement_confirmation_required"):
             lines.append("- 매도대금 재사용 가능 시점은 주문 직전 브로커 결제 규칙을 확인해야 합니다.")
     orders = plan.get("orders") or []

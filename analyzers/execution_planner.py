@@ -624,6 +624,11 @@ def plan_paired_rebalance(
         "cash_after_usd": round(post_cash, 2),
         "total_value_before_usd": round(total_before, 2),
         "total_value_after_usd": round(post_total, 2),
+        "portfolio_asof": context.get("portfolio_asof"),
+        "source_price_asof": (context.get("price_asof") or {}).get(source),
+        "destination_price_asof": (
+            (context.get("price_asof") or {}).get(destination)),
+        "fx_asof": context.get("fx_asof"),
         "immediate_commission_usd": round(immediate_fees, 2),
         "conditional_exit_commission_at_current_price_usd": round(
             future_sell_fee, 2),

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 from typing import Any, Mapping
 
 
@@ -63,7 +62,6 @@ def build_trade_decision_context(
 ) -> tuple[str, dict]:
     """DecisionPacket과 중복되지 않는 주문 질문용 최소 설명 문맥."""
     parsed = dict(intent or {})
-    plan = dict(execution_plan or {})
     tickers = [
         str(value).upper() for value in (
             parsed.get("source_ticker"), parsed.get("destination_ticker"),
@@ -72,15 +70,6 @@ def build_trade_decision_context(
     ]
     tickers = list(dict.fromkeys(tickers))
     digest = _selected_digest_sections(methodology_digest)
-    plan_summary = {
-        key: plan.get(key) for key in (
-            "kind", "state", "reason", "source_ticker", "destination_ticker",
-            "source_target_weight_pct", "source_weight_before_pct",
-            "source_weight_after_pct", "destination_weight_before_pct",
-            "destination_weight_after_pct", "immediate_commission_usd",
-            "estimated_three_leg_commission_usd", "policy_assessment", "tax_preview",
-        ) if plan.get(key) is not None
-    }
     text = (
         "=== 매매 판단 축약 컨텍스트 ===\n"
         "DecisionPacket이 시장·보유·밴드·현금·전술·주문 계산의 실행 권위다. "
@@ -88,8 +77,7 @@ def build_trade_decision_context(
         "혼입과 지연을 막기 위해 제외했으며, 관련 FIFO 결과는 로컬 계산값을 쓴다.\n"
         f"관련 자산: {', '.join(tickers) if tickers else '없음'}\n\n"
         f"{digest}\n\n"
-        "=== 로컬 계산 요약 (DecisionPacket과 불일치 시 패킷 우선) ===\n"
-        + json.dumps(plan_summary, ensure_ascii=False, sort_keys=True, default=str)
+        "로컬 계산값은 별도 검증된 DecisionBrief에 한 번만 포함된다."
     )
     if len(text) > MAX_TRADE_CONTEXT_CHARS:
         text = text[:MAX_TRADE_CONTEXT_CHARS]
@@ -98,7 +86,10 @@ def build_trade_decision_context(
         "journal_sources": [],
         "trade_records": [],
         "budget_dropped": [],
-        "profile_exclusions": ["raw_journals", "raw_trade_history", "full_threshold_table"],
+        "profile_exclusions": [
+            "raw_journals", "raw_trade_history", "full_threshold_table",
+            "duplicate_execution_plan",
+        ],
         "built_at": built_at,
         "fingerprint": fingerprint,
         "refresh_reason": refresh_reason,
@@ -112,19 +103,11 @@ def build_retry_context(
     packet_id: str,
     execution_plan: Mapping[str, Any] | None,
 ) -> tuple[str, dict]:
-    plan = dict(execution_plan or {})
-    summary = {
-        key: plan.get(key) for key in (
-            "kind", "state", "reason", "source_ticker", "destination_ticker",
-            "source_weight_after_pct", "destination_weight_after_pct",
-            "policy_assessment", "tax_preview",
-        ) if plan.get(key) is not None
-    }
     text = (
         "=== 타임아웃 자동 축약 재시도 ===\n"
         f"DecisionPacket {packet_id}만 실행 권위로 사용한다. 목적지 정책은 REVIEW_ONLY이며 "
-        "주문으로 승격하지 않는다. 누락 사실은 추측하지 않는다.\n"
-        + json.dumps(summary, ensure_ascii=False, sort_keys=True, default=str)
+        "주문으로 승격하지 않는다. 검증된 DecisionBrief의 사실만 짧게 설명하고 "
+        "누락 사실은 추측하지 않는다."
     )[:MAX_RETRY_CONTEXT_CHARS]
     return text, {
         "sections": [{"섹션": "자동 재시도 최소문맥", "분량(자)": f"{len(text):,}"}],

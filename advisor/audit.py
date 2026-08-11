@@ -57,8 +57,14 @@ def build_advisor_audit(
     error = provider.get("error") or {}
     retry = provider.get("retry") or {}
     response_rejected = provider.get("packet_mode") == "SENT_BUT_RESPONSE_REJECTED"
+    supplement_unavailable = (
+        provider.get("packet_mode") == "SENT_BUT_SUPPLEMENT_UNAVAILABLE"
+    )
     provider_called = bool(
-        getattr(guarded_response, "provider_called", False) or response_rejected
+        getattr(guarded_response, "provider_called", False)
+        or response_rejected
+        or supplement_unavailable
+        or provider.get("provider_attempted")
     )
     execution = (packet or {}).get("execution") or {}
     question_sha = hashlib.sha256(question.encode("utf-8")).hexdigest()
@@ -93,6 +99,13 @@ def build_advisor_audit(
             "initial_error_code": retry.get("initial_error_code"),
             "initial_context_characters": retry.get("initial_context_characters"),
             "retry_context_characters": retry.get("retry_context_characters"),
+            "provider_payload_characters": provider.get(
+                "provider_payload_characters"),
+            "initial_payload_characters": retry.get(
+                "initial_payload_characters"),
+            "retry_payload_characters": retry.get("retry_payload_characters"),
+            "initial_reasoning_effort": retry.get("initial_reasoning_effort"),
+            "retry_reasoning_effort": retry.get("retry_reasoning_effort"),
         },
         "execution": {
             "state": execution.get("state"),
@@ -102,10 +115,13 @@ def build_advisor_audit(
             "provider_called": provider_called,
             "applied": bool(getattr(guarded_response, "guard_applied", False)),
             "rejected": bool(
-                getattr(guarded_response, "rejected", False) or response_rejected
+                getattr(guarded_response, "rejected", False)
+                or response_rejected
+                or supplement_unavailable
             ),
             "reason": (
-                provider.get("status") if response_rejected
+                provider.get("status")
+                if response_rejected or supplement_unavailable
                 else getattr(guarded_response, "reason", None)
             ),
         },

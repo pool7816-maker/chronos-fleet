@@ -44,3 +44,18 @@ def test_nonblocked_plan_is_prepended_and_global_guard_remains_dominant():
     assert result.guard_applied is True
     assert result.text.startswith("⚠️ **로컬 집행 판정")
     assert "음수 현금" in result.text
+
+
+def test_nonblocked_plan_is_complete_without_provider_supplement():
+    result = finalize_provider_reply(
+        "",
+        {"data_quality": {"level": "ok"}},
+        {
+            "kind": "ORDER", "state": "NEEDS_FUNDING_SOURCE",
+            "reason": "현금 부족", "orders": [],
+        },
+        provider_called=False,
+    )
+    assert result.provider_called is False
+    assert result.text.startswith("⚠️ **로컬 집행 판정")
+    assert "\n\n---\n\n" not in result.text

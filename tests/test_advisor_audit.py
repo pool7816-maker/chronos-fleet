@@ -24,12 +24,18 @@ def test_audit_persists_only_allowlisted_metadata(tmp_path):
         provider_meta={
             "provider": "codex_subscription", "model": "gpt-5.6-sol",
             "auth_mode": "subscription_native", "status": "COMPLETED",
+            "provider_attempted": True,
+            "provider_payload_characters": 5000,
             "usage": {"input_tokens": 10, "secret_note": "do not store"},
             "technical_detail": "C:/private/path",
             "retry": {
                 "count": 1, "initial_error_code": "TIMEOUT",
                 "initial_context_characters": 12000,
                 "retry_context_characters": 1800,
+                "initial_payload_characters": 5000,
+                "retry_payload_characters": 2400,
+                "initial_reasoning_effort": "high",
+                "retry_reasoning_effort": "high",
                 "retry_envelope_id": "ce_secret_not_allowlisted",
             },
         },
@@ -49,11 +55,39 @@ def test_audit_persists_only_allowlisted_metadata(tmp_path):
     assert record["provider"]["initial_error_code"] == "TIMEOUT"
     assert record["provider"]["initial_context_characters"] == 12000
     assert record["provider"]["retry_context_characters"] == 1800
+    assert record["provider"]["provider_payload_characters"] == 5000
+    assert record["provider"]["initial_payload_characters"] == 5000
+    assert record["provider"]["retry_payload_characters"] == 2400
 
     path = tmp_path / "audit.jsonl"
     append_advisor_audit(record, path)
     assert read_advisor_audits(path) == [record]
 
+
+def test_supplement_timeout_counts_as_provider_attempt_and_rejection():
+    record = build_advisor_audit(
+        request_id="req-timeout", question="QLD 조정", packet={
+            "identity": {"packet_id": "dp_timeout"},
+            "execution": {"state": "REVIEW_REQUIRED", "plan": {
+                "kind": "PAIRED_REBALANCE",
+            }},
+        },
+        context_envelope={"identity": {"envelope_id": "ce_timeout"}},
+        provider_meta={
+            "provider": "codex_subscription", "model": "gpt-5.6-sol",
+            "auth_mode": "subscription_native", "status": "TIMEOUT",
+            "provider_attempted": True,
+            "packet_mode": "SENT_BUT_SUPPLEMENT_UNAVAILABLE",
+        },
+        guarded_response=GuardedResponse(
+            "로컬 판정", False, False, False, "PASSED"),
+        evaluation=None,
+        started_at="2026-08-11T10:00:00+09:00",
+        completed_at="2026-08-11T10:01:00+09:00", duration_ms=60000,
+    )
+    assert record["guard"]["provider_called"] is True
+    assert record["guard"]["rejected"] is True
+    assert record["guard"]["reason"] == "TIMEOUT"
 
 def test_summary_requires_30_perfect_graded_calls_for_observation_readiness():
     case_ids = [

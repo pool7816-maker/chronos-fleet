@@ -57,8 +57,11 @@ def test_compact_trade_context_excludes_stale_sections_and_is_bounded():
     assert "production first" in text
     assert "STALE CTA BUY 10%" not in text
     assert "OLD JOURNAL" not in text
+    assert "policy_assessment" not in text
+    assert "tax_preview" not in text
     assert meta["context_profile"] == TRADE_CONTEXT_PROFILE
     assert meta["journal_sources"] == []
+    assert "duplicate_execution_plan" in meta["profile_exclusions"]
 
 
 def test_retry_context_is_minimal_and_bound_to_same_packet():
@@ -72,5 +75,6 @@ def test_retry_context_is_minimal_and_bound_to_same_packet():
     assert len(text) <= MAX_RETRY_CONTEXT_CHARS
     assert "dp_same" in text
     assert "DecisionPacket" in text
+    assert "transition conflict" not in text
     assert meta["context_profile"] == RETRY_CONTEXT_PROFILE
     assert "conversation_history" in meta["profile_exclusions"]

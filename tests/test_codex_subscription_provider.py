@@ -163,6 +163,8 @@ def test_invoke_is_ephemeral_read_only_and_strips_api_keys(tmp_path):
     assert command[-1] == "-"
     assert "complete request payload" in kwargs["input"]
     assert request.packet["identity"]["packet_id"] in kwargs["input"]
+    assert '"decision_brief"' in kwargs["input"]
+    assert '"decision_packet":{' not in kwargs["input"]
     assert "deterministic_facts" in kwargs["input"]
     assert request.context_envelope["identity"]["envelope_id"] in kwargs["input"]
     assert "전체 선택 문맥" in kwargs["input"]

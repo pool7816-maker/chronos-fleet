@@ -41,6 +41,7 @@ def test_native_codex_model_and_effort_are_explicit_not_user_config_defaults():
     assert "model=_CODEX_SUBSCRIPTION_MODEL" in ASK
     assert "reasoning_effort=_codex_effort" in ASK
     assert "user_prompt=_native_turn_prompt" in ASK
+    assert '_native_turn_prompt += "\\n\\n" + _plan_context' not in ASK
     assert "_native_turn_prompt += \"\\n\\n\" + _plan_failure" in ASK
     assert "_select_codex_reasoning_effort(user_q, _intent)" in ASK
     assert 'model="codex-default"' not in CODEX_ADAPTER
@@ -52,6 +53,8 @@ def test_native_codex_errors_are_structured_and_never_trigger_paid_fallback():
     assert '"error": _native_exc.as_dict(include_technical=True)' in ASK
     assert '_first_native_exc.code.value == "TIMEOUT"' in ASK
     assert '"count": 1' in ASK
+    assert '"SENT_BUT_SUPPLEMENT_UNAVAILABLE"' in ASK
+    assert "_provider_payload_characters(" in ASK
 
 
 def test_paid_web_search_is_separate_external_research_packet():

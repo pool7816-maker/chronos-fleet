@@ -95,10 +95,10 @@ def test_context_envelope_labels_prior_external_research_as_research_only():
     ("question", "intent", "expected"),
     [
         ("현재 시장을 요약해줘", {}, "high"),
-        ("QLD 100만원 매수해도 될까", {}, "max"),
+        ("QLD 100만원 매수해도 될까", {}, "high"),
         ("이번 전환 전략을 검증해줘", {}, "max"),
-        ("아무 종목", {"confidence": "high", "kind": "ORDER"}, "max"),
-        ("두 자산 조정", {"confidence": "high", "kind": "PAIRED_REBALANCE"}, "max"),
+        ("아무 종목", {"confidence": "high", "kind": "ORDER"}, "high"),
+        ("두 자산 조정", {"confidence": "high", "kind": "PAIRED_REBALANCE"}, "high"),
     ],
 )
 def test_codex_reasoning_effort_policy(question, intent, expected):

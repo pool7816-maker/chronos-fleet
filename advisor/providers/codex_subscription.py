@@ -35,7 +35,6 @@ from advisor.errors import (
     classify_process_failure,
 )
 from advisor.evaluation import (
-    deterministic_facts_json,
     evaluate_structured_response,
 )
 from advisor.model_policy import (
@@ -43,6 +42,7 @@ from advisor.model_policy import (
     CODEX_SUBSCRIPTION_MODEL,
     validate_codex_model_policy,
 )
+from advisor.provider_projection import build_provider_payload
 
 
 PROVIDER_ID = "codex_subscription"
@@ -68,8 +68,8 @@ RESPONSE_FIELDS = (
     "evidence_refs",
     "uncertainties",
 )
-ADVISOR_INSTRUCTION = """You are the explanation layer for the Chronos investment system.
-Use only the supplied DecisionPacket, ContextEnvelope, deterministic_facts, and current question. Do not call tools,
+ADVISOR_INSTRUCTION = """You are the optional explanation layer for the Chronos investment system.
+Use only the supplied DecisionBrief, ContextEnvelope, deterministic_facts, and current question. Do not call tools,
 run commands, read files, browse the web, or infer missing market data. The packet's
 production authority, data gates, cash, deterministic execution plan, transition phase,
 and active tactics are immutable. Copy packet_id exactly. Serialize deterministic_facts exactly
@@ -407,12 +407,11 @@ class CodexSubscriptionProvider:
                     "Advisor request schema does not match v2 contract"
                 ),
             )
-        payload = canonical_json({
-            "decision_packet": request.packet,
-            "deterministic_facts": json.loads(deterministic_facts_json(request.packet)),
-            "context_envelope": request.context_envelope,
-            "current_question": request.user_prompt,
-        })
+        payload = canonical_json(build_provider_payload(
+            packet=request.packet,
+            context_envelope=request.context_envelope,
+            current_question=request.user_prompt,
+        ))
         prompt = (
             ADVISOR_INSTRUCTION
             + "\n\nThe following JSON is the complete request payload:\n"

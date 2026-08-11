@@ -40,10 +40,15 @@ def finalize_provider_reply(
             reason=str(plan.get("state")),
         )
 
-    guarded = apply_global_trade_guard(provider_reply, dict(planning_context or {}))
-    guard_applied = guarded != provider_reply
-    if plan:
+    provider_text = str(provider_reply or "").strip()
+    guarded = (
+        apply_global_trade_guard(provider_text, dict(planning_context or {}))
+        if provider_text else "")
+    guard_applied = guarded != provider_text
+    if plan and guarded:
         guarded = plan_markdown(plan) + "\n\n---\n\n" + guarded
+    elif plan:
+        guarded = plan_markdown(plan)
     return GuardedResponse(
         text=guarded,
         provider_called=provider_called,

@@ -88,8 +88,12 @@ def test_paired_plan_markdown_survives_provider_failure_as_local_conclusion():
         "policy_assessment": {"overall_transition_alignment": "DIVERGENT"},
         "tax_preview": {
             "status": "COMPLETE", "realized_gain_krw": 120_000,
-            "estimated_incremental_tax_krw": 0,
+            "estimated_incremental_tax_krw": None,
+            "annual_estimate_after_status": "PARTIAL_INTERNAL_ESTIMATE",
         },
+        "portfolio_asof": "2026-08-09",
+        "source_price_asof": "2026-08-10",
+        "destination_price_asof": "2026-08-10",
         "settlement_confirmation_required": True,
         "orders": [{"action": "SELL"}, {"action": "BUY"}],
         "conditional_only": True,
@@ -98,4 +102,9 @@ def test_paired_plan_markdown_survives_provider_failure_as_local_conclusion():
     assert "QLD **3주 매도**" in text
     assert "CTA **10주 매수**" in text
     assert "DIVERGENT" in text
+    assert "CTA에 다시 넣는 조합은 보류합니다" in text
+    assert "추가 예상세액 계산 보류" in text
+    assert "확인 필요원" not in text
+    assert "스프레드·슬리피지" in text
+    assert "2026-08-09" in text
     assert "현재 주문 지시가 아닙니다" in text
