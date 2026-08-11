@@ -1,7 +1,7 @@
 # Phase 47 — 공급자 중립 AI 참모 설계
 
 > 설계 기준일: 2026-08-10
-> 상태: **P47-A/B/C/D1/D2 구현 · Codex 월정액 ASK 기본 경로 · 외부 리서치/P47-G 대기**
+> 상태: **P47-A/B/C/D1/D2/D3 구현 · Codex 월정액 ASK 기본 경로 · ASK–MCP 동등성/P47-G 대기**
 > 범위: ASK의 판단 컨텍스트·AI 공급자 경계·월정액/로컬/API 라우팅
 > 비범위: 전략 승격, 실제 주문, DB schema 변경, 기존 API 호출 경로 즉시 교체
 
@@ -529,7 +529,13 @@ builder가 호출한다. 계산을 복제하지 않는다.
   주문·적립·전략·전환 등 품질 우선 질문은 `max`
 - **D2 완료**: 로그인·인증 방식·모델·CLI 계약·한도·timeout·출력 schema·금지 도구
   오류를 안정 코드, 사용자 안내, 복구 절차, 기술 상세로 분리
-- 후속: 외부 리서치 패킷, ASK–네이티브 MCP 동등성, 실제 사용량 제한·취소 UX,
+- **D3 완료**: 유료 API의 원시 검색 출처·검색어·실제 모델을 DecisionPacket과 결속된
+  `ExternalResearchPacket v1`로 별도 고정
+- **D3 완료**: 내부 판단과 외부 최신 근거를 화면·대화 이력·내보내기에서 분리하고,
+  외부 근거에는 `RESEARCH_ONLY` 외의 전략·실행·승격 권한을 부여하지 않음
+- **D3 완료**: 출처 없음·공급자 실패·위험 URL·패킷 변조·이전 턴 권한 승격을
+  fail-closed 또는 명시 경고로 처리
+- 후속: ASK–네이티브 MCP 동등성, 실제 사용량 제한·취소 UX,
   장기 관찰
 
 ### P47-E — Claude 월정액 adapter
@@ -683,10 +689,38 @@ P47-D1의 매 요청 ephemeral 격리는 다른 Codex 작업 문맥이 섞이지
   복구 경로를 화면에 표시
 
 이 변경은 전략·전술·주문 계산·DB schema·승격 권한을 바꾸지 않는다. 외부 웹검색은
-여전히 구독형 ASK 안에서 금지되며, 다음 단계에서 내부 결정 패킷과 분리된 출처 고정
+여전히 구독형 ASK 안에서 금지되며, D3에서 내부 결정 패킷과 분리된 출처 고정
 리서치 패킷으로만 추가한다.
 
 검증은 Python 239개 전체 compile과 `pytest -m "not live_api"` 997개 통과·17개
+제외로 완료했다.
+
+## 18.2 D3 외부 리서치 분리 기록 — 2026-08-11
+
+외부 최신 사실은 Chronos의 내부 판단과 같은 객체에 섞지 않는다. 사용자가 유료 API
+경로와 요청별 과금에 명시 동의하고 외부 조사를 켠 경우에만 공급자의 원시 검색
+메타데이터를 수집하여 다음 계약으로 고정한다.
+
+- `advisor/research.py`: `chronos.external_research.v1`, DecisionPacket ID 결속,
+  안정 hash·packet ID, 검색어·공급자·실제 모델·수집시각·출처 관계를 보존
+- 출처 URL은 HTTP(S)만 허용하고 정규화·중복 제거·개수/길이 한도를 적용한다.
+  출처 없음은 검증 완료로 오인하지 않고 `UNVERIFIED_NO_SOURCES`, 공급자 실패는
+  `PROVIDER_FAILED`로 구분한다
+- `advisor/providers/api.py`: OpenAI의 전체 consulted sources와 inline citation,
+  Gemini grounding source/query, Anthropic citation/server-tool query를 원시 응답에서
+  추출한다. 기존 문자열 호출 계약은 그대로 유지한다
+- `pages/09_ask.py`: 시스템 판단·AI 설명과 외부 최신 근거를 별도 패널로 표시하고,
+  출처를 클릭 가능하게 제공한다. 외부 패킷은 전략·주문·승격·게이트 우회 권한이
+  모두 `false`다
+- 이전 대화의 외부 패킷도 ContextEnvelope와 API 대화 이력에서 `RESEARCH_ONLY`로
+  다시 주입하므로 다음 턴의 AI가 이를 생산 권위로 재해석할 수 없다
+- DecisionPacket 생성 실패 시 공급자를 호출하지 않는다. Codex 월정액 경로는 계속
+  도구·웹을 금지하며, 이 단계의 외부 조사는 명시 동의한 별도 API 경로에서만 가능하다
+
+이 변경은 DB schema, 수집기, 전략·전술, 결정론 주문 계산, 전환 승격 권한을 바꾸지
+않는다.
+
+검증은 Python 241개 전체 compile과 `pytest -m "not live_api"` 1006개 통과·17개
 제외로 완료했다.
 
 ## 19. 공식 제품 근거와 확인 경계
@@ -703,6 +737,10 @@ P47-D1의 매 요청 ephemeral 격리는 다른 Codex 작업 문맥이 섞이지
 - OpenAI GPT-5.6 지침: `high`/`xhigh`은 측정된 품질 이득이 있을 때, `max`는 가장
   어려운 품질 우선 작업에 사용한다.
   <https://developers.openai.com/api/docs/guides/latest-model>
+- OpenAI Responses 웹 검색: 검색 호출과 답변의 URL citation을 반환하며, 사용자에게
+  인용을 명확하고 클릭 가능하게 표시해야 한다. 전체 consulted URL은 `sources`에서
+  별도로 확인할 수 있다.
+  <https://developers.openai.com/api/docs/guides/tools-web-search>
 - Anthropic Claude Code 시작: Claude Pro/Max 계정 로그인을 지원한다.
   <https://docs.anthropic.com/en/docs/claude-code/getting-started>
 - Anthropic Claude Code CLI: print mode, JSON/stream JSON, resume와 permission

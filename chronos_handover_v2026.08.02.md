@@ -1005,7 +1005,7 @@ WARN만으로 자동 매도하거나 전략을 바꾸지 않는다.
 ### 16.4 공급자 중립 AI 참모
 
 2026-08-10 `docs/PHASE47_PROVIDER_NEUTRAL_ADVISOR_DESIGN.md`에 상세 설계를
-확정하고 P47-A/B/C/D1/D2를 구현했다. ASK 기본 경로는 저장된 ChatGPT 로그인을 쓰는
+확정하고 P47-A/B/C/D1/D2/D3를 구현했다. ASK 기본 경로는 저장된 ChatGPT 로그인을 쓰는
 Codex 월정액이며 기존 API는 명시적인 요청별 과금 동의가 있을 때만 선택할 수 있다.
 
 구현 목표는 Chronos가 생산 전략, 목적지 전략, 전환 단계, 데이터 상태, 레짐,
@@ -1020,7 +1020,7 @@ Claude는 네이티브 앱의 읽기 전용 Chronos 도구와 ASK 내 월정액 
 다음 패킷부터 adaptive가 production 권한을 자동 획득한다. 어느 단계에서도 AI에 DB
 쓰기·정책 변경·주문 실행 권한을 주지 않는다.
 
-P47-A/B/C/D1/D2의 현재 생산 상태:
+P47-A/B/C/D1/D2/D3의 현재 생산 상태:
 
 - 기존 OpenAI·Anthropic·Gemini API 호출을 `advisor/providers/api.py`로 분리
 - 차단·전역 거래·계획 우선순위를 `advisor/response_guard.py`로 단일화
@@ -1039,7 +1039,13 @@ P47-A/B/C/D1/D2의 현재 생산 상태:
   전환 질문은 `max`. 실제 적용값을 화면과 호출 메타데이터에 표시
 - CLI·로그인·인증·모델·한도·timeout·schema·금지 도구 오류는 안정 코드와 원인·
   복구 절차로 표시하며 기술 상세와 분리
-- D2 검증: Python 239개 compile, 비실 API 997개 통과·17개 제외
+- 유료 API 외부 조사는 원시 검색 출처·검색어·실제 모델을 DecisionPacket에 결속한
+  `ExternalResearchPacket v1`로 저장하고 내부 판단과 별도 패널에 표시
+- 외부 근거는 `RESEARCH_ONLY`이며 전략·주문·승격·게이트 우회 권한이 없다. 출처
+  없음·공급자 실패·위험 URL·패킷 변조·이전 턴 권한 승격을 구분해 닫는다
+- Codex 월정액 경로의 도구·웹 금지는 유지하며, 외부 조사는 요청별 과금 동의가 있는
+  API 경로에서만 실행한다
+- D3 검증: Python 241개 compile, 비실 API 1006개 통과·17개 제외
 
 P47-C에서 네이티브 AI 앱용 로컬 MCP 서버도 구현했다.
 
@@ -1063,7 +1069,7 @@ P47-C에서 네이티브 AI 앱용 로컬 MCP 서버도 구현했다.
 사용하는 별도 표면이다. ASK 내 Codex 경로는 이와 달리 질문 버튼이 새 ephemeral
 세션을 직접 만들므로 다른 Codex 작업·일반 채팅 문맥과 섞이지 않는다. 후속 질문도
 각 턴에 선택 컨텍스트 전문을 다시 받으므로 첫 턴 문맥에 암묵적으로 의존하지 않는다.
-다음 우선순위는 외부 리서치 패킷, ASK–MCP 문맥 동등성, P47-G 평가다. 남은 P47-E는
+다음 우선순위는 ASK–MCP 문맥 동등성, 호출 감사 메타데이터, P47-G 평가다. 남은 P47-E는
 Claude Code 설치·구독 로그인이 준비됐을 때의 선택 adapter이며, P47-G는 실사용
 사실 일치율·설명 품질·guard 거부율 관찰이다. Gemini 월정액은 공식 지원 확인 전
 비활성이다.
@@ -1152,6 +1158,9 @@ Claude Code 설치·구독 로그인이 준비됐을 때의 선택 adapter이며
 - Phase 47-D1: ASK의 Codex ChatGPT 로그인 경로, ephemeral/read-only 구조화 실행,
   provider 상태·과금 표시, 도구 활동 응답 폐기, API 요청별 명시 동의와 silent
   fallback 금지
+- Phase 47-D2/D3: ContextEnvelope v2의 매 턴 전문 재전송·packet 결속, 모델·추론
+  정책·안정 오류 코드, ExternalResearchPacket v1과 내부 판단/외부 근거 분리,
+  `RESEARCH_ONLY` 권한·출처 검증. 전략·주문·DB 변경 없음
 
 ### 19.2 기반 안전 계열
 

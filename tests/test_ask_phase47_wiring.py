@@ -5,6 +5,7 @@ ROOT = Path(__file__).resolve().parents[1]
 ASK = (ROOT / "pages" / "09_ask.py").read_text(encoding="utf-8")
 API_ADAPTER = (ROOT / "advisor" / "providers" / "api.py").read_text(
     encoding="utf-8")
+RESEARCH = (ROOT / "advisor" / "research.py").read_text(encoding="utf-8")
 CODEX_ADAPTER = (ROOT / "advisor" / "providers" / "codex_subscription.py").read_text(
     encoding="utf-8")
 
@@ -46,6 +47,22 @@ def test_native_codex_errors_are_structured_and_never_trigger_paid_fallback():
     assert "_native_exc.user_markdown()" in ASK
     assert '"status": _native_exc.code.value' in ASK
     assert '"error": _native_exc.as_dict(include_technical=True)' in ASK
+
+
+def test_paid_web_search_is_separate_external_research_packet():
+    assert "_call_claude_chat_result(" in ASK
+    assert "_build_external_research_packet(" in ASK
+    assert "_render_external_research(" in ASK
+    assert "ExternalResearchPacket v1" in ASK
+    assert "RESEARCH_ONLY · 실행 권위 없음" in ASK
+    assert "may_override_decision_packet" in RESEARCH
+    assert "may_authorize_order" in RESEARCH
+    assert "decision_packet_id" in RESEARCH
+
+
+def test_no_provider_runs_without_internal_decision_packet():
+    assert 'elif not st.session_state.ask_decision_packet:' in ASK
+    assert "외부 검색만으로 투자 답변을 만들지" in ASK
 
 
 def test_ask_has_explicit_paid_api_consent_and_no_silent_fallback():

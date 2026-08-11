@@ -83,7 +83,7 @@
 ### 6. 공급자 중립 AI 참모 구현
 
 `docs/PHASE47_PROVIDER_NEUTRAL_ADVISOR_DESIGN.md`에 구현 계약을 확정했고
-P47-A/B/C/D1/D2와 API 명시 동의 UI를 완료했다.
+P47-A/B/C/D1/D2/D3와 API 명시 동의 UI를 완료했다.
 
 - 완료: ASK의 API provider·response guard를 UI에서 분리, 기존 API 동작 유지
 - 완료: 생산/목적지/전환/17개 전술/현금/실행 게이트 DecisionPacket v1
@@ -100,10 +100,13 @@ P47-A/B/C/D1/D2와 API 명시 동의 UI를 완료했다.
   질문 `max`, 적용값 화면·감사 메타데이터 표시
 - 완료: 안정 오류 코드와 사용자용 원인·영향·복구 경로, 기술 상세 분리
 - 완료: 기존 API는 요청별 별도 과금 동의가 있을 때만 호출
-- 다음 1: 외부 리서치 패킷과 내부 판단/외부 사실 분리 UI
-- 다음 2: ASK–네이티브 MCP ContextEnvelope 의미 동등성
-- 다음 3: 호출 감사 메타데이터와 P47-G 대표질문 평가·guard 거부율 관찰
-- 다음 4: 사용자 비용·위험헌법 입력 뒤 M1 전환안 계산·검토
+- 완료: 외부 검색 출처·검색어·실제 모델을 DecisionPacket에 결속한
+  ExternalResearchPacket v1과 내부 판단/외부 사실 분리 UI
+- 완료: 외부 근거를 `RESEARCH_ONLY`로 고정하고 출처 없음·공급자 실패·위험 URL·
+  변조·이전 턴 권한 승격을 명시 경고 또는 fail-closed 처리
+- 다음 1: ASK–네이티브 MCP ContextEnvelope 의미 동등성
+- 다음 2: 호출 감사 메타데이터와 P47-G 대표질문 평가·guard 거부율 관찰
+- 다음 3: 사용자 비용·위험헌법 입력 뒤 M1 전환안 계산·검토
 - 장기: 증거 축적 뒤 adaptive 승격 심사
 - 선택: Claude Code 설치·구독 로그인이 준비되면 P47-E adapter 구현
 

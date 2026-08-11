@@ -33,7 +33,11 @@ def _conversation_excerpt(messages: Sequence[Mapping[str, Any]]) -> list[dict]:
     excerpt = []
     for message in list(messages)[-MAX_CONVERSATION_MESSAGES:]:
         role = "user" if message.get("role") == "user" else "assistant"
-        excerpt.append({"role": role, "content": str(message.get("content") or "")})
+        item = {"role": role, "content": str(message.get("content") or "")}
+        research_packet = message.get("external_research")
+        if isinstance(research_packet, Mapping):
+            item["external_research"] = normalize_json_value(research_packet)
+        excerpt.append(item)
     return excerpt
 
 

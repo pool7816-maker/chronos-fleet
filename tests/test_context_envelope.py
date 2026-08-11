@@ -64,6 +64,33 @@ def test_context_envelope_detects_mutation_and_packet_mismatch():
         validate_context_envelope(envelope, expected_packet_id="dp_other")
 
 
+def test_context_envelope_labels_prior_external_research_as_research_only():
+    research = {
+        "identity": {
+            "schema_version": "chronos.external_research.v1",
+            "packet_id": "erp_test",
+            "decision_packet_id": _identity()["packet_id"],
+        },
+        "authority": {"level": "RESEARCH_ONLY"},
+        "result": {"status": "SOURCES_CAPTURED", "source_count": 1},
+    }
+    envelope = build_context_envelope(
+        selected_context="완전 문맥",
+        context_meta={},
+        visible_messages=[{
+            "role": "assistant",
+            "content": "외부 뉴스가 포함된 이전 답변",
+            "external_research": research,
+        }],
+        current_question="후속 질문",
+        packet_identity=_identity(),
+        built_at="2026-08-11T09:01:00+09:00",
+    )
+    previous = envelope["conversation"]["messages"][0]
+    assert previous["external_research"]["authority"]["level"] == "RESEARCH_ONLY"
+    assert previous["external_research"]["identity"]["packet_id"] == "erp_test"
+
+
 @pytest.mark.parametrize(
     ("question", "intent", "expected"),
     [

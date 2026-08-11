@@ -114,6 +114,10 @@
 - ❌ worktree 삭제 전 머지 확인 누락
 
 ### 최근 히스토리 참고
+- Phase 47-D3 — 유료 API의 원시 검색 출처·검색어·실제 모델을 DecisionPacket과 결속한
+  ExternalResearchPacket v1, 내부 판단/외부 근거 분리 UI, `RESEARCH_ONLY` 권한과
+  출처 없음·공급자 실패·위험 URL·변조·이전 턴 승격 방어. Codex 웹 금지와 전략·주문·
+  DB 불변 유지 (2026-08-11)
 - Phase 47-D2 — ContextEnvelope v2로 ephemeral 후속 질문마다 선택 컨텍스트 전문과
   최근 대화를 재전송하고 packet hash 결속. Codex 월정액은 `gpt-5.6-sol` 명시 고정,
   일반 `high`/주문·전략 `max`, 안정 오류 코드·복구 UX 추가. 전략·주문·DB 변경 없음
