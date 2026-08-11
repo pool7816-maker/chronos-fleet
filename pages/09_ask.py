@@ -55,14 +55,14 @@ from advisor.context_builder import (
 from advisor.audit import (
     append_advisor_audit as _append_advisor_audit,
     build_advisor_audit as _build_advisor_audit,
+    read_advisor_audits as _read_advisor_audits,
 )
 from advisor.context_envelope import (
     build_context_envelope as _build_context_envelope,
 )
 from advisor.context_profiles import (
-    RETRY_CONTEXT_PROFILE as _RETRY_CONTEXT_PROFILE,
     TRADE_CONTEXT_PROFILE as _TRADE_CONTEXT_PROFILE,
-    build_retry_context as _build_retry_context,
+    build_general_explanation_context as _build_general_explanation_context,
     build_trade_decision_context as _build_trade_decision_context,
     select_context_profile as _select_context_profile,
 )
@@ -84,14 +84,18 @@ from advisor.providers.codex_subscription import (
     CodexSubscriptionProvider as _CodexSubscriptionProvider,
 )
 from advisor.model_policy import (
+    CODEX_DEEP_TIMEOUT_SECONDS as _CODEX_DEEP_TIMEOUT_SECONDS,
     CODEX_GENERAL_TIMEOUT_SECONDS as _CODEX_GENERAL_TIMEOUT_SECONDS,
     CODEX_REASONING_DEFAULT as _CODEX_REASONING_DEFAULT,
     CODEX_REASONING_HIGH_STAKES as _CODEX_REASONING_HIGH_STAKES,
     CODEX_REASONING_TRADE as _CODEX_REASONING_TRADE,
     CODEX_SUBSCRIPTION_MODEL as _CODEX_SUBSCRIPTION_MODEL,
-    CODEX_TRADE_RETRY_TIMEOUT_SECONDS as _CODEX_TRADE_RETRY_TIMEOUT_SECONDS,
     CODEX_TRADE_TIMEOUT_SECONDS as _CODEX_TRADE_TIMEOUT_SECONDS,
     select_codex_reasoning_effort as _select_codex_reasoning_effort,
+)
+from advisor.reliability import (
+    CODEX_CONTRACT_VERSION as _CODEX_CONTRACT_VERSION,
+    codex_circuit_state as _codex_circuit_state,
 )
 from advisor.provider_projection import (
     provider_payload_characters as _provider_payload_characters,
@@ -140,7 +144,7 @@ def _api_provider_status(models: dict[str, str]) -> _ProviderStatus:
 def _advisor_response_schema() -> dict:
     schema_path = (
         Path(__file__).resolve().parents[1]
-        / "advisor" / "schemas" / "advisor_response_v2.json"
+        / "advisor" / "schemas" / "advisor_response_v3.json"
     )
     return json.loads(schema_path.read_text(encoding="utf-8"))
 
@@ -1153,7 +1157,32 @@ if "ask_last_sent_context" not in st.session_state:
     st.session_state.ask_last_sent_context = None
 
 # 공급자 상태는 인증 내용을 읽지 않고 각 공식 실행 경로의 상태만 확인한다.
-_codex_status = _probe_codex_subscription()
+_codex_probe_status = _probe_codex_subscription()
+try:
+    _codex_circuit = _codex_circuit_state(_read_advisor_audits())
+except Exception as _circuit_exc:
+    _codex_circuit = None
+    _codex_status = _ProviderStatus(
+        provider_id="codex_subscription",
+        health=_ProviderHealth.ERROR,
+        auth_mode=_codex_probe_status.auth_mode,
+        billing_label=_codex_probe_status.billing_label,
+        capabilities=_codex_probe_status.capabilities,
+        detail=("최근 AI 실행 상태를 검증하지 못했습니다. 인증 준비 상태만으로 "
+                f"정상 처리하지 않습니다. ({type(_circuit_exc).__name__})"),
+    )
+else:
+    _codex_status = _codex_probe_status
+    if _codex_circuit.open:
+        _codex_status = _ProviderStatus(
+            provider_id="codex_subscription",
+            health=_ProviderHealth.LIMITED,
+            auth_mode=_codex_probe_status.auth_mode,
+            billing_label=_codex_probe_status.billing_label,
+            capabilities=_codex_probe_status.capabilities,
+            detail=(_codex_circuit.detail + " 인증 확인과 실제 응답 성공은 별도입니다. "
+                    "30분 보호 시간이 지난 뒤 다음 질문에서 1회만 시험합니다."),
+        )
 _available_models = _available_api_models()
 _api_status = _api_provider_status(_available_models)
 _provider_statuses = {
@@ -1177,7 +1206,7 @@ with ctrl_col1:
     _selected_status = _provider_statuses[sel_provider]
     if _selected_status.health is _ProviderHealth.READY:
         st.success(
-            f"READY · {_selected_status.billing_label}\n\n"
+            f"인증·실행 준비 READY · {_selected_status.billing_label}\n\n"
             f"{_selected_status.detail or ''}"
         )
     else:
@@ -1208,8 +1237,9 @@ with ctrl_col1:
             f"모델 `{_CODEX_SUBSCRIPTION_MODEL}` 고정 · 일반 질문 "
             f"`{_CODEX_REASONING_DEFAULT}` · 로컬 계산이 끝난 주문 질문 "
             f"`{_CODEX_REASONING_TRADE}` · 개방형 전략 검토 "
-            f"`{_CODEX_REASONING_HIGH_STAKES}`. 질문마다 DecisionPacket과 질문형태별 "
-            "문맥 프로필을 빈 임시 세션으로 보내므로 다른 Codex 작업·채팅과 섞이지 않습니다."
+            f"`{_CODEX_REASONING_HIGH_STAKES}`. 주문 계산은 기본적으로 로컬에서 "
+            "완료하며, 명시한 심층 해설일 때만 Codex를 한 번 호출합니다. 같은 실패를 "
+            "자동 재시도하거나 유료 API로 전환하지 않습니다."
         )
 with ctrl_col2:
     st.write("**컨텍스트 자동 주입**")
@@ -1237,10 +1267,11 @@ with ctrl_col2:
         use_journal = st.checkbox("☑ 일지", value=False, key="ask_ctx_journal",
                                     help="G드라이브 일지 종류 (펼침에서 세부 선택)")
     deep_context = st.checkbox(
-        "🧠 원문 심층 모드 (느림)", value=False, key="ask_deep_context",
-        help=("매매·적립 질문도 선택한 일지·전체 거래·임계표를 그대로 보냅니다. "
-              "기본 OFF에서는 DecisionPacket과 관련 방법론만 보내 타임아웃과 "
-              "구전략 혼입을 줄입니다."),
+        "🧠 Codex 심층 해설 요청 (느림·단일 시도)", value=False,
+        key="ask_deep_context",
+        help=("켜면 최고 추론 강도로 Codex 설명을 한 번 요청합니다. 원문 일지·전체 "
+              "거래내역은 보내지 않고 DecisionPacket과 최신 방법론 다이제스트만 "
+              "전송합니다. 실패해도 자동 재시도하지 않습니다."),
     )
 with ctrl_col3:
     if st.button("🗑️ 초기화", use_container_width=True,
@@ -1629,19 +1660,21 @@ if user_q:
             f"{type(_packet_exc).__name__}: {_packet_exc}"
         )
 
-    # Codex는 매 질문마다 새 임시 세션이다. 주문·적립은 DecisionPacket과 관련
-    # 방법론만 보내고, 일반 질문 또는 명시한 심층 모드만 선택 원문을 전송한다.
-    _codex_effort = _select_codex_reasoning_effort(user_q, _intent)
+    # Codex는 매 질문마다 새 임시 세션이다. 원문 일지·전체 거래내역 대신 항상
+    # DecisionPacket과 현행 방법론 다이제스트만 보낸다.
+    _codex_effort = _select_codex_reasoning_effort(
+        user_q, _intent, deep_analysis=bool(deep_context))
     if st.session_state.ask_decision_packet:
         try:
             _codex_context_profile = _select_context_profile(
                 _intent, deep_context=bool(deep_context))
-            _codex_selected_context = (
-                st.session_state.ask_ctx_cached or "(컨텍스트 비활성)")
             _codex_context_meta = dict(st.session_state.get("ask_ctx_meta") or {})
+            _digest_path = (
+                Path(__file__).resolve().parents[1]
+                / "docs" / "METHODOLOGY_DIGEST.md"
+            )
+            _digest_text = _digest_path.read_text(encoding="utf-8")
             if _codex_context_profile == _TRADE_CONTEXT_PROFILE:
-                _digest_path = Path(__file__).resolve().parents[1] / "docs" / "METHODOLOGY_DIGEST.md"
-                _digest_text = _digest_path.read_text(encoding="utf-8")
                 _codex_selected_context, _compact_meta = _build_trade_decision_context(
                     methodology_digest=_digest_text,
                     intent=_intent,
@@ -1649,6 +1682,16 @@ if user_q:
                     built_at=_now.isoformat(timespec="seconds"),
                     fingerprint=_fingerprint,
                     refresh_reason=_refresh_reason,
+                )
+                _codex_context_meta = {**_codex_context_meta, **_compact_meta}
+            else:
+                _codex_selected_context, _compact_meta = (
+                    _build_general_explanation_context(
+                        methodology_digest=_digest_text,
+                        built_at=_now.isoformat(timespec="seconds"),
+                        fingerprint=_fingerprint,
+                        refresh_reason=_refresh_reason,
+                    )
                 )
                 _codex_context_meta = {**_codex_context_meta, **_compact_meta}
             st.session_state.ask_context_envelope = _build_context_envelope(
@@ -1707,6 +1750,7 @@ if user_q:
                 "", _planning_ctx, _plan, provider_called=False)
             st.session_state.ask_provider_meta = {
                 "provider": "local_deterministic_guard",
+                "contract_version": _CODEX_CONTRACT_VERSION,
                 "auth_mode": "local",
                 "model": "none",
                 "status": "PROVIDER_SKIPPED_BLOCKED_PLAN",
@@ -1714,6 +1758,32 @@ if user_q:
             }
             st.session_state.ask_ctx_meta["decision_packet_mode"] = (
                 "LOCAL_BLOCKED_PROVIDER_SKIPPED"
+            )
+        elif (
+            _plan
+            and sel_provider == "codex_subscription"
+            and not deep_context
+        ):
+            # 주문·적립·짝매매 계산은 로컬 엔진만으로 완결한다. 사용자가 심층
+            # 해설을 명시하지 않으면 동일 내용을 Codex에 보내지 않는다.
+            _guarded = _finalize_provider_reply(
+                "", _planning_ctx, _plan, provider_called=False)
+            _provider_notice = (
+                "로컬 계산과 전략 충돌 판정으로 답변을 완료했습니다. Codex 호출은 "
+                "생략했습니다. 별도의 서술형 검토가 필요할 때만 상단의 ‘Codex "
+                "심층 해설 요청’을 켜세요."
+            )
+            st.session_state.ask_provider_meta = {
+                "provider": "local_deterministic_planner",
+                "contract_version": _CODEX_CONTRACT_VERSION,
+                "auth_mode": "local",
+                "model": "none",
+                "status": "PROVIDER_SKIPPED_LOCAL_COMPLETE",
+                "packet_mode": "LOCAL_PLAN_COMPLETE_PROVIDER_SKIPPED",
+                "provider_attempted": False,
+            }
+            st.session_state.ask_ctx_meta["decision_packet_mode"] = (
+                "LOCAL_PLAN_COMPLETE_PROVIDER_SKIPPED"
             )
         else:
             _route = _route_provider(
@@ -1786,9 +1856,14 @@ if user_q:
                 else:
                     _packet_identity = st.session_state.ask_decision_packet["identity"]
                     _native_timeout = (
-                        _CODEX_TRADE_TIMEOUT_SECONDS
-                        if _codex_context_profile == _TRADE_CONTEXT_PROFILE
-                        else _CODEX_GENERAL_TIMEOUT_SECONDS)
+                        _CODEX_DEEP_TIMEOUT_SECONDS
+                        if deep_context
+                        else (
+                            _CODEX_TRADE_TIMEOUT_SECONDS
+                            if _codex_context_profile == _TRADE_CONTEXT_PROFILE
+                            else _CODEX_GENERAL_TIMEOUT_SECONDS
+                        )
+                    )
                     _initial_payload_chars = _provider_payload_characters(
                         packet=st.session_state.ask_decision_packet,
                         context_envelope=st.session_state.ask_context_envelope,
@@ -1812,80 +1887,12 @@ if user_q:
                         "count": 0,
                         "initial_payload_characters": _initial_payload_chars,
                         "initial_reasoning_effort": _codex_effort,
+                        "policy": "NO_AUTOMATIC_RETRY",
                     }
                     try:
                         with st.spinner("🤖 Codex 월정액 경로로 분석 중..."):
-                            try:
-                                _native_response = _codex_subscription_provider().invoke(_request)
-                            except _CodexSubscriptionError as _first_native_exc:
-                                if not (
-                                    _first_native_exc.code.value == "TIMEOUT"
-                                    and _codex_context_profile == _TRADE_CONTEXT_PROFILE
-                                ):
-                                    raise
-                                _retry_text, _retry_context_meta = _build_retry_context(
-                                    packet_id=_packet_identity["packet_id"],
-                                    execution_plan=_plan,
-                                )
-                                _retry_context_meta.update({
-                                    "built_at": _now.isoformat(timespec="seconds"),
-                                    "fingerprint": _fingerprint,
-                                })
-                                _retry_envelope = _build_context_envelope(
-                                    selected_context=_retry_text,
-                                    context_meta=_retry_context_meta,
-                                    visible_messages=[],
-                                    current_question=user_q,
-                                    packet_identity=_packet_identity,
-                                    built_at=datetime.now().astimezone().isoformat(
-                                        timespec="seconds"),
-                                    context_profile=_RETRY_CONTEXT_PROFILE,
-                                )
-                                _retry_request = _AdvisorRequest(
-                                    request_id=_request.request_id + "_retry1",
-                                    packet=_request.packet,
-                                    user_prompt=_request.user_prompt,
-                                    response_schema=_request.response_schema,
-                                    timeout_seconds=_CODEX_TRADE_RETRY_TIMEOUT_SECONDS,
-                                    context_envelope=_retry_envelope,
-                                    model=_request.model,
-                                    reasoning_effort=_request.reasoning_effort,
-                                )
-                                _retry_payload_chars = _provider_payload_characters(
-                                    packet=_retry_request.packet,
-                                    context_envelope=_retry_envelope,
-                                    current_question=_retry_request.user_prompt,
-                                )
-                                _retry_meta = {
-                                    "attempted": True,
-                                    "count": 1,
-                                    "initial_error_code": "TIMEOUT",
-                                    "initial_context_characters": (
-                                        st.session_state.ask_context_envelope.get(
-                                            "selected_context", {}).get("characters")),
-                                    "retry_context_characters": len(_retry_text),
-                                    "initial_payload_characters": _initial_payload_chars,
-                                    "retry_payload_characters": _retry_payload_chars,
-                                    "initial_reasoning_effort": _codex_effort,
-                                    "retry_reasoning_effort": _retry_request.reasoning_effort,
-                                    "retry_envelope_id": (
-                                        (_retry_envelope.get("identity") or {}).get(
-                                            "envelope_id")),
-                                }
-                                st.session_state.ask_context_envelope = _retry_envelope
-                                st.session_state.ask_last_sent_context = _retry_text
-                                st.session_state.ask_ctx_meta["context_envelope"] = (
-                                    _retry_envelope.get("identity") or {})
-                                st.session_state.ask_ctx_meta["codex_context_profile"] = (
-                                    _RETRY_CONTEXT_PROFILE)
-                                st.session_state.ask_ctx_meta["codex_context_characters"] = len(
-                                    _retry_text)
-                                st.session_state.ask_ctx_meta["codex_sections"] = (
-                                    _retry_context_meta.get("sections") or [])
-                                st.session_state.ask_ctx_meta["codex_profile_exclusions"] = (
-                                    _retry_context_meta.get("profile_exclusions") or [])
-                                _native_response = _codex_subscription_provider().invoke(
-                                    _retry_request)
+                            _native_response = _codex_subscription_provider().invoke(
+                                _request)
                         _guarded = _finalize_provider_reply(
                             _native_response.text,
                             _planning_ctx,
@@ -1898,6 +1905,7 @@ if user_q:
                         ).as_dict()
                         st.session_state.ask_provider_meta = {
                             "provider": _native_response.provider,
+                            "contract_version": _CODEX_CONTRACT_VERSION,
                             "auth_mode": _native_response.auth_mode.value,
                             "model": _native_response.model,
                             "status": "COMPLETED",
@@ -1905,11 +1913,7 @@ if user_q:
                             "usage": dict(_native_response.usage or {}),
                             "reasoning_effort": _codex_effort,
                             "provider_attempted": True,
-                            "provider_payload_characters": (
-                                _retry_meta.get("retry_payload_characters")
-                                if _retry_meta.get("attempted")
-                                else _initial_payload_chars
-                            ),
+                            "provider_payload_characters": _initial_payload_chars,
                             "context_envelope": (
                                 st.session_state.ask_context_envelope.get("identity")
                                 or {}
@@ -1924,8 +1928,8 @@ if user_q:
                         _provider_notice = (
                             "AI 보충 설명만 완료되지 않았습니다. 위 로컬 집행 판정과 "
                             "계산은 유효하며 유료 API로 자동 전환하지 않았습니다.\n\n"
-                            + ("같은 DecisionPacket의 최소 문맥 재시도도 완료되지 "
-                               "않았습니다.\n\n" if _retry_meta.get("attempted") else "")
+                            "같은 조건의 자동 재시도는 중지했습니다. 최근 실패는 다음 "
+                            "호출 전에 회로 차단 상태로 표시됩니다.\n\n"
                             + f"{_native_exc.user_markdown()}"
                         )
                         if _plan:
@@ -1940,6 +1944,7 @@ if user_q:
                             _packet_mode = "SENT_BUT_RESPONSE_REJECTED"
                         st.session_state.ask_provider_meta = {
                             "provider": sel_provider,
+                            "contract_version": _CODEX_CONTRACT_VERSION,
                             "auth_mode": _selected_status.auth_mode.value,
                             "model": sel_model,
                             "status": _native_exc.code.value,
@@ -1947,11 +1952,7 @@ if user_q:
                             "error": _native_exc.as_dict(include_technical=True),
                             "reasoning_effort": _codex_effort,
                             "provider_attempted": True,
-                            "provider_payload_characters": (
-                                _retry_meta.get("retry_payload_characters")
-                                if _retry_meta.get("attempted")
-                                else _initial_payload_chars
-                            ),
+                            "provider_payload_characters": _initial_payload_chars,
                             "retry": _retry_meta,
                         }
                         if _native_exc.code.value == "FACT_MISMATCH":
@@ -2193,7 +2194,7 @@ if st.session_state.ask_messages:
                 st.caption(
                     "📨 마지막 공급자 전송 payload · "
                     f"{int(_provider_meta['provider_payload_characters']):,}자 "
-                    "(검증된 요약·사실 echo·ContextEnvelope·현재 질문 포함)"
+                    "(DecisionBrief·압축 ContextEnvelope·현재 질문 포함)"
                 )
             _research_identity = _provider_meta.get("external_research") or {}
             if _research_identity:
@@ -2204,16 +2205,8 @@ if st.session_state.ask_messages:
                     "분리 결속"
                 )
             _retry = _provider_meta.get("retry") or {}
-            if _retry.get("attempted"):
-                st.caption(
-                    "⏱️ 자동 복구 · 최초 TIMEOUT 뒤 같은 DecisionPacket으로 "
-                    f"최소 문맥 1회 재시도 · "
-                    f"{int(_retry.get('initial_context_characters') or 0):,}자 → "
-                    f"{int(_retry.get('retry_context_characters') or 0):,}자 | "
-                    "전체 payload "
-                    f"{int(_retry.get('initial_payload_characters') or 0):,}자 → "
-                    f"{int(_retry.get('retry_payload_characters') or 0):,}자"
-                )
+            if _retry.get("policy") == "NO_AUTOMATIC_RETRY":
+                st.caption("⛔ 실패 시 동일 조건 자동 재시도 없음 · 단일 공급자 호출 정책")
             _provider_error = _provider_meta.get("error") or {}
             if _provider_error:
                 with st.expander("🛠️ 마지막 AI 연결 오류 상세·복구", expanded=False):

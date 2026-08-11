@@ -89,6 +89,7 @@ def build_advisor_audit(
             envelope_identity, "envelope_id", "envelope_hash", "packet_id", "built_at"),
         "provider": {
             "provider": provider.get("provider"),
+            "contract_version": provider.get("contract_version"),
             "model": provider.get("model"),
             "auth_mode": provider.get("auth_mode"),
             "reasoning_effort": provider.get("reasoning_effort"),

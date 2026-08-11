@@ -7,7 +7,6 @@ import pytest
 from advisor.contracts import AdvisorRequest, finalize_decision_packet
 from advisor.context_envelope import build_context_envelope
 from advisor.errors import AdvisorErrorCode
-from advisor.evaluation import deterministic_facts_json
 from advisor.model_policy import CODEX_SUBSCRIPTION_MODEL
 from advisor.providers.codex_subscription import (
     CodexSubscriptionError,
@@ -17,7 +16,7 @@ from advisor.providers.codex_subscription import (
 
 
 ROOT = Path(__file__).resolve().parents[1]
-SCHEMA = ROOT / "advisor" / "schemas" / "advisor_response_v2.json"
+SCHEMA = ROOT / "advisor" / "schemas" / "advisor_response_v3.json"
 
 
 def _packet():
@@ -46,14 +45,8 @@ def _packet():
 def _response():
     packet = _packet()
     return {
-        "summary": "현재는 관찰 단계입니다.",
-        "current_production_judgement": "legacy_v5가 생산 권위입니다.",
-        "destination_transition_direction": "adaptive는 검토 전용입니다.",
-        "alignment_and_conflicts": "충돌을 분리합니다.",
-        "execution_constraints": "자동 주문하지 않습니다.",
-        "active_tactics": "활성 전술 없음",
+        "explanation": "생산 권위와 목적지 검토 상태를 분리해 판단해야 합니다.",
         "packet_id": packet["identity"]["packet_id"],
-        "deterministic_facts_json": deterministic_facts_json(packet),
         "evidence_refs": [f"packet:{packet['identity']['packet_id']}"],
         "uncertainties": [],
     }
@@ -165,18 +158,18 @@ def test_invoke_is_ephemeral_read_only_and_strips_api_keys(tmp_path):
     assert request.packet["identity"]["packet_id"] in kwargs["input"]
     assert '"decision_brief"' in kwargs["input"]
     assert '"decision_packet":{' not in kwargs["input"]
-    assert "deterministic_facts" in kwargs["input"]
+    assert "deterministic_facts" not in kwargs["input"]
     assert request.context_envelope["identity"]["envelope_id"] in kwargs["input"]
     assert "전체 선택 문맥" in kwargs["input"]
     assert "OPENAI_API_KEY" not in kwargs["env"]
     assert response.provider == "codex_subscription"
     assert response.model == "gpt-5.6-sol"
     assert response.usage["input_tokens"] == 100
-    assert "legacy_v5" in response.text
+    assert "생산 권위" in response.text
     assert "reasoning_effort=high" in response.warnings
 
 
-def test_invoke_rejects_deterministic_fact_mismatch(tmp_path):
+def test_invoke_rejects_packet_identity_mismatch(tmp_path):
     class MismatchRunner(FakeRunner):
         def __call__(self, command, **kwargs):
             completed = super().__call__(command, **kwargs)
@@ -187,9 +180,7 @@ def test_invoke_rejects_deterministic_fact_mismatch(tmp_path):
                 item = event.get("item") or {}
                 if item.get("type") == "agent_message":
                     value = json.loads(item["text"])
-                    facts = json.loads(value["deterministic_facts_json"])
-                    facts["settled_cash_usd"] = 999999
-                    value["deterministic_facts_json"] = json.dumps(facts)
+                    value["packet_id"] = "dp_wrong"
                     item["text"] = json.dumps(value, ensure_ascii=False)
             return subprocess.CompletedProcess(
                 command, 0,
@@ -199,6 +190,30 @@ def test_invoke_rejects_deterministic_fact_mismatch(tmp_path):
 
     with pytest.raises(CodexSubscriptionError) as exc_info:
         _provider(tmp_path, MismatchRunner()).invoke(_request("req-mismatch"))
+    assert exc_info.value.code is AdvisorErrorCode.FACT_MISMATCH
+
+
+def test_invoke_rejects_numeric_order_claim_in_optional_explanation(tmp_path):
+    class NumericClaimRunner(FakeRunner):
+        def __call__(self, command, **kwargs):
+            completed = super().__call__(command, **kwargs)
+            if "exec" not in command:
+                return completed
+            events = [json.loads(line) for line in completed.stdout.splitlines()]
+            for event in events:
+                item = event.get("item") or {}
+                if item.get("type") == "agent_message":
+                    value = json.loads(item["text"])
+                    value["explanation"] = "QLD 21주를 매도하면 됩니다."
+                    item["text"] = json.dumps(value, ensure_ascii=False)
+            return subprocess.CompletedProcess(
+                command, 0,
+                "\n".join(json.dumps(event, ensure_ascii=False) for event in events),
+                "",
+            )
+
+    with pytest.raises(CodexSubscriptionError) as exc_info:
+        _provider(tmp_path, NumericClaimRunner()).invoke(_request("req-number"))
     assert exc_info.value.code is AdvisorErrorCode.FACT_MISMATCH
 
 
@@ -237,7 +252,7 @@ def test_invoke_rejects_schema_drift_before_exec(tmp_path):
     with pytest.raises(CodexSubscriptionError) as exc_info:
         provider.invoke(request)
     assert exc_info.value.code is AdvisorErrorCode.OUTPUT_SCHEMA_CHANGED
-    assert "does not match v2 contract" in (exc_info.value.technical_detail or "")
+    assert "does not match v3 contract" in (exc_info.value.technical_detail or "")
 
     assert not any("exec" in command for command, _kwargs in runner.calls)
 
@@ -268,3 +283,24 @@ def test_invoke_fails_closed_without_context_envelope(tmp_path):
     with pytest.raises(CodexSubscriptionError) as exc_info:
         provider.invoke(request)
     assert exc_info.value.code is AdvisorErrorCode.CONTEXT_INCOMPLETE
+
+
+def test_timeout_reports_progress_and_never_retries(tmp_path):
+    class TimeoutRunner(FakeRunner):
+        def __call__(self, command, **kwargs):
+            if "exec" not in command:
+                return super().__call__(command, **kwargs)
+            self.calls.append((command, kwargs))
+            partial = '\n'.join([
+                json.dumps({"type": "thread.started", "thread_id": "t"}),
+                json.dumps({"type": "turn.started"}),
+            ])
+            raise subprocess.TimeoutExpired(command, 30, output=partial)
+
+    runner = TimeoutRunner()
+    with pytest.raises(CodexSubscriptionError) as exc_info:
+        _provider(tmp_path, runner).invoke(_request("req-timeout"))
+    assert exc_info.value.code is AdvisorErrorCode.TIMEOUT
+    assert "last_event=turn.started" in (exc_info.value.technical_detail or "")
+    assert "automatic_retry=false" in (exc_info.value.technical_detail or "")
+    assert sum("exec" in command for command, _ in runner.calls) == 1

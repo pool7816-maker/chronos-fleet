@@ -2,7 +2,7 @@
 
 > 전면 재작성일: 2026-08-02 KST
 >
-> 코드 기준: 2026-08-11 Phase 51 ASK 로컬 완결·공급자 지연 격리까지 감사
+> 코드 기준: 2026-08-11 Phase 52 수집·ASK 실패 가시성/반복 차단까지 감사
 >
 > 운영 데이터 기준: 2026-08-02 14:02 KST 공용 DB 읽기 전용 검산
 >
@@ -60,9 +60,9 @@
   비용을 운영 DB에 한 번 저장하고 최신 DecisionPacket에서 적용 여부를 확인한다.
 - 새 전략 계산기는 구현됐지만 실제 주문 권한은 여전히 OFF다. ASK 목적지 그림자안은
   현재 주문이 아니며 생산 `legacy_v5` 실행안과 분리해서 읽는다.
-- 주문형 ASK의 수량·비용·세금·사후비중·정렬은 로컬 계산이 완결 권위다. Codex
-  보충 설명이 지연·실패해도 로컬 본문은 유지되며, 실패는 주문 실패가 아니라
-  `AI 보충설명 미완료`로 표시한다.
+- 주문형 ASK의 수량·비용·세금·사후비중·정렬은 로컬 계산이 완결 권위다. 기본
+  질문은 Codex를 호출하지 않으며, 사용자가 심층 해설을 명시할 때만 단일 호출한다.
+  실패해도 로컬 본문은 유지되고 동일 조건 자동 재시도는 하지 않는다.
 
 ---
 
@@ -781,15 +781,17 @@ Claude 정밀 모델은 공식 API ID `claude-opus-5`다. OpenAI, Anthropic, Gem
 재생성한다. 대화 다중 턴 이력은 유지하되 오래된 시스템 컨텍스트를 답변 권위로
 재사용하지 않는다.
 
-일반 질문과 사용자가 켠 원문 심층 모드는 선택 전문과 최근 대화를 보낸다. 주문·
-적립·다중 매매는 기본적으로 `trade_decision_compact_v1`과 검증된
-`ProviderDecisionBrief v1`을 사용한다. 전체 DecisionPacket은 로컬 정본으로 남기고,
-공급자에는 관련 권한·밴드·보유·현금·활성 전술·결정론 사실만 전송한다. 원시 일지·
-전체 거래내역·전체 임계표·대형 전술 catalog·중복 실행계획은 제외한다. 최초
-TIMEOUT이면 같은 패킷·질문·`gpt-5.6-sol`·`high`로 120초 뒤
-`trade_decision_retry_minimal_v1`를 60초 한 번만 재시도한다. 유료 API로 자동
-전환하지 않으며 재시도도 실패하면 로컬 계획은 완결 본문으로 남고 AI 보충 상태만
-실패로 표시한다.
+모든 Codex 질문은 검증된 `ProviderDecisionBrief v1`, 최신 방법론 다이제스트와
+최근 대화 최대 4개만 사용한다. 전체 DecisionPacket은 로컬 정본으로 남기고 원시
+일지·전체 거래내역·전체 임계표·대형 전술 catalog·중복 시스템/실행 문맥은 제외한다.
+주문·적립·다중 매매는 기본적으로 로컬 계산으로 완결한다. 사용자가 `Codex 심층 해설`
+을 켠 경우에만 한 번 호출하며, TIMEOUT·형식 변화·금지 활동은 동일 조건으로 자동
+재시도하지 않는다. 최근 실패는 같은 응답 계약에 대해 30분 회로 차단으로 표시하고
+CLI 로그인 READY와 실제 응답 성공을 구분한다. 유료 API로 자동 전환하지 않는다.
+
+`AdvisorResponse v3`에서 AI는 정성 설명·packet ID·근거 식별자·불확실성만 반환한다.
+수량·비용·비중·세금 등 결정론 수치는 로컬 렌더러만 출력하며 AI가 숫자 주문 주장을
+재서술하거나 packet ID가 다르면 응답을 폐기한다.
 
 외부 웹 자료는 시스템 정본과 분리해 출처를 달고, 룰을 자동 덮어쓰지 않는다.
 
@@ -809,7 +811,12 @@ streamlit run app.py
 
 - Windows 작업 스케줄러 `ChronosFleet_Collect`
 - 09:00, 15:00 KST, 로그온 시, 놓친 작업 따라잡기
-- 수동: `run_collect.bat` 또는 `collect_all.py --source cli_manual`
+- 수동: `run_collect.bat` 또는 `venv\Scripts\python.exe -X utf8 collect_runtime.py --source cli_manual`
+- `run_collect.bat`은 활성화 스크립트나 PATH를 쓰지 않고 정확한
+  `venv\Scripts\python.exe`를 직접 실행한다.
+- import 이전부터 `logs\collect_runtime_status.json`에 최신 시도의
+  `running/ok/failed`를 원자 기록한다. 이 파일의 최근 실패·30분 초과 running·30시간
+  초과 무실행은 과거 DB 성공보다 우선해 건강상태를 제한 또는 차단한다.
 - 로그: `logs\collect_log.txt`, 비상 실행 원장 `logs\collect_runs\*.json`
 
 ### 13.3 건강 검사
@@ -991,6 +998,10 @@ QQQM 미달은 후보 구조 경보다. 후보 주문 권한이 꺼져 있으므
   통과했고 `live_api` 17개는 제외했다. 주문형 로컬 완결, 최소 공급자 투영,
   추론·timeout 분리, payload 감사, 세금·비용·기준일 표현을 검증했다. 실제 공급자
   호출·과금·DB 쓰기는 하지 않았다.
+- Phase 52는 자동 수집 런타임 원장, 과거 성공 은폐 방지, ASK 단일 호출·회로 차단,
+  정성 설명 v3와 숫자 주장 거부를 추가했다. Python 262개 compile과 비실 API
+  1,074개가 통과했고 `live_api` 17개는 제외했다. 실제 공급자 호출·과금·운영 DB
+  쓰기는 하지 않았다.
 
 관찰 WARN:
 
@@ -1071,10 +1082,10 @@ P47-A/B/C/D1/D2/D3/D4의 현재 생산 상태:
 - 빈 임시 폴더, read-only sandbox, ephemeral thread, 사용자 설정·rules 제외,
   구조화 출력 schema를 사용하고 명령·파일·MCP·웹 활동이 나타난 응답은 폐기
 - 차단 질문은 외부 공급자 호출 0회, Codex 실패 때 API 자동 전환 0회
-- 모든 Codex 질문은 ContextEnvelope v2로 packet ID와 hash를 결속한다. 일반·심층
-  질문은 선택 전문과 최근 대화를, 주문형 질문은 핵심 방법론과 관련 사실만 전송
-- Codex 모델은 `gpt-5.6-sol`로 명시 고정하며 일반·로컬 계산 주문은 `high`, 개방형
-  전략·전환 질문은 `max`. 실제 적용값을 화면과 호출 메타데이터에 표시
+- 모든 Codex 질문은 ContextEnvelope v2로 packet ID와 hash를 결속한다. 원시 일지·
+  전체 거래 대신 최신 DecisionBrief·방법론 다이제스트·짧은 최근 대화만 전송
+- Codex 모델은 `gpt-5.6-sol`로 명시 고정하며 기본 `high`, 사용자가 심층 해설을
+  명시한 경우만 `max`. 실제 적용값을 화면과 호출 메타데이터에 표시
 - CLI·로그인·인증·모델·한도·timeout·schema·금지 도구 오류는 안정 코드와 원인·
   복구 절차로 표시하며 기술 상세와 분리
 - 유료 API 외부 조사는 원시 검색 출처·검색어·실제 모델을 DecisionPacket에 결속한
@@ -1107,11 +1118,13 @@ P47-C/D4에서 네이티브 AI 앱용 로컬 MCP 서버와 ASK 의미 동등 문
 - `check_chronos_mcp_scope.py`가 전역 미등록·전용 프로젝트·도구 allowlist·AGENTS
   활성화 계약을 함께 검증한다. Claude 실행 파일은 아직 없음
 
-P47-G에서 ASK 호출 감사와 사실 일치 평가를 추가했다.
+P47-G에서 ASK 호출 감사와 사실 일치 평가를 추가했고 Phase 52에서 응답 역할을
+정성 설명으로 축소했다.
 
-- AdvisorResponse v2가 packet ID와 결정론 사실 JSON을 설명문과 별도로 반환하고,
-  생산/목적지/단계/기준일/현금/전술/실행 계획이 한 항목이라도 다르면
-  `FACT_MISMATCH`로 응답을 폐기한다
+- AdvisorResponse v3는 정성 설명·packet ID·근거 식별자·불확실성만 반환한다.
+  수치 사실은 로컬 렌더러가 전담하며 AI가 수량·비용·비중 등의 숫자 주장을 섞거나
+  packet ID가 다르면 `FACT_MISMATCH`로 폐기한다. v2 사실 echo 평가는 과거 감사
+  호환용으로만 남는다.
 - 질문 실행 뒤에만 ignored `logs/advisor_audit.jsonl`에 원문 없는 감사 행을 남긴다.
   질문·답변·일지·인증정보는 저장하지 않고 해시, packet/envelope identity,
   provider/model/auth, 시간, 숫자 usage, 가드·평가만 기록한다
@@ -1123,25 +1136,33 @@ P47-G에서 ASK 호출 감사와 사실 일치 평가를 추가했다.
 - P47-G 검증: Python 248개 compile, 비실 API 1019개 통과·17개 제외. 실제 공급자
   호출·과금 없음
 
-Phase 50에서 복합 매매와 장문 TIMEOUT 실패 경로를 닫았다.
+Phase 50에서 복합 매매와 장문 TIMEOUT 경로를 처음 분리했고, 당시 자동 재시도는
+Phase 52에서 폐기했다.
 
 - `QLD 목표비중 매도 → 그 순대금으로 CTA 매수 → 반등 시 조건부 정리`를
   `PAIRED_REBALANCE`로 파싱하고 정수 수량·수수료·사후비중·FIFO 세금 계산
 - 생산 정책 정렬과 adaptive 목적지 정렬을 분리해 CTA·QUAL 신규매수 비정렬 표시
 - 주문형 질문의 원시 일지·전체 거래 원문을 기본 제외하는 16K 이하 설명 프로필
-- 최초 TIMEOUT이면 같은 패킷·모델·추론으로 3K 이하 최소문맥 1회 자동 재시도,
-  API fallback·주문 권한 변화 없음
-- 화면과 원문 없는 감사 로그에 실제 프로필·전후 문자 수·재시도 결과 표시
+- 주문형 축약 문맥과 API fallback·주문 권한 변화 없음
 
 Phase 51에서 로컬 판정과 공급자 설명의 실패 영역을 분리했다.
 
 - 주문형 로컬 계획을 완결 답변으로 고정하고 Codex를 선택적 보충 설명으로 격리
-- 전체 패킷 대신 packet/hash에 결속된 최소 투영과 확장된 결정론 사실 echo 전송
+- 전체 패킷 대신 packet/hash에 결속된 최소 투영 전송
 - 실행계획·질문 중복을 제거하고 선택 문맥과 전체 payload 크기를 별도 표시·감사
-- 로컬 계산 주문은 `high`, 개방형 전략 검토만 `max`; 주문 timeout 120초+60초 1회
+- 로컬 계산 주문은 `high`; 당시 자동 재시도 정책은 Phase 52에서 제거
 - timeout도 공급자 시도·거부로 정직하게 평가하되 로컬 주문 판정은 폐기하지 않음
 - 다중 매매 본문에 두 정책의 각 다리 정렬, 비정렬 결론, 세금 추정 상태, 스프레드·
   슬리피지 한계와 포트폴리오·가격 기준일을 명시
+
+Phase 52에서 반복 실패와 거짓 정상 표시를 닫았다.
+
+- 주문·적립·짝매매는 기본 로컬 완결, 심층 해설을 명시할 때만 Codex 단일 호출
+- 모든 Codex 문맥은 12~16K 이하 최신 요약으로 제한하고 전체 일지·거래 원문 제외
+- TIMEOUT의 마지막 JSONL 이벤트를 기술 상세에 남기고 동일 조건 자동 재시도 금지
+- 같은 응답 계약의 최근 실패 뒤 30분 회로 차단; 로그인 READY와 실제 성공 분리
+- 자동 수집은 정확한 venv 직접 실행, import 전 런타임 상태 원장 기록
+- 최근 수집 실패·장기 정체는 과거 DB 성공보다 우선해 BLOCKED/INTEGRITY 표시
 
 네이티브 앱의 MCP 경로는 전용 `D:\chronos-advisor` 작업에서 `크로노스:` 접두어를
 사용하는 별도 표면이다. ASK 내 Codex 경로는 이와 달리 질문 버튼이 새 ephemeral
@@ -1169,7 +1190,7 @@ Claude Code 설치·구독 로그인이 준비됐을 때의 선택 adapter이며
 | 다중 PC 동시 수집 | 지정 기록자 + lease + query_only | 기록자 이전은 계획적으로 수행 |
 | Drive 문서가 정본을 역전 | Git 우선, SHA 검증 미러 | 수동 복사본을 정본으로 편집 금지 |
 | AI 공급자별 사실·과금 표류 | Phase 47 공통 패킷·응답 guard, Codex 월정액 기본 경로, API 명시 동의 | P47-G 실사용 사실 일치율·guard 거부율 관찰 |
-| 장문 ASK·복합 주문이 TIMEOUT 또는 구일지에 오염 | 주문형 축약 프로필, 다중 매매 로컬 계산, 동일 패킷 1회 최소문맥 재시도 | 원문 심층 모드는 사용자가 필요할 때만 켬 |
+| 장문 ASK·복합 주문이 TIMEOUT 또는 구일지에 오염 | 주문형 로컬 완결, 압축 최신 문맥, 단일 호출·회로 차단 | 심층 해설은 사용자가 필요할 때만 켬 |
 | AI 도구가 운영 DB를 변경 | MCP read-only 주석 + 프로세스 강제 `query_only` | 클라이언트에는 쓰기·수집·주문 도구를 추가하지 않음 |
 | 일반 질문을 투자 질문으로 오해 | 전역 MCP 제거 + 전용 프로젝트 + 매 메시지 `크로노스:` hard gate | 접두어를 AI가 대신 만들지 않음 |
 
@@ -1241,13 +1262,15 @@ Claude Code 설치·구독 로그인이 준비됐을 때의 선택 adapter이며
 - Phase 47-D2/D3: ContextEnvelope v2의 매 턴 전문 재전송·packet 결속, 모델·추론
   정책·안정 오류 코드, ExternalResearchPacket v1과 내부 판단/외부 근거 분리,
   `RESEARCH_ONLY` 권한·출처 검증. 전략·주문·DB 변경 없음
-- Phase 47-G: AdvisorResponse v2 결정론 사실 echo, 불일치 응답 폐기, 원문 없는
-  호출 감사 ID·시간·usage·가드·평가 기록, 대표 6문항과 최소 30회 관찰 계약.
-  공급자 평가는 전략·주문·adaptive 승격 권한과 분리
+- Phase 47-G: 당시 AdvisorResponse v2 사실 echo와 원문 없는 호출 감사, 대표 6문항
+  관찰 계약. v2 공급자 응답 계약은 Phase 52의 정성 설명 v3로 대체됐고 과거 감사
+  호환용 평가만 유지
 - Phase 50: `PAIRED_REBALANCE` 정수 두 다리·비용·FIFO 세금·전환 정렬 계산,
-  주문형 축약 문맥과 동일 패킷 TIMEOUT 1회 자동 복구. 자동 주문·API fallback 없음
+  주문형 축약 문맥. 당시 TIMEOUT 자동 복구는 Phase 52에서 폐기
 - Phase 51: 주문형 로컬 판정 완결, Codex 보충 설명 격리, 검증된 최소 공급자 투영,
-  `high` 주문 추론·120초+60초 지연 상한, payload·부분 실패 감사. 전략·주문·DB 불변
+  `high` 주문 추론·payload·부분 실패 감사. Phase 52에서 자동 재시도 폐기
+- Phase 52: 수집 import 이전 런타임 원장·과거 성공 은폐 차단, ASK 로컬 기본 완결,
+  정성 설명 v3·단일 호출·30분 회로 차단. 전략·주문·DB 불변
 
 ### 19.2 기반 안전 계열
 

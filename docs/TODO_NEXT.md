@@ -1,7 +1,7 @@
 # 크로노스 함대 — 다음 작업
 
 > 전면 정리: 2026-08-02 · 공급자 중립 AI 참모: 2026-08-10 ·
-> adaptive 그림자 실행 엔진·ASK 다중 매매 지연 복구: 2026-08-11
+> adaptive 그림자 실행 엔진·ASK/수집 실패 가시성 강화: 2026-08-11
 >
 > 상세 정본: `chronos_handover_v2026.08.02.md`
 > 신전략 방법론 정본: `docs/INVESTMENT_METHODOLOGY_ADAPTIVE_GROWTH_V1.md`
@@ -102,10 +102,11 @@ P47-A/B/C/D1/D2/D3/D4와 API 명시 동의 UI를 완료했다.
   매 메시지 `크로노스:` 명시 게이트
 - 완료: Codex provider 상태·인증 경로 표시, 빈 임시 폴더·read-only·ephemeral 실행,
   구조화 응답과 도구 사용 거부, 실패 시 API silent fallback 금지
-- 완료: ContextEnvelope v2의 packet ID·hash 결속과 누락·변조 fail-closed. 일반·심층
-  질문은 선택 전문, 주문형 질문은 핵심 방법론·로컬 계획의 축약 프로필을 사용
-- 완료: Codex 월정액 모델 `gpt-5.6-sol` 명시 고정, 일반·로컬 계산 주문 `high`,
-  개방형 전략·전환 `max`, 적용값 화면·감사 메타데이터 표시
+- 완료: ContextEnvelope v2의 packet ID·hash 결속과 누락·변조 fail-closed. 모든
+  Codex 질문은 최신 DecisionBrief·방법론 다이제스트·짧은 최근 대화만 사용하며
+  원시 일지·전체 거래·중복 시스템 문맥은 공급자에 보내지 않음
+- 완료: Codex 월정액 모델 `gpt-5.6-sol` 명시 고정, 기본 `high`, 사용자가 심층
+  해설을 명시할 때만 `max`, 적용값 화면·감사 메타데이터 표시
 - 완료: 안정 오류 코드와 사용자용 원인·영향·복구 경로, 기술 상세 분리
 - 완료: 기존 API는 요청별 별도 과금 동의가 있을 때만 호출
 - 완료: 외부 검색 출처·검색어·실제 모델을 DecisionPacket에 결속한
@@ -114,15 +115,18 @@ P47-A/B/C/D1/D2/D3/D4와 API 명시 동의 UI를 완료했다.
   변조·이전 턴 권한 승격을 명시 경고 또는 fail-closed 처리
 - 완료: 매 `크로노스:` 메시지의 첫 호출에서 같은 시점 DecisionPacket과
   ContextEnvelope를 묶고 ASK 의미 범위·packet ID·문맥 예산을 검증
-- 완료: 원문을 저장하지 않는 ASK 호출 감사 JSONL, 마지막 감사 ID 표시,
-  P47-G 대표 6문항·결정론 사실 echo·불일치 응답 폐기
+- 완료: 원문을 저장하지 않는 ASK 호출 감사 JSONL, 마지막 감사 ID 표시. 수치·주문
+  사실은 로컬 렌더러가 전담하고 Codex는 정성 설명·packet ID만 반환. 숫자 주문 주장을
+  섞거나 packet ID가 다르면 응답 폐기
 - 완료: QLD 목표비중 매도금으로 CTA를 사는 유형의 `PAIRED_REBALANCE`를 정수
   두 다리·수수료·FIFO 세금·사후비중으로 계산하고 adaptive 비정렬을 별도 차단
-- 완료: 주문형 Codex TIMEOUT 시 같은 패킷·모델·추론으로 최소 문맥 1회 자동
-  재시도, API 자동 전환 금지, 실제 전송 프로필·크기·재시도 감사 표시
-- 완료: 주문형 로컬 판정을 완결 답변으로 보존하고 Codex는 선택적 보충 설명으로
-  격리. 전체 DecisionPacket 대신 검증된 최소 투영을 전송하고 중복 계획·원문을 제거,
-  120초+60초 timeout과 전체 payload 크기·부분 실패 상태를 화면·감사에 기록
+- 완료: 주문·적립·짝매매는 기본적으로 로컬 판정으로 완결하고, 사용자가 심층 해설을
+  명시할 때만 Codex를 단일 호출. TIMEOUT 등 같은 실패 자동 재시도와 API 자동 전환 금지
+- 완료: Codex 실패는 부분 JSONL 진행상태와 함께 기록하고 같은 응답 계약의 최근 실패
+  뒤 30분 회로 차단. CLI 로그인 READY만으로 실제 상담 정상이라고 표시하지 않음
+- 완료: 자동 수집은 `venv\Scripts\python.exe`를 직접 사용하고 import 전부터
+  `logs/collect_runtime_status.json`에 running/ok/failed를 원자 기록. 최근 런타임 실패·
+  장기 정체가 DB의 과거 성공 행에 가려지지 않도록 건강상태 BLOCKED/INTEGRITY 우선
 - 관찰 중: 구조화 평가 가능 실사용 30회까지 사실 일치율·provider 응답 거부율·
   guard 개입률 축적. 유료 API 자유문은 v2 adapter 전까지 비교 승격 근거에서 제외
 - 다음 1: 확정된 비용·위험 의미 모드를 운영 DB에 한 번 저장한 뒤 M1 전환안의

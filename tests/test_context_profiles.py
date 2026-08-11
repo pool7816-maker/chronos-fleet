@@ -1,10 +1,9 @@
 from advisor.context_profiles import (
     GENERAL_CONTEXT_PROFILE,
-    MAX_RETRY_CONTEXT_CHARS,
+    MAX_GENERAL_CONTEXT_CHARS,
     MAX_TRADE_CONTEXT_CHARS,
-    RETRY_CONTEXT_PROFILE,
     TRADE_CONTEXT_PROFILE,
-    build_retry_context,
+    build_general_explanation_context,
     build_trade_decision_context,
     select_context_profile,
 )
@@ -33,9 +32,9 @@ OLD JOURNAL
 """
 
 
-def test_trade_profile_selected_only_for_trade_without_deep_mode():
+def test_trade_profile_remains_compact_even_for_explicit_deep_analysis():
     assert select_context_profile({"kind": "PAIRED_REBALANCE"}) == TRADE_CONTEXT_PROFILE
-    assert select_context_profile({"kind": "ORDER"}, deep_context=True) == GENERAL_CONTEXT_PROFILE
+    assert select_context_profile({"kind": "ORDER"}, deep_context=True) == TRADE_CONTEXT_PROFILE
     assert select_context_profile({"kind": "GENERAL"}) == GENERAL_CONTEXT_PROFILE
 
 
@@ -64,17 +63,15 @@ def test_compact_trade_context_excludes_stale_sections_and_is_bounded():
     assert "duplicate_execution_plan" in meta["profile_exclusions"]
 
 
-def test_retry_context_is_minimal_and_bound_to_same_packet():
-    text, meta = build_retry_context(
-        packet_id="dp_same",
-        execution_plan={
-            "kind": "PAIRED_REBALANCE", "state": "REVIEW_REQUIRED",
-            "reason": "transition conflict",
-        },
+def test_general_context_excludes_raw_history_and_duplicate_runtime_context():
+    text, meta = build_general_explanation_context(
+        methodology_digest=_digest(),
+        built_at="2026-08-11T10:00:00+09:00",
+        fingerprint="fp",
+        refresh_reason="question",
     )
-    assert len(text) <= MAX_RETRY_CONTEXT_CHARS
-    assert "dp_same" in text
-    assert "DecisionPacket" in text
-    assert "transition conflict" not in text
-    assert meta["context_profile"] == RETRY_CONTEXT_PROFILE
-    assert "conversation_history" in meta["profile_exclusions"]
+    assert len(text) <= MAX_GENERAL_CONTEXT_CHARS
+    assert "production first" in text
+    assert meta["context_profile"] == GENERAL_CONTEXT_PROFILE
+    assert "raw_journals" in meta["profile_exclusions"]
+    assert "duplicate_system_context" in meta["profile_exclusions"]

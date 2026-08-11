@@ -148,7 +148,8 @@ def test_source_wiring_is_explicit():
     root = Path(__file__).resolve().parents[1]
     batch = (root / "run_collect.bat").read_text(encoding="utf-8")
     dashboard = (root / "pages" / "01_dashboard.py").read_text(encoding="utf-8")
-    assert "collect_all.py --source scheduler" in batch
+    assert "collect_runtime.py --source scheduler" in batch
+    assert "venv\\Scripts\\python.exe" in batch
     assert 'collect_all(source="dashboard_manual")' in dashboard
     assert "except CollectionAlreadyRunning" in dashboard
 

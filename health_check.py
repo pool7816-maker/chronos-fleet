@@ -14,6 +14,7 @@ import os
 import sys
 import sqlite3
 from datetime import datetime, date
+from pathlib import Path
 
 # ── 상태 누적기 ───────────────────────────────────
 _counts = {"OK": 0, "WARN": 0, "FAIL": 0}
@@ -313,10 +314,35 @@ def check_writer_lease(db_path: str | None):
         _warn(f"writer/lease 점검 불가: {exc}")
 
 
-def check_collection_lineage(db_path: str | None):
+def check_collection_lineage(
+    db_path: str | None,
+    runtime_status_path: str | Path | None = None,
+):
     """Phase 32 실행 상태와 indicator lineage가 실제 DB에 남는지 점검."""
     _section("수집 실행 상태 / 데이터 lineage (Phase 32)")
     con = None
+    try:
+        from collect_runtime import read_runtime_status
+
+        runtime = read_runtime_status(
+            Path(runtime_status_path) if runtime_status_path else None
+        ) if runtime_status_path else read_runtime_status()
+        if runtime is None:
+            _warn("자동 수집 런타임 원장 없음 — DB의 과거 성공만으로 정상 판정 금지")
+        elif runtime.get("status") == "failed":
+            _fail(
+                "최근 자동 수집 런타임 failed: "
+                f"{runtime.get('finished_at') or runtime.get('started_at')} · "
+                f"{runtime.get('error_summary') or '원인 기록 없음'}"
+            )
+        elif runtime.get("status") == "running":
+            _warn(f"자동 수집 실행 중: {runtime.get('started_at')}")
+        elif runtime.get("status") == "ok":
+            _ok(f"최근 자동 수집 런타임 ok: {runtime.get('finished_at')}")
+        else:
+            _fail(f"자동 수집 런타임 상태 오류: {runtime.get('status')!r}")
+    except Exception as exc:
+        _fail(f"자동 수집 런타임 원장 읽기 실패: {type(exc).__name__}: {exc}")
     if not db_path:
         _warn("DB 경로 미확정 — lineage 점검 생략")
         return

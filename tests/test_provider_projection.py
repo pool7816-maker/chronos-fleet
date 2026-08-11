@@ -80,7 +80,8 @@ def test_provider_payload_is_bound_to_envelope_and_smaller_than_full_packet():
 
     assert payload["context_envelope"]["identity"]["packet_id"] == (
         packet["identity"]["packet_id"])
-    assert payload["deterministic_facts"]["plan"]["source_ticker"] == "QLD"
+    assert "deterministic_facts" not in payload
+    assert "plan" not in payload["decision_brief"]["execution"]
     assert size == len(canonical_json(payload))
     assert size < len(canonical_json({
         "decision_packet": packet,

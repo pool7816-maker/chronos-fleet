@@ -5,7 +5,6 @@ from __future__ import annotations
 from typing import Any, Mapping
 
 from advisor.contracts import canonical_json, normalize_json_value
-from advisor.evaluation import build_deterministic_facts
 
 
 PROVIDER_BRIEF_SCHEMA_VERSION = "chronos.provider_decision_brief.v1"
@@ -103,7 +102,6 @@ def build_provider_payload(
 ) -> dict:
     return {
         "decision_brief": build_provider_decision_brief(packet),
-        "deterministic_facts": _rounded(build_deterministic_facts(packet)),
         "context_envelope": _rounded(context_envelope),
         "current_question": str(current_question or ""),
     }

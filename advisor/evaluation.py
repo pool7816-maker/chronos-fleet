@@ -162,22 +162,31 @@ def evaluate_structured_response(
         )
     expected = build_deterministic_facts(packet)
     raw_echo = structured.get("deterministic_facts_json")
-    try:
-        actual = normalize_json_value(json.loads(str(raw_echo)))
-    except (TypeError, ValueError, json.JSONDecodeError):
-        actual = None
-    mismatches = _diff(expected, actual)
+    identity_only = raw_echo is None
+    if identity_only:
+        mismatches = []
+    else:
+        try:
+            actual = normalize_json_value(json.loads(str(raw_echo)))
+        except (TypeError, ValueError, json.JSONDecodeError):
+            actual = None
+        mismatches = _diff(expected, actual)
     required_refs = (f"packet:{expected['packet_id']}",)
     refs = {str(value) for value in structured.get("evidence_refs") or []}
     missing_refs = tuple(ref for ref in required_refs if ref not in refs)
     if str(structured.get("packet_id") or "") != str(expected["packet_id"] or ""):
         mismatches.append("response.packet_id")
-    total = max(1, len(_leaf_paths(expected)) + 1)
+    total = 2 if identity_only else max(1, len(_leaf_paths(expected)) + 1)
     mismatch_paths = tuple(sorted(set(mismatches)))
     matched = max(0, total - len(mismatch_paths))
     return EvaluationResult(
         EVALUATION_SCHEMA_VERSION,
-        "PASS" if not mismatch_paths and not missing_refs else "FAIL",
+        (
+            "PASS_IDENTITY_ONLY"
+            if identity_only and not mismatch_paths and not missing_refs
+            else "PASS" if not mismatch_paths and not missing_refs
+            else "FAIL"
+        ),
         matched,
         total,
         mismatch_paths,

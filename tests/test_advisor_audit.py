@@ -24,6 +24,7 @@ def test_audit_persists_only_allowlisted_metadata(tmp_path):
         provider_meta={
             "provider": "codex_subscription", "model": "gpt-5.6-sol",
             "auth_mode": "subscription_native", "status": "COMPLETED",
+            "contract_version": "advisor_explanation_v3",
             "provider_attempted": True,
             "provider_payload_characters": 5000,
             "usage": {"input_tokens": 10, "secret_note": "do not store"},
@@ -58,6 +59,8 @@ def test_audit_persists_only_allowlisted_metadata(tmp_path):
     assert record["provider"]["provider_payload_characters"] == 5000
     assert record["provider"]["initial_payload_characters"] == 5000
     assert record["provider"]["retry_payload_characters"] == 2400
+
+    assert record["provider"]["contract_version"] == "advisor_explanation_v3"
 
     path = tmp_path / "audit.jsonl"
     append_advisor_audit(record, path)

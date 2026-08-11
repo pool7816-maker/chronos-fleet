@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tempfile
@@ -56,26 +57,21 @@ FORBIDDEN_ITEM_TYPES = {
     "computer_use",
     "dynamic_tool_call",
 }
-RESPONSE_FIELDS = (
-    "summary",
-    "current_production_judgement",
-    "destination_transition_direction",
-    "alignment_and_conflicts",
-    "execution_constraints",
-    "active_tactics",
-    "packet_id",
-    "deterministic_facts_json",
-    "evidence_refs",
-    "uncertainties",
+RESPONSE_FIELDS = ("explanation", "packet_id", "evidence_refs", "uncertainties")
+_DETERMINISTIC_NUMBER_PATTERN = re.compile(
+    r"(?:[$₩]\s*\d|\d[\d,.]*\s*(?:%|퍼센트|달러|원|주|USD|KRW))",
+    re.IGNORECASE,
 )
 ADVISOR_INSTRUCTION = """You are the optional explanation layer for the Chronos investment system.
-Use only the supplied DecisionBrief, ContextEnvelope, deterministic_facts, and current question. Do not call tools,
+Use only the supplied DecisionBrief, ContextEnvelope, and current question. Do not call tools,
 run commands, read files, browse the web, or infer missing market data. The packet's
 production authority, data gates, cash, deterministic execution plan, transition phase,
-and active tactics are immutable. Copy packet_id exactly. Serialize deterministic_facts exactly
-as JSON into deterministic_facts_json and include packet:<packet_id> in evidence_refs. Never promote the destination policy or turn REVIEW_ONLY
-into an order. Answer in Korean and conform exactly to the supplied JSON schema. If facts
-are missing, put them in uncertainties instead of guessing."""
+and active tactics are immutable. Copy packet_id exactly and include packet:<packet_id>
+in evidence_refs. Do not restate order quantities, fees, weights, tax values, or other
+deterministic numbers; the local renderer owns those facts. Explain the meaning and tradeoffs
+qualitatively. Never promote the destination policy or turn REVIEW_ONLY into an order.
+Answer in Korean and conform exactly to the supplied JSON schema. If facts are missing,
+put them in uncertainties instead of guessing."""
 
 
 class CodexSubscriptionError(AdvisorRuntimeError):
@@ -155,13 +151,13 @@ def _validate_structured(value: object) -> dict:
                 "Codex response schema fields missing: " + ", ".join(missing)
             ),
         )
-    for field in RESPONSE_FIELDS[:8]:
+    for field in RESPONSE_FIELDS[:2]:
         if not isinstance(value[field], str):
             raise CodexSubscriptionError(
                 AdvisorErrorCode.OUTPUT_SCHEMA_CHANGED,
                 technical_detail=f"Codex response field must be text: {field}",
             )
-    for field in RESPONSE_FIELDS[8:]:
+    for field in RESPONSE_FIELDS[2:]:
         if not isinstance(value[field], list) or not all(
             isinstance(item, str) for item in value[field]
         ):
@@ -169,24 +165,18 @@ def _validate_structured(value: object) -> dict:
                 AdvisorErrorCode.OUTPUT_SCHEMA_CHANGED,
                 technical_detail=f"Codex response field must be text list: {field}",
             )
+    if _DETERMINISTIC_NUMBER_PATTERN.search(value["explanation"]):
+        raise CodexSubscriptionError(
+            AdvisorErrorCode.FACT_MISMATCH,
+            technical_detail=(
+                "Codex qualitative explanation restated a deterministic numeric claim"
+            ),
+        )
     return value
 
 
 def render_structured_response(value: Mapping[str, object]) -> str:
-    sections = [
-        (None, str(value["summary"])),
-        ("현재 생산 전략 판단", str(value["current_production_judgement"])),
-        ("목적지 전략과 전환 방향", str(value["destination_transition_direction"])),
-        ("정렬·충돌", str(value["alignment_and_conflicts"])),
-        ("실행 제약", str(value["execution_constraints"])),
-        ("활성 전술", str(value["active_tactics"])),
-    ]
-    parts: list[str] = []
-    for title, body in sections:
-        if title:
-            parts.append(f"### {title}\n\n{body}")
-        else:
-            parts.append(body)
+    parts: list[str] = [str(value["explanation"])]
     refs = list(value.get("evidence_refs") or [])
     if refs:
         parts.append("**근거 식별자:** " + ", ".join(f"`{item}`" for item in refs))
@@ -251,6 +241,35 @@ def _parse_jsonl(stdout: str) -> tuple[dict, dict | None, str | None]:
     return _validate_structured(structured), usage, thread_id
 
 
+def _timeout_progress(value: object) -> str:
+    """타임아웃 직전 JSONL의 비민감 진행 상태만 남긴다."""
+    if isinstance(value, bytes):
+        text = value.decode("utf-8", errors="replace")
+    else:
+        text = str(value or "")
+    event_types: list[str] = []
+    item_types: list[str] = []
+    thread_started = False
+    for raw_line in text.splitlines()[-50:]:
+        try:
+            event = json.loads(raw_line)
+        except (json.JSONDecodeError, TypeError):
+            continue
+        event_type = str(event.get("type") or "")
+        item_type = str((event.get("item") or {}).get("type") or "")
+        if event_type:
+            event_types.append(event_type)
+        if item_type:
+            item_types.append(item_type)
+        thread_started = thread_started or event_type == "thread.started"
+    return (
+        f"thread_started={thread_started}; "
+        f"last_event={event_types[-1] if event_types else 'none'}; "
+        f"last_item={item_types[-1] if item_types else 'none'}; "
+        f"captured_chars={len(text)}"
+    )
+
+
 class CodexSubscriptionProvider:
     provider_id = PROVIDER_ID
 
@@ -268,7 +287,7 @@ class CodexSubscriptionProvider:
         )
         self._runner = runner
         self._schema_path = Path(schema_path or (
-            Path(__file__).resolve().parents[1] / "schemas" / "advisor_response_v2.json"
+            Path(__file__).resolve().parents[1] / "schemas" / "advisor_response_v3.json"
         ))
 
     @property
@@ -403,9 +422,7 @@ class CodexSubscriptionProvider:
         if canonical_json(request.response_schema) != canonical_json(configured_schema):
             raise CodexSubscriptionError(
                 AdvisorErrorCode.OUTPUT_SCHEMA_CHANGED,
-                technical_detail=(
-                    "Advisor request schema does not match v2 contract"
-                ),
+                technical_detail="Advisor request schema does not match v3 contract",
             )
         payload = canonical_json(build_provider_payload(
             packet=request.packet,
@@ -438,15 +455,20 @@ class CodexSubscriptionProvider:
                     input=prompt,
                     capture_output=True,
                     text=True,
+                    encoding="utf-8",
+                    errors="strict",
                     timeout=max(10, min(int(request.timeout_seconds), 600)),
                     check=False,
                     cwd=runtime,
                 )
             except subprocess.TimeoutExpired as exc:
+                progress = _timeout_progress(
+                    getattr(exc, "stdout", None) or getattr(exc, "output", None))
                 raise CodexSubscriptionError(
                     AdvisorErrorCode.TIMEOUT,
                     technical_detail=(
-                        f"Codex response timed out after {request.timeout_seconds}s"
+                        f"Codex response timed out after {request.timeout_seconds}s; "
+                        f"{progress}; automatic_retry=false"
                     ),
                 ) from exc
             except OSError as exc:
@@ -469,7 +491,7 @@ class CodexSubscriptionProvider:
             )
         structured, usage, thread_id = _parse_jsonl(stdout)
         evaluation = evaluate_structured_response(request.packet, structured)
-        if evaluation.status != "PASS":
+        if evaluation.status not in {"PASS", "PASS_IDENTITY_ONLY"}:
             detail = ", ".join(
                 (*evaluation.mismatch_paths, *evaluation.missing_evidence_refs)
             ) or evaluation.status

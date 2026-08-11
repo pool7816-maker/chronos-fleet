@@ -12,7 +12,7 @@ from typing import Any, Mapping, Protocol
 
 
 DECISION_PACKET_SCHEMA_VERSION = "chronos.decision_packet.v1"
-ADVISOR_RESPONSE_SCHEMA_VERSION = "chronos.advisor_response.v2"
+ADVISOR_RESPONSE_SCHEMA_VERSION = "chronos.advisor_response.v3"
 
 REQUIRED_PACKET_SECTIONS = (
     "identity",

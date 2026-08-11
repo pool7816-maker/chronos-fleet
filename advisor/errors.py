@@ -54,8 +54,8 @@ _DEFAULT_MESSAGES: dict[AdvisorErrorCode, tuple[str, tuple[str, ...]]] = {
     ),
     AdvisorErrorCode.TIMEOUT: (
         "Codex 응답 시간이 제한을 초과했습니다.",
-        ("자동 축약 재시도까지 실패했다면 잠시 후 같은 질문을 다시 시도하세요.",
-         "반복되면 원문 심층 모드를 끄고 연결 상태를 확인하세요."),
+        ("같은 조건의 자동 재시도는 수행하지 않았습니다.",
+         "연결·문맥 상태를 확인한 뒤 필요할 때만 사용자가 새로 요청하세요."),
     ),
     AdvisorErrorCode.CONTEXT_INCOMPLETE: (
         "선택한 시스템 문맥을 완전하게 묶지 못해 Codex 호출을 중단했습니다.",
@@ -68,8 +68,8 @@ _DEFAULT_MESSAGES: dict[AdvisorErrorCode, tuple[str, tuple[str, ...]]] = {
     ),
     AdvisorErrorCode.FACT_MISMATCH: (
         "AI 답변의 핵심 사실이 최신 크로노스 판단과 일치하지 않아 폐기했습니다.",
-        ("같은 질문을 다시 시도하세요.",
-         "반복되면 마지막 연결의 감사 ID와 오류 상세를 확인하세요."),
+        ("같은 조건의 자동 재시도는 중지했습니다.",
+         "마지막 연결의 감사 ID와 오류 상세를 먼저 확인하세요."),
     ),
     AdvisorErrorCode.FORBIDDEN_ACTIVITY: (
         "읽기 전용 상담에서 허용되지 않은 도구 사용이 감지되어 답변을 폐기했습니다.",
@@ -77,7 +77,8 @@ _DEFAULT_MESSAGES: dict[AdvisorErrorCode, tuple[str, tuple[str, ...]]] = {
     ),
     AdvisorErrorCode.PROCESS_FAILED: (
         "Codex 실행이 정상 완료되지 않았습니다.",
-        ("연결 상태를 다시 확인한 뒤 재시도하세요.",),
+        ("같은 조건의 자동 재시도는 중지했습니다.",
+         "연결 상태와 기술 상세를 먼저 확인하세요."),
     ),
     AdvisorErrorCode.OUTPUT_TOO_LARGE: (
         "Codex 실행 결과가 안전 한도를 초과해 폐기했습니다.",

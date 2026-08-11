@@ -32,8 +32,9 @@ def test_ask_sends_packet_to_native_codex_but_keeps_legacy_api_explicit():
     assert "context_envelope=st.session_state.ask_context_envelope" in ASK
     assert "selected_context=_codex_selected_context" in ASK
     assert "_build_trade_decision_context(" in ASK
-    assert "_build_retry_context(" in ASK
-    assert "_RETRY_CONTEXT_PROFILE" in ASK
+    assert "_build_general_explanation_context(" in ASK
+    assert "_build_retry_context(" not in ASK
+    assert "_RETRY_CONTEXT_PROFILE" not in ASK
 
 
 def test_native_codex_model_and_effort_are_explicit_not_user_config_defaults():
@@ -43,7 +44,7 @@ def test_native_codex_model_and_effort_are_explicit_not_user_config_defaults():
     assert "user_prompt=_native_turn_prompt" in ASK
     assert '_native_turn_prompt += "\\n\\n" + _plan_context' not in ASK
     assert "_native_turn_prompt += \"\\n\\n\" + _plan_failure" in ASK
-    assert "_select_codex_reasoning_effort(user_q, _intent)" in ASK
+    assert "deep_analysis=bool(deep_context)" in ASK
     assert 'model="codex-default"' not in CODEX_ADAPTER
 
 
@@ -51,10 +52,17 @@ def test_native_codex_errors_are_structured_and_never_trigger_paid_fallback():
     assert "_native_exc.user_markdown()" in ASK
     assert '"status": _native_exc.code.value' in ASK
     assert '"error": _native_exc.as_dict(include_technical=True)' in ASK
-    assert '_first_native_exc.code.value == "TIMEOUT"' in ASK
-    assert '"count": 1' in ASK
+    assert "NO_AUTOMATIC_RETRY" in ASK
+    assert "_codex_circuit_state(" in ASK
+    assert '"count": 1' not in ASK
     assert '"SENT_BUT_SUPPLEMENT_UNAVAILABLE"' in ASK
     assert "_provider_payload_characters(" in ASK
+
+
+def test_codex_trade_plan_is_local_complete_unless_deep_explanation_is_explicit():
+    assert '"PROVIDER_SKIPPED_LOCAL_COMPLETE"' in ASK
+    assert '"LOCAL_PLAN_COMPLETE_PROVIDER_SKIPPED"' in ASK
+    assert "and not deep_context" in ASK
 
 
 def test_paid_web_search_is_separate_external_research_packet():

@@ -9,7 +9,8 @@ from advisor.contracts import canonical_json, normalize_json_value
 
 
 CONTEXT_ENVELOPE_SCHEMA_VERSION = "chronos.context_envelope.v2"
-MAX_CONVERSATION_MESSAGES = 6
+MAX_CONVERSATION_MESSAGES = 4
+MAX_CONVERSATION_MESSAGE_CHARS = 2_000
 
 
 class ContextEnvelopeError(ValueError):
@@ -33,7 +34,10 @@ def _conversation_excerpt(messages: Sequence[Mapping[str, Any]]) -> list[dict]:
     excerpt = []
     for message in list(messages)[-MAX_CONVERSATION_MESSAGES:]:
         role = "user" if message.get("role") == "user" else "assistant"
-        item = {"role": role, "content": str(message.get("content") or "")}
+        content = str(message.get("content") or "")
+        if len(content) > MAX_CONVERSATION_MESSAGE_CHARS:
+            content = content[:MAX_CONVERSATION_MESSAGE_CHARS] + "\n[이하 대화 생략]"
+        item = {"role": role, "content": content}
         research_packet = message.get("external_research")
         if isinstance(research_packet, Mapping):
             item["external_research"] = normalize_json_value(research_packet)

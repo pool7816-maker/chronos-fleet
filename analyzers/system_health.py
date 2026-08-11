@@ -6,7 +6,8 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime, timedelta
+from pathlib import Path
 from typing import Mapping
 
 
@@ -164,8 +165,154 @@ def findings_from_policy(
     return out
 
 
-def collection_findings() -> list[dict]:
-    """최근 수집 원장의 상태를 읽는다. 테이블이 없거나 DB 오류여도 예외를 누출하지 않는다."""
+_RUNTIME_STATUS_PATH = (
+    Path(__file__).resolve().parents[1] / "logs" / "collect_runtime_status.json"
+)
+_COLLECTION_ATTEMPT_MAX_AGE = timedelta(hours=30)
+_COLLECTION_RUNNING_MAX_AGE = timedelta(minutes=30)
+
+
+def _timestamp(value: object) -> datetime | None:
+    try:
+        parsed = datetime.fromisoformat(str(value))
+    except (TypeError, ValueError):
+        return None
+    if parsed.tzinfo is None:
+        return parsed.astimezone()
+    return parsed
+
+
+def _runtime_collection_findings(
+    runtime: Mapping | None,
+    *,
+    now: datetime,
+) -> list[dict]:
+    if runtime is None:
+        return [finding(
+            "collection_runtime_status_missing",
+            category="collection",
+            severity="WARN",
+            title="자동 수집 런타임 원장 없음",
+            summary=(
+                "DB의 마지막 성공만으로 현재 자동 수집 정상 여부를 증명할 수 "
+                "없습니다. 새 런처로 수집을 한 번 실행해 상태 원장을 만드세요."
+            ),
+            impact_scope=("MACRO_CONTEXT",),
+            repair_action_id="collect_now",
+        )]
+    if runtime.get("schema_version") != "chronos.collect_runtime.v1":
+        return [finding(
+            "collection_runtime_status_invalid",
+            category="collection",
+            severity="INTEGRITY",
+            title="자동 수집 런타임 원장 형식 오류",
+            summary="수집 시도 상태 파일의 스키마를 확인할 수 없습니다.",
+            impact_scope=("ALL_ACTIONS",),
+            repair_action_id="controlled_collection_check",
+            details=runtime,
+        )]
+    status = str(runtime.get("status") or "").casefold()
+    event_at = _timestamp(runtime.get("finished_at") or runtime.get("started_at"))
+    if event_at is None:
+        return [finding(
+            "collection_runtime_bad_timestamp",
+            category="collection",
+            severity="INTEGRITY",
+            title="자동 수집 실행시각 형식 오류",
+            summary="최신 수집 시도의 시작·종료 시각을 해석할 수 없습니다.",
+            impact_scope=("ALL_ACTIONS",),
+            repair_action_id="controlled_collection_check",
+            details=runtime,
+        )]
+    age = now.astimezone(event_at.tzinfo) - event_at
+    if status == "failed":
+        summary = str(runtime.get("error_summary") or "원인 기록 없음").strip()
+        return [finding(
+            "collection_runtime_failed",
+            category="collection",
+            severity="BLOCKED",
+            title="최근 자동 수집 실행 실패",
+            summary=f"{event_at.isoformat(timespec='seconds')} · {summary[:500]}",
+            impact_scope=("ALL_ACTIONS",),
+            repair_action_id="controlled_collection_check",
+            observation_date=event_at.date().isoformat(),
+            details=runtime,
+        )]
+    if status == "running":
+        severity = "BLOCKED" if age > _COLLECTION_RUNNING_MAX_AGE else "WARN"
+        return [finding(
+            "collection_runtime_stuck" if severity == "BLOCKED" else "collection_running",
+            category="collection",
+            severity=severity,
+            title=("자동 수집 중단 의심" if severity == "BLOCKED" else "자동 수집 실행 중"),
+            summary=(
+                f"{event_at.isoformat(timespec='seconds')} 시작 후 "
+                f"{max(0, int(age.total_seconds() // 60))}분 경과했습니다."
+            ),
+            impact_scope=("ALL_ACTIONS",) if severity == "BLOCKED" else ("DISPLAY_ONLY",),
+            repair_action_id="controlled_collection_check",
+            observation_date=event_at.date().isoformat(),
+            details=runtime,
+        )]
+    if status != "ok":
+        return [finding(
+            "collection_runtime_unknown_status",
+            category="collection",
+            severity="INTEGRITY",
+            title="자동 수집 상태 어휘 오류",
+            summary=f"허용되지 않은 런타임 상태입니다: {status or '(빈 값)'}",
+            impact_scope=("ALL_ACTIONS",),
+            repair_action_id="controlled_collection_check",
+            details=runtime,
+        )]
+    if age > _COLLECTION_ATTEMPT_MAX_AGE:
+        return [finding(
+            "collection_runtime_stale",
+            category="collection",
+            severity="BLOCKED",
+            title="자동 수집 실행 정체",
+            summary=(
+                f"마지막 확인 가능한 실행이 {event_at.isoformat(timespec='seconds')}로 "
+                f"{age.total_seconds() / 3600:.1f}시간 지났습니다."
+            ),
+            impact_scope=("ALL_ACTIONS",),
+            repair_action_id="controlled_collection_check",
+            observation_date=event_at.date().isoformat(),
+            details=runtime,
+        )]
+    return []
+
+
+def collection_findings(
+    *,
+    runtime_status_path: str | Path | None = None,
+    now: datetime | None = None,
+) -> list[dict]:
+    """DB 이전 실패를 포함해 가장 최근 수집 시도를 fail-visible로 읽는다."""
+    status_path = Path(runtime_status_path or _RUNTIME_STATUS_PATH)
+    try:
+        from collect_runtime import read_runtime_status
+
+        runtime = read_runtime_status(status_path)
+    except Exception as exc:
+        runtime_findings = [finding(
+            "collection_runtime_status_unreadable",
+            category="collection",
+            severity="INTEGRITY",
+            title="자동 수집 런타임 원장 읽기 실패",
+            summary=f"{type(exc).__name__}: {exc}",
+            impact_scope=("ALL_ACTIONS",),
+            repair_action_id="controlled_collection_check",
+        )]
+        runtime = None
+    else:
+        runtime_findings = _runtime_collection_findings(
+            runtime, now=(now or datetime.now().astimezone()))
+
+    # DB의 과거 성공 행이 더 최신인 런타임 실패를 가리지 못한다. 런타임 BLOCKED/
+    # INTEGRITY는 그 자체로 완결된 운영 장애이므로 즉시 반환한다.
+    if any(item["severity"] in {"BLOCKED", "INTEGRITY"} for item in runtime_findings):
+        return runtime_findings
     try:
         from database import get_connection
 
@@ -181,30 +328,34 @@ def collection_findings() -> list[dict]:
                     impact_scope=("ALL_ACTIONS",), repair_action_id="controlled_schema_check",
                 )]
             row = con.execute(
-                "SELECT run_id,finished_at,status,missing_keys_json,fallback_keys_json "
+                "SELECT run_id,finished_at,status,missing_keys_json,fallback_keys_json,"
+                "exit_code,error "
                 "FROM collection_run ORDER BY finished_at DESC LIMIT 1"
             ).fetchone()
         finally:
             con.close()
     except Exception as exc:
-        return [finding(
+        return runtime_findings + [finding(
             "collection_ledger_error", category="collection", severity="WARN",
             title="수집 상태 조회 실패", summary=str(exc),
             impact_scope=("DISPLAY_ONLY",), repair_action_id="recheck",
         )]
     if not row:
-        return [finding(
+        return runtime_findings + [finding(
             "collection_run_missing", category="collection", severity="WARN",
             title="수집 이력 없음", summary="최근 수집 실행 기록이 없습니다.",
             impact_scope=("MACRO_CONTEXT",), repair_action_id="collect_now",
         )]
-    run_id, finished_at, status, missing_json, fallback_json = row
+    run_id, finished_at, status, missing_json, fallback_json, exit_code, error = row
     if status == "failed":
         return [finding(
             "collection_last_failed", category="collection", severity="BLOCKED",
             title="최근 수집 실패", summary=f"{finished_at} 실행이 실패했습니다.",
             impact_scope=("ALL_ACTIONS",), repair_action_id="collect_now",
-            details={"run_id": run_id, "missing": missing_json, "fallback": fallback_json},
+            details={
+                "run_id": run_id, "missing": missing_json, "fallback": fallback_json,
+                "exit_code": exit_code, "error": error,
+            },
         )]
     if status == "degraded":
         return [finding(
@@ -213,7 +364,7 @@ def collection_findings() -> list[dict]:
             impact_scope=("MACRO_CONTEXT",), repair_action_id="collect_now",
             details={"run_id": run_id, "missing": missing_json, "fallback": fallback_json},
         )]
-    return []
+    return runtime_findings
 
 
 def collect_health_findings(

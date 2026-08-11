@@ -89,3 +89,16 @@ def test_unstructured_provider_is_observed_but_not_claimed_as_fact_pass():
     result = evaluate_structured_response(_packet(), None)
     assert result.status == "NOT_GRADED_UNSTRUCTURED"
     assert result.total_fact_count == 0
+
+
+def test_v3_explanation_validates_identity_without_ai_fact_echo():
+    packet = _packet()
+    packet_id = packet["identity"]["packet_id"]
+    result = evaluate_structured_response(packet, {
+        "explanation": "정책 충돌의 의미만 설명합니다.",
+        "packet_id": packet_id,
+        "evidence_refs": [f"packet:{packet_id}"],
+        "uncertainties": [],
+    })
+    assert result.status == "PASS_IDENTITY_ONLY"
+    assert result.matched_fact_count == result.total_fact_count == 2

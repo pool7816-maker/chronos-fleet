@@ -6,6 +6,7 @@ import sqlite3
 import pytest
 
 import collect_all as ca
+from collect_runtime import write_runtime_status
 import database
 import health_check as hc
 from collectors import fred
@@ -298,7 +299,7 @@ def test_status_constraints_reject_uncontracted_values(temp_db):
             )
 
 
-def test_health_reads_latest_run_and_lineage(temp_db, capsys):
+def test_health_reads_latest_run_and_lineage(temp_db, capsys, tmp_path):
     database.save_indicators(
         "2026-07-27",
         {"GDP": 31_000.0},
@@ -338,8 +339,21 @@ def test_health_reads_latest_run_and_lineage(temp_db, capsys):
         }],
     )
     before = dict(hc._counts)
+    runtime_path = tmp_path / "collect_runtime_status.json"
+    write_runtime_status({
+        "schema_version": "chronos.collect_runtime.v1",
+        "attempt_id": "runtime-test",
+        "source": "test",
+        "started_at": "2026-07-27T09:00:00+09:00",
+        "finished_at": "2026-07-27T09:00:01+09:00",
+        "status": "ok",
+        "exit_code": 0,
+        "interpreter": "test-python",
+        "command": ["collect_all.py"],
+        "error_summary": None,
+    }, runtime_path)
 
-    hc.check_collection_lineage(temp_db.path)
+    hc.check_collection_lineage(temp_db.path, runtime_path)
 
     delta = {key: hc._counts[key] - before[key] for key in before}
     output = capsys.readouterr().out

@@ -1,4 +1,4 @@
-"""ASK 질문 형태별 설명 문맥 프로필과 타임아웃 축약 문맥."""
+"""ASK 질문 형태별 단일 호출용 압축 설명 문맥."""
 
 from __future__ import annotations
 
@@ -6,11 +6,10 @@ from typing import Any, Mapping
 
 
 TRADE_CONTEXT_PROFILE = "trade_decision_compact_v1"
-GENERAL_CONTEXT_PROFILE = "ask_selected_full_v1"
-RETRY_CONTEXT_PROFILE = "trade_decision_retry_minimal_v1"
+GENERAL_CONTEXT_PROFILE = "advisor_explanation_compact_v2"
 TRADE_INTENT_KINDS = frozenset({"ORDER", "CONTRIBUTION", "PAIRED_REBALANCE"})
 MAX_TRADE_CONTEXT_CHARS = 16_000
-MAX_RETRY_CONTEXT_CHARS = 3_000
+MAX_GENERAL_CONTEXT_CHARS = 12_000
 
 _DIGEST_SECTIONS = (
     "1. 권한을 먼저 확인한다",
@@ -28,9 +27,40 @@ def select_context_profile(
     *,
     deep_context: bool = False,
 ) -> str:
-    if not deep_context and str((intent or {}).get("kind") or "") in TRADE_INTENT_KINDS:
+    if str((intent or {}).get("kind") or "") in TRADE_INTENT_KINDS:
         return TRADE_CONTEXT_PROFILE
     return GENERAL_CONTEXT_PROFILE
+
+
+def build_general_explanation_context(
+    *,
+    methodology_digest: str,
+    built_at: str,
+    fingerprint: str,
+    refresh_reason: str,
+) -> tuple[str, dict]:
+    """전체 일지·거래내역 대신 현행 AI 방법론 정본만 보내는 일반 상담 문맥."""
+    digest = str(methodology_digest or "").strip()
+    text = (
+        "=== AI 해설용 압축 문맥 ===\n"
+        "DecisionBrief가 현재 시장·보유·현금·전술·정책 권위의 정본이다. "
+        "아래 다이제스트는 해설 원칙이며 수치와 주문을 덮어쓰지 않는다.\n\n"
+        + digest
+    )[:MAX_GENERAL_CONTEXT_CHARS]
+    return text, {
+        "sections": [{"섹션": "AI 해설 압축 문맥", "분량(자)": f"{len(text):,}"}],
+        "journal_sources": [],
+        "trade_records": [],
+        "budget_dropped": [],
+        "profile_exclusions": [
+            "raw_journals", "raw_trade_history", "full_threshold_table",
+            "duplicate_system_context", "duplicate_portfolio_context",
+        ],
+        "built_at": built_at,
+        "fingerprint": fingerprint,
+        "refresh_reason": refresh_reason,
+        "context_profile": GENERAL_CONTEXT_PROFILE,
+    }
 
 
 def _selected_digest_sections(text: str) -> str:
@@ -96,28 +126,3 @@ def build_trade_decision_context(
         "context_profile": TRADE_CONTEXT_PROFILE,
     }
     return text, meta
-
-
-def build_retry_context(
-    *,
-    packet_id: str,
-    execution_plan: Mapping[str, Any] | None,
-) -> tuple[str, dict]:
-    text = (
-        "=== 타임아웃 자동 축약 재시도 ===\n"
-        f"DecisionPacket {packet_id}만 실행 권위로 사용한다. 목적지 정책은 REVIEW_ONLY이며 "
-        "주문으로 승격하지 않는다. 검증된 DecisionBrief의 사실만 짧게 설명하고 "
-        "누락 사실은 추측하지 않는다."
-    )[:MAX_RETRY_CONTEXT_CHARS]
-    return text, {
-        "sections": [{"섹션": "자동 재시도 최소문맥", "분량(자)": f"{len(text):,}"}],
-        "journal_sources": [],
-        "trade_records": [],
-        "budget_dropped": [],
-        "profile_exclusions": [
-            "conversation_history", "raw_journals", "raw_trade_history",
-            "full_methodology", "full_threshold_table",
-        ],
-        "context_profile": RETRY_CONTEXT_PROFILE,
-        "refresh_reason": "timeout_retry",
-    }
