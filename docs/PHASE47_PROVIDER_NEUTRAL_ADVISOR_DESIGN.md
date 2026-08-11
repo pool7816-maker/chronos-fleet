@@ -1,7 +1,7 @@
 # Phase 47 — 공급자 중립 AI 참모 설계
 
 > 설계 기준일: 2026-08-10
-> 상태: **P47-A/B/C/D1/D2/D3 구현 · Codex 월정액 ASK 기본 경로 · ASK–MCP 동등성/P47-G 대기**
+> 상태: **P47-A/B/C/D1/D2/D3/D4 구현 · Codex 월정액 ASK 기본 경로 · 감사/P47-G 대기**
 > 범위: ASK의 판단 컨텍스트·AI 공급자 경계·월정액/로컬/API 라우팅
 > 비범위: 전략 승격, 실제 주문, DB schema 변경, 기존 API 호출 경로 즉시 교체
 
@@ -535,7 +535,13 @@ builder가 호출한다. 계산을 복제하지 않는다.
   외부 근거에는 `RESEARCH_ONLY` 외의 전략·실행·승격 권한을 부여하지 않음
 - **D3 완료**: 출처 없음·공급자 실패·위험 URL·패킷 변조·이전 턴 권한 승격을
   fail-closed 또는 명시 경고로 처리
-- 후속: ASK–네이티브 MCP 동등성, 실제 사용량 제한·취소 UX,
+- **D4 완료**: 네이티브 MCP의 첫 호출용 `chronos_get_advisor_context`가 같은 시점의
+  전체 DecisionPacket과 `ContextEnvelope v2`를 단일 번들로 반환
+- **D4 완료**: 생산/목적지·전환, 데이터, 레짐, 보유·현금·밴드, 17개 전술,
+  실행·방법론 필수 범위 누락과 packet/envelope ID 불일치를 fail-closed
+- **D4 완료**: ASK의 최근 6개 embedded 전송과 네이티브 클라이언트 세션 보존의
+  차이를 명시하되 실행 권위는 동일 DecisionPacket으로 고정
+- 후속: 실제 사용량 제한·취소 UX, 호출 감사 메타데이터,
   장기 관찰
 
 ### P47-E — Claude 월정액 adapter
@@ -723,6 +729,27 @@ P47-D1의 매 요청 ephemeral 격리는 다른 Codex 작업 문맥이 섞이지
 검증은 Python 241개 전체 compile과 `pytest -m "not live_api"` 1006개 통과·17개
 제외로 완료했다.
 
+## 18.3 D4 ASK–MCP 문맥 동등성 기록 — 2026-08-11
+
+기존 MCP 7개 도구는 동일 계산기를 사용했지만, AI가 선택한 도구에 따라 패킷의 일부만
+보게 되는 구조였다. D4는 매 `크로노스:` 메시지의 첫 호출을 단일 기준 번들로 고정한다.
+
+- `advisor/native_context.py`: `chronos.native_context_bundle.v1`, ASK 의미 범위 8종
+  완전성 검사, 방법론·최근 체결·사용자 일지의 하위 권위 ContextEnvelope 구성
+- `chronos_get_advisor_context`: 한 번의 DB 읽기로 DecisionPacket과 봉투를 만들어
+  packet ID를 결속한다. 이후 전문 도구 호출이 없어도 전체 판단 의미를 설명할 수 있다
+- 선택 컨텍스트는 90,000자, 전체 MCP 출력은 150,000자 한도를 유지한다. 초과 시
+  오래된 일지만 우선 제외하며 실제 라이브 번들은 약 124,000자였다
+- 네이티브 앱은 현재 채팅이 대화를 보유하므로 `native_client_session`, ASK는 매 요청
+  ephemeral이므로 `embedded_last_6`로 전송 차이를 기록한다
+- 서버 `instructions` 첫 부분과 전용 프로젝트 AGENTS에 기준 도구 선호 순서를 넣고,
+  allowlist를 정확히 8개로 확장했다. 임의 SQL·경로·수집·쓰기·실주문 도구는 없다
+
+이 변경은 전략·전술·주문 계산·DB schema·승격 권한을 바꾸지 않는다.
+
+검증은 Python 243개 전체 compile, `pytest -m "not live_api"` 1010개 통과·17개
+제외, MCP 1.2.0 실제 stdio·운영 DB·Google Drive 읽기 smoke로 완료했다.
+
 ## 19. 공식 제품 근거와 확인 경계
 
 - OpenAI Codex 인증: ChatGPT 계정 또는 API 키 로그인을 지원한다.
@@ -741,6 +768,9 @@ P47-D1의 매 요청 ephemeral 격리는 다른 Codex 작업 문맥이 섞이지
   인용을 명확하고 클릭 가능하게 표시해야 한다. 전체 consulted URL은 `sources`에서
   별도로 확인할 수 있다.
   <https://developers.openai.com/api/docs/guides/tools-web-search>
+- OpenAI Codex MCP: 로컬 Codex 클라이언트는 프로젝트 범위 MCP 설정을 사용할 수 있고,
+  서버의 `instructions`는 도구 전반의 워크플로·제약 안내에 사용된다.
+  <https://developers.openai.com/codex/mcp>
 - Anthropic Claude Code 시작: Claude Pro/Max 계정 로그인을 지원한다.
   <https://docs.anthropic.com/en/docs/claude-code/getting-started>
 - Anthropic Claude Code CLI: print mode, JSON/stream JSON, resume와 permission

@@ -7,7 +7,7 @@ Chronos MCP가 노출되지 않는다.
 
 1. Codex에서 이 전용 프로젝트만 연다. 사이드바에 없으면 `프로젝트/폴더 열기`에서
    `D:\chronos-advisor`를 한 번 선택한다.
-2. `/mcp`에서 `chronos` 연결과 도구 7개를 확인한다.
+2. `/mcp`에서 `chronos` 연결과 도구 8개를 확인한다.
 3. 투자 시스템 상담을 원할 때 메시지를 `크로노스:`로 시작한다.
 4. 일반 질문은 접두어 없이 질문한다. 이 경우 Chronos 도구를 사용하지 않는다.
 
@@ -19,3 +19,5 @@ Chronos MCP가 노출되지 않는다.
 - `파이썬 dataclass가 뭐야?` — 일반 질문, Chronos 미사용
 
 이 프로젝트의 MCP는 읽기 전용이다. 실제 주문이나 DB 변경은 할 수 없다.
+각 `크로노스:` 메시지에서는 기준 DecisionPacket과 ContextEnvelope를 제공하는
+`chronos_get_advisor_context`가 먼저 호출된다.

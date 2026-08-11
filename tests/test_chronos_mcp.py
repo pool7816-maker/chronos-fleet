@@ -12,6 +12,7 @@ from chronos_mcp.service import (
 
 
 TOOL_NAMES = [
+    "chronos_get_advisor_context",
     "chronos_get_current_status",
     "chronos_get_strategy_authority",
     "chronos_get_decision_packet",
@@ -121,6 +122,30 @@ def test_service_preserves_two_strategy_horizons_cash_and_blocked_state():
     assert loader.calls[-1][1]["funding_source"] == "EXISTING_CASH"
 
 
+def test_advisor_context_uses_one_packet_and_preserves_identity(monkeypatch):
+    loader = FakeLoader()
+    captured = {}
+
+    def fake_bundle(**kwargs):
+        captured.update(kwargs)
+        return {
+            "schema_version": "chronos.native_context_bundle.v1",
+            "decision_packet": kwargs["decision_packet"],
+            "context_envelope": {
+                "identity": {"packet_id": "dp_test"},
+            },
+        }
+
+    monkeypatch.setattr(
+        "chronos_mcp.service.build_native_advisor_context_bundle", fake_bundle)
+    result = ChronosToolService(loader).get_advisor_context(SCOPE)
+
+    assert len(loader.calls) == 1
+    assert result["packet_identity"]["packet_id"] == "dp_test"
+    assert captured["decision_packet"]["identity"]["packet_id"] == "dp_test"
+    assert result["advisor_context"]["context_envelope"]["identity"]["packet_id"] == "dp_test"
+
+
 def test_tactics_are_complete_and_evidence_is_opt_in():
     service = ChronosToolService(FakeLoader())
 
@@ -205,7 +230,7 @@ def test_live_loader_carries_explicit_order_intent_into_packet(monkeypatch):
     assert captured["execution_plan"]["funding_source"] == "EXISTING_CASH"
 
 
-def test_server_exposes_only_seven_read_only_allowlisted_tools():
+def test_server_exposes_only_eight_read_only_allowlisted_tools():
     async def inspect_tools():
         server = build_server(ChronosToolService(FakeLoader()))
         tools = await server.list_tools()
@@ -213,11 +238,15 @@ def test_server_exposes_only_seven_read_only_allowlisted_tools():
 
     server, tools = asyncio.run(inspect_tools())
     assert [tool.name for tool in tools] == TOOL_NAMES
+    assert "chronos_get_advisor_context를 먼저" in server.instructions
+    assert "RESEARCH_ONLY" in server.instructions
     assert all(tool.annotations.read_only_hint is True for tool in tools)
     assert all(tool.annotations.destructive_hint is False for tool in tools)
     assert all(tool.annotations.open_world_hint is False for tool in tools)
 
-    order_schema = tools[4].input_schema
+    context_schema = tools[0].input_schema
+    assert context_schema["required"] == ["request_text"]
+    order_schema = tools[5].input_schema
     assert "request_text" in order_schema["required"]
     assert order_schema["properties"]["action"]["enum"] == ["BUY", "SELL"]
     assert "NEXT_CONTRIBUTION_WAIT" not in (
@@ -225,7 +254,7 @@ def test_server_exposes_only_seven_read_only_allowlisted_tools():
     )
     assert "sql" not in order_schema["properties"]
     assert "path" not in order_schema["properties"]
-    evidence_schema = tools[6].input_schema
+    evidence_schema = tools[7].input_schema
     assert set(evidence_schema["properties"]["ref"]["enum"]) == {
         "methodology", "thresholds", "data_quality", "strategy_authority",
         "tactics", "cash", "transition",

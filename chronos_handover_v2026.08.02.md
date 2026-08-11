@@ -1005,7 +1005,7 @@ WARN만으로 자동 매도하거나 전략을 바꾸지 않는다.
 ### 16.4 공급자 중립 AI 참모
 
 2026-08-10 `docs/PHASE47_PROVIDER_NEUTRAL_ADVISOR_DESIGN.md`에 상세 설계를
-확정하고 P47-A/B/C/D1/D2/D3를 구현했다. ASK 기본 경로는 저장된 ChatGPT 로그인을 쓰는
+확정하고 P47-A/B/C/D1/D2/D3/D4를 구현했다. ASK 기본 경로는 저장된 ChatGPT 로그인을 쓰는
 Codex 월정액이며 기존 API는 명시적인 요청별 과금 동의가 있을 때만 선택할 수 있다.
 
 구현 목표는 Chronos가 생산 전략, 목적지 전략, 전환 단계, 데이터 상태, 레짐,
@@ -1020,7 +1020,7 @@ Claude는 네이티브 앱의 읽기 전용 Chronos 도구와 ASK 내 월정액 
 다음 패킷부터 adaptive가 production 권한을 자동 획득한다. 어느 단계에서도 AI에 DB
 쓰기·정책 변경·주문 실행 권한을 주지 않는다.
 
-P47-A/B/C/D1/D2/D3의 현재 생산 상태:
+P47-A/B/C/D1/D2/D3/D4의 현재 생산 상태:
 
 - 기존 OpenAI·Anthropic·Gemini API 호출을 `advisor/providers/api.py`로 분리
 - 차단·전역 거래·계획 우선순위를 `advisor/response_guard.py`로 단일화
@@ -1047,9 +1047,13 @@ P47-A/B/C/D1/D2/D3의 현재 생산 상태:
   API 경로에서만 실행한다
 - D3 검증: Python 241개 compile, 비실 API 1006개 통과·17개 제외
 
-P47-C에서 네이티브 AI 앱용 로컬 MCP 서버도 구현했다.
+P47-C/D4에서 네이티브 AI 앱용 로컬 MCP 서버와 ASK 의미 동등 문맥을 구현했다.
 
-- 공식 `mcp==2.0.0` SDK의 stdio 서버와 7개 `chronos_*` 도구
+- 공식 `mcp==2.0.0` SDK의 stdio 서버와 8개 `chronos_*` 도구
+- 매 `크로노스:` 메시지 첫 호출용 `chronos_get_advisor_context`가 한 번의 DB 읽기로
+  전체 DecisionPacket과 ContextEnvelope를 묶고 packet ID·필수 의미 범위를 검증
+- D4 검증: Python 243개 compile, 비실 API 1010개 통과·17개 제외, MCP 1.2.0
+  실제 stdio·운영 DB·Google Drive 읽기 smoke 통과
 - 현재 상태, 전략 권위, 전체 DecisionPacket, 17개 전술, 단일 주문, 월 적립,
   allowlist 근거 조회
 - 모든 도구의 read-only/non-destructive/idempotent/closed-world 주석과 최대 출력
@@ -1069,7 +1073,7 @@ P47-C에서 네이티브 AI 앱용 로컬 MCP 서버도 구현했다.
 사용하는 별도 표면이다. ASK 내 Codex 경로는 이와 달리 질문 버튼이 새 ephemeral
 세션을 직접 만들므로 다른 Codex 작업·일반 채팅 문맥과 섞이지 않는다. 후속 질문도
 각 턴에 선택 컨텍스트 전문을 다시 받으므로 첫 턴 문맥에 암묵적으로 의존하지 않는다.
-다음 우선순위는 ASK–MCP 문맥 동등성, 호출 감사 메타데이터, P47-G 평가다. 남은 P47-E는
+다음 우선순위는 호출 감사 메타데이터와 P47-G 평가다. 남은 P47-E는
 Claude Code 설치·구독 로그인이 준비됐을 때의 선택 adapter이며, P47-G는 실사용
 사실 일치율·설명 품질·guard 거부율 관찰이다. Gemini 월정액은 공식 지원 확인 전
 비활성이다.
@@ -1152,9 +1156,10 @@ Claude Code 설치·구독 로그인이 준비됐을 때의 선택 adapter이며
 - Phase 47-A/B: 생산/목적지/전환/17개 전술/실행 게이트 DecisionPacket v1,
   API provider와 공통 응답 guard 분리, ASK 그림자 생성. 기존 프롬프트·전략·주문·
   schema 변경 없음
-- Phase 47-C: Codex·Claude 네이티브 앱용 읽기 전용 MCP 7개 도구, SQLite
+- Phase 47-C/D4: Codex·Claude 네이티브 앱용 읽기 전용 MCP 8개 도구, SQLite
   `query_only`, 출력 한도, fail-closed 오류, 전용 프로젝트 격리와 명시 접두어,
-  Codex/Claude 연결 예시와 stdio live 점검
+  첫 호출 DecisionPacket+ContextEnvelope 의미 동등 번들, Codex/Claude 연결 예시와
+  stdio live 점검
 - Phase 47-D1: ASK의 Codex ChatGPT 로그인 경로, ephemeral/read-only 구조화 실행,
   provider 상태·과금 표시, 도구 활동 응답 폐기, API 요청별 명시 동의와 silent
   fallback 금지

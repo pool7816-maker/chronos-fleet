@@ -74,16 +74,31 @@ def build_server(service: ChronosToolService | None = None) -> MCPServer:
         ),
         instructions=(
             "현재 사용자 메시지가 정확히 '크로노스:' 또는 'CHRONOS:'로 시작할 때만 "
-            "이 서버 도구를 호출한다. request_text에는 현재 사용자 메시지 원문을 그대로 "
-            "전달하며 접두어를 만들어 넣지 않는다. 그 외 질문에는 이 서버를 사용하지 "
-            "않는다. DecisionPacket의 생산 전략과 실행 게이트가 최우선이다. 목적지 전략은 "
+            "이 서버를 사용하고, 그 메시지마다 chronos_get_advisor_context를 먼저 한 번 "
+            "호출한다. request_text에는 현재 사용자 메시지 원문을 그대로 전달하며 접두어를 "
+            "만들어 넣지 않는다. 그 외 질문에는 이 서버를 사용하지 않는다. 반환된 "
+            "DecisionPacket이 실행 권위이며 ContextEnvelope는 설명 근거다. 목적지 전략은 "
             "adaptive_live가 참이 되기 전까지 REVIEW_ONLY다. BLOCKED_* 상태에서는 "
             "신규 매수를 권하지 말고 원인과 복구 조건만 설명한다. 이 서버는 DB 쓰기, "
-            "수집, 마이그레이션, 실제 주문을 수행하지 않는다."
+            "수집, 마이그레이션, 실제 주문을 수행하지 않는다. 별도 도구는 기준 컨텍스트에 "
+            "없는 구조화 계산이 필요할 때만 추가 호출한다. 클라이언트가 별도로 웹을 "
+            "검색했다면 외부 정보·RESEARCH_ONLY로 표시하고 이 번들의 판단을 덮지 않는다."
         ),
-        version="1.1.0",
+        version="1.2.0",
         log_level="ERROR",
     )
+
+    @server.tool(
+        name="chronos_get_advisor_context",
+        description=(
+            "명시적 '크로노스:' 메시지마다 가장 먼저 호출한다. 같은 시점의 전체 "
+            "DecisionPacket과 ASK 의미 동등 ContextEnvelope를 한 번에 반환한다."
+        ),
+        annotations=READ_ONLY,
+        structured_output=True,
+    )
+    def get_advisor_context(request_text: str) -> dict[str, Any]:
+        return _safe_call(tools.get_advisor_context, request_text)
 
     @server.tool(
         name="chronos_get_current_status",

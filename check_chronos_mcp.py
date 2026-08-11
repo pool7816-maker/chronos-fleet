@@ -16,6 +16,7 @@ from chronos_mcp.server import build_server
 
 ROOT = Path(__file__).resolve().parent
 EXPECTED_TOOLS = [
+    "chronos_get_advisor_context",
     "chronos_get_current_status",
     "chronos_get_strategy_authority",
     "chronos_get_decision_packet",
@@ -73,6 +74,10 @@ async def _stdio_check() -> dict:
                     f"live status failed: {structured.get('error') or called.content}"
                 )
             probes = {
+                "advisor_context": (
+                    "chronos_get_advisor_context",
+                    {"request_text": SCOPE_REQUEST},
+                ),
                 "authority": (
                     "chronos_get_strategy_authority",
                     {"request_text": SCOPE_REQUEST},
@@ -119,6 +124,30 @@ async def _stdio_check() -> dict:
                         f"live {label} failed: {body.get('error') or result.content}"
                     )
                 probe_results[label] = body
+            advisor_body = probe_results["advisor_context"]
+            advisor_bundle = advisor_body.get("advisor_context") or {}
+            advisor_packet_id = (
+                ((advisor_bundle.get("decision_packet") or {}).get("identity") or {})
+                .get("packet_id")
+            )
+            advisor_envelope_id = (
+                ((advisor_bundle.get("context_envelope") or {}).get("identity") or {})
+                .get("packet_id")
+            )
+            advisor_result_id = (
+                advisor_body.get("packet_identity") or {}
+            ).get("packet_id")
+            coverage = (advisor_bundle.get("parity") or {}).get(
+                "semantic_coverage") or {}
+            if not (
+                advisor_packet_id
+                and advisor_packet_id == advisor_envelope_id == advisor_result_id
+                and coverage
+                and all(value is True for value in coverage.values())
+            ):
+                raise RuntimeError(
+                    "advisor context packet/envelope parity contract failed"
+                )
             return {
                 "mode": "stdio-live",
                 "ok": True,
@@ -127,6 +156,15 @@ async def _stdio_check() -> dict:
                 "tools": names,
                 "ambiguous_request_blocked": True,
                 "packet_identity": structured.get("packet_identity"),
+                "advisor_context_packet_identity": (
+                    probe_results["advisor_context"].get("packet_identity")
+                ),
+                "context_profile": (
+                    ((probe_results["advisor_context"].get("advisor_context") or {})
+                     .get("parity") or {}).get("profile")
+                ),
+                "context_packet_bound": True,
+                "semantic_coverage_complete": True,
                 "production_policy": (
                     (structured.get("authority") or {}).get("production") or {}
                 ).get("policy_version"),

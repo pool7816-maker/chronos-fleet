@@ -1,0 +1,123 @@
+import copy
+
+import pytest
+
+from advisor.context_envelope import validate_context_envelope
+from advisor.native_context import (
+    NATIVE_CONTEXT_BUNDLE_SCHEMA_VERSION,
+    NATIVE_CONTEXT_PROFILE,
+    NativeContextBundleError,
+    build_native_advisor_context_bundle,
+    validate_native_advisor_context_bundle,
+)
+
+
+def _packet():
+    return {
+        "identity": {
+            "schema_version": "chronos.decision_packet.v1",
+            "packet_id": "dp_native_test",
+            "packet_hash": "hash",
+            "built_at": "2026-08-11T12:00:00+09:00",
+        },
+        "authority": {
+            "production": {"policy_version": "legacy_v5"},
+            "destination": {
+                "policy_version": "adaptive_growth_v1",
+                "authority": "REVIEW_ONLY",
+            },
+            "adaptive_live": False,
+        },
+        "data_quality": {"level": "ok", "actions_usable": True},
+        "market": {"market_state": "Green", "economic_quadrant": "Q1"},
+        "portfolio": {
+            "cash": {"settled_available_usd": 224.17},
+            "bands": {"QLD": {"target_pct": 25.0}},
+        },
+        "tactics": {"active_ids": ["factor_rotation"], "catalog": [{}]},
+        "transition": {"migration_state": {"phase": "M0_DESIGN_SHADOW"}},
+        "execution": {"state": "READY", "provider_may_override": False},
+        "methodology": {"documents": [{"ref": "docs/THRESHOLDS.md"}]},
+    }
+
+
+def _stub_sources(monkeypatch, *, journal_size=20):
+    monkeypatch.setattr(
+        "advisor.native_context._methodology_context",
+        lambda: ("methodology", [{"ref": "docs/METHODOLOGY_DIGEST.md"}]),
+    )
+    monkeypatch.setattr(
+        "advisor.native_context.build_trades_context",
+        lambda _count: ("recent trades", [{"ticker": "QLD"}]),
+    )
+    block = {
+        "drop_rank": (1, 0),
+        "text": "j" * journal_size,
+        "src": {
+            "kind": "주간",
+            "period": "2026년 8월 1주차",
+            "authority": "LOWER_PRIORITY_REFERENCE",
+        },
+    }
+    monkeypatch.setattr(
+        "advisor.native_context._journal_context",
+        lambda: ("journal", [block["src"]], [block]),
+    )
+
+
+def test_native_bundle_has_one_packet_identity_and_ask_semantic_coverage(monkeypatch):
+    _stub_sources(monkeypatch)
+    bundle = build_native_advisor_context_bundle(
+        question="크로노스: 현재 상태",
+        decision_packet=_packet(),
+        built_at="2026-08-11T12:00:00+09:00",
+    )
+
+    assert bundle["schema_version"] == NATIVE_CONTEXT_BUNDLE_SCHEMA_VERSION
+    assert bundle["parity"]["profile"] == NATIVE_CONTEXT_PROFILE
+    assert all(bundle["parity"]["semantic_coverage"].values())
+    assert bundle["authority"]["provider_may_override"] is False
+    envelope = bundle["context_envelope"]
+    assert envelope["identity"]["packet_id"] == "dp_native_test"
+    assert envelope["identity"]["surface"] == "native_mcp"
+    assert envelope["conversation"]["transport"] == "native_client_session"
+    assert envelope["conversation"]["messages"] == []
+    validate_context_envelope(envelope, expected_packet_id="dp_native_test")
+
+
+def test_native_bundle_drops_journal_before_core_context(monkeypatch):
+    _stub_sources(monkeypatch, journal_size=2_000)
+    bundle = build_native_advisor_context_bundle(
+        question="크로노스: 상태",
+        decision_packet=_packet(),
+        built_at="2026-08-11T12:00:00+09:00",
+        max_selected_context_chars=500,
+    )
+
+    envelope = bundle["context_envelope"]
+    assert len(envelope["selected_context"]["text"]) <= 500
+    assert envelope["truncation"]["applied"] is True
+    assert envelope["truncation"]["dropped_sources"][0]["kind"] == "주간"
+    assert "methodology" in envelope["selected_context"]["text"]
+
+
+def test_native_bundle_fails_closed_on_missing_semantics_or_authority_gain(monkeypatch):
+    _stub_sources(monkeypatch)
+    incomplete = _packet()
+    incomplete["execution"] = {}
+    with pytest.raises(NativeContextBundleError, match="execution"):
+        build_native_advisor_context_bundle(
+            question="크로노스: 상태",
+            decision_packet=incomplete,
+            built_at="2026-08-11T12:00:00+09:00",
+        )
+
+    bundle = build_native_advisor_context_bundle(
+        question="크로노스: 상태",
+        decision_packet=_packet(),
+        built_at="2026-08-11T12:00:00+09:00",
+    )
+    promoted = copy.deepcopy(bundle)
+    promoted["authority"]["provider_may_override"] = True
+    with pytest.raises(NativeContextBundleError, match="cannot override"):
+        validate_native_advisor_context_bundle(promoted)

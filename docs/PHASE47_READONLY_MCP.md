@@ -1,7 +1,8 @@
 # Phase 47-C — 구독형 AI용 Chronos 읽기 전용 MCP
 
 기준일: 2026-08-10
-상태: 구현 완료, 사용자 전역 미등록, `D:\chronos-advisor` 전용 프로젝트로 격리
+상태: 구현 완료, 사용자 전역 미등록, `D:\chronos-advisor` 전용 프로젝트로 격리,
+ASK–MCP ContextEnvelope 의미 동등성 적용
 
 ## 1. 무엇이 달라졌는가
 
@@ -24,6 +25,7 @@ Chronos MCP는 사용자 전역 설정에 등록하지 않는다. 전용 프로�
 
 | 도구 | 용도 |
 |---|---|
+| `chronos_get_advisor_context` | 매 메시지 첫 호출. 같은 시점의 전체 DecisionPacket과 의미 동등 ContextEnvelope |
 | `chronos_get_current_status` | 시장·보유·현금·활성 전술·전환·실행 상태 |
 | `chronos_get_strategy_authority` | 생산/목적지 전략, 전환 단계와 승격 관문 |
 | `chronos_get_decision_packet` | 질문별 전체 DecisionPacket; 주문 문장은 결정론 계산 포함 |
@@ -74,9 +76,9 @@ venv\Scripts\python.exe -X utf8 check_chronos_mcp_scope.py
 ```
 
 `global_chronos_absent`, `project_chronos_enabled`, `tools_exact`,
-`activation_contract`가 모두 `true`여야 한다.
+`activation_contract`, `context_first_contract`가 모두 `true`여야 한다.
 
-설정 뒤 AI 앱을 완전히 다시 시작하고 도구 목록에 `chronos_*` 7개가 나타나는지
+설정 뒤 AI 앱을 완전히 다시 시작하고 도구 목록에 `chronos_*` 8개가 나타나는지
 확인한다. 이미 열린 대화는 새 MCP 서버를 자동 인식하지 않을 수 있으므로 새 작업에서
 검사한다. Claude 실행 파일이 설치되지 않은 PC에서는 JSON 예시만 준비된 상태이며,
 Claude 설치·로그인 뒤 같은 서버를 연결하면 된다. 로그인 자격증명을 Chronos가
@@ -101,6 +103,24 @@ Codex의 별도 로컬 프로젝트로 열고 앱을 완전히 재시작한 뒤 
 AI가 숫자를 설명할 때는 응답에 포함된 `packet_id`, `as_of`, 생산 전략, 전환 단계,
 실행 상태를 함께 확인한다. 이전 대화의 숫자와 새 패킷이 다르면 새 패킷을 우선한다.
 
+각 `크로노스:` 메시지에서 AI는 `chronos_get_advisor_context`를 가장 먼저 한 번
+호출한다. 이 도구는 한 번의 운영 DB 읽기로 다음을 묶는다.
+
+- 실행 권위: 전체 DecisionPacket v1
+- 설명 근거: 방법론·임계표, 최근 실체결 30건, 기본 일지 주간 4·월간 3·분기 1
+- 의미 범위: 생산/목적지·전환, 데이터, 레짐, 보유·현금·밴드, 17개 전술, 실행 게이트
+- 대화 방식: ASK는 ephemeral이므로 최근 6개를 봉투에 넣고, 네이티브 Codex는 현재
+  채팅이 이력을 보유하므로 `native_client_session`으로 표시
+
+문맥 예산을 넘으면 오래된 일지만 먼저 제외한다. DecisionPacket·방법론·최근 체결은
+일지 때문에 제거하지 않으며, 누락된 필수 의미 범위나 packet ID 불일치는
+`CHRONOS_UNAVAILABLE`로 닫힌다.
+
+네이티브 Codex 자체의 웹검색을 별도로 사용한 경우 그 결과는 이 번들 밖의
+`RESEARCH_ONLY` 외부 정보다. 출처를 표시하고 DecisionPacket·밴드·현금·주문·전환
+상태를 덮지 않는다. 웹검색 가능 여부는 클라이언트 기능·설정에 따르며 MCP가 자동으로
+켜거나 대신 실행하지 않는다.
+
 ## 5. 장애와 복구
 
 - `CHRONOS_UNAVAILABLE`: Google Drive 연결과 `CHRONOS_DB_PATH`를 확인한 뒤
@@ -117,6 +137,7 @@ AI가 숫자를 설명할 때는 응답에 포함된 `packet_id`, `as_of`, 생�
 
 ## 6. 범위 밖
 
-Phase 47-C는 네이티브 AI 앱에서 Chronos를 읽는 경로다. Streamlit ASK 안에서 Codex나
-Claude 구독 세션을 호출하는 standalone CLI/SDK adapter는 다음 단계다. 이 후속 작업도
-동일 DecisionPacket을 사용하며, 실패 시 API로 자동 전환하지 않는다.
+네이티브 MCP와 Streamlit ASK는 같은 DecisionPacket 실행 권위를 사용한다. 전송 방식은
+다르다. ASK는 매 요청 새 ephemeral 세션에 ContextEnvelope를 보내고, 네이티브 앱은
+현재 대화 세션을 유지하면서 매 메시지 새 기준 번들을 읽는다. 어느 경로도 실패 시
+유료 API로 자동 전환하지 않는다.

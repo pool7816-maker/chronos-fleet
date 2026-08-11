@@ -9,6 +9,7 @@ import tomllib
 
 
 EXPECTED_TOOLS = {
+    "chronos_get_advisor_context",
     "chronos_get_current_status",
     "chronos_get_strategy_authority",
     "chronos_get_decision_packet",
@@ -46,6 +47,10 @@ def check_scope(project_dir: Path, user_config: Path) -> dict:
         "tools_exact": enabled_tools == EXPECTED_TOOLS,
         "activation_contract": (
             "크로노스:" in instructions and "접두어가 없는" in instructions
+        ),
+        "context_first_contract": (
+            "chronos_get_advisor_context" in instructions
+            and "가장 먼저" in instructions
         ),
     }
     return {

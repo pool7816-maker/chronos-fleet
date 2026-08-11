@@ -49,6 +49,9 @@ def build_context_envelope(
     current_question: str,
     packet_identity: Mapping[str, Any],
     built_at: str,
+    surface: str = "ask_ephemeral",
+    context_profile: str = "ask_selected",
+    conversation_transport: str = "embedded_last_6",
 ) -> dict:
     """선택 문맥 전문과 최근 대화를 매 질문에 재전송할 봉투로 고정한다."""
     context_text = str(selected_context or "")
@@ -63,6 +66,8 @@ def build_context_envelope(
             "schema_version": CONTEXT_ENVELOPE_SCHEMA_VERSION,
             "built_at": built_at,
             "packet_id": packet_id,
+            "surface": str(surface),
+            "context_profile": str(context_profile),
         },
         "authority": {
             "execution_authority": "decision_packet",
@@ -80,6 +85,7 @@ def build_context_envelope(
         "conversation": {
             "messages": _conversation_excerpt(visible_messages),
             "limit": MAX_CONVERSATION_MESSAGES,
+            "transport": str(conversation_transport),
         },
         "freshness": {
             "context_built_at": meta.get("built_at"),
@@ -110,6 +116,10 @@ def validate_context_envelope(
         errors.append("unsupported context envelope schema")
     if not identity.get("built_at"):
         errors.append("identity.built_at is required")
+    if not identity.get("surface"):
+        errors.append("identity.surface is required")
+    if not identity.get("context_profile"):
+        errors.append("identity.context_profile is required")
     packet_id = str(identity.get("packet_id") or "")
     if not packet_id:
         errors.append("identity.packet_id is required")
@@ -118,6 +128,11 @@ def validate_context_envelope(
     selected = envelope.get("selected_context") or {}
     if not str(selected.get("text") or "").strip():
         errors.append("selected_context.text is required")
+    conversation = envelope.get("conversation") or {}
+    if conversation.get("transport") not in {
+        "embedded_last_6", "native_client_session",
+    }:
+        errors.append("unsupported conversation transport")
     actual_hash = str(identity.get("envelope_hash") or "")
     if not actual_hash:
         errors.append("identity.envelope_hash is required")

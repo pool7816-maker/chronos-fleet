@@ -34,6 +34,9 @@ def test_bundled_advisor_project_config_is_exact_and_explicit(tmp_path):
             (project / ".codex" / "config.toml").read_text(encoding="utf-8")
         )["mcp_servers"]["chronos"]["enabled_tools"]
     )
+    assert "chronos_get_advisor_context" in (
+        project / "AGENTS.md"
+    ).read_text(encoding="utf-8")
 
 
 def test_scope_check_rejects_global_chronos(tmp_path):

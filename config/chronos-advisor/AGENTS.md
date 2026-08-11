@@ -15,12 +15,19 @@
 
 ## Chronos 답변 계약
 
+- `크로노스:` 메시지마다 `chronos_get_advisor_context`를 가장 먼저 한 번 호출한다.
+  여기의 DecisionPacket과 ContextEnvelope를 그 턴의 기준 문맥으로 사용한다.
 - 현재 생산 전략을 먼저, 목적지 전략과 전환 단계를 그 다음에 분리해 설명한다.
 - `packet_id`, `as_of`, 데이터 품질, 실행 상태를 함께 확인한다.
 - `BLOCKED_*`이면 신규 매수를 제안하지 않고 원인과 복구 조건만 설명한다.
 - 주문·적립 질문은 결정론 계산 결과를 먼저 제시하고 AI 해석은 그 아래에 둔다.
 - 실제 주문, DB 쓰기, 수집, 마이그레이션, 자동 매도는 수행하지 않는다.
 - 이전 대화 숫자와 새 DecisionPacket이 충돌하면 새 패킷을 우선한다.
+- 네이티브 Codex 대화 이력은 클라이언트가 보유한다. ContextEnvelope의
+  `conversation.transport=native_client_session`은 ASK의 ephemeral 최근 6개 재전송과
+  전송 방식만 다르며 권위 차이를 만들지 않는다.
+- 별도로 웹검색한 뉴스·최신 사건은 `외부 정보 · RESEARCH_ONLY`로 분리하고 출처를
+  표시한다. 외부 정보로 DecisionPacket·밴드·현금·주문·전환 상태를 바꾸지 않는다.
 
 ## 일반 질문
 

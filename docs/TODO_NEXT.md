@@ -83,13 +83,13 @@
 ### 6. 공급자 중립 AI 참모 구현
 
 `docs/PHASE47_PROVIDER_NEUTRAL_ADVISOR_DESIGN.md`에 구현 계약을 확정했고
-P47-A/B/C/D1/D2/D3와 API 명시 동의 UI를 완료했다.
+P47-A/B/C/D1/D2/D3/D4와 API 명시 동의 UI를 완료했다.
 
 - 완료: ASK의 API provider·response guard를 UI에서 분리, 기존 API 동작 유지
 - 완료: 생산/목적지/전환/17개 전술/현금/실행 게이트 DecisionPacket v1
 - 완료: ASK 기본 경로에서 질문마다 패킷을 생성·검증하고 저장된 ChatGPT 로그인의
   Codex 비대화형 세션에 전송
-- 완료: Codex·Claude 네이티브 앱용 읽기 전용 Chronos MCP 7개 도구와 stdio 점검기
+- 완료: Codex·Claude 네이티브 앱용 읽기 전용 Chronos MCP 8개 도구와 stdio 점검기
 - 완료: 사용자 전역 MCP 제거, 전용 `D:\chronos-advisor` 프로젝트 격리,
   매 메시지 `크로노스:` 명시 게이트
 - 완료: Codex provider 상태·인증 경로 표시, 빈 임시 폴더·read-only·ephemeral 실행,
@@ -104,9 +104,10 @@ P47-A/B/C/D1/D2/D3와 API 명시 동의 UI를 완료했다.
   ExternalResearchPacket v1과 내부 판단/외부 사실 분리 UI
 - 완료: 외부 근거를 `RESEARCH_ONLY`로 고정하고 출처 없음·공급자 실패·위험 URL·
   변조·이전 턴 권한 승격을 명시 경고 또는 fail-closed 처리
-- 다음 1: ASK–네이티브 MCP ContextEnvelope 의미 동등성
-- 다음 2: 호출 감사 메타데이터와 P47-G 대표질문 평가·guard 거부율 관찰
-- 다음 3: 사용자 비용·위험헌법 입력 뒤 M1 전환안 계산·검토
+- 완료: 매 `크로노스:` 메시지의 첫 호출에서 같은 시점 DecisionPacket과
+  ContextEnvelope를 묶고 ASK 의미 범위·packet ID·문맥 예산을 검증
+- 다음 1: 호출 감사 메타데이터와 P47-G 대표질문 평가·guard 거부율 관찰
+- 다음 2: 사용자 비용·위험헌법 입력 뒤 M1 전환안 계산·검토
 - 장기: 증거 축적 뒤 adaptive 승격 심사
 - 선택: Claude Code 설치·구독 로그인이 준비되면 P47-E adapter 구현
 

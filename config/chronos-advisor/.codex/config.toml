@@ -8,6 +8,7 @@ enabled = true
 required = true
 default_tools_approval_mode = "writes"
 enabled_tools = [
+  "chronos_get_advisor_context",
   "chronos_get_current_status",
   "chronos_get_strategy_authority",
   "chronos_get_decision_packet",

@@ -12,6 +12,10 @@ import re
 from typing import Callable, Literal, Mapping, Protocol
 
 from advisor.contracts import canonical_json, normalize_json_value
+from advisor.native_context import (
+    MAX_NATIVE_SELECTED_CONTEXT_CHARS,
+    build_native_advisor_context_bundle,
+)
 
 
 TOOL_SCHEMA_VERSION = "chronos.readonly_tools.v1"
@@ -219,6 +223,27 @@ class ChronosToolService:
             },
             "transition": packet.get("transition") or {},
             "execution": packet.get("execution") or {},
+        })
+
+    def get_advisor_context(self, request_text: str) -> dict:
+        """현재 메시지의 단일 패킷과 의미 동등 ContextEnvelope를 함께 반환한다."""
+        request_text = require_explicit_scope(request_text)
+        packet = self._load(request_text)
+        identity = self._identity(packet)
+        packet_chars = len(canonical_json(packet))
+        selected_budget = min(
+            MAX_NATIVE_SELECTED_CONTEXT_CHARS,
+            max(45_000, self._max_output_chars - packet_chars - 20_000),
+        )
+        bundle = build_native_advisor_context_bundle(
+            question=request_text,
+            decision_packet=packet,
+            built_at=str(identity.get("built_at") or "unknown"),
+            max_selected_context_chars=selected_budget,
+        )
+        return self._result("chronos_get_advisor_context", {
+            "packet_identity": identity,
+            "advisor_context": bundle,
         })
 
     def get_strategy_authority(self, request_text: str) -> dict:

@@ -114,6 +114,9 @@
 - ❌ worktree 삭제 전 머지 확인 누락
 
 ### 최근 히스토리 참고
+- Phase 47-D4 — 네이티브 MCP 첫 호출용 전체 DecisionPacket+ContextEnvelope 번들,
+  ASK 의미 범위 8종·packet ID 결속·90K/150K 문맥 예산, 네이티브 세션/ASK ephemeral
+  대화 전송 차이 명시. 읽기 전용 도구 8개, 전략·주문·DB 불변 (2026-08-11)
 - Phase 47-D3 — 유료 API의 원시 검색 출처·검색어·실제 모델을 DecisionPacket과 결속한
   ExternalResearchPacket v1, 내부 판단/외부 근거 분리 UI, `RESEARCH_ONLY` 권한과
   출처 없음·공급자 실패·위험 URL·변조·이전 턴 승격 방어. Codex 웹 금지와 전략·주문·
