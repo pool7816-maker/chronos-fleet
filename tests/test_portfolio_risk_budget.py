@@ -10,6 +10,7 @@ def test_unset_personal_policy_is_not_guessed():
         {"equity_beta": 1.0, "gross": 1.6},
         {"observation_only": True, "max_equity_beta": None,
          "max_gross_exposure": None, "max_portfolio_mdd_pct": None,
+         "max_nasdaq_equivalent_pct": None,
          "min_krw_emergency_months": None, "annual_net_contribution_krw": None,
          "annual_withdrawal_krw": None},
     )
@@ -19,15 +20,17 @@ def test_unset_personal_policy_is_not_guessed():
 
 def test_defined_policy_reports_breach_but_stays_observation_only():
     out = evaluate_policy(
-        {"equity_beta": 1.1, "gross": 1.7},
+        {"equity_beta": 1.1, "gross": 1.7, "nasdaq_equivalent_pct": 70},
         {"observation_only": True, "max_equity_beta": 1.0,
          "max_gross_exposure": 1.8, "max_portfolio_mdd_pct": -30,
+         "max_nasdaq_equivalent_pct": 65,
          "min_krw_emergency_months": 12, "annual_net_contribution_krw": 1,
          "annual_withdrawal_krw": 0},
     )
     states = {row["policy"]: row["state"] for row in out["checks"]}
     assert states["max_equity_beta"] == "BREACH"
     assert states["max_gross_exposure"] == "WITHIN"
+    assert states["max_nasdaq_equivalent_pct"] == "BREACH"
     assert out["observation_only"] is True
 
 
@@ -39,6 +42,7 @@ def test_risk_budget_exposes_factor_overlap_and_cash_floor():
     )
     assert out["trade_linked"] is False
     assert out["exposure"]["gross"] > 0
+    assert out["exposure"]["nasdaq_equivalent_pct"] == 50.0
     assert out["ammo_observation"]["below_floor"] is True
     assert any(row["ticker"] == "QLD" for row in out["contributions"])
 

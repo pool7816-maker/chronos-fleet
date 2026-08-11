@@ -59,6 +59,16 @@ def _operations(*, adaptive_live=False):
                 "state": "REVIEW_ONLY",
                 "orders_enabled": False,
                 "funding": {"state": "NEEDS_FUNDING_SOURCE"},
+                "user_inputs": {
+                    "as_of_date": "2026-08-09",
+                    "costs_configured": True,
+                    "execution_costs": {"commission_bps": 7.0},
+                },
+            },
+            "risk_budget": {
+                "available": True,
+                "user_constraints_as_of": "2026-08-09",
+                "policy": {"state": "POLICY_DEFINED", "observation_only": True},
             },
         },
         "health": {"level": "ok", "findings": []},
@@ -108,6 +118,8 @@ def test_packet_contains_two_strategy_horizons_all_tactics_and_cash():
     assert packet["authority"]["destination"]["policy_version"] == "adaptive_growth_v1"
     assert packet["authority"]["candidate_orders_enabled"] is False
     assert packet["portfolio"]["cash"]["settled_available_usd"] == 224.17
+    assert packet["portfolio"]["risk_budget"]["policy"]["state"] == "POLICY_DEFINED"
+    assert packet["portfolio"]["user_constraints"]["execution_costs"]["commission_bps"] == 7.0
     assert packet["execution"]["state"] == "NEEDS_FUNDING_SOURCE"
     assert packet["execution"]["provider_may_override"] is False
     assert len(packet["tactics"]["catalog"]) == len(TACTIC_REGISTRY) == 17

@@ -137,6 +137,11 @@ class LivePacketLoader:
             request = dict(intent)
 
         if request.get("kind") == "ORDER":
+            cost_overrides = request.get("cost_overrides")
+            if cost_overrides is None:
+                from analyzers.user_constraints import load_effective_user_constraints
+
+                cost_overrides = load_effective_user_constraints()["execution_costs"]
             execution_plan = plan_order(
                 planning,
                 ticker=str(request.get("ticker") or "").upper(),
@@ -144,13 +149,18 @@ class LivePacketLoader:
                 action=str(request.get("action") or "BUY").upper(),
                 funding_source=str(request.get("funding_source") or "UNSPECIFIED"),
                 limit_price_usd=request.get("limit_price_usd"),
-                cost_overrides=request.get("cost_overrides"),
+                cost_overrides=cost_overrides,
             )
         elif request.get("kind") == "CONTRIBUTION":
+            cost_overrides = request.get("cost_overrides")
+            if cost_overrides is None:
+                from analyzers.user_constraints import load_effective_user_constraints
+
+                cost_overrides = load_effective_user_constraints()["execution_costs"]
             execution_plan = plan_contribution(
                 planning,
                 amount_krw=int(request.get("amount_krw") or 0),
-                cost_overrides=request.get("cost_overrides"),
+                cost_overrides=cost_overrides,
             )
 
         return build_live_decision_packet(

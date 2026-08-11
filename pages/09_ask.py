@@ -46,6 +46,7 @@ from analyzers.execution_planner import (
     plan_contribution as _plan_contribution,
     plan_order as _plan_order,
 )
+from analyzers.user_constraints import load_effective_user_constraints as _load_user_constraints
 from config import ORDER_PLANNER as _ORDER_PLANNER
 from advisor.context_builder import (
     build_live_decision_packet as _build_live_decision_packet,
@@ -1295,27 +1296,29 @@ with boundary_c2:
         )
 
 with st.expander("💱 주문 계산 비용 — 증권사 수수료·환전 스프레드", expanded=False):
+    _saved_constraints = _load_user_constraints()
+    _saved_costs = _saved_constraints["execution_costs"]
     pc1, pc2, pc3, pc4 = st.columns(4)
     with pc1:
         planner_costs_confirmed = st.checkbox(
-            "비용값 확정", value=bool(_ORDER_PLANNER["costs_configured"]),
+            "비용값 확정", value=bool(_saved_costs["costs_configured"]),
             key="ask_planner_costs_confirmed",
             help="본인 증권사 조건을 확인한 경우만 체크. 미체크면 계산은 추정이며 "
                  "REVIEW_REQUIRED_COSTS로 남습니다.")
     with pc2:
         planner_commission_bps = st.number_input(
             "매매 수수료 (bp)", min_value=0.0, max_value=500.0,
-            value=float(_ORDER_PLANNER["commission_bps"]), step=0.1,
+            value=float(_saved_costs["commission_bps"]), step=0.1,
             key="ask_planner_commission_bps")
     with pc3:
         planner_min_fee = st.number_input(
             "최소 수수료 (USD)", min_value=0.0, max_value=100.0,
-            value=float(_ORDER_PLANNER["minimum_commission_usd"]), step=0.01,
+            value=float(_saved_costs["minimum_commission_usd"]), step=0.01,
             key="ask_planner_min_fee")
     with pc4:
         planner_fx_spread_bps = st.number_input(
             "환전 스프레드 (bp)", min_value=0.0, max_value=1000.0,
-            value=float(_ORDER_PLANNER["fx_spread_bps"]), step=0.1,
+            value=float(_saved_costs["fx_spread_bps"]), step=0.1,
             key="ask_planner_fx_spread_bps")
     _planner_cost_overrides = {
         "costs_configured": planner_costs_confirmed,
@@ -1324,6 +1327,11 @@ with st.expander("💱 주문 계산 비용 — 증권사 수수료·환전 스�
         "fx_spread_bps": planner_fx_spread_bps,
     }
     st.caption(
+        (f"저장된 공통 비용 기준 {_saved_constraints.get('as_of_date')}에서 시작합니다. "
+         if _saved_constraints.get("found") else
+         "저장된 공통 비용 기준이 없어 시스템 미확정 기본값에서 시작합니다. ")
+        + "이 화면의 변경은 현재 ASK 계산에만 적용되며 공통값을 저장하지 않습니다. "
+        +
         "정수 수량 기본. 시장가는 변동하므로 최신 종가 기준은 예상치이며, "
         "지정가가 명시된 경우에만 그 가격 기준 주문 계산이 확정됩니다.")
 

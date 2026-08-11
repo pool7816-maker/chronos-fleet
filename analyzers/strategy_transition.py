@@ -65,7 +65,11 @@ def _state_aware_qqqm_transition_floor(snapshot: Mapping) -> float:
     return min(0.08, max(0.0, float(target or 0.0)))
 
 
-def build_structure_transition_plan(snapshot: Mapping | None) -> dict:
+def build_structure_transition_plan(
+    snapshot: Mapping | None,
+    *,
+    user_constraints: Mapping | None = None,
+) -> dict:
     """M1 검토용 구조 전환 초안. 주문 수량이나 실행 권한은 만들지 않는다."""
     snap = snapshot or {}
     evidence = assess_m0_evidence_readiness(snap)
@@ -78,6 +82,19 @@ def build_structure_transition_plan(snapshot: Mapping | None) -> dict:
     total = float(parsed_total) if parsed_total is not None and parsed_total > 0 else None
     bands = snap.get("bands") or {}
     actions = []
+    if user_constraints is None:
+        from analyzers.user_constraints import default_user_constraints
+
+        # 계산기는 순수 함수로 유지한다. 운영 호출부가 DB에서 읽은 값을 명시 주입한다.
+        constraints = default_user_constraints()
+    else:
+        from analyzers.user_constraints import normalize_user_constraints
+
+        constraints = normalize_user_constraints(user_constraints)
+    from analyzers.user_constraints import constraint_readiness, estimate_commission_usd
+
+    input_readiness = constraint_readiness(constraints)
+    execution_costs = constraints["execution_costs"]
 
     def add_action(
         ticker: str,
@@ -96,6 +113,10 @@ def build_structure_transition_plan(snapshot: Mapping | None) -> dict:
             "review_target_weight_pct": round(target_weight * 100.0, 4),
             "delta_weight_pct": round(delta * 100.0, 4),
             "indicative_value_usd": round(abs(delta) * total, 2) if total else None,
+            "estimated_commission_usd": (
+                round(estimate_commission_usd(abs(delta) * total, execution_costs), 2)
+                if total and execution_costs.get("costs_configured") else None
+            ),
             "reason": reason,
         })
 
@@ -150,16 +171,39 @@ def build_structure_transition_plan(snapshot: Mapping | None) -> dict:
     gross_sell = sum(
         float(item["indicative_value_usd"] or 0.0)
         for item in actions if item["action"] in sell_actions)
+    buy_commission = sum(
+        float(item["estimated_commission_usd"] or 0.0)
+        for item in actions if item["action"] in buy_actions)
+    sell_commission = sum(
+        float(item["estimated_commission_usd"] or 0.0)
+        for item in actions if item["action"] in sell_actions)
+    costs_configured = bool(execution_costs.get("costs_configured"))
     settled = finite_or_none(accounting.get("settled_cash_available_usd"))
     settled = max(0.0, float(settled or 0.0))
     funding_available = settled + gross_sell
     funding_shortfall = max(0.0, gross_buy - funding_available)
+    gross_buy_after_cost = gross_buy + buy_commission
+    funding_after_cost = settled + max(0.0, gross_sell - sell_commission)
+    shortfall_after_cost = max(0.0, gross_buy_after_cost - funding_after_cost)
+    effective_shortfall = shortfall_after_cost if costs_configured else funding_shortfall
     if state == "BLOCKED_INPUT":
         funding_state = "BLOCKED_INPUT"
-    elif funding_shortfall > 0.01:
+    elif effective_shortfall > 0.01:
         funding_state = "NEEDS_FUNDING_SOURCE"
+    elif costs_configured:
+        funding_state = "REVIEW_FUNDED_AFTER_COST"
     else:
         funding_state = "REVIEW_FUNDED_PRE_COST"
+    if not evidence["ready_for_transition_plan"]:
+        review_state = "BLOCKED_INPUT"
+    elif not input_readiness["costs_configured"] and not input_readiness["risk_policy_defined"]:
+        review_state = "NEEDS_COSTS_AND_RISK_POLICY"
+    elif not input_readiness["costs_configured"]:
+        review_state = "NEEDS_COSTS"
+    elif not input_readiness["risk_policy_defined"]:
+        review_state = "NEEDS_RISK_POLICY"
+    else:
+        review_state = "READY_FOR_COMMANDER_REVIEW"
     return {
         "state": state,
         "review_only": True,
@@ -172,6 +216,16 @@ def build_structure_transition_plan(snapshot: Mapping | None) -> dict:
         "action_count": len(actions),
         "qqqm_transition_floor_pct": round(qqqm_floor * 100.0, 4),
         "missing_inputs": evidence["failed_checks"],
+        "user_inputs": {
+            "as_of_date": constraints.get("as_of_date"),
+            "review_state": review_state,
+            "costs_configured": costs_configured,
+            "ready_for_m1_review": input_readiness["ready_for_m1_review"],
+            "execution_costs": execution_costs,
+            "missing_risk_fields": input_readiness["missing_risk_fields"],
+            "risk_policy": constraints["risk_policy"],
+            "automatic_phase_advance": False,
+        },
         "funding": {
             "state": funding_state,
             "gross_buy_required_usd": round(gross_buy, 2),
@@ -179,19 +233,46 @@ def build_structure_transition_plan(snapshot: Mapping | None) -> dict:
             "settled_cash_available_usd": round(settled, 2),
             "available_pre_cost_usd": round(funding_available, 2),
             "cash_shortfall_pre_cost_usd": round(funding_shortfall, 2),
-            "costs_included": False,
+            "estimated_buy_commission_usd": (
+                round(buy_commission, 2) if costs_configured else None
+            ),
+            "estimated_sell_commission_usd": (
+                round(sell_commission, 2) if costs_configured else None
+            ),
+            "estimated_total_commission_usd": (
+                round(buy_commission + sell_commission, 2)
+                if costs_configured else None
+            ),
+            "buy_required_after_cost_usd": (
+                round(gross_buy_after_cost, 2) if costs_configured else None
+            ),
+            "available_after_sell_cost_usd": (
+                round(funding_after_cost, 2) if costs_configured else None
+            ),
+            "cash_shortfall_after_cost_usd": (
+                round(shortfall_after_cost, 2) if costs_configured else None
+            ),
+            "costs_included": costs_configured,
+            "fx_spread_applied": False,
+            "fx_note": (
+                "신규 원화 자금 선택 시에만 저장된 환전 스프레드를 별도 적용"
+            ),
             "options": (
                 ["NEW_CASH", "ADDITIONAL_APPROVED_SELL", "DEFER_TRANSITION"]
-                if funding_shortfall > 0.01 else []
+                if effective_shortfall > 0.01 else []
             ),
         },
         "next_step": (
             "현금·보유·결제 대사와 데이터 품질을 먼저 복구"
             if state == "BLOCKED_INPUT"
             else (
-                "자금 출처 선택과 사령관 승인 전에는 실행하지 않음"
-                if funding_state == "NEEDS_FUNDING_SOURCE"
-                else "사령관 검토 전에는 실행하지 않음"
+                "주문 비용과 사용자 위험헌법을 입력한 뒤 다시 검토"
+                if review_state != "READY_FOR_COMMANDER_REVIEW"
+                else (
+                    "자금 출처 선택과 사령관 승인 전에는 실행하지 않음"
+                    if funding_state == "NEEDS_FUNDING_SOURCE"
+                    else "사령관 검토 전에는 실행하지 않음"
+                )
             )
         ),
     }

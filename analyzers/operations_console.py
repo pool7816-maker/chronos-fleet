@@ -296,6 +296,8 @@ def build_operations_snapshot(
     migration_state: Mapping | None = None,
     portfolio_snapshot: Mapping | None = None,
     portfolio_status: Mapping | None = None,
+    user_constraints: Mapping | None = None,
+    risk_budget: Mapping | None = None,
     include_collection_health: bool = True,
 ) -> dict:
     """주입 인자가 없을 때만 최신 정본을 읽어 공통 화면 스냅샷을 만든다."""
@@ -360,7 +362,34 @@ def build_operations_snapshot(
     tactics = tactic_states(r)
     overlays = [item["id"] for item in tactics if item["active"]]
     execution_state, execution_reasons = _execution_state(r, portfolio_status or {}, auth)
-    transition = snap.get("transition_plan") or {}
+    # 저장 스냅샷의 전환안은 사용자 비용·위험 입력보다 오래됐을 수 있다. 화면과
+    # DecisionPacket은 읽기 시점의 유효 입력으로 항상 다시 계산한다.
+    try:
+        from analyzers.strategy_transition import build_structure_transition_plan
+        if user_constraints is None and live_policy_read:
+            from analyzers.user_constraints import load_effective_user_constraints
+
+            user_constraints = load_effective_user_constraints()
+
+        transition = build_structure_transition_plan(
+            snap, user_constraints=user_constraints)
+        snap["transition_plan"] = transition
+    except Exception:
+        transition = snap.get("transition_plan") or {}
+    if risk_budget is None and live_policy_read:
+        try:
+            from analyzers.portfolio_risk_budget import load_current_risk_budget
+
+            risk_budget = load_current_risk_budget()
+        except Exception as exc:
+            risk_budget = {
+                "available": False,
+                "reason": f"위험예산 조회 실패: {type(exc).__name__}",
+            }
+    risk_budget = dict(risk_budget or {
+        "available": False,
+        "reason": "위험예산이 주입되지 않음",
+    })
     funding = transition.get("funding") or {}
     phase = str(migration.get("phase") or snap.get("migration_phase") or "M0_DESIGN_SHADOW")
     panels = default_open_panels(
@@ -460,6 +489,7 @@ def build_operations_snapshot(
             "structure_blocks": _structure_blocks(snap),
             "asset_bands": candidate_bands,
             "transition": transition,
+            "risk_budget": risk_budget,
         },
         "tactics": tactics,
         "health": {**summarize_findings(findings), "findings": findings},

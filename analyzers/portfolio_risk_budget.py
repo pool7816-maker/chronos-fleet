@@ -46,6 +46,7 @@ def evaluate_policy(exposure: dict, policy: dict | None = None) -> dict:
     pairs = (
         ("max_equity_beta", "equity_beta", "max"),
         ("max_gross_exposure", "gross", "max"),
+        ("max_nasdaq_equivalent_pct", "nasdaq_equivalent_pct", "max"),
     )
     for policy_key, metric_key, direction in pairs:
         limit = finite_or_none(policy.get(policy_key))
@@ -64,6 +65,7 @@ def evaluate_policy(exposure: dict, policy: dict | None = None) -> dict:
     missing = [
         key for key in (
             "max_equity_beta", "max_gross_exposure", "max_portfolio_mdd_pct",
+            "max_nasdaq_equivalent_pct",
             "min_krw_emergency_months", "annual_net_contribution_krw",
             "annual_withdrawal_krw",
         )
@@ -95,9 +97,22 @@ def build_risk_budget_snapshot(
 
     current = compute_exposure(weights, cash_pct=cash_pct)
     target = compute_exposure(_target_weights())
+    current["nasdaq_equivalent_pct"] = round(
+        float(weights.get("QLD") or 0.0) * 2.0
+        + float(weights.get("QQQM") or 0.0)
+        + float(weights.get("QQQ") or 0.0),
+        2,
+    )
+    target_weights = _target_weights()
+    target["nasdaq_equivalent_pct"] = round(
+        float(target_weights.get("QLD") or 0.0) * 2.0
+        + float(target_weights.get("QQQM") or 0.0)
+        + float(target_weights.get("QQQ") or 0.0),
+        2,
+    )
     comparisons = {}
     for key in ("equity_beta", "gross", "duration_yr",
-                "gold_pct", "trend_pct", "cash_pct"):
+                "gold_pct", "trend_pct", "cash_pct", "nasdaq_equivalent_pct"):
         cur = finite_or_none(current.get(key))
         base = finite_or_none(target.get(key))
         comparisons[key] = {
@@ -146,8 +161,20 @@ def load_current_risk_budget() -> dict:
     weights = {ticker: value / total * 100.0
                for ticker, value in market_values.items()}
     cash_pct = cash_usd / total * 100.0
-    return build_risk_budget_snapshot(
-        weights=weights, cash_pct=cash_pct, asof=auth.get("date"))
+    try:
+        from analyzers.user_constraints import load_effective_user_constraints
+
+        constraints = load_effective_user_constraints()
+    except Exception:
+        constraints = {"risk_policy": PORTFOLIO_RISK_POLICY, "as_of_date": None}
+    result = build_risk_budget_snapshot(
+        weights=weights,
+        cash_pct=cash_pct,
+        asof=auth.get("date"),
+        policy=constraints["risk_policy"],
+    )
+    result["user_constraints_as_of"] = constraints.get("as_of_date")
+    return result
 
 
 def rule_review_readiness(summary: dict, *, shadow_observations: int,

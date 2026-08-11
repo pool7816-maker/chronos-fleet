@@ -622,6 +622,7 @@
 | max_equity_beta | None |
 | max_gross_exposure | None |
 | max_portfolio_mdd_pct | None |
+| max_nasdaq_equivalent_pct | None |
 | min_krw_emergency_months | None |
 | annual_net_contribution_krw | None |
 | annual_withdrawal_krw | None |

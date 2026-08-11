@@ -709,6 +709,108 @@ _STRATEGY_CASH_KEYS = (
     "BROKER_SETTLED_CASH_USD",
 )
 
+_USER_CONSTRAINT_KEYS = {
+    "USER_COSTS_CONFIGURED": ("execution_costs", "costs_configured"),
+    "USER_COMMISSION_BPS": ("execution_costs", "commission_bps"),
+    "USER_MINIMUM_COMMISSION_USD": (
+        "execution_costs", "minimum_commission_usd"),
+    "USER_FX_SPREAD_BPS": ("execution_costs", "fx_spread_bps"),
+    "USER_MAX_EQUITY_BETA": ("risk_policy", "max_equity_beta"),
+    "USER_MAX_GROSS_EXPOSURE": ("risk_policy", "max_gross_exposure"),
+    "USER_MAX_PORTFOLIO_MDD_PCT": (
+        "risk_policy", "max_portfolio_mdd_pct"),
+    "USER_MAX_NASDAQ_EQUIVALENT_PCT": (
+        "risk_policy", "max_nasdaq_equivalent_pct"),
+    "USER_MIN_KRW_EMERGENCY_MONTHS": (
+        "risk_policy", "min_krw_emergency_months"),
+    "USER_ANNUAL_NET_CONTRIBUTION_KRW": (
+        "risk_policy", "annual_net_contribution_krw"),
+    "USER_ANNUAL_WITHDRAWAL_KRW": (
+        "risk_policy", "annual_withdrawal_krw"),
+}
+
+
+def save_user_investment_constraints(
+    as_of_date: str,
+    *,
+    execution_costs: dict,
+    risk_policy: dict,
+    memo: str = "",
+) -> dict:
+    """주문 비용과 사용자 위험헌법을 한 날짜의 원자적 묶음으로 저장한다."""
+    from analyzers.user_constraints import normalize_user_constraints
+
+    try:
+        parsed_as_of = datetime.strptime(str(as_of_date), "%Y-%m-%d").date()
+    except (TypeError, ValueError) as exc:
+        raise ValueError("as_of_date must be YYYY-MM-DD") from exc
+    if parsed_as_of > datetime.now(KST).date():
+        raise ValueError("user constraints date cannot be in the future")
+    bundle = normalize_user_constraints({
+        "found": True,
+        "as_of_date": str(as_of_date),
+        "execution_costs": execution_costs,
+        "risk_policy": risk_policy,
+        "memo": memo,
+    })
+    rows = []
+    for keyword, (section, field) in _USER_CONSTRAINT_KEYS.items():
+        value = bundle[section].get(field)
+        if field == "costs_configured":
+            value = 1.0 if value else 0.0
+        rows.append((str(as_of_date), keyword, value, str(memo or "")))
+    with db_session(write=True) as con:
+        con.executemany("""
+            INSERT INTO manual_indicators(date, keyword, value, memo)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(date, keyword) DO UPDATE SET
+                value=excluded.value, memo=excluded.memo,
+                created_at=datetime('now')
+        """, rows)
+    return {
+        **bundle,
+        "saved": True,
+        "row_count": len(rows),
+    }
+
+
+def load_latest_user_investment_constraints() -> dict:
+    """비용·위험헌법 전 필드가 함께 저장된 최신 묶음을 읽는다."""
+    keywords = tuple(_USER_CONSTRAINT_KEYS)
+    placeholders = ",".join("?" for _ in keywords)
+    with db_session(write=False) as con:
+        row = con.execute(f"""
+            SELECT date
+            FROM manual_indicators
+            WHERE keyword IN ({placeholders})
+            GROUP BY date
+            HAVING COUNT(DISTINCT keyword)=?
+            ORDER BY date DESC, MAX(created_at) DESC LIMIT 1
+        """, (*keywords, len(keywords))).fetchone()
+        if not row:
+            return {"found": False, "as_of_date": None}
+        as_of_date = str(row[0])
+        detail = con.execute(f"""
+            SELECT keyword, value, memo, created_at
+            FROM manual_indicators
+            WHERE date=? AND keyword IN ({placeholders})
+        """, (as_of_date, *keywords)).fetchall()
+    values = {str(item[0]): item[1] for item in detail}
+    result = {
+        "found": True,
+        "as_of_date": as_of_date,
+        "execution_costs": {},
+        "risk_policy": {"observation_only": True},
+        "memo": next((str(item[2]) for item in detail if item[2]), ""),
+        "updated_at": max((item[3] for item in detail if item[3]), default=None),
+    }
+    for keyword, (section, field) in _USER_CONSTRAINT_KEYS.items():
+        value = values.get(keyword)
+        if field == "costs_configured":
+            value = bool(value)
+        result[section][field] = value
+    return result
+
 
 def save_strategy_cash_reconciliation(
     as_of_date: str,

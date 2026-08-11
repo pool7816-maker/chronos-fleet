@@ -159,6 +159,8 @@ def assemble_decision_packet(
             "accounting": (ops.get("portfolio") or {}).get("accounting") or {},
             "structure_blocks": (ops.get("portfolio") or {}).get(
                 "structure_blocks") or [],
+            "risk_budget": (ops.get("portfolio") or {}).get("risk_budget") or {},
+            "user_constraints": transition_plan.get("user_inputs") or {},
         },
         "tactics": {
             "catalog": tactics_catalog,

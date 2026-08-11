@@ -24,7 +24,9 @@ from analyzers.strategy_transition import (
     build_structure_transition_plan,
     resolve_strategy_authority,
 )
+from analyzers.user_constraints import load_effective_user_constraints
 from ui.cash_reconciliation_panel import render_cash_reconciliation_panel
+from ui.user_constraints_panel import render_user_constraints_panel
 
 
 # ══════════════════════════════════════════════════════════════════════
@@ -203,18 +205,20 @@ st.markdown("---")
 # ══════════════════════════════════════════════════════════════════════
 
 render_cash_reconciliation_panel(key_prefix="manual")
+render_user_constraints_panel(key_prefix="manual")
 
 try:
     _policy_snapshot = load_latest_strategy_policy_snapshot()
     _migration_state = load_strategy_migration_state()
     if _policy_snapshot:
-        _transition_plan = (
-            _policy_snapshot.get("transition_plan")
-            or build_structure_transition_plan(_policy_snapshot)
+        _transition_plan = build_structure_transition_plan(
+            _policy_snapshot,
+            user_constraints=load_effective_user_constraints(),
         )
         _strategy_authority = resolve_strategy_authority(
             _policy_snapshot, _migration_state)
         _missing = _transition_plan.get("missing_inputs") or []
+        _user_inputs = _transition_plan.get("user_inputs") or {}
         if _missing:
             st.warning(
                 "전환 작업은 시작됐지만 입력 관문이 남았습니다: "
@@ -222,11 +226,17 @@ try:
                 + ". 위 현금 묶음을 저장한 뒤 다음 정기 수집에서 자동 재평가됩니다."
             )
         else:
-            st.success(
-                f"전환 계획 입력 준비 완료 · 검토 항목 "
-                f"{_transition_plan.get('action_count', 0)}건. "
-                "아직 실매매·자동 승격은 하지 않습니다."
-            )
+            if _user_inputs.get("review_state") == "READY_FOR_COMMANDER_REVIEW":
+                st.success(
+                    f"M1 사령관 검토 입력 완료 · 검토 항목 "
+                    f"{_transition_plan.get('action_count', 0)}건. "
+                    "아직 실매매·자동 승격은 하지 않습니다."
+                )
+            else:
+                st.info(
+                    "구조 데이터는 준비됐지만 비용·위험헌법 입력이 남았습니다. "
+                    "입력 전에는 전환 금액을 사전 검토치로만 사용합니다."
+                )
         with st.expander("새 전략 전환 상태 보기"):
             st.write(
                 f"현재 생산: {_strategy_authority['production_policy_version']} · "
@@ -235,6 +245,14 @@ try:
             )
             if _transition_plan.get("actions"):
                 st.dataframe(_transition_plan["actions"], hide_index=True, width="stretch")
+            _funding = _transition_plan.get("funding") or {}
+            st.write(
+                f"자금 상태: {_funding.get('state') or '—'} · "
+                f"비용 후 부족액: "
+                f"${float(_funding.get('cash_shortfall_after_cost_usd') or 0):,.2f}"
+                if _funding.get("costs_included")
+                else f"자금 상태: {_funding.get('state') or '—'} · 비용 입력 대기"
+            )
             st.caption("표의 금액은 검토용 추정치이며 주문 수량이나 매매 지시가 아닙니다.")
 except Exception as _transition_error:
     st.warning(f"전환 상태 조회 실패 — 기존 생산 정책은 유지됩니다: {_transition_error}")

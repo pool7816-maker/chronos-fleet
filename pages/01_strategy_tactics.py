@@ -226,4 +226,24 @@ with st.expander(
     checks = (console["policy_snapshot"].get("structure_readiness") or {}).get("failed_checks") or []
     if checks:
         st.write("남은 구조 확인: " + " · ".join(map(str, checks)))
+    user_inputs = transition.get("user_inputs") or {}
+    st.write(
+        f"사용자 입력: {user_inputs.get('review_state') or '미확인'} · "
+        f"비용 {'반영' if funding.get('costs_included') else '미입력'}"
+    )
+    if user_inputs.get("missing_risk_fields"):
+        st.info("남은 위험헌법: " + " · ".join(user_inputs["missing_risk_fields"]))
+    if transition.get("actions"):
+        st.dataframe(transition["actions"], hide_index=True, width="stretch")
+    if funding.get("costs_included"):
+        st.write(
+            f"비용 후 필요액 ${float(funding.get('buy_required_after_cost_usd') or 0):,.2f} · "
+            f"비용 후 가용액 ${float(funding.get('available_after_sell_cost_usd') or 0):,.2f} · "
+            f"부족액 ${float(funding.get('cash_shortfall_after_cost_usd') or 0):,.2f}"
+        )
+    else:
+        st.write(
+            f"비용 전 매수 필요액 ${float(funding.get('gross_buy_required_usd') or 0):,.2f} · "
+            f"비용 입력 후 확정 검토"
+        )
     st.caption(transition.get("next_step") or "관찰·구조 준비·승격 계약을 순서대로 완료합니다.")

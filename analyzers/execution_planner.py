@@ -83,15 +83,15 @@ def parse_trade_intent(text: str, known_tickers: list[str] | None = None) -> dic
 
 def _costs(overrides: dict | None = None) -> dict:
     cfg = dict(ORDER_PLANNER)
-    cfg.update(overrides or {})
+    if overrides is not None:
+        cfg.update(overrides)
     return cfg
 
 
 def _commission(notional_usd: float, cfg: dict) -> float:
-    if notional_usd <= 0:
-        return 0.0
-    proportional = notional_usd * float(cfg.get("commission_bps") or 0.0) / 10_000
-    return max(float(cfg.get("minimum_commission_usd") or 0.0), proportional)
+    from analyzers.user_constraints import estimate_commission_usd
+
+    return estimate_commission_usd(notional_usd, cfg)
 
 
 def _max_whole_shares(budget_usd: float, price_usd: float, cfg: dict,

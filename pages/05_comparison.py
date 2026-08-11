@@ -918,13 +918,13 @@ try:
     st.markdown("##### 🧭 포트폴리오 위험예산 그림자 (Phase 35)")
     if _prb.get("available"):
         _exp = _prb["exposure"]
-        _prb_cols = st.columns(6)
+        _prb_cols = st.columns(7)
         for _col, _label, _key, _suffix in zip(
             _prb_cols,
-            ("주식 β", "총노출", "듀레이션", "금", "추세", "달러 탄약"),
-            ("equity_beta", "gross", "duration_yr",
+            ("주식 β", "총노출", "나스닥 환산", "듀레이션", "금", "추세", "달러 탄약"),
+            ("equity_beta", "gross", "nasdaq_equivalent_pct", "duration_yr",
              "gold_pct", "trend_pct", "cash_pct"),
-            ("배", "배", "년", "%", "%", "%"),
+            ("배", "배", "%", "년", "%", "%", "%"),
         ):
             _value = _exp.get(_key)
             _col.metric(_label, "—" if _value is None else f"{_value:g}{_suffix}")
@@ -934,7 +934,17 @@ try:
                 f"정보성 하한 {_prb['ammo_observation']['information_floor_pct']:.0f}%")
         _missing = _prb["policy"]["missing"]
         if _missing:
-            st.info("사령관 위험헌법 미결 — " + ", ".join(_missing)
+            _risk_names = {
+                "max_equity_beta": "최대 주식 베타",
+                "max_gross_exposure": "최대 총노출",
+                "max_portfolio_mdd_pct": "허용 최대 낙폭",
+                "max_nasdaq_equivalent_pct": "최대 나스닥 환산노출",
+                "min_krw_emergency_months": "원화 비상자금 개월",
+                "annual_net_contribution_krw": "연간 신규 적립",
+                "annual_withdrawal_krw": "연간 인출",
+            }
+            st.info("사령관 위험헌법 미결 — "
+                    + ", ".join(_risk_names.get(key, key) for key in _missing)
                     + ". 값을 추측하지 않으며 현재는 표시 전용입니다.")
         st.caption("정적 팩터 추정 · 매매 미연결. 정책 한도와 90일 관찰 관문 통과 전 "
                    "비중·밴드 변경 금지.")

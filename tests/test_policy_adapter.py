@@ -253,6 +253,43 @@ def test_transition_plan_is_review_only_and_never_emits_orders():
     assert plan["funding"]["costs_included"] is False
 
 
+def test_transition_plan_uses_confirmed_costs_but_never_enables_orders():
+    snap = build_shadow_policy_snapshot(
+        as_of_date="2026-08-01", market_state="Green",
+        weights_pct={
+            "CTA": 20, "QUAL": 2, "QQQM": 0, "QLD": 40,
+            "RSSB": 5, "EDV": 3, "KMLM": 3, "RSSY": 3,
+            "GDE": 3, "AVUV": 3,
+        },
+        data_quality_level="ok", holdings_reconciled=True,
+        cash_reconciled=True, settlement_reconciled=True,
+        accounting_valid=True, total_value_usd=100_000,
+    )
+    constraints = {
+        "found": True,
+        "as_of_date": "2026-08-01",
+        "execution_costs": {
+            "costs_configured": True, "commission_bps": 10,
+            "minimum_commission_usd": 0.1, "fx_spread_bps": 20,
+        },
+        "risk_policy": {
+            "max_equity_beta": 1.3, "max_gross_exposure": 2,
+            "max_portfolio_mdd_pct": -30,
+            "max_nasdaq_equivalent_pct": 70,
+            "min_krw_emergency_months": 12,
+            "annual_net_contribution_krw": 12_000_000,
+            "annual_withdrawal_krw": 0,
+        },
+    }
+    plan = build_structure_transition_plan(snap, user_constraints=constraints)
+    assert plan["user_inputs"]["review_state"] == "READY_FOR_COMMANDER_REVIEW"
+    assert plan["funding"]["costs_included"] is True
+    assert plan["funding"]["estimated_total_commission_usd"] > 0
+    assert plan["funding"]["cash_shortfall_after_cost_usd"] >= plan["funding"]["cash_shortfall_pre_cost_usd"]
+    assert plan["orders_enabled"] is False
+    assert plan["orders"] == []
+
+
 def test_missing_cash_reconciliation_blocks_plan_but_not_snapshot():
     snap = build_shadow_policy_snapshot(
         as_of_date="2026-08-01", market_state="Amber",
