@@ -79,6 +79,19 @@ def assemble_decision_packet(
     intent = dict(intent or parse_trade_intent(question))
     plan = dict(execution_plan or {})
     if plan:
+        if not plan.get("quantity_evidence"):
+            plan_state = str(plan.get("state") or "")
+            blocked = plan_state.startswith("BLOCKED_") or plan_state == "STALE_EXECUTION_INPUTS"
+            plan["quantity_evidence"] = {
+                "status": "UNAVAILABLE" if blocked else "COMPLETE",
+                "holdings_source": "authoritative_portfolio_snapshot",
+                "price_source": "execution_planner_as_of_matrix",
+                "tax_basis_required_for_quantity": False,
+                "reason": (
+                    "실행 입력이 차단되어 수량을 산출하지 않음"
+                    if blocked else "보유수량·가격 증거로 산출하며 FIFO 세금원가와 독립"
+                ),
+            }
         if not plan.get("tax_basis_evidence"):
             tax = dict(plan.get("tax_preview") or {})
             raw_status = str(tax.get("status") or "UNAVAILABLE").upper()
@@ -92,9 +105,15 @@ def assemble_decision_packet(
                 "average_cost_claim_allowed": False,
                 "reason": "가상 매도 FIFO와 브로커 전체 포지션 평단은 동일 증거가 아님",
             }
-        from analyzers.execution_lineage import finalize_execution_plan
+        from analyzers.execution_lineage import (
+            finalize_execution_plan,
+            validate_execution_plan_identity,
+        )
 
         plan = finalize_execution_plan(plan, planning)
+        plan_validation = validate_execution_plan_identity(plan)
+        if not plan_validation["valid"]:
+            raise ValueError("execution plan identity mismatch")
     authority_raw = dict(ops.get("authority") or {})
     horizons = dict(ops.get("strategy_horizons") or {})
     actual = dict(horizons.get("actual") or {})
@@ -242,8 +261,11 @@ def assemble_decision_packet(
                 {
                     "plan_id": plan.get("plan_id"),
                     "plan_hash": plan.get("plan_hash"),
+                    "hash_verified": True,
                     "rule": "LOCAL_CALCULATOR_ONLY",
                     "model_arithmetic_allowed": False,
+                    "packet_mixing_allowed": False,
+                    "canonical_execution_plan": plan,
                 } if plan else None
             ),
         },

@@ -1167,6 +1167,7 @@ def plan_contribution_for_policy(context: dict, **kwargs) -> dict:
 
 def plan_m1_transition(
     context: dict, *, new_capital_krw: int = 0,
+    include_settled_cash: bool = False,
     cta_target_weight_pct: float = 5.0, qqqm_target_weight_pct: float = 8.0,
     cost_overrides: dict | None = None,
 ) -> dict:
@@ -1190,13 +1191,35 @@ def plan_m1_transition(
     cta_mv = float(mvs.get("CTA") or 0.0)
     qqqm_mv = float(mvs.get("QQQM") or 0.0)
     new_usd = max(0.0, int(new_capital_krw or 0) / float(fx))
+    cash_reconciliation = dict(context.get("cash_reconciliation") or {})
+    settlement_ready = bool(cash_reconciliation.get("settlement_ready"))
+    settled_cash = max(0.0, float(context.get("cash_usd") or 0.0))
+    if include_settled_cash and not settlement_ready:
+        return finalize_execution_plan({
+            **base,
+            "state": "BLOCKED_CASH",
+            "reason": "결제완료 현금 대사가 유효하지 않아 M1 재원으로 사용할 수 없음",
+            "include_settled_cash": True,
+            "quantity_evidence": {
+                "status": "UNAVAILABLE",
+                "reason": "결제가능 현금 증거가 유효하지 않음",
+            },
+            "tax_basis_evidence": {
+                "status": "UNAVAILABLE",
+                "current_profit_claim_allowed": False,
+                "average_cost_claim_allowed": False,
+                "reason": "세금원가 증거는 주문수량 증거와 별도임",
+            },
+        }, context)
+    existing_cash_usd = settled_cash if include_settled_cash else 0.0
     sell_required = max(0.0, cta_mv - total * cta_target_weight_pct / 100.0)
     sell_qty = min(int(math.floor(cta_mv / cta_px + 1e-9)),
                    int(math.floor(sell_required / cta_px + 1e-9)))
     sell_notional = sell_qty * cta_px
     sell_fee = _commission(sell_notional, cfg)
     buy_required = max(0.0, (total + new_usd) * qqqm_target_weight_pct / 100.0 - qqqm_mv)
-    available = max(0.0, sell_notional - sell_fee) + new_usd
+    sell_proceeds = max(0.0, sell_notional - sell_fee)
+    available = sell_proceeds + existing_cash_usd + new_usd
     buy_budget = min(available, buy_required)
     buy_qty = _max_whole_shares(buy_budget, qqqm_px, cfg)
     buy_notional = buy_qty * qqqm_px
@@ -1219,6 +1242,27 @@ def plan_m1_transition(
         "reason": "adaptive 목적지 M1 구조 검토안이며 사용자 승인 전 주문이 아님",
         "new_capital_krw": int(new_capital_krw or 0),
         "new_capital_usd": round(new_usd, 2),
+        "include_settled_cash": bool(include_settled_cash),
+        "existing_settled_cash_usd": round(existing_cash_usd, 2),
+        "funding_sources": [
+            {
+                "source": "CTA_NET_PROCEEDS",
+                "amount_usd": round(sell_proceeds, 2),
+                "selected": bool(sell_proceeds > 0),
+            },
+            {
+                "source": "EXISTING_SETTLED_CASH",
+                "amount_usd": round(existing_cash_usd, 2),
+                "selected": bool(include_settled_cash),
+                "settlement_ready": settlement_ready,
+            },
+            {
+                "source": "NEW_CAPITAL",
+                "amount_usd": round(new_usd, 2),
+                "amount_krw": int(new_capital_krw or 0),
+                "selected": bool(new_usd > 0),
+            },
+        ],
         "funding_required_usd": round(buy_required, 2),
         "funding_available_usd": round(available, 2),
         "cash_shortfall_usd": round(shortfall, 2),
@@ -1226,6 +1270,13 @@ def plan_m1_transition(
                             if shortfall > 0.01 else []),
         "orders": actions,
         "stages": ["M1_1_LEGACY_TRIM", "M1_2_QQQM_STRUCTURE", "M1_3_RECONCILE"],
+        "quantity_evidence": {
+            "status": "COMPLETE",
+            "holdings_source": "authoritative_portfolio_snapshot",
+            "price_source": "fresh_execution_prices",
+            "sellable_quantity_known": True,
+            "tax_basis_required_for_quantity": False,
+        },
         "tax_basis_evidence": {
             "status": "UNAVAILABLE", "current_profit_claim_allowed": False,
             "average_cost_claim_allowed": False,

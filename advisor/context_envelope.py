@@ -84,6 +84,9 @@ def build_context_envelope(
             "characters": len(context_text),
             "sections": meta.get("sections") or [],
             "journal_sources": meta.get("journal_sources") or [],
+            "journal_profile": meta.get("journal_profile"),
+            "journal_policy": meta.get("journal_policy") or {},
+            "profile_excluded": meta.get("profile_excluded") or [],
             "trade_records": meta.get("trade_records") or [],
         },
         "conversation": {
@@ -99,7 +102,7 @@ def build_context_envelope(
         "truncation": {
             "applied": bool(meta.get("budget_dropped")),
             "dropped_sources": meta.get("budget_dropped") or [],
-            "policy": "oldest_journal_blocks_first",
+            "policy": "latest_weekly_monthly_quarterly_reserved_then_optional_oldest_first",
         },
     }
     digest = compute_context_envelope_hash(envelope)

@@ -23,6 +23,9 @@ EXPECTED_TOOLS = [
     "chronos_get_tactics",
     "chronos_plan_order",
     "chronos_plan_contribution",
+    "chronos_plan_paired_rebalance",
+    "chronos_plan_m1_transition",
+    "chronos_plan_deep_buy_scenario",
     "chronos_explain_evidence",
 ]
 SCOPE_REQUEST = "크로노스: MCP 읽기 전용 라이브 점검"
@@ -53,7 +56,7 @@ async def _stdio_check() -> dict:
             if names != EXPECTED_TOOLS:
                 raise RuntimeError(f"unexpected stdio tool set: {names}")
             ambiguous = await session.call_tool(
-                "chronos_get_current_status",
+                "chronos_get_advisor_context",
                 {"request_text": "현재 상태를 알려줘"},
             )
             ambiguous_body = dict(ambiguous.structured_content or {})
@@ -66,30 +69,47 @@ async def _stdio_check() -> dict:
                 raise RuntimeError(
                     "ambiguous non-Chronos request was not blocked before data access"
                 )
-            called = await session.call_tool(
-                "chronos_get_current_status", {"request_text": SCOPE_REQUEST})
+            context_call = await session.call_tool(
+                "chronos_get_advisor_context", {"request_text": SCOPE_REQUEST})
+            context_body = dict(context_call.structured_content or {})
+            if context_call.is_error or not context_body.get("ok"):
+                raise RuntimeError(
+                    f"live advisor context failed: {context_body.get('error') or context_call.content}"
+                )
+            decision_session_id = str(
+                (context_body.get("decision_session") or {}).get("decision_session_id") or "")
+            if not decision_session_id:
+                raise RuntimeError("advisor context did not return decision_session_id")
+            common = {
+                "request_text": SCOPE_REQUEST,
+                "decision_session_id": decision_session_id,
+            }
+            called = await session.call_tool("chronos_get_current_status", common)
             structured = dict(called.structured_content or {})
             if called.is_error or not structured.get("ok"):
                 raise RuntimeError(
-                    f"live status failed: {structured.get('error') or called.content}"
-                )
+                    f"live status failed: {structured.get('error') or called.content}")
             probes = {
                 "advisor_context": (
-                    "chronos_get_advisor_context",
-                    {"request_text": SCOPE_REQUEST},
+                    None,
+                    {},
                 ),
                 "authority": (
                     "chronos_get_strategy_authority",
-                    {"request_text": SCOPE_REQUEST},
+                    dict(common),
                 ),
                 "packet": (
                     "chronos_get_decision_packet",
-                    {"question": "크로노스: 현재 실전 전략과 목적지 전략 차이를 알려줘"},
+                    {
+                        "question": "크로노스: 현재 실전 전략과 목적지 전략 차이를 알려줘",
+                        "decision_session_id": decision_session_id,
+                    },
                 ),
                 "tactics": (
                     "chronos_get_tactics",
                     {
                         "request_text": SCOPE_REQUEST,
+                        "decision_session_id": decision_session_id,
                         "active_only": True,
                         "include_evidence": False,
                     },
@@ -101,6 +121,7 @@ async def _stdio_check() -> dict:
                         "amount_krw": 1_000_000,
                         "funding_source": "UNSPECIFIED",
                         "request_text": "크로노스: QLD 100만원 가상 주문을 계산해줘",
+                        "decision_session_id": decision_session_id,
                     },
                 ),
                 "contribution": (
@@ -108,15 +129,46 @@ async def _stdio_check() -> dict:
                     {
                         "amount_krw": 1_000_000,
                         "request_text": "크로노스: 월 적립금 100만원을 배분해줘",
+                        "decision_session_id": decision_session_id,
+                    },
+                ),
+                "paired": (
+                    "chronos_plan_paired_rebalance",
+                    {
+                        "request_text": "크로노스: QLD를 25%로 줄이고 QQQM 확보",
+                        "decision_session_id": decision_session_id,
+                        "source_ticker": "QLD",
+                        "source_target_weight_pct": 25,
+                        "destination_ticker": "QQQM",
+                    },
+                ),
+                "m1": (
+                    "chronos_plan_m1_transition",
+                    {
+                        "request_text": "크로노스: 결제현금을 포함한 M1 검토",
+                        "decision_session_id": decision_session_id,
+                        "new_capital_krw": 0,
+                        "include_settled_cash": True,
+                    },
+                ),
+                "deep_buy": (
+                    "chronos_plan_deep_buy_scenario",
+                    {
+                        "request_text": "크로노스: MDD -20% 딥바이 검토",
+                        "decision_session_id": decision_session_id,
+                        "qqq_mdd_pct": -20,
+                        "available_capital_krw": 1_000_000,
                     },
                 ),
                 "evidence": (
                     "chronos_explain_evidence",
-                    {"ref": "data_quality", "request_text": SCOPE_REQUEST},
+                    {**common, "ref": "data_quality"},
                 ),
             }
-            probe_results = {}
+            probe_results = {"advisor_context": context_body}
             for label, (tool_name, arguments) in probes.items():
+                if tool_name is None:
+                    continue
                 result = await session.call_tool(tool_name, arguments)
                 body = dict(result.structured_content or {})
                 if result.is_error or not body.get("ok"):
@@ -139,6 +191,13 @@ async def _stdio_check() -> dict:
             ).get("packet_id")
             coverage = (advisor_bundle.get("parity") or {}).get(
                 "semantic_coverage") or {}
+            selected_context = (
+                (advisor_bundle.get("context_envelope") or {}).get("selected_context") or {})
+            journal_sources = list(selected_context.get("journal_sources") or [])
+            journal_counts = {
+                kind: sum(1 for item in journal_sources if item.get("kind") == kind)
+                for kind in ("주간", "월간", "분기", "사령관 메모")
+            }
             if not (
                 advisor_packet_id
                 and advisor_packet_id == advisor_envelope_id == advisor_result_id
@@ -164,7 +223,15 @@ async def _stdio_check() -> dict:
                      .get("parity") or {}).get("profile")
                 ),
                 "context_packet_bound": True,
+                "decision_session_id": decision_session_id,
                 "semantic_coverage_complete": True,
+                "journal_profile": selected_context.get("journal_profile"),
+                "journal_counts": journal_counts,
+                "journal_profile_excluded_count": len(
+                    selected_context.get("profile_excluded") or []),
+                "journal_budget_dropped_count": len(
+                    ((advisor_bundle.get("context_envelope") or {}).get("truncation") or {})
+                    .get("dropped_sources") or []),
                 "production_policy": (
                     (structured.get("authority") or {}).get("production") or {}
                 ).get("policy_version"),

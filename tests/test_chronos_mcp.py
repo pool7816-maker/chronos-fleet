@@ -5,10 +5,14 @@ import pytest
 from chronos_mcp.server import build_server
 from chronos_mcp.service import (
     ChronosToolService,
+    DecisionSessionRequired,
     ExplicitScopeRequired,
+    FrozenDecisionInputs,
     LivePacketLoader,
+    PlanLineageMismatch,
     ToolOutputTooLarge,
 )
+from analyzers.execution_lineage import finalize_execution_plan
 
 
 TOOL_NAMES = [
@@ -81,7 +85,10 @@ def _packet(*, execution_state="NOT_REQUESTED", extra=None):
         "transition": {"migration_state": {"phase": "M0_DESIGN_SHADOW"}},
         "execution": {
             "state": execution_state,
-            "plan": {"state": execution_state},
+            "plan": finalize_execution_plan(
+                {"state": execution_state, "orders": []},
+                {"as_of_matrix": {"portfolio_snapshot_date": "2026-08-10"}},
+            ),
             "production_gate": {"state": execution_state},
             "provider_may_override": False,
         },
@@ -108,14 +115,19 @@ class FakeLoader:
         return _packet(execution_state=self.execution_state, extra=self.extra)
 
 
+def _session(service: ChronosToolService) -> str:
+    return service._start_session(SCOPE).session_id
+
+
 def test_service_preserves_two_strategy_horizons_cash_and_blocked_state():
     loader = FakeLoader(execution_state="BLOCKED_DATA")
     service = ChronosToolService(loader)
+    session = _session(service)
 
-    status = service.get_current_status(SCOPE)
+    status = service.get_current_status(SCOPE, session)
     order = service.plan_order(
         "크로노스: QLD 100만원 매수안을 계산해줘",
-        "QLD", 1_000_000, funding_source="EXISTING_CASH")
+        session, "QLD", 1_000_000, funding_source="EXISTING_CASH")
 
     assert status["authority"]["production"]["policy_version"] == "legacy_v5"
     assert status["authority"]["destination"]["policy_version"] == "adaptive_growth_v1"
@@ -128,15 +140,18 @@ def test_service_preserves_two_strategy_horizons_cash_and_blocked_state():
 def test_transition_calculators_share_loader_and_remain_read_only():
     loader = FakeLoader(execution_state="REVIEW_ONLY")
     service = ChronosToolService(loader)
+    session = _session(service)
     paired = service.plan_paired_rebalance(
-        "크로노스: QLD를 줄여 CTA 대신 QQQM 확보", "QLD", 25, "QQQM")
-    m1 = service.plan_m1_transition("크로노스: M1 신규자금 포함", 1_000_000)
-    deep = service.plan_deep_buy_scenario("크로노스: MDD -20 딥바이", -20, 1_000_000)
+        "크로노스: QLD를 줄여 CTA 대신 QQQM 확보", session, "QLD", 25, "QQQM")
+    m1 = service.plan_m1_transition(
+        "크로노스: M1 신규자금 포함", session, 1_000_000, True)
+    deep = service.plan_deep_buy_scenario(
+        "크로노스: MDD -20 딥바이", session, -20, 1_000_000)
     assert paired["execution"]["provider_may_override"] is False
     assert m1["execution"]["provider_may_override"] is False
     assert deep["execution"]["provider_may_override"] is False
-    assert [call[1]["kind"] for call in loader.calls] == [
-        "PAIRED_REBALANCE", "M1_TRANSITION", "DEEP_BUY_SCENARIO"]
+    assert [call[1].get("kind") for call in loader.calls] == [
+        None, "PAIRED_REBALANCE", "M1_TRANSITION", "DEEP_BUY_SCENARIO"]
 
 
 def test_advisor_context_uses_one_packet_and_preserves_identity(monkeypatch):
@@ -159,16 +174,18 @@ def test_advisor_context_uses_one_packet_and_preserves_identity(monkeypatch):
 
     assert len(loader.calls) == 1
     assert result["packet_identity"]["packet_id"] == "dp_test"
+    assert result["decision_session"]["decision_session_id"].startswith("ds_")
     assert captured["decision_packet"]["identity"]["packet_id"] == "dp_test"
     assert result["advisor_context"]["context_envelope"]["identity"]["packet_id"] == "dp_test"
 
 
 def test_tactics_are_complete_and_evidence_is_opt_in():
     service = ChronosToolService(FakeLoader())
+    session = _session(service)
 
-    all_rows = service.get_tactics(SCOPE)
+    all_rows = service.get_tactics(SCOPE, session)
     active = service.get_tactics(
-        SCOPE, active_only=True, include_evidence=True)
+        SCOPE, session, active_only=True, include_evidence=True)
 
     assert all_rows["expected_count"] == all_rows["returned_count"] == 17
     assert all("evidence" not in item for item in all_rows["catalog"])
@@ -178,7 +195,8 @@ def test_tactics_are_complete_and_evidence_is_opt_in():
 
 def test_evidence_ref_is_allowlisted_and_output_is_bounded():
     service = ChronosToolService(FakeLoader())
-    result = service.explain_evidence(SCOPE, "cash")
+    session = _session(service)
+    result = service.explain_evidence(SCOPE, session, "cash")
     assert result["ref"] == "cash"
     assert result["evidence"]["settled_available_usd"] == 224.17
 
@@ -187,29 +205,84 @@ def test_evidence_ref_is_allowlisted_and_output_is_bounded():
         max_output_chars=100,
     )
     with pytest.raises(ToolOutputTooLarge):
-        tiny.get_decision_packet(SCOPE)
+        tiny.get_decision_packet(SCOPE, _session(tiny))
 
 
 def test_order_input_limits_reject_invalid_costs_and_amounts():
     service = ChronosToolService(FakeLoader())
+    session = _session(service)
     with pytest.raises(ValueError, match="amount_krw"):
-        service.plan_order(SCOPE, "QLD", 0)
+        service.plan_order(SCOPE, session, "QLD", 0)
     with pytest.raises(ValueError, match="commission_bps"):
-        service.plan_order(SCOPE, "QLD", 100_000, commission_bps=1_001)
+        service.plan_order(SCOPE, session, "QLD", 100_000, commission_bps=1_001)
     with pytest.raises(ValueError, match="ticker"):
-        service.plan_order(SCOPE, "../secret", 100_000)
+        service.plan_order(SCOPE, session, "../secret", 100_000)
 
 
-def test_explicit_scope_gate_blocks_before_any_data_read():
+def test_secondary_tool_requires_first_context_session():
+    service = ChronosToolService(FakeLoader())
+    with pytest.raises(DecisionSessionRequired):
+        service.plan_order(SCOPE, "", "QLD", 100_000)
+
+
+def test_planner_reuses_frozen_decision_session_inputs():
+    class SessionLoader(FakeLoader):
+        def start_session(self, question):
+            self.calls.append((question, {"kind": "SESSION_START"}))
+            return _packet(), FrozenDecisionInputs(
+                regime={"snapshot": "fixed"}, planning={"snapshot": "fixed"})
+
+        def from_session(self, frozen, question, execution_request=None):
+            self.calls.append((question, {
+                **dict(execution_request or {}),
+                "snapshot": frozen.planning["snapshot"],
+            }))
+            return _packet(execution_state="REVIEW_ONLY")
+
+    loader = SessionLoader()
+    service = ChronosToolService(loader)
+    session = _session(service)
+    result = service.plan_order(SCOPE, session, "QLD", 100_000)
+    assert loader.calls[-1][1]["snapshot"] == "fixed"
+    assert result["decision_session"]["frozen_inputs"] is True
+    assert result["quantity_authority"]["hash_verified"] is True
+
+
+def test_tampered_plan_is_rejected_before_numbers_are_exposed():
+    class TamperedLoader(FakeLoader):
+        def start_session(self, question):
+            return _packet(), FrozenDecisionInputs(regime={}, planning={})
+
+        def from_session(self, frozen, question, execution_request=None):
+            packet = _packet(execution_state="REVIEW_ONLY")
+            packet["execution"]["plan"]["orders"] = [{"quantity": 999}]
+            return packet
+
+    service = ChronosToolService(TamperedLoader())
+    session = _session(service)
+    with pytest.raises(PlanLineageMismatch):
+        service.plan_order(SCOPE, session, "QLD", 100_000)
+
+
+def test_explicit_scope_gate_blocks_before_any_data_read(monkeypatch):
+    monkeypatch.delenv("CHRONOS_SCOPE_MODE", raising=False)
     loader = FakeLoader()
     service = ChronosToolService(loader)
 
     with pytest.raises(ExplicitScopeRequired, match="크로노스"):
-        service.get_current_status("현재 상태를 알려줘")
+        service.get_advisor_context("현재 상태를 알려줘")
     with pytest.raises(ExplicitScopeRequired, match="크로노스"):
-        service.get_decision_packet("QLD 100만원 매수 어때?")
+        service.get_advisor_context("QLD 100만원 매수 어때?")
 
     assert loader.calls == []
+
+
+def test_dedicated_project_allows_prefixless_but_respects_opt_out(monkeypatch):
+    monkeypatch.setenv("CHRONOS_SCOPE_MODE", "dedicated_project")
+    service = ChronosToolService(FakeLoader())
+    assert service._start_session("QLD 100만원 매수 어때?").session_id.startswith("ds_")
+    with pytest.raises(ExplicitScopeRequired, match="일반 질문"):
+        service.get_advisor_context("일반 질문: 파이썬 dataclass가 뭐야?")
 
 
 def test_live_loader_carries_explicit_order_intent_into_packet(monkeypatch):
@@ -277,8 +350,12 @@ def test_server_exposes_only_allowlisted_read_only_tools():
         "tactics", "cash", "transition",
     }
 
+    context = asyncio.run(server.call_tool(
+        "chronos_get_advisor_context", {"request_text": SCOPE}))
+    session = context.structured_content["decision_session"]["decision_session_id"]
     result = asyncio.run(server.call_tool(
-        "chronos_get_current_status", {"request_text": SCOPE}))
+        "chronos_get_current_status", {
+            "request_text": SCOPE, "decision_session_id": session}))
     assert result.is_error is False
     assert result.structured_content["ok"] is True
 
@@ -289,7 +366,7 @@ def test_server_turns_failures_into_fail_closed_recovery_result():
 
     server = build_server(ChronosToolService(broken_loader))
     result = asyncio.run(server.call_tool(
-        "chronos_get_current_status", {"request_text": SCOPE}))
+        "chronos_get_advisor_context", {"request_text": SCOPE}))
 
     assert result.is_error is False
     assert result.structured_content["ok"] is False
@@ -304,7 +381,7 @@ def test_server_keeps_legacy_diagnostics_off_mcp_stdout(capsys):
 
     server = build_server(ChronosToolService(noisy_broken_loader))
     result = asyncio.run(server.call_tool(
-        "chronos_get_current_status", {"request_text": SCOPE}))
+        "chronos_get_advisor_context", {"request_text": SCOPE}))
     captured = capsys.readouterr()
 
     assert result.structured_content["error"]["code"] == "CHRONOS_UNAVAILABLE"
@@ -312,11 +389,12 @@ def test_server_keeps_legacy_diagnostics_off_mcp_stdout(capsys):
     assert "legacy database diagnostic" in captured.err
 
 
-def test_server_rejects_ambiguous_non_chronos_request_without_db_read():
+def test_server_rejects_ambiguous_non_chronos_request_without_db_read(monkeypatch):
+    monkeypatch.delenv("CHRONOS_SCOPE_MODE", raising=False)
     loader = FakeLoader()
     server = build_server(ChronosToolService(loader))
     result = asyncio.run(server.call_tool(
-        "chronos_get_current_status",
+        "chronos_get_advisor_context",
         {"request_text": "내 컴퓨터 현재 상태를 알려줘"},
     ))
 

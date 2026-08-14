@@ -137,6 +137,32 @@ def finalize_execution_plan(plan: Mapping[str, Any] | None, context: Mapping[str
     return body
 
 
+def validate_execution_plan_identity(plan: Mapping[str, Any] | None) -> dict:
+    """계산기가 봉인한 plan ID/hash가 현재 본문과 정확히 일치하는지 확인한다."""
+    body = normalize_json_value(dict(plan or {}))
+    expected_hash = str(body.pop("plan_hash", "") or "")
+    expected_id = str(body.pop("plan_id", "") or "")
+    actual_hash = hashlib.sha256(canonical_json(body).encode("utf-8")).hexdigest()
+    actual_id = f"plan_{actual_hash[:16]}"
+    errors = []
+    if not expected_hash:
+        errors.append("plan_hash missing")
+    elif expected_hash != actual_hash:
+        errors.append("plan_hash mismatch")
+    if not expected_id:
+        errors.append("plan_id missing")
+    elif expected_id != actual_id:
+        errors.append("plan_id mismatch")
+    return {
+        "valid": not errors,
+        "plan_id": expected_id or None,
+        "plan_hash": expected_hash or None,
+        "actual_plan_id": actual_id,
+        "actual_plan_hash": actual_hash,
+        "errors": errors,
+    }
+
+
 def format_as_of_line(matrix: Mapping[str, Any] | None) -> str:
     value = dict(matrix or {})
     generated = str(value.get("decision_generated_at") or "—")[:10]

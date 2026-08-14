@@ -746,7 +746,8 @@ P47-D1의 매 요청 ephemeral 격리는 다른 Codex 작업 문맥이 섞이지
 - 네이티브 앱은 현재 채팅이 대화를 보유하므로 `native_client_session`, ASK는 매 요청
   ephemeral이므로 `embedded_last_6`로 전송 차이를 기록한다
 - 서버 `instructions` 첫 부분과 전용 프로젝트 AGENTS에 기준 도구 선호 순서를 넣고,
-  allowlist를 정확히 8개로 확장했다. 임의 SQL·경로·수집·쓰기·실주문 도구는 없다
+  당시 allowlist를 8개로 확장했고 Phase 53에서 계산기 3개가 추가돼 현재 11개다.
+  임의 SQL·경로·수집·쓰기·실주문 도구는 없다
 
 이 변경은 전략·전술·주문 계산·DB schema·승격 권한을 바꾸지 않는다.
 

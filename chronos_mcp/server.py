@@ -10,7 +10,12 @@ from typing import Any, Literal
 from mcp.server.mcpserver import MCPServer
 from mcp_types import ToolAnnotations
 
-from chronos_mcp.service import ChronosToolService, ExplicitScopeRequired
+from chronos_mcp.service import (
+    ChronosToolService,
+    DecisionSessionRequired,
+    ExplicitScopeRequired,
+    PlanLineageMismatch,
+)
 
 
 READ_ONLY = ToolAnnotations(
@@ -35,10 +40,29 @@ def _safe_call(callable_, *args, **kwargs) -> dict[str, Any]:
                 "code": "CHRONOS_SCOPE_REQUIRED",
                 "message": str(exc),
                 "recovery": (
-                    "Chronos 투자상담을 원하는 경우에만 현재 사용자 메시지를 "
-                    "'크로노스:'로 시작해 다시 요청하세요. 일반 질문이면 이 도구를 "
-                    "사용하지 말고 일반 문맥으로 답하세요."
+                    "크로노스 어드바이저 전용 프로젝트인지 확인하세요. 사용자가 "
+                    "일반 질문 또는 Chronos 제외를 명시했다면 이 도구를 사용하지 마세요."
                 ),
+            },
+        }
+    except DecisionSessionRequired as exc:
+        return {
+            "ok": False,
+            "tool_schema_version": "chronos.readonly_tools.v1",
+            "error": {
+                "code": "DECISION_SESSION_REQUIRED",
+                "message": str(exc),
+                "recovery": "현재 메시지에서 chronos_get_advisor_context를 먼저 호출하세요.",
+            },
+        }
+    except PlanLineageMismatch as exc:
+        return {
+            "ok": False,
+            "tool_schema_version": "chronos.readonly_tools.v1",
+            "error": {
+                "code": "PLAN_LINEAGE_MISMATCH",
+                "message": str(exc),
+                "recovery": "수량을 설명하지 말고 새 판단 세션에서 계획을 다시 계산하세요.",
             },
         }
     except (TypeError, ValueError) as exc:
@@ -67,92 +91,110 @@ def build_server(service: ChronosToolService | None = None) -> MCPServer:
     tools = service or ChronosToolService()
     server = MCPServer(
         name="chronos-readonly",
-        title="Chronos Read-only Investment Decision Tools",
+        title="크로노스 어드바이저 · Read-only Investment Decision Tools",
         description=(
             "Chronos의 생산 전략, 목적지 전략, 전환 단계, 시장·포트폴리오 상태와 "
             "결정론 가상 주문을 읽기 전용으로 제공한다."
         ),
         instructions=(
-            "현재 사용자 메시지가 정확히 '크로노스:' 또는 'CHRONOS:'로 시작할 때만 "
-            "이 서버를 사용하고, 그 메시지마다 chronos_get_advisor_context를 먼저 한 번 "
-            "호출한다. request_text에는 현재 사용자 메시지 원문을 그대로 전달하며 접두어를 "
-            "만들어 넣지 않는다. 그 외 질문에는 이 서버를 사용하지 않는다. 반환된 "
+            "D:\\chronos-advisor 전용 프로젝트의 Chronos 질문에서 이 서버를 사용하고, "
+            "그 메시지마다 chronos_get_advisor_context를 먼저 정확히 한 번 호출한다. "
+            "반환된 decision_session_id를 모든 추가 도구에 그대로 전달한다. "
+            "'크로노스 제외' 또는 일반 질문에는 이 서버를 사용하지 않는다. 반환된 "
             "DecisionPacket이 실행 권위이며 ContextEnvelope는 설명 근거다. 목적지 전략은 "
             "adaptive_live가 참이 되기 전까지 REVIEW_ONLY다. BLOCKED_* 상태에서는 "
             "신규 매수를 권하지 말고 원인과 복구 조건만 설명한다. 이 서버는 DB 쓰기, "
             "수집, 마이그레이션, 실제 주문을 수행하지 않는다. 별도 도구는 기준 컨텍스트에 "
-            "없는 구조화 계산이 필요할 때만 추가 호출한다. 클라이언트가 별도로 웹을 "
+            "없는 구조화 계산이 필요할 때만 추가 호출한다. 수량은 hash_verified=true인 "
+            "canonical_execution_plan에서만 복사하고 모델 자체 산술이나 다른 packet/plan의 "
+            "수량 혼합을 금지한다. 클라이언트가 별도로 웹을 "
             "검색했다면 외부 정보·RESEARCH_ONLY로 표시하고 이 번들의 판단을 덮지 않는다."
         ),
-        version="1.3.0",
+        version="1.4.0",
         log_level="ERROR",
     )
 
     @server.tool(
         name="chronos_get_advisor_context",
         description=(
-            "명시적 '크로노스:' 메시지마다 가장 먼저 호출한다. 같은 시점의 전체 "
-            "DecisionPacket과 ASK 의미 동등 ContextEnvelope를 한 번에 반환한다."
+            "Chronos 질문마다 가장 먼저 호출한다. 같은 시점의 전체 DecisionPacket과 "
+            "ContextEnvelope, 이후 도구에 필수인 decision_session_id를 반환한다."
         ),
         annotations=READ_ONLY,
         structured_output=True,
     )
-    def get_advisor_context(request_text: str) -> dict[str, Any]:
-        return _safe_call(tools.get_advisor_context, request_text)
+    def get_advisor_context(
+        request_text: str,
+        journal_profile: Literal["execution", "balanced", "deep"] = "balanced",
+        include_commander_notes: bool = False,
+    ) -> dict[str, Any]:
+        return _safe_call(
+            tools.get_advisor_context, request_text, journal_profile,
+            include_commander_notes)
 
     @server.tool(
         name="chronos_get_current_status",
-        description="현재 메시지가 '크로노스:'로 시작할 때만 시장·포트폴리오·현금·전술 상태를 조회한다. request_text는 사용자 원문 그대로여야 한다.",
+        description="첫 컨텍스트 호출의 고정 판단 세션에서 시장·포트폴리오·현금·전술 상태를 조회한다.",
         annotations=READ_ONLY,
         structured_output=True,
     )
-    def get_current_status(request_text: str) -> dict[str, Any]:
-        return _safe_call(tools.get_current_status, request_text)
+    def get_current_status(
+        request_text: str, decision_session_id: str,
+    ) -> dict[str, Any]:
+        return _safe_call(tools.get_current_status, request_text, decision_session_id)
 
     @server.tool(
         name="chronos_get_strategy_authority",
-        description="명시적 '크로노스:' 요청에서만 생산/목적지 전략 권위와 전환 관문을 조회한다. request_text는 사용자 원문 그대로여야 한다.",
+        description="고정 판단 세션에서 생산/목적지 전략 권위와 전환 관문을 조회한다.",
         annotations=READ_ONLY,
         structured_output=True,
     )
-    def get_strategy_authority(request_text: str) -> dict[str, Any]:
-        return _safe_call(tools.get_strategy_authority, request_text)
+    def get_strategy_authority(
+        request_text: str, decision_session_id: str,
+    ) -> dict[str, Any]:
+        return _safe_call(
+            tools.get_strategy_authority, request_text, decision_session_id)
 
     @server.tool(
         name="chronos_get_decision_packet",
-        description="'크로노스:'로 시작하는 질문에만 최신 DecisionPacket을 생성한다. question은 사용자 원문 그대로여야 한다.",
+        description="고정 판단 세션의 루트 DecisionPacket을 다시 조회한다.",
         annotations=READ_ONLY,
         structured_output=True,
     )
-    def get_decision_packet(question: str) -> dict[str, Any]:
-        return _safe_call(tools.get_decision_packet, question)
+    def get_decision_packet(
+        question: str, decision_session_id: str,
+    ) -> dict[str, Any]:
+        return _safe_call(tools.get_decision_packet, question, decision_session_id)
 
     @server.tool(
         name="chronos_get_tactics",
-        description="명시적 '크로노스:' 요청에서만 17개 전술 상태를 조회한다. request_text는 사용자 원문 그대로여야 한다.",
+        description="고정 판단 세션에서 17개 전술 상태를 조회한다.",
         annotations=READ_ONLY,
         structured_output=True,
     )
     def get_tactics(
         request_text: str,
+        decision_session_id: str,
         active_only: bool = False,
         include_evidence: bool = False,
     ) -> dict[str, Any]:
         return _safe_call(
             tools.get_tactics,
             request_text,
+            decision_session_id,
             active_only=active_only,
             include_evidence=include_evidence,
         )
 
     @server.tool(
         name="chronos_plan_order",
-        description="명시적 '크로노스:' 요청에서만 단일 가상 주문을 계산한다. request_text는 사용자 원문 그대로여야 하며 실제 주문은 하지 않는다.",
+        description="고정 판단 세션에서 단일 가상 주문을 계산한다. 실제 주문은 하지 않는다.",
         annotations=READ_ONLY,
         structured_output=True,
     )
     def plan_order(
         request_text: str,
+        decision_session_id: str,
         ticker: str,
         amount_krw: int,
         action: Literal["BUY", "SELL"] = "BUY",
@@ -168,6 +210,7 @@ def build_server(service: ChronosToolService | None = None) -> MCPServer:
         return _safe_call(
             tools.plan_order,
             request_text,
+            decision_session_id,
             ticker,
             amount_krw,
             action=action,
@@ -180,12 +223,13 @@ def build_server(service: ChronosToolService | None = None) -> MCPServer:
 
     @server.tool(
         name="chronos_plan_contribution",
-        description="명시적 '크로노스:' 요청에서만 월 적립 가상 배분을 계산한다. request_text는 사용자 원문 그대로여야 한다.",
+        description="고정 판단 세션에서 월 적립 가상 배분을 계산한다.",
         annotations=READ_ONLY,
         structured_output=True,
     )
     def plan_contribution(
         request_text: str,
+        decision_session_id: str,
         amount_krw: int,
         commission_bps: float | None = None,
         minimum_commission_usd: float | None = None,
@@ -194,6 +238,7 @@ def build_server(service: ChronosToolService | None = None) -> MCPServer:
         return _safe_call(
             tools.plan_contribution,
             request_text,
+            decision_session_id,
             amount_krw,
             commission_bps=commission_bps,
             minimum_commission_usd=minimum_commission_usd,
@@ -202,61 +247,66 @@ def build_server(service: ChronosToolService | None = None) -> MCPServer:
 
     @server.tool(
         name="chronos_plan_paired_rebalance",
-        description="'크로노스:' 요청의 전환 짝매도를 ASK와 같은 결정론 계산기로 검토한다. 실제 주문은 하지 않는다.",
+        description="고정 판단 세션의 전환 짝매도를 ASK와 같은 결정론 계산기로 검토한다.",
         annotations=READ_ONLY,
         structured_output=True,
     )
     def plan_paired_rebalance(
-        request_text: str, source_ticker: str,
+        request_text: str, decision_session_id: str, source_ticker: str,
         source_target_weight_pct: float, destination_ticker: str,
         conditional_exit: bool = False,
     ) -> dict[str, Any]:
         return _safe_call(
-            tools.plan_paired_rebalance, request_text, source_ticker,
+            tools.plan_paired_rebalance, request_text, decision_session_id, source_ticker,
             source_target_weight_pct, destination_ticker,
             conditional_exit=conditional_exit,
         )
 
     @server.tool(
         name="chronos_plan_m1_transition",
-        description="'크로노스:' 요청에서 CTA 축소→QQQM 확보와 신규자금·부족액을 단계별 M1 검토안으로 계산한다.",
+        description="고정 판단 세션에서 CTA 축소→QQQM 확보와 선택한 결제현금·신규자금·부족액을 M1 검토안으로 계산한다.",
         annotations=READ_ONLY,
         structured_output=True,
     )
     def plan_m1_transition(
-        request_text: str, new_capital_krw: int = 0,
+        request_text: str, decision_session_id: str, new_capital_krw: int = 0,
+        include_settled_cash: bool = False,
     ) -> dict[str, Any]:
-        return _safe_call(tools.plan_m1_transition, request_text, new_capital_krw)
+        return _safe_call(
+            tools.plan_m1_transition, request_text, decision_session_id,
+            new_capital_krw, include_settled_cash)
 
     @server.tool(
         name="chronos_plan_deep_buy_scenario",
-        description="'크로노스:' 요청에서 MDD와 가용자금을 신전략 딥바이 그림자 시나리오로 계산한다.",
+        description="고정 판단 세션에서 MDD와 가용자금을 신전략 딥바이 그림자 시나리오로 계산한다.",
         annotations=READ_ONLY,
         structured_output=True,
     )
     def plan_deep_buy_scenario(
-        request_text: str, qqq_mdd_pct: float,
+        request_text: str, decision_session_id: str, qqq_mdd_pct: float,
         available_capital_krw: int = 0,
     ) -> dict[str, Any]:
         return _safe_call(
-            tools.plan_deep_buy_scenario, request_text, qqq_mdd_pct,
+            tools.plan_deep_buy_scenario, request_text, decision_session_id, qqq_mdd_pct,
             available_capital_krw,
         )
 
     @server.tool(
         name="chronos_explain_evidence",
-        description="명시적 '크로노스:' 요청에서만 허용된 근거 묶음을 조회한다. request_text는 사용자 원문 그대로이며 임의 경로·SQL은 받지 않는다.",
+        description="고정 판단 세션에서 허용된 근거 묶음을 조회한다. 임의 경로·SQL은 받지 않는다.",
         annotations=READ_ONLY,
         structured_output=True,
     )
     def explain_evidence(
         request_text: str,
+        decision_session_id: str,
         ref: Literal[
             "methodology", "thresholds", "data_quality",
             "strategy_authority", "tactics", "cash", "transition",
         ],
     ) -> dict[str, Any]:
-        return _safe_call(tools.explain_evidence, request_text, ref)
+        return _safe_call(
+            tools.explain_evidence, request_text, decision_session_id, ref)
 
     return server
 

@@ -332,8 +332,8 @@
 - 월정액 실패 시 유료 API silent fallback 금지, Gemini 월정액은 공식 지원 확인 전
   비활성
 - 문서: `docs/PHASE47_PROVIDER_NEUTRAL_ADVISOR_DESIGN.md`
-- 상태: P47-A/B 생산 코드 반영. API adapter·공통 guard 분리와 DecisionPacket
-  그림자 생성까지 완료. 월정액/MCP 미연결, 전략·주문·DB schema 변경 없음
+- 상태: P47-A/B/C/D/G와 Phase 50~54 후속 경화 완료. 월정액 ASK와 읽기 전용 MCP
+  연결, 전략·주문·DB schema 권한 변경 없음
 
 ### Phase 48 — 사용자 비용·위험헌법과 M1 검토안
 
@@ -341,7 +341,25 @@
 - ASK·위험예산·M1 전환안·DecisionPacket이 같은 값을 읽도록 통합
 - QLD 2배를 반영한 나스닥 환산노출과 비용 후 전환 부족액 표시
 - 문서: `docs/PHASE48_USER_CONSTRAINTS_M1_REVIEW.md`
-- 상태: 입력·계산·표시 생산. 주문·자동 단계 승격 없음, 실제 사용자 값 입력 대기
+- 상태: 입력·계산·표시 생산. 2026-08-11 비용·위험 의미 모드 저장 확인,
+  주문·자동 단계 승격 없음
+
+### Phase 49~53 — adaptive 그림자 실행과 계산기 동등화
+
+- 목적지 밴드·적립·Hard Cap·위성·MDD 그림자 엔진, 주문형 로컬 완결,
+  수집 실패 원장, 실행 기준일 계보와 ASK/MCP 11개 계산기 동등화
+- plan ID/hash, XNYS 신선도, 연속 매매 세션, 불완전 FIFO·평단 언어 제한
+- 문서: `docs/PHASE49_ADAPTIVE_SHADOW_EXECUTION_ENGINE.md`,
+  `docs/PHASE53_EXECUTION_LINEAGE_AND_CALCULATOR_PARITY.md`
+- 상태: 생산 안전·그림자 계산. adaptive 주문 권한 없음
+
+### Phase 54 — 크로노스 어드바이저 네이티브 안전 경화
+
+- 전용 프로젝트 11개 도구 정합, 접두어 없는 프로젝트 한정 기본 작동
+- 동결 판단 세션과 canonical plan hash 검증, 다른 패킷 수량 혼합·모델 산술 차단
+- M1 결제현금 선택 재원, FIFO/수량 증거 분리, 일지 3-2-1과 제외 내역 공개
+- 문서: `docs/PHASE54_NATIVE_ADVISOR_HARDENING.md`
+- 상태: 생산 상담 안전. 실제 주문·adaptive 승격·DB 쓰기 없음
 
 ## 8. 주제별 빠른 탐색
 
@@ -350,7 +368,7 @@
 | 전략 비중·밴드 | Phase 13, 33~40, 44 | 인수인계서 §3~7, `config.py` |
 | 시장 지표·레짐 | Phase 8, 18~22, 30~32 | 인수인계서 §5·§10, `analyzers/regime.py` |
 | 보유·현금·세금 | Phase 10, 15, 26~29, 35, 39, 45~46 | 인수인계서 §8, 포트폴리오·원장 모듈 |
-| AI 상담·모델 | Phase 12, 14, 35~36, 39~42, 44, 47 | 인수인계서 §6·§12, Phase 47 설계, `ai_models.py`, `ai_context.py` |
+| AI 상담·모델 | Phase 12, 14, 35~36, 39~42, 44, 47, 50~54 | 인수인계서 §6·§12, Phase 47·54 설계, `ai_models.py`, `advisor/`, `chronos_mcp/` |
 | 화면·성과 | Phase 15, 17, 19, 41~44 | 인수인계서 §9·§11, `app.py` |
 | DB·수집·복구 | Phase 14, 20, 25, 27~32, 39 | 인수인계서 §10·§13~14 |
 

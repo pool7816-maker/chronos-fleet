@@ -16,16 +16,25 @@ from advisor.context_envelope import (
     validate_context_envelope,
 )
 from advisor.contracts import canonical_json, normalize_json_value
-from analyzers.ai_context import apply_context_budget, build_trades_context
+from analyzers.ai_context import build_trades_context
 
 
 NATIVE_CONTEXT_BUNDLE_SCHEMA_VERSION = "chronos.native_context_bundle.v1"
-NATIVE_CONTEXT_PROFILE = "full_advisor_semantic_v1"
+NATIVE_CONTEXT_PROFILE = "full_advisor_semantic_v2"
 MAX_NATIVE_SELECTED_CONTEXT_CHARS = 90_000
-JOURNAL_CAP = {
-    "weekly": 28_000,
-    "monthly": 24_000,
-    "quarterly": 24_000,
+JOURNAL_PROFILES = {
+    "execution": {
+        "counts": {"weekly": 1, "monthly": 1, "quarterly": 1},
+        "caps": {"weekly": 2_500, "monthly": 3_500, "quarterly": 4_000},
+    },
+    "balanced": {
+        "counts": {"weekly": 3, "monthly": 2, "quarterly": 1},
+        "caps": {"weekly": 3_000, "monthly": 5_000, "quarterly": 7_000},
+    },
+    "deep": {
+        "counts": {"weekly": 4, "monthly": 3, "quarterly": 2},
+        "caps": {"weekly": 4_000, "monthly": 6_000, "quarterly": 8_000},
+    },
 }
 REQUIRED_SEMANTIC_SECTIONS = (
     "production_authority",
@@ -71,17 +80,75 @@ def _methodology_context() -> tuple[str, list[dict]]:
 
 def _journal_source(kind: str, label: str, review: Mapping[str, Any]) -> dict:
     path = str(review.get("path") or "")
+    content = str(review.get("content") or "")
+    modified = None
+    digest = None
+    try:
+        item = Path(path)
+        modified = item.stat().st_mtime if item.is_file() else None
+    except OSError:
+        modified = None
+    if content:
+        digest = hashlib.sha256(content.encode("utf-8")).hexdigest()
     return {
         "kind": kind,
         "period": label,
         "file": Path(path).name if path else "unknown",
-        "characters": len(str(review.get("content") or "")),
+        "original_characters": len(content),
+        "modified_epoch": modified,
+        "sha256": digest,
         "authority": "LOWER_PRIORITY_REFERENCE",
     }
 
 
-def _journal_context() -> tuple[str, list[dict], list[dict]]:
-    """ASK 기본값과 같은 주간 4·월간 3·분기 1을 읽는다."""
+def _commander_note_blocks(counts: Mapping[str, int]) -> list[dict]:
+    try:
+        from database import list_period_documents
+    except Exception:
+        return []
+    blocks = []
+    labels = {"weekly": "주간", "monthly": "월간", "quarterly": "분기"}
+    for kind in ("weekly", "monthly", "quarterly"):
+        wanted = int(counts.get(kind) or 0)
+        if wanted <= 0:
+            continue
+        try:
+            rows = list_period_documents(kind, limit=max(12, wanted * 4))
+        except Exception:
+            rows = []
+        selected = [row for row in rows if str(row.get("commander_note") or "").strip()][:wanted]
+        for index, row in enumerate(selected):
+            note = str(row.get("commander_note") or "").strip()
+            period = str(row.get("period_key") or "unknown")
+            text = note[:1_200]
+            blocks.append({
+                "drop_rank": (0, -index),
+                "required_horizon": False,
+                "text": f"\n--- 사령관 메모 {labels[kind]} {period} ---\n{text}",
+                "src": {
+                    "kind": "사령관 메모",
+                    "period_type": kind,
+                    "period": period,
+                    "file": "period_document",
+                    "original_characters": len(note),
+                    "sent_characters": len(text),
+                    "authority": "LOWER_PRIORITY_REFERENCE",
+                    "optional": True,
+                },
+            })
+    return blocks
+
+
+def _journal_context(
+    profile: str = "balanced",
+    include_commander_notes: bool = False,
+) -> tuple[str, list[dict], list[dict], list[dict]]:
+    """기간 다양성을 먼저 확보하고 최신순으로 제한된 일지 근거를 읽는다."""
+    if profile not in JOURNAL_PROFILES:
+        raise NativeContextBundleError(f"unsupported journal profile: {profile}")
+    spec = JOURNAL_PROFILES[profile]
+    counts = spec["counts"]
+    caps = spec["caps"]
     try:
         from analyzers.market_review_reader import (
             clip_text_preserve_tail,
@@ -94,9 +161,9 @@ def _journal_context() -> tuple[str, list[dict], list[dict]]:
             list_recent_weeklies,
         )
     except Exception as exc:
-        return f"[일지 컨텍스트 로드 실패: {exc}]", [], []
+        return f"[일지 컨텍스트 로드 실패: {exc}]", [], [], []
     if not is_available():
-        return "[일지] Google Drive 미연결", [], []
+        return "[일지] Google Drive 미연결", [], [], []
 
     fixed = [
         "=== 사용자 작성 일지 (독립 시스템 · 낮은 권위) ===\n"
@@ -105,40 +172,98 @@ def _journal_context() -> tuple[str, list[dict], list[dict]]:
     ]
     blocks: list[dict] = []
 
+    excluded: list[dict] = []
+
     def add(kind_rank: int, index: int, kind: str, label: str,
             review: Mapping[str, Any], cap_key: str) -> None:
         content = str(review.get("content") or "")
         if not content:
             return
         source = _journal_source(kind, label, review)
+        clipped = clip_text_preserve_tail(content, int(caps[cap_key]))
+        source["sent_characters"] = len(clipped)
+        source["selection_rank"] = index + 1
         blocks.append({
-            "drop_rank": (kind_rank, -index),
+            "drop_rank": (0 if index else 2, kind_rank, -index),
+            "required_horizon": index == 0,
             "text": (
                 f"\n--- {kind} {label} ---\n"
-                f"{clip_text_preserve_tail(content, JOURNAL_CAP[cap_key])}"
+                f"{clipped}"
             ),
             "src": source,
         })
 
+    def exclude(kind: str, label: str, review: Mapping[str, Any]) -> None:
+        source = _journal_source(kind, label, review)
+        source["reason"] = "PROFILE_LIMIT"
+        excluded.append(source)
+
     try:
-        for index, (year, month, week) in enumerate(list_recent_weeklies(n=4)):
+        weekly = list_recent_weeklies(n=24)
+        for index, (year, month, week) in enumerate(weekly):
             review = find_weekly_review_by_month(year, month, week)
             if review:
-                add(1, index, "주간", f"{year}년 {month}월 {week}주차", review, "weekly")
-        for index, (year, month) in enumerate(list_recent_monthlies(n=3)):
+                label = f"{year}년 {month}월 {week}주차"
+                if index < int(counts["weekly"]):
+                    add(1, index, "주간", label, review, "weekly")
+                else:
+                    exclude("주간", label, review)
+        monthly = list_recent_monthlies(n=24)
+        for index, (year, month) in enumerate(monthly):
             review = find_monthly_review(year, month)
             if review:
-                add(2, index, "월간", f"{year}.{month:02d}", review, "monthly")
-        for index, (year, quarter) in enumerate(list_recent_quarterlies(n=1)):
+                label = f"{year}.{month:02d}"
+                if index < int(counts["monthly"]):
+                    add(2, index, "월간", label, review, "monthly")
+                else:
+                    exclude("월간", label, review)
+        quarterly = list_recent_quarterlies(n=12)
+        for index, (year, quarter) in enumerate(quarterly):
             review = find_quarterly_review(year, quarter)
             if review:
-                add(3, index, "분기", f"{year}년 Q{quarter}", review, "quarterly")
+                label = f"{year}년 Q{quarter}"
+                if index < int(counts["quarterly"]):
+                    add(3, index, "분기", label, review, "quarterly")
+                else:
+                    exclude("분기", label, review)
     except Exception as exc:
-        return f"[일지 컨텍스트 탐색 실패: {exc}]", [], []
+        return f"[일지 컨텍스트 탐색 실패: {exc}]", [], [], []
 
     if not blocks:
         fixed.append("(기본 선택 범위에서 작성된 일지 없음)")
-    return "\n".join(fixed), [block["src"] for block in blocks], blocks
+    for kind, label in (("주간", "weekly"), ("월간", "monthly"), ("분기", "quarterly")):
+        if not any(block["src"].get("kind") == kind for block in blocks):
+            fixed.append(f"[일지 결손] 최신 {kind} 일지를 찾지 못함")
+            excluded.append({"kind": kind, "reason": "NOT_AVAILABLE"})
+    if include_commander_notes:
+        blocks.extend(_commander_note_blocks(counts))
+    return "\n".join(fixed), [block["src"] for block in blocks], blocks, excluded
+
+
+def _apply_journal_budget(
+    blocks: list[dict], fixed_chars: int, budget_chars: int,
+) -> tuple[list[dict], list[dict]]:
+    """최신 주·월·분기 각 1개를 보존하고 선택 자료만 예산에 맞춰 제외한다."""
+    total = fixed_chars + sum(len(block.get("text") or "") for block in blocks)
+    if total <= budget_chars:
+        return list(blocks), []
+    optional = sorted(
+        [block for block in blocks if not block.get("required_horizon")],
+        key=lambda block: block.get("drop_rank", (0, 0, 0)),
+    )
+    dropped: list[dict] = []
+    kept = list(blocks)
+    for block in optional:
+        if total <= budget_chars:
+            break
+        kept.remove(block)
+        dropped.append(block)
+        total -= len(block.get("text") or "")
+    if total > budget_chars:
+        raise NativeContextBundleError(
+            "latest weekly/monthly/quarterly journal reserve exceeds context budget"
+        )
+    return kept, dropped
 
 
 def _semantic_coverage(packet: Mapping[str, Any]) -> dict[str, bool]:
@@ -168,6 +293,8 @@ def build_native_advisor_context_bundle(
     decision_packet: Mapping[str, Any],
     built_at: str,
     max_selected_context_chars: int = MAX_NATIVE_SELECTED_CONTEXT_CHARS,
+    journal_profile: str = "balanced",
+    include_commander_notes: bool = False,
 ) -> dict:
     """한 번의 DB 읽기로 만든 DecisionPacket과 설명 문맥을 함께 반환한다."""
     packet = normalize_json_value(decision_packet)
@@ -185,7 +312,9 @@ def build_native_advisor_context_bundle(
 
     methodology_text, methodology_sources = _methodology_context()
     trades_text, trade_records = build_trades_context(30)
-    journal_scaffold, _journal_sources, journal_blocks = _journal_context()
+    journal_scaffold, _journal_sources, journal_blocks, profile_excluded = (
+        _journal_context(journal_profile, include_commander_notes)
+    )
     fixed_sections = [
         (
             "structured_decision_packet",
@@ -197,7 +326,7 @@ def build_native_advisor_context_bundle(
         ("journal", journal_scaffold),
     ]
     fixed_chars = sum(len(text) for _, text in fixed_sections)
-    kept, dropped = apply_context_budget(
+    kept, dropped = _apply_journal_budget(
         journal_blocks,
         fixed_chars,
         int(max_selected_context_chars),
@@ -205,7 +334,7 @@ def build_native_advisor_context_bundle(
     selected_parts = [text for _, text in fixed_sections]
     if dropped:
         selected_parts.append(
-            "[컨텍스트 예산 감축] 오래된 일지 "
+            "[컨텍스트 예산 감축] 선택 일지 "
             f"{len(dropped)}건 제외: "
             + ", ".join(
                 f"{item['src']['kind']} {item['src']['period']}" for item in dropped
@@ -218,7 +347,9 @@ def build_native_advisor_context_bundle(
             "required native context exceeds selected context budget"
         )
     kept_sources = [item["src"] for item in kept]
-    dropped_sources = [item["src"] for item in dropped]
+    dropped_sources = [
+        {**item["src"], "reason": "CONTEXT_BUDGET"} for item in dropped
+    ]
     context_fingerprint = hashlib.sha256(
         selected_text.encode("utf-8")
     ).hexdigest()
@@ -237,8 +368,16 @@ def build_native_advisor_context_bundle(
     context_meta = {
         "sections": sections,
         "journal_sources": kept_sources,
+        "journal_profile": journal_profile,
+        "journal_policy": {
+            "minimum_horizon_reserve": {"weekly": 1, "monthly": 1, "quarterly": 1},
+            "selected_counts": JOURNAL_PROFILES[journal_profile]["counts"],
+            "include_commander_notes": bool(include_commander_notes),
+            "authority": "EXPLANATION_EVIDENCE_ONLY",
+        },
         "trade_records": trade_records,
         "budget_dropped": dropped_sources,
+        "profile_excluded": profile_excluded,
         "built_at": built_at,
         "fingerprint": context_fingerprint,
         "refresh_reason": "native_mcp_each_request",
@@ -256,6 +395,13 @@ def build_native_advisor_context_bundle(
     )
     bundle = normalize_json_value({
         "schema_version": NATIVE_CONTEXT_BUNDLE_SCHEMA_VERSION,
+        "advisor_identity": {
+            "display_name": "크로노스 어드바이저",
+            "project_default_model": "gpt-5.6-sol",
+            "project_default_reasoning_effort": "high",
+            "effective_client_selection_available_to_mcp": False,
+            "display_rule": "클라이언트 실제 선택값이 있으면 기본값과 구분해 우선 표시",
+        },
         "authority": {
             "execution_authority": "decision_packet",
             "context_authority": "explanation_evidence_only",
@@ -270,6 +416,7 @@ def build_native_advisor_context_bundle(
                 "embeds the latest six messages"
             ),
             "methodology_sources": methodology_sources,
+            "journal_profile": journal_profile,
         },
         "decision_packet": packet,
         "context_envelope": envelope,

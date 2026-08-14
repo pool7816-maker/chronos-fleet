@@ -2,6 +2,7 @@ from analyzers.execution_lineage import (
     assess_execution_freshness,
     finalize_execution_plan,
     trading_sessions_after,
+    validate_execution_plan_identity,
 )
 from analyzers.execution_planner import (
     parse_trade_intent,
@@ -61,6 +62,10 @@ def test_plan_identity_is_reproducible_and_bound_to_asof():
     two = finalize_execution_plan({"quantity": 2, "state": "REVIEW"}, ctx)
     assert one["plan_id"] == two["plan_id"]
     assert one["plan_hash"] == two["plan_hash"]
+    assert validate_execution_plan_identity(one)["valid"] is True
+    tampered = dict(one)
+    tampered["quantity"] = 3
+    assert validate_execution_plan_identity(tampered)["valid"] is False
 
 
 def test_trade_session_continues_related_followup_and_parses_new_intents():
@@ -84,3 +89,28 @@ def test_m1_and_deep_buy_are_review_only_and_have_plan_identity():
     assert m1["plan_id"].startswith("plan_")
     assert deep["review_only"] and not deep["orders_enabled"]
     assert deep["plan_id"].startswith("plan_")
+
+
+def test_m1_settled_cash_is_explicit_and_separate_from_fifo():
+    costs = {"costs_configured": True, "commission_bps": 7.0,
+             "minimum_commission_usd": 0.0, "fx_spread_bps": 7.5}
+    without_cash = plan_m1_transition(
+        _context(), new_capital_krw=0, include_settled_cash=False,
+        cost_overrides=costs)
+    with_cash = plan_m1_transition(
+        _context(), new_capital_krw=0, include_settled_cash=True,
+        cost_overrides=costs)
+    assert without_cash["existing_settled_cash_usd"] == 0
+    assert with_cash["existing_settled_cash_usd"] == 200
+    assert with_cash["funding_available_usd"] == (
+        without_cash["funding_available_usd"] + 200)
+    assert with_cash["quantity_evidence"]["status"] == "COMPLETE"
+    assert with_cash["tax_basis_evidence"]["status"] == "UNAVAILABLE"
+    assert with_cash["quantity_evidence"]["tax_basis_required_for_quantity"] is False
+
+
+def test_m1_rejects_unreconciled_settled_cash():
+    ctx = _context(cash_reconciliation={"settlement_ready": False})
+    out = plan_m1_transition(ctx, include_settled_cash=True)
+    assert out["state"] == "BLOCKED_CASH"
+    assert out["orders"] == []

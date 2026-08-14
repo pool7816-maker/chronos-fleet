@@ -2,7 +2,7 @@
 
 > 전면 재작성일: 2026-08-02 KST
 >
-> 코드 기준: 2026-08-11 Phase 53 실행 기준일 계보·계산기 동등화까지 감사
+> 코드 기준: 2026-08-14 Phase 54 크로노스 어드바이저 네이티브 안전 경화까지 감사
 >
 > 운영 데이터 기준: 2026-08-02 14:02 KST 공용 DB 읽기 전용 검산
 >
@@ -54,10 +54,11 @@
   자동 매도하지 않는다. 정확한 현재 수치는 최신 DecisionPacket을 확인한다.
 - 새 전략 전환 매매는 아직 하지 않는다. CTA 축소와 QQQM 확보는 M1 검토안의
   후보이며, 실제 체결 뒤 M2에서 구조를 확인한다.
-- 주문 비용은 매매 7bp, 최소 USD 0, 환전 7.5bp로 사용자가 확정했다. 위험헌법은
+- 주문 비용은 매매 7bp, 최소 USD 0, 환전 7.5bp로 사용자가 확정했고 2026-08-11
+  운영 DB 저장을 재확인했다. 위험헌법은
   MDD 전술 사다리, 계좌 외 비상생활비, 유동적 적립, 은퇴 전 인출 없음,
-  beta·총노출·나스닥 관찰 전용이다. Phase 49 코드가 master에 반영된 뒤 의미 모드와
-  비용을 운영 DB에 한 번 저장하고 최신 DecisionPacket에서 적용 여부를 확인한다.
+  beta·총노출·나스닥 관찰 전용이며 같은 날 의미 모드로 저장됐다. 값이 바뀔 때만
+  다시 저장하고 최신 DecisionPacket에서 적용 여부를 확인한다.
 - 새 전략 계산기는 구현됐지만 실제 주문 권한은 여전히 OFF다. ASK 목적지 그림자안은
   현재 주문이 아니며 생산 `legacy_v5` 실행안과 분리해서 읽는다.
 - 주문형 ASK의 수량·비용·세금·사후비중·정렬은 로컬 계산이 완결 권위다. 기본
@@ -1102,9 +1103,10 @@ P47-A/B/C/D1/D2/D3/D4의 현재 생산 상태:
   API 경로에서만 실행한다
 - D3 검증: Python 241개 compile, 비실 API 1006개 통과·17개 제외
 
-P47-C/D4에서 네이티브 AI 앱용 로컬 MCP 서버와 ASK 의미 동등 문맥을 구현했다.
+P47-C/D4에서 네이티브 AI 앱용 로컬 MCP 서버와 ASK 의미 동등 문맥을 구현했고,
+Phase 54에서 전용 프로젝트의 실제 도구·세션·수량 권위를 경화했다.
 
-- 공식 `mcp==2.0.0` SDK의 stdio 서버와 8개 `chronos_*` 도구
+- 공식 `mcp==2.0.0` SDK의 stdio 서버와 11개 `chronos_*` 읽기 전용 도구
 - 매 `크로노스:` 메시지 첫 호출용 `chronos_get_advisor_context`가 한 번의 DB 읽기로
   전체 DecisionPacket과 ContextEnvelope를 묶고 packet ID·필수 의미 범위를 검증
 - D4 검증: Python 243개 compile, 비실 API 1010개 통과·17개 제외, MCP 1.2.0
@@ -1117,12 +1119,18 @@ P47-C/D4에서 네이티브 AI 앱용 로컬 MCP 서버와 ASK 의미 동등 문
 - 임의 SQL·파일경로·수집·migration·실주문 도구 없음
 - Codex TOML, Claude JSON 연결 예시와 `check_chronos_mcp.py --live` stdio 점검기
 - 사용자 전역 Codex 설정에서는 `chronos`를 제거하고 `D:\chronos-advisor` 전용
-  프로젝트에만 등록했다. 매 메시지가 `크로노스:`/`CHRONOS:`로 시작해야 DB 읽기를
-  허용하며, 일반 프로젝트와 접두어 없는 질문에는 도구가 개입하지 않는다
+  프로젝트에만 등록했다. Phase 54부터 이 프로젝트의 투자 질문은 접두어 없이
+  기본 작동하며 `크로노스 제외`·`일반 질문`을 명시 opt-out으로 사용한다. 다른
+  프로젝트와 전역 설정에는 도구가 개입하지 않는다
 - 기존 수집기의 진단 출력은 MCP JSON-RPC 표준 출력을 오염시키지 않도록 stderr로
   격리한다. DB 장애도 프로토콜 파손 대신 구조화된 `CHRONOS_UNAVAILABLE`로 닫힌다
 - `check_chronos_mcp_scope.py`가 전역 미등록·전용 프로젝트·도구 allowlist·AGENTS
   활성화 계약을 함께 검증한다. Claude 실행 파일은 아직 없음
+- 첫 컨텍스트 호출은 `decision_session_id`와 동결된 regime·planning context를 만들고
+  모든 추가 계산은 같은 세션을 재사용한다. 수량은 plan ID/hash를 재검증한
+  `canonical_execution_plan`만 권위이며 다른 패킷 혼합과 모델 자체 산술은 금지한다
+- 네이티브 일지는 기본 주간 3·월간 2·분기 1을 제한 길이로 참고하며 최신 각 1개를
+  먼저 보존한다. 포함·제외·SHA·절단량을 공개하고 사령관 메모는 선택 포함한다
 
 P47-G에서 ASK 호출 감사와 사실 일치 평가를 추가했고 Phase 52에서 응답 역할을
 정성 설명으로 축소했다.
@@ -1170,8 +1178,9 @@ Phase 52에서 반복 실패와 거짓 정상 표시를 닫았다.
 - 자동 수집은 정확한 venv 직접 실행, import 전 런타임 상태 원장 기록
 - 최근 수집 실패·장기 정체는 과거 DB 성공보다 우선해 BLOCKED/INTEGRITY 표시
 
-네이티브 앱의 MCP 경로는 전용 `D:\chronos-advisor` 작업에서 `크로노스:` 접두어를
-사용하는 별도 표면이다. ASK 내 Codex 경로는 이와 달리 질문 버튼이 새 ephemeral
+네이티브 앱의 MCP 경로는 전용 `D:\chronos-advisor` 프로젝트에서 접두어 없이도
+Chronos 투자 질문을 기본 처리하는 별도 표면이다. 명시적 opt-out은 `크로노스 제외`와
+`일반 질문`이다. ASK 내 Codex 경로는 이와 달리 질문 버튼이 새 ephemeral
 세션을 직접 만들므로 다른 Codex 작업·일반 채팅 문맥과 섞이지 않는다. 후속 질문도
 각 턴에 질문형태에 맞는 ContextEnvelope를 다시 받으므로 첫 턴 문맥에 암묵적으로
 의존하지 않는다. 다음 우선순위는 P47-G 실사용 평가 축적이다. 남은 P47-E는
@@ -1198,11 +1207,11 @@ Claude Code 설치·구독 로그인이 준비됐을 때의 선택 adapter이며
 | 다중 PC 동시 수집 | 지정 기록자 + lease + query_only | 기록자 이전은 계획적으로 수행 |
 | Drive 문서가 정본을 역전 | Git 우선, SHA 검증 미러 | 수동 복사본을 정본으로 편집 금지 |
 | AI 공급자별 사실·과금 표류 | Phase 47 공통 패킷·응답 guard, Codex 월정액 기본 경로, API 명시 동의 | P47-G 실사용 사실 일치율·guard 거부율 관찰 |
-| ASK와 네이티브 AI 수량 불일치 | 공통 계산기와 plan ID·hash, 모델 자체 산술 금지 | plan ID가 다르면 수량 비교 금지 |
+| ASK와 네이티브 AI 수량 불일치 | 공통 계산기, 동결 판단 세션, plan ID·hash 재검증, canonical plan | 세션·plan ID가 다르면 수량 비교·혼합 금지 |
 | 불완전 원가로 수익·평단 단정 | 세금·평단 증거 COMPLETE/PARTIAL/UNAVAILABLE와 언어 guard | 증권사 전체 평단은 별도 확인 |
 | 장문 ASK·복합 주문이 TIMEOUT 또는 구일지에 오염 | 주문형 로컬 완결, 압축 최신 문맥, 단일 호출·회로 차단 | 심층 해설은 사용자가 필요할 때만 켬 |
 | AI 도구가 운영 DB를 변경 | MCP read-only 주석 + 프로세스 강제 `query_only` | 클라이언트에는 쓰기·수집·주문 도구를 추가하지 않음 |
-| 일반 질문을 투자 질문으로 오해 | 전역 MCP 제거 + 전용 프로젝트 + 매 메시지 `크로노스:` hard gate | 접두어를 AI가 대신 만들지 않음 |
+| 일반 질문을 투자 질문으로 오해 | 전역 MCP 제거 + 전용 프로젝트 한정 기본 작동 + `크로노스 제외`/일반 질문 opt-out | 프로젝트 밖에는 MCP를 등록하지 않음 |
 
 ---
 
@@ -1284,6 +1293,10 @@ Claude Code 설치·구독 로그인이 준비됐을 때의 선택 adapter이며
 - Phase 53: 판정·수집·시장·포트폴리오·종목별 가격·현금·정책 기준일 계보,
   XNYS 거래일 `STALE_EXECUTION_INPUTS`, 0주 목적지 가격 보완, 읽기 전용 MCP 11개,
   짝매도·M1·딥바이 공통 계산기와 plan ID·연속 매매 세션, 불완전 FIFO/평단 발언 제한
+- Phase 54: `크로노스 어드바이저` 전용 프로젝트 도구 11개 정합, 프로젝트 한정
+  접두어 없는 기본 작동, 동결 `decision_session_id`, plan ID/hash 재검증과 canonical
+  수량 권위, M1 결제현금 선택 재원, FIFO/수량 증거 분리, 일지 3-2-1·제외 공개·
+  사령관 메모 선택 포함. 전략·주문·DB 권한 변화 없음
 
 ### 19.2 기반 안전 계열
 
@@ -1312,6 +1325,7 @@ Claude Code 설치·구독 로그인이 준비됐을 때의 선택 adapter이며
 - `docs/PHASE50_ASK_MULTILEG_LATENCY_GUARD.md`
 - `docs/PHASE51_ASK_LOCAL_COMPLETE_PROVIDER_RESILIENCE.md`
 - `docs/PHASE53_EXECUTION_LINEAGE_AND_CALCULATOR_PARITY.md`
+- `docs/PHASE54_NATIVE_ADVISOR_HARDENING.md`
 - `docs/METHODOLOGY_DIGEST.md`
 - `docs/THRESHOLDS.md`
 - `docs/TODO_NEXT.md`

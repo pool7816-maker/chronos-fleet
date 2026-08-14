@@ -2,7 +2,7 @@
 
 기준일: 2026-08-10
 상태: 구현 완료, 사용자 전역 미등록, `D:\chronos-advisor` 전용 프로젝트로 격리,
-ASK–MCP ContextEnvelope 의미 동등성 적용
+ASK–MCP ContextEnvelope 의미 동등성 적용. Phase 54의 현재 세션·범위 계약 반영
 
 ## 1. 무엇이 달라졌는가
 
@@ -16,10 +16,10 @@ MCP 연결은 전략을 바꾸지 않는다. `authority.production`이 현재 �
 `REVIEW_ONLY`이며 AI가 임의로 승격할 수 없다. 데이터나 현금·스냅샷 게이트가
 `BLOCKED_*`이면 신규 매수 추천도 함께 중단한다.
 
-Chronos MCP는 사용자 전역 설정에 등록하지 않는다. 전용 프로젝트 안에서도 현재
-메시지가 `크로노스:` 또는 `CHRONOS:`로 시작해야만 도구가 DB를 읽는다. 이 접두어가
-없는 일반 질문은 투자·현금·시장이라는 단어가 포함돼도 Chronos 문맥으로 해석하지
-않는다.
+Chronos MCP는 사용자 전역 설정에 등록하지 않는다. Phase 54부터 전용 프로젝트가
+시작한 MCP 프로세스에만 `CHRONOS_SCOPE_MODE=dedicated_project`를 주어 투자 질문을
+접두어 없이 처리한다. `크로노스:` 접두어는 계속 허용되며, `크로노스 제외`·
+`일반 질문`은 명시 opt-out이다. 다른 프로젝트에는 이 기본 작동이 적용되지 않는다.
 
 ## 2. 제공 도구
 
@@ -32,6 +32,9 @@ Chronos MCP는 사용자 전역 설정에 등록하지 않는다. 전용 프로�
 | `chronos_get_tactics` | 17개 전술 전체 또는 활성 전술과 근거 |
 | `chronos_plan_order` | 단일 가상 주문의 환율·정수 수량·비용·현금·한도·사후 비중 |
 | `chronos_plan_contribution` | 월 적립금의 전략 게이트·Step 0·70/30·파킹 계산 |
+| `chronos_plan_paired_rebalance` | 승인 짝매도의 두 다리·비용·세금증거·사후비중 계산 |
+| `chronos_plan_m1_transition` | CTA 축소·QQQM 확보와 선택 결제현금·신규자금·부족액 계산 |
+| `chronos_plan_deep_buy_scenario` | MDD 단계와 가용자금의 딥바이 그림자 계산 |
 | `chronos_explain_evidence` | 허용된 방법론·임계값·데이터·권위·현금·전환 근거 |
 
 모든 도구는 MCP에 `readOnlyHint=true`, `destructiveHint=false`,
@@ -76,9 +79,10 @@ venv\Scripts\python.exe -X utf8 check_chronos_mcp_scope.py
 ```
 
 `global_chronos_absent`, `project_chronos_enabled`, `tools_exact`,
-`activation_contract`, `context_first_contract`가 모두 `true`여야 한다.
+`dedicated_scope_mode`, `model_pinned`, `activation_contract`,
+`context_first_contract`가 모두 `true`여야 한다.
 
-설정 뒤 AI 앱을 완전히 다시 시작하고 도구 목록에 `chronos_*` 8개가 나타나는지
+설정 뒤 AI 앱을 완전히 다시 시작하고 도구 목록에 `chronos_*` 11개가 나타나는지
 확인한다. 이미 열린 대화는 새 MCP 서버를 자동 인식하지 않을 수 있으므로 새 작업에서
 검사한다. Claude 실행 파일이 설치되지 않은 PC에서는 JSON 예시만 준비된 상태이며,
 Claude 설치·로그인 뒤 같은 서버를 연결하면 된다. 로그인 자격증명을 Chronos가
@@ -92,29 +96,30 @@ Codex의 별도 로컬 프로젝트로 열고 앱을 완전히 재시작한 뒤 
 
 ## 4. 사용 예
 
-- `크로노스: 현재 상태와 실전 전략/목적지 전략 차이를 알려줘.`
-- `크로노스: QLD 100만원을 보유 현금으로 사면 어떻게 돼?`
-- `크로노스: 월 적립금 100만원을 지금 규칙으로 배분해줘.`
-- `크로노스: 현재 활성 전술과 해제 근거를 설명해줘.`
+- `현재 상태와 실전 전략/목적지 전략 차이를 알려줘.`
+- `QLD 100만원을 보유 현금으로 사면 어떻게 돼?`
+- `월 적립금 100만원을 지금 규칙으로 배분해줘.`
+- `현재 활성 전술과 해제 근거를 설명해줘.`
 
-`QLD가 뭐야?`, `현금흐름을 설명해줘`, `파이썬 코드를 고쳐줘`처럼 접두어가 없는
-질문은 일반 질문이며 Chronos 도구를 사용하지 않는다.
+`일반 질문: 파이썬 코드를 고쳐줘`, `크로노스 제외: QLD가 뭐야?`처럼 명시적으로
+제외했거나 Chronos와 무관한 질문은 도구를 사용하지 않는다.
 
 AI가 숫자를 설명할 때는 응답에 포함된 `packet_id`, `as_of`, 생산 전략, 전환 단계,
 실행 상태를 함께 확인한다. 이전 대화의 숫자와 새 패킷이 다르면 새 패킷을 우선한다.
 
-각 `크로노스:` 메시지에서 AI는 `chronos_get_advisor_context`를 가장 먼저 한 번
+각 Chronos 메시지에서 AI는 `chronos_get_advisor_context`를 가장 먼저 한 번
 호출한다. 이 도구는 한 번의 운영 DB 읽기로 다음을 묶는다.
 
 - 실행 권위: 전체 DecisionPacket v1
-- 설명 근거: 방법론·임계표, 최근 실체결 30건, 기본 일지 주간 4·월간 3·분기 1
+- 설명 근거: 방법론·임계표, 최근 실체결 30건, 기본 일지 주간 3·월간 2·분기 1
 - 의미 범위: 생산/목적지·전환, 데이터, 레짐, 보유·현금·밴드, 17개 전술, 실행 게이트
 - 대화 방식: ASK는 ephemeral이므로 최근 6개를 봉투에 넣고, 네이티브 Codex는 현재
   채팅이 이력을 보유하므로 `native_client_session`으로 표시
 
-문맥 예산을 넘으면 오래된 일지만 먼저 제외한다. DecisionPacket·방법론·최근 체결은
-일지 때문에 제거하지 않으며, 누락된 필수 의미 범위나 packet ID 불일치는
-`CHRONOS_UNAVAILABLE`로 닫힌다.
+문맥 예산에서 최신 주간·월간·분기 각 1개를 먼저 보존한 뒤 선택 일지와 사령관 메모를
+오래된 순으로 제외한다. 포함·제외 파일과 사유를 ContextEnvelope에 남긴다.
+DecisionPacket·방법론·최근 체결은 일지 때문에 제거하지 않으며, 누락된 필수 의미
+범위나 packet ID 불일치는 `CHRONOS_UNAVAILABLE`로 닫힌다.
 
 네이티브 Codex 자체의 웹검색을 별도로 사용한 경우 그 결과는 이 번들 밖의
 `RESEARCH_ONLY` 외부 정보다. 출처를 표시하고 DecisionPacket·밴드·현금·주문·전환
@@ -125,8 +130,9 @@ AI가 숫자를 설명할 때는 응답에 포함된 `packet_id`, `as_of`, 생�
 
 - `CHRONOS_UNAVAILABLE`: Google Drive 연결과 `CHRONOS_DB_PATH`를 확인한 뒤
   `check_chronos_mcp.py --live`를 다시 실행한다.
-- `CHRONOS_SCOPE_REQUIRED`: 투자상담 의도가 맞으면 현재 메시지를 `크로노스:`로
-  시작해 다시 질문한다. 일반 질문이면 Chronos 도구 없이 그대로 답한다.
+- `CHRONOS_SCOPE_REQUIRED`: 전용 프로젝트 설정과 opt-out 표현을 확인한다.
+- `DECISION_SESSION_REQUIRED`: 현재 메시지에서 컨텍스트를 먼저 다시 조회한다.
+- `PLAN_LINEAGE_MISMATCH`: 수량을 폐기하고 새 판단 세션에서 재계산한다.
 - `BLOCKED_DATA`: 수집·신선도 문제를 Chronos 시스템 상태 화면에서 복구한다. AI는
   신규 매수를 제안하지 않는다.
 - `BLOCKED_CASH`: 브로커 현금·결제가능액 대사를 갱신한다.

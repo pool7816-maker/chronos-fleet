@@ -8,8 +8,13 @@ JSON 객체로만 제공한다.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from collections import OrderedDict
+import os
 import re
-from typing import Callable, Literal, Mapping, Protocol
+import secrets
+import threading
+import time
+from typing import Any, Callable, Literal, Mapping, Protocol
 
 from advisor.contracts import canonical_json, normalize_json_value
 from advisor.native_context import (
@@ -40,6 +45,13 @@ _EXPLICIT_SCOPE = re.compile(
     r"^\s*(?:크로노스|chronos)\s*[:：]\s*\S",
     flags=re.IGNORECASE,
 )
+_SCOPE_OPT_OUT = re.compile(
+    r"^\s*(?:크로노스\s*제외|chronos\s*제외|일반\s*질문)\s*[:：]?",
+    flags=re.IGNORECASE,
+)
+DEDICATED_SCOPE_MODE = "dedicated_project"
+SESSION_TTL_SECONDS = 20 * 60
+MAX_DECISION_SESSIONS = 32
 
 
 class ExplicitScopeRequired(ValueError):
@@ -47,18 +59,32 @@ class ExplicitScopeRequired(ValueError):
 
 
 def require_explicit_scope(request_text: str) -> str:
-    """`크로노스:`/`CHRONOS:`로 시작하는 사용자 원문만 허용한다."""
+    """접두어 또는 전용 프로젝트 환경에서만 Chronos 사용자 원문을 허용한다."""
     text = str(request_text or "").strip()
     if not text or len(text) > 2_000:
         raise ExplicitScopeRequired(
-            "현재 사용자 요청 원문은 1~2000자여야 하며 '크로노스:'로 시작해야 합니다."
+            "현재 사용자 요청 원문은 1~2000자여야 합니다."
         )
-    if not _EXPLICIT_SCOPE.match(text):
+    if _SCOPE_OPT_OUT.match(text):
+        raise ExplicitScopeRequired(
+            "사용자가 Chronos 제외 또는 일반 질문을 명시했습니다."
+        )
+    dedicated = os.environ.get("CHRONOS_SCOPE_MODE", "").strip().lower()
+    if not _EXPLICIT_SCOPE.match(text) and dedicated != DEDICATED_SCOPE_MODE:
         raise ExplicitScopeRequired(
             "Chronos 도구는 현재 사용자 메시지가 '크로노스:' 또는 "
-            "'CHRONOS:'로 시작할 때만 사용할 수 있습니다."
+            "'CHRONOS:'로 시작하거나 전용 크로노스 어드바이저 프로젝트에서만 "
+            "사용할 수 있습니다."
         )
     return text
+
+
+class DecisionSessionRequired(ValueError):
+    """첫 컨텍스트 호출이 만든 고정 판단 세션이 없거나 만료된 경우."""
+
+
+class PlanLineageMismatch(ValueError):
+    """계획 hash 또는 판단 세션 계보가 일치하지 않는 경우."""
 
 
 class ToolOutputTooLarge(RuntimeError):
@@ -71,6 +97,23 @@ class PacketLoader(Protocol):
         question: str,
         execution_request: Mapping | None = None,
     ) -> dict: ...
+
+
+@dataclass(frozen=True)
+class FrozenDecisionInputs:
+    """한 네이티브 답변 동안 재사용하는 읽기 전용 계산 입력."""
+
+    regime: Mapping[str, Any]
+    planning: Mapping[str, Any]
+
+
+@dataclass
+class DecisionSession:
+    session_id: str
+    root_packet: dict
+    frozen_inputs: FrozenDecisionInputs | None
+    created_monotonic: float
+    last_used_monotonic: float
 
 
 def _cost_overrides(
@@ -110,9 +153,43 @@ class LivePacketLoader:
         question: str,
         execution_request: Mapping | None = None,
     ) -> dict:
+        from analyzers.execution_planner import build_planning_context
+        from analyzers.regime import run_regime
+
+        regime = run_regime(save=False, allow_network_fallback=False)
+        planning = build_planning_context(regime)
+        return self._build(question, execution_request, regime, planning)
+
+    def start_session(self, question: str) -> tuple[dict, FrozenDecisionInputs]:
+        from analyzers.execution_planner import build_planning_context
+        from analyzers.regime import run_regime
+
+        regime = run_regime(save=False, allow_network_fallback=False)
+        planning = build_planning_context(regime)
+        frozen = FrozenDecisionInputs(
+            regime=dict(regime or {}),
+            planning=dict(planning or {}),
+        )
+        return self._build(question, None, frozen.regime, frozen.planning), frozen
+
+    def from_session(
+        self,
+        frozen: FrozenDecisionInputs,
+        question: str,
+        execution_request: Mapping | None = None,
+    ) -> dict:
+        return self._build(
+            question, execution_request, frozen.regime, frozen.planning)
+
+    @staticmethod
+    def _build(
+        question: str,
+        execution_request: Mapping | None,
+        regime: Mapping[str, Any],
+        planning: Mapping[str, Any],
+    ) -> dict:
         from advisor.context_builder import build_live_decision_packet
         from analyzers.execution_planner import (
-            build_planning_context,
             attach_paired_tax_preview,
             parse_trade_intent,
             plan_contribution,
@@ -121,10 +198,6 @@ class LivePacketLoader:
             plan_order,
             plan_paired_rebalance,
         )
-        from analyzers.regime import run_regime
-
-        regime = run_regime(save=False, allow_network_fallback=False)
-        planning = build_planning_context(regime)
         intent = parse_trade_intent(question, list((planning.get("prices") or {}).keys()))
         request = dict(execution_request or {})
         if request:
@@ -190,6 +263,7 @@ class LivePacketLoader:
             execution_plan = plan_m1_transition(
                 planning,
                 new_capital_krw=int(request.get("new_capital_krw") or 0),
+                include_settled_cash=bool(request.get("include_settled_cash")),
                 cost_overrides=cost_overrides,
             )
         elif request.get("kind") == "DEEP_BUY_SCENARIO":
@@ -225,6 +299,8 @@ class ChronosToolService:
     ) -> None:
         self._packet_loader = packet_loader or LivePacketLoader()
         self._max_output_chars = int(max_output_chars)
+        self._sessions: OrderedDict[str, DecisionSession] = OrderedDict()
+        self._session_lock = threading.RLock()
 
     def _load(
         self,
@@ -232,6 +308,102 @@ class ChronosToolService:
         execution_request: Mapping | None = None,
     ) -> dict:
         return dict(self._packet_loader(question, execution_request))
+
+    def _prune_sessions(self) -> None:
+        now = time.monotonic()
+        expired = [key for key, value in self._sessions.items()
+                   if now - value.last_used_monotonic > SESSION_TTL_SECONDS]
+        for key in expired:
+            self._sessions.pop(key, None)
+        while len(self._sessions) >= MAX_DECISION_SESSIONS:
+            self._sessions.popitem(last=False)
+
+    def _start_session(self, question: str) -> DecisionSession:
+        with self._session_lock:
+            self._prune_sessions()
+            starter = getattr(self._packet_loader, "start_session", None)
+            if callable(starter):
+                packet, frozen = starter(question)
+            else:
+                packet, frozen = self._load(question), None
+            now = time.monotonic()
+            session = DecisionSession(
+                session_id=f"ds_{secrets.token_hex(12)}",
+                root_packet=dict(packet),
+                frozen_inputs=frozen,
+                created_monotonic=now,
+                last_used_monotonic=now,
+            )
+            self._sessions[session.session_id] = session
+            return session
+
+    def _get_session(self, decision_session_id: str | None) -> DecisionSession:
+        key = str(decision_session_id or "").strip()
+        if not key:
+            raise DecisionSessionRequired(
+                "chronos_get_advisor_context를 먼저 호출해 decision_session_id를 받으세요."
+            )
+        with self._session_lock:
+            self._prune_sessions()
+            session = self._sessions.get(key)
+            if session is None:
+                raise DecisionSessionRequired(
+                    "판단 세션이 없거나 만료됐습니다. 현재 메시지에서 컨텍스트를 다시 조회하세요."
+                )
+            session.last_used_monotonic = time.monotonic()
+            self._sessions.move_to_end(key)
+            return session
+
+    def _load_in_session(
+        self,
+        decision_session_id: str,
+        question: str,
+        execution_request: Mapping | None = None,
+    ) -> tuple[dict, DecisionSession]:
+        session = self._get_session(decision_session_id)
+        loader = getattr(self._packet_loader, "from_session", None)
+        if callable(loader) and session.frozen_inputs is not None:
+            packet = dict(loader(
+                session.frozen_inputs, question, execution_request))
+        else:
+            packet = self._load(question, execution_request)
+        return packet, session
+
+    @staticmethod
+    def _session_binding(session: DecisionSession, packet: Mapping) -> dict:
+        root = dict((session.root_packet.get("identity") or {}))
+        result = dict(packet.get("identity") or {})
+        return {
+            "decision_session_id": session.session_id,
+            "root_packet_id": root.get("packet_id"),
+            "root_packet_hash": root.get("packet_hash"),
+            "result_packet_id": result.get("packet_id"),
+            "result_packet_hash": result.get("packet_hash"),
+            "frozen_inputs": session.frozen_inputs is not None,
+            "expires_after_seconds": SESSION_TTL_SECONDS,
+        }
+
+    @staticmethod
+    def _quantity_authority(session: DecisionSession, packet: Mapping) -> dict | None:
+        plan = dict((packet.get("execution") or {}).get("plan") or {})
+        if not plan:
+            return None
+        from analyzers.execution_lineage import validate_execution_plan_identity
+
+        validation = validate_execution_plan_identity(plan)
+        if not validation["valid"]:
+            raise PlanLineageMismatch("; ".join(validation["errors"]))
+        root_id = (session.root_packet.get("identity") or {}).get("packet_id")
+        return {
+            "decision_session_id": session.session_id,
+            "root_packet_id": root_id,
+            "plan_id": validation["plan_id"],
+            "plan_hash": validation["plan_hash"],
+            "hash_verified": True,
+            "model_arithmetic_allowed": False,
+            "packet_mixing_allowed": False,
+            "canonical_execution_plan": plan,
+        }
 
     def _result(self, tool: str, payload: Mapping) -> dict:
         result = normalize_json_value({
@@ -251,9 +423,12 @@ class ChronosToolService:
     def _identity(packet: Mapping) -> dict:
         return dict(packet.get("identity") or {})
 
-    def get_current_status(self, request_text: str) -> dict:
+    def get_current_status(
+        self, request_text: str, decision_session_id: str,
+    ) -> dict:
         request_text = require_explicit_scope(request_text)
-        packet = self._load(request_text)
+        session = self._get_session(decision_session_id)
+        packet = session.root_packet
         portfolio = dict(packet.get("portfolio") or {})
         tactics = dict(packet.get("tactics") or {})
         return self._result("chronos_get_current_status", {
@@ -275,12 +450,19 @@ class ChronosToolService:
             },
             "transition": packet.get("transition") or {},
             "execution": packet.get("execution") or {},
+            "decision_session": self._session_binding(session, packet),
         })
 
-    def get_advisor_context(self, request_text: str) -> dict:
+    def get_advisor_context(
+        self,
+        request_text: str,
+        journal_profile: Literal["execution", "balanced", "deep"] = "balanced",
+        include_commander_notes: bool = False,
+    ) -> dict:
         """현재 메시지의 단일 패킷과 의미 동등 ContextEnvelope를 함께 반환한다."""
         request_text = require_explicit_scope(request_text)
-        packet = self._load(request_text)
+        session = self._start_session(request_text)
+        packet = session.root_packet
         identity = self._identity(packet)
         packet_chars = len(canonical_json(packet))
         selected_budget = min(
@@ -292,35 +474,50 @@ class ChronosToolService:
             decision_packet=packet,
             built_at=str(identity.get("built_at") or "unknown"),
             max_selected_context_chars=selected_budget,
+            journal_profile=journal_profile,
+            include_commander_notes=bool(include_commander_notes),
         )
         return self._result("chronos_get_advisor_context", {
             "packet_identity": identity,
+            "decision_session": self._session_binding(session, packet),
             "advisor_context": bundle,
         })
 
-    def get_strategy_authority(self, request_text: str) -> dict:
+    def get_strategy_authority(
+        self, request_text: str, decision_session_id: str,
+    ) -> dict:
         request_text = require_explicit_scope(request_text)
-        packet = self._load(request_text)
+        session = self._get_session(decision_session_id)
+        packet = session.root_packet
         return self._result("chronos_get_strategy_authority", {
             "packet_identity": self._identity(packet),
             "authority": packet.get("authority") or {},
             "transition": packet.get("transition") or {},
             "execution_gate": (packet.get("execution") or {}).get("production_gate") or {},
+            "decision_session": self._session_binding(session, packet),
         })
 
-    def get_decision_packet(self, question: str) -> dict:
+    def get_decision_packet(
+        self, question: str, decision_session_id: str,
+    ) -> dict:
         question = require_explicit_scope(question)
-        packet = self._load(question)
-        return self._result("chronos_get_decision_packet", {"decision_packet": packet})
+        session = self._get_session(decision_session_id)
+        packet = session.root_packet
+        return self._result("chronos_get_decision_packet", {
+            "decision_packet": packet,
+            "decision_session": self._session_binding(session, packet),
+        })
 
     def get_tactics(
         self,
         request_text: str,
+        decision_session_id: str,
         active_only: bool = False,
         include_evidence: bool = False,
     ) -> dict:
         request_text = require_explicit_scope(request_text)
-        packet = self._load(request_text)
+        session = self._get_session(decision_session_id)
+        packet = session.root_packet
         tactics = dict(packet.get("tactics") or {})
         catalog = []
         for raw in tactics.get("catalog") or []:
@@ -338,11 +535,13 @@ class ChronosToolService:
             "returned_count": len(catalog),
             "active_ids": tactics.get("active_ids") or [],
             "catalog": catalog,
+            "decision_session": self._session_binding(session, packet),
         })
 
     def plan_order(
         self,
         request_text: str,
+        decision_session_id: str,
         ticker: str,
         amount_krw: int,
         action: OrderAction = "BUY",
@@ -369,17 +568,21 @@ class ChronosToolService:
             "limit_price_usd": limit_price_usd,
             "cost_overrides": costs,
         }
-        packet = self._load(request_text, request)
+        packet, session = self._load_in_session(
+            decision_session_id, request_text, request)
         return self._result("chronos_plan_order", {
             "packet_identity": self._identity(packet),
             "authority": packet.get("authority") or {},
             "data_quality": packet.get("data_quality") or {},
             "execution": packet.get("execution") or {},
+            "decision_session": self._session_binding(session, packet),
+            "quantity_authority": self._quantity_authority(session, packet),
         })
 
     def plan_contribution(
         self,
         request_text: str,
+        decision_session_id: str,
         amount_krw: int,
         commission_bps: float | None = None,
         minimum_commission_usd: float | None = None,
@@ -395,16 +598,19 @@ class ChronosToolService:
             "amount_krw": int(amount_krw),
             "cost_overrides": costs,
         }
-        packet = self._load(request_text, request)
+        packet, session = self._load_in_session(
+            decision_session_id, request_text, request)
         return self._result("chronos_plan_contribution", {
             "packet_identity": self._identity(packet),
             "authority": packet.get("authority") or {},
             "data_quality": packet.get("data_quality") or {},
             "execution": packet.get("execution") or {},
+            "decision_session": self._session_binding(session, packet),
+            "quantity_authority": self._quantity_authority(session, packet),
         })
 
     def plan_paired_rebalance(
-        self, request_text: str, source_ticker: str,
+        self, request_text: str, decision_session_id: str, source_ticker: str,
         source_target_weight_pct: float, destination_ticker: str,
         conditional_exit: bool = False,
     ) -> dict:
@@ -415,7 +621,7 @@ class ChronosToolService:
             raise ValueError("different source_ticker and destination_ticker are required")
         if not 0 <= float(source_target_weight_pct) < 100:
             raise ValueError("source_target_weight_pct must be between 0 and 100")
-        packet = self._load(request_text, {
+        packet, session = self._load_in_session(decision_session_id, request_text, {
             "kind": "PAIRED_REBALANCE", "source_ticker": source,
             "target_weight_pct": float(source_target_weight_pct),
             "destination_ticker": destination,
@@ -424,26 +630,32 @@ class ChronosToolService:
         return self._result("chronos_plan_paired_rebalance", {
             "packet_identity": self._identity(packet),
             "execution": packet.get("execution") or {},
+            "decision_session": self._session_binding(session, packet),
+            "quantity_authority": self._quantity_authority(session, packet),
         })
 
     def plan_m1_transition(
-        self, request_text: str, new_capital_krw: int = 0,
+        self, request_text: str, decision_session_id: str,
+        new_capital_krw: int = 0, include_settled_cash: bool = False,
     ) -> dict:
         request_text = require_explicit_scope(request_text)
         if int(new_capital_krw) < 0 or int(new_capital_krw) > 10_000_000_000:
             raise ValueError("new_capital_krw must be between 0 and 10000000000")
-        packet = self._load(request_text, {
+        packet, session = self._load_in_session(decision_session_id, request_text, {
             "kind": "M1_TRANSITION", "new_capital_krw": int(new_capital_krw),
+            "include_settled_cash": bool(include_settled_cash),
         })
         return self._result("chronos_plan_m1_transition", {
             "packet_identity": self._identity(packet),
             "authority": packet.get("authority") or {},
             "transition": packet.get("transition") or {},
             "execution": packet.get("execution") or {},
+            "decision_session": self._session_binding(session, packet),
+            "quantity_authority": self._quantity_authority(session, packet),
         })
 
     def plan_deep_buy_scenario(
-        self, request_text: str, qqq_mdd_pct: float,
+        self, request_text: str, decision_session_id: str, qqq_mdd_pct: float,
         available_capital_krw: int = 0,
     ) -> dict:
         request_text = require_explicit_scope(request_text)
@@ -451,7 +663,7 @@ class ChronosToolService:
             raise ValueError("qqq_mdd_pct must be between -100 and 100")
         if int(available_capital_krw) < 0 or int(available_capital_krw) > 10_000_000_000:
             raise ValueError("available_capital_krw must be between 0 and 10000000000")
-        packet = self._load(request_text, {
+        packet, session = self._load_in_session(decision_session_id, request_text, {
             "kind": "DEEP_BUY_SCENARIO", "qqq_mdd_pct": float(qqq_mdd_pct),
             "available_capital_krw": int(available_capital_krw),
         })
@@ -459,11 +671,16 @@ class ChronosToolService:
             "packet_identity": self._identity(packet),
             "authority": packet.get("authority") or {},
             "execution": packet.get("execution") or {},
+            "decision_session": self._session_binding(session, packet),
+            "quantity_authority": self._quantity_authority(session, packet),
         })
 
-    def explain_evidence(self, request_text: str, ref: EvidenceRef) -> dict:
+    def explain_evidence(
+        self, request_text: str, decision_session_id: str, ref: EvidenceRef,
+    ) -> dict:
         request_text = require_explicit_scope(request_text)
-        packet = self._load(request_text)
+        session = self._get_session(decision_session_id)
+        packet = session.root_packet
         selectors: dict[str, Callable[[Mapping], object]] = {
             "methodology": lambda p: p.get("methodology") or {},
             "thresholds": lambda p: {
@@ -484,4 +701,5 @@ class ChronosToolService:
             "ref": ref,
             "evidence": selectors[ref](packet),
             "source_index": packet.get("evidence") or [],
+            "decision_session": self._session_binding(session, packet),
         })

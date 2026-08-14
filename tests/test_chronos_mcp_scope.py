@@ -19,6 +19,10 @@ def test_bundled_advisor_project_config_is_exact_and_explicit(tmp_path):
         (source / "AGENTS.md").read_text(encoding="utf-8"),
         encoding="utf-8",
     )
+    (project / "README.md").write_text(
+        (source / "README.md").read_text(encoding="utf-8"),
+        encoding="utf-8",
+    )
     user_config = tmp_path / "user-config.toml"
     user_config.write_text(
         '[mcp_servers.node_repl]\ncommand = "node"\n',
@@ -49,6 +53,10 @@ def test_scope_check_rejects_global_chronos(tmp_path):
     )
     (project / "AGENTS.md").write_text(
         (source / "AGENTS.md").read_text(encoding="utf-8"),
+        encoding="utf-8",
+    )
+    (project / "README.md").write_text(
+        (source / "README.md").read_text(encoding="utf-8"),
         encoding="utf-8",
     )
     user_config = tmp_path / "user-config.toml"

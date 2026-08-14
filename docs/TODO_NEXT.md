@@ -1,7 +1,8 @@
 # 크로노스 함대 — 다음 작업
 
 > 전면 정리: 2026-08-02 · 공급자 중립 AI 참모: 2026-08-10 ·
-> adaptive 그림자 실행 엔진·ASK/수집 실패 가시성·실행 계보: 2026-08-11
+> adaptive 그림자 실행 엔진·ASK/수집 실패 가시성·실행 계보: 2026-08-11 ·
+> 크로노스 어드바이저 네이티브 경화: 2026-08-14
 >
 > 상세 정본: `chronos_handover_v2026.08.02.md`
 > 신전략 방법론 정본: `docs/INVESTMENT_METHODOLOGY_ADAPTIVE_GROWTH_V1.md`
@@ -54,7 +55,7 @@
 
 ## P1 — 전환 준비
 
-### 3. 주문 비용 — 사용자 값 확정, 운영 DB 저장 상태 확인
+### 3. 주문 비용 — 사용자 값 확정·운영 DB 저장 완료
 
 사용자가 확정한 값은 다음과 같다.
 
@@ -62,9 +63,9 @@
 - 최소 수수료 USD 0
 - 환전 스프레드 7.5bp
 
-검증된 Phase 49 코드가 master에 반영된 뒤 입력·대사 센터에서 위 값과 아래 의미
-모드를 한 번 저장하고, 최신 DecisionPacket에서 `costs_configured=true`를 확인한다.
-저장값은 ASK 주문 계산과 M1 전환안에 공통 적용된다.
+2026-08-11 운영 DB에 원자 묶음으로 저장됐고 읽기 전용 재검사에서
+`costs_configured=true`를 확인했다. 저장값은 ASK 주문 계산과 M1 전환안에 공통
+적용된다. 값이 바뀔 때만 입력·대사 센터에서 다시 저장한다.
 
 ### 4. M1 구조 전환안 — 비용 후 계산 구현 완료, 사령관 검토 대기
 
@@ -76,7 +77,7 @@
 최신 현금 대사 후 자금 출처와 세금·비용을 확인한다. CTA≤5%, QQQM≥8%는 M1
 입력 선행조건이 아니라 승인·체결 뒤 M2에서 확인할 구조조건이다.
 
-### 5. 사용자 위험헌법 — 의미 확정, 의미 모드 저장 대기
+### 5. 사용자 위험헌법 — 의미 확정·운영 DB 저장 완료
 
 - 포트폴리오 MDD: 고정 손절 숫자보다 -10/-15/-20/-30 전술 사다리
 - 비상생활비: 이 계좌 밖에 별도 보유
@@ -84,9 +85,9 @@
 - 연간 인출: 은퇴 전 없음
 - 주식 beta·총노출·나스닥 환산노출: 임의 상한을 만들지 않고 관찰 전용
 
-Phase 49 UI는 이를 `TACTICAL_LADDER`, `EXTERNAL_RESERVE`, `FLEXIBLE`,
-`NONE_PLANNED`, `OBSERVATION_ONLY`로 저장한다. 숫자 0이나 임의 한도로 바꾸지 않는다.
-저장해도 주문이나 전략 단계가 자동 승인되지는 않는다.
+2026-08-11 운영 DB에 `TACTICAL_LADDER`, `EXTERNAL_RESERVE`, `FLEXIBLE`,
+`NONE_PLANNED`, `OBSERVATION_ONLY`로 저장됐다. 숫자 0이나 임의 한도로 바꾸지 않는다.
+저장 상태는 주문이나 전략 단계를 자동 승인하지 않는다.
 
 ### 6. 공급자 중립 AI 참모 구현
 
@@ -98,8 +99,9 @@ P47-A/B/C/D1/D2/D3/D4와 API 명시 동의 UI를 완료했다.
 - 완료: ASK 기본 경로에서 질문마다 패킷을 생성·검증하고 저장된 ChatGPT 로그인의
   Codex 비대화형 세션에 전송
 - 완료: Codex·Claude 네이티브 앱용 읽기 전용 Chronos MCP 11개 도구와 stdio 점검기
-- 완료: 사용자 전역 MCP 제거, 전용 `D:\chronos-advisor` 프로젝트 격리,
-  매 메시지 `크로노스:` 명시 게이트
+- 완료: 사용자 전역 MCP 제거, 전용 `D:\chronos-advisor` 프로젝트 격리. Phase 54에서
+  이 프로젝트 MCP에만 `dedicated_project` 범위를 부여해 접두어 없는 Chronos 질문을
+  허용하고 `크로노스 제외`·일반 질문 opt-out 유지
 - 완료: Codex provider 상태·인증 경로 표시, 빈 임시 폴더·read-only·ephemeral 실행,
   구조화 응답과 도구 사용 거부, 실패 시 API silent fallback 금지
 - 완료: ContextEnvelope v2의 packet ID·hash 결속과 누락·변조 fail-closed. 모든
@@ -113,7 +115,7 @@ P47-A/B/C/D1/D2/D3/D4와 API 명시 동의 UI를 완료했다.
   ExternalResearchPacket v1과 내부 판단/외부 사실 분리 UI
 - 완료: 외부 근거를 `RESEARCH_ONLY`로 고정하고 출처 없음·공급자 실패·위험 URL·
   변조·이전 턴 권한 승격을 명시 경고 또는 fail-closed 처리
-- 완료: 매 `크로노스:` 메시지의 첫 호출에서 같은 시점 DecisionPacket과
+- 완료: 매 Chronos 메시지의 첫 호출에서 같은 시점 DecisionPacket과
   ContextEnvelope를 묶고 ASK 의미 범위·packet ID·문맥 예산을 검증
 - 완료: 원문을 저장하지 않는 ASK 호출 감사 JSONL, 마지막 감사 ID 표시. 수치·주문
   사실은 로컬 렌더러가 전담하고 Codex는 정성 설명·packet ID만 반환. 숫자 주문 주장을
@@ -132,10 +134,19 @@ P47-A/B/C/D1/D2/D3/D4와 API 명시 동의 UI를 완료했다.
 - 완료: 짝매도·신규자금 M1·딥바이의 ASK/MCP 공통 계산기와 `plan_id`·hash 결속,
   관련 후속 질문의 연속 매매 세션
 - 완료: FIFO/브로커 평단 증거 상태가 불완전할 때 수익·평단 방향 단정 금지
+- 완료: 전용 프로젝트 설정·scope 검사기·live 검사기를 실제 읽기 전용 MCP 11개와
+  동기화하고 프로젝트 기본 모델 `gpt-5.6-sol`·추론 `high` 표시 계약 적용
+- 완료: 네이티브 첫 호출이 만든 `decision_session_id`에 regime·planning context를
+  동결하고 모든 추가 계산이 같은 세션을 재사용. plan ID/hash 재검증 실패와 다른
+  패킷 수량 혼합은 `PLAN_LINEAGE_MISMATCH`로 차단
+- 완료: M1 재원에 사용자가 선택한 결제완료 현금을 별도 포함하고 CTA 순대금·신규
+  자금과 구분. 보유수량 증거와 FIFO·평단·세금원가 증거를 독립 상태로 표시
+- 완료: 네이티브 일지 `3-2-1` 기본, 주문형 `1-1-1`, 심층 `4-3-2`. 최신 주·월·분기
+  각 1개 우선 보존, 포함·제외·해시·절단량 공개, 사령관 메모 선택 포함
 - 관찰 중: 구조화 평가 가능 실사용 30회까지 사실 일치율·provider 응답 거부율·
   guard 개입률 축적. 유료 API 자유문은 v2 adapter 전까지 비교 승격 근거에서 제외
-- 다음 1: 확정된 비용·위험 의미 모드를 운영 DB에 한 번 저장한 뒤 M1 전환안의
-  자금 출처 검토
+- 다음 1: 최신 패킷에서 CTA 순매도대금·선택한 결제완료 현금·신규자금을 분리한
+  M1 전환안을 사용자가 검토. 실제 체결·adaptive 승격은 여전히 별도 승인
 - 장기: 증거 축적 뒤 adaptive 승격 심사
 - 선택: Claude Code 설치·구독 로그인이 준비되면 P47-E adapter 구현
 

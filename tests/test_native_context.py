@@ -9,6 +9,7 @@ from advisor.native_context import (
     NativeContextBundleError,
     build_native_advisor_context_bundle,
     validate_native_advisor_context_bundle,
+    _commander_note_blocks,
 )
 
 
@@ -52,6 +53,7 @@ def _stub_sources(monkeypatch, *, journal_size=20):
     )
     block = {
         "drop_rank": (1, 0),
+        "required_horizon": False,
         "text": "j" * journal_size,
         "src": {
             "kind": "주간",
@@ -61,7 +63,7 @@ def _stub_sources(monkeypatch, *, journal_size=20):
     }
     monkeypatch.setattr(
         "advisor.native_context._journal_context",
-        lambda: ("journal", [block["src"]], [block]),
+        lambda *_args, **_kwargs: ("journal", [block["src"]], [block], []),
     )
 
 
@@ -74,6 +76,8 @@ def test_native_bundle_has_one_packet_identity_and_ask_semantic_coverage(monkeyp
     )
 
     assert bundle["schema_version"] == NATIVE_CONTEXT_BUNDLE_SCHEMA_VERSION
+    assert bundle["advisor_identity"]["display_name"] == "크로노스 어드바이저"
+    assert bundle["advisor_identity"]["project_default_model"] == "gpt-5.6-sol"
     assert bundle["parity"]["profile"] == NATIVE_CONTEXT_PROFILE
     assert all(bundle["parity"]["semantic_coverage"].values())
     assert bundle["authority"]["provider_may_override"] is False
@@ -99,6 +103,58 @@ def test_native_bundle_drops_journal_before_core_context(monkeypatch):
     assert envelope["truncation"]["applied"] is True
     assert envelope["truncation"]["dropped_sources"][0]["kind"] == "주간"
     assert "methodology" in envelope["selected_context"]["text"]
+
+
+def test_native_bundle_reserves_latest_week_month_quarter(monkeypatch):
+    monkeypatch.setattr(
+        "advisor.native_context._methodology_context",
+        lambda: ("methodology", [{"ref": "docs/METHODOLOGY_DIGEST.md"}]),
+    )
+    monkeypatch.setattr(
+        "advisor.native_context.build_trades_context",
+        lambda _count: ("recent trades", []),
+    )
+    blocks = []
+    for kind in ("주간", "월간", "분기"):
+        blocks.append({
+            "drop_rank": (2, 0, 0),
+            "required_horizon": True,
+            "text": kind * 20,
+            "src": {"kind": kind, "period": "latest"},
+        })
+    blocks.append({
+        "drop_rank": (0, 0, -1),
+        "required_horizon": False,
+        "text": "오래된주간" * 200,
+        "src": {"kind": "주간", "period": "old"},
+    })
+    monkeypatch.setattr(
+        "advisor.native_context._journal_context",
+        lambda *_args, **_kwargs: ("journal", [b["src"] for b in blocks], blocks, []),
+    )
+    bundle = build_native_advisor_context_bundle(
+        question="현재 상태",
+        decision_packet=_packet(),
+        built_at="2026-08-11T12:00:00+09:00",
+        max_selected_context_chars=500,
+    )
+    kinds = {row["kind"] for row in bundle["context_envelope"]["selected_context"]["journal_sources"]}
+    assert {"주간", "월간", "분기"} <= kinds
+    assert bundle["context_envelope"]["selected_context"]["profile_excluded"] == []
+
+
+def test_commander_notes_are_optional_and_bounded(monkeypatch):
+    monkeypatch.setattr(
+        "database.list_period_documents",
+        lambda kind, limit=12: [
+            {"period_key": f"{kind}-latest", "commander_note": "n" * 2_000},
+            {"period_key": f"{kind}-empty", "commander_note": ""},
+        ],
+    )
+    blocks = _commander_note_blocks({"weekly": 1, "monthly": 1, "quarterly": 1})
+    assert len(blocks) == 3
+    assert all(block["src"]["optional"] is True for block in blocks)
+    assert all(block["src"]["sent_characters"] == 1_200 for block in blocks)
 
 
 def test_native_bundle_fails_closed_on_missing_semantics_or_authority_gain(monkeypatch):
