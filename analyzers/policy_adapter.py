@@ -331,18 +331,10 @@ def assess_structure_readiness(
     satellite_cap = float(
         ADAPTIVE_GROWTH_POLICY["satellite"]["total_cap_by_state"][state])
     checks: dict[str, bool] = {
-        "cta_within_destination_hard_cap": (
-            weights.get("CTA", 0.0)
-            <= ADAPTIVE_GROWTH_POLICY["permanent_core"]["CTA"]["hard_cap"] + _EPS
-        ),
         "growth_bucket_at_or_above_state_transition_floor": (
             growth_bucket_weight >= qqqm_transition_floor - _EPS
         ),
         "qld_within_effective_hard_cap": weights.get("QLD", 0.0) <= float(qld_cap) + _EPS,
-        "kmlm_within_hard_cap": (
-            weights.get("KMLM", 0.0)
-            <= ADAPTIVE_GROWTH_POLICY["permanent_core"]["KMLM"]["hard_cap"] + _EPS
-        ),
         "qual_zero": weights.get("QUAL", 0.0) <= _EPS,
         "satellites_within_state_cap": satellite_weight <= satellite_cap + _EPS,
         "cash_equiv_target_met": (
@@ -359,6 +351,11 @@ def assess_structure_readiness(
         checks[f"{ticker.lower()}_above_hard_floor"] = (
             weights.get(ticker, 0.0) >= band["hard_floor"] - _EPS
         )
+        checks[f"{ticker.lower()}_within_hard_cap"] = (
+            weights.get(ticker, 0.0) <= band["hard_cap"] + _EPS
+        )
+    # 이전 감사 레코드가 참조하는 별칭은 유지하되 실제 판정은 모든 코어 캡을 검사한다.
+    checks["cta_within_destination_hard_cap"] = checks["cta_within_hard_cap"]
     return {
         "market_state": state,
         "ready_now": all(checks.values()),

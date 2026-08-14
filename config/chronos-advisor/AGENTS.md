@@ -23,6 +23,9 @@ worktree, Google Drive 전체를 프로젝트 소스로 추가하지 않는다. 
 - Chronos 질문마다 `chronos_get_advisor_context`를 가장 먼저 정확히 한 번 호출한다.
   반환된 `decision_session_id`, 루트 `packet_id`, ContextEnvelope를 그 턴의 고정
   문맥으로 사용한다.
+- 직전 질문과 같은 M1·짝매도·비중·부족액·관련 티커의 후속 질문이면 새 세션을
+  만들지 않고 직전 `decision_session_id`를 첫 컨텍스트 호출의 선택 인자로 다시
+  전달한다. 무관한 질문이거나 세션이 만료됐을 때만 새 세션을 만든다.
 - 추가 조회와 계산에는 반드시 같은 `decision_session_id`를 전달한다. 새 세션이나
   다른 패킷의 수량을 현재 답변에 섞지 않는다.
 - 현재 생산 전략을 먼저, 목적지 전략과 전환 단계를 그 다음에 분리해 설명한다.
@@ -38,6 +41,20 @@ worktree, Google Drive 전체를 프로젝트 소스로 추가하지 않는다. 
 - 주문·적립·전환 수치는 `quantity_authority.hash_verified=true`인 단일
   `canonical_execution_plan`에서만 그대로 옮긴다. 모델이 자체 산술로 수량,
   수수료, 부족액, 사후 비중을 만들거나 보정하지 않는다.
+- `M1`이 명시된 질문은 반드시 `chronos_plan_m1_transition`으로 계산한다.
+  `chronos_plan_paired_rebalance` 결과를 M1이라고 이름만 바꾸거나 보완하지 않는다.
+- 주문형 답변 본문에 `canonical_execution_plan.kind`를 그대로 표시한다. M1이면
+  반드시 `M1_TRANSITION`이어야 하며 다르면 수량 답변을 폐기한다.
+- M1 답변은 `portfolio_transition_priorities`를 선택 CTA 브리지보다 먼저 설명한다.
+  `selected_CTA_bridge_is_highest_priority=false`이면 CTA를 최우선 조치로 표현하지
+  않고 즉시 Hard Cap 검토 자산·관찰 자산을 각각 병기한다.
+- M1의 결제현금은 `settled_cash_used`, `settled_cash_used_usd`,
+  `post_trade_cash_usd`를 그대로 사용한다. 결제현금을 선택했다는 사실과 실제로
+  사용됐다는 사실을 혼동하지 않는다. QQQM은 `integrated_growth_bucket`의
+  `QQQM+위성` 사후 통합 비중으로 설명한다.
+- 대안 목적지가 CTA 등 영구 코어이면 `destination_limits`와
+  `destination_leg`의 Hard Cap 판정을 반드시 표시한다. 영구 코어라는 이유로
+  `UNASSESSED` 처리하지 않는다.
 - 모든 주문형 답변 끝에 도구의 `verification_summary.display_text`를 **그대로 한 줄
   복사**한다. `hash_verified=true`, `plan_id`, `plan_hash`,
   `decision_session_id`, `root_packet_id` 중 하나도 생략하거나 축약하지 않는다.
@@ -70,6 +87,9 @@ worktree, Google Drive 전체를 프로젝트 소스로 추가하지 않는다. 
 - 포함·제외 파일과 사유를 확인하며, 일지는 실행 권위가 아닌 낮은 권위의 설명
   자료다.
 - 앱 사령관 메모는 사용자가 요청했거나 도구 옵션을 켠 경우에만 포함한다.
+- 일지·거래 기록 포함 여부를 묻는 질문에는 ContextEnvelope의
+  `selected_context.source_health`를 확인한다. `OK`가 아니면 정상이라고 말하지
+  않고 누락 범위와 상태를 표시한다.
 
 ## 일반 질문
 

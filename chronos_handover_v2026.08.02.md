@@ -2,7 +2,7 @@
 
 > 전면 재작성일: 2026-08-02 KST
 >
-> 코드 기준: 2026-08-15 Phase 58 adaptive_growth_v2 운용 화면 정합까지 감사
+> 코드 기준: 2026-08-15 Phase 59 어드바이저 전환 우선순위·계산 계보 정합까지 감사
 >
 > 운영 데이터 기준: 2026-08-14 22:36 KST 공용 DB 읽기 전용 건강검사
 >
@@ -1253,6 +1253,11 @@ Claude Code 설치·구독 로그인이 준비됐을 때의 선택 adapter이며
   후속 조정으로 종목별 밴드를 독립 카드로 묶고 새 전략 전환 검토를 전략 화면
   상단에 배치했으며 기존 v5 지시는 접힌 감사 참고로 보존. 전략·밴드·주문·DB
   권한 변화 없음
+- Phase 59: M1 질문을 `M1_TRANSITION` 계산기로 강제하고 실제 plan.kind, 전체
+  Hard Cap 우선순위, 결제현금 선택/실사용/사후현금, QQQM+위성 사후 통합 비중을
+  canonical plan에 추가. CTA 등 모든 영구 코어 목적지 정렬과 M2 전체 코어 Hard
+  Cap 검사를 적용하고 관련 후속 질문은 같은 동결 세션을 재사용. 일지·거래 주입
+  건강 상태를 공개. 전략·밴드·주문·DB 권한 변화 없음
 
 ### 19.2 기반 안전 계열
 
@@ -1269,6 +1274,7 @@ Claude Code 설치·구독 로그인이 준비됐을 때의 선택 adapter이며
 - `docs/INVESTMENT_METHODOLOGY_ADAPTIVE_GROWTH_V2.md`
 - `docs/PHASE57_ADAPTIVE_GROWTH_V2_50_40_10.md`
 - `docs/PHASE58_OPERATIONS_UI_READABILITY.md`
+- `docs/PHASE59_ADVISOR_TRANSITION_INTEGRITY.md`
 - `docs/PHASE38_ADAPTIVE_GROWTH_MIGRATION.md`
 - `docs/PHASE39_PRODUCTION_SAFETY_M0_HARDENING.md`
 - `docs/PHASE40_ADAPTIVE_TRANSITION_CONTROL.md`

@@ -11,6 +11,7 @@ from analyzers.execution_planner import (
     plan_deep_buy_scenario,
     plan_m1_transition,
     plan_order,
+    plan_paired_rebalance,
 )
 from analyzers.trade_session import resolve_trade_session
 
@@ -185,6 +186,58 @@ def test_m1_settled_cash_is_explicit_and_separate_from_fifo():
     assert with_cash["quantity_evidence"]["status"] == "COMPLETE"
     assert with_cash["tax_basis_evidence"]["status"] == "UNAVAILABLE"
     assert with_cash["quantity_evidence"]["tax_basis_required_for_quantity"] is False
+
+
+def test_m1_uses_integrated_growth_bucket_and_exposes_true_cash_use():
+    costs = {"costs_configured": True, "commission_bps": 7.0,
+             "minimum_commission_usd": 0.0, "fx_spread_bps": 7.5}
+    ctx = _context(
+        total_value_usd=10_000.0,
+        cash_usd=200.0,
+        cash_accounting_usd=200.0,
+        market_values={
+            "CTA": 800.0, "QQQM": 0.0, "QLD": 2900.0,
+            "RSSY": 1200.0, "RSSB": 1500.0, "EDV": 700.0,
+            "GDE": 800.0, "AVUV": 800.0, "KMLM": 600.0,
+            "ISRG": 200.0, "CRWD": 200.0, "NVDA": 100.0,
+        },
+    )
+    out = plan_m1_transition(
+        ctx, include_settled_cash=True, cost_overrides=costs)
+    bucket = out["integrated_growth_bucket"]
+    assert out["kind"] == "M1_TRANSITION"
+    assert bucket["before_pct"] == 5.0
+    assert bucket["transition_floor_pct"] == 8.0
+    assert bucket["required_QQQM_quantity"] == 3
+    assert out["post_trade_weights"]["QQQM_plus_satellite_pct"] == bucket["after_pct"]
+    assert out["settled_cash_selected_for_funding"] is True
+    assert out["settled_cash_used"] is True
+    assert out["settled_cash_used_usd"] > 0
+    assert out["post_trade_cash_usd"] >= 0
+    priorities = out["portfolio_transition_priorities"]
+    assert priorities["selected_CTA_bridge_is_highest_priority"] is False
+    assert [row["ticker"] for row in priorities["immediate_hard_cap_actions"]] == ["RSSY"]
+    assert [row["ticker"] for row in priorities["watched_hard_cap_breaches"]] == ["RSSB"]
+
+
+def test_paired_destination_alignment_covers_permanent_core_and_growth_bucket():
+    costs = {"costs_configured": True, "commission_bps": 7.0,
+             "minimum_commission_usd": 0.0, "fx_spread_bps": 7.5}
+    cta = plan_paired_rebalance(
+        _context(), source_ticker="QLD", source_target_weight_pct=20,
+        destination_ticker="CTA", cost_overrides=costs)
+    destination = cta["policy_assessment"]["destination"]
+    assert destination["destination_leg"] == "DIVERGENT_HARD_CAP"
+    assert destination["destination_limits"]["hard_cap_pct"] == 8.0
+    assert cta["state"] == "REVIEW_REQUIRED_TRANSITION_CONFLICT"
+
+    qqqm = plan_paired_rebalance(
+        _context(market_values={"CTA": 800.0, "QQQM": 0.0, "QLD": 2500.0,
+                                "ISRG": 500.0}),
+        source_ticker="QLD", source_target_weight_pct=20,
+        destination_ticker="QQQM", cost_overrides=costs)
+    assert qqqm["integrated_growth_bucket"]["after_pct"] > 5.0
+    assert qqqm["policy_assessment"]["destination"]["destination_leg"] != "UNASSESSED"
 
 
 def test_m1_rejects_unreconciled_settled_cash():

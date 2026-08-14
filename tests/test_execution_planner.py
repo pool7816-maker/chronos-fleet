@@ -100,13 +100,15 @@ def test_paired_rebalance_respects_target_and_reviews_core_cta():
         destination_ticker="CTA", conditional_exit=True,
         cost_overrides=_costs(),
     )
-    assert out["state"] == "REVIEW_REQUIRED"
+    assert out["state"] == "REVIEW_REQUIRED_TRANSITION_CONFLICT"
     assert [leg["action"] for leg in out["orders"]] == ["SELL", "BUY"]
     assert all(isinstance(leg["quantity"], int) for leg in out["orders"])
     assert out["source_weight_after_pct"] <= 25.0
     assert out["destination_weight_after_pct"] > out["destination_weight_before_pct"]
     assert out["estimated_three_leg_commission_usd"] > out["immediate_commission_usd"]
-    assert out["policy_assessment"]["overall_transition_alignment"] == "REVIEW"
+    assert out["policy_assessment"]["overall_transition_alignment"] == "DIVERGENT"
+    assert out["policy_assessment"]["destination"]["destination_leg"] == (
+        "DIVERGENT_HARD_CAP")
     assert out["executable"] is False
 
 

@@ -14,6 +14,7 @@ from chronos_mcp.service import (
     ChronosToolService,
     DecisionSessionRequired,
     ExplicitScopeRequired,
+    M1CalculatorRequired,
     PlanLineageMismatch,
 )
 
@@ -65,6 +66,19 @@ def _safe_call(callable_, *args, **kwargs) -> dict[str, Any]:
                 "recovery": "수량을 설명하지 말고 새 판단 세션에서 계획을 다시 계산하세요.",
             },
         }
+    except M1CalculatorRequired as exc:
+        return {
+            "ok": False,
+            "tool_schema_version": "chronos.readonly_tools.v1",
+            "error": {
+                "code": "M1_CALCULATOR_REQUIRED",
+                "message": str(exc),
+                "recovery": (
+                    "같은 decision_session_id로 chronos_plan_m1_transition을 호출하고 "
+                    "범용 짝매도 계획의 수량은 폐기하세요."
+                ),
+            },
+        }
     except (TypeError, ValueError) as exc:
         return {
             "ok": False,
@@ -109,11 +123,13 @@ def build_server(service: ChronosToolService | None = None) -> MCPServer:
             "canonical_execution_plan에서만 복사하고 모델 자체 산술이나 다른 packet/plan의 "
             "수량 혼합을 금지한다. 클라이언트가 별도로 웹을 "
             "검색했다면 외부 정보·RESEARCH_ONLY로 표시하고 이 번들의 판단을 덮지 않는다. "
-            "주문형 답변 끝에는 verification_summary.display_text를 그대로 표시한다. "
+            "M1 질문은 chronos_plan_m1_transition으로만 계산하며 범용 짝매도 계산기로 "
+            "우회하지 않는다. 주문형 답변에는 실제 plan.kind를 표시하고 끝에는 "
+            "verification_summary.display_text를 그대로 표시한다. "
             "과거 대안과 비교할 때는 comparison_destination_ticker를 사용해 같은 세션의 "
             "단일 비교 plan을 새로 계산한다."
         ),
-        version="1.6.0",
+        version="1.7.0",
         log_level="ERROR",
     )
 
@@ -130,10 +146,11 @@ def build_server(service: ChronosToolService | None = None) -> MCPServer:
         request_text: str,
         journal_profile: Literal["execution", "balanced", "deep"] = "balanced",
         include_commander_notes: bool = False,
+        decision_session_id: str | None = None,
     ) -> dict[str, Any]:
         return _safe_call(
             tools.get_advisor_context, request_text, journal_profile,
-            include_commander_notes)
+            include_commander_notes, decision_session_id)
 
     @server.tool(
         name="chronos_get_current_status",
@@ -272,7 +289,10 @@ def build_server(service: ChronosToolService | None = None) -> MCPServer:
 
     @server.tool(
         name="chronos_plan_m1_transition",
-        description="고정 판단 세션에서 CTA 축소→QQQM 확보와 선택한 결제현금·신규자금·부족액을 M1 검토안으로 계산한다.",
+        description=(
+            "M1 질문의 유일한 계산기다. 고정 판단 세션에서 전체 Hard Cap 우선순위, "
+            "CTA 선택 브리지, QQQM+위성 통합 비중, 결제현금 실제 사용액과 사후 현금을 계산한다."
+        ),
         annotations=READ_ONLY,
         structured_output=True,
     )

@@ -353,6 +353,29 @@ def build_native_advisor_context_bundle(
     context_fingerprint = hashlib.sha256(
         selected_text.encode("utf-8")
     ).hexdigest()
+    journal_horizons = {
+        "weekly": any(item.get("kind") == "주간" for item in kept_sources),
+        "monthly": any(item.get("kind") == "월간" for item in kept_sources),
+        "quarterly": any(item.get("kind") == "분기" for item in kept_sources),
+    }
+    source_health = {
+        "trade_history": {
+            "state": (
+                "ERROR" if trades_text.startswith("[매매 기록 로드 실패:")
+                else "EMPTY" if not trade_records else "OK"),
+            "included_count": len(trade_records),
+            "latest_trade_date": (
+                trade_records[0].get("날짜") if trade_records else None),
+            "filter": "EXCLUDE_CASH_AND_AUTO_CASH",
+        },
+        "journals": {
+            "state": "OK" if all(journal_horizons.values()) else "INCOMPLETE",
+            "included_count": len(kept_sources),
+            "required_horizons": journal_horizons,
+            "profile_excluded_count": len(profile_excluded),
+            "budget_dropped_count": len(dropped_sources),
+        },
+    }
     sections = [
         {
             "key": key,
@@ -376,6 +399,7 @@ def build_native_advisor_context_bundle(
             "authority": "EXPLANATION_EVIDENCE_ONLY",
         },
         "trade_records": trade_records,
+        "source_health": source_health,
         "budget_dropped": dropped_sources,
         "profile_excluded": profile_excluded,
         "built_at": built_at,

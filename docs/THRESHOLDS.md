@@ -645,7 +645,7 @@
 | mode | adaptive_shadow |
 | migration_phase | M0_DESIGN_SHADOW |
 | orders_enabled | False |
-| source_sha256 | 0B643AB92791A0BBE0B1E9A7AA02EDE8D68C118DC8C86DCAC98E234746410C6C |
+| source_sha256 | 3CA94CD8374D1BF93FB0BF7D19C4D93FCF722232C27EA03FC36CBCE7315BB0EE |
 | permanent_core.RSSB.target | 0.1 |
 | permanent_core.RSSB.soft_min | 0.08 |
 | permanent_core.RSSB.soft_max | 0.12 |

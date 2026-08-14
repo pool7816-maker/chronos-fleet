@@ -190,6 +190,21 @@ def test_invalid_accounting_denominator_blocks_structure_ready():
     assert "accounting_denominator_valid" in out["failed_checks"]
 
 
+def test_structure_readiness_checks_every_permanent_core_hard_cap():
+    weights = {
+        "RSSB": 10, "EDV": 7, "GDE": 8, "AVUV": 8,
+        "KMLM": 6, "CTA": 5, "RSSY": 10, "QLD": 29, "QQQM": 8,
+    }
+    out = assess_structure_readiness(
+        weights, "Green", cash_equiv_weight_pct=10,
+        holdings_reconciled=True, cash_reconciled=True,
+        settlement_reconciled=True,
+    )
+    assert out["checks"]["rssy_within_hard_cap"] is False
+    assert "rssy_within_hard_cap" in out["failed_checks"]
+    assert out["ready_now"] is False
+
+
 def test_red_cash_target_is_preposition_not_order_or_hard_floor():
     snap = build_shadow_policy_snapshot(
         as_of_date="2026-08-01", market_state="Red",

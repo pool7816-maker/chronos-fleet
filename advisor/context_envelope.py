@@ -88,6 +88,7 @@ def build_context_envelope(
             "journal_policy": meta.get("journal_policy") or {},
             "profile_excluded": meta.get("profile_excluded") or [],
             "trade_records": meta.get("trade_records") or [],
+            "source_health": meta.get("source_health") or {},
         },
         "conversation": {
             "messages": _conversation_excerpt(visible_messages),

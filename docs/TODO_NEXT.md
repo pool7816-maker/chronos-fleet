@@ -159,6 +159,10 @@ P47-A/B/C/D1/D2/D3/D4와 API 명시 동의 UI를 완료했다.
   제거하고, 과거 plan 숫자 혼합 없이 로컬 차이만 제공
 - 완료: 모든 주문형 MCP 결과에 복사 필수 `verification_summary.display_text`를 추가해
   `hash_verified=true`·plan/session/root packet 식별자 누락을 응답 계약 위반으로 표시
+- 완료: M1 질문을 `M1_TRANSITION` 계산기로 강제하고 실제 `plan.kind`, 전체 Hard Cap
+  우선순위, 결제현금 선택/실사용/사후잔액, QQQM+위성 사후 통합 비중을 canonical
+  필드로 제공. 영구 코어 목적지 밴드 판정과 관련 후속 질문 동결 세션 재사용,
+  일지·거래 주입 건강 상태를 추가
 - 관찰 중: 구조화 평가 가능 실사용 30회까지 사실 일치율·provider 응답 거부율·
   guard 개입률 축적. 유료 API 자유문은 v2 adapter 전까지 비교 승격 근거에서 제외
 - 다음 1: 최신 패킷에서 CTA 순매도대금·선택한 결제완료 현금·신규자금을 분리한

@@ -86,6 +86,10 @@ def test_native_bundle_has_one_packet_identity_and_ask_semantic_coverage(monkeyp
     assert envelope["identity"]["surface"] == "native_mcp"
     assert envelope["conversation"]["transport"] == "native_client_session"
     assert envelope["conversation"]["messages"] == []
+    health = envelope["selected_context"]["source_health"]
+    assert health["trade_history"]["state"] == "OK"
+    assert health["trade_history"]["included_count"] == 1
+    assert health["journals"]["state"] == "INCOMPLETE"
     validate_context_envelope(envelope, expected_packet_id="dp_native_test")
 
 
@@ -140,6 +144,7 @@ def test_native_bundle_reserves_latest_week_month_quarter(monkeypatch):
     )
     kinds = {row["kind"] for row in bundle["context_envelope"]["selected_context"]["journal_sources"]}
     assert {"주간", "월간", "분기"} <= kinds
+    assert bundle["context_envelope"]["selected_context"]["source_health"]["journals"]["state"] == "OK"
     assert bundle["context_envelope"]["selected_context"]["profile_excluded"] == []
 
 

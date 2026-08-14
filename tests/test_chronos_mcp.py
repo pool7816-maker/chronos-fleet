@@ -9,6 +9,7 @@ from chronos_mcp.service import (
     ExplicitScopeRequired,
     FrozenDecisionInputs,
     LivePacketLoader,
+    M1CalculatorRequired,
     PlanLineageMismatch,
     ToolOutputTooLarge,
 )
@@ -86,7 +87,7 @@ def _packet(*, execution_state="NOT_REQUESTED", extra=None):
         "execution": {
             "state": execution_state,
             "plan": finalize_execution_plan(
-                {"state": execution_state, "orders": []},
+                {"kind": "TEST_PLAN", "state": execution_state, "orders": []},
                 {"as_of_matrix": {"portfolio_snapshot_date": "2026-08-10"}},
             ),
             "production_gate": {"state": execution_state},
@@ -151,6 +152,8 @@ def test_transition_calculators_share_loader_and_remain_read_only():
         True, True, False)
     assert paired["execution"]["provider_may_override"] is False
     assert paired["verification_summary"]["hash_verified"] is True
+    assert paired["verification_summary"]["plan_kind"] == "TEST_PLAN"
+    assert "plan.kind=TEST_PLAN" in paired["verification_summary"]["display_text"]
     assert paired["verification_summary"]["display_text"].startswith(
         "검증: hash_verified=true")
     assert loader.calls[1][1]["comparison_destination_ticker"] == "CTA"
@@ -257,6 +260,68 @@ def test_planner_reuses_frozen_decision_session_inputs():
     assert loader.calls[-1][1]["snapshot"] == "fixed"
     assert result["decision_session"]["frozen_inputs"] is True
     assert result["quantity_authority"]["hash_verified"] is True
+
+
+def test_related_followup_can_continue_same_frozen_native_session(monkeypatch):
+    class SessionLoader(FakeLoader):
+        def start_session(self, question):
+            self.calls.append((question, {"kind": "SESSION_START"}))
+            return _packet(), FrozenDecisionInputs(
+                regime={"snapshot": "fixed"}, planning={"snapshot": "fixed"})
+
+        def from_session(self, frozen, question, execution_request=None):
+            self.calls.append((question, {
+                **dict(execution_request or {}),
+                "snapshot": frozen.planning["snapshot"],
+            }))
+            return _packet()
+
+    monkeypatch.setattr(
+        "chronos_mcp.service.build_native_advisor_context_bundle",
+        lambda **kwargs: {
+            "schema_version": "chronos.native_context_bundle.v1",
+            "decision_packet": kwargs["decision_packet"],
+            "context_envelope": {"identity": {"packet_id": "dp_test"}},
+        },
+    )
+    loader = SessionLoader()
+    service = ChronosToolService(loader)
+    first = service.get_advisor_context(SCOPE)
+    session_id = first["decision_session"]["decision_session_id"]
+    second = service.get_advisor_context(
+        "크로노스: 그럼 부족액만 다시 알려줘",
+        decision_session_id=session_id,
+    )
+    assert second["decision_session"]["decision_session_id"] == session_id
+    assert second["continued_frozen_session"] is True
+    assert loader.calls[-1][1]["snapshot"] == "fixed"
+
+
+def test_m1_question_cannot_use_generic_paired_calculator():
+    service = ChronosToolService(FakeLoader())
+    session = _session(service)
+    with pytest.raises(M1CalculatorRequired):
+        service.plan_paired_rebalance(
+            "크로노스: M1 전환에서 CTA와 QQQM을 계산해줘",
+            session, "CTA", 5, "QQQM")
+
+
+def test_server_returns_dedicated_m1_calculator_recovery_code():
+    service = ChronosToolService(FakeLoader())
+    server = build_server(service)
+    session = _session(service)
+    result = asyncio.run(server.call_tool(
+        "chronos_plan_paired_rebalance",
+        {
+            "request_text": "크로노스: M1 전환에서 CTA와 QQQM을 계산해줘",
+            "decision_session_id": session,
+            "source_ticker": "CTA",
+            "source_target_weight_pct": 5,
+            "destination_ticker": "QQQM",
+        },
+    ))
+    assert result.structured_content["ok"] is False
+    assert result.structured_content["error"]["code"] == "M1_CALCULATOR_REQUIRED"
 
 
 def test_tampered_plan_is_rejected_before_numbers_are_exposed():
@@ -385,6 +450,8 @@ def test_server_exposes_only_allowlisted_read_only_tools():
 
     context_schema = tools[0].input_schema
     assert context_schema["required"] == ["request_text"]
+    assert "decision_session_id" in context_schema["properties"]
+    assert "decision_session_id" not in context_schema["required"]
     order_schema = tools[5].input_schema
     assert "request_text" in order_schema["required"]
     assert order_schema["properties"]["action"]["enum"] == ["BUY", "SELL"]

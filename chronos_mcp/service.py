@@ -87,6 +87,10 @@ class PlanLineageMismatch(ValueError):
     """계획 hash 또는 판단 세션 계보가 일치하지 않는 경우."""
 
 
+class M1CalculatorRequired(ValueError):
+    """M1 질문을 범용 짝매도 계산기로 우회하려 한 경우."""
+
+
 class ToolOutputTooLarge(RuntimeError):
     """도구 결과가 컨텍스트 안전 한도를 넘은 경우."""
 
@@ -419,6 +423,7 @@ class ChronosToolService:
         return {
             "decision_session_id": session.session_id,
             "root_packet_id": root_id,
+            "plan_kind": plan.get("kind"),
             "plan_id": validation["plan_id"],
             "plan_hash": validation["plan_hash"],
             "hash_verified": True,
@@ -433,18 +438,21 @@ class ChronosToolService:
         verified = bool(authority.get("hash_verified"))
         plan_id = authority.get("plan_id")
         plan_hash = authority.get("plan_hash")
+        plan_kind = authority.get("plan_kind")
         session_id = authority.get("decision_session_id")
         root_packet_id = authority.get("root_packet_id")
         return {
             "display_required": True,
             "response_valid_without_display": False,
             "hash_verified": verified,
+            "plan_kind": plan_kind,
             "plan_id": plan_id,
             "plan_hash": plan_hash,
             "decision_session_id": session_id,
             "root_packet_id": root_packet_id,
             "display_text": (
                 f"검증: hash_verified={'true' if verified else 'false'} · "
+                f"plan.kind={plan_kind or 'NONE'} · "
                 f"plan_id={plan_id or 'NONE'} · plan_hash={plan_hash or 'NONE'} · "
                 f"decision_session_id={session_id or 'NONE'} · "
                 f"root_packet_id={root_packet_id or 'NONE'}"
@@ -529,11 +537,16 @@ class ChronosToolService:
         request_text: str,
         journal_profile: Literal["execution", "balanced", "deep"] = "balanced",
         include_commander_notes: bool = False,
+        decision_session_id: str | None = None,
     ) -> dict:
         """현재 메시지의 단일 패킷과 의미 동등 ContextEnvelope를 함께 반환한다."""
         request_text = require_explicit_scope(request_text)
-        session = self._start_session(request_text)
-        packet = session.root_packet
+        if decision_session_id:
+            packet, session = self._load_in_session(
+                decision_session_id, request_text, None)
+        else:
+            session = self._start_session(request_text)
+            packet = session.root_packet
         identity = self._identity(packet)
         packet_chars = len(canonical_json(packet))
         selected_budget = min(
@@ -551,6 +564,7 @@ class ChronosToolService:
         return self._result("chronos_get_advisor_context", {
             "packet_identity": identity,
             "decision_session": self._session_binding(session, packet),
+            "continued_frozen_session": bool(decision_session_id),
             "advisor_context": bundle,
         })
 
@@ -693,6 +707,9 @@ class ChronosToolService:
         comparison_destination_ticker: str | None = None,
     ) -> dict:
         request_text = require_explicit_scope(request_text)
+        if re.search(r"(?<![A-Z0-9])M1(?![A-Z0-9])", request_text, re.IGNORECASE):
+            raise M1CalculatorRequired(
+                "M1 질문은 chronos_plan_m1_transition으로만 계산해야 합니다.")
         source = str(source_ticker or "").strip().upper()
         destination = str(destination_ticker or "").strip().upper()
         comparison = str(comparison_destination_ticker or "").strip().upper()

@@ -758,6 +758,29 @@ def plan_question_shadow(
             **base, "state": "BLOCKED_DATA",
             "reason": data_quality.get("label") or "행동 데이터가 준비되지 않아 신전략 매수를 보류",
         }
+    if kind in {"M1_TRANSITION", "FUNDING_SHORTFALL"}:
+        plan = dict(execution_plan or {})
+        if plan.get("kind") != "M1_TRANSITION":
+            return {
+                **base,
+                "state": "BLOCKED_CALCULATOR_MISMATCH",
+                "reason": "M1 질문이 M1_TRANSITION canonical plan으로 계산되지 않음",
+                "required_plan_kind": "M1_TRANSITION",
+            }
+        return {
+            **base,
+            "state": plan.get("state") or "REVIEW_ONLY",
+            "reason": "M1 전환은 전체 Hard Cap 우선순위와 선택 CTA 브리지를 함께 검토",
+            "plan_kind": plan.get("kind"),
+            "plan_scope": plan.get("scope"),
+            "portfolio_transition_priorities": (
+                plan.get("portfolio_transition_priorities") or {}),
+            "integrated_growth_bucket": plan.get("integrated_growth_bucket") or {},
+            "settled_cash_used": plan.get("settled_cash_used"),
+            "settled_cash_used_usd": plan.get("settled_cash_used_usd"),
+            "post_trade_cash_usd": plan.get("post_trade_cash_usd"),
+            "orders_enabled": False,
+        }
     if kind == "PAIRED_REBALANCE":
         source = str(parsed_intent.get("source_ticker") or "").upper()
         destination = str(parsed_intent.get("destination_ticker") or "").upper()
