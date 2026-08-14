@@ -22,3 +22,13 @@ def test_subpages_do_not_call_set_page_config():
         if "st.set_page_config" in path.read_text(encoding="utf-8"):
             offenders.append(path.name)
     assert offenders == []
+
+
+def test_current_status_uses_dynamic_tactic_count_and_separates_summary_from_raw():
+    text = (ROOT / "pages" / "01_current_status.py").read_text(encoding="utf-8")
+
+    assert "(12개" not in text
+    assert "len(_risk_rows)" in text
+    assert '"적용 범위"' in text
+    assert '"발표주기"' in text
+    assert '"원천 시리즈"' in text

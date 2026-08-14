@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
 import streamlit as st
 
@@ -100,7 +100,8 @@ def _load_indicator_rows() -> list[dict]:
         placeholders = ",".join("?" for _ in keys)
         rows = con.execute(
             f"""
-            SELECT m.keyword,m.value,m.date,im.observation_date,im.retrieved_at
+            SELECT m.keyword,m.value,m.date,im.observation_date,im.retrieved_at,
+                   im.source,im.source_series,im.fetch_status
             FROM market_indicators m
             LEFT JOIN indicator_meta im
               ON im.date=m.date AND im.keyword=m.keyword
@@ -113,10 +114,54 @@ def _load_indicator_rows() -> list[dict]:
         ).fetchall()
     finally:
         con.close()
-    return [
-        {"지표": r[0], "현재값": r[1], "저장일": r[2], "원천 관측일": r[3], "확보 시각": r[4]}
-        for r in rows
-    ]
+    specs = {
+        "VIX": ("VIX · 주식 변동성", "일간", 4),
+        "MOVE": ("MOVE · 채권 변동성", "일간", 4),
+        "SKEW": ("SKEW · 꼬리위험", "일간", 4),
+        "TNX": ("미국 10년물 금리", "일간", 4),
+        "USD/KRW": ("원·달러 환율", "일간", 4),
+        "STLFSI4": ("금융스트레스지수", "주간", 14),
+        "T10YIE": ("10년 기대인플레이션", "일간", 4),
+        "SAHM_RULE": ("샴 룰", "월간 고용보고서", 75),
+    }
+
+    def _age(observation_date: object) -> int | None:
+        try:
+            return (date.today() - date.fromisoformat(str(observation_date)[:10])).days
+        except (TypeError, ValueError):
+            return None
+
+    def _retrieved(value: object) -> str:
+        try:
+            parsed = datetime.fromisoformat(str(value))
+            return parsed.strftime("%Y-%m-%d %H:%M")
+        except (TypeError, ValueError):
+            return str(value or "—")
+
+    result = []
+    for row in rows:
+        keyword = str(row[0])
+        label, cadence, grace_days = specs.get(keyword, (keyword, "원천 기준", 7))
+        age = _age(row[3])
+        freshness = (
+            "⚪ 관측일 없음" if age is None else
+            f"🟢 정상 · {age}일" if age <= grace_days else
+            f"🟡 확인 · {age}일"
+        )
+        result.append({
+            "지표": label,
+            "키": keyword,
+            "현재값": row[1],
+            "발표주기": cadence,
+            "신선도": freshness,
+            "저장일": row[2],
+            "원천 관측일": row[3],
+            "확보 시각": _retrieved(row[4]),
+            "원천": row[5] or "—",
+            "원천 시리즈": row[6] or "—",
+            "수집 상태": row[7] or "—",
+        })
+    return result
 
 
 @st.cache_data(ttl=120, show_spinner=False)
@@ -160,6 +205,11 @@ def _risk_monitor_rows(regime: dict) -> list[dict]:
         rows.append({
             "감시": item["label"], "분류": item["category"],
             "상태": "발동" if item["active"] else "평시",
+            "적용 범위": (
+                "현행만 · 새 전략 폐기"
+                if not item.get("destination_enabled", True)
+                else "현행·새 전략"
+            ),
             "설명": detail, "active": item["active"],
         })
     return rows
@@ -294,21 +344,41 @@ with st.expander("⚖️ 실질 위험노출 (모델 가정 — 정적 팩터)",
 regime = console["regime"]
 _risk_rows = _risk_monitor_rows(regime)
 _risk_active = sum(bool(row["active"]) for row in _risk_rows)
+_risk_rows = sorted(_risk_rows, key=lambda row: (not row["active"], row["분류"], row["감시"]))
 with st.expander(
-    "🛡️ 리스크 감시 상세 (12개" +
+    f"🛡️ 전술·리스크 감시 ({len(_risk_rows)}개" +
     (f" · ⚠️ {_risk_active}건 발동)" if _risk_active else " · 전부 평시)"),
     expanded=bool(_risk_active),
 ):
+    if any(row["active"] and row["적용 범위"].startswith("현행만") for row in _risk_rows):
+        st.info("현재 발동 항목 중 일부는 기존 전략에만 적용되며 새 전략 v2 승격 뒤에는 폐기됩니다.")
     st.dataframe(
         [{k: v for k, v in row.items() if k != "active"} for row in _risk_rows],
         width="stretch",
         hide_index=True,
+        height=min(680, 38 + len(_risk_rows) * 35),
     )
 
 with st.expander("📈 거시 보조지표 — 거시·금리·금융스트레스", expanded=False):
     try:
-        st.dataframe(_load_indicator_rows(), width="stretch", hide_index=True)
-        st.caption("원천 관측일과 확보 시각을 함께 표시합니다. 오래된 값은 시스템 상태·복구에서 경고됩니다.")
+        indicator_rows = _load_indicator_rows()
+        by_key = {row["키"]: row for row in indicator_rows}
+        cards = st.columns(4)
+        for col, key in zip(cards, ("VIX", "MOVE", "SKEW", "TNX")):
+            row = by_key.get(key) or {}
+            value = row.get("현재값")
+            suffix = "%" if key == "TNX" and value is not None else ""
+            col.metric(key, f"{float(value):,.2f}{suffix}" if value is not None else "—")
+            col.caption(f"{row.get('신선도') or '—'} · 관측 {row.get('원천 관측일') or '—'}")
+        st.dataframe([
+            {
+                "지표": row["지표"], "현재값": row["현재값"],
+                "발표주기": row["발표주기"], "신선도": row["신선도"],
+                "원천 관측일": row["원천 관측일"],
+            }
+            for row in indicator_rows
+        ], width="stretch", hide_index=True, height=318)
+        st.caption("신선도는 지표별 발표주기를 반영한 화면 안내입니다. 실제 제한·차단 권한은 시스템 건강검사가 결정합니다.")
     except Exception as exc:
         st.warning(f"거시 보조지표 조회 실패: {exc}")
 
@@ -316,7 +386,15 @@ with st.expander("📊 원시 시장자료 — 시장지표 / ETF 현황", expan
     try:
         tab_market, tab_etf = st.tabs(["시장지표", "포트폴리오 ETF"])
         with tab_market:
-            st.dataframe(_load_indicator_rows(), width="stretch", hide_index=True)
+            st.dataframe([
+                {
+                    "키": row["키"], "현재값": row["현재값"], "저장일": row["저장일"],
+                    "원천 관측일": row["원천 관측일"], "확보 시각": row["확보 시각"],
+                    "원천": row["원천"], "원천 시리즈": row["원천 시리즈"],
+                    "수집 상태": row["수집 상태"],
+                }
+                for row in _load_indicator_rows()
+            ], width="stretch", hide_index=True, height=318)
         with tab_etf:
             st.dataframe(_load_etf_rows(), width="stretch", hide_index=True)
     except Exception as exc:

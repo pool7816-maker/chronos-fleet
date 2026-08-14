@@ -224,15 +224,18 @@ def _structure_blocks(policy_snapshot: Mapping | None) -> list[dict]:
         ADAPTIVE_GROWTH_POLICY["satellite"]["total_cap_by_state"].get(
             state, ADAPTIVE_GROWTH_POLICY["satellite"]["total_cap_by_state"]["Green"]
         )) * 100.0
+    cash_target = float(state_bands["CASH_EQUIV"]["target"]) * 100.0
     return [
-        {"id": "core", "label": "영구 코어", "current_pct": core, "target": "50%"},
+        {"id": "core", "label": "영구 코어", "current_pct": core,
+         "target_pct": 50.0, "target": "50%"},
         {"id": "growth", "label": "가변 성장", "current_pct": qld + growth_bucket,
-         "target": f"{growth_target:.0f}%",
+         "target_pct": growth_target, "target": f"{growth_target:.0f}%",
          "satellite_included_pct": float(satellite),
          "satellite_state_cap_pct": satellite_cap},
         {"id": "cash", "label": "현금·탄약", "current_pct": cash_equiv,
-         "target": f"{float(state_bands['CASH_EQUIV']['target']) * 100:.0f}%"},
-        {"id": "legacy", "label": "구체제 잔여", "current_pct": legacy, "target": "0%"},
+         "target_pct": cash_target, "target": f"{cash_target:.0f}%"},
+        {"id": "legacy", "label": "구체제 잔여", "current_pct": legacy,
+         "target_pct": 0.0, "target": "0%"},
     ]
 
 

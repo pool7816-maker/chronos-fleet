@@ -2,7 +2,7 @@
 
 > 전면 재작성일: 2026-08-02 KST
 >
-> 코드 기준: 2026-08-15 Phase 57 adaptive_growth_v2 50·40·10 목적지까지 감사
+> 코드 기준: 2026-08-15 Phase 58 adaptive_growth_v2 운용 화면 정합까지 감사
 >
 > 운영 데이터 기준: 2026-08-14 22:36 KST 공용 DB 읽기 전용 건강검사
 >
@@ -1247,6 +1247,10 @@ Claude Code 설치·구독 로그인이 준비됐을 때의 선택 adapter이며
   QQQM+위성11, 현금10과 상태별 50% 가변부, 위성 상태 상한·1:1 대체,
   CTA Hard Floor0, 딥바이40·30·30/교전 상한을 그림자 엔진·화면·AI 문맥에 동기화.
   생산 `legacy_v5`와 주문 권한은 유지
+- Phase 58: 실제 화면의 고정 전술 개수, 구조 색상·소형 블록 겹침, 내부 코드 잘림,
+  CTA·현금 Hard 경계 오표시, 거시표 중복과 영문 전환표를 정비. 기존 생산 전술과
+  v2 적용 범위, 현재·목표·차이, 발표주기 신선도와 원시 lineage를 분리해 표시.
+  전략·밴드·주문·DB 권한 변화 없음
 
 ### 19.2 기반 안전 계열
 
@@ -1262,6 +1266,7 @@ Claude Code 설치·구독 로그인이 준비됐을 때의 선택 adapter이며
 
 - `docs/INVESTMENT_METHODOLOGY_ADAPTIVE_GROWTH_V2.md`
 - `docs/PHASE57_ADAPTIVE_GROWTH_V2_50_40_10.md`
+- `docs/PHASE58_OPERATIONS_UI_READABILITY.md`
 - `docs/PHASE38_ADAPTIVE_GROWTH_MIGRATION.md`
 - `docs/PHASE39_PRODUCTION_SAFETY_M0_HARDENING.md`
 - `docs/PHASE40_ADAPTIVE_TRANSITION_CONTROL.md`
@@ -1313,8 +1318,8 @@ legacy 매니페스트가 봉인한 Git 객체를 읽는다. 구 문서를 현�
 |---|---|
 | 생산 정책 | 지금 실제 판단·주문 게이트에 권한이 있는 정책 |
 | 후보 정책 | 계산·표시·검증 중이나 주문 권한이 없는 정책 |
-| 영구 코어 | 상태가 바뀌어도 장기 역할을 유지하는 60% |
-| 상태 가변부 | 시장 상태에 따라 성장·현금 구성이 바뀌는 35% |
+| 영구 코어 | 상태가 바뀌어도 장기 역할을 유지하는 50% |
+| 상태 가변부 | 시장 상태에 따라 성장·현금 구성이 바뀌는 50% |
 | 전환 정렬 | 현행 행동이 후보 목표와의 거리를 줄임 |
 | 전환 비정렬 | 현행 행동이 후보 목표와의 거리를 늘림 |
 | CASH_EQUIV | SGOV + USD 현금 + 환산 KRW 현금 |

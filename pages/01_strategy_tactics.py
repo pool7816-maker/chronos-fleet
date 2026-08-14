@@ -9,13 +9,18 @@ from analyzers.operations_console import build_operations_snapshot
 from config import ADAPTIVE_GROWTH_POLICY
 from ui.console_components import (
     STATE_COLORS,
+    action_label,
+    execution_label,
     format_percent_label,
+    funding_option_label,
     inject_console_css,
+    policy_label,
     render_asof,
     render_authority_strip,
     render_band_rail,
     render_health_banner,
     render_structure_bar,
+    structure_check_label,
 )
 
 
@@ -110,11 +115,14 @@ actual = horizons["actual"]
 destination = horizons["destination"]
 execution = console["execution"]
 
-st.subheader(f"오늘의 실제 운용 — {actual['policy_version']}")
+st.subheader(f"오늘의 실제 운용 — {policy_label(actual['policy_version'])}")
 if execution["state"] == "READY":
-    st.success("데이터·보유 게이트 통과. 아래 지시는 현행 생산 정책의 판단입니다.")
+    st.success("데이터·보유 판단이 가능합니다. 아래 내용은 기존 생산 정책의 판단이며 주문 승인과는 별개입니다.")
 else:
-    st.warning(f"실행 상태 {execution['state']} — " + " / ".join(execution.get("reasons") or []))
+    st.warning(
+        f"판단 상태: {execution_label(execution['state'])} — "
+        + " / ".join(execution.get("reasons") or [])
+    )
 
 actions = actual.get("actions") or []
 if not actions:
@@ -124,23 +132,27 @@ else:
         alignment = item["transition_alignment"]
         icon = {"ALIGNED": "🟢", "NEUTRAL": "⚪", "DIVERGENT": "🟠"}[alignment["code"]]
         with st.container(border=True):
-            top = st.columns([1, 1, 1, 2])
-            top[0].metric("행동", f"{item['action']} {item['ticker']}")
-            top[1].metric("현행 목표", format_percent_label(item.get("target_pct")))
-            top[2].metric("집행 게이트", item["execution_state"])
-            top[3].metric("새 전략 정렬", f"{icon} {alignment['label']}")
+            st.markdown(f"#### {action_label(item['action'])} · {item['ticker']}")
+            top = st.columns([1, 1.25, 1.35])
+            top[0].markdown(
+                "**기존 전략 목표**  \n" + format_percent_label(item.get("target_pct")))
+            top[1].markdown(
+                "**자금·집행 상태**  \n" + execution_label(item["execution_state"]))
+            top[2].markdown(f"**새 전략과의 관계**  \n{icon} {alignment['label']}")
+            st.caption("판단 근거")
             st.write(item["reason"])
             if item.get("required_usd") is not None:
-                st.caption(
-                    f"필요 ${item['required_usd']:,.2f} · 현금 ${float(item.get('cash_available_usd') or 0):,.2f} · "
-                    f"부족 ${float(item.get('cash_shortfall_usd') or 0):,.2f} · "
-                    f"선택지 {', '.join(item.get('funding_options') or ['없음'])}"
-                )
+                money = st.columns(3)
+                money[0].metric("필요액", f"${item['required_usd']:,.2f}")
+                money[1].metric("결제 가능 현금", f"${float(item.get('cash_available_usd') or 0):,.2f}")
+                money[2].metric("부족액", f"${float(item.get('cash_shortfall_usd') or 0):,.2f}")
+                options = [funding_option_label(value) for value in item.get("funding_options") or []]
+                st.caption("자금 선택지: " + " · ".join(options or ["없음"]))
             if alignment["code"] == "DIVERGENT":
                 st.warning(alignment["reason"] + " 후보 정책을 현행 지시로 바꾸지는 않습니다.")
 
 st.divider()
-st.subheader(f"새 전략 전환 나침반 — {destination['policy_version']}")
+st.subheader(f"새 전략 전환 나침반 — {policy_label(destination['policy_version'])}")
 if destination["authority"] == "PRODUCTION":
     st.success("새 전략이 생산 권위로 승격되어 이 밴드가 실제 운용 기준입니다.")
 else:
@@ -165,9 +177,13 @@ with right:
     st.plotly_chart(_variable_figure(console), width="stretch")
 
 departures = [row for row in destination["bands"] if (row.get("status") or {}).get("code") not in {"IN_BAND", "TARGET_ONLY"}]
-with st.expander(f"자산별 후보 밴드 상세 · 이탈 {len(departures)}개", expanded=bool(departures)):
-    st.caption("아래는 새 전략 전환 기준이며, 승격 전에는 현재 주문 지시가 아닙니다.")
-    for row in destination["bands"]:
+normal_bands = [row for row in destination["bands"] if row not in departures]
+with st.expander(f"조치 확인이 필요한 후보 밴드 · {len(departures)}개", expanded=bool(departures)):
+    st.caption("새 전략 전환 기준입니다. Hard 이탈과 Soft 이탈을 구분하며 현재 주문 지시는 아닙니다.")
+    for row in departures:
+        render_band_rail(row)
+with st.expander(f"정상 범위 후보 밴드 · {len(normal_bands)}개", expanded=False):
+    for row in normal_bands:
         render_band_rail(row)
 
 st.divider()
@@ -192,7 +208,8 @@ for state in ("Green", "Amber", "Orange", "Red"):
             )
         policy = ADAPTIVE_GROWTH_POLICY["growth_by_state"][state]
         st.dataframe([
-            {"자산": ticker, "목표": format_percent_label(float(band.get("target") or 0) * 100),
+            {"자산": "QQQM+위성" if ticker == "QQQM" else ticker,
+             "목표": format_percent_label(float(band.get("target") or 0) * 100),
              "Soft": (f"{format_percent_label(float(band['soft_min'])*100)}~{format_percent_label(float(band['soft_max'])*100)}"
                       if "soft_min" in band else "상태 목표"),
              "Hard": (f"{format_percent_label(float(band['hard_floor'])*100)}~{format_percent_label(float(band['hard_cap'])*100)}"
@@ -205,19 +222,31 @@ for state in ("Green", "Amber", "Orange", "Red"):
 st.divider()
 active_tactics = [item for item in console["tactics"] if item["active"]]
 inactive_tactics = [item for item in console["tactics"] if not item["active"]]
-st.subheader(f"겹쳐 있는 전술 · 활성 {len(active_tactics)}개")
+st.subheader(f"현재 생산 전술 · 활성 {len(active_tactics)}개")
+legacy_only_active = [item for item in active_tactics if not item.get("destination_enabled", True)]
+if legacy_only_active:
+    st.info(
+        " · ".join(item["label"] for item in legacy_only_active)
+        + "은 기존 전략에서만 활성입니다. 새 전략 v2에서는 폐기되어 승격 후 적용되지 않습니다."
+    )
 if not active_tactics:
     st.success("현재 기본 상태 밴드 위에 추가로 겹친 전술이 없습니다.")
 for item in active_tactics:
     with st.expander(f"● {item['label']} · {item['category']}", expanded=True):
+        st.caption(
+            "적용 범위: "
+            + ("기존 전략만 · 새 전략에서는 폐기" if not item.get("destination_enabled", True)
+               else "기존 전략 · 새 전략 v2")
+        )
         st.write(item["impact"])
         st.caption(f"현재 근거: {_evidence_text(item['evidence'])}")
         st.caption(f"발동: {item['trigger']} · 해제: {item['release']}")
 
 with st.expander(f"사용 가능한 전술 도감 · 비활성 {len(inactive_tactics)}개", expanded=False):
     st.dataframe([
-        {"전술": item["label"], "분류": item["category"], "발동": item["trigger"],
-         "해제": item["release"], "영향": item["impact"]}
+        {"전술": item["label"], "분류": item["category"],
+         "새 전략": "사용" if item.get("destination_enabled", True) else "폐기",
+         "발동": item["trigger"], "해제": item["release"], "영향": item["impact"]}
         for item in inactive_tactics
     ], width="stretch", hide_index=True)
 st.caption("적용 순서: 기본 상태 밴드 → 활성 전술 제한 → 더 보수적인 실효 한도. 합산 가능한 효과가 아니므로 별도 누적 수익처럼 더하지 않습니다.")
@@ -225,28 +254,45 @@ st.caption("적용 순서: 기본 상태 밴드 → 활성 전술 제한 → 더
 transition = console["portfolio"]["transition"] or {}
 funding = transition.get("funding") or {}
 with st.expander(
-    f"전환 관문 · {transition.get('state', 'REVIEW_ONLY')} · {funding.get('state', '—')}",
+    f"전환 관문 · {execution_label(transition.get('state', 'REVIEW_ONLY'))} · "
+    f"{execution_label(funding.get('state', '—'))}",
     expanded="transition:adaptive" in console["ui"]["default_open_panels"],
 ):
     st.warning("전환안은 검토용입니다. 승격·주문은 별도 승인 전 실행하지 않습니다.")
     checks = (console["policy_snapshot"].get("structure_readiness") or {}).get("failed_checks") or []
     if checks:
-        st.write("남은 구조 확인: " + " · ".join(map(str, checks)))
+        st.write("**아직 충족되지 않은 구조:** " + " · ".join(structure_check_label(value) for value in checks))
     user_inputs = transition.get("user_inputs") or {}
     st.write(
-        f"사용자 입력: {user_inputs.get('review_state') or '미확인'} · "
+        f"사용자 검토 준비: {'완료' if user_inputs.get('ready_for_m1_review') else '미완료'} · "
         f"비용 {'반영' if funding.get('costs_included') else '미입력'}"
     )
     if user_inputs.get("missing_risk_fields"):
         st.info("남은 위험헌법: " + " · ".join(user_inputs["missing_risk_fields"]))
     if transition.get("actions"):
-        st.dataframe(transition["actions"], hide_index=True, width="stretch")
+        action_labels = {
+            "REVIEW_TRIM": "축소 검토",
+            "REVIEW_RAISE": "확보 검토",
+            "REVIEW_BUILD_CASH": "현금 확보",
+        }
+        st.dataframe([
+            {
+                "자산": row.get("ticker"),
+                "검토": action_labels.get(row.get("action"), row.get("action")),
+                "현재%": row.get("current_weight_pct"),
+                "검토 후%": row.get("review_target_weight_pct"),
+                "변화%p": row.get("delta_weight_pct"),
+                "예상 금액($)": row.get("indicative_value_usd"),
+                "예상 수수료($)": row.get("estimated_commission_usd"),
+                "이유": row.get("reason"),
+            }
+            for row in transition["actions"]
+        ], hide_index=True, width="stretch")
     if funding.get("costs_included"):
-        st.write(
-            f"비용 후 필요액 ${float(funding.get('buy_required_after_cost_usd') or 0):,.2f} · "
-            f"비용 후 가용액 ${float(funding.get('available_after_sell_cost_usd') or 0):,.2f} · "
-            f"부족액 ${float(funding.get('cash_shortfall_after_cost_usd') or 0):,.2f}"
-        )
+        fc = st.columns(3)
+        fc[0].metric("비용 후 필요액", f"${float(funding.get('buy_required_after_cost_usd') or 0):,.2f}")
+        fc[1].metric("매도·현금 가용액", f"${float(funding.get('available_after_sell_cost_usd') or 0):,.2f}")
+        fc[2].metric("추가 필요액", f"${float(funding.get('cash_shortfall_after_cost_usd') or 0):,.2f}")
     else:
         st.write(
             f"비용 전 매수 필요액 ${float(funding.get('gross_buy_required_usd') or 0):,.2f} · "

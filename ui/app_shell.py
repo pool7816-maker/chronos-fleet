@@ -11,6 +11,7 @@ from analyzers.system_health import (
     findings_from_portfolio,
     summarize_findings,
 )
+from ui.console_components import policy_label
 
 
 @st.cache_data(ttl=60, show_spinner=False)
@@ -54,8 +55,17 @@ def render_sidebar_health() -> None:
         "OK": "🟢", "NOTICE": "🔵", "WARN": "🟡",
         "LIMIT": "🟠", "BLOCKED": "🔴", "INTEGRITY": "🟣",
     }
+    labels = {
+        "OK": "운영 정상",
+        "NOTICE": "운영 안내",
+        "WARN": "운영 확인 필요",
+        "LIMIT": "일부 기능 제한",
+        "BLOCKED": "운영 차단",
+        "INTEGRITY": "무결성 확인 필요",
+    }
     st.sidebar.divider()
-    st.sidebar.markdown(f"**{icons.get(highest, '⚪')} 시스템 {highest}**")
+    st.sidebar.markdown(
+        f"**{icons.get(highest, '⚪')} {labels.get(highest, '운영 상태 확인')}**")
     st.sidebar.caption(
         f"확인 {counts.get('WARN', 0)} · 제한 {counts.get('LIMIT', 0)} · "
         f"차단 {counts.get('BLOCKED', 0) + counts.get('INTEGRITY', 0)}"
@@ -63,8 +73,9 @@ def render_sidebar_health() -> None:
     authority = snap.get("authority") or {}
     st.sidebar.caption(
         "실제 집행: "
-        + str(authority.get("production_policy_version") or "확인 불가")
+        + policy_label(authority.get("production_policy_version") or "확인 불가")
     )
+    st.sidebar.caption("시장 전술 발동과 시스템 고장은 별도 상태입니다.")
     st.sidebar.page_link(
         "pages/10_system_health.py", label="문제 확인·복구", icon="🩺"
     )

@@ -81,3 +81,12 @@ def test_current_handover_name_is_used_by_all_entry_documents():
     for relative in ("AGENTS.md", "CLAUDE.md", "README.md", "docs/TODO_NEXT.md"):
         assert HANDOVER_NAME in _read(relative), relative
 
+
+def test_handover_glossary_uses_v2_50_50_structure():
+    handover = _read(HANDOVER_NAME)
+
+    assert "장기 역할을 유지하는 50%" in handover
+    assert "성장·현금 구성이 바뀌는 50%" in handover
+    assert "장기 역할을 유지하는 60%" not in handover
+    assert "성장·현금 구성이 바뀌는 35%" not in handover
+

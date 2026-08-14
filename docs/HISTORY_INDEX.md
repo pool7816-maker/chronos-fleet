@@ -372,6 +372,15 @@
   `docs/INVESTMENT_METHODOLOGY_ADAPTIVE_GROWTH_V2.md`
 - 상태: M0 그림자·REVIEW_ONLY. 생산 `legacy_v5`, 주문 권한 없음
 
+### Phase 58 — 운용 화면 정합·가독성 정비
+
+- 실제 화면의 잘린 내부 코드, 고정 전술 개수, 성장·현금 색상 충돌, CTA·현금의
+  잘못된 Hard 경계 표현과 중복 거시표를 정비
+- 실제 생산 전술과 v2 적용 범위, 현재·목표·차이, 발표주기 신선도와 원시 lineage를
+  분리해 표시
+- 문서: `docs/PHASE58_OPERATIONS_UI_READABILITY.md`
+- 상태: 표시 계층 정비. 전략·밴드·주문·DB 권한 변화 없음
+
 ## 8. 주제별 빠른 탐색
 
 | 바꾸려는 것 | 먼저 볼 역사 | 현재 권위 |

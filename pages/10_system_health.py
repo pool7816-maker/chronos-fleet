@@ -60,11 +60,27 @@ if not findings:
     st.success("현재 확인된 운영 문제가 없습니다.")
 else:
     severity_rank = {"INTEGRITY": 5, "BLOCKED": 4, "LIMIT": 3, "WARN": 2, "NOTICE": 1, "OK": 0}
+    severity_labels = {
+        "INTEGRITY": "무결성", "BLOCKED": "차단", "LIMIT": "제한",
+        "WARN": "확인", "NOTICE": "안내", "OK": "정상",
+    }
+    impact_labels = {
+        "DISPLAY_ONLY": "표시만 영향", "MACRO_CONTEXT": "거시 판단 근거",
+        "STATE_CLASSIFICATION": "시장 상태 판정", "BAND_CALCULATION": "밴드 계산",
+        "ALL_ACTIONS": "모든 행동", "NEW_BUYS": "신규 매수",
+        "PORTFOLIO_WEIGHT": "포트폴리오 비중",
+    }
     for item in sorted(findings, key=lambda x: severity_rank.get(x.get("severity"), 0), reverse=True):
-        title = f"{item.get('severity')} · {item.get('title')}"
+        severity = str(item.get("severity") or "WARN")
+        title = f"{severity_labels.get(severity, severity)} · {item.get('title')}"
         with st.expander(title, expanded=item.get("severity") in {"INTEGRITY", "BLOCKED", "LIMIT"}):
             st.write(item.get("summary") or "설명 없음")
-            st.caption("영향: " + ", ".join(item.get("impact_scope") or ["DISPLAY_ONLY"]))
+            st.caption(
+                "영향: " + " · ".join(
+                    impact_labels.get(str(value), str(value).replace("_", " "))
+                    for value in item.get("impact_scope") or ["DISPLAY_ONLY"]
+                )
+            )
             if item.get("observation_date"):
                 st.caption(f"기준일: {item['observation_date']}")
             action = item.get("repair_action_id")
@@ -81,6 +97,7 @@ else:
             elif action and action.startswith("controlled"):
                 st.warning("통제 작업입니다. 화면에서 즉시 실행하지 않고 공식 점검 절차를 따라야 합니다.")
             if item.get("details"):
+                st.caption("기술 상세 · 필요할 때만 펼쳐 확인")
                 st.json(item["details"], expanded=False)
 
 st.divider()
