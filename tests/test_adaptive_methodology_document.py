@@ -1,94 +1,67 @@
-"""The user-facing adaptive methodology must track the policy and AI digest."""
+"""The user-facing adaptive v2 methodology must track policy and AI context."""
 
+import hashlib
 from pathlib import Path
 
-from analyzers.tactic_registry import TACTIC_REGISTRY
-from config import ADAPTIVE_GROWTH_POLICY
+from config import ADAPTIVE_GROWTH_POLICY, ADAPTIVE_RUNTIME_POLICY
 
 
 ROOT = Path(__file__).resolve().parents[1]
-METHOD_PATH = ROOT / "docs" / "INVESTMENT_METHODOLOGY_ADAPTIVE_GROWTH_V1.md"
+METHOD_NAME = "docs/INVESTMENT_METHODOLOGY_ADAPTIVE_GROWTH_V2.md"
+METHOD_PATH = ROOT / METHOD_NAME
 
 
 def _read(relative: str) -> str:
     return (ROOT / relative).read_text(encoding="utf-8")
 
 
-def _pct(value: float) -> str:
-    return f"{value * 100:g}%"
+def test_methodology_file_hash_is_the_policy_source_hash():
+    # Git의 Windows CRLF checkout 여부와 무관한 UTF-8/LF 정규화 해시다.
+    raw = METHOD_PATH.read_text(encoding="utf-8").replace("\r\n", "\n").encode("utf-8")
+    assert hashlib.sha256(raw).hexdigest().upper() == ADAPTIVE_GROWTH_POLICY[
+        "source_sha256"]
 
 
-def test_methodology_seals_the_policy_source_and_excludes_old_policy_history():
+def test_permanent_core_targets_and_bands_are_documented():
     method = METHOD_PATH.read_text(encoding="utf-8")
+    core = ADAPTIVE_GROWTH_POLICY["permanent_core"]
+    assert abs(sum(band["target"] for band in core.values()) - 0.50) < 1e-9
+    for ticker, band in core.items():
+        assert ticker in method
+        for key in ("target", "soft_min", "soft_max", "hard_floor", "hard_cap"):
+            assert f"{float(band[key]) * 100:g}" in method
+    assert "CTA 미보유만으로 긴급 복원이나 신규매수를" in method
 
-    assert ADAPTIVE_GROWTH_POLICY["policy_version"] in method
-    assert ADAPTIVE_GROWTH_POLICY["source_sha256"] in method
-    assert "2,648줄" in method
-    assert "80,989 bytes" in method
-    assert "legacy_v5" not in method
-    assert "sgov_tax_reserve" not in method
-    assert "FACTOR_RETREAT" not in method
 
-
-def test_permanent_core_band_table_matches_config():
+def test_state_targets_total_fifty_and_green_29_11_10_is_explicit():
     method = METHOD_PATH.read_text(encoding="utf-8")
-
-    assert abs(sum(
-        band["target"]
-        for band in ADAPTIVE_GROWTH_POLICY["permanent_core"].values()
-    ) - 0.60) < 1e-9
-    for ticker, band in ADAPTIVE_GROWTH_POLICY["permanent_core"].items():
-        row = (
-            f"| {ticker} | {_pct(band['target'])} | {_pct(band['soft_min'])} | "
-            f"{_pct(band['soft_max'])} | {_pct(band['hard_floor'])} | "
-            f"{_pct(band['hard_cap'])} |"
-        )
-        assert row in method
+    for block in ADAPTIVE_GROWTH_POLICY["growth_by_state"].values():
+        assert abs(sum(item["target"] for item in block.values()) - 0.50) < 1e-9
+    assert "| Green | 29% | 11% | 10% | 50% |" in method
+    assert "QQQM+위성" in method
+    assert "별도 덧셈이 아니다" in method
 
 
-def test_state_targets_and_qld_qqqm_bands_match_config():
+def test_satellite_and_deep_buy_contracts_are_documented():
     method = METHOD_PATH.read_text(encoding="utf-8")
-
-    for state, block in ADAPTIVE_GROWTH_POLICY["growth_by_state"].items():
-        assert abs(sum(item["target"] for item in block.values()) - 0.35) < 1e-9
-        target_row = (
-            f"| {state}" + (" 사전배치" if state == "Red" else "")
-            + f" | {_pct(block['QLD']['target'])} | "
-            f"{_pct(block['QQQM']['target'])} | "
-            f"{_pct(block['CASH_EQUIV']['target'])} | 35% |"
-        )
-        assert target_row in method
-        for ticker in ("QLD", "QQQM"):
-            band = block[ticker]
-            row = (
-                f"| {state} | {_pct(band['target'])} | {_pct(band['soft_min'])} | "
-                f"{_pct(band['soft_max'])} | {_pct(band['hard_floor'])} | "
-                f"{_pct(band['hard_cap'])} |"
-            )
-            assert row in method
+    satellite = ADAPTIVE_GROWTH_POLICY["satellite"]
+    assert satellite["included_in_growth_bucket"] is True
+    assert satellite["new_buys_by_state"]["Red"] is False
+    assert "Green 6%, Amber 4%, Orange 2%, Red 2%" in method
+    deep = ADAPTIVE_RUNTIME_POLICY["deep_buy"]
+    assert sum((deep["scout_fraction"], deep["main1_fraction_after_sma20"],
+                deep["main2_fraction_after_sma60"])) == 1.0
+    assert "40·30·30" in method
+    assert "Level 3 즉시 올인하지 않는다" in method
 
 
-def test_adaptive_tactics_are_covered_and_factor_rotation_is_retired():
-    method = METHOD_PATH.read_text(encoding="utf-8")
-
-    retained = [row for row in TACTIC_REGISTRY if row["id"] != "factor_rotation"]
-    for tactic in retained:
-        assert tactic["label"] in method
-    assert "AVUV↔QUAL 팩터 순환은 신전략에서 사용하지 않는다" in method
-
-
-def test_digest_and_entry_documents_link_the_full_methodology():
-    name = "docs/INVESTMENT_METHODOLOGY_ADAPTIVE_GROWTH_V1.md"
+def test_digest_and_entry_documents_link_v2_methodology():
     digest = _read("docs/METHODOLOGY_DIGEST.md")
-
-    assert name in digest
-    assert "복원 70%" in digest
-    assert "AVUV↔QUAL 자동 순환은 사용하지 않는다" in digest
+    assert METHOD_NAME in digest
+    assert "QLD 29" in digest
+    assert "QQQM+위성" in digest
     for relative in (
-        "AGENTS.md",
-        "CLAUDE.md",
-        "README.md",
-        "chronos_handover_v2026.08.02.md",
-        "docs/TODO_NEXT.md",
+        "AGENTS.md", "CLAUDE.md", "README.md",
+        "chronos_handover_v2026.08.02.md", "docs/TODO_NEXT.md",
     ):
-        assert name in _read(relative), relative
+        assert METHOD_NAME in _read(relative), relative

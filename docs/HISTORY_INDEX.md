@@ -363,6 +363,15 @@
 - 문서: `docs/PHASE54_NATIVE_ADVISOR_HARDENING.md`
 - 상태: 생산 상담 안전. 실제 주문·adaptive 승격·DB 쓰기 없음
 
+### Phase 57 — adaptive_growth_v2 50·40·10 목적지
+
+- 영구 코어50, Green QLD29, QQQM+위성 통합11, 현금10으로 목적지 재설계
+- CTA Hard Floor0, 위성 상태 상한과 1:1 대체, 딥바이40·30·30/교전 상한
+- 정책·계산기·화면·AI 문맥·방법론을 같은 버전으로 동기화
+- 문서: `docs/PHASE57_ADAPTIVE_GROWTH_V2_50_40_10.md`,
+  `docs/INVESTMENT_METHODOLOGY_ADAPTIVE_GROWTH_V2.md`
+- 상태: M0 그림자·REVIEW_ONLY. 생산 `legacy_v5`, 주문 권한 없음
+
 ## 8. 주제별 빠른 탐색
 
 | 바꾸려는 것 | 먼저 볼 역사 | 현재 권위 |

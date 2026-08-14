@@ -57,7 +57,7 @@ def _packet(*, execution_state="NOT_REQUESTED", extra=None):
         "authority": {
             "production": {"policy_version": "legacy_v5"},
             "destination": {
-                "policy_version": "adaptive_growth_v1",
+                "policy_version": "adaptive_growth_v2",
                 "authority": "REVIEW_ONLY",
             },
             "migration_phase": "M0_DESIGN_SHADOW",
@@ -130,7 +130,7 @@ def test_service_preserves_two_strategy_horizons_cash_and_blocked_state():
         session, "QLD", 1_000_000, funding_source="EXISTING_CASH")
 
     assert status["authority"]["production"]["policy_version"] == "legacy_v5"
-    assert status["authority"]["destination"]["policy_version"] == "adaptive_growth_v1"
+    assert status["authority"]["destination"]["policy_version"] == "adaptive_growth_v2"
     assert status["portfolio"]["cash"]["settled_available_usd"] == 224.17
     assert order["execution"]["state"] == "BLOCKED_DATA"
     assert order["execution"]["provider_may_override"] is False

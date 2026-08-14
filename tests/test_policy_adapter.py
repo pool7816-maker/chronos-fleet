@@ -1,4 +1,4 @@
-"""Phase 38 adaptive_growth_v1 M0 정책 계약."""
+"""Phase 57 adaptive_growth_v2 M0 정책 계약."""
 
 from datetime import date
 
@@ -38,10 +38,11 @@ from database import (
 def test_policy_totals_bands_and_shadow_lock_are_valid():
     assert validate_adaptive_policy() == []
     green = policy_bands("Green")
-    assert green["RSSB"]["target"] == 0.15
-    assert green["QLD"]["target"] == 0.25
-    assert green["QQQM"]["target"] == 0.10
-    assert green["CASH_EQUIV"]["target"] == 0.0
+    assert green["RSSB"]["target"] == 0.10
+    assert green["QLD"]["target"] == 0.29
+    assert green["QQQM"]["target"] == 0.11
+    assert green["QQQM"]["includes_satellites"] is True
+    assert green["CASH_EQUIV"]["target"] == 0.10
 
 
 def test_cash_equiv_is_one_pool_without_double_targeting():
@@ -114,11 +115,11 @@ def test_qld_effective_cap_uses_strictest_active_cap():
     )
     assert out["cap"] == 0.15
     assert out["controlling_rule"] == "hourglass"
-    assert out["candidates"]["state"] == 0.35
+    assert out["candidates"]["state"] == 0.33
 
 
 def test_legacy_bubble_tier_is_remapped_to_adaptive_cap():
-    assert adaptive_bubble_cap({"tier": "주의", "qld_max": 0.38}) == 0.325
+    assert adaptive_bubble_cap({"tier": "주의", "qld_max": 0.38}) == 0.30
     assert adaptive_bubble_cap({"tier": "데이터 부족", "qld_max": 0.40}) is None
 
 
@@ -134,9 +135,9 @@ def test_legacy_qld_caps_carries_every_active_declared_cap():
         ],
     }, {"QLD": 24.0})
     assert caps == {
-        "bubble": 0.325,
+        "bubble": 0.30,
         "cutloss": 0.15,
-        "hourglass": 0.12,
+        "hourglass": 0.10,
         "vix_move": 0.12,
         "wartime": 0.10,
     }
@@ -144,12 +145,12 @@ def test_legacy_qld_caps_carries_every_active_declared_cap():
 
 def test_structure_ready_is_diagnostic_and_never_auto_promotes():
     weights = {
-        "RSSB": 15, "EDV": 7.5, "KMLM": 7.5, "RSSY": 10,
-        "GDE": 10, "AVUV": 10, "QLD": 20, "QQQM": 10,
-        "CTA": 0, "QUAL": 0,
+        "RSSB": 10, "EDV": 7, "GDE": 8, "AVUV": 8,
+        "KMLM": 6, "CTA": 5, "RSSY": 6,
+        "QLD": 23, "QQQM": 11, "QUAL": 0,
     }
     out = assess_structure_readiness(
-        weights, "Amber", cash_equiv_weight_pct=5,
+        weights, "Amber", cash_equiv_weight_pct=16,
         holdings_reconciled=True, cash_reconciled=True,
         settlement_reconciled=True,
     )
@@ -160,23 +161,23 @@ def test_structure_ready_is_diagnostic_and_never_auto_promotes():
 @pytest.mark.parametrize(("market_state", "qqqm_pct", "floor_pct"), [
     ("Green", 8.0, 8.0),
     ("Amber", 8.0, 8.0),
-    ("Orange", 7.5, 7.5),
+    ("Orange", 7.0, 7.0),
     ("Red", 5.0, 5.0),
 ])
 def test_structure_qqqm_floor_never_conflicts_with_state_target(
         market_state, qqqm_pct, floor_pct):
     weights = {
-        "RSSB": 15, "EDV": 7.5, "KMLM": 7.5, "RSSY": 10,
-        "GDE": 10, "AVUV": 10, "QLD": 10, "QQQM": qqqm_pct,
+        "RSSB": 10, "EDV": 7, "GDE": 8, "AVUV": 8,
+        "KMLM": 6, "CTA": 5, "RSSY": 6, "QLD": 10, "QQQM": qqqm_pct,
     }
     out = assess_structure_readiness(
         weights, market_state,
-        cash_equiv_weight_pct={"Green": 0, "Amber": 5, "Orange": 15, "Red": 20}[market_state],
+        cash_equiv_weight_pct={"Green": 10, "Amber": 16, "Orange": 28, "Red": 35}[market_state],
         holdings_reconciled=True, cash_reconciled=True,
         settlement_reconciled=True,
     )
     assert out["qqqm_transition_floor_pct"] == floor_pct
-    assert out["checks"]["qqqm_at_or_above_state_transition_floor"] is True
+    assert out["checks"]["growth_bucket_at_or_above_state_transition_floor"] is True
 
 
 def test_invalid_accounting_denominator_blocks_structure_ready():
@@ -222,7 +223,7 @@ def test_m0_evidence_is_separate_from_post_trade_structure_targets():
     )
     evidence = assess_m0_evidence_readiness(snap)
     assert evidence["ready_for_transition_plan"] is True
-    assert "cta_at_or_below_5pct" in evidence["structure_target_checks_deferred"]
+    assert "cta_within_destination_hard_cap" in evidence["structure_target_checks_deferred"]
     assert snap["structure_readiness"]["ready_now"] is False
 
 
@@ -319,9 +320,9 @@ def test_strategy_authority_fails_closed_until_every_live_flag_matches():
 
     live_snap = dict(snap, mode="adaptive_live", orders_enabled=True)
     live = resolve_strategy_authority(live_snap, almost)
-    assert live["production_policy_version"] == "adaptive_growth_v1"
+    assert live["production_policy_version"] == "adaptive_growth_v2"
     assert live["adaptive_live"] is True
-    assert "생산=adaptive_growth_v1" in strategy_authority_context(live_snap, almost)
+    assert "생산=adaptive_growth_v2" in strategy_authority_context(live_snap, almost)
 
 
 def test_missing_market_state_fails_instead_of_guessing_green():
@@ -345,7 +346,7 @@ def test_shadow_snapshot_and_m0_state_persist_atomically(temp_db):
 
     loaded = load_latest_strategy_policy_snapshot()
     state = load_strategy_migration_state()
-    assert loaded["policy_version"] == "adaptive_growth_v1"
+    assert loaded["policy_version"] == "adaptive_growth_v2"
     assert loaded["orders_enabled"] is False
     assert state["phase"] == "M0_DESIGN_SHADOW"
     assert state["momentum_ready"] == 0
@@ -363,7 +364,7 @@ def test_daily_shadow_write_preserves_separately_approved_migration_state(temp_d
             SET phase='M3_MOMENTUM_SHADOW', structure_ready_streak=2,
                 structure_ready=1, momentum_ready=1, execution_ready=1,
                 fully_live=1
-            WHERE policy_version='adaptive_growth_v1'
+            WHERE policy_version='adaptive_growth_v2'
         """)
     persist_strategy_shadow(snap)
 
@@ -389,7 +390,7 @@ def test_shadow_write_normalizes_legacy_evidence_without_losing_promotion(temp_d
     with temp_db.conn() as con:
         con.execute(
             "UPDATE strategy_migration_state SET evidence_json=? "
-            "WHERE policy_version='adaptive_growth_v1'",
+            "WHERE policy_version='adaptive_growth_v2'",
             ('{"ready_now": false, "failed_checks": ["stale"], '
              '"promotion_evidence": {"target_band_replay": true}}',),
         )
@@ -531,6 +532,6 @@ def test_health_reports_shadow_lock_and_readiness_without_crashing(temp_db, caps
     assert delta["FAIL"] == 0
     assert delta["OK"] >= 3
     assert delta["WARN"] == 2
-    assert "adaptive_growth_v1 그림자 주문 OFF" in output
+    assert "adaptive_growth_v2 그림자 주문 OFF" in output
     assert "STRUCTURE_READY 미충족" in output
     assert "M1 전환안 입력 미충족" in output

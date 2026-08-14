@@ -25,7 +25,7 @@ def _load_console() -> dict:
 
 inject_console_css()
 st.title("💼 포트폴리오")
-st.caption("실제 보유를 영구 코어·상태 가변부·위성·구체제 잔여와 자산별 밴드로 봅니다.")
+st.caption("실제 보유를 영구 코어·가변 성장·현금 탄약으로 보고, 위성은 QQQM 성장 버킷 안에서 차감합니다.")
 
 try:
     console = _load_console()
@@ -64,7 +64,7 @@ with tab_structure:
     st.subheader("실제 보유 구조")
     st.caption("막대는 현재 보유 합계입니다. 목표는 장기 전환 목적지이며 승격 전 주문 기준이 아닙니다.")
     core_rows = [row for row in band_rows if row["block"] == "영구 코어"]
-    variable_rows = [row for row in band_rows if row["block"] == "상태 가변부"]
+    variable_rows = [row for row in band_rows if row["block"] == "가변 성장"]
     col_core, col_variable = st.columns(2)
     with col_core:
         st.markdown("#### 영구 코어")
@@ -87,13 +87,16 @@ with tab_structure:
                           legend={"orientation": "h", "y": 1.12})
         st.plotly_chart(fig, width="stretch")
     with col_variable:
-        st.markdown(f"#### 상태 가변부 · {console['market_context']['market_state']}")
+        st.markdown(f"#### 가변 성장·현금 · {console['market_context']['market_state']}")
         readiness = console["policy_snapshot"].get("structure_readiness") or {}
         fig = go.Figure(go.Bar(
             y=["현재 실제"], orientation="h",
             x=[sum(float(row.get("current_pct") or 0) for row in variable_rows)],
             marker_color="#315b8a", text=[
-                " · ".join(f"{row['ticker']} {format_percent_label(row.get('current_pct'))}" for row in variable_rows)
+                " · ".join(
+                    f"{row.get('display_label') or row['ticker']} {format_percent_label(row.get('current_pct'))}"
+                    for row in variable_rows
+                )
             ], textposition="inside", name="위험자산",
         ))
         cash = float(readiness.get("cash_equiv_weight_pct") or 0)
@@ -101,7 +104,7 @@ with tab_structure:
                     text=[f"현금성 {format_percent_label(cash)}" if cash >= 2 else ""],
                     textposition="inside", name="현금성")
         fig.update_layout(barmode="stack", height=190, margin={"l": 10, "r": 20, "t": 20, "b": 35},
-                          xaxis={"title": "비중(%)", "range": [0, 40]},
+                          xaxis={"title": "비중(%)", "range": [0, 55]},
                           legend={"orientation": "h", "y": 1.25})
         st.plotly_chart(fig, width="stretch")
         st.caption("상태별 목표 조합과 전술 제한은 전략·전술 화면에서 확인합니다.")
@@ -184,7 +187,7 @@ with tab_cash:
 with tab_transition:
     transition = portfolio.get("transition") or {}
     funding = transition.get("funding") or {}
-    st.info("장기 목적지는 adaptive_growth_v1입니다. 현재 전환 정보는 검토용이며 주문이 아닙니다.")
+    st.info("장기 목적지는 adaptive_growth_v2입니다. 현재 전환 정보는 검토용이며 주문이 아닙니다.")
     tr = st.columns(4)
     tr[0].metric("상태", transition.get("state") or "—")
     tr[1].metric("자금", funding.get("state") or "—")

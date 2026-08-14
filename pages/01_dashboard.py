@@ -1140,7 +1140,7 @@ try:
         st.info(
             "🧪 **전략 권한 분리** — 생산 "
             f"`{_authority.get('production_policy_version', 'legacy_v5')}` · 후보 "
-            f"`{_shadow_policy.get('policy_version', 'adaptive_growth_v1')}` "
+            f"`{_shadow_policy.get('policy_version', 'adaptive_growth_v2')}` "
             f"`{(_shadow_state or {}).get('phase', _shadow_policy.get('migration_phase'))}` · "
             f"주문 **{'ON' if _shadow_policy.get('orders_enabled') else 'OFF'}** · "
             f"기준일 {_shadow_policy.get('as_of_date', '—')}\n\n"
@@ -1152,7 +1152,7 @@ try:
         )
     else:
         st.warning(
-            "🧪 adaptive_growth_v1 M0 스냅샷이 아직 없습니다. "
+            "🧪 adaptive_growth_v2 M0 스냅샷이 아직 없습니다. "
             "생산은 legacy_v5로 계속 동작하며 새 정책 주문은 비활성입니다."
         )
 except Exception as _shadow_exc:

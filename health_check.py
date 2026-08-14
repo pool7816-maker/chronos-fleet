@@ -1246,6 +1246,8 @@ def check_local_script_safety():
 def check_strategy_policy_health(db_path: str | None):
     """생산/그림자 정책 권한 분리와 M0 원장 최신성을 점검한다."""
     _section("전략 정책 M0")
+    from config import ADAPTIVE_GROWTH_POLICY
+    policy_version = str(ADAPTIVE_GROWTH_POLICY["policy_version"])
     if not db_path or not os.path.exists(db_path):
         _warn("DB 경로가 없어 전략 정책 상태를 확인하지 못했습니다")
         return
@@ -1262,21 +1264,21 @@ def check_strategy_policy_health(db_path: str | None):
                 return
             snap_row = con.execute("""
                 SELECT as_of_date, policy_json FROM strategy_policy_snapshot
-                WHERE policy_version='adaptive_growth_v1'
+                WHERE policy_version=?
                 ORDER BY as_of_date DESC LIMIT 1
-            """).fetchone()
+            """, (policy_version,)).fetchone()
             state_row = con.execute("""
                 SELECT phase, structure_ready_streak, structure_ready,
                        momentum_ready, execution_ready, fully_live
                 FROM strategy_migration_state
-                WHERE policy_version='adaptive_growth_v1'
-            """).fetchone()
+                WHERE policy_version=?
+            """, (policy_version,)).fetchone()
     except sqlite3.Error as exc:
         _warn(f"전략 정책 원장 조회 실패: {exc}")
         return
 
     if not snap_row:
-        _warn("adaptive_growth_v1 그림자 스냅샷이 아직 없습니다")
+        _warn(f"{policy_version} 그림자 스냅샷이 아직 없습니다")
         return
     try:
         snapshot = json.loads(snap_row[1])
@@ -1300,14 +1302,14 @@ def check_strategy_policy_health(db_path: str | None):
     fully_live = state_row[5] if state_row else 0
     if fully_live:
         if mode == "adaptive_live" and orders_enabled is True:
-            _ok("adaptive_growth_v1 FULLY_LIVE 권한 일치")
+            _ok(f"{policy_version} FULLY_LIVE 권한 일치")
         else:
             _fail(
                 f"FULLY_LIVE 상태/정책 권한 불일치: mode={mode}, "
                 f"orders_enabled={orders_enabled}"
             )
     elif mode == "adaptive_shadow" and orders_enabled is False and not orders:
-        _ok("생산 legacy_v5 / adaptive_growth_v1 그림자 주문 OFF")
+        _ok(f"생산 legacy_v5 / {policy_version} 그림자 주문 OFF")
     else:
         _fail(
             f"그림자 권한 불변식 위반: mode={mode}, "
@@ -1336,7 +1338,7 @@ def check_strategy_policy_health(db_path: str | None):
             )
 
     if not state_row:
-        _warn("adaptive_growth_v1 마이그레이션 상태 행이 없습니다")
+        _warn(f"{policy_version} 마이그레이션 상태 행이 없습니다")
         return
     phase, streak, structure, momentum, execution, fully_live = state_row
     if str(phase).startswith("M0") and any((momentum, execution, fully_live)):

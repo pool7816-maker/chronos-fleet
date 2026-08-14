@@ -3016,7 +3016,7 @@ def save_smart_split_log(date_str: str, base: dict, preview: dict) -> None:
 
 
 # ──────────────────────────────────────────────
-# Phase 38 — adaptive_growth_v1 그림자 정책 원장
+# Phase 57 — adaptive_growth_v2 그림자 정책 원장
 # ──────────────────────────────────────────────
 
 def persist_strategy_shadow(snapshot: dict) -> bool:
@@ -3109,9 +3109,12 @@ def persist_strategy_shadow(snapshot: dict) -> bool:
 
 
 def load_latest_strategy_policy_snapshot(
-    policy_version: str = "adaptive_growth_v1",
+    policy_version: str | None = None,
 ) -> dict | None:
     """가장 최근 그림자 정책 스냅샷을 읽는다."""
+    if policy_version is None:
+        from config import ADAPTIVE_GROWTH_POLICY
+        policy_version = str(ADAPTIVE_GROWTH_POLICY["policy_version"])
     with db_session(write=False) as con:
         row = con.execute("""
             SELECT policy_json FROM strategy_policy_snapshot
@@ -3126,7 +3129,7 @@ def load_latest_strategy_policy_snapshot(
 
 
 def load_adaptive_hard_cap_streaks(
-    policy_version: str = "adaptive_growth_v1",
+    policy_version: str | None = None,
     *,
     completed_months: int = 24,
 ) -> dict[str, int]:
@@ -3135,6 +3138,9 @@ def load_adaptive_hard_cap_streaks(
     현재 진행 중인 달은 월말 지속성에 포함하지 않는다. 일별 정책 행을 추가
     저장하거나 schema를 바꾸지 않는 읽기 전용 파생값이다.
     """
+    if policy_version is None:
+        from config import ADAPTIVE_GROWTH_POLICY
+        policy_version = str(ADAPTIVE_GROWTH_POLICY["policy_version"])
     current_month = _now_kst()[:7]
     with db_session(write=False) as con:
         rows = con.execute("""
@@ -3182,9 +3188,12 @@ def load_adaptive_hard_cap_streaks(
 
 
 def load_strategy_migration_state(
-    policy_version: str = "adaptive_growth_v1",
+    policy_version: str | None = None,
 ) -> dict | None:
     """현재 정책 마이그레이션 상태를 읽는다."""
+    if policy_version is None:
+        from config import ADAPTIVE_GROWTH_POLICY
+        policy_version = str(ADAPTIVE_GROWTH_POLICY["policy_version"])
     with db_session(write=False) as con:
         row = con.execute("""
             SELECT policy_version, phase, structure_ready_streak,

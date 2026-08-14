@@ -87,7 +87,7 @@ def test_parse_paired_rebalance_with_target_and_conditional_exit():
     assert comparison["comparison_destination_ticker"] == "QQQM"
 
 
-def test_paired_rebalance_respects_target_and_flags_transition_conflict():
+def test_paired_rebalance_respects_target_and_reviews_core_cta():
     ctx = _context(
         market_state="Green",
         market_values={
@@ -100,13 +100,13 @@ def test_paired_rebalance_respects_target_and_flags_transition_conflict():
         destination_ticker="CTA", conditional_exit=True,
         cost_overrides=_costs(),
     )
-    assert out["state"] == "REVIEW_REQUIRED_TRANSITION_CONFLICT"
+    assert out["state"] == "REVIEW_REQUIRED"
     assert [leg["action"] for leg in out["orders"]] == ["SELL", "BUY"]
     assert all(isinstance(leg["quantity"], int) for leg in out["orders"])
     assert out["source_weight_after_pct"] <= 25.0
     assert out["destination_weight_after_pct"] > out["destination_weight_before_pct"]
     assert out["estimated_three_leg_commission_usd"] > out["immediate_commission_usd"]
-    assert out["policy_assessment"]["overall_transition_alignment"] == "DIVERGENT"
+    assert out["policy_assessment"]["overall_transition_alignment"] == "REVIEW"
     assert out["executable"] is False
 
 

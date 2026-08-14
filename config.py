@@ -232,7 +232,7 @@ PORTFOLIO_TICKERS = [
 ]
 
 # ──────────────────────────────────────────────
-# Phase 38 — adaptive_growth_v1 정책 후보 (M0 그림자 전용)
+# Phase 57 — adaptive_growth_v2 정책 후보 (M0 그림자 전용)
 # ──────────────────────────────────────────────
 # 중요: PORTFOLIO_TICKERS는 현재 생산 정책(legacy_v5)의 SSOT다. 아래 정책은
 # 독립 policy adapter에서만 소비하며 승격 관문 전에는 생산 주문/밴드를 바꾸지 않는다.
@@ -255,75 +255,107 @@ CASH_RECONCILIATION_POLICY = {
 }
 
 ADAPTIVE_GROWTH_POLICY = {
-    "policy_version": "adaptive_growth_v1",
+    "policy_version": "adaptive_growth_v2",
     "mode": "adaptive_shadow",
     "migration_phase": "M0_DESIGN_SHADOW",
     "orders_enabled": False,
-    "source_sha256": (
-        "228614281C0E3BADA773CC06BF91A177A40F14EC108F50DAB03A47DE3E0E7CD7"
-    ),
+    # docs/INVESTMENT_METHODOLOGY_ADAPTIVE_GROWTH_V2.md의 UTF-8/LF 정규화 SHA-256.
+    # 문서 확정 뒤 테스트가 실제 해시와 대조한다.
+    "source_sha256": "0B643AB92791A0BBE0B1E9A7AA02EDE8D68C118DC8C86DCAC98E234746410C6C",
     "permanent_core": {
-        "RSSB": {"target": 0.15, "soft_min": 0.11, "soft_max": 0.19,
-                 "hard_floor": 0.10, "hard_cap": 0.20},
-        "EDV":  {"target": 0.075, "soft_min": 0.055, "soft_max": 0.095,
-                 "hard_floor": 0.05, "hard_cap": 0.105},
-        "KMLM": {"target": 0.075, "soft_min": 0.055, "soft_max": 0.095,
-                 "hard_floor": 0.05, "hard_cap": 0.105},
-        "RSSY": {"target": 0.10, "soft_min": 0.07, "soft_max": 0.13,
-                 "hard_floor": 0.05, "hard_cap": 0.14},
-        "GDE":  {"target": 0.10, "soft_min": 0.07, "soft_max": 0.13,
-                 "hard_floor": 0.05, "hard_cap": 0.14},
-        "AVUV": {"target": 0.10, "soft_min": 0.07, "soft_max": 0.13,
-                 "hard_floor": 0.05, "hard_cap": 0.14},
+        "RSSB": {"target": 0.10, "soft_min": 0.08, "soft_max": 0.12,
+                 "hard_floor": 0.07, "hard_cap": 0.14},
+        "EDV":  {"target": 0.07, "soft_min": 0.055, "soft_max": 0.085,
+                 "hard_floor": 0.05, "hard_cap": 0.10},
+        "GDE":  {"target": 0.08, "soft_min": 0.06, "soft_max": 0.10,
+                 "hard_floor": 0.05, "hard_cap": 0.12},
+        "AVUV": {"target": 0.08, "soft_min": 0.06, "soft_max": 0.10,
+                 "hard_floor": 0.05, "hard_cap": 0.12},
+        "KMLM": {"target": 0.06, "soft_min": 0.045, "soft_max": 0.075,
+                 "hard_floor": 0.04, "hard_cap": 0.09},
+        # CTA는 상관구조 검증이 더 필요한 분산 축이다. 목표는 두되 강제 복원
+        # 플로어는 두지 않아 전환 중 신규매수를 요구하지 않는다.
+        "CTA":  {"target": 0.05, "soft_min": 0.03, "soft_max": 0.07,
+                 "hard_floor": 0.00, "hard_cap": 0.08,
+                 "research_required": True},
+        "RSSY": {"target": 0.06, "soft_min": 0.045, "soft_max": 0.075,
+                 "hard_floor": 0.04, "hard_cap": 0.09},
     },
     "growth_by_state": {
         "Green": {
-            "QLD": {"target": 0.25, "soft_min": 0.20, "soft_max": 0.30,
-                    "hard_floor": 0.15, "hard_cap": 0.35},
-            "QQQM": {"target": 0.10, "soft_min": 0.07, "soft_max": 0.13,
-                     "hard_floor": 0.05, "hard_cap": 0.15},
-            "CASH_EQUIV": {"target": 0.00},
+            "QLD": {"target": 0.29, "soft_min": 0.25, "soft_max": 0.31,
+                    "hard_floor": 0.20, "hard_cap": 0.33},
+            # QQQM 자체 밴드가 아니라 QQQM+위성의 통합 성장 버킷 밴드다.
+            "QQQM": {"target": 0.11, "soft_min": 0.08, "soft_max": 0.14,
+                     "hard_floor": 0.05, "hard_cap": 0.17,
+                     "includes_satellites": True},
+            "CASH_EQUIV": {"target": 0.10, "soft_min": 0.08,
+                           "soft_max": 0.12},
         },
         "Amber": {
-            "QLD": {"target": 0.20, "soft_min": 0.15, "soft_max": 0.23,
-                    "hard_floor": 0.125, "hard_cap": 0.275},
-            "QQQM": {"target": 0.10, "soft_min": 0.07, "soft_max": 0.13,
-                     "hard_floor": 0.05, "hard_cap": 0.15},
-            "CASH_EQUIV": {"target": 0.05},
+            "QLD": {"target": 0.23, "soft_min": 0.19, "soft_max": 0.25,
+                    "hard_floor": 0.15, "hard_cap": 0.28},
+            "QQQM": {"target": 0.11, "soft_min": 0.08, "soft_max": 0.14,
+                     "hard_floor": 0.05, "hard_cap": 0.16,
+                     "includes_satellites": True},
+            "CASH_EQUIV": {"target": 0.16, "soft_min": 0.13,
+                           "soft_max": 0.19},
         },
         "Orange": {
-            "QLD": {"target": 0.125, "soft_min": 0.10, "soft_max": 0.15,
-                    "hard_floor": 0.075, "hard_cap": 0.175},
-            "QQQM": {"target": 0.075, "soft_min": 0.05, "soft_max": 0.10,
-                     "hard_floor": 0.00, "hard_cap": 0.125},
-            "CASH_EQUIV": {"target": 0.15},
+            "QLD": {"target": 0.15, "soft_min": 0.12, "soft_max": 0.17,
+                    "hard_floor": 0.08, "hard_cap": 0.20},
+            "QQQM": {"target": 0.07, "soft_min": 0.04, "soft_max": 0.10,
+                     "hard_floor": 0.00, "hard_cap": 0.12,
+                     "includes_satellites": True},
+            "CASH_EQUIV": {"target": 0.28, "soft_min": 0.24,
+                           "soft_max": 0.32},
         },
         "Red": {
-            "QLD": {"target": 0.10, "soft_min": 0.05, "soft_max": 0.125,
+            "QLD": {"target": 0.10, "soft_min": 0.05, "soft_max": 0.12,
                     "hard_floor": 0.05, "hard_cap": 0.15},
-            "QQQM": {"target": 0.05, "soft_min": 0.00, "soft_max": 0.075,
-                     "hard_floor": 0.00, "hard_cap": 0.10},
+            "QQQM": {"target": 0.05, "soft_min": 0.00, "soft_max": 0.08,
+                     "hard_floor": 0.00, "hard_cap": 0.10,
+                     "includes_satellites": True},
             # 사전배치 목표이며 딥바이 집행 뒤 유지해야 하는 hard floor가 아니다.
-            "CASH_EQUIV": {"target": 0.20, "preposition_only": True},
+            "CASH_EQUIV": {"target": 0.35, "preposition_only": True},
         },
     },
     "dynamic_caps": {
         "bubble_qld": {
-            "정상": 0.35,
-            "주의": 0.325,
-            "위험": 0.30,
-            "거품정점": 0.275,
+            "정상": 0.33,
+            "주의": 0.30,
+            "위험": 0.27,
+            "거품정점": 0.24,
         },
         "quadrant": {
-            "Reflation": {"KMLM": 0.125, "GDE": 0.17},
-            "Stagflation": {"KMLM": 0.125, "GDE": 0.17},
-            "Deflation": {"EDV": 0.125},
+            "Reflation": {"KMLM": 0.09, "GDE": 0.12},
+            "Stagflation": {"KMLM": 0.09, "GDE": 0.12},
+            "Deflation": {"EDV": 0.10},
+        },
+        "inflation_group_cap": 0.19,
+    },
+    "satellite": {
+        "included_in_growth_bucket": True,
+        "default_name_cap": 0.02,
+        "same_theme_cap": 0.04,
+        "total_cap_by_state": {
+            "Green": 0.06, "Amber": 0.04, "Orange": 0.02, "Red": 0.02,
+        },
+        "new_buys_by_state": {
+            "Green": True, "Amber": True, "Orange": True, "Red": False,
         },
     },
-    "satellite": {"total_cap": 0.05, "default_name_cap": 0.02},
     "legacy_sleeve": {
-        "CTA": {"new_buys": False, "max_during_transition": 0.05},
         "QUAL": {"production_target": 0.00, "new_buys": False},
+    },
+    "tactical_overrides": {
+        "cutloss_qld_caps": {"cutloss_1": 0.25, "cutloss_2": 0.15},
+        "hourglass_qld_cap": 0.10,
+        "vix_move_reduce_fraction": 0.50,
+        "inflation_group": ("KMLM", "GDE"),
+        "reverse_vix_max_sale_fraction_of_position": 0.15,
+        "skew": {"contribution_cash_fraction": 0.50,
+                 "block_qld_buys": True, "sma20_tightening": False},
     },
     "cash_equiv": {
         "components": ("SGOV", "USD_CASH", "KRW_CASH"),
@@ -350,25 +382,27 @@ ADAPTIVE_GROWTH_POLICY = {
     },
 }
 
-# adaptive_growth_v1 실행 엔진 권한. 그림자 계산은 허용하지만 실제 생산 주문
+# adaptive_growth_v2 실행 엔진 권한. 그림자 계산은 허용하지만 실제 생산 주문
 # 라우팅은 replay·증거·사용자 승격을 마치기 전까지 별도 잠금한다. DB의 phase나
 # snapshot 플래그만 바꿔 이 잠금을 우회할 수 없다.
 ADAPTIVE_RUNTIME_POLICY = {
     "shadow_engine_enabled": True,
     "live_execution_enabled": False,
-    "planner_version": "adaptive_shadow_v1",
+    "planner_version": "adaptive_shadow_v2",
     "legacy_fallback_when_selected": False,
     "factor_rotation_enabled": False,
     "deep_buy": {
-        # 구전략의 40/60 교전 체급을 유지하되 1배수 선발대 비히클을 QQQM으로
-        # 명시한다. 실제 수량은 여전히 데이터·현금·승인 게이트를 통과해야 한다.
+        # 최초 교전 탄약을 고정 분모로 삼아 QQQM 40% → QLD 30% → QLD 30%로
+        # 나눈다. 실제 수량은 데이터·현금·승인 게이트를 통과해야 한다.
         "scout_ticker": "QQQM",
         "main_ticker": "QLD",
-        # MDD 교전은 상태별 정상 적립을 덮어쓰는 별도 전술이다. MDD가 Red를
-        # 만든 경우에도 스스로 비활성화되지 않도록 상태와 무관한 40% 선발대로 둔다.
         "scout_fraction": 0.40,
-        "main_fraction_after_confirmation": 0.60,
+        "main1_fraction_after_sma20": 0.30,
+        "main2_fraction_after_sma60": 0.30,
         "level3_immediate_all_in": False,
+        # Red의 평시/사전배치 밴드와 교전 뒤 허용 상한은 의도적으로 분리한다.
+        "engaged_wartime_caps": {"QLD": 0.32, "QQQM": 0.20},
+        "initial_capital_denominator_fixed": True,
     },
     "hard_cap_persistence": {
         "month_end_streak": 2,

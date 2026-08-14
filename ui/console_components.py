@@ -75,7 +75,7 @@ def render_authority_strip(snapshot: Mapping) -> None:
     migration = snapshot.get("migration_state") or {}
     execution = snapshot.get("execution") or {}
     production = escape(str(authority.get("production_policy_version") or "—"))
-    candidate = escape(str(authority.get("candidate_policy_version") or "adaptive_growth_v1"))
+    candidate = escape(str(authority.get("candidate_policy_version") or "adaptive_growth_v2"))
     phase = escape(str(migration.get("phase") or authority.get("phase") or "—"))
     exec_state = escape(str(execution.get("state") or "—"))
     order_text = "ON" if authority.get("orders_enabled") else "OFF"
@@ -208,7 +208,7 @@ def render_band_rail(row: Mapping) -> None:
     current_pos = model["positions"]["current_pct"] or 0.0
     target_pos = model["positions"]["target_pct"] or 0.0
     status = row.get("status") or {}
-    ticker = escape(str(row.get("ticker")))
+    ticker = escape(str(row.get("display_label") or row.get("ticker")))
     target = model["values"]["target_pct"]
     current_value = finite_or_none(row.get("current_value_usd"))
     value_label = (

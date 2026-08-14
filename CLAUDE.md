@@ -4,7 +4,7 @@
 - Python/Streamlit 1.55 기반 투자 포트폴리오 관리 시스템
 - 구현 상태·운용 인수인계: 저장소 `chronos_handover_v2026.08.02.md`
 - 신전략 투자 논리·전략·전술 상세 정본:
-  `docs/INVESTMENT_METHODOLOGY_ADAPTIVE_GROWTH_V1.md`
+  `docs/INVESTMENT_METHODOLOGY_ADAPTIVE_GROWTH_V2.md`
 - DB (공용): `G:\내 드라이브\chronos-fleet-db\chronos.db`
 
 ## 실행 환경
@@ -139,6 +139,10 @@
 - Phase 50 — ASK `PAIRED_REBALANCE` 다중 매매 해석, 목표비중 정수 매도·매도금
   정수 매수·수수료·FIFO 세금·사후비중·생산/목적지 정렬 계산. 당시 자동 복구는
   Phase 52에서 제거. 자동 주문·API fallback·adaptive 권한 변경 없음 (2026-08-11)
+- Phase 57 — `adaptive_growth_v2` 목적지 재설계: 영구 코어 50%, Green QLD 29%,
+  QQQM+위성 통합 성장 버킷 11%, 현금 10%, 상태별 50% 가변부, 위성 상태 상한,
+  CTA Hard Floor 0%, 딥바이 40·30·30과 교전 상한을 그림자 엔진·UI·ASK에 동기화.
+  생산 `legacy_v5`와 주문 권한은 변경하지 않음 (2026-08-15)
 - Phase 49 — `adaptive_growth_v1` 결정론적 그림자 실행 엔진: 상태·4분면 밴드,
   신규자금, Hard Cap 지속성·매도금, 위성 2/5%, QQQM→QLD MDD 사다리, 모멘텀
   증거 관문, ASK 질문별 목적지 모의판정과 위험헌법 의미 모드. 실제 주문은
@@ -240,7 +244,7 @@ docs(v2026.08.02): 인수인계 연속성 색인과 복구 봉인 추가
 
 - `config.py` — 현행·목적지 정책 버전, 비중·밴드, 임계·운영 상수
 - `analyzers/policy_adapter.py` / `analyzers/strategy_transition.py` —
-  `adaptive_growth_v1` 읽기 모델과 M0→M1→M2 전환 제어
+  `adaptive_growth_v2` 읽기 모델과 M0→M1→M2 전환 제어
 - `analyzers/regime.py` — 생산 레짐 판정과 행동 생성
 - `analyzers/operations_console.py` — 현재 생산과 장기 목적지를 합성한 운용 읽기 모델
 - `analyzers/tactic_registry.py` — 17개 전술 설명 단일 정본
@@ -253,7 +257,7 @@ docs(v2026.08.02): 인수인계 연속성 색인과 복구 봉인 추가
 
 정확한 변경 영향표는 `chronos_handover_v2026.08.02.md` §10.6을 따른다.
 전략·전술·ASK 의미를 바꾸는 작업은
-`docs/INVESTMENT_METHODOLOGY_ADAPTIVE_GROWTH_V1.md`와 AI용
+`docs/INVESTMENT_METHODOLOGY_ADAPTIVE_GROWTH_V2.md`와 AI용
 `docs/METHODOLOGY_DIGEST.md`의 정합도 함께 확인한다.
 
 ## 자산·정책 변경 계약
@@ -262,7 +266,7 @@ docs(v2026.08.02): 인수인계 연속성 색인과 복구 봉인 추가
 코어 또는 상태 가변부의 정식 편입·교체는 한 줄짜리 티커 등록이 아니다. 반드시
 다음을 함께 검토한다.
 
-1. `legacy_v5` 실제 생산과 `adaptive_growth_v1` 장기 목적지 중 어느 정책을 바꾸는지
+1. `legacy_v5` 실제 생산과 `adaptive_growth_v2` 장기 목적지 중 어느 정책을 바꾸는지
 2. 정책 버전, 목표·soft/hard 밴드, 합계와 상하한
 3. 역할 분류(영구/가변/위성/구체제)와 전환 단계
 4. 전략·포트폴리오 UI, ASK, 집행 가능성, 정책 스냅샷 소비처

@@ -26,7 +26,7 @@ from analyzers.adaptive_engine import (
 
 CORE_TICKERS = tuple(ADAPTIVE_GROWTH_POLICY["permanent_core"])
 VARIABLE_TICKERS = ("QLD", "QQQM")
-LEGACY_TICKERS = ("CTA", "QUAL")
+LEGACY_TICKERS = ("QUAL",)
 NON_SATELLITE = set(CORE_TICKERS) | set(VARIABLE_TICKERS) | {
     "SGOV", "CASH", "CASH_EQUIV", *LEGACY_TICKERS,
 }
@@ -130,6 +130,13 @@ def _asset_band_rows(policy_snapshot: Mapping | None) -> list[dict]:
     weights = accounting.get("weights_pct") or {}
     accounting_valid = bool(accounting.get("valid"))
     readiness = snap.get("structure_readiness") or {}
+    satellite_weight = finite_or_none(readiness.get("satellite_weight_pct"))
+    if satellite_weight is None:
+        satellite_weight = sum(
+            float(finite_or_none(value) or 0.0)
+            for ticker, value in weights.items()
+            if str(ticker).upper() not in NON_SATELLITE
+        )
     qld_effective = finite_or_none((snap.get("qld_effective_cap") or {}).get("cap"))
     qld_effective_pct = qld_effective * 100.0 if qld_effective is not None else None
     rows = []
@@ -139,7 +146,13 @@ def _asset_band_rows(policy_snapshot: Mapping | None) -> list[dict]:
             finite_or_none(readiness.get("cash_equiv_weight_pct"))
             if ticker == "CASH_EQUIV"
             else (
-                finite_or_none(weights.get(ticker))
+                (
+                    finite_or_none(readiness.get("growth_bucket_weight_pct"))
+                    if finite_or_none(readiness.get("growth_bucket_weight_pct")) is not None
+                    else float(finite_or_none(weights.get("QQQM")) or 0.0)
+                    + float(satellite_weight or 0.0)
+                )
+                if ticker == "QQQM" else finite_or_none(weights.get(ticker))
                 if ticker in weights else (0.0 if accounting_valid else None)
             )
         )
@@ -147,7 +160,11 @@ def _asset_band_rows(policy_snapshot: Mapping | None) -> list[dict]:
         verdict = band_position(current, band, effective_hard_cap_pct=effective)
         rows.append({
             "ticker": ticker,
-            "block": "영구 코어" if ticker in CORE_TICKERS else "상태 가변부",
+            "display_label": "QQQM + 위성" if ticker == "QQQM" else ticker,
+            "block": (
+                "영구 코어" if ticker in CORE_TICKERS else
+                "현금·탄약" if ticker == "CASH_EQUIV" else "가변 성장"
+            ),
             "current_pct": current,
             "current_value_usd": (
                 finite_or_none(accounting.get("cash_equiv_value_usd"))
@@ -190,15 +207,31 @@ def _structure_blocks(policy_snapshot: Mapping | None) -> list[dict]:
     readiness = snap.get("structure_readiness") or {}
     cash_equiv = float(finite_or_none(readiness.get("cash_equiv_weight_pct")) or 0.0)
     core = sum(weights.get(ticker, 0.0) for ticker in CORE_TICKERS)
-    variable = sum(weights.get(ticker, 0.0) for ticker in VARIABLE_TICKERS) + cash_equiv
-    legacy = sum(weights.get(ticker, 0.0) for ticker in LEGACY_TICKERS)
+    qld = weights.get("QLD", 0.0)
+    legacy = weights.get("QUAL", 0.0)
     satellite = finite_or_none(readiness.get("satellite_weight_pct"))
     if satellite is None:
         satellite = sum(value for ticker, value in weights.items() if ticker not in NON_SATELLITE)
+    state = str(snap.get("market_state") or "Green")
+    state_bands = ADAPTIVE_GROWTH_POLICY["growth_by_state"].get(
+        state, ADAPTIVE_GROWTH_POLICY["growth_by_state"]["Green"])
+    growth_target = (
+        float(state_bands["QLD"]["target"])
+        + float(state_bands["QQQM"]["target"])
+    ) * 100.0
+    growth_bucket = weights.get("QQQM", 0.0) + float(satellite)
+    satellite_cap = float(
+        ADAPTIVE_GROWTH_POLICY["satellite"]["total_cap_by_state"].get(
+            state, ADAPTIVE_GROWTH_POLICY["satellite"]["total_cap_by_state"]["Green"]
+        )) * 100.0
     return [
-        {"id": "core", "label": "영구 코어", "current_pct": core, "target": "60%"},
-        {"id": "variable", "label": "상태 가변부", "current_pct": variable, "target": "35%"},
-        {"id": "satellite", "label": "위성", "current_pct": satellite, "target": "0~5%"},
+        {"id": "core", "label": "영구 코어", "current_pct": core, "target": "50%"},
+        {"id": "growth", "label": "가변 성장", "current_pct": qld + growth_bucket,
+         "target": f"{growth_target:.0f}%",
+         "satellite_included_pct": float(satellite),
+         "satellite_state_cap_pct": satellite_cap},
+        {"id": "cash", "label": "현금·탄약", "current_pct": cash_equiv,
+         "target": f"{float(state_bands['CASH_EQUIV']['target']) * 100:.0f}%"},
         {"id": "legacy", "label": "구체제 잔여", "current_pct": legacy, "target": "0%"},
     ]
 
@@ -489,6 +522,9 @@ def build_operations_snapshot(
             sma20_confirmed=int(r.get("qqq_sma20_days") or 0) >= 3,
             sma60_confirmed="추세 유지" in str(r.get("qqq_sma60_status") or ""),
             risk_buys_blocked=bool(adaptive_controls.get("block_all_risk_buys")),
+            blocked_buy_tickers=adaptive_controls.get("blocked_buy_tickers") or (),
+            contribution_park_fraction=float(
+                adaptive_controls.get("contribution_park_pct") or 0.0),
         )
     except Exception as exc:
         adaptive_shadow = {
@@ -537,11 +573,11 @@ def build_operations_snapshot(
                 "actions": actual_actions,
             },
             "destination": {
-                "policy_version": auth.get("candidate_policy_version", "adaptive_growth_v1"),
+                "policy_version": auth.get("candidate_policy_version", "adaptive_growth_v2"),
                 "authority": "PRODUCTION" if auth.get("adaptive_live") else "REVIEW_ONLY",
                 "market_state": market_state,
                 "bands": candidate_bands,
-                "long_term_direction": "adaptive_growth_v1을 최종 구조로 전환",
+                "long_term_direction": "adaptive_growth_v2를 최종 구조로 전환",
                 "shadow_decision": adaptive_shadow,
             },
             "conflict_count": sum(

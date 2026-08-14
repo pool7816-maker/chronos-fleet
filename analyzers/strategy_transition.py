@@ -1,4 +1,4 @@
-"""adaptive_growth_v1 단계 전환의 읽기 전용 제어 계층.
+"""adaptive_growth_v2 단계 전환의 읽기 전용 제어 계층.
 
 전환안과 ASK 권한을 한 곳에서 계산한다. 이 모듈은 주문을 만들거나 DB 상태를
 승격하지 않는다. 실제 매매와 생산 권한 변경은 별도 승인 절차의 책임이다.
@@ -58,8 +58,8 @@ def assess_m0_evidence_readiness(snapshot: Mapping | None) -> dict:
     }
 
 
-def _state_aware_qqqm_transition_floor(snapshot: Mapping) -> float:
-    """초기 8% 기준과 Orange/Red 상태 목표의 모순을 피하는 최소 전환선."""
+def _state_aware_growth_bucket_transition_floor(snapshot: Mapping) -> float:
+    """QQQM+위성 성장 버킷의 상태별 최소 전환선."""
     band = ((snapshot.get("bands") or {}).get("QQQM") or {})
     target = finite_or_none(band.get("target"))
     return min(0.08, max(0.0, float(target or 0.0)))
@@ -120,19 +120,30 @@ def build_structure_transition_plan(
             "reason": reason,
         })
 
-    qqqm_floor = _state_aware_qqqm_transition_floor(snap)
+    growth_bucket_floor = _state_aware_growth_bucket_transition_floor(snap)
     if weights and total:
         cta = weights.get("CTA", 0.0)
-        if cta > 0.05 + 1e-9:
-            add_action("CTA", "REVIEW_TRIM", 0.05, "Legacy Sleeve 전환 상한 5%")
+        cta_band = bands.get("CTA") or {}
+        cta_soft_max = finite_or_none(cta_band.get("soft_max")) or 0.07
+        cta_target = finite_or_none(cta_band.get("target")) or 0.05
+        if cta > cta_soft_max + 1e-9:
+            add_action("CTA", "REVIEW_TRIM", float(cta_target),
+                       "영구 코어 CTA Soft Max 초과분을 목표 5%로 축소 검토")
         qual = weights.get("QUAL", 0.0)
         if qual > 1e-9:
             add_action("QUAL", "REVIEW_EXIT", 0.0, "새 정책 생산 목표 0%")
 
-        if weights.get("QQQM", 0.0) < qqqm_floor - 1e-9:
+        strategic = set(ADAPTIVE_GROWTH_POLICY["permanent_core"])
+        strategic.update({"QLD", "QQQM", "SGOV", "QUAL", "CASH", "CASH_EQUIV",
+                          "USD_CASH", "KRW_CASH"})
+        satellite = sum(value for ticker, value in weights.items()
+                        if ticker not in strategic)
+        growth_bucket = weights.get("QQQM", 0.0) + satellite
+        if growth_bucket < growth_bucket_floor - 1e-9:
+            required_qqqm = max(0.0, growth_bucket_floor - satellite)
             add_action(
-                "QQQM", "REVIEW_RAISE", qqqm_floor,
-                "초기 8% 기준과 현재 상태 목표 중 낮은 값까지 구조 확보",
+                "QQQM", "REVIEW_RAISE", required_qqqm,
+                "QQQM+위성 통합 성장 버킷을 상태별 최소 전환선까지 확보",
             )
 
         for ticker in ADAPTIVE_GROWTH_POLICY["permanent_core"]:
@@ -214,7 +225,10 @@ def build_structure_transition_plan(
         "evidence_readiness": evidence,
         "actions": actions,
         "action_count": len(actions),
-        "qqqm_transition_floor_pct": round(qqqm_floor * 100.0, 4),
+        "growth_bucket_transition_floor_pct": round(
+            growth_bucket_floor * 100.0, 4),
+        # 구형 소비자 호환 필드. 의미는 v2부터 QQQM 단독이 아니라 통합 버킷이다.
+        "qqqm_transition_floor_pct": round(growth_bucket_floor * 100.0, 4),
         "missing_inputs": evidence["failed_checks"],
         "user_inputs": {
             "as_of_date": constraints.get("as_of_date"),

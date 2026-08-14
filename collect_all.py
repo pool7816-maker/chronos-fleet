@@ -1429,7 +1429,7 @@ def _collect_all_body(
                      reason="dependency_failed: indicators/portfolio_etf/snapshot/aux")
             _regime_stage = None
 
-        # ── Phase 38 adaptive_growth_v1 M0 그림자 정책 ────────────
+        # ── Phase 57 adaptive_growth_v2 M0 그림자 정책 ────────────
         # 기존 레짐 저장이 성공한 경우에만 독립 policy adapter 결과를 기록한다.
         # 이 단계는 관찰용이며 실제 주문/현재 PORTFOLIO_TICKERS를 변경하지 않는다.
         def _do_strategy_policy_snapshot():

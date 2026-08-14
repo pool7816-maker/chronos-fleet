@@ -55,7 +55,12 @@ from analyzers.execution_planner import (
 from analyzers.execution_lineage import finalize_execution_plan as _finalize_execution_plan
 from analyzers.trade_session import resolve_trade_session as _resolve_trade_session
 from analyzers.user_constraints import load_effective_user_constraints as _load_user_constraints
-from config import ORDER_PLANNER as _ORDER_PLANNER
+from config import (
+    ADAPTIVE_GROWTH_POLICY as _ADAPTIVE_GROWTH_POLICY,
+    ORDER_PLANNER as _ORDER_PLANNER,
+)
+
+_ADAPTIVE_POLICY_VERSION = str(_ADAPTIVE_GROWTH_POLICY["policy_version"])
 from advisor.context_builder import (
     build_live_decision_packet as _build_live_decision_packet,
 )
@@ -181,14 +186,14 @@ try:
     _visible_authority = _visible_strategy["authority"]
     if _visible_authority.get("adaptive_live"):
         st.success(
-            "AI 답변 권위: adaptive_growth_v1이 생산 정책이며 활성화 계약과 주문 권한이 "
+            f"AI 답변 권위: {_ADAPTIVE_POLICY_VERSION}이 생산 정책이며 활성화 계약과 주문 권한이 "
             "모두 충족된 상태입니다."
         )
     else:
         _visible_plan = _visible_strategy.get("plan") or {}
         st.info(
             "AI 답변 권위: 실제 매매 판단은 현재 생산 정책 `legacy_v5`를 따릅니다. "
-            "장기 목적지는 `adaptive_growth_v1`이며, AI는 현재 판단과 전환 방향을 나눠 답합니다. "
+            f"장기 목적지는 `{_ADAPTIVE_POLICY_VERSION}`이며, AI는 현재 판단과 전환 방향을 나눠 답합니다. "
             "후보 전략은 승격 전 주문으로 제시하지 않습니다. "
             f"전환안 상태: `{_visible_plan.get('state') or 'REVIEW_ONLY'}`."
         )
@@ -322,7 +327,7 @@ def _build_system_context() -> str:
                 f"structure_ready={_readiness.get('ready_now')} "
                 f"failed={_readiness.get('failed_checks') or []} | "
                 f"전환 missing={_plan.get('missing_inputs') or []} | "
-                "장기 목적지=adaptive_growth_v1 | 후보가 생산 권한을 얻기 전에는 "
+                f"장기 목적지={_ADAPTIVE_POLICY_VERSION} | 후보가 생산 권한을 얻기 전에는 "
                 "검토 수치이며 현재 주문 지시가 아님 | 답변은 현재 실제 판단/새 전략 전환 방향/충돌로 분리"
             )
             _candidate_bands = _shadow.get("bands") or {}
@@ -344,7 +349,7 @@ def _build_system_context() -> str:
                 parts.append("[새 전략 전환 나침반 · 현재 주문 아님] " + " | ".join(_candidate_lines))
         else:
             parts.append(
-                "[전략 권한 분리] 생산=legacy_v5 | adaptive_growth_v1 M0 스냅샷 없음 | "
+                f"[전략 권한 분리] 생산=legacy_v5 | {_ADAPTIVE_POLICY_VERSION} M0 스냅샷 없음 | "
                 "후보 주문 권한 없음"
             )
     except Exception as _shadow_exc:
@@ -1006,16 +1011,16 @@ SYSTEM_PROMPT = """당신은 크로노스 함대 투자 시스템의 AI 참모�
 11. [v2026.08.01 정책 권한 라우팅] 질문마다 주입되는 [전략 권한] 블록이 현재
    생산 정책의 정본이다. production_policy_version이 legacy_v5이면 후보 정책의
    목표·밴드·CASH_EQUIV·CTA/QUAL 전환·적립 v2를 실제 주문 계산과 섞지 마라.
-   production_policy_version이 adaptive_growth_v1이고 adaptive_live=true,
+   production_policy_version이 adaptive_growth_v2이고 adaptive_live=true,
     orders_enabled=true인 경우에만 새 정책을 생산 권위로 사용하라. 전환안은 항상
     검토용이며 별도 사령관 승인 전에는 '현재 주문 지시 아님'이라고 표시하라.
-12. [v2026.08.02 두 시간축 답변] 장기 목적지는 adaptive_growth_v1이다. 후보가 아직
+12. [v2026.08.15 두 시간축 답변] 장기 목적지는 adaptive_growth_v2이다. 후보가 아직
     생산 권위가 아닐 때 매매·적립·자산배분 질문은 반드시 ① 현재 실제 판단
     (legacy_v5 + 데이터·보유·현금 게이트) ② 새 전략 전환 방향(후보 목표와 남은 관문,
     현재 주문 지시 아님) ③ 두 방향의 충돌과 다음 승인 단계 순서로 분리하라. 현행
     행동이 후보 목표와의 거리를 늘리면 이를 숨기지 말고 '전환 비정렬'로 경고하되,
     후보 목표를 현재 주문으로 바꾸지 마라. adaptive_live=true가 되면 같은 답변 구조의
-    현재 실제 판단을 adaptive_growth_v1 기준으로 자동 전환하라."""
+    현재 실제 판단을 adaptive_growth_v2 기준으로 자동 전환하라."""
 
 
 # 웹 검색(옵트인) 활성 시에만 SYSTEM_PROMPT 뒤에 덧붙이는 규율 — 일지 위계와

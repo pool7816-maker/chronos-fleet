@@ -227,7 +227,7 @@ venv\Scripts\python.exe -X utf8 handover_sync.py --check
 
 - `legacy_v5`가 생산인 동안 `config.py`의 `PORTFOLIO_TICKERS`가 실제 목표와
   밴드의 정본이다.
-- `adaptive_growth_v1`의 코어 변경은 `ADAPTIVE_GROWTH_POLICY`의 새 버전,
+- `adaptive_growth_v2`의 코어 변경은 `ADAPTIVE_GROWTH_POLICY`의 새 버전,
   replay·golden tests, 그림자 관찰, 전환 계획, 사용자 승인이 필요하다.
 - 한 정책만 바꾸면 UI·ASK·전환 정렬이 어긋나므로 “한 줄 수정으로 끝”으로
   취급하지 않는다.
@@ -263,8 +263,8 @@ venv\Scripts\python.exe -X utf8 handover_sync.py --check
 - `ai_models.py` — AI 모델 레지스트리 / `collect_all.py` — 일일 수집
 - `docs/HISTORY_INDEX.md` — 초기 기반~Phase 44의 채택·기각·철회와 근거 문서 색인
 - `docs/archive/HANDOVER_LEGACY_MANIFEST_v2026.07.19.md` — 구 인수인계서 원문 복구 봉인
-- `docs/INVESTMENT_METHODOLOGY_ADAPTIVE_GROWTH_V1.md` — 신전략 투자 논리·전략·전술 완전본
+- `docs/INVESTMENT_METHODOLOGY_ADAPTIVE_GROWTH_V2.md` — 신전략 투자 논리·전략·전술 완전본
 - `docs/METHODOLOGY_DIGEST.md` — 위 완전본에서 파생된 AI용 압축 컨텍스트
 - 개발 규칙: **`CLAUDE.md`**, 투자방법론 정본:
-  **`docs/INVESTMENT_METHODOLOGY_ADAPTIVE_GROWTH_V1.md`**, 구현·운용 정본:
+  **`docs/INVESTMENT_METHODOLOGY_ADAPTIVE_GROWTH_V2.md`**, 구현·운용 정본:
   **`chronos_handover_v2026.08.02.md`** 참조

@@ -26,19 +26,24 @@ def _load_console() -> dict:
 
 def _variable_figure(console: dict) -> go.Figure:
     weights = (console["portfolio"]["accounting"] or {}).get("weights_pct") or {}
-    cash = (console["policy_snapshot"].get("structure_readiness") or {}).get("cash_equiv_weight_pct") or 0
+    readiness = console["policy_snapshot"].get("structure_readiness") or {}
+    cash = readiness.get("cash_equiv_weight_pct") or 0
+    growth_bucket = readiness.get("growth_bucket_weight_pct")
+    if growth_bucket is None:
+        growth_bucket = float(weights.get("QQQM") or 0)
     states = ["현재 실제", "Green", "Amber", "Orange", "Red"]
     values = {
         "QLD": [float(weights.get("QLD") or 0)],
-        "QQQM": [float(weights.get("QQQM") or 0)],
+        "QQQM+위성": [float(growth_bucket)],
         "CASH_EQUIV": [float(cash)],
     }
     for state in states[1:]:
         policy = ADAPTIVE_GROWTH_POLICY["growth_by_state"][state]
-        for ticker in values:
-            values[ticker].append(float(policy[ticker].get("target") or 0) * 100)
+        values["QLD"].append(float(policy["QLD"].get("target") or 0) * 100)
+        values["QQQM+위성"].append(float(policy["QQQM"].get("target") or 0) * 100)
+        values["CASH_EQUIV"].append(float(policy["CASH_EQUIV"].get("target") or 0) * 100)
     fig = go.Figure()
-    colors = {"QLD": "#315b8a", "QQQM": "#8a61a8", "CASH_EQUIV": "#9ca8b8"}
+    colors = {"QLD": "#315b8a", "QQQM+위성": "#8a61a8", "CASH_EQUIV": "#9ca8b8"}
     for ticker, vals in values.items():
         fig.add_bar(
             y=states, x=vals, name=ticker, orientation="h", marker_color=colors[ticker],
@@ -47,7 +52,7 @@ def _variable_figure(console: dict) -> go.Figure:
         )
     fig.update_layout(
         barmode="stack", height=320, margin={"l": 15, "r": 15, "t": 20, "b": 20},
-        xaxis={"title": "상태 가변부 비중(%)", "range": [0, 40]},
+        xaxis={"title": "가변 성장+현금 비중(%)", "range": [0, 55]},
         yaxis={"autorange": "reversed"}, legend={"orientation": "h", "y": 1.12},
         hovermode="y unified",
     )
@@ -140,22 +145,23 @@ if destination["authority"] == "PRODUCTION":
     st.success("새 전략이 생산 권위로 승격되어 이 밴드가 실제 운용 기준입니다.")
 else:
     st.info(
-        "장기 목적지는 영구 코어 60% + 상태 가변부 35% + 위성 0~5%입니다. "
+        "장기 목적지는 영구 코어 50% + 가변 성장·현금 50%입니다. "
+        "Green은 QLD 29% + QQQM·위성 통합 11% + 현금 10%이며, 위성은 별도 덧셈이 아닙니다. "
         "현재는 검토 전용이며 승인 관문을 모두 통과하면 자동으로 실제 기준 표시가 전환됩니다."
     )
 blocks = console["portfolio"]["structure_blocks"]
 render_structure_bar(blocks)
 
 core_rows = [row for row in destination["bands"] if row["block"] == "영구 코어"]
-variable_rows = [row for row in destination["bands"] if row["block"] == "상태 가변부"]
+variable_rows = [row for row in destination["bands"] if row["block"] in {"가변 성장", "현금·탄약"}]
 left, right = st.columns(2)
 with left:
-    st.markdown("#### 영구 코어 60%")
+    st.markdown("#### 영구 코어 50%")
     st.caption("시장 상태와 무관한 장기 뼈대 · 막대는 현재, ◆는 새 전략 목표")
     st.plotly_chart(_permanent_figure(core_rows), width="stretch")
 with right:
-    st.markdown("#### 상태 가변부 35%")
-    st.caption(f"현재 판정 {console['market_context']['market_state']} · 상태별 QLD/QQQM/현금성 목표")
+    st.markdown("#### 가변 성장·현금 50%")
+    st.caption(f"현재 판정 {console['market_context']['market_state']} · QQQM과 위성은 하나의 성장 버킷")
     st.plotly_chart(_variable_figure(console), width="stretch")
 
 departures = [row for row in destination["bands"] if (row.get("status") or {}).get("code") not in {"IN_BAND", "TARGET_ONLY"}]

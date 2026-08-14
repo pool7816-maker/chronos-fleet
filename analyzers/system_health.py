@@ -128,7 +128,7 @@ def findings_from_policy(
         return [finding(
             "adaptive_snapshot_missing", category="policy", severity="WARN",
             title="새 전략 스냅샷 없음",
-            summary="adaptive_growth_v1 상태와 밴드를 계산한 최근 기록이 없습니다.",
+            summary="adaptive_growth_v2 상태와 밴드를 계산한 최근 기록이 없습니다.",
             impact_scope=("BAND_CALCULATION",), repair_action_id="collect_now",
         )]
     out: list[dict] = []

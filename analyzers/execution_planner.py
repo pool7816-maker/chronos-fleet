@@ -1526,7 +1526,9 @@ def plan_deep_buy_scenario(
     if mdd is not None and abs(mdd) > 1.0:
         mdd /= 100.0
     actual_gear = (context.get("crisis_scenario") or {}).get("gear_state")
-    scenario_gear = "scout_qqq" if scout_executed else actual_gear
+    scenario_gear = actual_gear
+    if scout_executed and str(actual_gear or "standby") == "standby":
+        scenario_gear = "scout_qqq"
     directive = adaptive_mdd_directive(
         qqq_mdd=mdd if mdd is not None else finite_or_none(context.get("qqq_mdd")),
         market_state=str(context.get("market_state") or "Green"),
@@ -1534,6 +1536,11 @@ def plan_deep_buy_scenario(
         sma20_confirmed=bool(sma20_confirmed),
         sma60_confirmed=bool(sma60_confirmed),
         risk_buys_blocked=bool((context.get("strategy_controls") or {}).get("block_all_risk_buys")),
+        qld_buys_blocked="QLD" in {
+            str(ticker).upper()
+            for ticker in ((context.get("strategy_controls") or {}).get(
+                "blocked_buy_tickers") or ())
+        },
         data_ready=(context.get("data_quality") or {}).get("level") not in {"blocked", "unknown"},
     )
     base = {"kind": "DEEP_BUY_SCENARIO", "state": directive.get("state"),
@@ -1568,6 +1575,7 @@ def plan_deep_buy_scenario(
     notional = qty * price
     fee = _commission(notional, cfg)
     base["orders"] = [{"stage": directive.get("level"), "action": "REVIEW_BUY",
+                       "tranche": review_action.get("tranche"),
                        "ticker": ticker, "quantity": qty, "price_usd": round(price, 4),
                        "notional_usd": round(notional, 2), "commission_usd": round(fee, 2)}]
     base["state"] = "REVIEW_ONLY"
@@ -1577,6 +1585,8 @@ def plan_deep_buy_scenario(
     base["spot_fx_rate"] = round(float(fx), 4)
     base["effective_fx_rate"] = round(effective_fx, 4)
     base["fx_spread_bps"] = round(float(cfg.get("fx_spread_bps") or 0.0), 4)
+    base["funding_fraction"] = float(review_action.get("funding_fraction") or 0.0)
+    base["engaged_wartime_caps_pct"] = directive.get("engaged_wartime_caps_pct")
     return finalize_execution_plan(base, context)
 
 

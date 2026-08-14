@@ -18,7 +18,7 @@ def _policy_snapshot():
     }
     return {
         "as_of_date": "2026-08-01",
-        "policy_version": "adaptive_growth_v1",
+        "policy_version": "adaptive_growth_v2",
         "live_policy_version": "legacy_v5",
         "mode": "adaptive_shadow",
         "migration_phase": "M0_DESIGN_SHADOW",
@@ -26,12 +26,12 @@ def _policy_snapshot():
         "data_quality_level": "ok",
         "bands": bands,
         "qld_effective_cap": {
-            "cap": 0.35, "controlling_rule": "state", "candidates": {"state": 0.35}
+            "cap": 0.33, "controlling_rule": "state", "candidates": {"state": 0.33}
         },
         "structure_readiness": {
             "cash_equiv_weight_pct": 8.0,
             "satellite_weight_pct": 4.0,
-            "failed_checks": ["qqqm_at_or_above_state_transition_floor"],
+            "failed_checks": ["growth_bucket_at_or_above_state_transition_floor"],
         },
         "portfolio_accounting": {
             "valid": True, "total_value_usd": 100_000.0,
@@ -97,9 +97,9 @@ def test_structure_does_not_double_count_sgov_cash_equiv():
         include_collection_health=False,
     )
     blocks = {item["id"]: item["current_pct"] for item in console["portfolio"]["structure_blocks"]}
-    assert blocks == {"core": 60.0, "variable": 35.0, "satellite": 4.0, "legacy": 1.0}
-    # SGOV 4%는 variable의 CASH_EQUIV 8% 안에만 들어가고 위성에는 포함되지 않는다.
-    assert blocks["satellite"] == 4.0
+    assert blocks == {"core": 61.0, "growth": 31.0, "cash": 8.0, "legacy": 0.0}
+    # NVDA 4%는 QQQM 2%와 합쳐 성장 버킷 6%로 한 번만 계산된다.
+    assert sum(blocks.values()) == 100.0
     cash_row = next(
         row for row in console["portfolio"]["asset_bands"]
         if row["ticker"] == "CASH_EQUIV"
@@ -145,7 +145,7 @@ def test_absent_strategic_asset_is_zero_when_accounting_is_valid():
         include_collection_health=False,
     )
     qqqm = next(row for row in console["portfolio"]["asset_bands"] if row["ticker"] == "QQQM")
-    assert qqqm["current_pct"] == 0.0
+    assert qqqm["current_pct"] == 4.0
     assert qqqm["status"]["code"] == "BELOW_HARD"
 
 

@@ -1,4 +1,4 @@
-"""``adaptive_growth_v1``의 결정론적 그림자 실행 엔진.
+"""``adaptive_growth_v2``의 결정론적 그림자 실행 엔진.
 
 현재 생산 ``legacy_v5`` 행동을 변경하지 않는다. 신전략의 밴드·신규자금·
 Hard Cap 매도금·위성·MDD 전술을 같은 스냅샷에서 계산해 replay와 ASK에 제공한다.
@@ -76,8 +76,10 @@ def effective_bands(
     *,
     economic_quadrant: str | None = None,
     qld_effective_cap_pct: float | None = None,
+    weights_pct: Mapping[str, float] | None = None,
+    deep_buy_engaged: bool = False,
 ) -> dict[str, dict]:
-    """상태 밴드에 승인된 4분면 확장 cap과 QLD 실효 cap을 투영한다."""
+    """상태 밴드에 동적 cap·위성 대체분·딥바이 교전 상한을 투영한다."""
     state = _state(market_state)
     bands = deepcopy(ADAPTIVE_GROWTH_POLICY["permanent_core"])
     bands.update(deepcopy(ADAPTIVE_GROWTH_POLICY["growth_by_state"][state]))
@@ -101,6 +103,28 @@ def effective_bands(
         bands["QLD"]["base_hard_cap"] = bands["QLD"]["hard_cap"]
         bands["QLD"]["hard_cap"] = min(float(bands["QLD"]["hard_cap"]), cap_decimal)
         bands["QLD"]["dynamic_cap_source"] = "effective_qld_cap"
+
+    # QQQM 밴드는 QQQM 단독이 아니라 QQQM+위성 성장 버킷의 계약이다.
+    # 실행 계산에서는 위성이 이미 차지한 비중만큼 QQQM 경계를 낮춘다.
+    if weights_pct is not None and "QQQM" in bands:
+        satellite_pct = satellite_envelope(
+            weights_pct, market_state=state)["total_weight_pct"]
+        satellite_fraction = float(satellite_pct) / 100.0
+        bucket_band = dict(bands["QQQM"])
+        for key in ("hard_floor", "soft_min", "target", "soft_max", "hard_cap"):
+            if key in bands["QQQM"]:
+                bands["QQQM"][f"growth_bucket_{key}"] = bucket_band[key]
+                bands["QQQM"][key] = max(
+                    0.0, float(bucket_band[key]) - satellite_fraction)
+        bands["QQQM"]["satellite_offset"] = satellite_fraction
+
+    if deep_buy_engaged:
+        for ticker, cap in ADAPTIVE_RUNTIME_POLICY["deep_buy"][
+                "engaged_wartime_caps"].items():
+            if ticker in bands:
+                bands[ticker]["preposition_hard_cap"] = bands[ticker]["hard_cap"]
+                bands[ticker]["hard_cap"] = max(float(bands[ticker]["hard_cap"]), float(cap))
+                bands[ticker]["dynamic_cap_source"] = "deep_buy_engaged"
     return bands
 
 
@@ -135,15 +159,19 @@ def satellite_envelope(
     weights_pct: Mapping[str, float] | None,
     *,
     total_value_usd: float | None = None,
+    market_state: str = "Green",
+    theme_by_ticker: Mapping[str, str] | None = None,
 ) -> dict:
-    """위성 전체 5%와 개별 기본 2%를 동일 분모에서 검사한다."""
+    """상태별 위성 총량·개별 2%·동일 테마 4%를 검사한다."""
+    state = _state(market_state)
     weights = {str(k).upper(): max(0.0, _number(v)) for k, v in (weights_pct or {}).items()}
     rows = [
         {"ticker": ticker, "weight_pct": value}
         for ticker, value in weights.items() if ticker not in _STRATEGIC
     ]
     total = sum(row["weight_pct"] for row in rows)
-    total_cap = float(ADAPTIVE_GROWTH_POLICY["satellite"]["total_cap"]) * 100.0
+    satellite_policy = ADAPTIVE_GROWTH_POLICY["satellite"]
+    total_cap = float(satellite_policy["total_cap_by_state"][state]) * 100.0
     name_cap = float(ADAPTIVE_GROWTH_POLICY["satellite"]["default_name_cap"]) * 100.0
     violations = [
         {**row, "cap_pct": name_cap, "excess_pct": round(row["weight_pct"] - name_cap, 4)}
@@ -154,6 +182,18 @@ def satellite_envelope(
             "ticker": "SATELLITE_TOTAL", "weight_pct": round(total, 4),
             "cap_pct": total_cap, "excess_pct": round(total - total_cap, 4),
         })
+    theme_weights: dict[str, float] = {}
+    for row in rows:
+        theme = str((theme_by_ticker or {}).get(row["ticker"]) or "").strip()
+        if theme:
+            theme_weights[theme] = theme_weights.get(theme, 0.0) + row["weight_pct"]
+    theme_cap = float(satellite_policy["same_theme_cap"]) * 100.0
+    for theme, weight in theme_weights.items():
+        if weight > theme_cap + _EPS:
+            violations.append({
+                "ticker": f"THEME:{theme}", "weight_pct": round(weight, 4),
+                "cap_pct": theme_cap, "excess_pct": round(weight - theme_cap, 4),
+            })
     portfolio_total = finite_or_none(total_value_usd)
     for row in violations:
         row["indicative_trim_usd"] = (
@@ -164,9 +204,15 @@ def satellite_envelope(
         "total_weight_pct": round(total, 4),
         "total_cap_pct": total_cap,
         "default_name_cap_pct": name_cap,
+        "same_theme_cap_pct": theme_cap,
+        "market_state": state,
+        "included_in_growth_bucket": True,
+        "growth_bucket_weight_pct": round(total + weights.get("QQQM", 0.0), 4),
+        "theme_evidence": "AVAILABLE" if theme_by_ticker else "UNAVAILABLE",
         "positions": rows,
         "violations": violations,
-        "new_buys_allowed": not violations,
+        "new_buys_allowed": bool(
+            satellite_policy["new_buys_by_state"][state]) and not violations,
     }
 
 
@@ -360,6 +406,8 @@ def plan_contribution_shadow(
     data_ready: bool = True,
     economic_quadrant: str | None = None,
     qld_effective_cap_pct: float | None = None,
+    blocked_buy_tickers: Sequence[str] | None = None,
+    contribution_park_fraction: float = 0.0,
 ) -> dict:
     """신전략 상태별 신규자금 배치. 수량·주문 권한은 만들지 않는다."""
     state = _state(market_state)
@@ -374,30 +422,38 @@ def plan_contribution_shadow(
         }
     bands = effective_bands(
         state, economic_quadrant=economic_quadrant,
-        qld_effective_cap_pct=qld_effective_cap_pct)
+        qld_effective_cap_pct=qld_effective_cap_pct,
+        weights_pct=weights)
     total_after = total_before + float(contribution)
     current_values = {
         str(ticker).upper(): max(0.0, _number(value))
         for ticker, value in market_values_usd.items()
     }
+    current_values["CASH_EQUIV"] = max(0.0, float(cash_equiv_value_usd))
+    blocked = {str(ticker).upper() for ticker in (blocked_buy_tickers or ())}
+    park_fraction = min(1.0, max(0.0, _number(contribution_park_fraction)))
+    allocatable_contribution = float(contribution) * (1.0 - park_fraction)
+    forced_cash_budget = float(contribution) - allocatable_contribution
     hard_floor_breached = any(
         _number(current_values.get(ticker)) / total_after + _EPS
         < _number(band.get("hard_floor"))
-        for ticker, band in bands.items() if band.get("hard_floor") is not None
+        for ticker, band in bands.items()
+        if ticker not in blocked and band.get("hard_floor") is not None
     )
     policy = ADAPTIVE_GROWTH_POLICY["accumulation"][state]
     if hard_floor_breached:
-        restore_budget = float(contribution)
+        restore_budget = allocatable_contribution
         momentum_budget = 0.0
-        required_cash_budget = 0.0
+        required_cash_budget = forced_cash_budget
         mode = "EMERGENCY_RESTORE"
     elif state in {"Green", "Amber"}:
-        restore_budget = float(contribution) * _number(policy.get("restore"))
-        momentum_budget = float(contribution) * _number(policy.get("momentum"))
-        required_cash_budget = float(contribution) * _number(policy.get("cash_equiv"))
+        restore_budget = allocatable_contribution * _number(policy.get("restore"))
+        momentum_budget = allocatable_contribution * _number(policy.get("momentum"))
+        required_cash_budget = forced_cash_budget + (
+            allocatable_contribution * _number(policy.get("cash_equiv")))
         mode = "NORMAL"
     elif state == "Orange":
-        restore_budget = float(contribution) * _number(policy.get("hard_floor_restore_max"))
+        restore_budget = allocatable_contribution * _number(policy.get("hard_floor_restore_max"))
         momentum_budget = 0.0
         required_cash_budget = float(contribution) - restore_budget
         mode = "DEFENSIVE"
@@ -407,17 +463,38 @@ def plan_contribution_shadow(
         required_cash_budget = float(contribution)
         mode = "RED_PREPOSITION"
 
+    allocations = []
+    # 상태 현금 목표는 단순히 신규자금의 고정 비율만 파킹해서는 복원되지 않는다.
+    # 하드플로어 위반이 없을 때 Soft Min까지는 일반 복원 예산보다 먼저 확보한다.
+    cash_band = bands.get("CASH_EQUIV") or {}
+    cash_soft_min = finite_or_none(cash_band.get("soft_min"))
+    if not hard_floor_breached and cash_soft_min is not None and restore_budget > 0:
+        cash_gap = max(
+            0.0,
+            float(cash_soft_min) * total_after - current_values["CASH_EQUIV"],
+        )
+        cash_restore = min(restore_budget, cash_gap)
+        if cash_restore > 0.005:
+            allocations.append({
+                "ticker": "CASH_EQUIV", "stage": "CASH_SOFT_MIN",
+                "amount_usd": round(cash_restore, 2), "relative_gap": None,
+            })
+            restore_budget -= cash_restore
+
     restore_stages = ("hard_floor",) if state == "Orange" and not hard_floor_breached else (
         "hard_floor", "soft_min", "target")
+    restorable_bands = {
+        ticker: band for ticker, band in bands.items() if ticker not in blocked
+    }
     restore_rows, restore_left = _restore_allocations(
         budget_usd=restore_budget,
         weights_pct=weights,
         total_after_funding_usd=total_after,
-        bands=bands,
+        bands=restorable_bands,
         current_values_usd=current_values,
         stages=restore_stages,
     )
-    allocations = list(restore_rows)
+    allocations.extend(restore_rows)
     cash_budget = required_cash_budget + restore_left
 
     allowed_momentum = []
@@ -426,7 +503,8 @@ def plan_contribution_shadow(
             ticker = str(ticker).upper()
             band = bands.get(ticker) or {}
             soft_max = finite_or_none(band.get("soft_max"))
-            if ticker in bands and ticker != "CASH_EQUIV" and soft_max is not None:
+            if (ticker in bands and ticker not in blocked
+                    and ticker != "CASH_EQUIV" and soft_max is not None):
                 if _number(weights.get(ticker)) / 100.0 < float(soft_max) - _EPS:
                     allowed_momentum.append(ticker)
     if momentum_budget > 0 and allowed_momentum:
@@ -459,11 +537,16 @@ def plan_contribution_shadow(
         "hard_floor_breached": hard_floor_breached,
         "momentum_ready": bool(momentum_ready),
         "momentum_applied": bool(momentum_ready and allowed_momentum and momentum_budget > 0),
+        "strategy_controls": {
+            "blocked_buy_tickers": sorted(blocked),
+            "contribution_park_fraction": park_fraction,
+            "forced_cash_usd": round(forced_cash_budget, 2),
+        },
         "allocations": allocations,
         "allocated_usd": allocated,
         "unallocated_usd": round(max(0.0, float(contribution) - allocated), 2),
         "weights_before_pct": weights,
-        "satellite": satellite_envelope(weights),
+        "satellite": satellite_envelope(weights, market_state=state),
         "issues": [],
     }
 
@@ -487,7 +570,37 @@ def plan_hard_cap_sales_shadow(
                 "sales": [], "proceeds": {}, "issues": issues}
     bands = effective_bands(
         state, economic_quadrant=economic_quadrant,
-        qld_effective_cap_pct=qld_effective_cap_pct)
+        qld_effective_cap_pct=qld_effective_cap_pct,
+        weights_pct=weights)
+    raw_quadrant = str(economic_quadrant or "")
+    inflation_active = any(
+        name.casefold() in raw_quadrant.casefold()
+        for name in ("Reflation", "Stagflation")
+    )
+    inflation_group = tuple(
+        ADAPTIVE_GROWTH_POLICY["tactical_overrides"]["inflation_group"])
+    inflation_group_pct = sum(_number(weights.get(ticker)) for ticker in inflation_group)
+    inflation_group_cap_pct = (
+        float(ADAPTIVE_GROWTH_POLICY["dynamic_caps"]["inflation_group_cap"]) * 100.0
+        if inflation_active else None
+    )
+    group_constraints = [{
+        "id": "INFLATION_GROUP",
+        "tickers": list(inflation_group),
+        "current_pct": round(inflation_group_pct, 4),
+        "hard_cap_pct": inflation_group_cap_pct,
+        "state": (
+            "BREACH_REVIEW" if inflation_group_cap_pct is not None
+            and inflation_group_pct > inflation_group_cap_pct + _EPS
+            else "WITHIN" if inflation_group_cap_pct is not None else "INACTIVE"
+        ),
+        "indicative_trim_usd": (
+            round((inflation_group_pct - inflation_group_cap_pct) / 100.0 * total, 2)
+            if inflation_group_cap_pct is not None
+            and inflation_group_pct > inflation_group_cap_pct + _EPS else 0.0
+        ),
+        "forced_target": False,
+    }]
     persistence = ADAPTIVE_RUNTIME_POLICY["hard_cap_persistence"]
     streak_required = int(persistence["month_end_streak"])
     immediate_pp = float(persistence["immediate_excess_pct_points"])
@@ -600,7 +713,9 @@ def plan_hard_cap_sales_shadow(
             "destinations": destinations,
             "momentum_applied": False,
         },
-        "satellite": satellite_envelope(weights, total_value_usd=total),
+        "group_constraints": group_constraints,
+        "satellite": satellite_envelope(
+            weights, total_value_usd=total, market_state=state),
         "issues": [],
     }
 
@@ -727,11 +842,8 @@ def plan_question_shadow(
     cash_equiv = max(0.0, _number(context.get("cash_accounting_usd")))
     for cash_ticker in ("SGOV", "CASH_EQUIV"):
         cash_equiv += raw_values.pop(cash_ticker, 0.0)
-    bands = effective_bands(
-        market_state, economic_quadrant=economic_quadrant,
-        qld_effective_cap_pct=qld_effective_cap_pct)
-
     if kind == "CONTRIBUTION":
+        controls = context.get("strategy_controls") or {}
         plan = plan_contribution_shadow(
             market_state=market_state,
             market_values_usd=raw_values,
@@ -743,6 +855,9 @@ def plan_question_shadow(
             data_ready=True,
             economic_quadrant=economic_quadrant,
             qld_effective_cap_pct=qld_effective_cap_pct,
+            blocked_buy_tickers=controls.get("blocked_buy_tickers") or (),
+            contribution_park_fraction=float(
+                controls.get("contribution_park_pct") or 0.0),
         )
         return {
             **base, **plan, "amount_krw": int(amount_krw),
@@ -763,10 +878,10 @@ def plan_question_shadow(
         }
     if not ticker:
         return {**base, "state": "NEEDS_INPUT", "reason": "매수 티커 필요"}
-    if ticker in {"CTA", "QUAL"}:
+    if ticker == "QUAL":
         return {
             **base, "state": "BLOCKED_DESTINATION_TICKER", "ticker": ticker,
-            "reason": f"{ticker}는 목적지 전략의 독립 자산축이 아님",
+            "reason": "QUAL은 목적지 전략의 독립 자산축이 아님",
         }
 
     weights, total_before, issues = _weights(
@@ -774,12 +889,20 @@ def plan_question_shadow(
     if issues:
         return {**base, "state": "BLOCKED_INPUT", "ticker": ticker,
                 "reason": "; ".join(issues)}
+    bands = effective_bands(
+        market_state, economic_quadrant=economic_quadrant,
+        qld_effective_cap_pct=qld_effective_cap_pct,
+        weights_pct=weights)
     funding = str(parsed_intent.get("funding_source") or "UNSPECIFIED")
     adds_capital = funding == "NEW_CONTRIBUTION"
     total_after = total_before + (requested_usd if adds_capital else 0.0)
     current_value = cash_equiv if ticker in {"SGOV", "CASH_EQUIV"} else raw_values.get(ticker, 0.0)
     post_weight = (current_value + requested_usd) / total_after * 100.0 if total_after > 0 else None
     current_weight = current_value / total_before * 100.0 if total_before > 0 else None
+    satellite = satellite_envelope(weights, market_state=market_state)
+    if ticker == "QQQM":
+        current_weight += float(satellite["total_weight_pct"])
+        post_weight += float(satellite["total_weight_pct"]) * total_before / total_after
 
     if ticker in {"SGOV", "CASH_EQUIV"}:
         state = "SHADOW_ALLOWED"
@@ -787,8 +910,13 @@ def plan_question_shadow(
         limits = {"classification": "CASH_EQUIV"}
     elif ticker in bands:
         band = bands[ticker]
-        soft_max = _number(band.get("soft_max")) * 100.0
-        hard_cap = _number(band.get("hard_cap")) * 100.0
+        # QQQM 단일 주문은 통합 성장 버킷 현재값과 원래 버킷 경계를 비교한다.
+        # 복원 엔진용으로 위성만큼 낮춘 QQQM 단독 경계를 여기서 재사용하면
+        # 위성을 두 번 차감하게 된다.
+        soft_key = "growth_bucket_soft_max" if ticker == "QQQM" else "soft_max"
+        cap_key = "growth_bucket_hard_cap" if ticker == "QQQM" else "hard_cap"
+        soft_max = _number(band.get(soft_key)) * 100.0
+        hard_cap = _number(band.get(cap_key)) * 100.0
         if current_weight is not None and current_weight >= soft_max - _EPS:
             state, reason = "HOLD_SOFT_MAX", "현재 비중이 Soft Max 이상이라 신규 매수보다 다른 미달축을 우선"
         elif post_weight is not None and post_weight > hard_cap + _EPS:
@@ -801,14 +929,15 @@ def plan_question_shadow(
             "hard_cap_pct": hard_cap,
         }
     else:
-        satellite = satellite_envelope(weights)
         name_cap = float(satellite["default_name_cap_pct"])
         total_cap = float(satellite["total_cap_pct"])
         current_sat = float(satellite["total_weight_pct"])
         post_name = (raw_values.get(ticker, 0.0) + requested_usd) / total_after * 100.0
         post_sat = current_sat + requested_usd / total_after * 100.0
-        if post_name > name_cap + _EPS or post_sat > total_cap + _EPS:
-            state, reason = "BLOCKED_SATELLITE_CAP", "가상 매수 후 위성 개별 2% 또는 전체 5% 상한 초과"
+        if not satellite["new_buys_allowed"]:
+            state, reason = "BLOCKED_SATELLITE_BUY", "현재 상태에서는 신규 위성 매수를 허용하지 않음"
+        elif post_name > name_cap + _EPS or post_sat > total_cap + _EPS:
+            state, reason = "BLOCKED_SATELLITE_CAP", "가상 매수 후 위성 개별 2% 또는 상태별 전체 상한 초과"
         else:
             state, reason = "REVIEW_SATELLITE", "위성 한도 안이지만 별도 투자논리·철회조건 검토 필요"
         limits = {
@@ -842,6 +971,7 @@ def adaptive_mdd_directive(
     sma20_confirmed: bool = False,
     sma60_confirmed: bool = False,
     risk_buys_blocked: bool = False,
+    qld_buys_blocked: bool = False,
     data_ready: bool = True,
 ) -> dict:
     """신전략의 QQQM 선발대→QLD 본대 MDD 지시를 그림자로 계산한다."""
@@ -875,17 +1005,31 @@ def adaptive_mdd_directive(
                 "action": "HOLD", "ticker": "CASH_EQUIV", "funding_fraction": 0.0,
                 "reason": f"{level}이지만 상위 위기·데이터 전술이 위험매수를 차단",
             })
+        elif gear != "standby" and qld_buys_blocked:
+            actions.append({
+                "action": "HOLD", "ticker": "CASH_EQUIV", "funding_fraction": 0.0,
+                "reason": f"{level}이지만 SKEW·컷로스·상태 전술이 QLD 본대 매수를 차단",
+            })
         elif gear == "standby":
             actions.append({
                 "action": "REVIEW_BUY", "ticker": cfg["scout_ticker"],
                 "funding_fraction": fraction,
+                "tranche": "SCOUT",
                 "reason": f"{level} QQQM 1배수 선발대; 실제 현금·Crisis·데이터 재검증 필요",
             })
-        elif gear in {"scout_qqq", "main_qqq"} and (sma20_confirmed or sma60_confirmed):
+        elif gear == "scout_qqq" and sma20_confirmed:
             actions.append({
                 "action": "REVIEW_BUY", "ticker": cfg["main_ticker"],
-                "funding_fraction": float(cfg["main_fraction_after_confirmation"]),
-                "reason": "QQQM 선발대 이후 추세 확인; QLD 실효상한과 남은 탄약 재계산",
+                "funding_fraction": float(cfg["main1_fraction_after_sma20"]),
+                "tranche": "MAIN1",
+                "reason": "QQQM 선발대 이후 SMA20 확인; QLD 본대 1차와 교전 상한 재검증",
+            })
+        elif gear == "main_qqq" and sma60_confirmed:
+            actions.append({
+                "action": "REVIEW_BUY", "ticker": cfg["main_ticker"],
+                "funding_fraction": float(cfg["main2_fraction_after_sma60"]),
+                "tranche": "MAIN2",
+                "reason": "QLD 본대 1차 이후 SMA60 확인; 잔여 본대와 교전 상한 재검증",
             })
         elif gear == "main_qld":
             actions.append({
@@ -904,6 +1048,17 @@ def adaptive_mdd_directive(
         "qqq_mdd": float(mdd),
         "market_state": state,
         "immediate_level3_all_in": bool(cfg["level3_immediate_all_in"]),
+        "tranche_plan": {
+            "SCOUT": float(cfg["scout_fraction"]),
+            "MAIN1": float(cfg["main1_fraction_after_sma20"]),
+            "MAIN2": float(cfg["main2_fraction_after_sma60"]),
+        },
+        "initial_capital_denominator_fixed": bool(
+            cfg["initial_capital_denominator_fixed"]),
+        "engaged_wartime_caps_pct": {
+            ticker: float(cap) * 100.0
+            for ticker, cap in cfg["engaged_wartime_caps"].items()
+        },
         "actions": actions,
         "review_only": True,
         "orders_enabled": False,
@@ -925,6 +1080,8 @@ def build_adaptive_shadow_decision(
     sma20_confirmed: bool = False,
     sma60_confirmed: bool = False,
     risk_buys_blocked: bool = False,
+    blocked_buy_tickers: Sequence[str] | None = None,
+    contribution_park_fraction: float = 0.0,
 ) -> dict:
     """화면·DecisionPacket용 신전략 그림자 결론을 한 번에 만든다."""
     weights, total, issues = _weights(
@@ -938,7 +1095,8 @@ def build_adaptive_shadow_decision(
         "orders_enabled": False,
         "accounting": {"valid": not issues, "total_value_usd": total,
                        "weights_pct": weights, "issues": issues},
-        "satellite": satellite_envelope(weights, total_value_usd=total),
+        "satellite": satellite_envelope(
+            weights, total_value_usd=total, market_state=market_state),
         "hard_cap_plan": plan_hard_cap_sales_shadow(
             market_state=market_state,
             market_values_usd=market_values_usd,
@@ -954,7 +1112,19 @@ def build_adaptive_shadow_decision(
             sma20_confirmed=sma20_confirmed,
             sma60_confirmed=sma60_confirmed,
             risk_buys_blocked=risk_buys_blocked,
+            qld_buys_blocked="QLD" in {
+                str(ticker).upper() for ticker in (blocked_buy_tickers or ())
+            },
             data_ready=not issues),
+        "strategy_controls": {
+            "blocked_buy_tickers": sorted({
+                str(ticker).upper() for ticker in (blocked_buy_tickers or ())
+            }),
+            "contribution_park_fraction": min(
+                1.0, max(0.0, _number(contribution_park_fraction))),
+        },
+        "tactical_overrides": deepcopy(
+            ADAPTIVE_GROWTH_POLICY["tactical_overrides"]),
         "factor_rotation_enabled": bool(
             ADAPTIVE_RUNTIME_POLICY["factor_rotation_enabled"]),
     }

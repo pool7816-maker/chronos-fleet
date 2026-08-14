@@ -12,9 +12,9 @@ from analyzers.adaptive_engine import (
 
 def _values(**overrides):
     values = {
-        "RSSB": 15_000, "EDV": 7_500, "KMLM": 7_500,
-        "RSSY": 10_000, "GDE": 10_000, "AVUV": 10_000,
-        "QLD": 25_000, "QQQM": 10_000,
+        "RSSB": 10_000, "EDV": 7_000, "GDE": 8_000,
+        "AVUV": 8_000, "KMLM": 6_000, "CTA": 5_000, "RSSY": 6_000,
+        "QLD": 29_000, "QQQM": 11_000,
     }
     values.update(overrides)
     return values
@@ -22,7 +22,7 @@ def _values(**overrides):
 
 def test_runtime_blocks_flag_only_adaptive_activation():
     contract = adaptive_runtime_contract({
-        "production_policy_version": "adaptive_growth_v1",
+        "production_policy_version": "adaptive_growth_v2",
         "adaptive_live": True,
         "orders_enabled": True,
     })
@@ -37,7 +37,7 @@ def test_policy_planner_never_silently_falls_back_to_legacy():
     )
 
     context = {
-        "strategy_authority": {"production_policy_version": "adaptive_growth_v1"},
+        "strategy_authority": {"production_policy_version": "adaptive_growth_v2"},
         "policy_runtime": {"reason": "adaptive live engine locked"},
     }
     order = plan_order_for_policy(
@@ -63,17 +63,17 @@ def test_policy_authority_read_failure_blocks_even_if_default_label_is_legacy():
     assert result["orders"] == []
 
 
-def test_quadrant_caps_expand_only_declared_assets():
+def test_quadrant_caps_are_allowances_but_never_force_target_expansion():
     bands = effective_bands("Green", economic_quadrant="Q1 Reflation")
-    assert bands["KMLM"]["hard_cap"] == 0.125
-    assert bands["GDE"]["hard_cap"] == 0.17
-    assert bands["EDV"]["hard_cap"] == 0.105
+    assert bands["KMLM"]["hard_cap"] == 0.09
+    assert bands["GDE"]["hard_cap"] == 0.12
+    assert bands["EDV"]["hard_cap"] == 0.10
 
 
 def test_hard_floor_breach_disables_momentum_and_restores_first():
     result = plan_contribution_shadow(
         market_state="Green",
-        market_values_usd=_values(RSSB=8_000, QLD=27_000),
+        market_values_usd=_values(RSSB=5_000),
         cash_equiv_value_usd=0,
         contribution_usd=1_000,
         momentum_candidates=["GDE", "AVUV"],
@@ -89,8 +89,8 @@ def test_hard_floor_breach_disables_momentum_and_restores_first():
 def test_green_normal_split_is_70_restore_21_9_momentum():
     result = plan_contribution_shadow(
         market_state="Green",
-        market_values_usd=_values(RSSB=13_000, QLD=27_000),
-        cash_equiv_value_usd=0,
+        market_values_usd=_values(),
+        cash_equiv_value_usd=10_000,
         contribution_usd=1_000,
         momentum_candidates=["GDE", "AVUV"],
         momentum_ready=True,
@@ -100,7 +100,10 @@ def test_green_normal_split_is_70_restore_21_9_momentum():
     assert result["momentum_applied"] is True
     assert stages["MOMENTUM_1"] == 210.0
     assert stages["MOMENTUM_2"] == 90.0
-    assert round(sum(v for k, v in stages.items() if not k.startswith("MOMENTUM")), 2) == 700.0
+    assert round(sum(
+        row["amount_usd"] for row in result["allocations"]
+        if not row["stage"].startswith("MOMENTUM")
+    ), 2) == 700.0
 
 
 def test_orange_and_red_preserve_cash_override():
@@ -120,17 +123,29 @@ def test_orange_and_red_preserve_cash_override():
     assert red_cash == 1_000.0
 
 
+def test_skew_control_parks_half_and_never_restores_blocked_qld():
+    result = plan_contribution_shadow(
+        market_state="Green", market_values_usd=_values(QLD=10_000),
+        cash_equiv_value_usd=10_000, contribution_usd=1_000,
+        blocked_buy_tickers=["QLD"], contribution_park_fraction=0.50,
+    )
+    assert result["strategy_controls"]["forced_cash_usd"] == 500.0
+    assert all(row["ticker"] != "QLD" for row in result["allocations"])
+    assert sum(row["amount_usd"] for row in result["allocations"]
+               if row["ticker"] == "CASH_EQUIV") >= 500.0
+
+
 def test_hard_cap_requires_persistence_or_two_point_excess():
     watch = plan_hard_cap_sales_shadow(
         market_state="Green",
-        market_values_usd=_values(RSSB=20_500, QLD=19_500),
-        cash_equiv_value_usd=0,
+        market_values_usd=_values(RSSB=15_000),
+        cash_equiv_value_usd=10_000,
         month_end_streaks={"RSSB": 1},
     )
     trim = plan_hard_cap_sales_shadow(
         market_state="Green",
-        market_values_usd=_values(RSSB=20_500, QLD=19_500),
-        cash_equiv_value_usd=0,
+        market_values_usd=_values(RSSB=15_000),
+        cash_equiv_value_usd=10_000,
         month_end_streaks={"RSSB": 2},
     )
     assert watch["sales"][0]["action"] == "WATCH_NATURAL_DILUTION"
@@ -141,8 +156,8 @@ def test_hard_cap_requires_persistence_or_two_point_excess():
 def test_orange_hard_cap_has_no_natural_dilution_deferral():
     result = plan_hard_cap_sales_shadow(
         market_state="Orange",
-        market_values_usd=_values(QLD=20_000, RSSB=12_000),
-        cash_equiv_value_usd=15_000,
+        market_values_usd=_values(QLD=25_000),
+        cash_equiv_value_usd=28_000,
         month_end_streaks={"QLD": 0},
     )
     qld = next(row for row in result["sales"] if row["ticker"] == "QLD")
@@ -163,12 +178,54 @@ def test_qld_trim_prioritizes_qqqm_and_large_trim_is_split():
     assert result["proceeds"]["destinations"][0]["ticker"] == "QQQM"
 
 
+def test_inflation_group_cap_is_reviewed_without_becoming_a_target():
+    result = plan_hard_cap_sales_shadow(
+        market_state="Green",
+        market_values_usd=_values(KMLM=10_000, GDE=11_000),
+        cash_equiv_value_usd=10_000,
+        economic_quadrant="Q1 Reflation",
+    )
+    group = result["group_constraints"][0]
+    assert group["hard_cap_pct"] == 19.0
+    assert group["state"] == "BREACH_REVIEW"
+    assert group["indicative_trim_usd"] > 0
+    assert group["forced_target"] is False
+
+
 def test_satellite_caps_are_enforced_in_shadow_contract():
-    result = satellite_envelope({"CRWD": 2.5, "MSTR": 2.6, "QLD": 25})
+    result = satellite_envelope({"CRWD": 3.1, "MSTR": 3.1, "QLD": 29})
     assert result["state"] == "BREACH"
     assert result["new_buys_allowed"] is False
     assert {row["ticker"] for row in result["violations"]} == {
         "SATELLITE_TOTAL", "CRWD", "MSTR"}
+
+
+def test_satellites_substitute_for_qqqm_inside_growth_bucket():
+    weights = {"QQQM": 5.0, "CRWD": 2.0, "MSTR": 2.0, "QLD": 29.0}
+    bands = effective_bands("Green", weights_pct=weights)
+    assert bands["QQQM"]["growth_bucket_target"] == 0.11
+    assert bands["QQQM"]["satellite_offset"] == 0.04
+    assert round(bands["QQQM"]["target"], 8) == 0.07
+    envelope = satellite_envelope(weights, market_state="Green")
+    assert envelope["growth_bucket_weight_pct"] == 9.0
+
+
+def test_satellite_state_caps_and_red_buy_block_are_distinct():
+    amber = satellite_envelope({"CRWD": 2.0, "MSTR": 2.0}, market_state="Amber")
+    orange = satellite_envelope({"CRWD": 1.1, "MSTR": 1.0}, market_state="Orange")
+    red = satellite_envelope({"CRWD": 1.0}, market_state="Red")
+    assert amber["state"] == "WITHIN" and amber["total_cap_pct"] == 4.0
+    assert orange["state"] == "BREACH" and orange["total_cap_pct"] == 2.0
+    assert red["state"] == "WITHIN" and red["new_buys_allowed"] is False
+
+
+def test_red_preposition_caps_expand_only_after_deep_buy_engagement():
+    standby = effective_bands("Red")
+    engaged = effective_bands("Red", deep_buy_engaged=True)
+    assert standby["QLD"]["hard_cap"] == 0.15
+    assert standby["QQQM"]["hard_cap"] == 0.10
+    assert engaged["QLD"]["hard_cap"] == 0.32
+    assert engaged["QQQM"]["hard_cap"] == 0.20
 
 
 def test_deep_buy_uses_qqqm_scout_and_never_level3_immediate_all_in():
@@ -189,6 +246,17 @@ def test_deep_buy_uses_qqqm_scout_and_never_level3_immediate_all_in():
         qqq_mdd=-0.21, market_state="Red", gear_state="scout_qqq",
         sma20_confirmed=True)
     assert confirmed["actions"][0]["ticker"] == "QLD"
+    assert confirmed["actions"][0]["funding_fraction"] == 0.30
+    final = adaptive_mdd_directive(
+        qqq_mdd=-0.31, market_state="Red", gear_state="main_qqq",
+        sma60_confirmed=True)
+    assert final["actions"][0]["tranche"] == "MAIN2"
+    assert final["actions"][0]["funding_fraction"] == 0.30
+    assert confirmed["tranche_plan"] == {"SCOUT": 0.4, "MAIN1": 0.3, "MAIN2": 0.3}
+    skew_blocked = adaptive_mdd_directive(
+        qqq_mdd=-0.21, market_state="Red", gear_state="scout_qqq",
+        sma20_confirmed=True, qld_buys_blocked=True)
+    assert skew_blocked["actions"][0]["action"] == "HOLD"
 
 
 def test_factor_rotation_is_not_part_of_adaptive_runtime():
@@ -295,7 +363,24 @@ def test_question_shadow_enforces_satellite_caps():
     assert result["limits"]["classification"] == "SATELLITE"
 
 
-def test_question_shadow_blocks_paired_buy_into_legacy_cta():
+def test_question_shadow_qqqm_uses_growth_bucket_cap_without_double_subtraction():
+    result = plan_question_shadow(
+        intent={
+            "kind": "ORDER", "action": "BUY", "ticker": "QQQM",
+            "amount_krw": 1_000_000, "funding_source": "NEW_CONTRIBUTION",
+        },
+        planning_context={
+            "actions_usable": True, "data_quality": {"level": "ok"},
+            "fx_rate": 1_400, "cash_accounting_usd": 10_000,
+            "market_values": _values(QQQM=5_000, CRWD=4_000),
+        },
+        market_state="Green",
+    )
+    assert result["state"] == "SHADOW_ALLOWED"
+    assert result["limits"]["hard_cap_pct"] == 17.0
+
+
+def test_question_shadow_reviews_paired_buy_into_core_cta():
     result = plan_question_shadow(
         intent={
             "kind": "PAIRED_REBALANCE", "source_ticker": "QLD",
@@ -315,11 +400,11 @@ def test_question_shadow_blocks_paired_buy_into_legacy_cta():
         },
         market_state="Green",
     )
-    assert result["state"] == "BLOCKED_DESTINATION_TICKER"
+    assert result["state"] == "REVIEW_REQUIRED"
     assert result["orders_enabled"] is False
-    assert result["overall_transition_alignment"] == "DIVERGENT"
+    assert result["overall_transition_alignment"] == "REVIEW"
     assert result["legs"][0]["alignment"] == "ALIGNED"
-    assert result["legs"][1]["alignment"] == "DIVERGENT"
+    assert result["legs"][1]["alignment"] == "REVIEW"
 
 
 def test_question_shadow_preserves_alternative_alignment_without_orders():
@@ -365,10 +450,10 @@ def test_completed_month_policy_snapshots_drive_hard_cap_streak(temp_db, monkeyp
 
     monkeypatch.setattr(database, "_now_kst", lambda: "2026-08-11 10:00:00")
     for as_of, rssb_weight in (
-        ("2026-05-31", 19.0),
-        ("2026-06-30", 21.0),
-        ("2026-07-31", 20.5),
-        ("2026-08-10", 22.0),  # 진행 중인 달은 지속성에서 제외
+        ("2026-05-31", 13.0),
+        ("2026-06-30", 15.0),
+        ("2026-07-31", 14.5),
+        ("2026-08-10", 16.0),  # 진행 중인 달은 지속성에서 제외
     ):
         snapshot = build_shadow_policy_snapshot(
             as_of_date=as_of,

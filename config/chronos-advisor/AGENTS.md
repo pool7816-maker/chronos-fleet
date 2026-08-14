@@ -52,9 +52,9 @@ worktree, Google Drive 전체를 프로젝트 소스로 추가하지 않는다. 
   `quantity_evidence=COMPLETE`이면 수량·대금·사후비중은 설명할 수 있으나,
   실현손익·평단 방향은 해당 증거가 없으면 단정하지 않는다.
 - 딥바이는 `scenario_assumptions`에 들어간 MDD, 선발대 체결, 20일·60일선 확인만
-  사실로 사용한다. `capital_basis=INITIAL_DEEP_BUY_CAPITAL`의 40%·60%는 최초
+  사실로 사용한다. `capital_basis=INITIAL_DEEP_BUY_CAPITAL`의 40%·30%·30%는 최초
   배정 탄약 기준이며, 대화 문장만 보고 모델이 단계를 승격하거나 수량을 계산하지
-  않는다.
+  않는다. 위성은 QQQM 성장 버킷을 1:1 대체하며 별도 비중으로 더하지 않는다.
 - 실제 주문, DB 쓰기, 수집, 마이그레이션, 자동 매도는 수행하지 않는다.
 - 이전 대화 숫자와 새 DecisionPacket이 충돌하면 새 패킷을 우선한다.
 - 별도로 웹검색한 뉴스·최신 사건은 `외부 정보 · RESEARCH_ONLY`로 분리하고 출처를

@@ -13,7 +13,7 @@
 - 공용 DB는 지정 기록자·명시 migration·수집 lease 계약을 지킨다. 앱 로드에서
   쓰기·DDL·수집·백필·네트워크를 발생시키지 않는다.
 - 전략·전술·ASK 의미를 변경하거나 평가하는 작업은
-  `docs/INVESTMENT_METHODOLOGY_ADAPTIVE_GROWTH_V1.md`를 먼저 읽고,
+  `docs/INVESTMENT_METHODOLOGY_ADAPTIVE_GROWTH_V2.md`를 먼저 읽고,
   `config.py`·`docs/THRESHOLDS.md`·`docs/METHODOLOGY_DIGEST.md`와 함께 대조한다.
 
 ## 로컬·GitHub·Google Drive 3자 동기화

@@ -1,4 +1,4 @@
-"""Phase 38 adaptive_growth_v1 정책 어댑터.
+"""Phase 57 adaptive_growth_v2 정책 어댑터.
 
 기존 레짐/위기/집행 엔진을 재구축하지 않고 그 출력(시장 상태, 보유 스냅샷,
 데이터 품질)을 새 정책의 *그림자* 목표에 투영한다. M0에서는 이 모듈이 실제
@@ -59,8 +59,8 @@ def validate_adaptive_policy(policy: Mapping | None = None) -> list[str]:
 
     core = p.get("permanent_core") or {}
     core_total = sum(float(v.get("target", 0.0)) for v in core.values())
-    if abs(core_total - 0.60) > _EPS:
-        issues.append(f"permanent core targets must total 0.60 (got {core_total})")
+    if abs(core_total - 0.50) > _EPS:
+        issues.append(f"permanent core targets must total 0.50 (got {core_total})")
 
     for state in VALID_STATES:
         block = (p.get("growth_by_state") or {}).get(state)
@@ -68,8 +68,8 @@ def validate_adaptive_policy(policy: Mapping | None = None) -> list[str]:
             issues.append(f"missing growth state: {state}")
             continue
         growth_total = sum(float(v.get("target", 0.0)) for v in block.values())
-        if abs(growth_total - 0.35) > _EPS:
-            issues.append(f"{state} growth targets must total 0.35 (got {growth_total})")
+        if abs(growth_total - 0.50) > _EPS:
+            issues.append(f"{state} state targets must total 0.50 (got {growth_total})")
 
     for ticker, band in core.items():
         ordered = [band.get(k) for k in (
@@ -87,6 +87,20 @@ def validate_adaptive_policy(policy: Mapping | None = None) -> list[str]:
                 issues.append(f"{state}.{ticker} has incomplete band")
             elif ordered != sorted(ordered):
                 issues.append(f"{state}.{ticker} band is not monotonic")
+    satellite = p.get("satellite") or {}
+    state_caps = satellite.get("total_cap_by_state") or {}
+    buy_flags = satellite.get("new_buys_by_state") or {}
+    for state in VALID_STATES:
+        cap = finite_or_none(state_caps.get(state))
+        if cap is None or cap < 0:
+            issues.append(f"missing satellite cap for {state}")
+        if state not in buy_flags:
+            issues.append(f"missing satellite buy flag for {state}")
+    if buy_flags.get("Red") is not False:
+        issues.append("Red satellite new buys must remain disabled")
+    deep_buy = p.get("tactical_overrides") or {}
+    if deep_buy.get("skew", {}).get("sma20_tightening") is not False:
+        issues.append("adaptive SKEW must not retain legacy SMA20 tightening")
     return issues
 
 
@@ -202,7 +216,11 @@ def portfolio_weights_on_total(
 
 
 def legacy_qld_caps(regime_result: Mapping | None, weights_pct: Mapping | None) -> dict:
-    """기존 생산 룰에서 현재 활성인 QLD 상한만 그림자 정책에 전달한다."""
+    """기존 신호를 목적지 v2 QLD 상한 의미로 재해석한다.
+
+    생산 ``legacy_v5``의 숫자를 그대로 복사하지 않는다. 같은 탐지 상태만
+    재사용하고, 목적지 전술의 컷로스·모래시계 상한을 적용한다.
+    """
     result = regime_result or {}
     caps: dict[str, float | None] = {
         "bubble": adaptive_bubble_cap(result.get("bubble_layer1")),
@@ -211,25 +229,22 @@ def legacy_qld_caps(regime_result: Mapping | None, weights_pct: Mapping | None) 
         "vix_move": None,
         "wartime": None,
     }
+    tactical = ADAPTIVE_GROWTH_POLICY["tactical_overrides"]
     cutloss = result.get("cutloss") or {}
-    if cutloss.get("status") == "cutloss_1":
-        target = finite_or_none(cutloss.get("tier1_target"))
-        caps["cutloss"] = target / 100.0 if target is not None else None
-    elif cutloss.get("status") == "cutloss_2":
-        target = finite_or_none(cutloss.get("tier2_target"))
-        caps["cutloss"] = target / 100.0 if target is not None else None
+    cutloss_status = str(cutloss.get("status") or "")
+    if cutloss_status in tactical["cutloss_qld_caps"]:
+        caps["cutloss"] = float(tactical["cutloss_qld_caps"][cutloss_status])
 
     hourglass = result.get("hourglass") or {}
     if hourglass.get("active"):
-        target = finite_or_none(hourglass.get("target_qld_pct"))
-        caps["hourglass"] = target / 100.0 if target is not None else None
+        caps["hourglass"] = float(tactical["hourglass_qld_cap"])
 
     joint = result.get("vix_move_joint") or {}
     current = finite_or_none((weights_pct or {}).get("QLD"))
     if joint.get("active") and current is not None:
         parsed_reduction = finite_or_none(joint.get("qld_reduce"))
-        reduction = min(
-            1.0, max(0.0, parsed_reduction if parsed_reduction is not None else 0.5))
+        reduction = min(1.0, max(0.0, parsed_reduction if parsed_reduction is not None
+                                 else float(tactical["vix_move_reduce_fraction"])))
         caps["vix_move"] = max(0.0, current / 100.0 * (1.0 - reduction))
 
     if finite_or_none(result.get("priority")) in (0.0, 1.0, 2.0):
@@ -305,16 +320,23 @@ def assess_structure_readiness(
         qld_cap = bands["QLD"]["hard_cap"]
     cash_weight = max(0.0, float(finite_or_none(cash_equiv_weight_pct) or 0.0) / 100.0)
     strategic = set(ADAPTIVE_GROWTH_POLICY["permanent_core"])
-    strategic.update({"QLD", "QQQM", "SGOV", "CTA", "QUAL", "CASH"})
+    strategic.update({"QLD", "QQQM", "SGOV", "QUAL", "CASH", "CASH_EQUIV",
+                      "USD_CASH", "KRW_CASH"})
     satellite_weight = sum(v for t, v in weights.items() if t not in strategic)
 
     # 초기 구조 기준 8%가 Orange(7.5%)/Red(5%) 상태 목표보다 높아지는
     # 모순을 막는다. 상태 목표가 더 낮으면 그 목표가 전환 최소선이다.
+    growth_bucket_weight = weights.get("QQQM", 0.0) + satellite_weight
     qqqm_transition_floor = min(0.08, float(bands["QQQM"]["target"]))
+    satellite_cap = float(
+        ADAPTIVE_GROWTH_POLICY["satellite"]["total_cap_by_state"][state])
     checks: dict[str, bool] = {
-        "cta_at_or_below_5pct": weights.get("CTA", 0.0) <= 0.05 + _EPS,
-        "qqqm_at_or_above_state_transition_floor": (
-            weights.get("QQQM", 0.0) >= qqqm_transition_floor - _EPS
+        "cta_within_destination_hard_cap": (
+            weights.get("CTA", 0.0)
+            <= ADAPTIVE_GROWTH_POLICY["permanent_core"]["CTA"]["hard_cap"] + _EPS
+        ),
+        "growth_bucket_at_or_above_state_transition_floor": (
+            growth_bucket_weight >= qqqm_transition_floor - _EPS
         ),
         "qld_within_effective_hard_cap": weights.get("QLD", 0.0) <= float(qld_cap) + _EPS,
         "kmlm_within_hard_cap": (
@@ -322,7 +344,7 @@ def assess_structure_readiness(
             <= ADAPTIVE_GROWTH_POLICY["permanent_core"]["KMLM"]["hard_cap"] + _EPS
         ),
         "qual_zero": weights.get("QUAL", 0.0) <= _EPS,
-        "satellites_at_or_below_5pct": satellite_weight <= 0.05 + _EPS,
+        "satellites_within_state_cap": satellite_weight <= satellite_cap + _EPS,
         "cash_equiv_target_met": (
             cash_weight
             >= ADAPTIVE_GROWTH_POLICY["growth_by_state"][state]["CASH_EQUIV"]["target"]
@@ -343,6 +365,8 @@ def assess_structure_readiness(
         "checks": checks,
         "failed_checks": [name for name, ok in checks.items() if not ok],
         "satellite_weight_pct": round(satellite_weight * 100.0, 4),
+        "growth_bucket_weight_pct": round(growth_bucket_weight * 100.0, 4),
+        "satellite_cap_pct": round(satellite_cap * 100.0, 4),
         "cash_equiv_weight_pct": round(cash_weight * 100.0, 4),
         "qld_effective_hard_cap_pct": round(float(qld_cap) * 100.0, 4),
         "qqqm_transition_floor_pct": round(qqqm_transition_floor * 100.0, 4),

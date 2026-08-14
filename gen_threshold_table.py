@@ -104,7 +104,7 @@ REGISTRY = [
      "None은 사령관 미결값 — 코드가 임의 보충하지 않음"),
     ("룰 재심사 관문 (Phase 35)",           "RULE_REVIEW_POLICY",
      "90관측+측정 5건 전 유지·강등·폐기 심사 금지"),
-    ("adaptive_growth_v1 (Phase 38 M0)",    "ADAPTIVE_GROWTH_POLICY",
+    ("adaptive_growth_v2 (Phase 57 M0)",    "ADAPTIVE_GROWTH_POLICY",
      "그림자 정책 후보 — legacy_v5 생산 유지, 주문 권한 없음"),
     ("adaptive 실행 엔진 잠금 (Phase 49)",  "ADAPTIVE_RUNTIME_POLICY",
      "결정론적 그림자 계산 ON, live 주문 OFF, adaptive 선택 시 legacy 폴백 금지"),

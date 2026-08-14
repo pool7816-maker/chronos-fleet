@@ -151,7 +151,7 @@ def test_deep_buy_natural_language_binds_scout_and_confirmation_to_plan():
     assert out["scenario_assumptions"]["qqq_mdd_pct"] == -20
     assert out["scenario_assumptions"]["sma20_confirmed"] is True
     assert out["directive"]["actions"][0]["ticker"] == "QLD"
-    assert out["directive"]["actions"][0]["funding_fraction"] == 0.6
+    assert out["directive"]["actions"][0]["funding_fraction"] == 0.3
     assert out["capital_basis"] == "INITIAL_DEEP_BUY_CAPITAL"
 
 

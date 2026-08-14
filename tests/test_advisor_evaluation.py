@@ -16,7 +16,7 @@ def _packet():
             "authority": {
                 "production": {"policy_version": "legacy_v5"},
                 "destination": {
-                    "policy_version": "adaptive_growth_v1",
+                    "policy_version": "adaptive_growth_v2",
                     "authority": "REVIEW_ONLY",
                 },
                 "migration_phase": "M0_DESIGN_SHADOW",

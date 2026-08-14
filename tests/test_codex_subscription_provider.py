@@ -26,7 +26,7 @@ def _packet():
             "question": {"raw": "현재 상태"},
             "authority": {
                 "production": {"policy_version": "legacy_v5"},
-                "destination": {"policy_version": "adaptive_growth_v1"},
+                "destination": {"policy_version": "adaptive_growth_v2"},
             },
             "data_quality": {"level": "ok"},
             "market": {"market_state": "Green"},

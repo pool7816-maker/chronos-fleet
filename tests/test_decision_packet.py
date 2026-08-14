@@ -19,7 +19,7 @@ def _regime():
 
 
 def _operations(*, adaptive_live=False):
-    production = "adaptive_growth_v1" if adaptive_live else "legacy_v5"
+    production = "adaptive_growth_v2" if adaptive_live else "legacy_v5"
     return {
         "source_as_of": {
             "market": "2026-08-09",
@@ -28,7 +28,7 @@ def _operations(*, adaptive_live=False):
         },
         "authority": {
             "production_policy_version": production,
-            "candidate_policy_version": "adaptive_growth_v1",
+            "candidate_policy_version": "adaptive_growth_v2",
             "phase": "FULLY_LIVE" if adaptive_live else "M0_DESIGN_SHADOW",
             "adaptive_live": adaptive_live,
             "orders_enabled": adaptive_live,
@@ -47,7 +47,7 @@ def _operations(*, adaptive_live=False):
         "strategy_horizons": {
             "actual": {"policy_version": production, "actions": []},
             "destination": {
-                "policy_version": "adaptive_growth_v1",
+                "policy_version": "adaptive_growth_v2",
                 "authority": "PRODUCTION" if adaptive_live else "REVIEW_ONLY",
                 "bands": [],
             },
@@ -116,7 +116,7 @@ def test_packet_contains_two_strategy_horizons_all_tactics_and_cash():
         built_at="2026-08-10T12:00:00+09:00",
     )
     assert packet["authority"]["production"]["policy_version"] == "legacy_v5"
-    assert packet["authority"]["destination"]["policy_version"] == "adaptive_growth_v1"
+    assert packet["authority"]["destination"]["policy_version"] == "adaptive_growth_v2"
     assert packet["authority"]["candidate_orders_enabled"] is False
     assert packet["authority"]["destination"]["question_plan"]["orders_enabled"] is False
     assert packet["authority"]["destination"]["question_plan"]["review_only"] is True
@@ -138,7 +138,7 @@ def test_packet_switches_production_only_after_authority_is_live():
         planning_context=_planning(),
         built_at="2026-08-10T12:00:00+09:00",
     )
-    assert packet["authority"]["production"]["policy_version"] == "adaptive_growth_v1"
+    assert packet["authority"]["production"]["policy_version"] == "adaptive_growth_v2"
     assert packet["authority"]["adaptive_live"] is True
     assert packet["authority"]["candidate_orders_enabled"] is True
 
