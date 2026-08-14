@@ -146,10 +146,16 @@ def test_transition_calculators_share_loader_and_remain_read_only():
     m1 = service.plan_m1_transition(
         "크로노스: M1 신규자금 포함", session, 1_000_000, True)
     deep = service.plan_deep_buy_scenario(
-        "크로노스: MDD -20 딥바이", session, -20, 1_000_000)
+        "크로노스: MDD -20 딥바이", session, -20, 1_000_000,
+        True, True, False)
     assert paired["execution"]["provider_may_override"] is False
     assert m1["execution"]["provider_may_override"] is False
     assert deep["execution"]["provider_may_override"] is False
+    assert deep["operating_context"]["market_state"] == "Green"
+    assert deep["operating_context"]["economic_quadrant"] == "Q1"
+    assert deep["operating_context"]["active_tactics"] == ["tactic-1"]
+    assert loader.calls[-1][1]["scout_executed"] is True
+    assert loader.calls[-1][1]["sma20_confirmed"] is True
     assert [call[1].get("kind") for call in loader.calls] == [
         None, "PAIRED_REBALANCE", "M1_TRANSITION", "DEEP_BUY_SCENARIO"]
 

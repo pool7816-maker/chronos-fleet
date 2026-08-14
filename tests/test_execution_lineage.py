@@ -6,6 +6,7 @@ from analyzers.execution_lineage import (
 )
 from analyzers.execution_planner import (
     parse_trade_intent,
+    plan_contribution,
     plan_deep_buy_scenario,
     plan_m1_transition,
     plan_order,
@@ -54,6 +55,35 @@ def test_stale_execution_inputs_emit_no_quantity():
     assert out["state"] == "STALE_EXECUTION_INPUTS"
     assert out["orders"] == []
     assert assess_execution_freshness(ctx, tickers=["QLD"])["deterministic_numbers_allowed"] is False
+    assert out["execution_freshness"]["stale_inputs"]
+
+
+def test_contribution_ignores_unused_parking_ticker_but_checks_allocated_assets():
+    ctx = _context(
+        market_values={"RSSB": 1000.0, "EDV": 500.0, "SGOV": 0.0},
+        prices={"RSSB": 50.0, "EDV": 50.0},
+        bands={
+            "RSSB": {"min_pct": 15.0, "target_pct": 20.0, "max_pct": 24.0},
+            "EDV": {"min_pct": 7.0, "target_pct": 10.0, "max_pct": 12.0},
+        },
+        momentum_rank=["RSSB", "EDV"],
+        strategy_controls={"parking_ticker": "SGOV", "contribution_park_pct": 0.0},
+    )
+    ctx["as_of_matrix"]["price_observation_dates"] = {
+        "RSSB": "2026-08-10", "EDV": "2026-08-10"}
+    out = plan_contribution(ctx, amount_krw=1_000_000,
+                            cost_overrides={"costs_configured": True})
+    assert out["state"] == "READY_PLAN"
+    assert out["orders"]
+    assert all(order["ticker"] != "SGOV" for order in out["orders"])
+
+    ctx["as_of_matrix"]["price_observation_dates"]["RSSB"] = "2026-08-06"
+    stale = plan_contribution(ctx, amount_krw=1_000_000,
+                              cost_overrides={"costs_configured": True})
+    assert stale["state"] == "STALE_EXECUTION_INPUTS"
+    assert stale["orders"] == []
+    assert any(item["input"] == "price:RSSB"
+               for item in stale["execution_freshness"]["stale_inputs"])
 
 
 def test_plan_identity_is_reproducible_and_bound_to_asof():
@@ -75,6 +105,27 @@ def test_trade_session_continues_related_followup_and_parses_new_intents():
     assert follow["trade_session_id"] == session["session_id"]
     assert next_session["turn_count"] == 2
     assert parse_trade_intent("MDD -20% 딥바이 시나리오에 100만원")["kind"] == "DEEP_BUY_SCENARIO"
+
+
+def test_deep_buy_natural_language_binds_scout_and_confirmation_to_plan():
+    text = "QQQ MDD -20%이고 QQQM 선발대는 이미 체결했어. 20일선 3거래일 안착 확인, 가용자금 100만원"
+    intent = parse_trade_intent(text)
+    assert intent["qqq_mdd_pct"] == -20
+    assert intent["available_capital_krw"] == 1_000_000
+    assert intent["scout_executed"] is True
+    assert intent["sma20_confirmed"] is True
+    out = plan_deep_buy_scenario(
+        _context(), qqq_mdd_pct=intent["qqq_mdd_pct"],
+        available_capital_krw=intent["available_capital_krw"],
+        scout_executed=intent["scout_executed"],
+        sma20_confirmed=intent["sma20_confirmed"],
+        cost_overrides={"costs_configured": True, "commission_bps": 7.0,
+                        "minimum_commission_usd": 0.0, "fx_spread_bps": 7.5})
+    assert out["scenario_assumptions"]["qqq_mdd_pct"] == -20
+    assert out["scenario_assumptions"]["sma20_confirmed"] is True
+    assert out["directive"]["actions"][0]["ticker"] == "QLD"
+    assert out["directive"]["actions"][0]["funding_fraction"] == 0.6
+    assert out["capital_basis"] == "INITIAL_DEEP_BUY_CAPITAL"
 
 
 def test_m1_and_deep_buy_are_review_only_and_have_plan_identity():

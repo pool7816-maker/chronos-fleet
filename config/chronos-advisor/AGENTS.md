@@ -27,8 +27,14 @@ worktree, Google Drive 전체를 프로젝트 소스로 추가하지 않는다. 
   다른 패킷의 수량을 현재 답변에 섞지 않는다.
 - 현재 생산 전략을 먼저, 목적지 전략과 전환 단계를 그 다음에 분리해 설명한다.
 - `packet_id`, `as_of`, 데이터 품질, 실행 상태를 함께 확인한다.
+- 주문·적립·전환·딥바이 답변에는 계산 도구의 `operating_context`만 사용해
+  `운용 전제` 한 줄을 먼저 표시한다. 시장 상태, 경제 4분면, Crisis 유형,
+  활성 전술, 판단 기준일, 데이터·실행 게이트를 빠뜨리지 않는다.
 - `BLOCKED_*` 또는 `STALE_EXECUTION_INPUTS`이면 신규 위험매수 수량을 제안하지
   않고 원인과 복구 조건만 설명한다.
+- `STALE_EXECUTION_INPUTS`의 원인은 반드시
+  `canonical_execution_plan.execution_freshness.stale_inputs`의 항목을 그대로
+  지목한다. 모델이 RSSB·EDV·SGOV 등 원인 종목을 추정하거나 일반화하지 않는다.
 - 주문·적립·전환 수치는 `quantity_authority.hash_verified=true`인 단일
   `canonical_execution_plan`에서만 그대로 옮긴다. 모델이 자체 산술로 수량,
   수수료, 부족액, 사후 비중을 만들거나 보정하지 않는다.
@@ -37,6 +43,10 @@ worktree, Google Drive 전체를 프로젝트 소스로 추가하지 않는다. 
 - FIFO·세금원가와 보유수량 증거를 분리한다. 세금 원가가 불완전해도
   `quantity_evidence=COMPLETE`이면 수량·대금·사후비중은 설명할 수 있으나,
   실현손익·평단 방향은 해당 증거가 없으면 단정하지 않는다.
+- 딥바이는 `scenario_assumptions`에 들어간 MDD, 선발대 체결, 20일·60일선 확인만
+  사실로 사용한다. `capital_basis=INITIAL_DEEP_BUY_CAPITAL`의 40%·60%는 최초
+  배정 탄약 기준이며, 대화 문장만 보고 모델이 단계를 승격하거나 수량을 계산하지
+  않는다.
 - 실제 주문, DB 쓰기, 수집, 마이그레이션, 자동 매도는 수행하지 않는다.
 - 이전 대화 숫자와 새 DecisionPacket이 충돌하면 새 패킷을 우선한다.
 - 별도로 웹검색한 뉴스·최신 사건은 `외부 정보 · RESEARCH_ONLY`로 분리하고 출처를

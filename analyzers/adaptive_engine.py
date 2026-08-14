@@ -690,8 +690,10 @@ def plan_question_shadow(
 
     from config import ORDER_PLANNER
 
-    effective_fx = float(fx) * (
-        1.0 + float(ORDER_PLANNER.get("fx_spread_bps") or 0.0) / 10_000.0)
+    execution_costs = dict(ORDER_PLANNER)
+    execution_costs.update(dict(context.get("execution_costs") or {}))
+    fx_spread_bps = float(execution_costs.get("fx_spread_bps") or 0.0)
+    effective_fx = float(fx) * (1.0 + fx_spread_bps / 10_000.0)
     requested_usd = float(amount_krw) / effective_fx
     raw_values = {
         str(ticker).upper(): max(0.0, _number(value))
@@ -719,7 +721,11 @@ def plan_question_shadow(
         )
         return {
             **base, **plan, "amount_krw": int(amount_krw),
+            "spot_fx_rate": round(float(fx), 4),
             "effective_fx_rate": round(effective_fx, 4),
+            "fx_spread_bps": round(fx_spread_bps, 4),
+            "costs_configured": bool(execution_costs.get("costs_configured")),
+            "net_contribution_usd": round(requested_usd, 2),
             "reason": "목적지 전략의 그림자 적립안이며 현재 생산 주문을 대체하지 않음",
         }
 
@@ -793,7 +799,10 @@ def plan_question_shadow(
         "ticker": ticker,
         "funding_source": funding,
         "requested_usd": round(requested_usd, 2),
+        "spot_fx_rate": round(float(fx), 4),
         "effective_fx_rate": round(effective_fx, 4),
+        "fx_spread_bps": round(fx_spread_bps, 4),
+        "costs_configured": bool(execution_costs.get("costs_configured")),
         "weight_before_pct": round(current_weight, 4) if current_weight is not None else None,
         "weight_after_pct": round(post_weight, 4) if post_weight is not None else None,
         "limits": limits,

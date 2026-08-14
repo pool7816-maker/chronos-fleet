@@ -251,6 +251,30 @@ def test_question_shadow_adds_destination_contribution_without_orders():
     assert result["allocations"]
 
 
+def test_question_shadow_uses_saved_execution_fx_spread():
+    result = plan_question_shadow(
+        intent={"kind": "CONTRIBUTION", "amount_krw": 1_000_000},
+        planning_context={
+            "actions_usable": True,
+            "data_quality": {"level": "ok"},
+            "fx_rate": 1_400,
+            "execution_costs": {
+                "costs_configured": True,
+                "commission_bps": 7.0,
+                "minimum_commission_usd": 0.0,
+                "fx_spread_bps": 7.5,
+            },
+            "cash_accounting_usd": 5_000,
+            "market_values": _values(),
+        },
+        market_state="Green",
+    )
+    assert result["spot_fx_rate"] == 1400
+    assert result["effective_fx_rate"] == 1401.05
+    assert result["fx_spread_bps"] == 7.5
+    assert result["net_contribution_usd"] == round(1_000_000 / 1401.05, 2)
+
+
 def test_question_shadow_enforces_satellite_caps():
     values = _values(CRWD=1_900)
     result = plan_question_shadow(

@@ -110,7 +110,7 @@ def build_server(service: ChronosToolService | None = None) -> MCPServer:
             "수량 혼합을 금지한다. 클라이언트가 별도로 웹을 "
             "검색했다면 외부 정보·RESEARCH_ONLY로 표시하고 이 번들의 판단을 덮지 않는다."
         ),
-        version="1.4.0",
+        version="1.5.0",
         log_level="ERROR",
     )
 
@@ -278,17 +278,23 @@ def build_server(service: ChronosToolService | None = None) -> MCPServer:
 
     @server.tool(
         name="chronos_plan_deep_buy_scenario",
-        description="고정 판단 세션에서 MDD와 가용자금을 신전략 딥바이 그림자 시나리오로 계산한다.",
+        description=(
+            "고정 판단 세션에서 MDD와 최초 딥바이 탄약, QQQM 선발대 체결, "
+            "20/60일선 확인을 신전략 그림자 시나리오로 계산한다."
+        ),
         annotations=READ_ONLY,
         structured_output=True,
     )
     def plan_deep_buy_scenario(
         request_text: str, decision_session_id: str, qqq_mdd_pct: float,
         available_capital_krw: int = 0,
+        scout_executed: bool = False,
+        sma20_confirmed: bool = False,
+        sma60_confirmed: bool = False,
     ) -> dict[str, Any]:
         return _safe_call(
             tools.plan_deep_buy_scenario, request_text, decision_session_id, qqq_mdd_pct,
-            available_capital_krw,
+            available_capital_krw, scout_executed, sma20_confirmed, sma60_confirmed,
         )
 
     @server.tool(

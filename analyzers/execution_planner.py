@@ -81,6 +81,19 @@ def parse_trade_intent(text: str, known_tickers: list[str] | None = None) -> dic
     m1_transition = bool(re.search(r"(?:M1|전환)", raw, re.IGNORECASE)) and bool(
         re.search(r"신규\s*자금|새\s*돈|추가\s*납입|CTA|QQQM|부족액", raw, re.IGNORECASE))
     deep_buy = bool(re.search(r"딥\s*바이|급락\s*매수|MDD\s*-?\d|하락\s*시나리오", raw, re.IGNORECASE))
+    mdd_match = re.search(
+        r"(?:QQQ\s*)?(?:MDD|낙폭|하락)\s*(?:이|가|률)?\s*(-?\d+(?:\.\d+)?)\s*(?:%|퍼센트|프로|퍼)",
+        raw, re.IGNORECASE)
+    qqq_mdd_pct = float(mdd_match.group(1)) if mdd_match else None
+    scout_executed = bool(re.search(
+        r"(?:QQQM\s*)?(?:선발대|스카우트).{0,16}(?:이미\s*)?(?:집행|체결|매수|완료)",
+        raw, re.IGNORECASE))
+    sma20_confirmed = bool(re.search(
+        r"(?:20\s*(?:일|day)|SMA\s*20).{0,16}(?:3\s*(?:거래일|일))?.{0,12}(?:안착|확인|돌파)",
+        raw, re.IGNORECASE))
+    sma60_confirmed = bool(re.search(
+        r"(?:60\s*(?:일|day)|SMA\s*60).{0,16}(?:3\s*(?:거래일|일))?.{0,12}(?:안착|확인|돌파)",
+        raw, re.IGNORECASE))
     shortfall = bool(re.search(r"부족액|얼마나\s*(?:더\s*)?필요|자금\s*부족", raw))
     if deep_buy:
         kind, action = "DEEP_BUY_SCENARIO", "REVIEW"
@@ -123,6 +136,11 @@ def parse_trade_intent(text: str, known_tickers: list[str] | None = None) -> dic
         "target_weight_pct": target_weight_pct,
         "conditional_exit": conditional_exit,
         "amount_krw": amount,
+        "qqq_mdd_pct": qqq_mdd_pct,
+        "available_capital_krw": amount if deep_buy else None,
+        "scout_executed": scout_executed,
+        "sma20_confirmed": sma20_confirmed,
+        "sma60_confirmed": sma60_confirmed,
         "funding_source": funding,
         "limit_price_usd": float(limit_match.group(1)) if limit_match else None,
         "confidence": (
@@ -162,10 +180,13 @@ def _max_whole_shares(budget_usd: float, price_usd: float, cfg: dict,
     return qty
 
 
-def _gate(context: dict, action: str = "BUY", ticker: str | None = None) -> dict | None:
+def _gate(
+    context: dict, action: str = "BUY", ticker: str | None = None,
+    *, check_freshness: bool = True,
+) -> dict | None:
     # 구형 단위 테스트/설명 문맥에는 matrix가 없을 수 있다. 운영 계산은 항상
     # matrix를 넣고, 그 경우에만 정수 수량 생성 전 거래일 신선도를 강제한다.
-    if context.get("as_of_matrix"):
+    if check_freshness and context.get("as_of_matrix"):
         from analyzers.execution_lineage import assess_execution_freshness
 
         freshness = assess_execution_freshness(
@@ -246,7 +267,7 @@ def _exposure(market_values: dict[str, float], cash_usd: float) -> dict:
 
 def _blocked_result(gate: dict, *, kind: str, amount_krw: int | None = None,
                     ticker: str | None = None) -> dict:
-    return {
+    result = {
         "kind": kind,
         "state": gate["state"],
         "executable": False,
@@ -256,6 +277,9 @@ def _blocked_result(gate: dict, *, kind: str, amount_krw: int | None = None,
         "orders": [],
         "conditional_only": True,
     }
+    if gate.get("execution_freshness") is not None:
+        result["execution_freshness"] = gate["execution_freshness"]
+    return result
 
 
 def _effective_fx(amount_krw: int, fx_rate: float, cfg: dict) -> tuple[float, float]:
@@ -725,7 +749,7 @@ def plan_contribution(
     parking_ticker = str(controls.get("parking_ticker") or "SGOV").upper()
     # 전략이 위험자산을 막아도 SGOV 파킹 계산은 허용한다. 데이터·보유·판정
     # 게이트는 동일하게 유지한다.
-    gate = _gate(context, "BUY", parking_ticker)
+    gate = _gate(context, "BUY", parking_ticker, check_freshness=False)
     if gate:
         return _blocked_result(gate, kind="CONTRIBUTION", amount_krw=amount_krw)
     cfg = _costs(cost_overrides)
@@ -835,6 +859,21 @@ def plan_contribution(
             park_remaining -= park_order["total_cost_usd"]
             mvs[parking_ticker] = (
                 mvs.get(parking_ticker, 0.0) + park_order["notional_usd"])
+
+    # 수량이 실제로 생긴 종목만 거래일 신선도를 검사한다. 파킹 비중이 0인데
+    # SGOV 기준일이 없다는 이유로 RSSB/EDV 적립 전체를 막지 않는다.
+    if context.get("as_of_matrix"):
+        from analyzers.execution_lineage import assess_execution_freshness
+
+        allocated_tickers = sorted({str(order.get("ticker") or "").upper()
+                                    for order in orders if order.get("quantity")})
+        freshness = assess_execution_freshness(context, tickers=allocated_tickers)
+        if freshness["state"] == "STALE_EXECUTION_INPUTS":
+            return _blocked_result({
+                "state": "STALE_EXECUTION_INPUTS",
+                "reason": "실제 배정 종목 또는 포트폴리오 기준일이 거래 계산 허용 범위를 초과",
+                "execution_freshness": freshness,
+            }, kind="CONTRIBUTION", amount_krw=amount_krw)
 
     unallocated = max(0.0, remaining) + max(0.0, park_remaining)
     cash_after = cash_before + unallocated
@@ -1056,6 +1095,15 @@ def build_planning_context(regime_result: dict) -> dict:
             "reason": f"전략 권한 조회 실패: {type(exc).__name__}",
             "legacy_fallback_allowed": False,
         }
+    try:
+        from analyzers.user_constraints import load_effective_user_constraints
+
+        execution_costs = dict(
+            load_effective_user_constraints().get("execution_costs") or {})
+    except Exception:
+        # 비용 설정 조회 실패는 데이터 신선도와 별개다. 그림자 계산이 기본값을
+        # 사용했음을 REVIEW_REQUIRED_COSTS로 드러낼 수 있도록 빈 값으로 둔다.
+        execution_costs = {}
     built_at = datetime.now().astimezone().isoformat(timespec="seconds")
     policy_asof = (
         (strategy_authority or {}).get("as_of_date")
@@ -1113,6 +1161,7 @@ def build_planning_context(regime_result: dict) -> dict:
         "strategy_controls": controls,
         "strategy_authority": strategy_authority,
         "policy_runtime": policy_runtime,
+        "execution_costs": execution_costs,
     }
 
 
@@ -1190,7 +1239,8 @@ def plan_m1_transition(
     mvs = context.get("market_values") or {}
     cta_mv = float(mvs.get("CTA") or 0.0)
     qqqm_mv = float(mvs.get("QQQM") or 0.0)
-    new_usd = max(0.0, int(new_capital_krw or 0) / float(fx))
+    effective_fx, new_usd = _effective_fx(
+        max(0, int(new_capital_krw or 0)), float(fx), cfg)
     cash_reconciliation = dict(context.get("cash_reconciliation") or {})
     settlement_ready = bool(cash_reconciliation.get("settlement_ready"))
     settled_cash = max(0.0, float(context.get("cash_usd") or 0.0))
@@ -1242,6 +1292,9 @@ def plan_m1_transition(
         "reason": "adaptive 목적지 M1 구조 검토안이며 사용자 승인 전 주문이 아님",
         "new_capital_krw": int(new_capital_krw or 0),
         "new_capital_usd": round(new_usd, 2),
+        "spot_fx_rate": round(float(fx), 4),
+        "effective_fx_rate": round(effective_fx, 4),
+        "fx_spread_bps": round(float(cfg.get("fx_spread_bps") or 0.0), 4),
         "include_settled_cash": bool(include_settled_cash),
         "existing_settled_cash_usd": round(existing_cash_usd, 2),
         "funding_sources": [
@@ -1288,7 +1341,9 @@ def plan_m1_transition(
 
 def plan_deep_buy_scenario(
     context: dict, *, qqq_mdd_pct: float | None = None,
-    available_capital_krw: int = 0, cost_overrides: dict | None = None,
+    available_capital_krw: int = 0, scout_executed: bool = False,
+    sma20_confirmed: bool = False, sma60_confirmed: bool = False,
+    cost_overrides: dict | None = None,
 ) -> dict:
     """신전략 딥바이 지시를 정수 수량으로 투영하는 REVIEW_ONLY 시나리오."""
     from analyzers.adaptive_engine import adaptive_mdd_directive
@@ -1297,16 +1352,30 @@ def plan_deep_buy_scenario(
     mdd = finite_or_none(qqq_mdd_pct)
     if mdd is not None and mdd > 0:
         mdd = -mdd
+    if mdd is not None and abs(mdd) > 1.0:
+        mdd /= 100.0
+    actual_gear = (context.get("crisis_scenario") or {}).get("gear_state")
+    scenario_gear = "scout_qqq" if scout_executed else actual_gear
     directive = adaptive_mdd_directive(
         qqq_mdd=mdd if mdd is not None else finite_or_none(context.get("qqq_mdd")),
         market_state=str(context.get("market_state") or "Green"),
-        gear_state=(context.get("crisis_scenario") or {}).get("gear_state"),
+        gear_state=scenario_gear,
+        sma20_confirmed=bool(sma20_confirmed),
+        sma60_confirmed=bool(sma60_confirmed),
         risk_buys_blocked=bool((context.get("strategy_controls") or {}).get("block_all_risk_buys")),
         data_ready=(context.get("data_quality") or {}).get("level") not in {"blocked", "unknown"},
     )
     base = {"kind": "DEEP_BUY_SCENARIO", "state": directive.get("state"),
             "directive": directive, "review_only": True, "orders_enabled": False,
-            "orders": [], "executable": False}
+            "orders": [], "executable": False,
+            "scenario_assumptions": {
+                "qqq_mdd_pct": round(mdd * 100.0, 4) if mdd is not None else None,
+                "scout_executed": bool(scout_executed),
+                "gear_state_used": scenario_gear,
+                "sma20_confirmed": bool(sma20_confirmed),
+                "sma60_confirmed": bool(sma60_confirmed),
+            },
+            "capital_basis": "INITIAL_DEEP_BUY_CAPITAL"}
     review_action = next((a for a in directive.get("actions") or []
                           if a.get("action") == "REVIEW_BUY"), None)
     if not review_action:
@@ -1321,7 +1390,9 @@ def plan_deep_buy_scenario(
         return finalize_execution_plan({**base, "state": "NEEDS_INPUT",
             "reason": "딥바이 가상 수량에는 가용 신규자금·환율·종목 가격 필요"}, context)
     cfg = _costs(cost_overrides)
-    budget = available_capital_krw / fx * float(review_action.get("funding_fraction") or 0.0)
+    effective_fx, available_capital_usd = _effective_fx(
+        int(available_capital_krw), float(fx), cfg)
+    budget = available_capital_usd * float(review_action.get("funding_fraction") or 0.0)
     qty = _max_whole_shares(budget, price, cfg)
     notional = qty * price
     fee = _commission(notional, cfg)
@@ -1330,6 +1401,11 @@ def plan_deep_buy_scenario(
                        "notional_usd": round(notional, 2), "commission_usd": round(fee, 2)}]
     base["state"] = "REVIEW_ONLY"
     base["reason"] = "딥바이 그림자 지시의 가상 계산이며 생산 주문 권한 없음"
+    base["available_capital_krw"] = int(available_capital_krw)
+    base["available_capital_usd"] = round(available_capital_usd, 2)
+    base["spot_fx_rate"] = round(float(fx), 4)
+    base["effective_fx_rate"] = round(effective_fx, 4)
+    base["fx_spread_bps"] = round(float(cfg.get("fx_spread_bps") or 0.0), 4)
     return finalize_execution_plan(base, context)
 
 

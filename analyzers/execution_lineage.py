@@ -100,7 +100,8 @@ def assess_execution_freshness(
     reference_day = str(reference or "")[:10]
     portfolio_asof = matrix.get("portfolio_snapshot_date") or context.get("portfolio_asof")
     price_dates = dict(matrix.get("price_observation_dates") or context.get("price_asof") or {})
-    selected = [str(item).upper() for item in (tickers or list(price_dates)) if item]
+    selected_source = list(price_dates) if tickers is None else tickers
+    selected = [str(item).upper() for item in selected_source if item]
     portfolio_age = trading_sessions_after(portfolio_asof, reference_day)
     price_ages = {ticker: trading_sessions_after(price_dates.get(ticker), reference_day)
                   for ticker in selected}

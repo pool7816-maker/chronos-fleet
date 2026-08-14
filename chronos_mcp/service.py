@@ -276,6 +276,9 @@ class LivePacketLoader:
                 planning,
                 qqq_mdd_pct=request.get("qqq_mdd_pct"),
                 available_capital_krw=int(request.get("available_capital_krw") or 0),
+                scout_executed=bool(request.get("scout_executed")),
+                sma20_confirmed=bool(request.get("sma20_confirmed")),
+                sma60_confirmed=bool(request.get("sma60_confirmed")),
                 cost_overrides=cost_overrides,
             )
 
@@ -422,6 +425,31 @@ class ChronosToolService:
     @staticmethod
     def _identity(packet: Mapping) -> dict:
         return dict(packet.get("identity") or {})
+
+    @staticmethod
+    def _operating_context(packet: Mapping) -> dict:
+        """주문 답변에서 생략할 수 없는 현재 운용 전제를 작게 고정한다."""
+        market = dict(packet.get("market") or {})
+        tactics = dict(packet.get("tactics") or {})
+        execution = dict(packet.get("execution") or {})
+        identity = dict(packet.get("identity") or {})
+        crisis = (
+            market.get("crisis_type")
+            or (market.get("crisis_scenario") or {}).get("type")
+            or (market.get("crisis") or {}).get("type")
+            or "NONE"
+        )
+        return {
+            "as_of": identity.get("as_of"),
+            "built_at": identity.get("built_at"),
+            "market_state": market.get("market_state") or market.get("state"),
+            "economic_quadrant": market.get("economic_quadrant"),
+            "crisis_type": crisis,
+            "active_tactics": tactics.get("active_ids") or [],
+            "data_quality_level": (packet.get("data_quality") or {}).get("level"),
+            "execution_state": execution.get("state"),
+            "time_basis": packet.get("time_basis") or {},
+        }
 
     def get_current_status(
         self, request_text: str, decision_session_id: str,
@@ -574,6 +602,7 @@ class ChronosToolService:
             "packet_identity": self._identity(packet),
             "authority": packet.get("authority") or {},
             "data_quality": packet.get("data_quality") or {},
+            "operating_context": self._operating_context(packet),
             "execution": packet.get("execution") or {},
             "decision_session": self._session_binding(session, packet),
             "quantity_authority": self._quantity_authority(session, packet),
@@ -604,6 +633,7 @@ class ChronosToolService:
             "packet_identity": self._identity(packet),
             "authority": packet.get("authority") or {},
             "data_quality": packet.get("data_quality") or {},
+            "operating_context": self._operating_context(packet),
             "execution": packet.get("execution") or {},
             "decision_session": self._session_binding(session, packet),
             "quantity_authority": self._quantity_authority(session, packet),
@@ -629,6 +659,7 @@ class ChronosToolService:
         })
         return self._result("chronos_plan_paired_rebalance", {
             "packet_identity": self._identity(packet),
+            "operating_context": self._operating_context(packet),
             "execution": packet.get("execution") or {},
             "decision_session": self._session_binding(session, packet),
             "quantity_authority": self._quantity_authority(session, packet),
@@ -649,6 +680,7 @@ class ChronosToolService:
             "packet_identity": self._identity(packet),
             "authority": packet.get("authority") or {},
             "transition": packet.get("transition") or {},
+            "operating_context": self._operating_context(packet),
             "execution": packet.get("execution") or {},
             "decision_session": self._session_binding(session, packet),
             "quantity_authority": self._quantity_authority(session, packet),
@@ -656,7 +688,8 @@ class ChronosToolService:
 
     def plan_deep_buy_scenario(
         self, request_text: str, decision_session_id: str, qqq_mdd_pct: float,
-        available_capital_krw: int = 0,
+        available_capital_krw: int = 0, scout_executed: bool = False,
+        sma20_confirmed: bool = False, sma60_confirmed: bool = False,
     ) -> dict:
         request_text = require_explicit_scope(request_text)
         if not 0 <= abs(float(qqq_mdd_pct)) <= 100:
@@ -666,10 +699,14 @@ class ChronosToolService:
         packet, session = self._load_in_session(decision_session_id, request_text, {
             "kind": "DEEP_BUY_SCENARIO", "qqq_mdd_pct": float(qqq_mdd_pct),
             "available_capital_krw": int(available_capital_krw),
+            "scout_executed": bool(scout_executed),
+            "sma20_confirmed": bool(sma20_confirmed),
+            "sma60_confirmed": bool(sma60_confirmed),
         })
         return self._result("chronos_plan_deep_buy_scenario", {
             "packet_identity": self._identity(packet),
             "authority": packet.get("authority") or {},
+            "operating_context": self._operating_context(packet),
             "execution": packet.get("execution") or {},
             "decision_session": self._session_binding(session, packet),
             "quantity_authority": self._quantity_authority(session, packet),
