@@ -12,7 +12,7 @@ from ui.console_components import (
     inject_console_css,
     render_asof,
     render_authority_strip,
-    render_band_rail,
+    render_band_card,
     render_health_banner,
     render_page_link,
     render_structure_bar,
@@ -156,10 +156,10 @@ with tab_structure:
     with st.expander(f"조치 확인이 필요한 후보 밴드 · {len(departures)}개", expanded=bool(departures)):
         st.info("후보 밴드는 장기 전환 나침반입니다. Hard와 Soft 이탈을 구분하며 현재 주문 지시는 아닙니다.")
         for row in departures:
-            render_band_rail(row)
+            render_band_card(row)
     with st.expander(f"정상 범위 후보 밴드 · {len(normal_bands)}개", expanded=False):
         for row in normal_bands:
-            render_band_rail(row)
+            render_band_card(row)
 
 with tab_perf:
     daily_rows = console["portfolio_snapshot"].get("daily_rows") or []

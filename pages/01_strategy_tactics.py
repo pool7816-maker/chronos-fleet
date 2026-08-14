@@ -8,7 +8,6 @@ import streamlit as st
 from analyzers.operations_console import build_operations_snapshot
 from config import ADAPTIVE_GROWTH_POLICY
 from ui.console_components import (
-    STATE_COLORS,
     action_label,
     execution_label,
     format_percent_label,
@@ -17,7 +16,7 @@ from ui.console_components import (
     policy_label,
     render_asof,
     render_authority_strip,
-    render_band_rail,
+    render_band_card,
     render_health_banner,
     render_structure_bar,
     structure_check_label,
@@ -96,6 +95,150 @@ def _evidence_text(evidence: dict) -> str:
     return " · ".join(f"{key}={value}" for key, value in meaningful[:4]) or "현재 격발 근거 없음"
 
 
+def _render_transition_review(console: dict) -> None:
+    """목적지 전략으로 가기 위한 현재 검토안과 사용자 결정을 먼저 보여준다."""
+    transition = console["portfolio"].get("transition") or {}
+    funding = transition.get("funding") or {}
+    readiness = console["policy_snapshot"].get("structure_readiness") or {}
+    authority = console.get("authority") or {}
+    execution = console.get("execution") or {}
+
+    st.subheader("새 전략 전환 운용 · 검토 전용")
+    if authority.get("adaptive_live") and authority.get("orders_enabled"):
+        st.success("새 전략이 실제 운용 권위로 승격되었습니다. 아래 전환 상태가 현재 실행 기준입니다.")
+    else:
+        st.warning(
+            "현재는 M0 그림자 검토 단계이며 후보 주문은 꺼져 있습니다. "
+            "아래 수치는 새 전략으로 이동하기 위한 검토안이지 실제 주문 승인이 아닙니다."
+        )
+    if execution.get("state") != "READY":
+        st.error(
+            f"판단 데이터 상태가 {execution_label(execution.get('state'))}입니다. "
+            "차단이 풀리기 전에는 수량·금액을 실행값으로 사용하지 않습니다."
+        )
+
+    actions = transition.get("actions") or []
+    amount_key = (
+        "buy_required_after_cost_usd"
+        if funding.get("costs_included") else "gross_buy_required_usd"
+    )
+    shortfall_key = (
+        "cash_shortfall_after_cost_usd"
+        if funding.get("costs_included") else "cash_shortfall_pre_cost_usd"
+    )
+    available_key = (
+        "available_after_sell_cost_usd"
+        if funding.get("costs_included") else "available_pre_cost_usd"
+    )
+    summary = st.columns(5)
+    summary[0].metric("전환 상태", execution_label(transition.get("state") or "REVIEW_ONLY"))
+    summary[1].metric("검토 행동", f"{len(actions)}건")
+    summary[2].metric(
+        "비용 후 필요액" if funding.get("costs_included") else "비용 전 필요액",
+        f"${float(funding.get(amount_key) or 0):,.2f}",
+    )
+    summary[3].metric(
+        "매도·현금 가용액",
+        f"${float(funding.get(available_key) or 0):,.2f}",
+    )
+    summary[4].metric(
+        "추가 필요액",
+        f"${float(funding.get(shortfall_key) or 0):,.2f}",
+    )
+
+    checks = readiness.get("failed_checks") or []
+    if checks:
+        st.info("현재 구조 과제: " + " · ".join(structure_check_label(value) for value in checks))
+    else:
+        st.success("새 전략의 구조 관문이 충족되어 승격 심사를 진행할 수 있습니다.")
+
+    if actions:
+        action_labels = {
+            "REVIEW_TRIM": "축소 검토",
+            "REVIEW_RAISE": "확보 검토",
+            "REVIEW_BUILD_CASH": "현금 확보",
+        }
+        st.dataframe([{
+            "자산": row.get("ticker"),
+            "검토 행동": action_labels.get(row.get("action"), row.get("action")),
+            "현재 비중": format_percent_label(row.get("current_weight_pct")),
+            "검토 후 비중": format_percent_label(row.get("review_target_weight_pct")),
+            "변화": (
+                f"{float(row.get('delta_weight_pct')):+.2f}%p"
+                if row.get("delta_weight_pct") is not None else "—"
+            ),
+            "예상 금액": (
+                f"${float(row.get('indicative_value_usd')):,.2f}"
+                if row.get("indicative_value_usd") is not None else "—"
+            ),
+            "예상 수수료": (
+                f"${float(row.get('estimated_commission_usd')):,.2f}"
+                if row.get("estimated_commission_usd") is not None else "—"
+            ),
+            "이유": row.get("reason"),
+        } for row in actions], hide_index=True, width="stretch")
+    else:
+        st.info("현재 계산된 전환 검토 행동이 없습니다.")
+
+    qqqm_action = next((row for row in actions if row.get("ticker") == "QQQM"), None)
+    if qqqm_action:
+        satellite = float(readiness.get("satellite_weight_pct") or 0)
+        qqqm_after = float(qqqm_action.get("review_target_weight_pct") or 0)
+        st.caption(
+            f"QQQM은 위성과 한 성장 버킷으로 판정합니다: 검토 후 QQQM {qqqm_after:.2f}% + "
+            f"위성 {satellite:.2f}% = 통합 {qqqm_after + satellite:.2f}%."
+        )
+
+    options = [funding_option_label(value) for value in funding.get("options") or []]
+    if options:
+        st.markdown("**지금 사용자가 고를 수 있는 자금 경로:** " + " · ".join(options))
+    st.caption(transition.get("next_step") or "승인 전에는 어떤 주문도 실행하지 않습니다.")
+
+
+def _render_legacy_reference(actual: dict, execution: dict, conflict_count: int) -> None:
+    """생산 권위의 추적 가능성은 보존하되 전환 화면의 기본 흐름에서는 접어 둔다."""
+    actions = actual.get("actions") or []
+    title = (
+        f"기존 전략 v5 참고 지시 · {len(actions)}건"
+        f" · 새 전략과 반대 방향 {conflict_count}건"
+    )
+    with st.expander(title, expanded=False):
+        st.caption(
+            "시스템의 실제 집행 권위는 아직 기존 전략 v5에 있지만, 전환 중 혼선을 막기 위해 상세 지시는 접어 둡니다. "
+            "새 전략 승격 전까지의 감사·비교용 정보입니다."
+        )
+        if execution["state"] == "READY":
+            st.success("데이터·보유 판단 가능 · 주문 승인과는 별개")
+        else:
+            st.warning(
+                f"판단 상태: {execution_label(execution['state'])} — "
+                + " / ".join(execution.get("reasons") or [])
+            )
+        if not actions:
+            st.info("현재 기존 정책의 매수·매도 지시가 없습니다.")
+            return
+        for item in actions:
+            alignment = item["transition_alignment"]
+            icon = {"ALIGNED": "🟢", "NEUTRAL": "⚪", "DIVERGENT": "🟠"}[alignment["code"]]
+            with st.container(border=True):
+                st.markdown(f"#### {action_label(item['action'])} · {item['ticker']}")
+                top = st.columns([1, 1.25, 1.35])
+                top[0].markdown("**기존 전략 목표**  \n" + format_percent_label(item.get("target_pct")))
+                top[1].markdown("**자금·집행 상태**  \n" + execution_label(item["execution_state"]))
+                top[2].markdown(f"**새 전략과의 관계**  \n{icon} {alignment['label']}")
+                st.caption("판단 근거")
+                st.write(item["reason"])
+                if item.get("required_usd") is not None:
+                    money = st.columns(3)
+                    money[0].metric("필요액", f"${item['required_usd']:,.2f}")
+                    money[1].metric("결제 가능 현금", f"${float(item.get('cash_available_usd') or 0):,.2f}")
+                    money[2].metric("부족액", f"${float(item.get('cash_shortfall_usd') or 0):,.2f}")
+                    options = [funding_option_label(value) for value in item.get("funding_options") or []]
+                    st.caption("자금 선택지: " + " · ".join(options or ["없음"]))
+                if alignment["code"] == "DIVERGENT":
+                    st.warning(alignment["reason"] + " 후보 정책을 현행 지시로 바꾸지는 않습니다.")
+
+
 inject_console_css()
 st.title("🧭 전략·전술")
 st.caption("오늘 실제로 따르는 판단과 장기적으로 전환할 새 전략을 한 화면에서 구분합니다.")
@@ -115,41 +258,8 @@ actual = horizons["actual"]
 destination = horizons["destination"]
 execution = console["execution"]
 
-st.subheader(f"오늘의 실제 운용 — {policy_label(actual['policy_version'])}")
-if execution["state"] == "READY":
-    st.success("데이터·보유 판단이 가능합니다. 아래 내용은 기존 생산 정책의 판단이며 주문 승인과는 별개입니다.")
-else:
-    st.warning(
-        f"판단 상태: {execution_label(execution['state'])} — "
-        + " / ".join(execution.get("reasons") or [])
-    )
-
-actions = actual.get("actions") or []
-if not actions:
-    st.info("현재 현행 정책의 매수·매도 지시가 없습니다.")
-else:
-    for item in actions:
-        alignment = item["transition_alignment"]
-        icon = {"ALIGNED": "🟢", "NEUTRAL": "⚪", "DIVERGENT": "🟠"}[alignment["code"]]
-        with st.container(border=True):
-            st.markdown(f"#### {action_label(item['action'])} · {item['ticker']}")
-            top = st.columns([1, 1.25, 1.35])
-            top[0].markdown(
-                "**기존 전략 목표**  \n" + format_percent_label(item.get("target_pct")))
-            top[1].markdown(
-                "**자금·집행 상태**  \n" + execution_label(item["execution_state"]))
-            top[2].markdown(f"**새 전략과의 관계**  \n{icon} {alignment['label']}")
-            st.caption("판단 근거")
-            st.write(item["reason"])
-            if item.get("required_usd") is not None:
-                money = st.columns(3)
-                money[0].metric("필요액", f"${item['required_usd']:,.2f}")
-                money[1].metric("결제 가능 현금", f"${float(item.get('cash_available_usd') or 0):,.2f}")
-                money[2].metric("부족액", f"${float(item.get('cash_shortfall_usd') or 0):,.2f}")
-                options = [funding_option_label(value) for value in item.get("funding_options") or []]
-                st.caption("자금 선택지: " + " · ".join(options or ["없음"]))
-            if alignment["code"] == "DIVERGENT":
-                st.warning(alignment["reason"] + " 후보 정책을 현행 지시로 바꾸지는 않습니다.")
+_render_transition_review(console)
+_render_legacy_reference(actual, execution, int(horizons.get("conflict_count") or 0))
 
 st.divider()
 st.subheader(f"새 전략 전환 나침반 — {policy_label(destination['policy_version'])}")
@@ -181,10 +291,10 @@ normal_bands = [row for row in destination["bands"] if row not in departures]
 with st.expander(f"조치 확인이 필요한 후보 밴드 · {len(departures)}개", expanded=bool(departures)):
     st.caption("새 전략 전환 기준입니다. Hard 이탈과 Soft 이탈을 구분하며 현재 주문 지시는 아닙니다.")
     for row in departures:
-        render_band_rail(row)
+        render_band_card(row)
 with st.expander(f"정상 범위 후보 밴드 · {len(normal_bands)}개", expanded=False):
     for row in normal_bands:
-        render_band_rail(row)
+        render_band_card(row)
 
 st.divider()
 st.subheader("시장 상태 판정과 상태별 운용")
@@ -250,52 +360,3 @@ with st.expander(f"사용 가능한 전술 도감 · 비활성 {len(inactive_tac
         for item in inactive_tactics
     ], width="stretch", hide_index=True)
 st.caption("적용 순서: 기본 상태 밴드 → 활성 전술 제한 → 더 보수적인 실효 한도. 합산 가능한 효과가 아니므로 별도 누적 수익처럼 더하지 않습니다.")
-
-transition = console["portfolio"]["transition"] or {}
-funding = transition.get("funding") or {}
-with st.expander(
-    f"전환 관문 · {execution_label(transition.get('state', 'REVIEW_ONLY'))} · "
-    f"{execution_label(funding.get('state', '—'))}",
-    expanded="transition:adaptive" in console["ui"]["default_open_panels"],
-):
-    st.warning("전환안은 검토용입니다. 승격·주문은 별도 승인 전 실행하지 않습니다.")
-    checks = (console["policy_snapshot"].get("structure_readiness") or {}).get("failed_checks") or []
-    if checks:
-        st.write("**아직 충족되지 않은 구조:** " + " · ".join(structure_check_label(value) for value in checks))
-    user_inputs = transition.get("user_inputs") or {}
-    st.write(
-        f"사용자 검토 준비: {'완료' if user_inputs.get('ready_for_m1_review') else '미완료'} · "
-        f"비용 {'반영' if funding.get('costs_included') else '미입력'}"
-    )
-    if user_inputs.get("missing_risk_fields"):
-        st.info("남은 위험헌법: " + " · ".join(user_inputs["missing_risk_fields"]))
-    if transition.get("actions"):
-        action_labels = {
-            "REVIEW_TRIM": "축소 검토",
-            "REVIEW_RAISE": "확보 검토",
-            "REVIEW_BUILD_CASH": "현금 확보",
-        }
-        st.dataframe([
-            {
-                "자산": row.get("ticker"),
-                "검토": action_labels.get(row.get("action"), row.get("action")),
-                "현재%": row.get("current_weight_pct"),
-                "검토 후%": row.get("review_target_weight_pct"),
-                "변화%p": row.get("delta_weight_pct"),
-                "예상 금액($)": row.get("indicative_value_usd"),
-                "예상 수수료($)": row.get("estimated_commission_usd"),
-                "이유": row.get("reason"),
-            }
-            for row in transition["actions"]
-        ], hide_index=True, width="stretch")
-    if funding.get("costs_included"):
-        fc = st.columns(3)
-        fc[0].metric("비용 후 필요액", f"${float(funding.get('buy_required_after_cost_usd') or 0):,.2f}")
-        fc[1].metric("매도·현금 가용액", f"${float(funding.get('available_after_sell_cost_usd') or 0):,.2f}")
-        fc[2].metric("추가 필요액", f"${float(funding.get('cash_shortfall_after_cost_usd') or 0):,.2f}")
-    else:
-        st.write(
-            f"비용 전 매수 필요액 ${float(funding.get('gross_buy_required_usd') or 0):,.2f} · "
-            f"비용 입력 후 확정 검토"
-        )
-    st.caption(transition.get("next_step") or "관찰·구조 준비·승격 계약을 순서대로 완료합니다.")

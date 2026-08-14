@@ -134,6 +134,13 @@ def inject_console_css() -> None:
         .chronos-structure-key {display:inline-flex; align-items:center; gap:5px}
         .chronos-structure-swatch {width:10px; height:10px; border-radius:3px; display:inline-block}
         .chronos-band-wrap {position:relative; margin:30px 3px 7px}
+        .chronos-band-heading {display:flex; flex-wrap:wrap; align-items:center;
+          justify-content:space-between; gap:6px 12px; margin:0 1px 3px}
+        .chronos-band-ticker {font-size:1.02rem; font-weight:750; letter-spacing:.01em}
+        .chronos-band-status {font-size:.76rem; font-weight:650; padding:3px 8px;
+          border-radius:999px; border:1px solid rgba(80,80,80,.16);
+          background:rgba(127,127,127,.08)}
+        .chronos-band-summary {font-size:.84rem; opacity:.78; margin:0 1px 2px}
         .chronos-band {position:relative; height:18px; border-radius:999px;
           border:1px solid rgba(80,80,80,.25)}
         .chronos-dot {position:absolute; top:-5px; width:10px; height:28px;
@@ -358,13 +365,25 @@ def render_band_rail(row: Mapping) -> None:
         }.get(str(status.get("code") or ""), status_text)
     gap = current - target if current is not None and target is not None else None
     gap_label = f" · 목표 대비 {gap:+.2f}%p" if gap is not None else ""
-    title = (
-        f"**{ticker}** · 현재 {format_percent_label(current)} · "
-        f"목표 {format_percent_label(target)}{gap_label}{value_label} · "
-        f"{escape(status_text)}"
-        if current is not None else f"**{ticker}** · 현재 데이터 없음"
-    )
-    st.markdown(title)
+    if current is not None:
+        st.markdown(
+            '<div class="chronos-band-heading">'
+            f'<span class="chronos-band-ticker">{ticker}</span>'
+            f'<span class="chronos-band-status">{escape(status_text)}</span>'
+            '</div>'
+            '<div class="chronos-band-summary">'
+            f'현재 {format_percent_label(current)} · 목표 {format_percent_label(target)}'
+            f'{gap_label}{value_label}</div>',
+            unsafe_allow_html=True,
+        )
+    else:
+        st.markdown(
+            '<div class="chronos-band-heading">'
+            f'<span class="chronos-band-ticker">{ticker}</span>'
+            '<span class="chronos-band-status">데이터 부족</span></div>'
+            '<div class="chronos-band-summary">현재 데이터 없음</div>',
+            unsafe_allow_html=True,
+        )
 
     if not model["bounded"]:
         st.markdown(
@@ -430,3 +449,9 @@ def render_band_rail(row: Mapping) -> None:
         st.caption("CTA는 Hard 하한이 없습니다. 0%는 긴급 복원 기준이 아니라 미보유도 허용한다는 뜻입니다.")
     elif str(row.get("ticker") or "") == "CASH_EQUIV":
         st.caption("현금은 Hard 상·하한 없이 상태별 Soft 목표를 추적합니다. Soft 상한 위도 위험 초과를 뜻하지 않습니다.")
+
+
+def render_band_card(row: Mapping) -> None:
+    """제목·레일·경계 설명을 한 자산 카드로 묶어 인접 종목과 구분한다."""
+    with st.container(border=True):
+        render_band_rail(row)
