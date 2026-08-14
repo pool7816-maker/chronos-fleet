@@ -1,10 +1,12 @@
 from analyzers.execution_planner import (
+    compare_paired_rebalance,
     parse_krw_amount,
     parse_trade_intent,
     plan_contribution,
     plan_order,
     plan_paired_rebalance,
 )
+from analyzers.execution_lineage import validate_execution_plan_identity
 
 
 def _context(**overrides):
@@ -77,6 +79,13 @@ def test_parse_paired_rebalance_with_target_and_conditional_exit():
     assert shorthand["kind"] == "PAIRED_REBALANCE"
     assert shorthand["target_weight_pct"] == 25.0
 
+    comparison = parse_trade_intent(
+        "QLD를 25%까지 줄일 때 CTA 매수안과 QQQM 매수안 차이를 비교해줘")
+    assert comparison["kind"] == "PAIRED_REBALANCE"
+    assert comparison["source_ticker"] == "QLD"
+    assert comparison["destination_ticker"] == "CTA"
+    assert comparison["comparison_destination_ticker"] == "QQQM"
+
 
 def test_paired_rebalance_respects_target_and_flags_transition_conflict():
     ctx = _context(
@@ -126,6 +135,31 @@ def test_paired_rebalance_uses_authoritative_share_count_not_mv_inference():
     out = parse_trade_intent("QLD 100만원을 95달러 지정가로 새 돈으로 매수")
     assert out["limit_price_usd"] == 95.0
     assert out["funding_source"] == "NEW_CONTRIBUTION"
+
+
+def test_paired_alternatives_share_one_canonical_plan_and_source_sale():
+    ctx = _context(
+        market_values={
+            "QLD": 3000.0, "RSSB": 1500.0, "KMLM": 1000.0,
+            "CTA": 800.0, "QQQM": 0.0, "SGOV": 2700.0,
+        },
+        prices={
+            "QLD": 100.0, "RSSB": 50.0, "KMLM": 40.0,
+            "CTA": 25.0, "QQQM": 200.0, "SGOV": 100.0,
+        },
+    )
+    out = compare_paired_rebalance(
+        ctx, source_ticker="QLD", source_target_weight_pct=25.0,
+        destination_tickers=["CTA", "QQQM"], cost_overrides=_costs())
+    assert out["state"] == "REVIEW_REQUIRED_ALTERNATIVE_COMPARISON"
+    assert out["orders"] == []
+    assert out["selected_alternative"] is None
+    assert [row["destination_ticker"] for row in out["alternatives"]] == [
+        "CTA", "QQQM"]
+    assert len({row["sell_quantity"] for row in out["alternatives"]}) == 1
+    assert out["shared_source_sale"]["quantity"] == out["alternatives"][0]["sell_quantity"]
+    assert out["deltas_vs_first"][0]["alternative_destination_ticker"] == "QQQM"
+    assert validate_execution_plan_identity(out)["valid"] is True
 
 
 def test_blocked_data_never_emits_quantities():

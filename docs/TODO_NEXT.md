@@ -149,6 +149,11 @@ P47-A/B/C/D1/D2/D3/D4와 API 명시 동의 UI를 완료했다.
   현물·실효환율 분리
 - 완료: 딥바이 자연어의 MDD·초기 탄약·QQQM 선발대 체결·20/60일선 확인을
   canonical plan에 결속하고 모든 계산 도구에 운용 전제 요약 추가
+- 완료: CTA안·QQQM안 같은 짝매매 목적지 대안을 동일 동결 세션의 단일
+  `PAIRED_REBALANCE_COMPARISON` plan으로 계산. 대안 하나가 stale이면 부분 수량도
+  제거하고, 과거 plan 숫자 혼합 없이 로컬 차이만 제공
+- 완료: 모든 주문형 MCP 결과에 복사 필수 `verification_summary.display_text`를 추가해
+  `hash_verified=true`·plan/session/root packet 식별자 누락을 응답 계약 위반으로 표시
 - 관찰 중: 구조화 평가 가능 실사용 30회까지 사실 일치율·provider 응답 거부율·
   guard 개입률 축적. 유료 API 자유문은 v2 adapter 전까지 비교 승격 근거에서 제외
 - 다음 1: 최신 패킷에서 CTA 순매도대금·선택한 결제완료 현금·신규자금을 분리한

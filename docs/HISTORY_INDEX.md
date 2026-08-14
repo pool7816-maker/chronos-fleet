@@ -356,6 +356,8 @@
 ### Phase 54 — 크로노스 어드바이저 네이티브 안전 경화
 
 - 전용 프로젝트 11개 도구 정합, 접두어 없는 프로젝트 한정 기본 작동
+- Phase 55~56: 실전 계산 false stale·비용·딥바이 가정 교정, 동일 스냅샷 대안
+  비교와 주문형 hash 검증 표시
 - 동결 판단 세션과 canonical plan hash 검증, 다른 패킷 수량 혼합·모델 산술 차단
 - M1 결제현금 선택 재원, FIFO/수량 증거 분리, 일지 3-2-1과 제외 내역 공개
 - 문서: `docs/PHASE54_NATIVE_ADVISOR_HARDENING.md`

@@ -7,6 +7,7 @@ from analyzers.ask_safety import (
     plan_for_ai,
     plan_markdown,
 )
+from analyzers.execution_lineage import finalize_execution_plan
 
 
 def test_context_refreshes_on_source_change_or_ttl():
@@ -108,3 +109,38 @@ def test_paired_plan_markdown_survives_provider_failure_as_local_conclusion():
     assert "스프레드·슬리피지" in text
     assert "2026-08-09" in text
     assert "현재 주문 지시가 아닙니다" in text
+
+
+def test_comparison_markdown_shows_alternatives_and_verified_plan():
+    plan = finalize_execution_plan({
+        "kind": "PAIRED_REBALANCE_COMPARISON",
+        "state": "REVIEW_REQUIRED_ALTERNATIVE_COMPARISON",
+        "reason": "동일 동결 입력 비교",
+        "orders": [],
+        "conditional_only": True,
+        "shared_source_sale": {
+            "ticker": "QLD", "quantity": 22, "notional_usd": 2077.46,
+            "commission_usd": 1.45,
+            "tax_preview": {"status": "COMPLETE", "realized_gain_krw": 549973},
+        },
+        "alternatives": [
+            {"destination_ticker": "CTA", "buy_quantity": 77,
+             "immediate_commission_usd": 2.91, "residual_cash_usd": 0.17,
+             "policy_assessment": {"overall_transition_alignment": "DIVERGENT"}},
+            {"destination_ticker": "QQQM", "buy_quantity": 6,
+             "immediate_commission_usd": 2.72, "residual_cash_usd": 266.28,
+             "policy_assessment": {"overall_transition_alignment": "REVIEW"}},
+        ],
+        "deltas_vs_first": [{
+            "baseline_destination_ticker": "CTA",
+            "alternative_destination_ticker": "QQQM",
+            "immediate_commission_delta_usd": -0.19,
+            "residual_cash_delta_usd": 266.11,
+        }],
+    }, {"as_of_matrix": {"portfolio_snapshot_date": "2026-08-14"}})
+    text = plan_markdown(plan)
+    assert "CTA: **77주 매수**" in text
+    assert "QQQM: **6주 매수**" in text
+    assert "QQQM − CTA" in text
+    assert "hash_verified=true" in text
+    assert plan["plan_id"] in text

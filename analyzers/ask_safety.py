@@ -133,6 +133,33 @@ def plan_markdown(plan: dict) -> str:
                 f"{plan.get('destination_price_asof') or '—'}")
         if plan.get("settlement_confirmation_required"):
             lines.append("- 매도대금 재사용 가능 시점은 주문 직전 브로커 결제 규칙을 확인해야 합니다.")
+    if (plan.get("kind") == "PAIRED_REBALANCE_COMPARISON"
+            and plan.get("alternatives")):
+        sale = plan.get("shared_source_sale") or {}
+        lines.append(
+            f"- 공통 매도: {sale.get('ticker')} **{sale.get('quantity')}주** · "
+            f"${_display_number(sale.get('notional_usd'))} · "
+            f"수수료 ${_display_number(sale.get('commission_usd'))}")
+        for item in plan.get("alternatives") or []:
+            assessment = item.get("policy_assessment") or {}
+            lines.append(
+                f"- 대안 {item.get('destination_ticker')}: "
+                f"**{item.get('buy_quantity')}주 매수** · "
+                f"수수료 ${_display_number(item.get('immediate_commission_usd'))} · "
+                f"잔여현금 ${_display_number(item.get('residual_cash_usd'))} · "
+                f"전환 `{assessment.get('overall_transition_alignment') or 'REVIEW'}`")
+        for delta in plan.get("deltas_vs_first") or []:
+            lines.append(
+                f"- {delta.get('alternative_destination_ticker')} − "
+                f"{delta.get('baseline_destination_ticker')}: 수수료 "
+                f"${_display_number(delta.get('immediate_commission_delta_usd'))} · "
+                f"잔여현금 ${_display_number(delta.get('residual_cash_delta_usd'))}")
+        tax = sale.get("tax_preview") or {}
+        if tax:
+            lines.append(
+                f"- 공통 매도 세금 근거: `{tax.get('status')}` · "
+                f"원화 실현손익 {_display_krw(tax.get('realized_gain_krw'))}")
+        lines.append("- 두 대안은 같은 동결 입력의 하나의 비교 계획이며 선택·실제 주문은 아닙니다.")
     orders = plan.get("orders") or []
     if plan.get("kind") == "CONTRIBUTION" and orders:
         lines.append("- 계산 주문:")
@@ -144,6 +171,13 @@ def plan_markdown(plan: dict) -> str:
         lines.append(f"- 미배분 현금: ${plan.get('unallocated_usd')}")
     if plan.get("conditional_only"):
         lines.append("- 위 수치는 조건부 검토값이며 현재 주문 지시가 아닙니다.")
+    if plan.get("plan_id") and plan.get("plan_hash"):
+        from analyzers.execution_lineage import validate_execution_plan_identity
+
+        validation = validate_execution_plan_identity(plan)
+        lines.append(
+            f"- 검증: hash_verified={'true' if validation.get('valid') else 'false'} · "
+            f"plan_id={plan.get('plan_id')} · plan_hash={plan.get('plan_hash')}")
     return "\n".join(lines)
 
 

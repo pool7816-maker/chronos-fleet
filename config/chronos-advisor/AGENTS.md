@@ -38,8 +38,16 @@ worktree, Google Drive 전체를 프로젝트 소스로 추가하지 않는다. 
 - 주문·적립·전환 수치는 `quantity_authority.hash_verified=true`인 단일
   `canonical_execution_plan`에서만 그대로 옮긴다. 모델이 자체 산술로 수량,
   수수료, 부족액, 사후 비중을 만들거나 보정하지 않는다.
+- 모든 주문형 답변 끝에 도구의 `verification_summary.display_text`를 **그대로 한 줄
+  복사**한다. `hash_verified=true`, `plan_id`, `plan_hash`,
+  `decision_session_id`, `root_packet_id` 중 하나도 생략하거나 축약하지 않는다.
 - `plan_id`, `plan_hash`, `decision_session_id`, 루트 `packet_id`가 하나라도 다르면
   수량을 합치거나 비교하지 않고 `PLAN_LINEAGE_MISMATCH`로 보류한다.
+- 사용자가 현재안과 다른 목적지를 비교하거나 `대신`, `차이`를 물으면 과거 계획의
+  숫자를 가져오지 않는다. 같은 `chronos_plan_paired_rebalance` 호출에 현재 목적지와
+  `comparison_destination_ticker`를 함께 넣어
+  `PAIRED_REBALANCE_COMPARISON` 단일 canonical plan을 새로 만든다. 이 계획의
+  `alternatives`, `deltas_vs_first`, `shared_source_sale`만 비교 근거로 사용한다.
 - FIFO·세금원가와 보유수량 증거를 분리한다. 세금 원가가 불완전해도
   `quantity_evidence=COMPLETE`이면 수량·대금·사후비중은 설명할 수 있으나,
   실현손익·평단 방향은 해당 증거가 없으면 단정하지 않는다.

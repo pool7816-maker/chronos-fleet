@@ -647,6 +647,31 @@ def plan_question_shadow(
         source = str(parsed_intent.get("source_ticker") or "").upper()
         destination = str(parsed_intent.get("destination_ticker") or "").upper()
         plan = dict(execution_plan or {})
+        if plan.get("kind") == "PAIRED_REBALANCE_COMPARISON":
+            alternatives = []
+            for raw in plan.get("alternatives") or []:
+                item = dict(raw)
+                assessment = dict(item.get("policy_assessment") or {})
+                destination_assessment = dict(
+                    assessment.get("destination") or {})
+                alternatives.append({
+                    "destination_ticker": item.get("destination_ticker"),
+                    "state": item.get("state"),
+                    "source_leg": destination_assessment.get("source_leg"),
+                    "destination_leg": destination_assessment.get(
+                        "destination_leg"),
+                    "overall_transition_alignment": assessment.get(
+                        "overall_transition_alignment"),
+                    "orders_enabled": False,
+                })
+            return {
+                **base,
+                "state": "REVIEW_REQUIRED_ALTERNATIVE_COMPARISON",
+                "reason": "동일 동결 입력의 목적지 대안 비교이며 선택·주문 권한 없음",
+                "source_ticker": source,
+                "alternatives": alternatives,
+                "orders_enabled": False,
+            }
         legacy_sleeve = ADAPTIVE_GROWTH_POLICY.get("legacy_sleeve") or {}
         destination_blocked = (
             destination in legacy_sleeve

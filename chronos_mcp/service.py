@@ -190,7 +190,9 @@ class LivePacketLoader:
     ) -> dict:
         from advisor.context_builder import build_live_decision_packet
         from analyzers.execution_planner import (
+            attach_paired_comparison_tax_preview,
             attach_paired_tax_preview,
+            compare_paired_rebalance,
             parse_trade_intent,
             plan_contribution,
             plan_deep_buy_scenario,
@@ -245,15 +247,32 @@ class LivePacketLoader:
                 from analyzers.user_constraints import load_effective_user_constraints
 
                 cost_overrides = load_effective_user_constraints()["execution_costs"]
-            execution_plan = plan_paired_rebalance(
-                planning,
-                source_ticker=str(request.get("source_ticker") or "").upper(),
-                source_target_weight_pct=float(request.get("target_weight_pct") or 0),
-                destination_ticker=str(request.get("destination_ticker") or "").upper(),
-                conditional_exit=bool(request.get("conditional_exit")),
-                cost_overrides=cost_overrides,
-            )
-            execution_plan = attach_paired_tax_preview(execution_plan, planning)
+            comparison = str(
+                request.get("comparison_destination_ticker") or "").upper()
+            if comparison:
+                execution_plan = compare_paired_rebalance(
+                    planning,
+                    source_ticker=str(request.get("source_ticker") or "").upper(),
+                    source_target_weight_pct=float(request.get("target_weight_pct") or 0),
+                    destination_tickers=[
+                        str(request.get("destination_ticker") or "").upper(),
+                        comparison,
+                    ],
+                    conditional_exit=bool(request.get("conditional_exit")),
+                    cost_overrides=cost_overrides,
+                )
+                execution_plan = attach_paired_comparison_tax_preview(
+                    execution_plan, planning)
+            else:
+                execution_plan = plan_paired_rebalance(
+                    planning,
+                    source_ticker=str(request.get("source_ticker") or "").upper(),
+                    source_target_weight_pct=float(request.get("target_weight_pct") or 0),
+                    destination_ticker=str(request.get("destination_ticker") or "").upper(),
+                    conditional_exit=bool(request.get("conditional_exit")),
+                    cost_overrides=cost_overrides,
+                )
+                execution_plan = attach_paired_tax_preview(execution_plan, planning)
         elif request.get("kind") in {"M1_TRANSITION", "FUNDING_SHORTFALL"}:
             cost_overrides = request.get("cost_overrides")
             if cost_overrides is None:
@@ -406,6 +425,30 @@ class ChronosToolService:
             "model_arithmetic_allowed": False,
             "packet_mixing_allowed": False,
             "canonical_execution_plan": plan,
+        }
+
+    @staticmethod
+    def _verification_summary(quantity_authority: Mapping | None) -> dict:
+        authority = dict(quantity_authority or {})
+        verified = bool(authority.get("hash_verified"))
+        plan_id = authority.get("plan_id")
+        plan_hash = authority.get("plan_hash")
+        session_id = authority.get("decision_session_id")
+        root_packet_id = authority.get("root_packet_id")
+        return {
+            "display_required": True,
+            "response_valid_without_display": False,
+            "hash_verified": verified,
+            "plan_id": plan_id,
+            "plan_hash": plan_hash,
+            "decision_session_id": session_id,
+            "root_packet_id": root_packet_id,
+            "display_text": (
+                f"검증: hash_verified={'true' if verified else 'false'} · "
+                f"plan_id={plan_id or 'NONE'} · plan_hash={plan_hash or 'NONE'} · "
+                f"decision_session_id={session_id or 'NONE'} · "
+                f"root_packet_id={root_packet_id or 'NONE'}"
+            ),
         }
 
     def _result(self, tool: str, payload: Mapping) -> dict:
@@ -598,6 +641,7 @@ class ChronosToolService:
         }
         packet, session = self._load_in_session(
             decision_session_id, request_text, request)
+        quantity_authority = self._quantity_authority(session, packet)
         return self._result("chronos_plan_order", {
             "packet_identity": self._identity(packet),
             "authority": packet.get("authority") or {},
@@ -605,7 +649,8 @@ class ChronosToolService:
             "operating_context": self._operating_context(packet),
             "execution": packet.get("execution") or {},
             "decision_session": self._session_binding(session, packet),
-            "quantity_authority": self._quantity_authority(session, packet),
+            "quantity_authority": quantity_authority,
+            "verification_summary": self._verification_summary(quantity_authority),
         })
 
     def plan_contribution(
@@ -629,6 +674,7 @@ class ChronosToolService:
         }
         packet, session = self._load_in_session(
             decision_session_id, request_text, request)
+        quantity_authority = self._quantity_authority(session, packet)
         return self._result("chronos_plan_contribution", {
             "packet_identity": self._identity(packet),
             "authority": packet.get("authority") or {},
@@ -636,33 +682,42 @@ class ChronosToolService:
             "operating_context": self._operating_context(packet),
             "execution": packet.get("execution") or {},
             "decision_session": self._session_binding(session, packet),
-            "quantity_authority": self._quantity_authority(session, packet),
+            "quantity_authority": quantity_authority,
+            "verification_summary": self._verification_summary(quantity_authority),
         })
 
     def plan_paired_rebalance(
         self, request_text: str, decision_session_id: str, source_ticker: str,
         source_target_weight_pct: float, destination_ticker: str,
         conditional_exit: bool = False,
+        comparison_destination_ticker: str | None = None,
     ) -> dict:
         request_text = require_explicit_scope(request_text)
         source = str(source_ticker or "").strip().upper()
         destination = str(destination_ticker or "").strip().upper()
+        comparison = str(comparison_destination_ticker or "").strip().upper()
         if not source or not destination or source == destination:
             raise ValueError("different source_ticker and destination_ticker are required")
+        if comparison and comparison in {source, destination}:
+            raise ValueError(
+                "comparison_destination_ticker must differ from source and destination")
         if not 0 <= float(source_target_weight_pct) < 100:
             raise ValueError("source_target_weight_pct must be between 0 and 100")
         packet, session = self._load_in_session(decision_session_id, request_text, {
             "kind": "PAIRED_REBALANCE", "source_ticker": source,
             "target_weight_pct": float(source_target_weight_pct),
             "destination_ticker": destination,
+            "comparison_destination_ticker": comparison or None,
             "conditional_exit": bool(conditional_exit),
         })
+        quantity_authority = self._quantity_authority(session, packet)
         return self._result("chronos_plan_paired_rebalance", {
             "packet_identity": self._identity(packet),
             "operating_context": self._operating_context(packet),
             "execution": packet.get("execution") or {},
             "decision_session": self._session_binding(session, packet),
-            "quantity_authority": self._quantity_authority(session, packet),
+            "quantity_authority": quantity_authority,
+            "verification_summary": self._verification_summary(quantity_authority),
         })
 
     def plan_m1_transition(
@@ -676,6 +731,7 @@ class ChronosToolService:
             "kind": "M1_TRANSITION", "new_capital_krw": int(new_capital_krw),
             "include_settled_cash": bool(include_settled_cash),
         })
+        quantity_authority = self._quantity_authority(session, packet)
         return self._result("chronos_plan_m1_transition", {
             "packet_identity": self._identity(packet),
             "authority": packet.get("authority") or {},
@@ -683,7 +739,8 @@ class ChronosToolService:
             "operating_context": self._operating_context(packet),
             "execution": packet.get("execution") or {},
             "decision_session": self._session_binding(session, packet),
-            "quantity_authority": self._quantity_authority(session, packet),
+            "quantity_authority": quantity_authority,
+            "verification_summary": self._verification_summary(quantity_authority),
         })
 
     def plan_deep_buy_scenario(
@@ -703,13 +760,15 @@ class ChronosToolService:
             "sma20_confirmed": bool(sma20_confirmed),
             "sma60_confirmed": bool(sma60_confirmed),
         })
+        quantity_authority = self._quantity_authority(session, packet)
         return self._result("chronos_plan_deep_buy_scenario", {
             "packet_identity": self._identity(packet),
             "authority": packet.get("authority") or {},
             "operating_context": self._operating_context(packet),
             "execution": packet.get("execution") or {},
             "decision_session": self._session_binding(session, packet),
-            "quantity_authority": self._quantity_authority(session, packet),
+            "quantity_authority": quantity_authority,
+            "verification_summary": self._verification_summary(quantity_authority),
         })
 
     def explain_evidence(

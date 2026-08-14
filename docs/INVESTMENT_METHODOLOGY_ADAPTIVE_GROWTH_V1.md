@@ -677,6 +677,16 @@ Crisis Type은 하락의 원인을 완벽히 예측하는 라벨이 아니라 �
 ASK와 네이티브 MCP는 이 식별자가 같은 로컬 계산 결과만 수량 근거로 사용하며 AI가
 자체 산술로 정수 수량이나 비용을 만들지 않는다.
 
+동일 매도의 목적지 대안은 서로 다른 턴의 계획을 사후 차감하지 않는다. 같은 동결
+스냅샷에서 모든 목적지를 계산한 단일 `PAIRED_REBALANCE_COMPARISON`을 만들고,
+공통 매도·세금과 대안별 매수·비용·잔여현금·정렬 및 로컬 차이를 하나의 plan hash에
+결속한다. 한 대안이라도 stale 또는 불완전하면 완성된 대안의 부분 수량도 노출하지
+않는다. 비교 계획은 선택·주문 권한이 없다.
+
+주문형 AI 답변은 도구의 `verification_summary.display_text`를 그대로 표시한다.
+`hash_verified=true`, plan ID/hash, decision session, root packet 중 하나라도 빠지면
+계산값 자체가 맞더라도 응답 계약은 불완전하다.
+
 네이티브 상담은 메시지 첫 컨텍스트 호출에서 `decision_session_id`를 만들고 그
 메시지의 regime·포트폴리오·가격·현금·정책 입력을 동결한다. 추가 계산은 같은 세션과
 루트 packet ID를 사용하며, plan hash 재검증을 통과한 canonical plan만 수량 권위다.

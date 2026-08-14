@@ -32,7 +32,7 @@ Chronos MCP는 사용자 전역 설정에 등록하지 않는다. Phase 54부터
 | `chronos_get_tactics` | 17개 전술 전체 또는 활성 전술과 근거 |
 | `chronos_plan_order` | 단일 가상 주문의 환율·정수 수량·비용·현금·한도·사후 비중 |
 | `chronos_plan_contribution` | 월 적립금의 전략 게이트·Step 0·70/30·파킹 계산 |
-| `chronos_plan_paired_rebalance` | 승인 짝매도의 두 다리·비용·세금증거·사후비중 계산 |
+| `chronos_plan_paired_rebalance` | 승인 짝매도의 두 다리 계산. 선택 비교 목적지 입력 시 동일 스냅샷 단일 comparison plan |
 | `chronos_plan_m1_transition` | CTA 축소·QQQM 확보와 선택 결제현금·신규자금·부족액 계산 |
 | `chronos_plan_deep_buy_scenario` | MDD·최초 탄약·선발대 체결·20/60일선 확인의 딥바이 그림자 계산 |
 | `chronos_explain_evidence` | 허용된 방법론·임계값·데이터·권위·현금·전환 근거 |

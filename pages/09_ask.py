@@ -44,11 +44,13 @@ from analyzers.execution_planner import (
     build_planning_context as _build_planning_context,
     parse_trade_intent as _parse_trade_intent,
     plan_contribution_for_policy as _plan_contribution,
+    compare_paired_rebalance as _compare_paired_rebalance,
     plan_order_for_policy as _plan_order,
     plan_paired_rebalance as _plan_paired_rebalance,
     plan_m1_transition as _plan_m1_transition,
     plan_deep_buy_scenario as _plan_deep_buy_scenario,
     attach_paired_tax_preview as _attach_paired_tax_preview,
+    attach_paired_comparison_tax_preview as _attach_paired_comparison_tax_preview,
 )
 from analyzers.execution_lineage import finalize_execution_plan as _finalize_execution_plan
 from analyzers.trade_session import resolve_trade_session as _resolve_trade_session
@@ -1611,16 +1613,35 @@ if user_q:
                     cost_overrides=_planner_cost_overrides,
                 )
             elif _intent.get("kind") == "PAIRED_REBALANCE":
-                _plan = _plan_paired_rebalance(
-                    _planning_ctx,
-                    source_ticker=_intent["source_ticker"],
-                    source_target_weight_pct=_intent["target_weight_pct"],
-                    destination_ticker=_intent["destination_ticker"],
-                    conditional_exit=bool(_intent.get("conditional_exit")),
-                    cost_overrides=_planner_cost_overrides,
-                )
-                _plan = _attach_paired_tax_preview(
-                    _plan, _planning_ctx, trade_date=date.today().isoformat())
+                _comparison_destination = _intent.get(
+                    "comparison_destination_ticker")
+                if _comparison_destination:
+                    _plan = _compare_paired_rebalance(
+                        _planning_ctx,
+                        source_ticker=_intent["source_ticker"],
+                        source_target_weight_pct=_intent["target_weight_pct"],
+                        destination_tickers=[
+                            _intent["destination_ticker"],
+                            _comparison_destination,
+                        ],
+                        conditional_exit=bool(_intent.get("conditional_exit")),
+                        cost_overrides=_planner_cost_overrides,
+                    )
+                    _plan = _attach_paired_comparison_tax_preview(
+                        _plan, _planning_ctx,
+                        trade_date=date.today().isoformat())
+                else:
+                    _plan = _plan_paired_rebalance(
+                        _planning_ctx,
+                        source_ticker=_intent["source_ticker"],
+                        source_target_weight_pct=_intent["target_weight_pct"],
+                        destination_ticker=_intent["destination_ticker"],
+                        conditional_exit=bool(_intent.get("conditional_exit")),
+                        cost_overrides=_planner_cost_overrides,
+                    )
+                    _plan = _attach_paired_tax_preview(
+                        _plan, _planning_ctx,
+                        trade_date=date.today().isoformat())
             elif _intent.get("kind") in {"M1_TRANSITION", "FUNDING_SHORTFALL"}:
                 _plan = _plan_m1_transition(
                     _planning_ctx,
@@ -1633,6 +1654,9 @@ if user_q:
                     _planning_ctx,
                     qqq_mdd_pct=(float(_mdd_match.group(1)) if _mdd_match else None),
                     available_capital_krw=int(_intent.get("amount_krw") or 0),
+                    scout_executed=bool(_intent.get("scout_executed")),
+                    sma20_confirmed=bool(_intent.get("sma20_confirmed")),
+                    sma60_confirmed=bool(_intent.get("sma60_confirmed")),
                     cost_overrides=_planner_cost_overrides,
                 )
             if _plan:

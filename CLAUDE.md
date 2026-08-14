@@ -114,6 +114,10 @@
 - ❌ worktree 삭제 전 머지 확인 누락
 
 ### 최근 히스토리 참고
+- Phase 56 — 동일 동결 입력에서 짝매매 목적지 두 개를 하나의 canonical comparison
+  plan으로 계산, 대안별 수량·비용·정렬과 로컬 차이 제공, 부분 stale fail-closed,
+  주문형 `verification_summary` 전문 표시 계약. MCP 11개·전략·DB·권한 불변
+  (2026-08-14)
 - Phase 55 — 미사용 SGOV가 월 적립을 stale로 막던 오류 제거, 실제 배정 종목 기준
   신선도와 정확한 `stale_inputs` 보존, 저장 비용의 adaptive/M1/딥바이 적용, 딥바이
   자연어 가정·운용 전제의 plan 결속. 전략·밴드·주문·DB 권한 불변 (2026-08-14)

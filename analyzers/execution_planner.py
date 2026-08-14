@@ -70,13 +70,25 @@ def parse_trade_intent(text: str, known_tickers: list[str] | None = None) -> dic
     target_match = re.search(
         r"비중(?:을|은)?\s*(\d+(?:\.\d+)?)\s*(?:%|퍼센트|프로|퍼)\s*까지\s*"
         r"(?:줄|낮|축소|매도)", raw)
+    if target_match is None:
+        target_match = re.search(
+            r"(\d+(?:\.\d+)?)\s*(?:%|퍼센트|프로|퍼)\s*까지\s*"
+            r"(?:줄|낮|축소|매도)", raw)
     target_weight_pct = float(target_match.group(1)) if target_match else None
+    sell = bool(sell or target_match)
     paired_funding = bool(re.search(
         r"매도\s*금|매도대금|판\s*돈|팔아서|팔고\s*(?:남은\s*)?(?:돈|금액)", raw))
-    paired_rebalance = bool(
-        len(ticker_mentions) >= 2
+    alternative_comparison = bool(
+        len(ticker_mentions) >= 3
         and target_weight_pct is not None
-        and sell and buy and paired_funding
+        and sell
+        and re.search(r"비교|대신|차이|어느\s*(?:쪽|것)", raw)
+    )
+    paired_rebalance = bool(
+        alternative_comparison
+        or (len(ticker_mentions) >= 2
+            and target_weight_pct is not None
+            and sell and buy and paired_funding)
     )
     m1_transition = bool(re.search(r"(?:M1|전환)", raw, re.IGNORECASE)) and bool(
         re.search(r"신규\s*자금|새\s*돈|추가\s*납입|CTA|QQQM|부족액", raw, re.IGNORECASE))
@@ -122,6 +134,8 @@ def parse_trade_intent(text: str, known_tickers: list[str] | None = None) -> dic
     )
     source_ticker = ticker_mentions[0] if paired_rebalance else None
     destination_ticker = ticker_mentions[1] if paired_rebalance else None
+    comparison_destination_ticker = (
+        ticker_mentions[2] if alternative_comparison else None)
     conditional_exit = bool(
         destination_ticker
         and re.search(r"(?:반등|오르|회복).{0,20}(?:정리|매도|팔)", raw)
@@ -133,6 +147,7 @@ def parse_trade_intent(text: str, known_tickers: list[str] | None = None) -> dic
         "ticker_mentions": ticker_mentions,
         "source_ticker": source_ticker,
         "destination_ticker": destination_ticker,
+        "comparison_destination_ticker": comparison_destination_ticker,
         "target_weight_pct": target_weight_pct,
         "conditional_exit": conditional_exit,
         "amount_krw": amount,
@@ -708,6 +723,162 @@ def plan_paired_rebalance(
         },
         "costs_configured": bool(cfg.get("costs_configured")),
     }
+
+
+def compare_paired_rebalance(
+    context: dict,
+    *,
+    source_ticker: str,
+    source_target_weight_pct: float,
+    destination_tickers: list[str],
+    conditional_exit: bool = False,
+    cost_overrides: dict | None = None,
+) -> dict:
+    """같은 매도 조건의 목적지 대안을 단일 canonical plan으로 비교한다.
+
+    하위안은 모두 같은 context에서 계산하며 상위 plan만 최종 식별자를 갖는다.
+    하나라도 완전한 두 다리 계산이 아니면 부분 수량을 노출하지 않는다.
+    """
+    from analyzers.execution_lineage import finalize_execution_plan
+
+    source = str(source_ticker or "").upper()
+    destinations = []
+    for raw in destination_tickers or []:
+        ticker = str(raw or "").upper()
+        if ticker and ticker not in destinations:
+            destinations.append(ticker)
+    base = {
+        "kind": "PAIRED_REBALANCE_COMPARISON",
+        "state": "REVIEW_REQUIRED_INCOMPLETE_COMPARISON",
+        "reason": "비교 가능한 서로 다른 목적지 두 개 이상이 필요",
+        "source_ticker": source,
+        "source_target_weight_pct": source_target_weight_pct,
+        "destination_tickers": destinations,
+        "alternatives": [],
+        "deltas_vs_first": [],
+        "orders": [],
+        "selected_alternative": None,
+        "review_only": True,
+        "orders_enabled": False,
+        "executable": False,
+        "conditional_only": True,
+        "comparison_basis": {
+            "same_frozen_inputs": True,
+            "same_source_sale_rule": True,
+            "model_arithmetic_allowed": False,
+        },
+    }
+    if len(destinations) < 2 or source in destinations:
+        return finalize_execution_plan(base, context)
+
+    alternatives = [
+        plan_paired_rebalance(
+            context,
+            source_ticker=source,
+            source_target_weight_pct=source_target_weight_pct,
+            destination_ticker=ticker,
+            conditional_exit=conditional_exit,
+            cost_overrides=cost_overrides,
+        )
+        for ticker in destinations
+    ]
+    complete = all(
+        int(plan.get("sell_quantity") or 0) > 0
+        and int(plan.get("buy_quantity") or 0) > 0
+        and len(plan.get("orders") or []) == 2
+        for plan in alternatives
+    )
+    if not complete:
+        stale_plan = next(
+            (plan for plan in alternatives
+             if plan.get("state") == "STALE_EXECUTION_INPUTS"), None)
+        blocked_plan = next(
+            (plan for plan in alternatives
+             if str(plan.get("state") or "").startswith("BLOCKED_")), None)
+        cause = stale_plan or blocked_plan
+        state = str((cause or {}).get("state") or
+                    "REVIEW_REQUIRED_INCOMPLETE_COMPARISON")
+        reason = str((cause or {}).get("reason") or
+                     "대안 중 완전한 두 다리 계산이 불가능해 비교 수량을 보류")
+        result = {
+            **base,
+            "state": state,
+            "reason": reason,
+            "alternatives": [
+                {
+                    "destination_ticker": plan.get("destination_ticker"),
+                    "state": plan.get("state"),
+                    "reason": plan.get("reason"),
+                    "execution_freshness": plan.get("execution_freshness"),
+                }
+                for plan in alternatives
+            ],
+        }
+        if (cause or {}).get("execution_freshness") is not None:
+            result["execution_freshness"] = cause["execution_freshness"]
+        return finalize_execution_plan(result, context)
+
+    sell_quantities = {int(plan["sell_quantity"]) for plan in alternatives}
+    sell_notionals = {float(plan["sell_notional_usd"]) for plan in alternatives}
+    if len(sell_quantities) != 1 or len(sell_notionals) != 1:
+        return finalize_execution_plan({
+            **base,
+            "state": "BLOCKED_COMPARISON_INCONSISTENT",
+            "reason": "같은 매도 조건에서 대안별 매도 수량·대금이 달라 비교 차단",
+            "alternatives": [
+                {"destination_ticker": plan.get("destination_ticker"),
+                 "state": plan.get("state")}
+                for plan in alternatives
+            ],
+        }, context)
+
+    shared_tax = None
+    normalized = []
+    for plan in alternatives:
+        item = dict(plan)
+        item["tax_preview"] = shared_tax
+        item["destination_weight_change_pct"] = round(
+            float(item["destination_weight_after_pct"])
+            - float(item["destination_weight_before_pct"]), 4)
+        normalized.append(item)
+
+    first = normalized[0]
+    deltas = []
+    for item in normalized[1:]:
+        deltas.append({
+            "baseline_destination_ticker": first["destination_ticker"],
+            "alternative_destination_ticker": item["destination_ticker"],
+            "immediate_commission_delta_usd": round(
+                float(item["immediate_commission_usd"])
+                - float(first["immediate_commission_usd"]), 2),
+            "residual_cash_delta_usd": round(
+                float(item["residual_cash_usd"])
+                - float(first["residual_cash_usd"]), 2),
+            "destination_weight_change_delta_pct": round(
+                float(item["destination_weight_change_pct"])
+                - float(first["destination_weight_change_pct"]), 4),
+            "buy_notional_delta_usd": round(
+                float(item["buy_notional_usd"])
+                - float(first["buy_notional_usd"]), 2),
+        })
+
+    result = {
+        **base,
+        "state": "REVIEW_REQUIRED_ALTERNATIVE_COMPARISON",
+        "reason": "동일 동결 입력의 대안 비교이며 선택·실제 주문 권한 없음",
+        "alternatives": normalized,
+        "deltas_vs_first": deltas,
+        "shared_source_sale": {
+            "ticker": source,
+            "target_weight_pct": round(float(source_target_weight_pct), 4),
+            "quantity": alternatives[0]["sell_quantity"],
+            "price_usd": alternatives[0]["sell_price_usd"],
+            "notional_usd": alternatives[0]["sell_notional_usd"],
+            "commission_usd": alternatives[0]["sell_commission_usd"],
+            "tax_preview": shared_tax,
+        },
+    }
+    return finalize_execution_plan(result, context)
 
 
 def _allocate(
@@ -1428,4 +1599,39 @@ def attach_paired_tax_preview(plan: dict, context: dict, *, trade_date: str | No
             "status": "UNAVAILABLE",
             "reason": f"가상 세금 계산 실패: {type(exc).__name__}",
         }
+    return plan
+
+
+def attach_paired_comparison_tax_preview(
+    plan: dict, context: dict, *, trade_date: str | None = None,
+) -> dict:
+    """대안 비교의 공통 매도 한 번에 FIFO 가상세금 근거를 결속한다."""
+    if str(plan.get("kind")) != "PAIRED_REBALANCE_COMPARISON":
+        return plan
+    sale = dict(plan.get("shared_source_sale") or {})
+    if not sale.get("quantity"):
+        return plan
+    try:
+        from analyzers.tax_estimator import preview_hypothetical_sale
+
+        preview = preview_hypothetical_sale(
+            ticker=str(sale.get("ticker") or ""),
+            quantity=sale["quantity"],
+            price_usd=sale["price_usd"],
+            fx_rate=context.get("fx_rate"),
+            trade_date=trade_date or date.today().isoformat(),
+        )
+    except Exception as exc:
+        preview = {
+            "status": "UNAVAILABLE",
+            "reason": f"가상 세금 계산 실패: {type(exc).__name__}",
+        }
+    sale["tax_preview"] = preview
+    plan["shared_source_sale"] = sale
+    alternatives = []
+    for raw in plan.get("alternatives") or []:
+        item = dict(raw)
+        item["tax_preview"] = preview
+        alternatives.append(item)
+    plan["alternatives"] = alternatives
     return plan

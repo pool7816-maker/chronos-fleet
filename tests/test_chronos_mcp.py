@@ -142,13 +142,18 @@ def test_transition_calculators_share_loader_and_remain_read_only():
     service = ChronosToolService(loader)
     session = _session(service)
     paired = service.plan_paired_rebalance(
-        "크로노스: QLD를 줄여 CTA 대신 QQQM 확보", session, "QLD", 25, "QQQM")
+        "크로노스: QLD를 줄여 CTA와 QQQM 비교", session, "QLD", 25,
+        "QQQM", comparison_destination_ticker="CTA")
     m1 = service.plan_m1_transition(
         "크로노스: M1 신규자금 포함", session, 1_000_000, True)
     deep = service.plan_deep_buy_scenario(
         "크로노스: MDD -20 딥바이", session, -20, 1_000_000,
         True, True, False)
     assert paired["execution"]["provider_may_override"] is False
+    assert paired["verification_summary"]["hash_verified"] is True
+    assert paired["verification_summary"]["display_text"].startswith(
+        "검증: hash_verified=true")
+    assert loader.calls[1][1]["comparison_destination_ticker"] == "CTA"
     assert m1["execution"]["provider_may_override"] is False
     assert deep["execution"]["provider_may_override"] is False
     assert deep["operating_context"]["market_state"] == "Green"
@@ -326,6 +331,43 @@ def test_live_loader_carries_explicit_order_intent_into_packet(monkeypatch):
     assert captured["execution_plan"]["funding_source"] == "EXISTING_CASH"
 
 
+def test_live_loader_builds_comparison_from_one_frozen_planning_context(monkeypatch):
+    captured = {}
+    monkeypatch.setattr(
+        "analyzers.regime.run_regime", lambda **_kwargs: {"date": "2026-08-10"})
+    monkeypatch.setattr(
+        "analyzers.execution_planner.build_planning_context",
+        lambda _regime: {"prices": {"QLD": 100.0, "CTA": 25.0, "QQQM": 200.0}},
+    )
+
+    def fake_compare(_planning, **kwargs):
+        captured.update(kwargs)
+        return {"kind": "PAIRED_REBALANCE_COMPARISON", "state": "REVIEW_REQUIRED"}
+
+    monkeypatch.setattr(
+        "analyzers.execution_planner.compare_paired_rebalance", fake_compare)
+    monkeypatch.setattr(
+        "analyzers.execution_planner.attach_paired_comparison_tax_preview",
+        lambda plan, _planning: plan,
+    )
+    monkeypatch.setattr(
+        "advisor.context_builder.build_live_decision_packet",
+        lambda _question, **kwargs: _packet(
+            execution_state=kwargs["execution_plan"]["state"]),
+    )
+    LivePacketLoader()(
+        "QLD 축소 CTA와 QQQM 비교",
+        {
+            "kind": "PAIRED_REBALANCE",
+            "source_ticker": "QLD",
+            "target_weight_pct": 25,
+            "destination_ticker": "CTA",
+            "comparison_destination_ticker": "QQQM",
+        },
+    )
+    assert captured["destination_tickers"] == ["CTA", "QQQM"]
+
+
 def test_server_exposes_only_allowlisted_read_only_tools():
     async def inspect_tools():
         server = build_server(ChronosToolService(FakeLoader()))
@@ -336,6 +378,7 @@ def test_server_exposes_only_allowlisted_read_only_tools():
     assert [tool.name for tool in tools] == TOOL_NAMES
     assert "chronos_get_advisor_context를 먼저" in server.instructions
     assert "RESEARCH_ONLY" in server.instructions
+    assert "verification_summary.display_text" in server.instructions
     assert all(tool.annotations.read_only_hint is True for tool in tools)
     assert all(tool.annotations.destructive_hint is False for tool in tools)
     assert all(tool.annotations.open_world_hint is False for tool in tools)
@@ -350,6 +393,9 @@ def test_server_exposes_only_allowlisted_read_only_tools():
     )
     assert "sql" not in order_schema["properties"]
     assert "path" not in order_schema["properties"]
+    paired_schema = tools[7].input_schema
+    assert "comparison_destination_ticker" in paired_schema["properties"]
+    assert "comparison_destination_ticker" not in paired_schema["required"]
     evidence_schema = tools[-1].input_schema
     assert set(evidence_schema["properties"]["ref"]["enum"]) == {
         "methodology", "thresholds", "data_quality", "strategy_authority",

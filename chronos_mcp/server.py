@@ -108,9 +108,12 @@ def build_server(service: ChronosToolService | None = None) -> MCPServer:
             "없는 구조화 계산이 필요할 때만 추가 호출한다. 수량은 hash_verified=true인 "
             "canonical_execution_plan에서만 복사하고 모델 자체 산술이나 다른 packet/plan의 "
             "수량 혼합을 금지한다. 클라이언트가 별도로 웹을 "
-            "검색했다면 외부 정보·RESEARCH_ONLY로 표시하고 이 번들의 판단을 덮지 않는다."
+            "검색했다면 외부 정보·RESEARCH_ONLY로 표시하고 이 번들의 판단을 덮지 않는다. "
+            "주문형 답변 끝에는 verification_summary.display_text를 그대로 표시한다. "
+            "과거 대안과 비교할 때는 comparison_destination_ticker를 사용해 같은 세션의 "
+            "단일 비교 plan을 새로 계산한다."
         ),
-        version="1.5.0",
+        version="1.6.0",
         log_level="ERROR",
     )
 
@@ -247,7 +250,10 @@ def build_server(service: ChronosToolService | None = None) -> MCPServer:
 
     @server.tool(
         name="chronos_plan_paired_rebalance",
-        description="고정 판단 세션의 전환 짝매도를 ASK와 같은 결정론 계산기로 검토한다.",
+        description=(
+            "고정 판단 세션의 전환 짝매도를 결정론 계산기로 검토한다. "
+            "comparison_destination_ticker를 주면 두 목적지를 단일 canonical plan으로 비교한다."
+        ),
         annotations=READ_ONLY,
         structured_output=True,
     )
@@ -255,11 +261,13 @@ def build_server(service: ChronosToolService | None = None) -> MCPServer:
         request_text: str, decision_session_id: str, source_ticker: str,
         source_target_weight_pct: float, destination_ticker: str,
         conditional_exit: bool = False,
+        comparison_destination_ticker: str | None = None,
     ) -> dict[str, Any]:
         return _safe_call(
             tools.plan_paired_rebalance, request_text, decision_session_id, source_ticker,
             source_target_weight_pct, destination_ticker,
             conditional_exit=conditional_exit,
+            comparison_destination_ticker=comparison_destination_ticker,
         )
 
     @server.tool(

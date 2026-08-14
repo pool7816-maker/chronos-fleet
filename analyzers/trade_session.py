@@ -24,12 +24,45 @@ def resolve_trade_session(
     related = bool(re.search(
         r"비중|신규\s*자금|새\s*돈|부족액|짝\s*매도|전환|M1|딥\s*바이|MDD|"
         r"CTA|QQQM|QLD|RSSB|EDV|KMLM|RSSY|GDE|AVUV", str(text or ""), re.IGNORECASE))
-    if not intent.get("kind") and prior and related:
+    comparison_followup = bool(
+        prior
+        and prior.get("kind") == "PAIRED_REBALANCE"
+        and related
+        and re.search(r"대신|비교|차이", str(text or ""))
+    )
+    if comparison_followup:
+        previous_intent = dict(prior.get("last_intent") or {})
+        mentions = list(intent.get("ticker_mentions") or [])
+        source = str(previous_intent.get("source_ticker") or "").upper()
+        prior_destination = str(
+            previous_intent.get("destination_ticker") or "").upper()
+        new_destination = next(
+            (ticker for ticker in reversed(mentions)
+             if ticker not in {source, prior_destination}), None)
         intent = {
-            **dict(prior.get("last_intent") or {}),
-            **intent,
+            **previous_intent,
+            "kind": "PAIRED_REBALANCE",
+            "source_ticker": source or None,
+            "destination_ticker": prior_destination or None,
+            "comparison_destination_ticker": new_destination,
+            "ticker_mentions": list(dict.fromkeys(
+                [source, prior_destination, *mentions])),
+            "confidence": "session",
+            "raw": text,
+            "continued_from_session": prior.get("session_id"),
+        }
+    elif not intent.get("kind") and prior and related:
+        previous_intent = dict(prior.get("last_intent") or {})
+        mentions = list(intent.get("ticker_mentions") or [])
+        overlay = {
+            key: value for key, value in intent.items()
+            if value is not None and value != [] and key != "kind"
+        }
+        intent = {
+            **previous_intent,
+            **overlay,
             "kind": prior.get("kind"),
-            "ticker_mentions": intent.get("ticker_mentions") or prior.get("tickers") or [],
+            "ticker_mentions": mentions or prior.get("tickers") or [],
             "confidence": "session",
             "raw": text,
             "continued_from_session": prior.get("session_id"),

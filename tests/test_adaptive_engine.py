@@ -322,6 +322,42 @@ def test_question_shadow_blocks_paired_buy_into_legacy_cta():
     assert result["legs"][1]["alignment"] == "DIVERGENT"
 
 
+def test_question_shadow_preserves_alternative_alignment_without_orders():
+    result = plan_question_shadow(
+        intent={
+            "kind": "PAIRED_REBALANCE", "source_ticker": "QLD",
+            "destination_ticker": "CTA", "comparison_destination_ticker": "QQQM",
+            "target_weight_pct": 25.0,
+        },
+        execution_plan={
+            "kind": "PAIRED_REBALANCE_COMPARISON",
+            "alternatives": [
+                {
+                    "destination_ticker": "CTA", "state": "REVIEW_REQUIRED_TRANSITION_CONFLICT",
+                    "policy_assessment": {"destination": {
+                        "source_leg": "ALIGNED", "destination_leg": "DIVERGENT"},
+                        "overall_transition_alignment": "DIVERGENT"},
+                },
+                {
+                    "destination_ticker": "QQQM", "state": "REVIEW_REQUIRED",
+                    "policy_assessment": {"destination": {
+                        "source_leg": "ALIGNED", "destination_leg": "ALIGNED"},
+                        "overall_transition_alignment": "REVIEW"},
+                },
+            ],
+        },
+        planning_context={
+            "actions_usable": True, "data_quality": {"level": "ok"},
+            "market_values": _values(),
+        },
+        market_state="Green",
+    )
+    assert result["state"] == "REVIEW_REQUIRED_ALTERNATIVE_COMPARISON"
+    assert result["alternatives"][0]["overall_transition_alignment"] == "DIVERGENT"
+    assert result["alternatives"][1]["destination_leg"] == "ALIGNED"
+    assert result["orders_enabled"] is False
+
+
 def test_completed_month_policy_snapshots_drive_hard_cap_streak(temp_db, monkeypatch):
     from analyzers.policy_adapter import build_shadow_policy_snapshot
     import database

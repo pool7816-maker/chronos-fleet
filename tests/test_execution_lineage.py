@@ -5,6 +5,7 @@ from analyzers.execution_lineage import (
     validate_execution_plan_identity,
 )
 from analyzers.execution_planner import (
+    compare_paired_rebalance,
     parse_trade_intent,
     plan_contribution,
     plan_deep_buy_scenario,
@@ -58,6 +59,20 @@ def test_stale_execution_inputs_emit_no_quantity():
     assert out["execution_freshness"]["stale_inputs"]
 
 
+def test_alternative_comparison_fail_closed_removes_partial_quantities():
+    ctx = _context()
+    ctx["as_of_matrix"]["price_observation_dates"]["QQQM"] = "2026-08-06"
+    out = compare_paired_rebalance(
+        ctx, source_ticker="QLD", source_target_weight_pct=20,
+        destination_tickers=["CTA", "QQQM"],
+        cost_overrides={"costs_configured": True})
+    assert out["state"] == "STALE_EXECUTION_INPUTS"
+    assert out["orders"] == []
+    assert all("buy_quantity" not in row for row in out["alternatives"])
+    assert any(item["input"] == "price:QQQM"
+               for item in out["execution_freshness"]["stale_inputs"])
+
+
 def test_contribution_ignores_unused_parking_ticker_but_checks_allocated_assets():
     ctx = _context(
         market_values={"RSSB": 1000.0, "EDV": 500.0, "SGOV": 0.0},
@@ -105,6 +120,18 @@ def test_trade_session_continues_related_followup_and_parses_new_intents():
     assert follow["trade_session_id"] == session["session_id"]
     assert next_session["turn_count"] == 2
     assert parse_trade_intent("MDD -20% 딥바이 시나리오에 100만원")["kind"] == "DEEP_BUY_SCENARIO"
+
+    paired, paired_session = resolve_trade_session(
+        "QLD 비중을 25%까지 줄이고 그 매도금으로 CTA를 매수해")
+    compared, _ = resolve_trade_session(
+        "그럼 CTA 대신 QQQM을 사면 차이가 뭐야?", previous=paired_session)
+    assert paired["destination_ticker"] == "CTA"
+    assert compared["kind"] == "PAIRED_REBALANCE"
+    assert compared["source_ticker"] == "QLD"
+    assert compared["target_weight_pct"] == 25
+    assert compared["destination_ticker"] == "CTA"
+    assert compared["comparison_destination_ticker"] == "QQQM"
+    assert compared["confidence"] == "session"
 
 
 def test_deep_buy_natural_language_binds_scout_and_confirmation_to_plan():

@@ -93,7 +93,10 @@ def assemble_decision_packet(
                 ),
             }
         if not plan.get("tax_basis_evidence"):
-            tax = dict(plan.get("tax_preview") or {})
+            tax = dict(
+                plan.get("tax_preview")
+                or ((plan.get("shared_source_sale") or {}).get("tax_preview"))
+                or {})
             raw_status = str(tax.get("status") or "UNAVAILABLE").upper()
             status = ("COMPLETE" if raw_status == "COMPLETE"
                       else "PARTIAL" if "PARTIAL" in raw_status or raw_status == "KRW_COST_REQUIRED"
