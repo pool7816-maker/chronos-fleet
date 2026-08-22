@@ -2,7 +2,7 @@
 
 > 전면 재작성일: 2026-08-02 KST
 >
-> 코드 기준: 2026-08-22 Phase 60 영구 코어 역할 슬롯·교체 거버넌스까지 감사
+> 코드 기준: 2026-08-22 Phase 61 채권 방어 레짐 연구 그림자까지 감사
 >
 > 운영 데이터 기준: 2026-08-14 22:36 KST 공용 DB 읽기 전용 건강검사
 >
@@ -32,6 +32,7 @@
 | 실제 자금 상태 | 동적 | 필요액·결제가능 현금·부족액·비용을 패킷에서 함께 확인 |
 | 전환 정렬 | 동적 | 생산 지시와 목적지 밴드의 질문 시점 비교 |
 | 목적지 계산기 | Phase 57 그림자 | QQQM+위성 통합 밴드·적립·Hard Cap·40·30·30 MDD, 주문 권한 없음 |
+| 채권 역할 판정 | Phase 61 연구 그림자 | 명목/실질/기대인플레 beta와 듀레이션 스트레스, 주문 권한 없음 |
 
 ### 0.2 해석 원칙
 
@@ -571,7 +572,28 @@ CTA·성장 버킷 조건은 체결 전 M1 입력을 막는 조건이 아니라 
 `PRELIMINARY`와 `INSUFFICIENT`는 실패가 아니다. 연구 결과만으로 비중·밴드·격발을
 자동 변경하지 않는다.
 
-### 9.4 연구 데이터 계약
+### 9.4 Phase 61 채권 방어 레짐
+
+- Campbell·Pflueger·Viceira 공식 재현식의 90공통관측 bond-stock beta와 완료 분기
+  후행 12분기 평균을 계산한다.
+- 명목 beta를 실질·기대인플레 구성요소로 나누고, DFII10 직접 beta로 교차검증한다.
+- beta가 음수여도 금리 상승으로 EDV가 손실 날 수 있으므로 실질금리 63일 변화,
+  MOVE, TLT 1개월 수익률을 별도 듀레이션 스트레스 축으로 둔다.
+- 방어 가능/혼합/듀레이션 압박/방어 무력화별 RSSB·EDV·GDE·KMLM 연구 목표는
+  네 자산 합계31%와 영구 코어50%, 기존 Hard band를 보존한다.
+- 수집 실패일에는 `BOND_REGIME_DATA_READY=0`을 저장해 과거 성공값 재사용을 차단한다.
+- 전략 화면과 DecisionPacket은 같은 판정을 읽지만 `RESEARCH_SHADOW`라 실제 v2
+  밴드·M1·주문 수량은 바꾸지 않는다.
+- 2026-08-22 DB 무쓰기 실경로 검증값은 관측일 2026-08-20, 명목 beta 90일
+  +0.287, 완료분기3년 +0.104, 실질 구성요소 +0.120, 기대인플레 구성요소 -0.017로
+  `REAL_RATE_IMPAIRED → DURATION_STRESS`였다. 새 수집 때 동적으로 바뀐다.
+
+공식 자료, 정확한 상태표, 실패 계약과 승격 관문은
+`docs/PHASE61_BOND_STOCK_COMOVEMENT_DESIGN.md`가 정본이다. 최소 252거래일 그림자,
+기존 corr63/MOVE 대비 독립 OOS 개선, 사용자 승인과 새 정책 버전 전에는 실제
+목표로 승격하지 않는다.
+
+### 9.5 연구 데이터 계약
 
 - 조정가격
 - 날짜 inner join
@@ -585,7 +607,7 @@ CTA·성장 버킷 조건은 체결 전 M1 입력을 막는 조건이 아니라 
 
 수집 → 정보성 → 백테스트 → 그림자 → 승격의 순서를 바꾸지 않는다.
 
-### 9.5 그림자·룰 관찰
+### 9.6 그림자·룰 관찰
 
 - B0_hold: 적립만 목표 비중 매수, 리밸런싱 없음
 - B1_band: B0 + 밴드 이탈 복귀
@@ -1268,6 +1290,10 @@ Claude Code 설치·구독 로그인이 준비됐을 때의 선택 adapter이며
   교체의 검토 계기, 후보 하드 게이트, 역할별 검사, 100점 비교, 그림자·사용자 승인·
   단계 전환 계약을 확정. 과거 fallback은 연구 출발점으로 격하하고 자동 교체·주문은
   계속 금지. 현행 티커·목표·밴드·생산/목적지 권한·DB 변화 없음
+- Phase 61: 공식 90관측 bond-stock beta, 완료 분기 3년 구조 평균, 실질·기대인플레
+  분해와 듀레이션 스트레스를 연구 그림자로 수집·건강·전략 화면·DecisionPacket에
+  연결. 상태별 RSSB/EDV/GDE/KMLM 연구 목표는 코어50과 기존 Hard band를 보존한다.
+  과거 성공값 재사용을 fail-closed하고 실제 v2 목표·M1·주문 권한은 변경하지 않음
 
 ### 19.2 기반 안전 계열
 
@@ -1285,6 +1311,7 @@ Claude Code 설치·구독 로그인이 준비됐을 때의 선택 adapter이며
 - `docs/PHASE57_ADAPTIVE_GROWTH_V2_50_40_10.md`
 - `docs/PHASE58_OPERATIONS_UI_READABILITY.md`
 - `docs/PHASE59_ADVISOR_TRANSITION_INTEGRITY.md`
+- `docs/PHASE61_BOND_STOCK_COMOVEMENT_DESIGN.md`
 - `docs/PHASE38_ADAPTIVE_GROWTH_MIGRATION.md`
 - `docs/PHASE39_PRODUCTION_SAFETY_M0_HARDENING.md`
 - `docs/PHASE40_ADAPTIVE_TRANSITION_CONTROL.md`

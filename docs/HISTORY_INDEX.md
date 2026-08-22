@@ -389,6 +389,22 @@
 - 문서: `docs/PHASE59_ADVISOR_TRANSITION_INTEGRITY.md`
 - 상태: 읽기 전용 상담 정합 보강. 전략·밴드·주문·DB 권한 변화 없음
 
+### Phase 60 — 영구 코어 역할 슬롯·교체 거버넌스
+
+- 영구 코어를 티커가 아닌 역할 슬롯으로 정의하고 정상·긴급 교체 관문 확정
+- 후보 탐색·평가기는 향후 과제로 분리, 자동 교체·주문 금지
+- 문서: `docs/CORE_VEHICLE_REPLACEMENT_GUIDE.md`
+- 상태: 가이드 완료. 현행 티커·목표·밴드 변화 없음
+
+### Phase 61 — 채권-주식 동행성 연구 오버레이
+
+- Campbell·Pflueger·Viceira 공식 90관측 beta와 완료 분기 3년 구조 평균 재현
+- 명목/실질/기대인플레 구성요소와 듀레이션 가격 스트레스를 분리
+- 채권 방어 가능·혼합·듀레이션 압박·방어 무력화별 코어 연구 목표를 화면과
+  DecisionPacket에 연결하고 최신 수집 실패 시 과거 성공값 사용 차단
+- 문서: `docs/PHASE61_BOND_STOCK_COMOVEMENT_DESIGN.md`
+- 상태: `RESEARCH_SHADOW`. 실제 v2 밴드·M1·주문 권한 변화 없음
+
 ## 8. 주제별 빠른 탐색
 
 | 바꾸려는 것 | 먼저 볼 역사 | 현재 권위 |

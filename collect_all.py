@@ -173,6 +173,40 @@ def _resolve_portfolio_collection_scope(
     return core_tickers, tracked_tickers
 
 
+def _collect_bond_comovement_metrics() -> dict:
+    """Phase 61 공식 재현식 입력을 별도 수집한다.
+
+    이 선택 단계가 실패해도 기존 수집은 계속되지만 호출자는 반드시 ready=0을
+    저장해 과거 성공값이 현재값처럼 보이지 않게 한다.
+    """
+    from analyzers.bond_stock_comovement import (
+        compute_bond_comovement_metrics,
+        observations_to_series,
+    )
+    from collectors.fred import fetch_observations
+    from collectors.yahoo import fetch_history
+    from config import BOND_COMOVEMENT_POLICY
+
+    policy = BOND_COMOVEMENT_POLICY
+    stock = fetch_history(
+        str(policy["stock_ticker"]), period=str(policy["history_period"]))
+    if stock is None or stock.empty:
+        raise RuntimeError("SPY 가격 이력 수집 실패")
+    histories = {}
+    for field, series_id in policy["fred_series"].items():
+        observations = fetch_observations(
+            str(series_id), limit=int(policy["history_limit"]))
+        if not observations:
+            raise RuntimeError(f"FRED {series_id} 이력 수집 실패")
+        histories[field] = observations_to_series(observations, field)
+    return compute_bond_comovement_metrics(
+        stock,
+        histories["nominal_yield"],
+        histories["real_yield"],
+        histories["inflation_expectation"],
+    )
+
+
 def _write_run_log(today: str, result: "CollectResult",
                    started_at: str | None = None,
                    identity: CollectRunIdentity | None = None,
@@ -1211,6 +1245,29 @@ def _collect_all_body(
     except Exception as _e_vc:
         print(f"  [QQQ_VOL_Z/RV20] 계산 실패: {_e_vc}")
 
+    # ── 6-D. Phase 61 채권-주식 동행성 연구 오버레이 ──────────────
+    # 기존 핵심 수집과 분리된 non-critical 연구 단계다. 실패 시 과거 beta를
+    # 재사용하지 않도록 오늘 날짜의 ready=0을 반드시 저장한다.
+    try:
+        bond_comovement_metrics = _collect_bond_comovement_metrics()
+        _cr.record(
+            "bond_comovement_fetch", "ok", critical=False,
+            rows_written=int(bond_comovement_metrics.get("common_observations") or 0),
+        )
+        print(
+            "  채권-주식 beta: "
+            f"90d {bond_comovement_metrics['nominal_now']:+.3f} / "
+            f"완료분기 3y {bond_comovement_metrics['nominal_structural']:+.3f} "
+            "(연구 그림자)"
+        )
+    except Exception as _bond_exc:
+        bond_comovement_metrics = {"ready": 0.0, "error": str(_bond_exc)}
+        _cr.record(
+            "bond_comovement_fetch", "degraded", critical=False,
+            error=str(_bond_exc),
+        )
+        print(f"  [채권-주식 동행성] 판정 보류: {_bond_exc}")
+
     # ── 7. DB 저장 ────────────────────────────────
     collect_ok = True
     if save_to_db:
@@ -1272,6 +1329,39 @@ def _collect_all_body(
             return n
         _ind = _cr.run("indicators", critical=True, fn=_save_ind)
         _ind_ok = (_ind.status == "ok")
+
+        def _save_bond_comovement():
+            from analyzers.bond_stock_comovement import metrics_to_indicator_rows
+            from config import BOND_COMOVEMENT_POLICY
+
+            _rows = metrics_to_indicator_rows(today, bond_comovement_metrics)
+            if not _rows:
+                # 정상/실패 어느 경우에도 ready 행은 존재해야 한다.
+                _rows = [(today, "BOND_REGIME_DATA_READY", 0.0)]
+            _observation_date = bond_comovement_metrics.get("as_of") or today
+            _status = "ok" if bond_comovement_metrics.get("ready") == 1.0 else "failed"
+            _lineage = {
+                (today, keyword): {
+                    "source": "derived",
+                    "source_series": "FRED:DGS10+DFII10+T10YIE;Yahoo:SPY",
+                    "observation_date": _observation_date,
+                    "fetch_status": _status,
+                    "derivation_version": BOND_COMOVEMENT_POLICY["policy_version"],
+                    "inputs_json": ["SPY", "DGS10", "DFII10", "T10YIE"],
+                }
+                for _date, keyword, _value in _rows
+            }
+            return save_market_indicator_rows(
+                _rows,
+                lineage=_lineage,
+                run_id=identity.run_id,
+                retrieved_at=_retrieved_at,
+            )
+
+        _cr.run(
+            "bond_comovement_store", critical=False,
+            fn=_save_bond_comovement,
+        )
 
         # Phase 18-② — FRED 관측일 기준 이력 UPSERT (cycle_phase 월간 추세용)
         # N4: 맨손 executemany → noncritical 단계로 격리(실패해도 파이프라인 계속).

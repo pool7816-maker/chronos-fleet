@@ -286,6 +286,49 @@ with right:
     st.caption(f"현재 판정 {console['market_context']['market_state']} · QQQM과 위성은 하나의 성장 버킷")
     st.plotly_chart(_variable_figure(console), width="stretch")
 
+bond_overlay = console["market_context"].get("bond_defense_regime") or {}
+bond_state = str(bond_overlay.get("state") or "BLOCKED_DATA")
+with st.expander(
+    f"🛡️ 채권 방어 레짐 · {bond_overlay.get('label') or '판정 보류'} · 연구 그림자",
+    expanded=bond_state not in {"BASE_MIXED", "BLOCKED_DATA"},
+):
+    st.caption(
+        "주식과 함께 움직이는지(동행성)와 금리 상승으로 채권 자체가 손실을 보는지"
+        "(듀레이션 스트레스)를 분리합니다. 실제 v2 밴드나 주문은 아직 바꾸지 않습니다."
+    )
+    if bond_state == "BLOCKED_DATA":
+        st.warning(bond_overlay.get("reason") or "전체 수집 뒤 판정할 수 있습니다.")
+    else:
+        metrics = bond_overlay.get("metrics") or {}
+        cards = st.columns(5)
+        cards[0].metric("구조 명목 β", f"{float(metrics.get('nominal_structural')):+.2f}")
+        cards[1].metric("구조 실질 β", f"{float(metrics.get('real_structural')):+.2f}")
+        cards[2].metric("구조 인플레 β", f"{float(metrics.get('inflation_structural')):+.2f}")
+        cards[3].metric("90일 명목 β", f"{float(metrics.get('nominal_now')):+.2f}")
+        cards[4].metric("듀레이션 압박", str(bond_overlay.get("duration_stress") or "—"))
+        if bond_overlay.get("structural_nowcast_conflict"):
+            st.warning("3년 구조 판정과 90일 nowcast가 충돌해 방어 비중 확대를 보류합니다.")
+        st.markdown(
+            f"**동행성 유형:** `{bond_overlay.get('comovement_state')}` · "
+            f"**관측 기준:** {bond_overlay.get('as_of_date') or metrics.get('as_of') or '—'}"
+        )
+        base = ADAPTIVE_GROWTH_POLICY["permanent_core"]
+        targets = bond_overlay.get("research_targets") or {}
+        st.dataframe([
+            {
+                "자산": ticker,
+                "v2 기본": format_percent_label(float(base[ticker]["target"]) * 100),
+                "상태별 연구 목표": format_percent_label(float(target) * 100),
+                "변화": f"{(float(target) - float(base[ticker]['target'])) * 100:+.1f}%p",
+            }
+            for ticker, target in targets.items()
+        ], width="stretch", hide_index=True)
+        st.info(
+            "RSSB·EDV·GDE·KMLM 합계 31%와 영구 코어 총 50%는 유지합니다. "
+            "252거래일 그림자 검증·기존 규칙 대비 OOS 개선·사용자 승인을 모두 "
+            "통과하기 전에는 이 표로 매매 수량을 만들지 않습니다."
+        )
+
 departures = [row for row in destination["bands"] if (row.get("status") or {}).get("code") not in {"IN_BAND", "TARGET_ONLY"}]
 normal_bands = [row for row in destination["bands"] if row not in departures]
 with st.expander(f"조치 확인이 필요한 후보 밴드 · {len(departures)}개", expanded=bool(departures)):

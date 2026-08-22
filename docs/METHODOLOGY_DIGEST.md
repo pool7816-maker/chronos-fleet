@@ -119,6 +119,11 @@ FIFO가 불완전하면 수량은 가능해도 수익 여부·평단·세금을 
 - 코어 대체 질문은 `docs/CORE_VEHICLE_REPLACEMENT_GUIDE.md`를 따른다. 과거 fallback
   문자열은 연구 출발점일 뿐 승인 대체재가 아니며, 역할 삭제·합병·목표 변경은 새
   정책 버전 없이는 제안하지 않는다.
+- 채권 역할은 `bond_defense_overlay_v1`이 명목/실질/기대인플레 90일 beta와 완료
+  분기 3년 평균, 실질금리·MOVE 가격 스트레스를 분리해 관찰한다. 연구 상태별
+  RSSB/EDV/GDE/KMLM 목표는 합계31%·영구 코어50%를 보존하지만 `RESEARCH_SHADOW`라
+  실제 v2 밴드·M1·주문 수량에는 적용하지 않는다. 입력 실패는 `BLOCKED_DATA`이며
+  과거 성공 beta를 현재값처럼 쓰지 않는다.
 - CTA 등 영구 코어도 대안 목적지 밴드 판정 대상이며 Hard Cap 초과를 `UNASSESSED`로
   두지 않는다. 관련 후속 질문은 같은 동결 판단 세션을 재사용.
 

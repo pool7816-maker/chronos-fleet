@@ -990,6 +990,53 @@ def check_correlation_health(db_path: str | None):
         _warn(f"상관 판정 실패: {e}")
 
 
+def check_bond_comovement_health(db_path: str | None):
+    """Phase 61 연구 오버레이의 최신 성공 표지를 확인한다."""
+    _section("채권 방어 레짐 (Phase 61 — 연구 그림자)")
+    if not (db_path and os.path.exists(db_path)):
+        _warn("DB 경로 없음 — 채권 방어 레짐 판정 불가")
+        return
+    try:
+        con = sqlite3.connect(db_path)
+        row = con.execute(
+            "SELECT date,value FROM market_indicators "
+            "WHERE keyword='BOND_REGIME_DATA_READY' ORDER BY date DESC LIMIT 1"
+        ).fetchone()
+        if not row:
+            _warn("채권 동행성 이력 없음 — 전체 수집 뒤 연구 판정 활성")
+            return
+        as_of, ready = str(row[0]), float(row[1] or 0.0)
+        if ready != 1.0:
+            _warn(f"{as_of} 채권 동행성 수집 실패 — 과거 성공값 재사용 금지")
+            return
+        values = dict(con.execute(
+            "SELECT keyword,value FROM market_indicators WHERE date=? AND keyword IN "
+            "('BOND_BETA_NOMINAL_90D','BOND_BETA_NOMINAL_3Y',"
+            "'BOND_BETA_REAL_3Y','BOND_BETA_INFLATION_3Y')",
+            (as_of,),
+        ).fetchall())
+        required = {
+            "BOND_BETA_NOMINAL_90D", "BOND_BETA_NOMINAL_3Y",
+            "BOND_BETA_REAL_3Y", "BOND_BETA_INFLATION_3Y",
+        }
+        missing = sorted(required - set(values))
+        if missing:
+            _warn(f"{as_of} ready=1이나 필수 beta 누락: {', '.join(missing)}")
+            return
+        _ok(
+            f"{as_of} 연구 입력 정상 · 명목 β 90d "
+            f"{values['BOND_BETA_NOMINAL_90D']:+.3f} / 3y "
+            f"{values['BOND_BETA_NOMINAL_3Y']:+.3f}"
+        )
+    except Exception as e:
+        _warn(f"채권 방어 레짐 점검 실패: {e}")
+    finally:
+        try:
+            con.close()
+        except UnboundLocalError:
+            pass
+
+
 def check_thresholds_doc(
     repo_dir: str | None = None,
     expected_markdown: str | None = None,
@@ -1371,6 +1418,7 @@ def main() -> int:
     check_fred_observation_freshness()
     check_threshold_drift(db_path)
     check_correlation_health(db_path)
+    check_bond_comovement_health(db_path)
     check_thresholds_doc()
     check_fomc_calendar()
     check_split_suspect(db_path)

@@ -261,7 +261,7 @@ ADAPTIVE_GROWTH_POLICY = {
     "orders_enabled": False,
     # docs/INVESTMENT_METHODOLOGY_ADAPTIVE_GROWTH_V2.md의 UTF-8/LF 정규화 SHA-256.
     # 문서 확정 뒤 테스트가 실제 해시와 대조한다.
-    "source_sha256": "344F1DC2FAA5BDDA66B5AB26CC0819CC41BE266F4E5C233269CD3610C861B666",
+    "source_sha256": "9EF412B2D89CAD1CDF0768B9EBDB3DFBB1F039ECFFBDD0E95C529AE39FA6E887",
     "permanent_core": {
         "RSSB": {"target": 0.10, "soft_min": 0.08, "soft_max": 0.12,
                  "hard_floor": 0.07, "hard_cap": 0.14},
@@ -379,6 +379,59 @@ ADAPTIVE_GROWTH_POLICY = {
         "no_lookahead": True,
         "no_major_conflicts": True,
         "commander_approval": True,
+    },
+}
+
+# Phase 61 — Campbell·Pflueger·Viceira 채권-주식 동행성 연구 오버레이.
+# 이 정책은 adaptive_growth_v2의 생산 밴드나 주문 권위를 바꾸지 않는다. 공식
+# 재현식으로 채권의 현재 역할을 관찰하고, 별도 승격 전까지 연구용 목표만 제시한다.
+BOND_COMOVEMENT_POLICY = {
+    "policy_version": "bond_defense_overlay_v1",
+    "authority": "RESEARCH_SHADOW",
+    "orders_enabled": False,
+    "stock_ticker": "SPY",
+    "fred_series": {
+        "nominal_yield": "DGS10",
+        "real_yield": "DFII10",
+        "inflation_expectation": "T10YIE",
+    },
+    "history_period": "5y",
+    "history_limit": 1400,
+    "duration_years": 10.0,
+    "rolling_window_observations": 90,
+    "minimum_window_observations": 90,
+    "structural_quarters": 12,
+    "minimum_structural_quarters": 6,
+    # 0 부근의 추정 잡음으로 상태가 뒤집히지 않도록 완충대를 둔다.
+    "beta_defensive_max": -0.05,
+    "beta_risky_min": 0.05,
+    "component_risky_min": 0.02,
+    "nowcast_conflict_buffer": 0.05,
+    "direct_real_reconciliation_warn": 0.15,
+    "duration_stress": {
+        "real_yield_change_63d_caution_pp": 0.25,
+        "real_yield_change_63d_severe_pp": 0.50,
+        "move_caution": 105.0,
+        "move_severe": 115.0,
+        "tlt_1m_loss_caution_pct": -3.0,
+    },
+    # RSSB+EDV+GDE+KMLM 합계는 언제나 31%다. AVUV 8%+CTA 5%+RSSY 6%를
+    # 더하면 영구 코어 50%가 유지된다. 모두 기존 v2 hard band 안의 연구 목표다.
+    "research_targets": {
+        "DEFENSE_AVAILABLE": {"RSSB": 0.11, "EDV": 0.09,
+                              "GDE": 0.06, "KMLM": 0.05},
+        "BASE_MIXED": {"RSSB": 0.10, "EDV": 0.07,
+                       "GDE": 0.08, "KMLM": 0.06},
+        "DURATION_STRESS": {"RSSB": 0.09, "EDV": 0.055,
+                            "GDE": 0.09, "KMLM": 0.075},
+        "DEFENSE_IMPAIRED": {"RSSB": 0.08, "EDV": 0.05,
+                             "GDE": 0.10, "KMLM": 0.08},
+    },
+    "promotion": {
+        "minimum_shadow_days": 252,
+        "requires_incremental_oos_win": True,
+        "requires_user_approval": True,
+        "automatic_promotion": False,
     },
 }
 

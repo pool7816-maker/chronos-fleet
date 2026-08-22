@@ -339,6 +339,7 @@ def build_operations_snapshot(
     user_constraints: Mapping | None = None,
     risk_budget: Mapping | None = None,
     hard_cap_streaks: Mapping[str, int] | None = None,
+    bond_defense_overlay: Mapping | None = None,
     include_collection_health: bool = True,
 ) -> dict:
     """주입 인자가 없을 때만 최신 정본을 읽어 공통 화면 스냅샷을 만든다."""
@@ -440,6 +441,29 @@ def build_operations_snapshot(
                 "available": False,
                 "reason": f"위험예산 조회 실패: {type(exc).__name__}",
             }
+    if bond_defense_overlay is None and live_policy_read:
+        try:
+            from analyzers.bond_stock_comovement import load_current_bond_defense_overlay
+
+            bond_defense_overlay = load_current_bond_defense_overlay()
+        except Exception as exc:
+            bond_defense_overlay = {
+                "schema_version": "bond_defense_regime.v1",
+                "authority": "RESEARCH_SHADOW",
+                "orders_enabled": False,
+                "state": "BLOCKED_DATA",
+                "label": "채권 역할 판정 보류",
+                "reason": f"채권 동행성 조회 실패: {type(exc).__name__}",
+            }
+    elif bond_defense_overlay is None:
+        bond_defense_overlay = {
+            "schema_version": "bond_defense_regime.v1",
+            "authority": "RESEARCH_SHADOW",
+            "orders_enabled": False,
+            "state": "BLOCKED_DATA",
+            "label": "채권 역할 판정 미주입",
+            "reason": "테스트/주입 스냅샷에 채권 동행성 판정이 없습니다.",
+        }
     risk_budget = dict(risk_budget or {
         "available": False,
         "reason": "위험예산이 주입되지 않음",
@@ -463,6 +487,7 @@ def build_operations_snapshot(
         portfolio_status=portfolio_status,
         policy_snapshot=policy_snapshot,
         authority=auth,
+        bond_defense_overlay=bond_defense_overlay,
         include_collection=include_collection_health,
     )
     signature = state_signature(
@@ -545,6 +570,7 @@ def build_operations_snapshot(
             "market": r.get("date") or snap.get("as_of_date"),
             "portfolio": (portfolio_snapshot or {}).get("date"),
             "policy": snap.get("as_of_date"),
+            "bond_comovement": (bond_defense_overlay or {}).get("as_of_date"),
         },
         "authority": auth,
         "migration_state": migration,
@@ -562,6 +588,7 @@ def build_operations_snapshot(
             "gear_state": r.get("gear_state") or "standby",
             "crisis_type": (r.get("crisis_scenario") or {}).get("type") or "평시",
             "active_overlays": overlays,
+            "bond_defense_regime": dict(bond_defense_overlay or {}),
         },
         "execution": {
             "state": execution_state,

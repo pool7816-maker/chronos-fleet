@@ -77,7 +77,7 @@ def build_provider_decision_brief(packet: Mapping[str, Any]) -> dict:
             market, "market_state", "economic_quadrant", "label",
             "active_rule", "macro_light", "vix_weather", "qqq_mdd", "vix",
             "gear_state", "crisis_type", "active_overlays", "priority",
-            "strategy_controls"),
+            "strategy_controls", "bond_defense_regime"),
         "portfolio": {
             **_pick(portfolio, "as_of", "revision", "total_value_usd"),
             "cash": portfolio.get("cash") or {},

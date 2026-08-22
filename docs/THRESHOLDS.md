@@ -645,7 +645,7 @@
 | mode | adaptive_shadow |
 | migration_phase | M0_DESIGN_SHADOW |
 | orders_enabled | False |
-| source_sha256 | 344F1DC2FAA5BDDA66B5AB26CC0819CC41BE266F4E5C233269CD3610C861B666 |
+| source_sha256 | 9EF412B2D89CAD1CDF0768B9EBDB3DFBB1F039ECFFBDD0E95C529AE39FA6E887 |
 | permanent_core.RSSB.target | 0.1 |
 | permanent_core.RSSB.soft_min | 0.08 |
 | permanent_core.RSSB.soft_max | 0.12 |
@@ -893,6 +893,56 @@
 | shadow_and_migration.user_approval_required | True |
 | shadow_and_migration.emergency_role_vacancy_may_hold_cash | True |
 | shadow_and_migration.post_migration_review_days | 63 |
+
+## 채권-주식 동행성 (Phase 61 연구 그림자) — `BOND_COMOVEMENT_POLICY`
+*90관측 beta·완료분기 3년 평활·듀레이션 스트레스, 주문 권한 없음*
+
+| 키 | 값 |
+|---|---|
+| policy_version | bond_defense_overlay_v1 |
+| authority | RESEARCH_SHADOW |
+| orders_enabled | False |
+| stock_ticker | SPY |
+| fred_series.nominal_yield | DGS10 |
+| fred_series.real_yield | DFII10 |
+| fred_series.inflation_expectation | T10YIE |
+| history_period | 5y |
+| history_limit | 1400 |
+| duration_years | 10 |
+| rolling_window_observations | 90 |
+| minimum_window_observations | 90 |
+| structural_quarters | 12 |
+| minimum_structural_quarters | 6 |
+| beta_defensive_max | -0.05 |
+| beta_risky_min | 0.05 |
+| component_risky_min | 0.02 |
+| nowcast_conflict_buffer | 0.05 |
+| direct_real_reconciliation_warn | 0.15 |
+| duration_stress.real_yield_change_63d_caution_pp | 0.25 |
+| duration_stress.real_yield_change_63d_severe_pp | 0.5 |
+| duration_stress.move_caution | 105 |
+| duration_stress.move_severe | 115 |
+| duration_stress.tlt_1m_loss_caution_pct | -3 |
+| research_targets.DEFENSE_AVAILABLE.RSSB | 0.11 |
+| research_targets.DEFENSE_AVAILABLE.EDV | 0.09 |
+| research_targets.DEFENSE_AVAILABLE.GDE | 0.06 |
+| research_targets.DEFENSE_AVAILABLE.KMLM | 0.05 |
+| research_targets.BASE_MIXED.RSSB | 0.1 |
+| research_targets.BASE_MIXED.EDV | 0.07 |
+| research_targets.BASE_MIXED.GDE | 0.08 |
+| research_targets.BASE_MIXED.KMLM | 0.06 |
+| research_targets.DURATION_STRESS.RSSB | 0.09 |
+| research_targets.DURATION_STRESS.EDV | 0.055 |
+| research_targets.DURATION_STRESS.GDE | 0.09 |
+| research_targets.DURATION_STRESS.KMLM | 0.075 |
+| research_targets.DEFENSE_IMPAIRED.RSSB | 0.08 |
+| research_targets.DEFENSE_IMPAIRED.EDV | 0.05 |
+| research_targets.DEFENSE_IMPAIRED.GDE | 0.1 |
+| research_targets.DEFENSE_IMPAIRED.KMLM | 0.08 |
+| promotion.minimum_shadow_days | 252 |
+| promotion.requires_incremental_oos_win | True |
+| promotion.requires_user_approval | True |
+| promotion.automatic_promotion | False |
 
 ## 거래량 확인 (PHASE30-T2) — `VOLUME_CONFIRM`
 *QQQ robust z 정보성 — 격발 승격은 백테 관문 후*

@@ -22,7 +22,13 @@ def _packet():
             "migration_phase": "M0_DESIGN_SHADOW",
         },
         "data_quality": {"level": "ok"},
-        "market": {"market_state": "Green", "vix": 14.9},
+        "market": {
+            "market_state": "Green", "vix": 14.9,
+            "bond_defense_regime": {
+                "authority": "RESEARCH_SHADOW", "orders_enabled": False,
+                "state": "DURATION_STRESS",
+            },
+        },
         "portfolio": {
             "as_of": "2026-08-09", "total_value_usd": 62673.47,
             "cash": {"settled_available_usd": 224.17},
@@ -63,6 +69,10 @@ def test_provider_brief_keeps_relevant_authority_and_drops_bulk_sections():
     assert '"catalog"' not in serialized
     assert '"transition"' not in serialized
     assert "민감한 원문" not in serialized
+    assert brief["market"]["bond_defense_regime"] == {
+        "authority": "RESEARCH_SHADOW", "orders_enabled": False,
+        "state": "DURATION_STRESS",
+    }
 
 
 def test_provider_payload_is_bound_to_envelope_and_smaller_than_full_packet():

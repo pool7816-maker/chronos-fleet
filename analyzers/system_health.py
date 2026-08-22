@@ -10,6 +10,8 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Mapping
 
+from numeric_utils import finite_or_none
+
 
 SEVERITY_ORDER = {
     "OK": 0,
@@ -163,6 +165,40 @@ def findings_from_policy(
             details=auth,
         ))
     return out
+
+
+def findings_from_bond_overlay(overlay: Mapping | None) -> list[dict]:
+    """연구 오버레이 실패를 정상으로 숨기지 않되 생산 주문은 막지 않는다."""
+    item = dict(overlay or {})
+    if item.get("state") == "BLOCKED_DATA":
+        return [finding(
+            "bond_comovement_blocked",
+            category="research_data",
+            severity="WARN",
+            title="채권 방어 레짐 판정 보류",
+            summary=str(item.get("reason") or "채권-주식 동행성 입력이 부족합니다."),
+            impact_scope=("BOND_RESEARCH_OVERLAY",),
+            repair_action_id="collect_now",
+            observation_date=item.get("as_of_date"),
+            details=item,
+        )]
+    gap = finite_or_none((item.get("metrics") or {}).get("reconciliation_gap"))
+    if gap is not None:
+        from config import BOND_COMOVEMENT_POLICY
+
+        if abs(gap) > BOND_COMOVEMENT_POLICY["direct_real_reconciliation_warn"]:
+            return [finding(
+                "bond_real_beta_reconciliation_gap",
+                category="research_data",
+                severity="WARN",
+                title="실질금리 beta 교차검증 차이",
+                summary=f"직접 TIPS beta와 명목-기대인플레 분해의 차이가 {gap:+.2f}입니다.",
+                impact_scope=("BOND_RESEARCH_OVERLAY",),
+                repair_action_id="recheck",
+                observation_date=item.get("as_of_date"),
+                details={"gap": gap},
+            )]
+    return []
 
 
 _RUNTIME_STATUS_PATH = (
@@ -373,12 +409,14 @@ def collect_health_findings(
     portfolio_status: Mapping | None,
     policy_snapshot: Mapping | None,
     authority: Mapping | None,
+    bond_defense_overlay: Mapping | None = None,
     include_collection: bool = True,
 ) -> list[dict]:
     findings = []
     findings.extend(findings_from_regime(regime))
     findings.extend(findings_from_portfolio(portfolio_status))
     findings.extend(findings_from_policy(policy_snapshot, authority))
+    findings.extend(findings_from_bond_overlay(bond_defense_overlay))
     if include_collection:
         findings.extend(collection_findings())
     return findings
