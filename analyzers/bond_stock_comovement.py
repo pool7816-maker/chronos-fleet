@@ -27,6 +27,7 @@ METRIC_KEYS = {
     "real_structural": "BOND_BETA_REAL_3Y",
     "real_direct_structural": "BOND_BETA_REAL_DIRECT_3Y",
     "real_yield_change_63d": "BOND_REAL_YIELD_CHG_63D",
+    "tlt_1m_pct": "BOND_TLT_1M_PCT",
     "common_observations": "BOND_BETA_COMMON_OBSERVATIONS",
     "completed_quarters": "BOND_BETA_COMPLETED_QUARTERS",
     "reconciliation_gap": "BOND_BETA_REAL_RECONCILIATION_GAP",
@@ -180,7 +181,10 @@ def classify_bond_regime(metrics: Mapping[str, Any], *, move: float | None = Non
         or (nominal >= risky and now <= -policy["nowcast_conflict_buffer"])
     )
     stress = _duration_stress(
-        finite_or_none(metrics.get("real_yield_change_63d")), move, tlt_1m_pct)
+        finite_or_none(metrics.get("real_yield_change_63d")),
+        move,
+        tlt_1m_pct if tlt_1m_pct is not None else metrics.get("tlt_1m_pct"),
+    )
     if conflict:
         state = "BASE_MIXED"
     elif comovement in {"FULLY_IMPAIRED", "INFLATION_IMPAIRED"}:
@@ -341,10 +345,18 @@ def load_current_bond_defense_overlay() -> dict[str, Any]:
     result = classify_bond_regime(
         metrics,
         move=move_row[0] if move_row else None,
-        tlt_1m_pct=tlt_row[0] if tlt_row else None,
+        tlt_1m_pct=(
+            metrics.get("tlt_1m_pct")
+            if metrics.get("tlt_1m_pct") is not None
+            else tlt_row[0] if tlt_row else None
+        ),
     )
     result["as_of_date"] = str(meta_row[0] if meta_row and meta_row[0] else metric_date)
     result["collected_on"] = str(metric_date)
     result["move"] = finite_or_none(move_row[0]) if move_row else None
-    result["tlt_1m_pct"] = finite_or_none(tlt_row[0]) if tlt_row else None
+    result["tlt_1m_pct"] = (
+        finite_or_none(metrics.get("tlt_1m_pct"))
+        if metrics.get("tlt_1m_pct") is not None
+        else finite_or_none(tlt_row[0]) if tlt_row else None
+    )
     return result

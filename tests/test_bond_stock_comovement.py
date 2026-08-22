@@ -35,6 +35,7 @@ def _metrics(**overrides):
         "real_structural": -0.12,
         "real_direct_structural": -0.10,
         "real_yield_change_63d": 0.0,
+        "tlt_1m_pct": 1.0,
         "common_observations": 800.0,
         "completed_quarters": 12.0,
         "reconciliation_gap": 0.02,

@@ -199,12 +199,19 @@ def _collect_bond_comovement_metrics() -> dict:
         if not observations:
             raise RuntimeError(f"FRED {series_id} 이력 수집 실패")
         histories[field] = observations_to_series(observations, field)
-    return compute_bond_comovement_metrics(
+    metrics = compute_bond_comovement_metrics(
         stock,
         histories["nominal_yield"],
         histories["real_yield"],
         histories["inflation_expectation"],
     )
+    # TLT는 동행성 회귀 입력이 아니라 듀레이션 가격 손상 교차확인이다. 보조값
+    # 수집 실패만으로 핵심 beta를 폐기하지 않는다.
+    tlt = fetch_history("TLT", period="35d")
+    if tlt is not None and len(tlt) >= 22:
+        metrics["tlt_1m_pct"] = round(
+            (float(tlt.iloc[-1]) / float(tlt.iloc[-22]) - 1.0) * 100.0, 4)
+    return metrics
 
 
 def _write_run_log(today: str, result: "CollectResult",
