@@ -1098,6 +1098,8 @@ def _collect_all_body(
     # FRED 관측일 기준 이력도 backfill → cycle_phase(18-③) 월간 추세 즉시 가용
     # (DB 축적 대기 불필요). 멱등 UPSERT — 섹션 7에서 저장.
     cycle_history_rows = []   # [(obs_date, keyword, value)]
+    _cycle_history_missing: set[str] = set()
+    _cycle_history_error: str | None = None
     _series_of = {}
     try:
         from collectors.fred import (
@@ -1115,6 +1117,9 @@ def _collect_all_body(
                         "PCE", "PPIACO", "CPI_HEADLINE", "CPI_CORE"]
         _obs_map = {kw: fetch_observations(_series_of[kw], limit=26)
                     for kw in _BF_KEYWORDS if kw in _series_of}
+        _cycle_history_missing.update(
+            kw for kw in _BF_KEYWORDS
+            if kw in _series_of and not _obs_map.get(kw))
 
         # 레벨 이력 backfill (관측일 기준 — 월간 추세 계산용 최근 14개월)
         for kw in ["INDPRO", "RSAFS", "TCU", "CFNAI", "NY_FED_EMPIRE",
@@ -1131,6 +1136,8 @@ def _collect_all_body(
             if kw in _series_of:
                 _w_obs = fetch_observations(_series_of[kw], limit=lim)
                 cycle_history_rows += [(d, kw, v) for d, v in _w_obs]
+                if not _w_obs:
+                    _cycle_history_missing.add(kw)
 
         # 방향성 derived — 현재값은 fred_data(오늘 행), 이력은 backfill
         _DERIVED = [
@@ -1152,6 +1159,7 @@ def _collect_all_body(
                 ser = rolling_mean_series(monthly_delta_series(obs), window=3)
             if not ser:
                 print(f"  [{kw_d}] 관측 부족 — 건너뜀")
+                _cycle_history_missing.add(kw_d)
                 continue
             fred_data[kw_d] = ser[0][1]
             cycle_history_rows += [(d, kw_d, v) for d, v in ser]
@@ -1163,6 +1171,8 @@ def _collect_all_body(
         try:
             from collectors.fred import annualized_change
             _m2 = fetch_observations(_series_of.get("M2SL", "M2SL"), limit=26)
+            if not _m2:
+                _cycle_history_missing.add("M2SL")
             _m2_yoy = yoy_series(_m2)                          # months=12 (월간)
             if _m2_yoy:
                 fred_data["M2_YOY"] = _m2_yoy[0][1]
@@ -1175,6 +1185,7 @@ def _collect_all_body(
             print(f"  M2 모멘텀: YoY {fred_data.get('M2_YOY')} / "
                   f"6M연율 {fred_data.get('M2_6M_ANN')} / 임펄스3M {fred_data.get('M2_YOY_IMPULSE_3M')}")
         except Exception as _em2:
+            _cycle_history_missing.add("M2SL")
             print(f"  [M2 모멘텀] 계산 실패: {_em2}")
 
         # ── 실물 capex 확인 (분기 — Type 2 선행 모니터 2층) 정보성 ──
@@ -1182,6 +1193,8 @@ def _collect_all_body(
         try:
             from collectors.fred import annualized_change
             _cx = fetch_observations(_series_of.get("CAPEX_INFO_EQUIP_SW", "A679RC1Q027SBEA"), limit=10)
+            if not _cx:
+                _cycle_history_missing.add("CAPEX_INFO_EQUIP_SW")
             _cx_yoy = yoy_series(_cx, months=4)                # 분기 4칸 = 1년
             if _cx_yoy:
                 fred_data["CAPEX_INFO_EQUIP_SW_YOY"] = _cx_yoy[0][1]
@@ -1192,9 +1205,30 @@ def _collect_all_body(
             print(f"  실물 capex(정보처리 장비+SW): YoY {fred_data.get('CAPEX_INFO_EQUIP_SW_YOY')} / "
                   f"QoQ연율 {fred_data.get('CAPEX_INFO_EQUIP_SW_QOQ_ANN')}")
         except Exception as _ecx:
+            _cycle_history_missing.add("CAPEX_INFO_EQUIP_SW")
             print(f"  [실물 capex] 계산 실패: {_ecx}")
     except Exception as _e_cd:
+        _cycle_history_error = str(_e_cd)
         print(f"  [Phase18-② derived] 계산 실패: {_e_cd}")
+
+    # 개별 fetch_observations는 실패 시 빈 리스트를 반환하므로 예외만 잡으면 부분
+    # 실패가 정상으로 위장된다. 저장 가능한 행은 보존하되 실행 원장에는 degraded와
+    # 정확한 누락 키를 남긴다.
+    _cr.missing_keys.update(
+        f"fetch_cycle_history:{key}" for key in _cycle_history_missing)
+    _cycle_error_parts = []
+    if _cycle_history_missing:
+        _cycle_error_parts.append(
+            "missing=" + ",".join(sorted(_cycle_history_missing)))
+    if _cycle_history_error:
+        _cycle_error_parts.append("error=" + _cycle_history_error)
+    _cr.record(
+        "fetch_cycle_history",
+        "degraded" if _cycle_error_parts else "ok",
+        critical=False,
+        rows_written=len(cycle_history_rows),
+        error="; ".join(_cycle_error_parts) or None,
+    )
 
     # 구리/금 3M 변화율 — RSP_SPY_3M_CHANGE 와 동일 패턴 (월간 시계열)
     try:
