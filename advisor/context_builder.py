@@ -17,6 +17,7 @@ from config import ADAPTIVE_GROWTH_POLICY, LIVE_STRATEGY_POLICY
 _ROOT = Path(__file__).resolve().parents[1]
 _METHODOLOGY_FILES = (
     "docs/INVESTMENT_METHODOLOGY_ADAPTIVE_GROWTH_V2.md",
+    "docs/CORE_VEHICLE_REPLACEMENT_GUIDE.md",
     "docs/METHODOLOGY_DIGEST.md",
     "docs/THRESHOLDS.md",
 )

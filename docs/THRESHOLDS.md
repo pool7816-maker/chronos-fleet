@@ -645,7 +645,7 @@
 | mode | adaptive_shadow |
 | migration_phase | M0_DESIGN_SHADOW |
 | orders_enabled | False |
-| source_sha256 | 3CA94CD8374D1BF93FB0BF7D19C4D93FCF722232C27EA03FC36CBCE7315BB0EE |
+| source_sha256 | 344F1DC2FAA5BDDA66B5AB26CC0819CC41BE266F4E5C233269CD3610C861B666 |
 | permanent_core.RSSB.target | 0.1 |
 | permanent_core.RSSB.soft_min | 0.08 |
 | permanent_core.RSSB.soft_max | 0.12 |
@@ -836,6 +836,63 @@
 | vehicle_fail_allows_ticker_zero | True |
 | replacement_requires_approval | True |
 | automatic_replacement | False |
+
+## 영구 코어 교체 관문 (Phase 60) — `CORE_REPLACEMENT_POLICY`
+*역할 슬롯 보존·후보 증거·그림자·비용·사용자 승인, 자동 교체 금지*
+
+| 키 | 값 |
+|---|---|
+| authority | RESEARCH_ONLY |
+| automatic_replacement | False |
+| role_slots.global_equity_treasury_stack | RSSB |
+| role_slots.long_treasury_convexity | EDV |
+| role_slots.us_equity_gold_stack | GDE |
+| role_slots.us_small_value | AVUV |
+| role_slots.trend_following_primary | KMLM |
+| role_slots.trend_diversifier_secondary | CTA |
+| role_slots.equity_futures_carry | RSSY |
+| review_cadence.vehicle_health | monthly |
+| review_cadence.role_fidelity | quarterly |
+| review_cadence.candidate_universe | annual |
+| review_cadence.structural_event | immediate |
+| review_triggers.use_vehicle_monitor_aum_and_volume | True |
+| review_triggers.role_fail_consecutive_quarters | 2 |
+| review_triggers.expense_ratio_gap_review_bps | 35 |
+| review_triggers.structural_event_immediate | True |
+| review_triggers.single_period_underperformance | False |
+| candidate_hard_gates.us_listed_daily_liquidity | True |
+| candidate_hard_gates.role_mandate_match | True |
+| candidate_hard_gates.prospectus_and_methodology_review | True |
+| candidate_hard_gates.data_lineage_and_adjusted_returns | True |
+| candidate_hard_gates.aum_min_musd | 100 |
+| candidate_hard_gates.dollar_volume_20d_min_musd | 1 |
+| candidate_hard_gates.live_history_min_days | 504 |
+| candidate_hard_gates.long_evidence_preferred_days | 756 |
+| candidate_hard_gates.oos_min_days | 252 |
+| candidate_hard_gates.independent_role_episodes_min | 5 |
+| candidate_hard_gates.live_stress_episode_min | 1 |
+| candidate_hard_gates.tax_cost_liquidity_complete | True |
+| decision_thresholds.candidate_score_min | 80 |
+| decision_thresholds.score_advantage_min | 10 |
+| decision_thresholds.major_objectives_improved_min | 2 |
+| decision_thresholds.max_cagr_deterioration_pct_points | 0.5 |
+| decision_thresholds.max_mdd_deterioration_pct_points | 1 |
+| decision_thresholds.net_annual_advantage_min_bps | 25 |
+| decision_thresholds.switching_cost_payback_max_months | 36 |
+| decision_thresholds.consecutive_quarterly_passes | 2 |
+| score_weights.role_fidelity | 35 |
+| score_weights.portfolio_contribution | 25 |
+| score_weights.vehicle_durability_operations | 20 |
+| score_weights.cost_implementation | 10 |
+| score_weights.evidence_governance | 10 |
+| shadow_and_migration.shadow_min_observations | 126 |
+| shadow_and_migration.shadow_min_quarter_ends | 2 |
+| shadow_and_migration.max_role_fraction_per_review | 0.25 |
+| shadow_and_migration.combined_old_new_weight_uses_role_band | True |
+| shadow_and_migration.new_buys_to_incumbent_freeze_first | True |
+| shadow_and_migration.user_approval_required | True |
+| shadow_and_migration.emergency_role_vacancy_may_hold_cash | True |
+| shadow_and_migration.post_migration_review_days | 63 |
 
 ## 거래량 확인 (PHASE30-T2) — `VOLUME_CONFIRM`
 *QQQ robust z 정보성 — 격발 승격은 백테 관문 후*

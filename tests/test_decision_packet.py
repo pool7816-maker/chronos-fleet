@@ -128,6 +128,10 @@ def test_packet_contains_two_strategy_horizons_all_tactics_and_cash():
     assert len(packet["tactics"]["catalog"]) == len(TACTIC_REGISTRY) == 17
     assert packet["tactics"]["active_ids"] == ["golden_signal"]
     assert all(item["sha256"] for item in packet["methodology"]["documents"])
+    assert any(
+        item["ref"] == "docs/CORE_VEHICLE_REPLACEMENT_GUIDE.md"
+        for item in packet["methodology"]["documents"]
+    )
 
 
 def test_packet_switches_production_only_after_authority_is_live():

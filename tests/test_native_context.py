@@ -10,6 +10,7 @@ from advisor.native_context import (
     build_native_advisor_context_bundle,
     validate_native_advisor_context_bundle,
     _commander_note_blocks,
+    _methodology_context,
 )
 
 
@@ -64,6 +65,14 @@ def _stub_sources(monkeypatch, *, journal_size=20):
     monkeypatch.setattr(
         "advisor.native_context._journal_context",
         lambda *_args, **_kwargs: ("journal", [block["src"]], [block], []),
+    )
+
+
+def test_methodology_context_includes_core_replacement_contract():
+    text, rows = _methodology_context()
+    assert "CORE_VEHICLE_REPLACEMENT_GUIDE.md" in text
+    assert any(
+        row["ref"] == "docs/CORE_VEHICLE_REPLACEMENT_GUIDE.md" for row in rows
     )
 
 

@@ -112,6 +112,8 @@ REGISTRY = [
      "가격 스냅샷과 현금 사건을 분리하는 사건 기반 유효성"),
     ("비히클 생존 예외 (Phase 35)",         "VEHICLE_SURVIVAL_POLICY",
      "역할 생존·티커 교체 허용, 승인형·자동 교체 금지"),
+    ("영구 코어 교체 관문 (Phase 60)",       "CORE_REPLACEMENT_POLICY",
+     "역할 슬롯 보존·후보 증거·그림자·비용·사용자 승인, 자동 교체 금지"),
     ("거래량 확인 (PHASE30-T2)",          "VOLUME_CONFIRM",
      "QQQ robust z 정보성 — 격발 승격은 백테 관문 후"),
     ("위기 유형 CNC (PHASE31)",           "CRISIS_NATURE",

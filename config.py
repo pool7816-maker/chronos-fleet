@@ -261,7 +261,7 @@ ADAPTIVE_GROWTH_POLICY = {
     "orders_enabled": False,
     # docs/INVESTMENT_METHODOLOGY_ADAPTIVE_GROWTH_V2.md의 UTF-8/LF 정규화 SHA-256.
     # 문서 확정 뒤 테스트가 실제 해시와 대조한다.
-    "source_sha256": "3CA94CD8374D1BF93FB0BF7D19C4D93FCF722232C27EA03FC36CBCE7315BB0EE",
+    "source_sha256": "344F1DC2FAA5BDDA66B5AB26CC0819CC41BE266F4E5C233269CD3610C861B666",
     "permanent_core": {
         "RSSB": {"target": 0.10, "soft_min": 0.08, "soft_max": 0.12,
                  "hard_floor": 0.07, "hard_cap": 0.14},
@@ -520,6 +520,76 @@ VEHICLE_SURVIVAL_POLICY = {
     "vehicle_fail_allows_ticker_zero": True,
     "replacement_requires_approval": True,
     "automatic_replacement": False,
+}
+
+# Phase 60 — 영구 코어 역할 슬롯의 ETF 교체 거버넌스.
+# 이 값은 연구·승인 관문이며 실제 주문이나 자동 교체를 만들지 않는다.
+CORE_REPLACEMENT_POLICY = {
+    "authority": "RESEARCH_ONLY",
+    "automatic_replacement": False,
+    "role_slots": {
+        "global_equity_treasury_stack": "RSSB",
+        "long_treasury_convexity": "EDV",
+        "us_equity_gold_stack": "GDE",
+        "us_small_value": "AVUV",
+        "trend_following_primary": "KMLM",
+        "trend_diversifier_secondary": "CTA",
+        "equity_futures_carry": "RSSY",
+    },
+    "review_cadence": {
+        "vehicle_health": "monthly",
+        "role_fidelity": "quarterly",
+        "candidate_universe": "annual",
+        "structural_event": "immediate",
+    },
+    "review_triggers": {
+        "use_vehicle_monitor_aum_and_volume": True,
+        "role_fail_consecutive_quarters": 2,
+        "expense_ratio_gap_review_bps": 35,
+        "structural_event_immediate": True,
+        "single_period_underperformance": False,
+    },
+    "candidate_hard_gates": {
+        "us_listed_daily_liquidity": True,
+        "role_mandate_match": True,
+        "prospectus_and_methodology_review": True,
+        "data_lineage_and_adjusted_returns": True,
+        "aum_min_musd": 100,
+        "dollar_volume_20d_min_musd": 1,
+        "live_history_min_days": 504,
+        "long_evidence_preferred_days": 756,
+        "oos_min_days": 252,
+        "independent_role_episodes_min": 5,
+        "live_stress_episode_min": 1,
+        "tax_cost_liquidity_complete": True,
+    },
+    "decision_thresholds": {
+        "candidate_score_min": 80,
+        "score_advantage_min": 10,
+        "major_objectives_improved_min": 2,
+        "max_cagr_deterioration_pct_points": 0.5,
+        "max_mdd_deterioration_pct_points": 1.0,
+        "net_annual_advantage_min_bps": 25,
+        "switching_cost_payback_max_months": 36,
+        "consecutive_quarterly_passes": 2,
+    },
+    "score_weights": {
+        "role_fidelity": 35,
+        "portfolio_contribution": 25,
+        "vehicle_durability_operations": 20,
+        "cost_implementation": 10,
+        "evidence_governance": 10,
+    },
+    "shadow_and_migration": {
+        "shadow_min_observations": 126,
+        "shadow_min_quarter_ends": 2,
+        "max_role_fraction_per_review": 0.25,
+        "combined_old_new_weight_uses_role_band": True,
+        "new_buys_to_incumbent_freeze_first": True,
+        "user_approval_required": True,
+        "emergency_role_vacancy_may_hold_cash": True,
+        "post_migration_review_days": 63,
+    },
 }
 
 # ──────────────────────────────────────────────

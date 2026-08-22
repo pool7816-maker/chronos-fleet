@@ -258,7 +258,11 @@ def _context_fingerprint() -> str:
         }
     except Exception as exc:
         payload["db_error"] = type(exc).__name__
-    for path in ("docs/METHODOLOGY_DIGEST.md", "docs/THRESHOLDS.md"):
+    for path in (
+        "docs/METHODOLOGY_DIGEST.md",
+        "docs/CORE_VEHICLE_REPLACEMENT_GUIDE.md",
+        "docs/THRESHOLDS.md",
+    ):
         try:
             stat = os.stat(path)
             payload[path] = [stat.st_mtime_ns, stat.st_size]
@@ -667,9 +671,10 @@ def _build_system_context() -> str:
 
 
 def _build_methodology_context() -> str:
-    """투자 방법론 (v2026.07.12) — 다이제스트(구조·의도) + 임계표(수치 정본).
+    """투자 방법론 — 다이제스트·코어 교체 계약·임계표.
 
     METHODOLOGY_DIGEST.md: 우선순위 계층·프로토콜 의도 요약 (사령관 편집 가능)
+    CORE_VEHICLE_REPLACEMENT_GUIDE.md: 역할 슬롯·ETF 교체 심사 계약
     THRESHOLDS.md:         config 자동 생성 수치 표 (코드=단일 진실원천)
     둘 다 repo docs/ 에서 읽는다 — G드라이브 무관, 항상 코드와 동버전.
     """
@@ -681,6 +686,7 @@ def _build_methodology_context() -> str:
         def _mclip(t, cap):
             return t[:cap]
     for name, cap in (("METHODOLOGY_DIGEST.md", 12_000),
+                      ("CORE_VEHICLE_REPLACEMENT_GUIDE.md", 18_000),
                       ("THRESHOLDS.md", 26_000)):
         path = os.path.join(repo, "docs", name)
         try:

@@ -58,6 +58,7 @@ def _methodology_context() -> tuple[str, list[dict]]:
     parts = ["=== 투자 방법론 (설명 근거 · DecisionPacket보다 낮은 권위) ==="]
     for name, cap in (
         ("METHODOLOGY_DIGEST.md", 12_000),
+        ("CORE_VEHICLE_REPLACEMENT_GUIDE.md", 18_000),
         ("THRESHOLDS.md", 26_000),
     ):
         path = repo / "docs" / name

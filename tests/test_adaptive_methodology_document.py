@@ -31,6 +31,8 @@ def test_permanent_core_targets_and_bands_are_documented():
         for key in ("target", "soft_min", "soft_max", "hard_floor", "hard_cap"):
             assert f"{float(band[key]) * 100:g}" in method
     assert "CTA 미보유만으로 긴급 복원이나 신규매수를" in method
+    assert "CORE_VEHICLE_REPLACEMENT_GUIDE.md" in method
+    assert "ETF 티커가 아니라 역할 슬롯" in method
 
 
 def test_state_targets_total_fifty_and_green_29_11_10_is_explicit():
