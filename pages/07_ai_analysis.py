@@ -24,6 +24,15 @@ from datetime import date, timedelta
 
 from database import (get_connection, get_anthropic_key,
                       get_gemini_key, get_openai_key)
+from advisor.context_builder import build_live_decision_packet
+from advisor.contracts import canonical_json
+from advisor.prompt_policy import BASE_ADVISOR_SYSTEM_PROMPT, RESEARCH_ONLY_ADDENDUM
+from advisor.provider_projection import build_provider_decision_brief
+from analyzers.execution_planner import (
+    build_planning_context,
+    plan_deep_buy_scenario,
+)
+from analyzers.user_constraints import load_effective_user_constraints
 
 st.title("🔬 AI 정밀 분석")
 
@@ -243,9 +252,15 @@ def _get_portfolio_status() -> dict:
         return {}
 
 
-def _build_situation_context() -> str:
-    """현재 전황 컨텍스트 문자열 생성 (API 프롬프트용)."""
-    regime    = _get_latest_regime()
+def _build_situation_context(
+    question: str = "AI 정밀 분석 화면의 현재 전황 설명",
+    *,
+    regime_result: dict | None = None,
+    planning_context: dict | None = None,
+    execution_plan: dict | None = None,
+) -> str:
+    """현재 전황과 검증된 DecisionBrief를 함께 만드는 읽기 전용 문맥."""
+    regime    = dict(regime_result or _get_latest_regime())
     indic     = _get_latest_indicators()
     portfolio = _get_portfolio_status()
 
@@ -299,7 +314,7 @@ def _build_situation_context() -> str:
             ctx += "\n" + format_etf_perf(ticker, r)
 
     # ── v4.7 신규 판정 섹션 (Phase 6-①) ──────────────────────────
-    ctx += "\n\n[v4.7 보조 판정]"
+    ctx += "\n\n[현재 생산 전술 관측 — 실행 권위는 DecisionBrief]"
 
     # SKEW 감속 장치 (§2-B)
     sb = regime.get("skew_brake") or {}
@@ -436,14 +451,14 @@ def _build_situation_context() -> str:
         # 4분면 모듈 미가동 시 무시 (기존 컨텍스트는 그대로)
         pass
 
-    # ── (v2026.05.22 Phase 12-⑦) Annex D Layer 0/1 + 4단계 신호등 ──
+    # Annex D Layer 0/1 + 4단계 신호등 — 현재 계산 결과만 전달
     try:
         l0  = regime.get("layer0") or {}
         l1  = regime.get("layer1") or {}
         a4t = regime.get("annex_d_4tier") or {}
         cm  = regime.get("cutloss_mode", "peacetime")
         ctx += (
-            f"\n\n[Annex D 4단계 신호등 — v2026.05.22]"
+            f"\n\n[현재 Annex D 4단계 신호등]"
             f"\n- 신호등: {a4t.get('label', a4t.get('tier', 'Green'))}"
             f"\n- §2-E 컷로스 모드: {cm}"
             f" ({'평시 30/20' if cm == 'peacetime' else '🛡️ 경계 25/15'})"
@@ -458,7 +473,7 @@ def _build_situation_context() -> str:
             f"  · MOVE: {l1.get('move', {}).get('value')} (격발 {l1.get('move', {}).get('triggered')})"
             f"  · QQQ_SMA120: {l1.get('qqq_sma120', {}).get('value')} (격발 {l1.get('qqq_sma120', {}).get('triggered')})"
         )
-        # ── (v2026.05.27 Phase 13-⑧) Crisis Type + §4-2/§4-3 + 골든 + 70/30 ──
+        # 생산 전술 계산 결과. 목적지 권한은 DecisionBrief에서 별도 확인한다.
         cs = regime.get("crisis_scenario") or {}
         sd = regime.get("skew_divergence") or {}
         vm = regime.get("vix_move_joint") or {}
@@ -466,7 +481,7 @@ def _build_situation_context() -> str:
         pr = regime.get("panic_release") or {}
         accu = regime.get("accumulation_split") or {}
         ctx += (
-            f"\n\n[v2026.05.27 Phase 13 신규 룰]"
+            f"\n\n[현재 생산 전술 계산 결과]"
             f"\n- 🎯 Crisis Type: {cs.get('label', '—')}"
             + (f"  (QQQ {(cs.get('qqq_mdd') or 0)*100:+.1f}% / "
                f"SPY {(cs.get('spy_mdd') or 0)*100:+.1f}% / "
@@ -565,79 +580,34 @@ def _build_situation_context() -> str:
 
     action_items = regime.get("action_items", [])
     if action_items:
-        ctx += "\n\n[시스템 매매 지시서]"
+        ctx += "\n\n[현재 생산 정책 action_items — 주문 승인이 아님]"
         for item in action_items[:3]:
             ctx += f"\n- [{item.get('action')}] {item.get('ticker')}: {item.get('reason', '')}"
 
+    try:
+        planning = dict(planning_context or build_planning_context(regime))
+        packet = build_live_decision_packet(
+            question,
+            regime=regime,
+            planning_context=planning,
+            execution_plan=execution_plan,
+        )
+        brief = build_provider_decision_brief(packet)
+        ctx += (
+            "\n\n[DecisionBrief — 이 블록이 실행 사실의 단일 권위]\n"
+            + canonical_json(brief)
+        )
+    except Exception as exc:
+        ctx += (
+            "\n\n[DECISION_PACKET_BUILD_FAILED — 실행 판단 보류]\n"
+            f"{type(exc).__name__}: {exc}\n"
+            "이 오류를 정상 데이터로 취급하거나 주문·수량을 제시하지 않는다."
+        )
     return ctx
 
 
-# ── 공통 시스템 프롬프트 (v2026.05.27 — Phase 13 Crisis Type + §4-2/§4-3) ──
-SYSTEM_PROMPT = """당신은 크로노스 함대 투자 시스템의 AI 분석 참모입니다.
-방법론 기준: v2026.05.27 (Phase 8 4분면 + Phase 10 함대 + Phase 12 Annex D
-Layer 0/1 + Phase 13 Crisis Type Classifier + §4-2 SKEW + §4-3 VIX+MOVE).
-
-핵심 원칙:
-1. Fact(시스템 지표)와 Narrative(외부 인사이트)를 철저히 분리하라
-2. 절대 헌법(0~4순위 룰)은 어떤 분석으로도 훼손할 수 없다
-3. 시스템이 판정한 룰은 재검토 대상이 아니며, 분석은 사령관 판단을 보조할 뿐이다
-4. 한국어로 명확하고 간결하게 답변하라
-5. 불필요한 서론 없이 바로 핵심부터 말하라
-6. [함대 현재 상태] 섹션이 있으면 비중 괴리·MDD·미실현 손익을 매매 조언 시 반드시 활용
-7. [Annex D 4단계 신호등] 우선 확인 — Layer 0 활성 시 매수 감속 + §2-E 컷로스 25/15
-   강화. [4분면 선행 좌표] 예상 이동 방향을 의사결정에 반영하라.
-8. [v2026.05.27 신규] Crisis Type 분기 의무:
-   · Type 1 (Systemic): 광범위 위기 → 정상 격발
-   · Type 2 (TechSolo): 빅테크 단독 → GLD/TLT/EDV 우선 매도 + QQQ 가속 진입
-   · Type 3 (Mixed): 모호 → 매수 보류 + SGOV 100% (백테 6회 100% 손실 회피)
-   골든 시그널 격발 시 SGOV 50% → QLD 즉시 투하 권고.
-   §4-2/§4-3 발동 시 즉시 안내. 단독 VIX 매도 트리거 절대 금지 (AND 조건 필수).
-   §2-A 적립 권고는 항상 70/30 분산 (1위 70% + 2위 30%)으로 제시.
-
-[포트폴리오 v5.0 목표 비중]
-QLD 20% / RSSB 20% / EDV 10% / CTA 10% / KMLM 10% / RSSY 10% / GDE 10% / AVUV 10%
-
-[딥바이 단계 — 방법론 §2-D]
-1단계(-10%) → 경보(-15%, v4.0 신설 모니터링) → 2단계(-20%) → 3단계(-30%)
- · 매도 원칙: "매도는 즉시, 매수는 확인 후 (Sell Immediately, Buy on Confirmation)"
- · 위기 알파 보존(§2-D): -10% 시점엔 방어 자산(KMLM/CTA/EDV) 매도 자제
- · 위기 알파 수확(§2-D): -20% 시점이 방어 자산 최고가 매도 적기 (백테스트 결론)
-
-[Annex D 거시 신호등]
-Green(샴<0.25 AND HY<3.5%) / Yellow(샴0.25~0.5 OR HY3.5~5%)
-Yellow 심화(샴≥0.35 OR HY≥5%) / Red(샴≥0.5 OR HY≥6%)
-
-[v4.7 보조 판정 — 입력 컨텍스트에서 받으면 반드시 고려]
- · §2-B SKEW 감속: SKEW≥155 (Medium/Heavy 적립) → 투입분 50% 축소 / 해제 SKEW<144
- · §2-C #5 연말 세금 추수: 매년 12/20경 평가손실 매도→재매수 (공제 250만원 기준)
- · §2-F 상시 TLH: 평가 손실 > max(포트×0.5%, 250만원) 시 매도-재매수 (전시 중단)
- · §2-H 팩터 순환: AVUV↔RSP 자동 스위칭 (HY/모멘텀 기반)
- · §3-B 휩소 필터: VIX≥35 & SMA20 <3일 → 매수 보류
- · §4-A 모래시계: SMA200 연속 126일↓ → QLD/RSSY 축소
- · §4-1 MOVE 밴드: MOVE≥115 & TLT 1M↓ → RSSB 축소 격발
-
-[v4.8 추가 보조 판정 — 입력 컨텍스트에서 받으면 반드시 고려]
- · §INFLATION_SPECIAL: 6-a (T10YIE>2.5% & WTI 1M>+15%) / 6-b (SPY+TLT 1M↓ & GLD/KMLM 1M+)
-   → KMLM/GDE Max 14% → 17%/20% 동적 확장
- · 옵션 B 자산별 정적 Max: QLD 40% (Let Run 평시 매도 X) / RSSB 25% / EDV·CTA·KMLM·RSSY·GDE·AVUV 14%
- · QLD 컷로스(§2-E): QQQ 60일선↓ → 30% / 120일선↓ → 20% (Let Run 외 평시 유일한 QLD 매도)
-
-[Phase 8 매크로 좌표 시스템 — 입력 컨텍스트에서 받으면 분석에 활용]
- · All Weather 2축 모델: X=성장 점수 / Y=인플레 점수 (둘 다 -3~+3)
- · 4분면 매핑:
-   Q1 (성장+ 인플레+) → 8-Phase ③④⑥ (인플레 호황 / 인플레 초입 / 스태그 초입)
-   Q2 (성장+ 인플레-) → ①② (Goldilocks)
-   Q3 (성장- 인플레-) → ⑧ (디플레/침체)
-   Q4 (성장- 인플레+) → ⑤⑦ (인플레 심화 / 스태그 심화)
- · 5차원 시각: 좌표 + VIX 기상도 + 변동성 + 신용 환경 + 12주 궤적
- · 추세 속도(Velocity): consolidation/normal/rapid + 8방위 방향
- · 분면 경계 임박 시 ⚠️ 신호 (좌표 절대값 < 0.3) — 분면 전환 가능성 코멘트 포함
- · ⚠️ VIX 기상도 "태풍/반격" 시 4분면 좌표 무관하게 딥바이 프로토콜 최우선 (MDD 룰 §1순위)
-
-[응답 톤]
-- 결론 먼저 → 근거 → 행동 권고 순서
-- 불확실성은 솔직하게 표시 (예: "지표 충돌 중 — 관망 권고")
-- 시스템 판정과 상충 시 반드시 시스템 판정 우선 (AI는 보조일 뿐)"""
+# 구체적인 전략 숫자는 DecisionBrief·방법론 다이제스트·자동 임계표에서만 온다.
+SYSTEM_PROMPT = BASE_ADVISOR_SYSTEM_PROMPT + RESEARCH_ONLY_ADDENDUM
 
 
 # ══════════════════════════════════════════════
@@ -646,7 +616,10 @@ Yellow 심화(샴≥0.35 OR HY≥5%) / Red(샴≥0.5 OR HY≥6%)
 
 with tab1:
     st.subheader("🧠 시스템 분석")
-    st.caption("현재 DB 데이터를 기반으로 Claude가 실시간 분석을 제공합니다.")
+    st.caption(
+        "현재 DecisionBrief를 기준으로 연구·회고 분석을 제공합니다. "
+        "주문 수량과 실제 집행안은 AI 상담의 로컬 계산기가 정본입니다."
+    )
 
     # 모델 목록은 ai_models 레지스트리에서 (API 키 보유분만)
     _MODEL_LABELS  = _available_labels(bool(ANTHROPIC_API_KEY),
@@ -667,7 +640,7 @@ with tab1:
     with st.expander("① 현재 전황 분석", expanded=True):
         st.caption("현재 레짐·지표·포트폴리오 상태를 종합 분석합니다.")
         if st.button("🔍 전황 분석 실행", key="btn_situation"):
-            with st.spinner("Claude 분석 중..."):
+            with st.spinner("AI 분석 중..."):
                 ctx = _build_situation_context()
                 user_msg = f"""{ctx}
 
@@ -696,7 +669,7 @@ with tab1:
     with st.expander("② 매매 타이밍 점검"):
         st.caption("시스템 매매 지시서를 기반으로 집행 타이밍을 점검합니다.")
         if st.button("⏱️ 타이밍 점검 실행", key="btn_timing"):
-            with st.spinner("Claude 분석 중..."):
+            with st.spinner("AI 분석 중..."):
                 regime = _get_latest_regime()
                 ctx    = _build_situation_context()
                 user_msg = f"""{ctx}
@@ -770,26 +743,44 @@ with tab1:
         with col_d1:
             sim_mdd  = st.slider("가정 QQQ MDD (%)", -50, -5, -20, step=5, key="sim_mdd")
         with col_d2:
-            sim_sgov = st.number_input("SGOV 실탄 (만원)", min_value=0,
+            sim_sgov = st.number_input("초기 딥바이 가용자금 (만원)", min_value=0,
                                        value=1000, step=100, key="sim_sgov")
 
         if st.button("🎯 딥바이 시뮬 실행", key="btn_deepsim"):
             with st.spinner("시뮬레이션 분석 중..."):
                 regime = _get_latest_regime()
                 indic  = _get_latest_indicators()
-                user_msg = f"""딥바이 프로토콜 시뮬레이션:
+                planning = build_planning_context(regime)
+                saved_costs = load_effective_user_constraints()["execution_costs"]
+                local_plan = plan_deep_buy_scenario(
+                    planning,
+                    qqq_mdd_pct=sim_mdd,
+                    available_capital_krw=int(sim_sgov * 10_000),
+                    cost_overrides=saved_costs,
+                )
+                ctx = _build_situation_context(
+                    f"QQQ MDD {sim_mdd}%와 초기 탄약 {sim_sgov}만원 딥바이 시나리오",
+                    regime_result=regime,
+                    planning_context=planning,
+                    execution_plan=local_plan,
+                )
+                user_msg = f"""{ctx}
+
+딥바이 프로토콜 시뮬레이션:
 - 가정 QQQ MDD: {sim_mdd}%
-- SGOV 실탄: {sim_sgov}만원
+- 초기 딥바이 가용자금: {sim_sgov}만원
 - 거시 신호등: {regime.get('macro_light', 'N/A')}
 - HY 스프레드: {indic.get('HY_SPREAD', 'N/A')}% / 샴룰: {indic.get('SAHM_RULE', 'N/A')}
 - VIX: {regime.get('vix', 'N/A')}
 
 분석:
-1. {sim_mdd}% MDD 발동 시 해당 단계 및 행동 지침
-2. Annex D 신호등 판정 (Green/Yellow/Red) + 선발대 무기
-3. {sim_sgov}만원 실탄 단계별 배분 (구체적 금액)
-4. 위기 알파 수확 대상 자산
-5. 충돌 룰 및 주의사항"""
+1. 로컬 DEEP_BUY_SCENARIO plan의 상태·전제·단계 설명
+2. 데이터·생산 권한·목적지 전환 관문
+3. plan에 수량이 있으면 plan_id/hash와 함께 그대로 설명
+4. 수량이 없으면 필요한 입력 또는 차단 원인
+5. 현재 주문 지시가 아닌 이유와 주의사항
+
+모델 자체 계산으로 금액·수량을 보충하지 마세요."""
                 response = _call_claude(SYSTEM_PROMPT, user_msg, model_choice)
             st.markdown(response)
 
@@ -852,7 +843,7 @@ with tab1:
 
 with tab2:
     st.subheader("🏛️ 통합 정보 장교실")
-    st.caption("외부 리포트를 붙여넣으면 Claude가 시스템과 대조 분석합니다.")
+    st.caption("외부 리포트를 붙여넣으면 선택한 AI가 현재 DecisionBrief와 대조합니다.")
 
     intel_mode = st.radio(
         "모드",
@@ -863,7 +854,7 @@ with tab2:
 
     # ── Sub 1: 새 리포트 입력 ─────────────────
     if intel_mode == "📥 새 리포트 입력":
-        st.markdown("**외부 리포트 → Claude 대조 분석**")
+        st.markdown("**외부 리포트 → 현재 시스템 대조 분석**")
 
         col_r1, col_r2 = st.columns(2)
         with col_r1:
@@ -890,7 +881,7 @@ with tab2:
 
         analysis_focus = st.multiselect(
             "분석 집중 항목",
-            ["거시 지표 충돌 여부", "위성 계좌 아이디어", "레짐 판단 검증",
+            ["거시 지표 충돌 여부", "위성 후보 참고 아이디어", "레짐 판단 검증",
              "딥바이 타이밍", "인플레/침체 시그널", "채권 시장 분석"],
             default=["거시 지표 충돌 여부", "레짐 판단 검증"],
             key="intel_focus"
@@ -915,7 +906,7 @@ with tab2:
 2. 시스템 판정과의 일치/충돌 여부
 3. 충돌 시 사령관 판단 기준 제안
 4. 예의주시 지표 (시스템 반영 후보)
-5. 위성 계좌 아이디어 (있다면)
+5. 위성 후보 참고 아이디어 (있다면, 기업 평가는 별도 시스템 영역)
 
 ⚠️ 외부 Narrative가 절대 헌법(0~4순위 룰)을 훼손하면 명확히 경고하세요."""
 
@@ -951,7 +942,7 @@ with tab2:
     # ── Sub 2: 심층 거시 검증 ─────────────────
     elif intel_mode == "🔭 심층 거시 검증":
         st.markdown("**8-Phase 레짐 검증 + 거시 시나리오 분석**")
-        st.caption("Opus 5(정밀) 또는 Fable 5 사용을 권장합니다.")
+        st.caption("정밀 추론 모델을 권장합니다. 모델 목록은 공통 레지스트리의 현재값입니다.")
 
         scenario = st.selectbox(
             "검증할 시나리오",
@@ -966,26 +957,14 @@ with tab2:
         if st.button("🔭 거시 검증 실행", key="btn_macro"):
             with st.spinner("거시 분석 중... (Sonnet 사용 시 10~20초)"):
                 ctx       = _build_situation_context()
-                phase_ref = """
-[8-Phase 기준] (v2026.06.16 — 실현 CPI/PCE YoY 인플레 축 + INDPRO 성장축 반영)
-① 초기 회복: ISM 49→51 OR INDPRO_YOY 반등 OR QQQ 200일선 상향
-② 순항 확장: VIX 15~20 AND HY 3~4% AND 샴룰<0.1
-③ 과열 경계: AAII Bull-Bear +30% AND BofA 현금<3.5%
-④ 인플레 초입: CPI/PCE YoY 가속 OR PPIACO YoY 4%+ OR WTI 1M +10~15%
-⑤ 인플레 심화: DFII10 2.0% 돌파 OR BEI 2.7% OR MOVE 115
-⑥ 스태그 초입: WTI +15% AND ISM 50~53
-⑦ 스태그 심화: ICSA 280K+ AND HY 4%+ AND ISM 47↓
-⑧ 침체 확정: 샴룰 0.5+ AND HY 5%+ AND INDPRO_YOY 음수 지속"""
-
                 user_msg = f"""'{scenario}' 거시 검증:
 
 {ctx}
-{phase_ref}
 
 1. '{scenario}' 시나리오에서 현재 데이터 포지션
 2. 현재 8-Phase 국면 판정 (가장 가까운 국면 + 이유)
 3. 시나리오 현실화 시 포트폴리오 영향
-4. v5.0 사전 대응 전략
+4. 생산 브리지와 adaptive 목적지의 대응 차이
 5. 선행 지표 TOP 3"""
 
                 response = _call_claude(SYSTEM_PROMPT, user_msg,
@@ -1050,7 +1029,7 @@ with tab2:
                                     f"{'⚠️ 충돌' if row[6] else '✅ 일치'}")
                         st.markdown("**원문 (일부):**")
                         st.text((row[4] or "")[:500])
-                        st.markdown("**Claude 분석:**")
+                        st.markdown("**AI 분석:**")
                         st.markdown(row[5] or "")
                     else:
                         st.warning(f"ID {sel_id}를 찾을 수 없습니다.")

@@ -434,6 +434,15 @@
 - 문서: `docs/PHASE64_INPUT_CLASSIFICATION_GOVERNANCE.md`
 - 상태: UI·개발 계약 구현. 전략·밴드·주문·DB schema 권한 변화 없음
 
+### Phase 65 — 현재 권한·구전략 잔재 정합
+
+- AI 상담·AI 정밀 분석·투자일지 회고의 구버전 고정 프롬프트를 공통 권한 계약으로 통합
+- AI 정밀 분석에 질문 시점 DecisionBrief와 canonical 딥바이 계산을 연결
+- v5 화면은 생산 브리지로, v2는 장기 목적지로 범위를 명시
+- 인수인계의 방법론 SHA·GDE/AVUV 목적지 목표·위험헌법 완료 상태 정정
+- 문서: `docs/PHASE65_CURRENT_AUTHORITY_CONSISTENCY.md`
+- 상태: 권한·표시·문서 정합 보강. 전략·밴드·주문·DB 권한 변화 없음
+
 ## 8. 주제별 빠른 탐색
 
 | 바꾸려는 것 | 먼저 볼 역사 | 현재 권위 |

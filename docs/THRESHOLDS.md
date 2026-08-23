@@ -3,6 +3,7 @@
 > ⚠️ **이 파일은 `gen_threshold_table.py` 가 config.py 에서 생성한다 — 직접 수정 금지.**
 > 코드(config.py)가 단일 진실원천(§47). 인수인계서 §2 본문과 다르면 이 표가 맞다.
 > 적응형 지표(SKEW/TNX/UMCSENT 등 BUFFER 계열)는 런타임 롤링 3년 분위수가 기본 임계를 덮어쓴다 (§39 — 여기 값은 base).
+> **권한 범위:** 이 표에는 현재 생산 브리지 `legacy_v5`와 장기 목적지 `adaptive_growth_v2`의 설정이 함께 있다. `PORTFOLIO_TICKERS`와 기존 전술 섹션은 생산/관측 근거이고, `ADAPTIVE_GROWTH_POLICY`는 목적지 검토 근거다. 어느 숫자도 정책 권한·DecisionPacket 없이 현재 주문으로 해석하지 않는다.
 
 ## §2-D MDD 딥바이 단계 — `MDD_LEVELS`
 *QQQ 52주 MDD 격발 사다리*
@@ -1048,8 +1049,8 @@
 | recession.weights.AVUV | 0.11 |
 | recession.triggers | `['샴룰 0.5 이상', 'HY 5.0% 이상', 'INDPRO_YOY 음수 지속']` |
 
-## 자산별 밴드·특수 캡 — `PORTFOLIO_TICKERS` (코어)
-*weight=목표 / min·max=평시 밴드 / survival=§0 절대 생존선 / 특수 캡(모래시계·인플레)은 해당 룰 활성 시 max 를 대체*
+## 생산 브리지 자산별 밴드·특수 캡 — `PORTFOLIO_TICKERS` (`legacy_v5`)
+*현재 생산 정책 전용. weight=목표 / min·max=평시 밴드 / survival=§0 절대 생존선 / 특수 캡(모래시계·인플레)은 해당 룰 활성 시 max 를 대체*
 
 | 티커 | 목표 | min | max | 모래시계 max | 인플레 6-a | 인플레 6-b | 생존선 |
 |---|---|---|---|---|---|---|---|

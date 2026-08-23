@@ -609,7 +609,7 @@ def _render_annex_d_panel(regime: dict):
     # 4단계 안내
     with st.expander("ℹ️ 4단계 신호등 행동 가이드"):
         st.markdown("""
-- 🟢 **Green** (평시): v5.0 정상 운용, QLD 가속 허용, §2-E 컷로스 30/20
+- 🟢 **Green** (평시): `legacy_v5` 생산 브리지 정상 운용, QLD 가속 허용, §2-E 컷로스 30/20
 - 🟡 **Amber** (조기경보): 신규 매수 50% 감속, 현금 buffer +5%, §2-E 컷로스 25/15 활성
 - 🟠 **Orange** (경계): 선발대(QQQ) 동결, QLD 신규 매수 중단, §2-D Yellow Light 행동
 - 🔴 **Red** (전시): §2-D 교전 수칙 정상 격발, 딥바이 프로토콜 우선

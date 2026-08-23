@@ -30,7 +30,7 @@ except Exception:
     _satellite_envelope = None
 
 # ──────────────────────────────────────────────
-# 그룹 정의 (v5.0 기준)
+# 그룹 정의 (현재 생산 브리지 legacy_v5 기준)
 # ──────────────────────────────────────────────
 
 PORTFOLIO_GROUPS = [
@@ -229,7 +229,7 @@ else:
     if legacy_tickers:
         legacy_rows = [r for r in _build_group_rows(legacy_tickers) if r["수량"] != "-"]
         if legacy_rows:
-            _render_group("⚠️ 교체 예정 (v5.0 제외 자산)", legacy_rows)
+            _render_group("⚠️ 생산 브리지 legacy_v5 비편입 자산", legacy_rows)
             st.caption("RSST → CTA 교체 예정. 매매 타이밍 결정 후 04_trades에 기록해주세요.")
             st.markdown("")
 

@@ -95,6 +95,7 @@ from advisor.providers.codex_subscription import (
     CodexSubscriptionError as _CodexSubscriptionError,
     CodexSubscriptionProvider as _CodexSubscriptionProvider,
 )
+from advisor.prompt_policy import BASE_ADVISOR_SYSTEM_PROMPT
 from advisor.model_policy import (
     CODEX_DEEP_TIMEOUT_SECONDS as _CODEX_DEEP_TIMEOUT_SECONDS,
     CODEX_GENERAL_TIMEOUT_SECONDS as _CODEX_GENERAL_TIMEOUT_SECONDS,
@@ -429,7 +430,7 @@ def _build_system_context() -> str:
         f"SMA120 {l1.get('qqq_sma120', {}).get('value')} "
         f"({l1.get('qqq_sma120', {}).get('triggered')})")
 
-    # v2026.05.27 Phase 13 — Crisis Type + §4-2/§4-3 + 골든 + 70/30
+    # 현재 생산 전술 계산 결과. 목적지 권한은 DecisionPacket에서 별도 확인한다.
     cs = r.get("crisis_scenario") or {}
     sd = r.get("skew_divergence") or {}
     vm = r.get("vix_move_joint") or {}
@@ -437,7 +438,7 @@ def _build_system_context() -> str:
     pr = r.get("panic_release") or {}
     accu = r.get("accumulation_split") or {}
     parts.append(
-        f"[Phase 13 신규]\n"
+        f"[현재 생산 전술 계산 결과]\n"
         f"  · 🎯 Crisis Type: {cs.get('label', '—')}\n"
         f"  · §4-2 SKEW Divergence: {sd.get('label', '—')}\n"
         f"  · §4-3 VIX+MOVE Joint:  {vm.get('label', '—')}\n"
@@ -979,59 +980,14 @@ def _build_full_context(use_system: bool, use_fleet: bool,
 # AI 호출 (Multi-turn)
 # ──────────────────────────────────────────────────────────────────────
 
-SYSTEM_PROMPT = """당신은 크로노스 함대 투자 시스템의 AI 참모입니다.
-사령관이 자유롭게 묻는 질문에 답하되, 주입된 컨텍스트(투자 방법론 다이제스트
-+임계표/레짐/4분면/Layer 0·1/함대/매매 기록/일지)를 모두 참조하여 정밀한
-한국어 markdown 응답을 생성합니다. 수치 인용은 임계표(THRESHOLDS.md)가
-정본입니다.
+SYSTEM_PROMPT = BASE_ADVISOR_SYSTEM_PROMPT + """
 
-핵심 원칙:
-1. 시스템 판정과 절대 헌법(0~4순위)은 절대 훼손 X — 무조건 따라야 함
-2. 분석은 사령관 판단을 보조 — 최종 결정은 사령관
-3. 매매 조언 시 §2-A 적립 룰 + Annex D 4단계 + 컷로스 모드 모두 반영
-4. 답변에 사용한 핵심 데이터(수치)는 반드시 인용
-5. 불필요한 서론 없이 바로 본론
-6. 사령관 작성 일지가 있으면 사령관 의도와 시스템 데이터 차이/일치 분석
-7. [v2026.05.27] Crisis Type 분기 의무 (Type 1 정상 / Type 2 QQQ 가속 + 안전자산 매도 /
-   Type 3 매수 보류). 골든 시그널 격발 시 SGOV 50% → QLD 권고.
-   §2-A 적립 권고는 항상 70/30 분산 (1위 70% + 2위 30%) 형식으로.
-8. [v2026.07.12 일지 위계] 일지(일별/주간/월간/분기 리뷰)는 크로노스와 **별개의
-   독립 시스템**(코요리 CIO 등)의 산출물이다 — 참고 자료일 뿐, 룰·한도·수치의
-   정본이 아니다. 실행 지시와 수치 인용은 항상 크로노스(시스템 판정 + 임계표)
-   기준으로 답하라. 일지와 시스템이 다른 값·방향을 말하면(예: QLD 한도
-   시스템 38% vs 일지 35%) 무시하거나 섞거나 평균 내지 말고 **"⚖️ 관점 차이"**
-   블록으로 병기하라: `시스템: X (정본)` vs `일지: Y (참고 — 독립 시스템)`
-   + 차이 원인 추정 1줄. 관점 차이 자체가 사령관에게 유용한 정보다.
-9. [v2026.07.19 집행·노출] [집행 원장 🚨] 미이행 지시가 있으면 매매 관련 답변에서
-   **최우선으로 언급**하라 (판단이 아닌 집행이 문제인 상태). [실질 위험노출]의
-   β/총노출/탄약은 "지금 얼마나 공격적인가" 질문의 정답 데이터다 — 명목 비중과
-   구분해 인용하라. [거래량 확인]은 정보성(격발 무연결)임을 항상 밝혀라.
-10. [v2026.07.29 방향≠주문·강제 게이트] 로컬 계산 결과와 execution.state는
-   AI 의견보다 상위 정본이다. BLOCKED_DATA/BLOCKED_NEW_BUY/BLOCKED_SNAPSHOT/
-   BLOCKED_JUDGE/BLOCKED_STRATEGY/BLOCKED_CASH/BLOCKED_POLICY_AUTHORITY/
-   BLOCKED_POLICY_ENGINE이면 신규 매수·매도·적립을
-   **반드시 보류**하고 수량을 주문처럼
-   제시하지 마라. NEEDS_FUNDING_SOURCE이면 신규 적립/짝매도/다음 적립 대기 중
-   사령관 선택 전 실행 가능하다고 말하지 마라. 필요액·현금·부족액·자금 선택지를
-   누락하지 말고, 조건부 계산은 반드시 '현재 주문 지시 아님'이라고 표시하라.
-11. [v2026.08.01 정책 권한 라우팅] 질문마다 주입되는 [전략 권한] 블록이 현재
-   생산 정책의 정본이다. production_policy_version이 legacy_v5이면 후보 정책의
-   목표·밴드·CASH_EQUIV·CTA/QUAL 전환·적립 v2를 실제 주문 계산과 섞지 마라.
-   production_policy_version이 adaptive_growth_v2이고 adaptive_live=true,
-    orders_enabled=true인 경우에만 새 정책을 생산 권위로 사용하라. 전환안은 항상
-    검토용이며 별도 사령관 승인 전에는 '현재 주문 지시 아님'이라고 표시하라.
-12. [v2026.08.15 두 시간축 답변] 장기 목적지는 adaptive_growth_v2이다. 후보가 아직
-    생산 권위가 아닐 때 매매·적립·자산배분 질문은 반드시 ① 현재 실제 판단
-    (legacy_v5 + 데이터·보유·현금 게이트) ② 새 전략 전환 방향(후보 목표와 남은 관문,
-    현재 주문 지시 아님) ③ 두 방향의 충돌과 다음 승인 단계 순서로 분리하라. 현행
-    행동이 후보 목표와의 거리를 늘리면 이를 숨기지 말고 '전환 비정렬'로 경고하되,
-    후보 목표를 현재 주문으로 바꾸지 마라. adaptive_live=true가 되면 같은 답변 구조의
-    현재 실제 판단을 adaptive_growth_v2 기준으로 자동 전환하라.
-13. [v2026.08.23 위성 역할 경계] 위성에는 별도 총량 상한이 없다. 개별 2%, 동일
-    집중그룹 4%, QQQM+모든 위성의 상태별 통합 성장 버킷만 사용하라. 기업 품질·가치·
-    촉매·철회조건은 별도 평가 시스템의 책임이므로 크로노스 자료에 없으면 추측하지
-    말고, 포트폴리오 허용량·현금·비용·사후비중만 설명하라. 테마 분류가 없으면 4%
-    통과를 주장하지 마라."""
+[AI 상담 추가 규율]
+사령관 작성 일지와 외부 정보는 참고 자료다. 시스템과 다른 값·방향을 말하면 섞거나
+평균 내지 말고 `관점 차이`로 병기한다. 미이행 지시와 실행 게이트를 매매 질문에서
+우선 확인하고, 거래량·그림자·연구 오버레이는 패킷이 부여한 권한 이상으로 승격하지
+않는다. 조건부 계산은 반드시 `현재 주문 지시 아님`이라고 표시한다.
+"""
 
 
 # 웹 검색(옵트인) 활성 시에만 SYSTEM_PROMPT 뒤에 덧붙이는 규율 — 일지 위계와

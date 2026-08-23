@@ -32,6 +32,7 @@ from database import (
 from analyzers.snapshot_engine import (
     build_monthly_document, build_quarterly_document, build_yearly_document,
 )
+from advisor.prompt_policy import BASE_ADVISOR_SYSTEM_PROMPT, REVIEW_ONLY_ADDENDUM
 
 
 st.title("📓 투자 일지·리뷰")
@@ -272,10 +273,10 @@ def _run_ai_review(period_type: str, period_key: str,
 불필요한 서론 없이 바로 시작하세요."""
 
     SYSTEM_PROMPT = (
-        "당신은 크로노스 함대 투자 시스템의 AI 분석 참모입니다. "
-        "시스템 자동 데이터(객관)와 사령관 작성 리뷰(주관)을 모두 활용하여 "
-        f"균형 있는 {label} 통합 회고를 한국어 markdown 으로 생성합니다. "
-        "방법론 기준: v2026.05.22."
+        BASE_ADVISOR_SYSTEM_PROMPT
+        + REVIEW_ONLY_ADDENDUM
+        + f"\n이번 요청은 {label} 통합 회고다. 시스템 자동 데이터(객관)와 "
+          "사령관 작성 리뷰(주관)를 분리해 평가한다."
     )
 
     try:
@@ -342,7 +343,7 @@ def _run_ai_review(period_type: str, period_key: str,
             return data["content"][0].get("text", "(빈 응답)")
         return f"(빈 응답) — raw: {data}"
     except requests.exceptions.Timeout:
-        return "⚠️ API 타임아웃 (120초). Fable 5 또는 Gemini Flash 재시도 권장."
+        return "⚠️ API 타임아웃 (120초). 잠시 후 더 빠른 모델로 다시 시도하세요."
     except requests.exceptions.HTTPError as e:
         try:
             err = e.response.json()
@@ -439,7 +440,7 @@ def _render_settle_block(period_type: str, period_key: str,
     st.markdown("### 🤖 AI 통합 회고 분석")
     st.caption(
         "시스템 자동 회고 + 사령관 작성 리뷰 + 함대 상태 모두 컨텍스트로 "
-        "Claude API 호출 → 한국어 통합 회고 생성."
+        "선택한 AI API 호출 → 한국어 통합 회고 생성."
     )
 
     # 사용 가능한 모델 동적 필터 — ai_models 레지스트리 기반

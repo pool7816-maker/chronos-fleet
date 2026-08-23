@@ -167,6 +167,10 @@ def build_markdown() -> str:
         "이 표가 맞다.",
         "> 적응형 지표(SKEW/TNX/UMCSENT 등 BUFFER 계열)는 런타임 롤링 3년 "
         "분위수가 기본 임계를 덮어쓴다 (§39 — 여기 값은 base).",
+        "> **권한 범위:** 이 표에는 현재 생산 브리지 `legacy_v5`와 장기 목적지 "
+        "`adaptive_growth_v2`의 설정이 함께 있다. `PORTFOLIO_TICKERS`와 기존 전술 "
+        "섹션은 생산/관측 근거이고, `ADAPTIVE_GROWTH_POLICY`는 목적지 검토 근거다. "
+        "어느 숫자도 정책 권한·DecisionPacket 없이 현재 주문으로 해석하지 않는다.",
         "",
     ]
     for title, name, desc in REGISTRY:
@@ -188,8 +192,8 @@ def build_markdown() -> str:
     # ── 특수 표 ① 자산별 밴드·특수 캡 (PORTFOLIO_TICKERS 코어 — list 라 별도 렌더) ──
     # v2026.07.12: QLD '각 상황별 상한' 질문(AI 참모)이 임계표 공백 적발 —
     # 평시 max(Let Run 상한)·모래시계 캡·인플레 특수 캡·생존선을 표로 박제.
-    out.append("## 자산별 밴드·특수 캡 — `PORTFOLIO_TICKERS` (코어)")
-    out.append("*weight=목표 / min·max=평시 밴드 / survival=§0 절대 생존선 / "
+    out.append("## 생산 브리지 자산별 밴드·특수 캡 — `PORTFOLIO_TICKERS` (`legacy_v5`)")
+    out.append("*현재 생산 정책 전용. weight=목표 / min·max=평시 밴드 / survival=§0 절대 생존선 / "
                "특수 캡(모래시계·인플레)은 해당 룰 활성 시 max 를 대체*")
     out.append("")
     out.append("| 티커 | 목표 | min | max | 모래시계 max | 인플레 6-a | 인플레 6-b | 생존선 |")

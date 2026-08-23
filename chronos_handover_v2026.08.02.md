@@ -2,7 +2,7 @@
 
 > 전면 재작성일: 2026-08-02 KST
 >
-> 코드 기준: 2026-08-24 Phase 64 입력 분류 거버넌스까지 감사
+> 코드 기준: 2026-08-24 Phase 65 현재 권한·구전략 잔재 정합 감사까지
 >
 > 운영 데이터 기준: 2026-08-14 22:36 KST 공용 DB 읽기 전용 건강검사
 >
@@ -117,7 +117,7 @@
 | 항목 | 봉인값 |
 |---|---|
 | 원천 | `docs/INVESTMENT_METHODOLOGY_ADAPTIVE_GROWTH_V2.md` |
-| 정규화 UTF-8/LF SHA-256 | `344F1DC2FAA5BDDA66B5AB26CC0819CC41BE266F4E5C233269CD3610C861B666` |
+| 정규화 UTF-8/LF SHA-256 | `058F9D2A867497869E7576A275563FB42A5603BAF9FD0AE27A8CD52EA45134ED` |
 | 핵심 결정 | 코어 50 · QLD 29 · QQQM+위성 11 · 현금 10 |
 | 코드 봉인 | `config.py`의 `source_sha256` |
 
@@ -252,8 +252,8 @@ Green은 복원70/모멘텀30(21/9), Amber 70/15/현금15, Orange Hard Floor 최
 | RSSY | 10% | 7~14% | 영구 코어 목표 6% |
 | KMLM | 10% | 7~14% | 영구 코어 목표 6% |
 | CTA | 10% | 7~14% | 영구 코어 목표 5%, Hard Floor 0% |
-| GDE | 10% | 7~14% | 영구 코어 10% |
-| AVUV | 10% | 7~14% | 영구 코어 10% |
+| GDE | 10% | 7~14% | 영구 코어 목표 8% |
+| AVUV | 10% | 7~14% | 영구 코어 목표 8% |
 
 `PORTFOLIO_TICKERS`는 후보 승격 전까지 이 생산 구성의 SSOT다. 다만 장기
 설계의 정본으로 오해하면 안 된다.
@@ -875,8 +875,9 @@ git diff --check
 UI 변경은 핵심 페이지 실제 DB 렌더와 페이지 로드 무쓰기·무네트워크 계약도
 확인한다.
 
-이 전면 재작성 변경은 Python 203개 compile과 비-live 회귀
-**920 passed / 17 deselected**를 통과했다.
+현재 Phase 65 기준 Python **277개 compile**과 비-live 회귀
+**1,155 passed / 17 deselected**를 통과했다. 과거 Phase별 수치는 아래 이력 재현용이며
+현재 검증 기준선으로 사용하지 않는다.
 
 ### 14.3 3자 동기화
 
@@ -1003,14 +1004,14 @@ WARN만으로 자동 매도하거나 전략을 바꾸지 않는다.
 
 ### 16.1 우선순위
 
-1. 현금 사건 또는 5영업일 재확인 안내 때 최신 현금·결제 대사
-2. 확정 비용과 위험헌법 의미 모드를 운영 DB에 한 번 저장하고 패킷 적용 확인
+1. 미분류 위성 4종목의 집중그룹·위험 노출을 사용자 확인 뒤 저장
+2. 현금 사건 또는 5영업일 재확인 안내 때 최신 현금·결제 대사
 3. 비용 후 M1 전환안의 자금 출처와 사용자 승인 여부 결정
 4. 스마트 적립 v2의 252영업일·12가상월 증거 축적
 5. 그림자 90관측·룰별 5에피소드 축적
 6. 월말 구조 준비 2회 연속과 최종 승격 검토
 
-### 16.2 사용자 위험헌법 의미 확정·저장 대기
+### 16.2 사용자 위험헌법 의미 확정·저장 완료
 
 사용자가 다음 의미를 확정했다.
 
@@ -1019,11 +1020,12 @@ WARN만으로 자동 매도하거나 전략을 바꾸지 않는다.
 - 연간 적립은 유동적, 은퇴 전 인출 계획 없음
 - 주식 beta·총노출·나스닥 환산노출은 임의 상한 없이 관찰 전용
 
-Phase 49는 이를 숫자 0이나 임의 상한이 아니라 `TACTICAL_LADDER`,
+2026-08-11 이를 숫자 0이나 임의 상한이 아니라 `TACTICAL_LADDER`,
 `EXTERNAL_RESERVE`, `FLEXIBLE`, `NONE_PLANNED`, `OBSERVATION_ONLY` 의미 모드로
-저장한다. 검증된 코드가 master에 반영된 뒤 운영 DB에 한 번 저장해야 한다. 저장은
+운영 DB에 저장했고 비용 설정과 함께 패킷 적용을 확인했다. 저장은
 `READY_FOR_COMMANDER_REVIEW`를 뜻할 뿐 주문·M1 승격·M2 확인을 자동 실행하지
-않는다. 세부 계약은 `docs/PHASE48_USER_CONSTRAINTS_M1_REVIEW.md`와
+않는다. 값이나 의미가 바뀔 때만 다시 저장한다. 세부 계약은
+`docs/PHASE48_USER_CONSTRAINTS_M1_REVIEW.md`와
 `docs/PHASE49_ADAPTIVE_SHADOW_EXECUTION_ENGINE.md`를 함께 따른다.
 
 ### 16.3 선택 정비
@@ -1316,6 +1318,11 @@ Claude Code 설치·구독 로그인이 준비됐을 때의 선택 adapter이며
   저장으로 표준화하고 분류·유형·상태·그룹·태그·날짜의 자유문 재유입은 AST 검사로
   차단. 도메인 taxonomy 단일 정본·한글 라벨·추천 비자동확정·기존값 보존을 개발
   계약으로 확립. 전략·밴드·주문·DB schema 권한 변화 없음
+- Phase 65: AI 상담·AI 정밀 분석·투자일지 회고의 고정 구버전 프롬프트를 제거하고
+  공통 권한 계약과 DecisionPacket/DecisionBrief에 연결. 딥바이 정밀 분석은 로컬
+  canonical 계산만 설명하도록 제한하고, 생산 `legacy_v5`와 목적지
+  `adaptive_growth_v2`의 화면·임계표 범위를 명시. 인수인계의 방법론 SHA·GDE/AVUV
+  목적지 8%·위험헌법 완료 상태를 현재 정본과 동기화. 전략·밴드·주문·DB 권한 변화 없음
 
 ### 19.2 기반 안전 계열
 
@@ -1357,7 +1364,7 @@ Claude Code 설치·구독 로그인이 준비됐을 때의 선택 adapter이며
 - `docs/EMERGENCY_PROTOCOL.md`
 - `docs/PORTFOLIO_AUTHORITY_DESIGN.md`
 - `docs/STRATEGY_REVIEW_v2026.07.04.md`
-- `docs/HISTORY_INDEX.md` — 초기 기반부터 Phase 47까지 채택·기각·철회 색인
+- `docs/HISTORY_INDEX.md` — 초기 기반부터 Phase 65까지 채택·기각·철회 색인
 - `docs/archive/HANDOVER_LEGACY_MANIFEST_v2026.07.19.md` — 구 전문 Git 복구 봉인
 
 ### 19.4 재개 체크리스트

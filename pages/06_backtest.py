@@ -225,7 +225,7 @@ with tab1:
         st.markdown("**⚖️ 비중 설정**")
         st.caption("합계가 100%가 되도록 조정하세요.")
 
-        # 기본 비중 (v5.0)
+        # 현재 생산 브리지 비교 기준 (legacy_v5)
         DEFAULT_WEIGHTS = {
             "QLD":  20, "RSSB": 20, "EDV":  10,
             "RSSY": 10, "KMLM": 10, "CTA":  10,
@@ -449,7 +449,7 @@ with tab1:
         else:
             st.info("👈 왼쪽에서 비중을 설정하고 **백테스트 실행** 버튼을 눌러주세요.")
             st.markdown("""
-            **기본 설정 (v5.0):**
+            **생산 브리지 비교 기준 (`legacy_v5`, 장기 목적지 아님):**
             - QLD 20% / RSSB 20% / EDV 10%
             - RSSY 10% / KMLM 10% / CTA 10%
             - GDE 10% / AVUV 10%
@@ -739,7 +739,11 @@ with tab3:
 
     st.markdown("---")
 
-    st.markdown("### E. 현재 포트폴리오 v5.0 최종 확정")
+    st.markdown("### E. 생산 브리지 `legacy_v5` 비교 기준")
+    st.caption(
+        "현재 실제 생산 정책을 재현하는 기준선입니다. 장기 목적지 "
+        "`adaptive_growth_v2`의 최종 구조로 해석하지 않습니다."
+    )
 
     portfolio_data = [
         ["QLD",  "20%", "15%~40%", "나스닥 2x 레버리지 (주력 엔진)"],
