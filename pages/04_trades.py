@@ -510,7 +510,26 @@ if is_tab1:
         st.caption(
             "기존 위성의 주 집중그룹을 한 번 확인하면 이후 동일 테마 4%를 자동 "
             "검사합니다. 기업 분석 내용은 가져오지 않고 문서 위치만 선택적으로 저장합니다.")
-        _metadata_tickers = sorted(_satellite_metadata)
+        _metadata_ticker_set = set(_satellite_metadata)
+        _accounting_weights = {
+            str(key).upper(): float(value)
+            for key, value in (
+                ((_live_accounting_view.get("accounting") or {}).get(
+                    "weights_pct") or {}).items()
+            )
+        }
+        _strategic_tickers = set(
+            ADAPTIVE_GROWTH_POLICY.get("permanent_core") or {}) | {
+                "QLD", "QQQM", "CASH_EQUIV", "SGOV", "CASH",
+                "USD_CASH", "KRW_CASH", "QUAL",
+            }
+        # 마이그레이션은 명시적인 [SATELLITE] 거래만 보수적으로 시드한다.
+        # 현재 보유 중이지만 과거 메모가 없는 종목도 가짜 거래 없이 분류할 수 있어야 한다.
+        _metadata_ticker_set.update(
+            ticker for ticker, weight in _accounting_weights.items()
+            if weight > 1e-9 and ticker not in _strategic_tickers
+        )
+        _metadata_tickers = sorted(_metadata_ticker_set)
         if not _metadata_tickers:
             st.info("등록된 위성이 없습니다. 첫 위성 거래를 기록하면 자동 등록됩니다.")
         else:
