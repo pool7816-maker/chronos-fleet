@@ -2,7 +2,7 @@
 
 > 전면 재작성일: 2026-08-02 KST
 >
-> 코드 기준: 2026-08-23 Phase 62 위성·QQQM 통합 버킷 v2.1까지 감사
+> 코드 기준: 2026-08-23 Phase 63 위성 표준 분류·그룹별 포트폴리오 화면까지 감사
 >
 > 운영 데이터 기준: 2026-08-14 22:36 KST 공용 DB 읽기 전용 건강검사
 >
@@ -1307,6 +1307,10 @@ Claude Code 설치·구독 로그인이 준비됐을 때의 선택 adapter이며
   집중그룹 4%만 독립 Hard Cap으로 유지. QQQM+모든 위성이 상태별 성장 버킷을
   완전히 공유한다. 위성 메타데이터·변경 이력과 수수료 반영 현금 leg를 추가하고
   기업 평가는 별도 시스템에 유지. 생산 `legacy_v5`·후보 주문 OFF는 변경하지 않음
+- Phase 63: 거래 입력을 포트폴리오 매매→위성 매매→현금 입출금으로 재배치하고,
+  위성 주 집중그룹·위험 노출을 표준 코드/한글 선택 UI로 통일. 기존 비표준 값은
+  보존하며 포트폴리오에서 그룹 합계·4% 잔여·개별 2%·미분류를 함께 표시.
+  분류 추천은 사용자 확인용이며 전략·밴드·주문·DB 권한 변화 없음
 
 ### 19.2 기반 안전 계열
 
@@ -1325,6 +1329,7 @@ Claude Code 설치·구독 로그인이 준비됐을 때의 선택 adapter이며
 - `docs/PHASE58_OPERATIONS_UI_READABILITY.md`
 - `docs/PHASE59_ADVISOR_TRANSITION_INTEGRITY.md`
 - `docs/PHASE61_BOND_STOCK_COMOVEMENT_DESIGN.md`
+- `docs/PHASE63_SATELLITE_CLASSIFICATION_UI.md`
 - `docs/PHASE38_ADAPTIVE_GROWTH_MIGRATION.md`
 - `docs/PHASE39_PRODUCTION_SAFETY_M0_HARDENING.md`
 - `docs/PHASE40_ADAPTIVE_TRANSITION_CONTROL.md`

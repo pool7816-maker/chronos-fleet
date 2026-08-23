@@ -6,6 +6,9 @@ import plotly.graph_objects as go
 import streamlit as st
 
 from analyzers.operations_console import build_operations_snapshot
+from config import ADAPTIVE_GROWTH_POLICY
+from database import load_satellite_asset_metadata
+from satellite_taxonomy import build_satellite_group_view
 from ui.console_components import (
     execution_label,
     funding_option_label,
@@ -44,6 +47,35 @@ accounting = portfolio["accounting"] or {}
 blocks = portfolio["structure_blocks"]
 total = accounting.get("total_value_usd")
 band_rows = portfolio["asset_bands"]
+daily_rows = console["portfolio_snapshot"].get("daily_rows") or []
+try:
+    satellite_metadata_rows = load_satellite_asset_metadata()
+    satellite_metadata_error = ""
+except Exception as exc:
+    satellite_metadata_rows = []
+    satellite_metadata_error = str(exc)
+
+accounting_weights = {
+    str(ticker).strip().upper(): float(weight or 0.0)
+    for ticker, weight in (accounting.get("weights_pct") or {}).items()
+}
+satellite_tickers = {
+    str(row.get("ticker") or "").strip().upper()
+    for row in daily_rows
+    if row.get("is_satellite") and str(row.get("ticker") or "").strip()
+}
+strategic_tickers = set(ADAPTIVE_GROWTH_POLICY.get("permanent_core") or {}) | {
+    "QLD", "QQQM", "CASH_EQUIV", "SGOV", "CASH", "USD_CASH", "KRW_CASH", "QUAL",
+}
+satellite_tickers.update(
+    ticker for ticker, weight in accounting_weights.items()
+    if weight > 1e-9 and ticker not in strategic_tickers
+)
+satellite_group_view = build_satellite_group_view(
+    weights_pct=accounting_weights,
+    metadata_rows=satellite_metadata_rows,
+    satellite_tickers=satellite_tickers,
+)
 hard = [r for r in band_rows if (r.get("status") or {}).get("code") in {"BELOW_HARD", "ABOVE_HARD"}]
 soft = [r for r in band_rows if (r.get("status") or {}).get("code") in {"BELOW_SOFT", "ABOVE_SOFT"}]
 
@@ -155,6 +187,93 @@ with tab_structure:
             f"차이 {variable_total - variable_target:+.2f}%p. 남는 차이는 현재 영구 코어 초과와 대응합니다."
         )
 
+    satellite_groups = satellite_group_view["groups"]
+    satellite_needs_attention = bool(
+        satellite_group_view["unclassified_tickers"]
+        or satellite_group_view["individual_breaches"]
+        or satellite_group_view["group_breaches"]
+        or satellite_metadata_error
+    )
+    with st.expander(
+        f"🛸 위성 집중그룹 · {len(satellite_groups)}개 · 합계 "
+        f"{float(satellite_group_view['total_pct']):.2f}%",
+        expanded=satellite_needs_attention,
+    ):
+        st.caption(
+            "위성 합계 자체에는 별도 상한이 없습니다. 개별 종목 2%와 같은 주 "
+            "집중그룹 합계 4%를 확인하며, 위성 전체는 QQQM과 통합 성장 버킷을 공유합니다."
+        )
+        if satellite_metadata_error:
+            st.error(f"위성 분류를 불러오지 못했습니다: {satellite_metadata_error}")
+        if not satellite_groups:
+            st.info("현재 보유 중인 위성 종목이 없습니다.")
+        else:
+            sat_metrics = st.columns(4)
+            sat_metrics[0].metric("위성 합계", f"{float(satellite_group_view['total_pct']):.2f}%")
+            sat_metrics[1].metric("집중그룹", f"{len(satellite_groups)}개")
+            sat_metrics[2].metric(
+                "미분류",
+                f"{len(satellite_group_view['unclassified_tickers'])}종목",
+            )
+            sat_metrics[3].metric(
+                "상한 초과",
+                f"{len(satellite_group_view['individual_breaches']) + len(satellite_group_view['group_breaches'])}건",
+            )
+
+            if satellite_group_view["unclassified_tickers"]:
+                st.warning(
+                    "집중그룹 미분류 — 4% 검사를 확정할 수 없습니다: "
+                    + ", ".join(satellite_group_view["unclassified_tickers"])
+                )
+            group_rows = []
+            for group in satellite_groups:
+                headroom = group.get("group_headroom_pct")
+                group_rows.append({
+                    "집중그룹": group["group_label"],
+                    "그룹 비중": f"{float(group['weight_pct']):.2f}%",
+                    "4%까지 잔여": "—" if headroom is None else f"{float(headroom):+.2f}%p",
+                    "상태": group["status"],
+                    "구성 종목": " · ".join(group["tickers"]),
+                })
+            st.dataframe(group_rows, width="stretch", hide_index=True)
+
+            group_by_key = {str(group["group_key"]): group for group in satellite_groups}
+            selected_group_key = st.selectbox(
+                "그룹 상세",
+                options=list(group_by_key),
+                format_func=lambda key: (
+                    f"{group_by_key[key]['group_label']} · "
+                    f"{float(group_by_key[key]['weight_pct']):.2f}%"
+                ),
+                key="portfolio_satellite_group_detail",
+            )
+            selected_group = group_by_key[selected_group_key]
+            daily_by_ticker = {
+                str(row.get("ticker") or "").strip().upper(): row for row in daily_rows
+            }
+            detail_rows = []
+            for position in selected_group["positions"]:
+                ticker = str(position["ticker"])
+                daily = daily_by_ticker.get(ticker) or {}
+                detail_rows.append({
+                    "종목": ticker,
+                    "현재 비중": f"{float(position['weight_pct']):.2f}%",
+                    "2%까지 잔여": f"{float(position['individual_headroom_pct']):+.2f}%p",
+                    "개별 상태": position["individual_status"],
+                    "평가액 USD": (
+                        f"${float(daily.get('market_value_usd')):,.2f}"
+                        if daily.get("market_value_usd") is not None else "—"
+                    ),
+                    "위험 노출": position["risk_tags_display"],
+                    "외부 평가 기준일": position["external_evaluation_asof"] or "—",
+                })
+            st.dataframe(detail_rows, width="stretch", hide_index=True)
+            render_page_link(
+                "pages/04_trades.py",
+                label="위성 집중그룹·위험 노출 수정",
+                icon="🏷️",
+            )
+
     departures = [r for r in band_rows if (r.get("status") or {}).get("code") not in {"IN_BAND", "TARGET_ONLY"}]
     normal_bands = [row for row in band_rows if row not in departures]
     with st.expander(f"조치 확인이 필요한 후보 밴드 · {len(departures)}개", expanded=bool(departures)):
@@ -166,7 +285,6 @@ with tab_structure:
             render_band_card(row)
 
 with tab_perf:
-    daily_rows = console["portfolio_snapshot"].get("daily_rows") or []
     show = []
     for row in daily_rows:
         show.append({

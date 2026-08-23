@@ -5,8 +5,7 @@
 #
 # Tab 1: 📋 매매 입력 & 기록
 #   - 매매 입력 폼 (01_dashboard 연동 자동 완성)
-#   - 현금 입출금 섹션 (원화/달러)
-#   - 위성 계좌 섹션
+#   - 포트폴리오 매매 → 위성 매매 → 현금 입출금 순서
 #   - 매매 기록 테이블 (날짜 범위 검색 포함)
 #   - 현재 비중 역산 (trades 기반)
 #   - 세금 계산 + TLH 게이지
@@ -46,6 +45,16 @@ from analyzers.user_constraints import (
 from ui.cash_reconciliation_panel import (
     render_cash_balance_summary,
     render_cash_reconciliation_panel,
+)
+from satellite_taxonomy import (
+    canonical_group_code,
+    canonical_risk_tags,
+    concentration_group_label,
+    concentration_group_option_label,
+    concentration_group_options,
+    recommended_classification,
+    risk_tag_label,
+    risk_tag_options,
 )
 
 # Phase 11: 투자일지/방송아카이브/리뷰결산 모두 pages/08_review_journal.py 로 이동.
@@ -338,61 +347,7 @@ if is_tab1:
     st.markdown("---")
 
     # ══════════════════════════════════════════
-    # ② 현금 입출금 섹션
-    # ══════════════════════════════════════════
-
-    st.subheader("💵 현금 입출금")
-    st.caption("원화 → 달러 환전 또는 입출금 기록. trades 테이블에 CASH 티커로 저장됩니다.")
-    _cash_reconciliation_view = render_cash_balance_summary()
-
-    cash_date = st.date_input("날짜", value=date.today(), key="cash_date")  # T4: 폼 밖
-    _fx_cash = _fx_for_date(cash_date)
-    with st.form("form_cash"):
-        col1, col2, col3 = st.columns(3)
-        with col1:
-            st.caption(f"📅 {cash_date} · 환율 기본값 {_fx_cash:,.0f}원/$ (거래일 기준)")
-            cash_type   = st.selectbox("유형", ["입금(원화→달러)", "출금(달러→원화)", "원화 입금", "원화 출금"])
-        with col2:
-            cash_amount_krw = st.number_input("원화 금액 (원)", min_value=0, step=10000, value=0)
-            cash_fx         = st.number_input("환율", min_value=0.0, step=1.0,
-                                              value=_fx_cash, key=f"cash_fx_{cash_date.isoformat()}")
-        with col3:
-            cash_amount_usd = st.number_input("달러 금액 (USD)", min_value=0.0, step=1.0, value=0.0)
-            cash_memo       = st.text_input("메모", key="cash_memo")
-
-        submitted_cash = st.form_submit_button("💾 현금 기록 저장")
-        if submitted_cash:
-            if cash_amount_krw == 0 and cash_amount_usd == 0:
-                st.error("금액을 입력해주세요.")
-            else:
-                # 원화 금액 우선, 없으면 달러×환율
-                krw_val = cash_amount_krw if cash_amount_krw > 0 else cash_amount_usd * cash_fx
-                usd_val = cash_amount_usd if cash_amount_usd > 0 else cash_amount_krw / cash_fx
-                action_cash = "BUY" if "입금" in cash_type else "SELL"
-                con = get_connection()
-                # F: 순수 입출금 = 외부 현금흐름(EXTERNAL_CASH) — TWR 이 입출금으로 인식
-                create_trade_group(con, [
-                    {"date": cash_date.isoformat(), "ticker": "CASH",
-                     "action": action_cash, "quantity": usd_val, "price": 1.0,
-                     "amount_krw": krw_val, "memo": f"[현금] {cash_type} | {cash_memo}",
-                     "leg_type": "EXTERNAL_CASH"}])
-                mark_portfolio_snapshot_dirty(con=con)   # Phase A
-                con.commit()
-                con.close()
-                _notify(f"✅ 현금 기록 완료: {cash_type} {krw_val:,.0f}원", icon="✅")
-                st.rerun()
-
-    render_cash_reconciliation_panel(
-        key_prefix="trades",
-        heading=False,
-        show_summary=False,
-        force_collapsed=True,
-    )
-
-    st.markdown("---")
-
-    # ══════════════════════════════════════════
-    # ③ 위성 계좌 (Fun) 매매
+    # ② 위성 계좌 매매
     # ══════════════════════════════════════════
 
     st.subheader("🛸 위성 매매")
@@ -408,20 +363,40 @@ if is_tab1:
     sat_ticker = st.text_input(
         "위성 티커 (예: CRWD, ISRG, BTC)", key="sat_ticker").strip().upper()
     _existing_sat_meta = _satellite_metadata.get(sat_ticker) or {}
+    _sat_recommended = recommended_classification(sat_ticker)
+    _sat_group_default = (
+        canonical_group_code(_existing_sat_meta.get("concentration_group"))
+        or str(_sat_recommended.get("group") or "")
+    )
+    _sat_tag_default = (
+        canonical_risk_tags(_existing_sat_meta.get("risk_exposure_tags") or [])
+        or list(_sat_recommended.get("risk_tags") or [])
+    )
+    _sat_group_options = concentration_group_options(
+        _existing_sat_meta.get("concentration_group") or _sat_group_default)
+    _sat_tag_options = risk_tag_options(
+        list(_existing_sat_meta.get("risk_exposure_tags") or []) + _sat_tag_default)
     _fx_sat = _fx_for_date(sat_date)
     with st.form("form_satellite"):
         col1, col2, col3 = st.columns(3)
         with col1:
             st.caption(f"📅 {sat_date} · 환율 기본값 {_fx_sat:,.0f}원/$ (거래일 기준)")
-            sat_group = st.text_input(
+            sat_group = st.selectbox(
                 "주 집중그룹 (신규 BUY 필수)",
-                value=str(_existing_sat_meta.get("concentration_group") or ""),
+                options=_sat_group_options,
+                index=_sat_group_options.index(_sat_group_default),
+                format_func=concentration_group_option_label,
                 key=f"sat_group_{sat_ticker or 'new'}",
-                help="동일 테마 4% 계산에 사용하는 하나의 주 집중그룹입니다.")
-            sat_risk_tags = st.text_input(
-                "위험 노출 태그 (선택, 쉼표 구분)",
-                value=", ".join(_existing_sat_meta.get("risk_exposure_tags") or []),
-                key=f"sat_tags_{sat_ticker or 'new'}")
+                help="동일 테마 4% 계산에 사용하는 하나의 표준 그룹입니다.")
+            sat_risk_tags = st.multiselect(
+                "위험 노출 태그 (복수 선택)",
+                options=_sat_tag_options,
+                default=_sat_tag_default,
+                format_func=risk_tag_label,
+                key=f"sat_tags_{sat_ticker or 'new'}",
+                help="주 집중그룹과 별개로 겹치는 위험 요인을 여러 개 선택할 수 있습니다.")
+            if _sat_recommended.get("group") and not _existing_sat_meta.get("concentration_group"):
+                st.caption("추천 초깃값입니다. 실제 기업 평가 결과와 맞는지 저장 전에 확인하세요.")
         with col2:
             sat_action   = st.selectbox("매수/매도", ["BUY", "SELL"], key="sat_action")
             sat_quantity = st.number_input("수량", min_value=0.0, step=0.01, value=0.0, key="sat_qty")
@@ -473,8 +448,7 @@ if is_tab1:
                         con,
                         ticker=sat_clean_ticker,
                         concentration_group=sat_group,
-                        risk_exposure_tags=[
-                            tag.strip() for tag in sat_risk_tags.split(",") if tag.strip()],
+                        risk_exposure_tags=sat_risk_tags,
                         external_evaluation_ref=sat_eval_ref,
                         external_evaluation_asof=sat_eval_asof,
                         change_note=f"거래 기록 {sat_action} {_sd}",
@@ -536,15 +510,36 @@ if is_tab1:
             _edit_ticker = st.selectbox(
                 "분류할 위성", _metadata_tickers, key="sat_meta_edit_ticker")
             _edit_meta = _satellite_metadata.get(_edit_ticker) or {}
+            _edit_recommended = recommended_classification(_edit_ticker)
+            _edit_group_default = (
+                canonical_group_code(_edit_meta.get("concentration_group"))
+                or str(_edit_recommended.get("group") or "")
+            )
+            _edit_tag_default = (
+                canonical_risk_tags(_edit_meta.get("risk_exposure_tags") or [])
+                or list(_edit_recommended.get("risk_tags") or [])
+            )
+            _edit_group_options = concentration_group_options(
+                _edit_meta.get("concentration_group") or _edit_group_default)
+            _edit_tag_options = risk_tag_options(
+                list(_edit_meta.get("risk_exposure_tags") or []) + _edit_tag_default)
             with st.form("form_satellite_metadata"):
                 _mc1, _mc2 = st.columns(2)
                 with _mc1:
-                    _edit_group = st.text_input(
-                        "주 집중그룹", value=str(
-                            _edit_meta.get("concentration_group") or ""))
-                    _edit_tags = st.text_input(
-                        "위험 노출 태그 (쉼표 구분)", value=", ".join(
-                            _edit_meta.get("risk_exposure_tags") or []))
+                    _edit_group = st.selectbox(
+                        "주 집중그룹",
+                        options=_edit_group_options,
+                        index=_edit_group_options.index(_edit_group_default),
+                        format_func=concentration_group_option_label,
+                    )
+                    _edit_tags = st.multiselect(
+                        "위험 노출 태그",
+                        options=_edit_tag_options,
+                        default=_edit_tag_default,
+                        format_func=risk_tag_label,
+                    )
+                    if _edit_recommended.get("group") and not _edit_meta.get("concentration_group"):
+                        st.caption("현재 종목의 추천 초깃값을 표시했습니다. 확인 후 저장하세요.")
                 with _mc2:
                     _edit_ref = st.text_input(
                         "외부 기업평가 문서·ID", value=str(
@@ -559,8 +554,7 @@ if is_tab1:
                             con,
                             ticker=_edit_ticker,
                             concentration_group=_edit_group,
-                            risk_exposure_tags=[
-                                tag.strip() for tag in _edit_tags.split(",") if tag.strip()],
+                            risk_exposure_tags=_edit_tags,
                             external_evaluation_ref=_edit_ref,
                             external_evaluation_asof=_edit_asof,
                             change_note="거래·현금 기록 화면에서 분류 수정",
@@ -574,6 +568,64 @@ if is_tab1:
                         con.close()
                     _notify(f"✅ {_edit_ticker} 위성 분류 저장 완료")
                     st.rerun()
+
+    st.markdown("---")
+
+    # ══════════════════════════════════════════
+    # ③ 현금 입출금
+    # ══════════════════════════════════════════
+
+    st.subheader("💵 현금 입출금")
+    st.caption("원화 → 달러 환전 또는 입출금 기록. trades 테이블에 CASH 티커로 저장됩니다.")
+    _cash_reconciliation_view = render_cash_balance_summary()
+
+    cash_date = st.date_input("날짜", value=date.today(), key="cash_date")  # T4: 폼 밖
+    _fx_cash = _fx_for_date(cash_date)
+    with st.form("form_cash"):
+        col1, col2, col3 = st.columns(3)
+        with col1:
+            st.caption(f"📅 {cash_date} · 환율 기본값 {_fx_cash:,.0f}원/$ (거래일 기준)")
+            cash_type = st.selectbox(
+                "유형", ["입금(원화→달러)", "출금(달러→원화)", "원화 입금", "원화 출금"])
+        with col2:
+            cash_amount_krw = st.number_input(
+                "원화 금액 (원)", min_value=0, step=10000, value=0)
+            cash_fx = st.number_input(
+                "환율", min_value=0.0, step=1.0,
+                value=_fx_cash, key=f"cash_fx_{cash_date.isoformat()}")
+        with col3:
+            cash_amount_usd = st.number_input(
+                "달러 금액 (USD)", min_value=0.0, step=1.0, value=0.0)
+            cash_memo = st.text_input("메모", key="cash_memo")
+
+        submitted_cash = st.form_submit_button("💾 현금 기록 저장")
+        if submitted_cash:
+            if cash_amount_krw == 0 and cash_amount_usd == 0:
+                st.error("금액을 입력해주세요.")
+            else:
+                # 원화 금액 우선, 없으면 달러×환율
+                krw_val = cash_amount_krw if cash_amount_krw > 0 else cash_amount_usd * cash_fx
+                usd_val = cash_amount_usd if cash_amount_usd > 0 else cash_amount_krw / cash_fx
+                action_cash = "BUY" if "입금" in cash_type else "SELL"
+                con = get_connection()
+                # 순수 입출금 = 외부 현금흐름(EXTERNAL_CASH) — TWR이 입출금으로 인식
+                create_trade_group(con, [
+                    {"date": cash_date.isoformat(), "ticker": "CASH",
+                     "action": action_cash, "quantity": usd_val, "price": 1.0,
+                     "amount_krw": krw_val, "memo": f"[현금] {cash_type} | {cash_memo}",
+                     "leg_type": "EXTERNAL_CASH"}])
+                mark_portfolio_snapshot_dirty(con=con)
+                con.commit()
+                con.close()
+                _notify(f"✅ 현금 기록 완료: {cash_type} {krw_val:,.0f}원", icon="✅")
+                st.rerun()
+
+    render_cash_reconciliation_panel(
+        key_prefix="trades",
+        heading=False,
+        show_summary=False,
+        force_collapsed=True,
+    )
 
     st.markdown("---")
 
@@ -1133,13 +1185,13 @@ if is_tab5:
                         if weight > 2.0 + 1e-9:
                             name_breaches.append(f"{ticker} {weight:.2f}%")
                         meta = _satellite_metadata.get(ticker) or {}
-                        group = str(meta.get("concentration_group") or "").strip()
+                        group = canonical_group_code(meta.get("concentration_group"))
                         if (meta.get("classification_status") != "CONFIRMED" or not group):
                             unclassified.append(ticker)
                         else:
                             group_weights[group] = group_weights.get(group, 0.0) + weight
                     theme_breaches = [
-                        f"{group} {weight:.2f}%"
+                        f"{concentration_group_label(group)} {weight:.2f}%"
                         for group, weight in sorted(group_weights.items())
                         if weight > 4.0 + 1e-9
                     ]
@@ -1154,7 +1206,7 @@ if is_tab5:
                     elif group_weights:
                         st.caption(
                             "집중그룹: " + " · ".join(
-                                f"{group} {weight:.2f}% / 4%"
+                                f"{concentration_group_label(group)} {weight:.2f}% / 4%"
                                 for group, weight in sorted(group_weights.items())))
                     df_sat = pd.DataFrame(rows_satellite)
                     st.dataframe(df_sat.style.map(_color_diff_h, subset=["괴리율"]),
