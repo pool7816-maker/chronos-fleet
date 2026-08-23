@@ -2,7 +2,7 @@
 
 > 전면 재작성일: 2026-08-02 KST
 >
-> 코드 기준: 2026-08-23 Phase 63 위성 표준 분류·그룹별 포트폴리오 화면까지 감사
+> 코드 기준: 2026-08-24 Phase 64 입력 분류 거버넌스까지 감사
 >
 > 운영 데이터 기준: 2026-08-14 22:36 KST 공용 DB 읽기 전용 건강검사
 >
@@ -1311,6 +1311,11 @@ Claude Code 설치·구독 로그인이 준비됐을 때의 선택 adapter이며
   위성 주 집중그룹·위험 노출을 표준 코드/한글 선택 UI로 통일. 기존 비표준 값은
   보존하며 포트폴리오에서 그룹 합계·4% 잔여·개별 2%·미분류를 함께 표시.
   분류 추천은 사용자 확인용이며 전략·밴드·주문·DB 권한 변화 없음
+- Phase 64: 전 앱의 자유문 입력을 감사해 메모·일지·질문·검색·티커·외부 문서 ID만
+  필요한 자유문으로 유지. 위성 외부 평가 기준일과 거래 수정일은 날짜 위젯·ISO
+  저장으로 표준화하고 분류·유형·상태·그룹·태그·날짜의 자유문 재유입은 AST 검사로
+  차단. 도메인 taxonomy 단일 정본·한글 라벨·추천 비자동확정·기존값 보존을 개발
+  계약으로 확립. 전략·밴드·주문·DB schema 권한 변화 없음
 
 ### 19.2 기반 안전 계열
 
@@ -1330,6 +1335,7 @@ Claude Code 설치·구독 로그인이 준비됐을 때의 선택 adapter이며
 - `docs/PHASE59_ADVISOR_TRANSITION_INTEGRITY.md`
 - `docs/PHASE61_BOND_STOCK_COMOVEMENT_DESIGN.md`
 - `docs/PHASE63_SATELLITE_CLASSIFICATION_UI.md`
+- `docs/PHASE64_INPUT_CLASSIFICATION_GOVERNANCE.md`
 - `docs/PHASE38_ADAPTIVE_GROWTH_MIGRATION.md`
 - `docs/PHASE39_PRODUCTION_SAFETY_M0_HARDENING.md`
 - `docs/PHASE40_ADAPTIVE_TRANSITION_CONTROL.md`

@@ -134,6 +134,7 @@ def render_user_constraints_panel(*, key_prefix: str = "constraints") -> None:
                     format_func=lambda value: _MODE_LABELS[value],
                     key=f"{key_prefix}_{field}_mode",
                 )
+                # input-governance: allow-free-text — 숫자 한도와 사용자 정성 원칙을 함께 보존한다.
                 raw[field] = column.text_input(
                     f"{_RISK_LABELS[field]} · 값",
                     value=_display(risk.get(field), mdd=field == "max_portfolio_mdd_pct"),

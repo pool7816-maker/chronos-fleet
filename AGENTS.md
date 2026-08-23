@@ -16,6 +16,18 @@
   `docs/INVESTMENT_METHODOLOGY_ADAPTIVE_GROWTH_V2.md`를 먼저 읽고,
   `config.py`·`docs/THRESHOLDS.md`·`docs/METHODOLOGY_DIGEST.md`와 함께 대조한다.
 
+## 입력·분류 UI 계약
+
+- 분류·유형·상태·그룹·태그·단계·등급은 자유문으로 받지 않는다. 도메인 정본
+  taxonomy의 안정 코드와 한글 라벨을 `selectbox`·`radio`·`multiselect`로 제공한다.
+- 날짜·금액·수량·비율은 전용 구조화 위젯을 사용한다. 자유문은 메모·비고·일지·
+  질문·원문·검색·티커·외부 문서 ID처럼 실제 자유도가 필요한 입력에만 쓴다.
+- 새 선택지를 페이지마다 복제하지 않는다. 정본 사전과 중복·별칭·소비자 테스트를
+  함께 수정한다. 추천 초깃값은 사용자 확인 전 자동 확정하지 않는다.
+- 필요한 자유문 예외에는 `input-governance: allow-free-text`와 이유를 코드 가까이에
+  남긴다. `tests/test_input_governance.py`의 전 앱 정적 감사를 통과해야 한다.
+- 상세 계약은 `docs/PHASE64_INPUT_CLASSIFICATION_GOVERNANCE.md`를 따른다.
+
 ## 로컬·GitHub·Google Drive 3자 동기화
 
 정본 순서는 다음과 같다.

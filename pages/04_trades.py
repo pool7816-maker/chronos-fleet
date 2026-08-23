@@ -46,6 +46,10 @@ from ui.cash_reconciliation_panel import (
     render_cash_balance_summary,
     render_cash_reconciliation_panel,
 )
+from ui.input_governance import (
+    parse_optional_iso_date,
+    serialize_optional_iso_date,
+)
 from satellite_taxonomy import (
     canonical_group_code,
     canonical_risk_tags,
@@ -376,6 +380,8 @@ if is_tab1:
         _existing_sat_meta.get("concentration_group") or _sat_group_default)
     _sat_tag_options = risk_tag_options(
         list(_existing_sat_meta.get("risk_exposure_tags") or []) + _sat_tag_default)
+    _sat_asof_default, _sat_asof_legacy = parse_optional_iso_date(
+        _existing_sat_meta.get("external_evaluation_asof"))
     _fx_sat = _fx_for_date(sat_date)
     with st.form("form_satellite"):
         col1, col2, col3 = st.columns(3)
@@ -404,10 +410,14 @@ if is_tab1:
                 "외부 기업평가 문서·ID (선택)",
                 value=str(_existing_sat_meta.get("external_evaluation_ref") or ""),
                 key=f"sat_eval_ref_{sat_ticker or 'new'}")
-            sat_eval_asof = st.text_input(
-                "외부 평가 기준일 (선택, YYYY-MM-DD)",
-                value=str(_existing_sat_meta.get("external_evaluation_asof") or ""),
+            sat_eval_asof_date = st.date_input(
+                "외부 평가 기준일 (선택)",
+                value=_sat_asof_default,
                 key=f"sat_eval_asof_{sat_ticker or 'new'}")
+            if _sat_asof_legacy:
+                st.caption(
+                    f"기존 비표준 값 `{_sat_asof_legacy}`을 보존 중입니다. "
+                    "날짜를 선택하면 ISO 기준일로 표준화합니다.")
         with col3:
             sat_price = st.number_input("체결가 (USD)", min_value=0.0, step=0.01, value=0.0, key="sat_price")
             sat_fx    = st.number_input("환율", min_value=0.0, step=1.0,
@@ -450,7 +460,8 @@ if is_tab1:
                         concentration_group=sat_group,
                         risk_exposure_tags=sat_risk_tags,
                         external_evaluation_ref=sat_eval_ref,
-                        external_evaluation_asof=sat_eval_asof,
+                        external_evaluation_asof=serialize_optional_iso_date(
+                            sat_eval_asof_date, _sat_asof_legacy),
                         change_note=f"거래 기록 {sat_action} {_sd}",
                     )
                     fee_label = "실제" if sat_actual_fee_usd > 0 else "설정값 추정"
@@ -523,6 +534,8 @@ if is_tab1:
                 _edit_meta.get("concentration_group") or _edit_group_default)
             _edit_tag_options = risk_tag_options(
                 list(_edit_meta.get("risk_exposure_tags") or []) + _edit_tag_default)
+            _edit_asof_default, _edit_asof_legacy = parse_optional_iso_date(
+                _edit_meta.get("external_evaluation_asof"))
             with st.form("form_satellite_metadata"):
                 _mc1, _mc2 = st.columns(2)
                 with _mc1:
@@ -544,9 +557,12 @@ if is_tab1:
                     _edit_ref = st.text_input(
                         "외부 기업평가 문서·ID", value=str(
                             _edit_meta.get("external_evaluation_ref") or ""))
-                    _edit_asof = st.text_input(
-                        "외부 평가 기준일", value=str(
-                            _edit_meta.get("external_evaluation_asof") or ""))
+                    _edit_asof_date = st.date_input(
+                        "외부 평가 기준일 (선택)", value=_edit_asof_default)
+                    if _edit_asof_legacy:
+                        st.caption(
+                            f"기존 비표준 값 `{_edit_asof_legacy}`을 보존 중입니다. "
+                            "날짜를 선택하면 ISO 기준일로 표준화합니다.")
                 if st.form_submit_button("💾 위성 분류 저장"):
                     con = get_connection()
                     try:
@@ -556,7 +572,8 @@ if is_tab1:
                             concentration_group=_edit_group,
                             risk_exposure_tags=_edit_tags,
                             external_evaluation_ref=_edit_ref,
-                            external_evaluation_asof=_edit_asof,
+                            external_evaluation_asof=serialize_optional_iso_date(
+                                _edit_asof_date, _edit_asof_legacy),
                             change_note="거래·현금 기록 화면에서 분류 수정",
                         )
                         con.commit()
@@ -914,7 +931,15 @@ if is_tab1:
                 col1, col2, col3 = st.columns(3)
                 
                 with col1:
-                    edit_date = st.text_input("날짜 (YYYY-MM-DD)", str(target_data['date']))
+                    _edit_trade_date, _edit_trade_date_legacy = parse_optional_iso_date(
+                        target_data['date'])
+                    if _edit_trade_date is None:
+                        st.error(
+                            f"기존 거래일 `{_edit_trade_date_legacy or target_data['date']}`이 "
+                            "표준 날짜가 아닙니다. 저장 전 날짜를 선택하세요.")
+                    edit_date = st.date_input(
+                        "날짜", value=_edit_trade_date or date.today(),
+                        key=f"edit_trade_date_{target_rowid}")
                     if is_cash:
                         action_list_cash = ["입금 (BUY)", "출금 (SELL)"]
                         idx = 0 if str(target_data['action']) == "BUY" else 1
@@ -973,7 +998,7 @@ if is_tab1:
                         final_memo = f"[{edit_type}] {edit_memo_text}".strip()
 
                         # database.py의 update_trade 함수에 final_memo 전달
-                        if update_trade(target_rowid, edit_date, edit_action, edit_ticker, edit_quantity, edit_price, edit_amount, final_memo):
+                        if update_trade(target_rowid, edit_date.isoformat(), edit_action, edit_ticker, edit_quantity, edit_price, edit_amount, final_memo):
                             _notify(f"✅ ID {target_rowid} 수정 완료", icon="✅")
                             st.rerun()
                         else:
