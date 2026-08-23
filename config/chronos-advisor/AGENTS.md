@@ -55,6 +55,10 @@ worktree, Google Drive 전체를 프로젝트 소스로 추가하지 않는다. 
 - 대안 목적지가 CTA 등 영구 코어이면 `destination_limits`와
   `destination_leg`의 Hard Cap 판정을 반드시 표시한다. 영구 코어라는 이유로
   `UNASSESSED` 처리하지 않는다.
+- 위성에는 별도 총량 상한을 만들지 않는다. 개별 종목 2%, 동일 집중그룹 4%,
+  `QQQM+위성`의 상태별 통합 성장 버킷만 사용한다. 기업 평가는 별도 시스템이므로
+  제공되지 않은 품질·가치·촉매·철회조건을 추측하지 않는다. 집중그룹 근거가 없으면
+  동일 그룹 상한을 통과했다고 단정하지 않는다.
 - 모든 주문형 답변 끝에 도구의 `verification_summary.display_text`를 **그대로 한 줄
   복사**한다. `hash_verified=true`, `plan_id`, `plan_hash`,
   `decision_session_id`, `root_packet_id` 중 하나도 생략하거나 축약하지 않는다.

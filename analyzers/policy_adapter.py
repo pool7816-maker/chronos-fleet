@@ -88,12 +88,8 @@ def validate_adaptive_policy(policy: Mapping | None = None) -> list[str]:
             elif ordered != sorted(ordered):
                 issues.append(f"{state}.{ticker} band is not monotonic")
     satellite = p.get("satellite") or {}
-    state_caps = satellite.get("total_cap_by_state") or {}
     buy_flags = satellite.get("new_buys_by_state") or {}
     for state in VALID_STATES:
-        cap = finite_or_none(state_caps.get(state))
-        if cap is None or cap < 0:
-            issues.append(f"missing satellite cap for {state}")
         if state not in buy_flags:
             issues.append(f"missing satellite buy flag for {state}")
     if buy_flags.get("Red") is not False:
@@ -307,6 +303,7 @@ def assess_structure_readiness(
     settlement_reconciled: bool = False,
     qld_effective_cap: float | None = None,
     accounting_valid: bool = True,
+    satellite_theme_by_ticker: Mapping[str, str] | None = None,
 ) -> dict:
     """M2 STRUCTURE_READY 후보 조건을 계산한다(자동 단계 승격은 하지 않음)."""
     weights = {
@@ -323,20 +320,43 @@ def assess_structure_readiness(
     strategic.update({"QLD", "QQQM", "SGOV", "QUAL", "CASH", "CASH_EQUIV",
                       "USD_CASH", "KRW_CASH"})
     satellite_weight = sum(v for t, v in weights.items() if t not in strategic)
+    satellite_positions = {
+        ticker: value for ticker, value in weights.items() if ticker not in strategic
+    }
+    theme_map = {
+        str(ticker).upper(): str(theme).strip()
+        for ticker, theme in (satellite_theme_by_ticker or {}).items()
+        if str(theme).strip()
+    }
+    name_cap = float(ADAPTIVE_GROWTH_POLICY["satellite"]["default_name_cap"])
+    theme_cap = float(ADAPTIVE_GROWTH_POLICY["satellite"]["same_theme_cap"])
+    theme_weights: dict[str, float] = {}
+    for ticker, value in satellite_positions.items():
+        theme = theme_map.get(ticker)
+        if theme:
+            theme_weights[theme] = theme_weights.get(theme, 0.0) + value
+    theme_evidence_complete = all(ticker in theme_map for ticker in satellite_positions)
 
     # 초기 구조 기준 8%가 Orange(7.5%)/Red(5%) 상태 목표보다 높아지는
     # 모순을 막는다. 상태 목표가 더 낮으면 그 목표가 전환 최소선이다.
     growth_bucket_weight = weights.get("QQQM", 0.0) + satellite_weight
     qqqm_transition_floor = min(0.08, float(bands["QQQM"]["target"]))
-    satellite_cap = float(
-        ADAPTIVE_GROWTH_POLICY["satellite"]["total_cap_by_state"][state])
     checks: dict[str, bool] = {
         "growth_bucket_at_or_above_state_transition_floor": (
             growth_bucket_weight >= qqqm_transition_floor - _EPS
         ),
         "qld_within_effective_hard_cap": weights.get("QLD", 0.0) <= float(qld_cap) + _EPS,
         "qual_zero": weights.get("QUAL", 0.0) <= _EPS,
-        "satellites_within_state_cap": satellite_weight <= satellite_cap + _EPS,
+        "growth_bucket_within_state_hard_cap": (
+            growth_bucket_weight <= float(bands["QQQM"]["hard_cap"]) + _EPS
+        ),
+        "satellites_within_name_cap": all(
+            value <= name_cap + _EPS for value in satellite_positions.values()
+        ),
+        "satellite_theme_limits_verified": (
+            theme_evidence_complete
+            and all(value <= theme_cap + _EPS for value in theme_weights.values())
+        ),
         "cash_equiv_target_met": (
             cash_weight
             >= ADAPTIVE_GROWTH_POLICY["growth_by_state"][state]["CASH_EQUIV"]["target"]
@@ -363,7 +383,12 @@ def assess_structure_readiness(
         "failed_checks": [name for name, ok in checks.items() if not ok],
         "satellite_weight_pct": round(satellite_weight * 100.0, 4),
         "growth_bucket_weight_pct": round(growth_bucket_weight * 100.0, 4),
-        "satellite_cap_pct": round(satellite_cap * 100.0, 4),
+        "satellite_name_cap_pct": round(name_cap * 100.0, 4),
+        "satellite_same_theme_cap_pct": round(theme_cap * 100.0, 4),
+        "satellite_theme_evidence": (
+            "AVAILABLE" if theme_evidence_complete else "INCOMPLETE"),
+        "unclassified_satellite_tickers": sorted(
+            ticker for ticker in satellite_positions if ticker not in theme_map),
         "cash_equiv_weight_pct": round(cash_weight * 100.0, 4),
         "qld_effective_hard_cap_pct": round(float(qld_cap) * 100.0, 4),
         "qqqm_transition_floor_pct": round(qqqm_transition_floor * 100.0, 4),
@@ -388,6 +413,7 @@ def build_shadow_policy_snapshot(
     settled_cash_available_usd: float | None = None,
     cash_equiv_details: Mapping | None = None,
     cash_reconciliation_status: Mapping | None = None,
+    satellite_theme_by_ticker: Mapping[str, str] | None = None,
 ) -> dict:
     """M0 정책 스냅샷. 실제 주문 권한은 의도적으로 항상 비어 있다."""
     issues = validate_adaptive_policy()
@@ -412,11 +438,13 @@ def build_shadow_policy_snapshot(
         settlement_reconciled=settlement_reconciled,
         qld_effective_cap=qld_cap["cap"],
         accounting_valid=accounting_valid,
+        satellite_theme_by_ticker=satellite_theme_by_ticker,
     )
     snapshot = {
         "as_of_date": as_of_date or date.today().isoformat(),
         "live_policy_version": LIVE_STRATEGY_POLICY["policy_version"],
         "policy_version": ADAPTIVE_GROWTH_POLICY["policy_version"],
+        "policy_revision": ADAPTIVE_GROWTH_POLICY.get("policy_revision"),
         "mode": "adaptive_shadow",
         "migration_phase": "M0_DESIGN_SHADOW",
         "market_state": state,

@@ -1577,6 +1577,7 @@ def _collect_all_body(
                 load_cash_ledger_evidence,
                 load_latest_strategy_cash_reconciliation,
                 persist_strategy_shadow,
+                satellite_theme_map,
             )
 
             auth = load_authoritative_portfolio_snapshot()
@@ -1673,6 +1674,7 @@ def _collect_all_body(
                 settled_cash_available_usd=settled_cash,
                 cash_equiv_details=cash_equiv,
                 cash_reconciliation_status=cash_status,
+                satellite_theme_by_ticker=satellite_theme_map(),
             )
             persist_strategy_shadow(snapshot)
             return 1

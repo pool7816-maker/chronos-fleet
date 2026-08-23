@@ -112,6 +112,32 @@ def test_paired_rebalance_respects_target_and_reviews_core_cta():
     assert out["executable"] is False
 
 
+def test_paired_rebalance_satellite_uses_name_theme_and_integrated_bucket_caps():
+    ctx = _context(
+        market_state="Green",
+        market_values={
+            "QLD": 3000.0, "RSSB": 1500.0, "KMLM": 1000.0,
+            "CTA": 1000.0, "SGOV": 2500.0,
+        },
+        prices={
+            "QLD": 100.0, "RSSB": 50.0, "KMLM": 40.0,
+            "CTA": 25.0, "SGOV": 100.0, "ISRG": 100.0,
+        },
+        satellite_theme_by_ticker={"ISRG": "ROBOTICS"},
+    )
+    out = plan_paired_rebalance(
+        ctx, source_ticker="QLD", source_target_weight_pct=25.0,
+        destination_ticker="ISRG", cost_overrides=_costs(),
+    )
+    destination = out["policy_assessment"]["destination"]
+    assert destination["destination_leg"] == "DIVERGENT_SATELLITE_NAME_CAP"
+    assert destination["destination_limits"]["individual_hard_cap_pct"] == 2.0
+    assert destination["destination_limits"]["same_theme_hard_cap_pct"] == 4.0
+    assert destination["destination_limits"]["concentration_group"] == "ROBOTICS"
+    assert out["integrated_growth_bucket"]["after_pct"] > 0.0
+    assert out["state"] == "REVIEW_REQUIRED_TRANSITION_CONFLICT"
+
+
 def test_paired_rebalance_blocked_data_emits_no_orders():
     ctx = _context(data_quality={"level": "blocked", "label": "stale"})
     out = plan_paired_rebalance(

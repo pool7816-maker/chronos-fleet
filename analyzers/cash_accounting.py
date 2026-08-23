@@ -18,6 +18,7 @@ from database import (
     load_latest_strategy_cash_reconciliation,
     load_latest_strategy_policy_snapshot,
     persist_strategy_shadow,
+    satellite_theme_map,
 )
 from numeric_utils import finite_or_none
 
@@ -134,6 +135,7 @@ def overlay_cash_on_policy_snapshot(snapshot: dict, view: dict | None = None) ->
             and cash_equiv.get("settlement_status") == "VERIFIED"),
         qld_effective_cap=cap,
         accounting_valid=bool(accounting.get("valid") and cash_equiv.get("valid")),
+        satellite_theme_by_ticker=satellite_theme_map(),
     )
     snapshot["portfolio_accounting"] = {
         "valid": bool(accounting.get("valid") and cash_equiv.get("valid")),

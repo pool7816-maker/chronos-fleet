@@ -16,7 +16,7 @@ from typing import Callable, Sequence
 from database import get_connection
 
 
-APP_SCHEMA_VERSION = "v2026.08.01-Phase38"
+APP_SCHEMA_VERSION = "v2026.08.23-Phase62"
 
 # Migration 1의 동결된 baseline 계약. 미래 schema 변경은 이 값을 고치지 말고
 # 새 Migration(version=N)의 signature/apply/validate로 추가한다.
@@ -302,6 +302,90 @@ CREATE TABLE IF NOT EXISTS strategy_migration_state (
 """.strip()
 
 
+_SATELLITE_METADATA_SQL = """
+CREATE TABLE IF NOT EXISTS satellite_asset_metadata (
+    ticker                       TEXT PRIMARY KEY,
+    concentration_group          TEXT NOT NULL DEFAULT '',
+    risk_exposure_tags_json      TEXT NOT NULL DEFAULT '[]',
+    external_evaluation_ref      TEXT,
+    external_evaluation_asof     TEXT,
+    classification_status        TEXT NOT NULL DEFAULT 'UNCLASSIFIED'
+                                 CHECK(classification_status IN
+                                       ('CONFIRMED','UNCLASSIFIED','RETIRED')),
+    created_at                   TEXT NOT NULL,
+    updated_at                   TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS satellite_asset_metadata_history (
+    id                           INTEGER PRIMARY KEY AUTOINCREMENT,
+    ticker                       TEXT NOT NULL,
+    concentration_group          TEXT NOT NULL DEFAULT '',
+    risk_exposure_tags_json      TEXT NOT NULL DEFAULT '[]',
+    external_evaluation_ref      TEXT,
+    external_evaluation_asof     TEXT,
+    classification_status        TEXT NOT NULL,
+    changed_at                   TEXT NOT NULL,
+    change_note                  TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_satellite_metadata_group
+    ON satellite_asset_metadata(concentration_group, classification_status);
+CREATE INDEX IF NOT EXISTS idx_satellite_metadata_history_ticker
+    ON satellite_asset_metadata_history(ticker, changed_at DESC);
+
+INSERT OR IGNORE INTO satellite_asset_metadata(
+    ticker, concentration_group, risk_exposure_tags_json,
+    classification_status, created_at, updated_at)
+SELECT DISTINCT UPPER(ticker), '', '[]', 'UNCLASSIFIED',
+       datetime('now'), datetime('now')
+FROM trades
+WHERE memo LIKE '%[SATELLITE]%' AND UPPER(ticker) NOT IN ('CASH','CASH_EQUIV');
+""".strip()
+
+
+def _apply_satellite_metadata(con: sqlite3.Connection) -> None:
+    statement = ""
+    for line in _SATELLITE_METADATA_SQL.splitlines(keepends=True):
+        statement += line
+        if sqlite3.complete_statement(statement):
+            con.execute(statement)
+            statement = ""
+    if statement.strip():
+        raise SchemaMigrationError("incomplete satellite_metadata migration SQL")
+
+
+def _validate_satellite_metadata(con: sqlite3.Connection) -> list[str]:
+    required = {
+        "satellite_asset_metadata": {
+            "ticker", "concentration_group", "risk_exposure_tags_json",
+            "external_evaluation_ref", "external_evaluation_asof",
+            "classification_status", "created_at", "updated_at",
+        },
+        "satellite_asset_metadata_history": {
+            "id", "ticker", "concentration_group", "risk_exposure_tags_json",
+            "external_evaluation_ref", "external_evaluation_asof",
+            "classification_status", "changed_at", "change_note",
+        },
+    }
+    issues = []
+    for table, columns in required.items():
+        actual = {row[1] for row in con.execute(f"PRAGMA table_info({table})")}
+        if not actual:
+            issues.append(f"missing table: {table}")
+            continue
+        missing = sorted(columns - actual)
+        if missing:
+            issues.append(f"missing columns: {table}.{','.join(missing)}")
+    indexes = {
+        row[0] for row in con.execute(
+            "SELECT name FROM sqlite_master WHERE type='index'")}
+    for name in (
+        "idx_satellite_metadata_group",
+        "idx_satellite_metadata_history_ticker",
+    ):
+        if name not in indexes:
+            issues.append(f"missing index: {name}")
+    return issues
+
+
 def _apply_strategy_policy(con: sqlite3.Connection) -> None:
     statement = ""
     for line in _STRATEGY_POLICY_SQL.splitlines(keepends=True):
@@ -411,6 +495,13 @@ MIGRATIONS = (
         signature=_STRATEGY_POLICY_SQL,
         apply=_apply_strategy_policy,
         validate=_validate_strategy_policy,
+    ),
+    Migration(
+        version=5,
+        name="satellite_asset_metadata",
+        signature=_SATELLITE_METADATA_SQL,
+        apply=_apply_satellite_metadata,
+        validate=_validate_satellite_metadata,
     ),
 )
 EXPECTED_SCHEMA_VERSION = MIGRATIONS[-1].version

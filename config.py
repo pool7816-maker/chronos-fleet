@@ -256,12 +256,16 @@ CASH_RECONCILIATION_POLICY = {
 
 ADAPTIVE_GROWTH_POLICY = {
     "policy_version": "adaptive_growth_v2",
+    # v2.1: 위성은 별도 총량 봉투가 아니라 QQQM과 상태별 성장 버킷을 완전히
+    # 공유한다. 정책 이름은 아직 M0인 v2 목적지를 유지하고, 감사용 revision으로
+    # 의미 변경을 구분한다.
+    "policy_revision": "satellite_bucket_v2.1",
     "mode": "adaptive_shadow",
     "migration_phase": "M0_DESIGN_SHADOW",
     "orders_enabled": False,
     # docs/INVESTMENT_METHODOLOGY_ADAPTIVE_GROWTH_V2.md의 UTF-8/LF 정규화 SHA-256.
     # 문서 확정 뒤 테스트가 실제 해시와 대조한다.
-    "source_sha256": "9EF412B2D89CAD1CDF0768B9EBDB3DFBB1F039ECFFBDD0E95C529AE39FA6E887",
+    "source_sha256": "058F9D2A867497869E7576A275563FB42A5603BAF9FD0AE27A8CD52EA45134ED",
     "permanent_core": {
         "RSSB": {"target": 0.10, "soft_min": 0.08, "soft_max": 0.12,
                  "hard_floor": 0.07, "hard_cap": 0.14},
@@ -338,9 +342,6 @@ ADAPTIVE_GROWTH_POLICY = {
         "included_in_growth_bucket": True,
         "default_name_cap": 0.02,
         "same_theme_cap": 0.04,
-        "total_cap_by_state": {
-            "Green": 0.06, "Amber": 0.04, "Orange": 0.02, "Red": 0.02,
-        },
         "new_buys_by_state": {
             "Green": True, "Amber": True, "Orange": True, "Red": False,
         },

@@ -220,10 +220,7 @@ def _structure_blocks(policy_snapshot: Mapping | None) -> list[dict]:
         + float(state_bands["QQQM"]["target"])
     ) * 100.0
     growth_bucket = weights.get("QQQM", 0.0) + float(satellite)
-    satellite_cap = float(
-        ADAPTIVE_GROWTH_POLICY["satellite"]["total_cap_by_state"].get(
-            state, ADAPTIVE_GROWTH_POLICY["satellite"]["total_cap_by_state"]["Green"]
-        )) * 100.0
+    bucket_band = state_bands["QQQM"]
     cash_target = float(state_bands["CASH_EQUIV"]["target"]) * 100.0
     return [
         {"id": "core", "label": "영구 코어", "current_pct": core,
@@ -231,7 +228,14 @@ def _structure_blocks(policy_snapshot: Mapping | None) -> list[dict]:
         {"id": "growth", "label": "가변 성장", "current_pct": qld + growth_bucket,
          "target_pct": growth_target, "target": f"{growth_target:.0f}%",
          "satellite_included_pct": float(satellite),
-         "satellite_state_cap_pct": satellite_cap},
+         "qqqm_included_pct": weights.get("QQQM", 0.0),
+         "integrated_bucket_pct": growth_bucket,
+         "integrated_bucket_target_pct": float(bucket_band["target"]) * 100.0,
+         "integrated_bucket_soft_min_pct": float(bucket_band["soft_min"]) * 100.0,
+         "integrated_bucket_soft_max_pct": float(bucket_band["soft_max"]) * 100.0,
+         "integrated_bucket_hard_floor_pct": float(bucket_band["hard_floor"]) * 100.0,
+         "integrated_bucket_hard_cap_pct": float(bucket_band["hard_cap"]) * 100.0,
+         "satellite_theme_evidence": readiness.get("satellite_theme_evidence")},
         {"id": "cash", "label": "현금·탄약", "current_pct": cash_equiv,
          "target_pct": cash_target, "target": f"{cash_target:.0f}%"},
         {"id": "legacy", "label": "구체제 잔여", "current_pct": legacy,

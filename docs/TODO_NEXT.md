@@ -2,7 +2,8 @@
 
 > 전면 정리: 2026-08-02 · 공급자 중립 AI 참모: 2026-08-10 ·
 > adaptive 그림자 실행 엔진·ASK/수집 실패 가시성·실행 계보: 2026-08-11 ·
-> 크로노스 어드바이저 네이티브 경화: 2026-08-14 · adaptive v2 설계·화면 정비: 2026-08-15
+> 크로노스 어드바이저 네이티브 경화: 2026-08-14 · adaptive v2 설계·화면 정비: 2026-08-15 ·
+> 위성·QQQM 통합 버킷 v2.1: 2026-08-23
 >
 > 상세 정본: `chronos_handover_v2026.08.02.md`
 > 신전략 방법론 정본: `docs/INVESTMENT_METHODOLOGY_ADAPTIVE_GROWTH_V2.md`
@@ -12,6 +13,8 @@
 
 - 생산 정책: `legacy_v5`
 - 장기 목적지: `adaptive_growth_v2`
+- 목적지 revision: `satellite_bucket_v2.1` — 위성 별도 총량 상한 없이 개별 2%,
+  동일 집중그룹 4%, QQQM+위성 통합 상태 밴드 사용
 - 전환 단계: `M0_DESIGN_SHADOW`
 - 후보 주문: OFF
 - 최신 정책·포트폴리오·시장·건강상태와 실제 지시는 ASK가 질문마다 만드는

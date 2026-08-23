@@ -32,8 +32,17 @@ from datetime import date, timedelta
 from database import (
     get_connection, save_portfolio_holdings, save_action_log,
     save_trade, create_trade_group, mark_portfolio_snapshot_dirty,
+    load_satellite_asset_metadata, upsert_satellite_asset_metadata,
+    load_latest_strategy_policy_snapshot,
 )
-from config import PORTFOLIO_TICKERS, TAX_RATE, TAX_DEDUCTION
+from config import (
+    ADAPTIVE_GROWTH_POLICY, PORTFOLIO_TICKERS, TAX_RATE, TAX_DEDUCTION,
+)
+from analyzers.cash_accounting import build_live_cash_accounting_view
+from analyzers.user_constraints import (
+    estimate_commission_usd,
+    load_effective_user_constraints,
+)
 from ui.cash_reconciliation_panel import (
     render_cash_balance_summary,
     render_cash_reconciliation_panel,
@@ -55,6 +64,28 @@ if not _schema.compatible:
         "`python -X utf8 migrate_db.py --plan` 후 `--apply`를 실행하세요."
     )
     st.stop()
+
+try:
+    _live_accounting_view = build_live_cash_accounting_view()
+except Exception:
+    _live_accounting_view = {}
+try:
+    _latest_policy_snapshot = load_latest_strategy_policy_snapshot() or {}
+except Exception:
+    _latest_policy_snapshot = {}
+try:
+    _satellite_metadata_rows = load_satellite_asset_metadata()
+except Exception:
+    _satellite_metadata_rows = []
+_satellite_metadata = {
+    str(row.get("ticker") or "").upper(): row
+    for row in _satellite_metadata_rows if row.get("ticker")
+}
+try:
+    _execution_costs = dict(
+        load_effective_user_constraints().get("execution_costs") or {})
+except Exception:
+    _execution_costs = {}
 
 # ══════════════════════════════════════════════
 # v4.31 업그레이드: 세션 기반 네비게이션 (에러 없는 강제 이동)
@@ -208,6 +239,9 @@ if is_tab1:
             price_usd = st.number_input("체결가 (USD)", min_value=0.0, step=0.01, value=0.0)
             fx_rate   = st.number_input("환율 (원/달러)", min_value=0.0, step=1.0,
                                         value=_fx_main, key=f"fx_main_{trade_date.isoformat()}")
+            actual_fee_usd = st.number_input(
+                "실제 수수료 (USD, 0이면 설정값 추정)", min_value=0.0,
+                step=0.01, value=0.0, key="main_actual_fee_usd")
 
         # 직접 입력 처리
         ticker_custom = ""
@@ -215,7 +249,12 @@ if is_tab1:
             ticker_custom = st.text_input("티커 직접 입력 (예: AAPL, AVDV)")
 
         amount_krw = quantity * price_usd * fx_rate
-        st.markdown(f"**원화 금액: {amount_krw:,.0f}원**")
+        estimated_fee_usd = (
+            actual_fee_usd if actual_fee_usd > 0
+            else estimate_commission_usd(quantity * price_usd, _execution_costs)
+        )
+        st.markdown(
+            f"**체결금액: {amount_krw:,.0f}원 · 반영 수수료 ${estimated_fee_usd:,.2f}**")
 
         memo = st.text_input(
             "메모",
@@ -242,14 +281,23 @@ if is_tab1:
                     # F: 주식 본거래 + 자동현금(+신규입금)을 한 그룹으로 원자 저장
                     _d = trade_date.isoformat()
                     cash_action = "SELL" if action == "BUY" else "BUY"
-                    cash_qty_usd = quantity * price_usd
+                    gross_usd = quantity * price_usd
+                    fee_usd = estimated_fee_usd
+                    cash_qty_usd = (
+                        gross_usd + fee_usd if action == "BUY"
+                        else max(0.0, gross_usd - fee_usd)
+                    )
+                    cash_amount_krw = cash_qty_usd * fx_rate
+                    fee_label = "실제" if actual_fee_usd > 0 else "설정값 추정"
                     _legs = [
                         {"date": _d, "ticker": final_ticker, "action": action,
                          "quantity": quantity, "price": price_usd,
                          "amount_krw": amount_krw, "memo": final_memo, "leg_type": "ASSET"},
                         {"date": _d, "ticker": "CASH", "action": cash_action,
-                         "quantity": cash_qty_usd, "price": 1.0, "amount_krw": amount_krw,
-                         "memo": f"[자동현금동기화] {final_ticker} {action} ({type_tag})",
+                         "quantity": cash_qty_usd, "price": 1.0,
+                         "amount_krw": cash_amount_krw,
+                         "memo": (f"[자동현금동기화] {final_ticker} {action} ({type_tag}) "
+                                  f"| 수수료 ${fee_usd:.2f} ({fee_label})"),
                          "leg_type": "AUTO_CASH"},
                     ]
                     # 신규 입금 체크 시 → 외부 현금흐름(EXTERNAL_CASH, TWR 입출금)
@@ -257,7 +305,7 @@ if is_tab1:
                         _legs.append(
                             {"date": _d, "ticker": "CASH", "action": "BUY",
                              "quantity": cash_qty_usd, "price": 1.0,
-                             "amount_krw": amount_krw,
+                              "amount_krw": cash_amount_krw,
                              "memo": f"[현금]입금 | 신규투자 자동생성 ({final_ticker} {quantity}주)",
                              "leg_type": "EXTERNAL_CASH"})
                     create_trade_group(con, _legs)
@@ -347,59 +395,166 @@ if is_tab1:
     # ③ 위성 계좌 (Fun) 매매
     # ══════════════════════════════════════════
 
-    st.subheader("🛸 위성 계좌 (Fun) 매매")
-    st.caption("개별주/코인 등 위성 계좌 매매. Hard Cap 5% 적용. [SATELLITE] 태그로 구분됩니다.")
+    st.subheader("🛸 위성 매매")
+    st.caption(
+        "위성은 QQQM과 상태별 통합 성장 버킷을 1:1로 공유합니다. "
+        "별도 총량 상한은 없고 개별 2%·동일 집중그룹 4%를 적용합니다. "
+        "기업 적합성은 별도 평가 시스템에서 확인합니다.")
     # PHASE30-T1 — 위성 1등 원칙 체크 (정성 2줄, 입력 강제 아님 — 메모 기록 권장)
     st.caption("🥇 편입 전 체크: ① 그 테마의 **대장(1등)**인가 — 아니라면 왜 차선인가? "
                "② 유동성·수수료·추적 구조는 확인했는가? → 답을 매수 메모에 한 줄 기록")
 
     sat_date = st.date_input("날짜", value=date.today(), key="sat_date")    # T4: 폼 밖
+    sat_ticker = st.text_input(
+        "위성 티커 (예: CRWD, ISRG, BTC)", key="sat_ticker").strip().upper()
+    _existing_sat_meta = _satellite_metadata.get(sat_ticker) or {}
     _fx_sat = _fx_for_date(sat_date)
     with st.form("form_satellite"):
         col1, col2, col3 = st.columns(3)
         with col1:
             st.caption(f"📅 {sat_date} · 환율 기본값 {_fx_sat:,.0f}원/$ (거래일 기준)")
-            sat_ticker = st.text_input("티커 (예: CRWD, ISRG, BTC)", key="sat_ticker")
+            sat_group = st.text_input(
+                "주 집중그룹 (신규 BUY 필수)",
+                value=str(_existing_sat_meta.get("concentration_group") or ""),
+                key=f"sat_group_{sat_ticker or 'new'}",
+                help="동일 테마 4% 계산에 사용하는 하나의 주 집중그룹입니다.")
+            sat_risk_tags = st.text_input(
+                "위험 노출 태그 (선택, 쉼표 구분)",
+                value=", ".join(_existing_sat_meta.get("risk_exposure_tags") or []),
+                key=f"sat_tags_{sat_ticker or 'new'}")
         with col2:
             sat_action   = st.selectbox("매수/매도", ["BUY", "SELL"], key="sat_action")
             sat_quantity = st.number_input("수량", min_value=0.0, step=0.01, value=0.0, key="sat_qty")
+            sat_eval_ref = st.text_input(
+                "외부 기업평가 문서·ID (선택)",
+                value=str(_existing_sat_meta.get("external_evaluation_ref") or ""),
+                key=f"sat_eval_ref_{sat_ticker or 'new'}")
+            sat_eval_asof = st.text_input(
+                "외부 평가 기준일 (선택, YYYY-MM-DD)",
+                value=str(_existing_sat_meta.get("external_evaluation_asof") or ""),
+                key=f"sat_eval_asof_{sat_ticker or 'new'}")
         with col3:
             sat_price = st.number_input("체결가 (USD)", min_value=0.0, step=0.01, value=0.0, key="sat_price")
             sat_fx    = st.number_input("환율", min_value=0.0, step=1.0,
                                         value=_fx_sat, key=f"sat_fx_{sat_date.isoformat()}")
+            sat_actual_fee_usd = st.number_input(
+                "실제 수수료 (USD, 0이면 설정값 추정)", min_value=0.0,
+                step=0.01, value=0.0, key="sat_actual_fee_usd")
             sat_memo  = st.text_input("메모", key="sat_memo")
 
         sat_amount_krw = sat_quantity * sat_price * sat_fx
-        st.markdown(f"**원화 금액: {sat_amount_krw:,.0f}원**")
+        sat_fee_usd = (
+            sat_actual_fee_usd if sat_actual_fee_usd > 0
+            else estimate_commission_usd(sat_quantity * sat_price, _execution_costs)
+        )
+        st.markdown(
+            f"**체결금액: {sat_amount_krw:,.0f}원 · 반영 수수료 ${sat_fee_usd:,.2f}**")
 
         submitted_sat = st.form_submit_button("💾 위성 매매 저장")
         if submitted_sat:
-            if not sat_ticker.strip():
+            if not sat_ticker:
                 st.error("티커를 입력해주세요.")
             elif sat_quantity <= 0 or sat_price <= 0:
                 st.error("수량과 체결가를 입력해주세요.")
             else:
                 con = get_connection()
-                sat_clean_ticker = sat_ticker.strip().upper()
+                sat_clean_ticker = sat_ticker
                 sat_cash_action  = "SELL" if sat_action == "BUY" else "BUY"
-                sat_cash_qty_usd = sat_quantity * sat_price
+                sat_gross_usd = sat_quantity * sat_price
+                sat_cash_qty_usd = (
+                    sat_gross_usd + sat_fee_usd if sat_action == "BUY"
+                    else max(0.0, sat_gross_usd - sat_fee_usd)
+                )
+                sat_cash_amount_krw = sat_cash_qty_usd * sat_fx
                 _sd = sat_date.isoformat()
-                # F: 위성 매매 + 자동현금을 한 그룹으로 원자 저장
-                create_trade_group(con, [
-                    {"date": _sd, "ticker": sat_clean_ticker, "action": sat_action,
-                     "quantity": sat_quantity, "price": sat_price,
-                     "amount_krw": sat_amount_krw, "memo": f"[SATELLITE] {sat_memo}",
-                     "leg_type": "ASSET"},
-                    {"date": _sd, "ticker": "CASH", "action": sat_cash_action,
-                     "quantity": sat_cash_qty_usd, "price": 1.0,
-                     "amount_krw": sat_amount_krw,
-                     "memo": f"[자동현금동기화] 위성({sat_clean_ticker}) {sat_action}",
-                     "leg_type": "AUTO_CASH"}])
-                mark_portfolio_snapshot_dirty(con=con)   # Phase A
-                con.commit()
-                con.close()
-                _notify(f"✅ 위성 매매 저장: {sat_action} {sat_ticker} {sat_quantity}주 @ ${sat_price}", icon="✅")
+                try:
+                    # 실제 체결은 분류 미완료·정책 이탈이어도 원장에 반드시 저장한다.
+                    upsert_satellite_asset_metadata(
+                        con,
+                        ticker=sat_clean_ticker,
+                        concentration_group=sat_group,
+                        risk_exposure_tags=[
+                            tag.strip() for tag in sat_risk_tags.split(",") if tag.strip()],
+                        external_evaluation_ref=sat_eval_ref,
+                        external_evaluation_asof=sat_eval_asof,
+                        change_note=f"거래 기록 {sat_action} {_sd}",
+                    )
+                    fee_label = "실제" if sat_actual_fee_usd > 0 else "설정값 추정"
+                    # F: 위성 매매 + 수수료 반영 자동현금을 한 그룹으로 원자 저장
+                    create_trade_group(con, [
+                        {"date": _sd, "ticker": sat_clean_ticker, "action": sat_action,
+                         "quantity": sat_quantity, "price": sat_price,
+                         "amount_krw": sat_amount_krw, "memo": f"[SATELLITE] {sat_memo}",
+                         "leg_type": "ASSET"},
+                        {"date": _sd, "ticker": "CASH", "action": sat_cash_action,
+                         "quantity": sat_cash_qty_usd, "price": 1.0,
+                         "amount_krw": sat_cash_amount_krw,
+                         "memo": (f"[자동현금동기화] 위성({sat_clean_ticker}) {sat_action} "
+                                  f"| 수수료 ${sat_fee_usd:.2f} ({fee_label})"),
+                         "leg_type": "AUTO_CASH"}])
+                    mark_portfolio_snapshot_dirty(con=con)   # Phase A
+                    con.commit()
+                except Exception as exc:
+                    con.rollback()
+                    st.error(f"❌ 위성 거래 저장 실패 (롤백됨): {exc}")
+                    st.stop()
+                finally:
+                    con.close()
+                suffix = "" if sat_group.strip() else " · 테마 미분류 확인 필요"
+                _notify(
+                    f"✅ 위성 매매 저장: {sat_action} {sat_ticker} {sat_quantity}주 "
+                    f"@ ${sat_price}{suffix}", icon="✅")
                 st.rerun()
+
+    with st.expander("🏷️ 위성 집중그룹·외부 평가 참조 관리"):
+        st.caption(
+            "기존 위성의 주 집중그룹을 한 번 확인하면 이후 동일 테마 4%를 자동 "
+            "검사합니다. 기업 분석 내용은 가져오지 않고 문서 위치만 선택적으로 저장합니다.")
+        _metadata_tickers = sorted(_satellite_metadata)
+        if not _metadata_tickers:
+            st.info("등록된 위성이 없습니다. 첫 위성 거래를 기록하면 자동 등록됩니다.")
+        else:
+            _edit_ticker = st.selectbox(
+                "분류할 위성", _metadata_tickers, key="sat_meta_edit_ticker")
+            _edit_meta = _satellite_metadata.get(_edit_ticker) or {}
+            with st.form("form_satellite_metadata"):
+                _mc1, _mc2 = st.columns(2)
+                with _mc1:
+                    _edit_group = st.text_input(
+                        "주 집중그룹", value=str(
+                            _edit_meta.get("concentration_group") or ""))
+                    _edit_tags = st.text_input(
+                        "위험 노출 태그 (쉼표 구분)", value=", ".join(
+                            _edit_meta.get("risk_exposure_tags") or []))
+                with _mc2:
+                    _edit_ref = st.text_input(
+                        "외부 기업평가 문서·ID", value=str(
+                            _edit_meta.get("external_evaluation_ref") or ""))
+                    _edit_asof = st.text_input(
+                        "외부 평가 기준일", value=str(
+                            _edit_meta.get("external_evaluation_asof") or ""))
+                if st.form_submit_button("💾 위성 분류 저장"):
+                    con = get_connection()
+                    try:
+                        upsert_satellite_asset_metadata(
+                            con,
+                            ticker=_edit_ticker,
+                            concentration_group=_edit_group,
+                            risk_exposure_tags=[
+                                tag.strip() for tag in _edit_tags.split(",") if tag.strip()],
+                            external_evaluation_ref=_edit_ref,
+                            external_evaluation_asof=_edit_asof,
+                            change_note="거래·현금 기록 화면에서 분류 수정",
+                        )
+                        con.commit()
+                    except Exception as exc:
+                        con.rollback()
+                        st.error(f"❌ 위성 분류 저장 실패: {exc}")
+                        st.stop()
+                    finally:
+                        con.close()
+                    _notify(f"✅ {_edit_ticker} 위성 분류 저장 완료")
+                    st.rerun()
 
     st.markdown("---")
 
@@ -881,9 +1036,19 @@ if is_tab5:
 
             if (rows_port or rows_satellite) and total_val > 0:
 
+                _canonical_weights = {
+                    str(key).upper(): float(value)
+                    for key, value in (
+                        ((_live_accounting_view.get("accounting") or {}).get(
+                            "weights_pct") or {}).items()
+                    )
+                }
+
                 def _calc_display(rows):
                     for r in rows:
-                        current_pct = r["평가금액(USD)"] / total_val * 100
+                        current_pct = _canonical_weights.get(
+                            str(r["티커"]).upper(),
+                            r["평가금액(USD)"] / total_val * 100)
                         target_pct  = float(r["목표비중"].replace("%",""))
                         diff = current_pct - target_pct
                         r["현재비중"] = f"{current_pct:.1f}%"
@@ -908,21 +1073,70 @@ if is_tab5:
                     st.dataframe(styled_port, width='stretch', hide_index=True)
                     st.caption("💡 '평단(참고)'은 전량 매도 후 재매수 이력이 있으면 부정확할 수 있습니다.")
 
-                # ── 위성 계좌 별도 표시 + Hard Cap 경고 ─
+                # ── 위성 계좌: 개별·테마 제한 + QQQM 통합 성장 버킷 ─
                 if rows_satellite:
                     st.markdown("**🛸 위성 계좌**")
                     _calc_display(rows_satellite)
+                    sat_tickers = [str(r["티커"]).upper() for r in rows_satellite]
                     sat_total_pct = sum(
-                        float(r["현재비중"].replace("%","")) for r in rows_satellite
-                    )
-                    # 0순위 Hard Cap 5% 검증
-                    if sat_total_pct > 5.0:
-                        st.error(
-                            f"🚨 [0순위 위성 Hard Cap 위반] 위성 합계 {sat_total_pct:.1f}% > 5.0% "
-                            f"— 즉시 매도하여 Hard Cap 이내로 복귀하십시오."
-                        )
+                        _canonical_weights.get(ticker, 0.0) for ticker in sat_tickers)
+                    qqqm_pct = _canonical_weights.get("QQQM", 0.0)
+                    bucket_pct = qqqm_pct + sat_total_pct
+                    market_state = str(
+                        _latest_policy_snapshot.get("market_state") or "Green")
+                    if market_state not in ADAPTIVE_GROWTH_POLICY["growth_by_state"]:
+                        market_state = "Green"
+                    bucket_band = ADAPTIVE_GROWTH_POLICY["growth_by_state"][
+                        market_state]["QQQM"]
+                    hard_floor = float(bucket_band["hard_floor"]) * 100.0
+                    soft_min = float(bucket_band["soft_min"]) * 100.0
+                    target = float(bucket_band["target"]) * 100.0
+                    soft_max = float(bucket_band["soft_max"]) * 100.0
+                    hard_cap = float(bucket_band["hard_cap"]) * 100.0
+                    summary = (
+                        f"QQQM+위성 {bucket_pct:.2f}% = QQQM {qqqm_pct:.2f}% + "
+                        f"위성 {sat_total_pct:.2f}% · {market_state} 목표 {target:g}% · "
+                        f"Soft {soft_min:g}~{soft_max:g}% · Hard {hard_floor:g}~{hard_cap:g}%")
+                    if bucket_pct > hard_cap + 1e-9:
+                        st.error(f"🚨 통합 성장 버킷 Hard 상한 초과 — {summary}")
+                    elif bucket_pct < hard_floor - 1e-9:
+                        st.error(f"🔴 통합 성장 버킷 Hard 하한 미달 — {summary}")
+                    elif bucket_pct > soft_max + 1e-9 or bucket_pct < soft_min - 1e-9:
+                        st.warning(f"🟡 통합 성장 버킷 Soft 이탈 — {summary}")
                     else:
-                        st.info(f"🛸 위성 합계: {sat_total_pct:.1f}% / Hard Cap 5.0% — 정상")
+                        st.info(f"🟢 통합 성장 버킷 Soft 범위 — {summary}")
+
+                    group_weights: dict[str, float] = {}
+                    unclassified = []
+                    name_breaches = []
+                    for ticker in sat_tickers:
+                        weight = _canonical_weights.get(ticker, 0.0)
+                        if weight > 2.0 + 1e-9:
+                            name_breaches.append(f"{ticker} {weight:.2f}%")
+                        meta = _satellite_metadata.get(ticker) or {}
+                        group = str(meta.get("concentration_group") or "").strip()
+                        if (meta.get("classification_status") != "CONFIRMED" or not group):
+                            unclassified.append(ticker)
+                        else:
+                            group_weights[group] = group_weights.get(group, 0.0) + weight
+                    theme_breaches = [
+                        f"{group} {weight:.2f}%"
+                        for group, weight in sorted(group_weights.items())
+                        if weight > 4.0 + 1e-9
+                    ]
+                    if name_breaches:
+                        st.error("개별 2% Hard Cap 초과: " + ", ".join(name_breaches))
+                    if theme_breaches:
+                        st.error("동일 집중그룹 4% Hard Cap 초과: " + ", ".join(theme_breaches))
+                    if unclassified:
+                        st.warning(
+                            "집중그룹 미분류 — 4% 상한 확인 불가: "
+                            + ", ".join(sorted(unclassified)))
+                    elif group_weights:
+                        st.caption(
+                            "집중그룹: " + " · ".join(
+                                f"{group} {weight:.2f}% / 4%"
+                                for group, weight in sorted(group_weights.items())))
                     df_sat = pd.DataFrame(rows_satellite)
                     st.dataframe(df_sat.style.map(_color_diff_h, subset=["괴리율"]),
                                  width='stretch', hide_index=True)

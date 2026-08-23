@@ -405,6 +405,16 @@
 - 문서: `docs/PHASE61_BOND_STOCK_COMOVEMENT_DESIGN.md`
 - 상태: `RESEARCH_SHADOW`. 실제 v2 밴드·M1·주문 권한 변화 없음
 
+### Phase 62 — 위성·QQQM 통합 버킷 v2.1
+
+- 위성 5%와 상태별 6/4/2/2 총량 상한 폐기
+- 개별 2%·동일 집중그룹 4%만 독립 Hard Cap으로 유지
+- QQQM+모든 위성이 상태별 통합 성장 버킷을 완전히 공유
+- 위성 메타데이터·변경 이력, 수수료 반영 현금 leg, 정본 분모 UI
+- 기업 평가는 별도 시스템, 크로노스는 포트폴리오 한도·거래·성과만 담당
+- 문서: `docs/PHASE62_SATELLITE_BUCKET_V21.md`
+- 상태: 목적지 M0 revision. 생산 `legacy_v5`·후보 주문 OFF 유지
+
 ## 8. 주제별 빠른 탐색
 
 | 바꾸려는 것 | 먼저 볼 역사 | 현재 권위 |

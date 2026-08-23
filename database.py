@@ -2609,6 +2609,127 @@ def create_trade_group(con, legs: list[dict]) -> str:
     return group_id
 
 
+def load_satellite_asset_metadata(con=None) -> list[dict]:
+    """위성 분류 정본을 읽는다. 앱 로드에서 DDL이나 자동 보정은 하지 않는다."""
+    own = con is None
+    if own:
+        con = get_connection()
+    try:
+        rows = con.execute("""
+            SELECT ticker, concentration_group, risk_exposure_tags_json,
+                   external_evaluation_ref, external_evaluation_asof,
+                   classification_status, created_at, updated_at
+            FROM satellite_asset_metadata
+            ORDER BY ticker
+        """).fetchall()
+        result = []
+        for row in rows:
+            try:
+                tags = json.loads(row[2] or "[]")
+            except (TypeError, json.JSONDecodeError):
+                tags = []
+            result.append({
+                "ticker": str(row[0]).upper(),
+                "concentration_group": row[1] or "",
+                "risk_exposure_tags": tags if isinstance(tags, list) else [],
+                "external_evaluation_ref": row[3],
+                "external_evaluation_asof": row[4],
+                "classification_status": row[5] or "UNCLASSIFIED",
+                "created_at": row[6],
+                "updated_at": row[7],
+            })
+        return result
+    except sqlite3.OperationalError:
+        return []
+    finally:
+        if own:
+            con.close()
+
+
+def satellite_theme_map(con=None) -> dict[str, str]:
+    """4% 집중한도 계산에 사용할 확인 완료 주 집중그룹만 반환한다."""
+    return {
+        row["ticker"]: row["concentration_group"]
+        for row in load_satellite_asset_metadata(con=con)
+        if row["classification_status"] == "CONFIRMED"
+        and str(row["concentration_group"]).strip()
+    }
+
+
+def upsert_satellite_asset_metadata(
+    con,
+    *,
+    ticker: str,
+    concentration_group: str,
+    risk_exposure_tags: list[str] | tuple[str, ...] | None = None,
+    external_evaluation_ref: str | None = None,
+    external_evaluation_asof: str | None = None,
+    classification_status: str | None = None,
+    change_note: str | None = None,
+) -> dict:
+    """위성 분류를 같은 거래 트랜잭션에서 저장하고 변경 이력을 남긴다.
+
+    commit은 호출부가 담당한다. 실제 체결 기록은 분류 미완료여도 저장할 수 있어야
+    하므로 빈 집중그룹은 ``UNCLASSIFIED``로 명시한다.
+    """
+    ticker_key = str(ticker or "").strip().upper()
+    if not ticker_key or ticker_key in {"CASH", "CASH_EQUIV"}:
+        raise ValueError("유효한 위성 티커가 필요합니다.")
+    group = " ".join(str(concentration_group or "").split())
+    status = str(classification_status or (
+        "CONFIRMED" if group else "UNCLASSIFIED")).upper()
+    if status not in {"CONFIRMED", "UNCLASSIFIED", "RETIRED"}:
+        raise ValueError("지원하지 않는 위성 분류 상태입니다.")
+    if status == "CONFIRMED" and not group:
+        raise ValueError("확인 완료 위성에는 주 집중그룹이 필요합니다.")
+    tags = sorted({
+        " ".join(str(tag).split()) for tag in (risk_exposure_tags or [])
+        if str(tag).strip()
+    })
+    tags_json = json.dumps(tags, ensure_ascii=False)
+    now = _now_kst()
+    con.execute("""
+        INSERT INTO satellite_asset_metadata(
+            ticker, concentration_group, risk_exposure_tags_json,
+            external_evaluation_ref, external_evaluation_asof,
+            classification_status, created_at, updated_at)
+        VALUES(?,?,?,?,?,?,?,?)
+        ON CONFLICT(ticker) DO UPDATE SET
+            concentration_group=excluded.concentration_group,
+            risk_exposure_tags_json=excluded.risk_exposure_tags_json,
+            external_evaluation_ref=excluded.external_evaluation_ref,
+            external_evaluation_asof=excluded.external_evaluation_asof,
+            classification_status=excluded.classification_status,
+            updated_at=excluded.updated_at
+    """, (
+        ticker_key, group, tags_json,
+        str(external_evaluation_ref or "").strip() or None,
+        str(external_evaluation_asof or "").strip() or None,
+        status, now, now,
+    ))
+    con.execute("""
+        INSERT INTO satellite_asset_metadata_history(
+            ticker, concentration_group, risk_exposure_tags_json,
+            external_evaluation_ref, external_evaluation_asof,
+            classification_status, changed_at, change_note)
+        VALUES(?,?,?,?,?,?,?,?)
+    """, (
+        ticker_key, group, tags_json,
+        str(external_evaluation_ref or "").strip() or None,
+        str(external_evaluation_asof or "").strip() or None,
+        status, now, str(change_note or "").strip() or None,
+    ))
+    return {
+        "ticker": ticker_key,
+        "concentration_group": group,
+        "risk_exposure_tags": tags,
+        "external_evaluation_ref": str(external_evaluation_ref or "").strip() or None,
+        "external_evaluation_asof": str(external_evaluation_asof or "").strip() or None,
+        "classification_status": status,
+        "updated_at": now,
+    }
+
+
 def get_trade_revision(con=None) -> int:
     """현재 trades revision (없으면 0). con 전달 시 그 연결로 조회(트랜잭션 내)."""
     own = con is None

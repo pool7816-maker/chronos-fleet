@@ -64,11 +64,15 @@ growth = block_by_id.get("growth") or {}
 legacy = block_by_id.get("legacy") or {}
 detail_metrics = st.columns(3)
 detail_metrics[0].metric(
-    "위성 · QQQM 버킷 안에 포함",
-    f"{float(growth.get('satellite_included_pct') or 0):.2f}%",
+    "QQQM+위성 통합 버킷",
+    f"{float(growth.get('integrated_bucket_pct') or 0):.2f}%",
 )
 detail_metrics[0].caption(
-    f"현재 상태 상한 {float(growth.get('satellite_state_cap_pct') or 0):g}%")
+    f"QQQM {float(growth.get('qqqm_included_pct') or 0):.2f}% + "
+    f"위성 {float(growth.get('satellite_included_pct') or 0):.2f}% · "
+    f"목표 {float(growth.get('integrated_bucket_target_pct') or 0):g}% · "
+    f"Hard {float(growth.get('integrated_bucket_hard_floor_pct') or 0):g}~"
+    f"{float(growth.get('integrated_bucket_hard_cap_pct') or 0):g}%")
 detail_metrics[1].metric(
     "후보 밴드 이탈",
     f"{len(hard) + len(soft)}개",

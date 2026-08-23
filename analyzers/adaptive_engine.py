@@ -162,7 +162,11 @@ def satellite_envelope(
     market_state: str = "Green",
     theme_by_ticker: Mapping[str, str] | None = None,
 ) -> dict:
-    """상태별 위성 총량·개별 2%·동일 테마 4%를 검사한다."""
+    """위성 개별 2%·동일 테마 4%와 QQQM 통합 버킷을 검사한다.
+
+    위성 자체의 총량 상한은 없다. 모든 위성은 QQQM을 1:1 대체하고 현재
+    Green/Amber/Orange/Red의 QQQM 밴드를 함께 사용한다.
+    """
     state = _state(market_state)
     weights = {str(k).upper(): max(0.0, _number(v)) for k, v in (weights_pct or {}).items()}
     rows = [
@@ -171,22 +175,19 @@ def satellite_envelope(
     ]
     total = sum(row["weight_pct"] for row in rows)
     satellite_policy = ADAPTIVE_GROWTH_POLICY["satellite"]
-    total_cap = float(satellite_policy["total_cap_by_state"][state]) * 100.0
     name_cap = float(ADAPTIVE_GROWTH_POLICY["satellite"]["default_name_cap"]) * 100.0
     violations = [
         {**row, "cap_pct": name_cap, "excess_pct": round(row["weight_pct"] - name_cap, 4)}
         for row in rows if row["weight_pct"] > name_cap + _EPS
     ]
-    if total > total_cap + _EPS:
-        violations.insert(0, {
-            "ticker": "SATELLITE_TOTAL", "weight_pct": round(total, 4),
-            "cap_pct": total_cap, "excess_pct": round(total - total_cap, 4),
-        })
     theme_weights: dict[str, float] = {}
+    unclassified_tickers: list[str] = []
     for row in rows:
         theme = str((theme_by_ticker or {}).get(row["ticker"]) or "").strip()
         if theme:
             theme_weights[theme] = theme_weights.get(theme, 0.0) + row["weight_pct"]
+        else:
+            unclassified_tickers.append(row["ticker"])
     theme_cap = float(satellite_policy["same_theme_cap"]) * 100.0
     for theme, weight in theme_weights.items():
         if weight > theme_cap + _EPS:
@@ -199,20 +200,51 @@ def satellite_envelope(
         row["indicative_trim_usd"] = (
             round(max(0.0, row["excess_pct"]) / 100.0 * float(portfolio_total), 2)
             if portfolio_total is not None and portfolio_total > 0 else None)
+    bucket = total + weights.get("QQQM", 0.0)
+    bucket_band = ADAPTIVE_GROWTH_POLICY["growth_by_state"][state]["QQQM"]
+    bucket_hard_floor = float(bucket_band["hard_floor"]) * 100.0
+    bucket_soft_min = float(bucket_band["soft_min"]) * 100.0
+    bucket_target = float(bucket_band["target"]) * 100.0
+    bucket_soft_max = float(bucket_band["soft_max"]) * 100.0
+    bucket_hard_cap = float(bucket_band["hard_cap"]) * 100.0
+    bucket_state = (
+        "ABOVE_HARD_CAP" if bucket > bucket_hard_cap + _EPS
+        else "BELOW_HARD_FLOOR" if bucket < bucket_hard_floor - _EPS
+        else "ABOVE_SOFT_MAX" if bucket > bucket_soft_max + _EPS
+        else "BELOW_SOFT_MIN" if bucket < bucket_soft_min - _EPS
+        else "WITHIN_SOFT"
+    )
+    evidence_complete = not unclassified_tickers
     return {
-        "state": "BREACH" if violations else "WITHIN",
+        "state": (
+            "BREACH" if violations or bucket_state == "ABOVE_HARD_CAP"
+            else "UNVERIFIED" if not evidence_complete
+            else "WITHIN"
+        ),
         "total_weight_pct": round(total, 4),
-        "total_cap_pct": total_cap,
         "default_name_cap_pct": name_cap,
         "same_theme_cap_pct": theme_cap,
         "market_state": state,
         "included_in_growth_bucket": True,
-        "growth_bucket_weight_pct": round(total + weights.get("QQQM", 0.0), 4),
-        "theme_evidence": "AVAILABLE" if theme_by_ticker else "UNAVAILABLE",
+        "growth_bucket_weight_pct": round(bucket, 4),
+        "growth_bucket_state": bucket_state,
+        "growth_bucket_band_pct": {
+            "hard_floor": bucket_hard_floor,
+            "soft_min": bucket_soft_min,
+            "target": bucket_target,
+            "soft_max": bucket_soft_max,
+            "hard_cap": bucket_hard_cap,
+        },
+        "theme_evidence": "AVAILABLE" if evidence_complete else "INCOMPLETE",
+        "unclassified_tickers": sorted(unclassified_tickers),
+        "theme_weights_pct": {
+            key: round(value, 4) for key, value in sorted(theme_weights.items())
+        },
         "positions": rows,
         "violations": violations,
         "new_buys_allowed": bool(
-            satellite_policy["new_buys_by_state"][state]) and not violations,
+            satellite_policy["new_buys_by_state"][state]
+        ) and not violations and evidence_complete,
     }
 
 
@@ -922,7 +954,13 @@ def plan_question_shadow(
     current_value = cash_equiv if ticker in {"SGOV", "CASH_EQUIV"} else raw_values.get(ticker, 0.0)
     post_weight = (current_value + requested_usd) / total_after * 100.0 if total_after > 0 else None
     current_weight = current_value / total_before * 100.0 if total_before > 0 else None
-    satellite = satellite_envelope(weights, market_state=market_state)
+    theme_by_ticker = {
+        str(key).upper(): str(value)
+        for key, value in (context.get("satellite_theme_by_ticker") or {}).items()
+        if str(value).strip()
+    }
+    satellite = satellite_envelope(
+        weights, market_state=market_state, theme_by_ticker=theme_by_ticker)
     if ticker == "QQQM":
         current_weight += float(satellite["total_weight_pct"])
         post_weight += float(satellite["total_weight_pct"]) * total_before / total_after
@@ -953,21 +991,53 @@ def plan_question_shadow(
         }
     else:
         name_cap = float(satellite["default_name_cap_pct"])
-        total_cap = float(satellite["total_cap_pct"])
-        current_sat = float(satellite["total_weight_pct"])
+        theme_cap = float(satellite["same_theme_cap_pct"])
+        target_theme = str(theme_by_ticker.get(ticker) or "").strip()
+        scale = total_before / total_after if total_after > 0 else 1.0
         post_name = (raw_values.get(ticker, 0.0) + requested_usd) / total_after * 100.0
-        post_sat = current_sat + requested_usd / total_after * 100.0
-        if not satellite["new_buys_allowed"]:
+        post_weights = {
+            key: value * scale for key, value in weights.items()
+        }
+        post_weights[ticker] = post_name
+        post_satellite = satellite_envelope(
+            post_weights, market_state=market_state,
+            theme_by_ticker=theme_by_ticker)
+        post_sat = float(post_satellite["total_weight_pct"])
+        post_bucket = float(post_satellite["growth_bucket_weight_pct"])
+        bucket_band = post_satellite["growth_bucket_band_pct"]
+        theme_after = (
+            float(post_satellite["theme_weights_pct"].get(target_theme, 0.0))
+            if target_theme else None
+        )
+        state_buys_allowed = bool(
+            ADAPTIVE_GROWTH_POLICY["satellite"]["new_buys_by_state"][
+                _state(market_state)])
+        if not state_buys_allowed:
             state, reason = "BLOCKED_SATELLITE_BUY", "현재 상태에서는 신규 위성 매수를 허용하지 않음"
-        elif post_name > name_cap + _EPS or post_sat > total_cap + _EPS:
-            state, reason = "BLOCKED_SATELLITE_CAP", "가상 매수 후 위성 개별 2% 또는 상태별 전체 상한 초과"
+        elif post_name > name_cap + _EPS:
+            state, reason = "BLOCKED_SATELLITE_NAME_CAP", "가상 매수 후 위성 개별 2% Hard Cap 초과"
+        elif not target_theme or post_satellite["theme_evidence"] != "AVAILABLE":
+            state, reason = (
+                "REVIEW_REQUIRED_THEME_CLASSIFICATION",
+                "동일 테마 4%를 검증할 분류가 없어 신규 위성 매수 판정을 보류",
+            )
+        elif theme_after is not None and theme_after > theme_cap + _EPS:
+            state, reason = "BLOCKED_SATELLITE_THEME_CAP", "가상 매수 후 동일 테마 4% Hard Cap 초과"
+        elif post_bucket > float(bucket_band["hard_cap"]) + _EPS:
+            state, reason = "BLOCKED_GROWTH_BUCKET_HARD_CAP", "가상 매수 후 QQQM+위성 통합 버킷 Hard Cap 초과"
+        elif float(satellite["growth_bucket_weight_pct"]) >= float(bucket_band["soft_max"]) - _EPS:
+            state, reason = "HOLD_GROWTH_BUCKET_SOFT_MAX", "통합 성장 버킷이 Soft Max 이상이라 신규 위험 확대보다 다른 미달축을 우선"
         else:
-            state, reason = "REVIEW_SATELLITE", "위성 한도 안이지만 별도 투자논리·철회조건 검토 필요"
+            state, reason = "REVIEW_SATELLITE", "포트폴리오 한도는 통과했으며 기업 평가는 별도 시스템에서 확인 필요"
         limits = {
             "classification": "SATELLITE",
             "name_cap_pct": name_cap,
-            "total_cap_pct": total_cap,
+            "same_theme_cap_pct": theme_cap,
+            "concentration_group": target_theme or None,
+            "theme_after_pct": round(theme_after, 4) if theme_after is not None else None,
             "post_satellite_pct": round(post_sat, 4),
+            "post_growth_bucket_pct": round(post_bucket, 4),
+            "growth_bucket_band_pct": bucket_band,
         }
     return {
         **base,

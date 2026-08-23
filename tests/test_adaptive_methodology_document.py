@@ -49,7 +49,8 @@ def test_satellite_and_deep_buy_contracts_are_documented():
     satellite = ADAPTIVE_GROWTH_POLICY["satellite"]
     assert satellite["included_in_growth_bucket"] is True
     assert satellite["new_buys_by_state"]["Red"] is False
-    assert "Green 6%, Amber 4%, Orange 2%, Red 2%" in method
+    assert "위성만의 별도 총량 상한은 없다" in method
+    assert "집중그룹 4%" in method
     deep = ADAPTIVE_RUNTIME_POLICY["deep_buy"]
     assert sum((deep["scout_fraction"], deep["main1_fraction_after_sma20"],
                 deep["main2_fraction_after_sma60"])) == 1.0

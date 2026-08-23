@@ -193,11 +193,13 @@ def test_inflation_group_cap_is_reviewed_without_becoming_a_target():
 
 
 def test_satellite_caps_are_enforced_in_shadow_contract():
-    result = satellite_envelope({"CRWD": 3.1, "MSTR": 3.1, "QLD": 29})
+    result = satellite_envelope(
+        {"CRWD": 3.1, "MSTR": 3.1, "QLD": 29},
+        theme_by_ticker={"CRWD": "AI", "MSTR": "CRYPTO"})
     assert result["state"] == "BREACH"
     assert result["new_buys_allowed"] is False
-    assert {row["ticker"] for row in result["violations"]} == {
-        "SATELLITE_TOTAL", "CRWD", "MSTR"}
+    assert {row["ticker"] for row in result["violations"]} == {"CRWD", "MSTR"}
+    assert "total_cap_pct" not in result
 
 
 def test_satellites_substitute_for_qqqm_inside_growth_bucket():
@@ -210,13 +212,33 @@ def test_satellites_substitute_for_qqqm_inside_growth_bucket():
     assert envelope["growth_bucket_weight_pct"] == 9.0
 
 
-def test_satellite_state_caps_and_red_buy_block_are_distinct():
-    amber = satellite_envelope({"CRWD": 2.0, "MSTR": 2.0}, market_state="Amber")
-    orange = satellite_envelope({"CRWD": 1.1, "MSTR": 1.0}, market_state="Orange")
-    red = satellite_envelope({"CRWD": 1.0}, market_state="Red")
-    assert amber["state"] == "WITHIN" and amber["total_cap_pct"] == 4.0
-    assert orange["state"] == "BREACH" and orange["total_cap_pct"] == 2.0
+def test_satellite_total_shares_state_bucket_and_red_buy_block_is_distinct():
+    themes = {"CRWD": "AI", "MSTR": "CRYPTO"}
+    amber = satellite_envelope(
+        {"QQQM": 7.0, "CRWD": 2.0, "MSTR": 2.0},
+        market_state="Amber", theme_by_ticker=themes)
+    orange = satellite_envelope(
+        {"QQQM": 5.0, "CRWD": 1.1, "MSTR": 1.0},
+        market_state="Orange", theme_by_ticker=themes)
+    red = satellite_envelope(
+        {"QQQM": 4.0, "CRWD": 1.0}, market_state="Red",
+        theme_by_ticker={"CRWD": "AI"})
+    assert amber["state"] == "WITHIN"
+    assert amber["growth_bucket_weight_pct"] == 11.0
+    assert orange["state"] == "WITHIN"
+    assert orange["growth_bucket_weight_pct"] == 7.1
     assert red["state"] == "WITHIN" and red["new_buys_allowed"] is False
+
+
+def test_satellite_same_theme_cap_requires_complete_classification():
+    incomplete = satellite_envelope({"CRWD": 2.0, "NVDA": 2.0})
+    assert incomplete["state"] == "UNVERIFIED"
+    assert incomplete["unclassified_tickers"] == ["CRWD", "NVDA"]
+    breach = satellite_envelope(
+        {"CRWD": 2.0, "NVDA": 2.1},
+        theme_by_ticker={"CRWD": "AI", "NVDA": "AI"})
+    assert breach["state"] == "BREACH"
+    assert any(row["ticker"] == "THEME:AI" for row in breach["violations"])
 
 
 def test_red_preposition_caps_expand_only_after_deep_buy_engagement():
@@ -356,10 +378,11 @@ def test_question_shadow_enforces_satellite_caps():
             "fx_rate": 1_400,
             "cash_accounting_usd": 5_000,
             "market_values": values,
+            "satellite_theme_by_ticker": {"CRWD": "CLOUD"},
         },
         market_state="Green",
     )
-    assert result["state"] == "BLOCKED_SATELLITE_CAP"
+    assert result["state"] == "BLOCKED_SATELLITE_NAME_CAP"
     assert result["limits"]["classification"] == "SATELLITE"
 
 

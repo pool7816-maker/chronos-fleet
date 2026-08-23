@@ -642,10 +642,11 @@
 | 키 | 값 |
 |---|---|
 | policy_version | adaptive_growth_v2 |
+| policy_revision | satellite_bucket_v2.1 |
 | mode | adaptive_shadow |
 | migration_phase | M0_DESIGN_SHADOW |
 | orders_enabled | False |
-| source_sha256 | 9EF412B2D89CAD1CDF0768B9EBDB3DFBB1F039ECFFBDD0E95C529AE39FA6E887 |
+| source_sha256 | 058F9D2A867497869E7576A275563FB42A5603BAF9FD0AE27A8CD52EA45134ED |
 | permanent_core.RSSB.target | 0.1 |
 | permanent_core.RSSB.soft_min | 0.08 |
 | permanent_core.RSSB.soft_max | 0.12 |
@@ -750,10 +751,6 @@
 | satellite.included_in_growth_bucket | True |
 | satellite.default_name_cap | 0.02 |
 | satellite.same_theme_cap | 0.04 |
-| satellite.total_cap_by_state.Green | 0.06 |
-| satellite.total_cap_by_state.Amber | 0.04 |
-| satellite.total_cap_by_state.Orange | 0.02 |
-| satellite.total_cap_by_state.Red | 0.02 |
 | satellite.new_buys_by_state.Green | True |
 | satellite.new_buys_by_state.Amber | True |
 | satellite.new_buys_by_state.Orange | True |

@@ -68,7 +68,9 @@ STRUCTURE_CHECK_LABELS = {
     "cta_at_or_below_destination_cap": "CTA 상한 준수",
     "permanent_core_within_hard_bounds": "영구 코어 Hard 밴드 준수",
     "qld_at_or_below_effective_cap": "QLD 실효상한 준수",
-    "satellite_at_or_below_state_cap": "위성 상태 상한 준수",
+    "growth_bucket_within_state_hard_cap": "QQQM+위성 Hard 상한 준수",
+    "satellites_within_name_cap": "위성 개별 2% 준수",
+    "satellite_theme_limits_verified": "위성 집중그룹 분류·4% 준수",
     "legacy_sleeve_cleared": "구체제 잔여 해소",
 }
 

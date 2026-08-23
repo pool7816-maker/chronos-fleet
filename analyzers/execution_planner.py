@@ -655,19 +655,34 @@ def plan_paired_rebalance(
             and destination_after_pct > production_destination_max + 1e-9):
         production_alignment["destination_leg"] = "DIVERGENT_HARD_CAP"
 
+    from analyzers.policy_adapter import normalize_market_state
+
     adaptive = ADAPTIVE_GROWTH_POLICY
-    market_state = str(context.get("market_state") or "Green")
+    market_state = normalize_market_state(context.get("market_state") or "Green")
+    strategic_tickers = set(adaptive.get("permanent_core") or {}) | {
+        "QLD", "QQQM", "CASH_EQUIV", "SGOV", "CASH", "USD_CASH",
+        "KRW_CASH", "QUAL",
+    }
+    source_is_satellite = source not in strategic_tickers
+    destination_is_satellite = destination not in strategic_tickers
     legacy_sleeve = adaptive.get("legacy_sleeve") or {}
     destination_new_buys = not (
         destination in legacy_sleeve
         and (legacy_sleeve.get(destination) or {}).get("new_buys") is False
     )
+    if destination_is_satellite:
+        destination_new_buys = destination_new_buys and bool(
+            (adaptive.get("satellite") or {}).get("new_buys_by_state", {}).get(
+                market_state, False))
     source_assessed_pct_before = source_before_pct
     source_assessed_pct_after = source_after_pct
     destination_assessed_pct_before = destination_before_pct
     destination_assessed_pct_after = destination_after_pct
     growth_bucket = None
-    if source == "QQQM" or destination == "QQQM":
+    satellite_before = None
+    satellite_after = None
+    if (source == "QQQM" or destination == "QQQM"
+            or source_is_satellite or destination_is_satellite):
         from analyzers.adaptive_engine import satellite_envelope
 
         weights_before = {
@@ -678,10 +693,17 @@ def plan_paired_rebalance(
             ticker: value / post_total * 100.0
             for ticker, value in post_mvs.items() if post_total > 0
         }
+        themes = {
+            str(ticker).upper(): str(group)
+            for ticker, group in (context.get("satellite_theme_by_ticker") or {}).items()
+            if str(group or "").strip()
+        }
         satellite_before = satellite_envelope(
-            weights_before, market_state=market_state)
+            weights_before, market_state=market_state,
+            theme_by_ticker=themes)
         satellite_after = satellite_envelope(
-            weights_after, market_state=market_state)
+            weights_after, market_state=market_state,
+            theme_by_ticker=themes)
         bucket_before = float(satellite_before["growth_bucket_weight_pct"])
         bucket_after = float(satellite_after["growth_bucket_weight_pct"])
         growth_bucket = {
@@ -690,27 +712,58 @@ def plan_paired_rebalance(
             "satellite_before_pct": satellite_before["total_weight_pct"],
             "satellite_after_pct": satellite_after["total_weight_pct"],
         }
-        if source == "QQQM":
+        if source == "QQQM" or source_is_satellite:
             source_assessed_pct_before = bucket_before
             source_assessed_pct_after = bucket_after
-        if destination == "QQQM":
+        if destination == "QQQM" or destination_is_satellite:
             destination_assessed_pct_before = bucket_before
             destination_assessed_pct_after = bucket_after
     source_alignment, source_limits = _adaptive_leg_alignment(
-        ticker=source,
+        ticker="QQQM" if source_is_satellite else source,
         before_pct=source_assessed_pct_before,
         after_pct=source_assessed_pct_after,
         market_state=market_state,
     )
     destination_alignment, destination_limits = _adaptive_leg_alignment(
-        ticker=destination,
+        ticker="QQQM" if destination_is_satellite else destination,
         before_pct=destination_assessed_pct_before,
         after_pct=destination_assessed_pct_after,
         market_state=market_state,
     )
+    if destination_is_satellite and satellite_after is not None:
+        name_cap_pct = float(satellite_after["default_name_cap_pct"])
+        theme_cap_pct = float(satellite_after["same_theme_cap_pct"])
+        destination_theme = str(
+            (context.get("satellite_theme_by_ticker") or {}).get(destination)
+            or "").strip()
+        theme_after_pct = (
+            float(satellite_after["theme_weights_pct"].get(destination_theme, 0.0))
+            if destination_theme else None
+        )
+        destination_limits = {
+            **destination_limits,
+            "individual_hard_cap_pct": round(name_cap_pct, 4),
+            "concentration_group": destination_theme or None,
+            "same_theme_hard_cap_pct": round(theme_cap_pct, 4),
+            "same_theme_weight_after_pct": (
+                round(theme_after_pct, 4) if theme_after_pct is not None else None),
+            "theme_evidence": (
+                "AVAILABLE" if destination_theme else "INCOMPLETE"),
+            "integrated_growth_bucket": growth_bucket,
+        }
+        bucket_hard_cap = float(
+            satellite_after["growth_bucket_band_pct"]["hard_cap"])
+        if destination_after_pct > name_cap_pct + 1e-9:
+            destination_alignment = "DIVERGENT_SATELLITE_NAME_CAP"
+        elif not destination_theme:
+            destination_alignment = "REVIEW_SATELLITE_THEME_UNCLASSIFIED"
+        elif theme_after_pct is not None and theme_after_pct > theme_cap_pct + 1e-9:
+            destination_alignment = "DIVERGENT_SATELLITE_THEME_CAP"
+        elif satellite_after["growth_bucket_weight_pct"] > bucket_hard_cap + 1e-9:
+            destination_alignment = "DIVERGENT_GROWTH_BUCKET_HARD_CAP"
     if not destination_new_buys:
         destination_alignment = "DIVERGENT_BLOCKED_NEW_BUY"
-    if destination_alignment.startswith("DIVERGENT_HARD_CAP"):
+    if destination_alignment.startswith("DIVERGENT") and "CAP" in destination_alignment:
         destination_rule = "BLOCKED_HARD_CAP"
     elif not destination_new_buys:
         destination_rule = "BLOCKED_NEW_BUY"
@@ -718,6 +771,8 @@ def plan_paired_rebalance(
         destination_rule = "REVIEW_PERMANENT_CORE_BAND"
     elif destination == "QQQM":
         destination_rule = "REVIEW_INTEGRATED_GROWTH_BUCKET_BAND"
+    elif destination_is_satellite:
+        destination_rule = "REVIEW_SATELLITE_INTEGRATED_GROWTH_BUCKET"
     else:
         destination_rule = "REVIEW_BAND"
     divergent = (
@@ -1199,6 +1254,7 @@ def build_planning_context(regime_result: dict) -> dict:
         load_latest_strategy_policy_snapshot,
         load_latest_strategy_cash_reconciliation,
         load_strategy_migration_state,
+        satellite_theme_map,
     )
 
     auth = load_authoritative_portfolio_snapshot()
@@ -1451,6 +1507,7 @@ def build_planning_context(regime_result: dict) -> dict:
         "strategy_authority": strategy_authority,
         "policy_runtime": policy_runtime,
         "execution_costs": execution_costs,
+        "satellite_theme_by_ticker": satellite_theme_map(),
     }
 
 

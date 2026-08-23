@@ -8,10 +8,26 @@ import streamlit as st
 import pandas as pd
 import plotly.graph_objects as go
 from datetime import date
-from database import get_connection
+from database import (
+    get_connection, load_latest_strategy_policy_snapshot, satellite_theme_map,
+)
 from config import PORTFOLIO_TICKERS, BENCHMARKS
+from analyzers.adaptive_engine import satellite_envelope
+from analyzers.cash_accounting import build_live_cash_accounting_view
 
 st.title("📊 포트폴리오 현황판")
+
+try:
+    _accounting_view = build_live_cash_accounting_view()
+    _policy_weights = (
+        (_accounting_view.get("accounting") or {}).get("weights_pct") or {})
+    _policy_state = str(
+        (load_latest_strategy_policy_snapshot() or {}).get("market_state") or "Green")
+    _satellite_envelope = satellite_envelope(
+        _policy_weights, market_state=_policy_state,
+        theme_by_ticker=satellite_theme_map())
+except Exception:
+    _satellite_envelope = None
 
 # ──────────────────────────────────────────────
 # 그룹 정의 (v5.0 기준)
@@ -220,10 +236,35 @@ else:
     satellite_tickers = [t for t in qty_map.keys() if t not in PORT_SET and t not in CASH_TICKERS and t not in LEGACY_TICKERS and qty_map.get(t, 0) > 0]
     if satellite_tickers:
         sat_rows = [r for r in _build_group_rows(satellite_tickers) if r["수량"] != "-"]
-        sat_total_pct = sum(r["_market_val"] / total_market_val_usd * 100 for r in sat_rows if total_market_val_usd > 0)
-        if sat_total_pct > 5.0: st.error(f"🚨 [0순위 위성 Hard Cap 위반] 위성 합계 {sat_total_pct:.1f}% > 5.0% — 즉시 매도하여 Hard Cap 이내로 복귀하십시오.")
-        elif sat_rows: st.info(f"🛸 위성 합계: {sat_total_pct:.1f}% / Hard Cap 5.0% — 정상")
-        _render_group(f"🛸 위성 (합계 {sat_total_pct:.1f}% / Hard Cap 5%)", sat_rows)
+        if _satellite_envelope:
+            sat_total_pct = float(_satellite_envelope["total_weight_pct"])
+            bucket_pct = float(_satellite_envelope["growth_bucket_weight_pct"])
+            band = _satellite_envelope["growth_bucket_band_pct"]
+            bucket_state = _satellite_envelope["growth_bucket_state"]
+            summary = (
+                f"QQQM+위성 {bucket_pct:.2f}% · 위성 {sat_total_pct:.2f}% · "
+                f"{_satellite_envelope['market_state']} 목표 {band['target']:g}% · "
+                f"Soft {band['soft_min']:g}~{band['soft_max']:g}% · "
+                f"Hard {band['hard_floor']:g}~{band['hard_cap']:g}%")
+            if bucket_state in {"ABOVE_HARD_CAP", "BELOW_HARD_FLOOR"}:
+                st.error("🚨 통합 성장 버킷 Hard 이탈 — " + summary)
+            elif bucket_state in {"ABOVE_SOFT_MAX", "BELOW_SOFT_MIN"}:
+                st.warning("🟡 통합 성장 버킷 Soft 이탈 — " + summary)
+            else:
+                st.info("🟢 통합 성장 버킷 Soft 범위 — " + summary)
+            if _satellite_envelope["violations"]:
+                st.error(
+                    "위성 개별 2% 또는 동일 집중그룹 4% 위반을 확인하세요.")
+            if _satellite_envelope["unclassified_tickers"]:
+                st.warning(
+                    "집중그룹 미분류 — 4% 상한 확인 불가: "
+                    + ", ".join(_satellite_envelope["unclassified_tickers"]))
+        else:
+            sat_total_pct = sum(
+                r["_market_val"] / total_market_val_usd * 100
+                for r in sat_rows if total_market_val_usd > 0)
+            st.warning("정본 통합 성장 버킷을 계산할 수 없어 위성 합계만 표시합니다.")
+        _render_group(f"🛸 위성 · QQQM 통합 버킷에 포함 (위성 {sat_total_pct:.2f}%)", sat_rows)
 
 st.markdown("---")
 
