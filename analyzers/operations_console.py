@@ -265,8 +265,12 @@ def _execution_state(regime: Mapping, portfolio_status: Mapping, authority: Mapp
     if level == "hold_new_buys":
         reasons.append(str(dq.get("label") or "신규 매수 보류"))
         return "HOLD_NEW_BUYS", reasons
-    # 생산 정책의 데이터·보유 게이트와 후보 정책의 승격 권한은 별개다.
-    # 후보가 REVIEW_ONLY여도 legacy_v5 실제 지시를 검토 전용으로 오표시하지 않는다.
+    if not authority.get("adaptive_production"):
+        reasons.append(str(
+            authority.get("fallback_reason")
+            or "새 전략 생산 전환 권한을 확인할 수 없음"
+        ))
+        return "BLOCKED_POLICY_AUTHORITY", reasons
     return "READY", reasons
 
 
@@ -334,6 +338,45 @@ def _actual_action_rows(regime: Mapping, candidate_bands: list[dict]) -> list[di
             "candidate_current_pct": band.get("current_pct"),
             "candidate_target_pct": band.get("target_pct"),
             "transition_alignment": alignment,
+        })
+    return rows
+
+
+def _adaptive_transition_action_rows(transition: Mapping) -> list[dict]:
+    """현재 adaptive 생산 정책의 구조 교정 방향을 공통 action 계약으로 투영한다."""
+    action_map = {
+        "REVIEW_TRIM": "SELL",
+        "REVIEW_TRIM_CAP": "SELL",
+        "REVIEW_EXIT": "SELL",
+        "REVIEW_RAISE": "BUY",
+        "REVIEW_BUILD_CASH": "BUILD_CASH",
+        "REVIEW_RESTORE_FLOOR": "BUY",
+    }
+    funding = transition.get("funding") or {}
+    rows = []
+    for raw in transition.get("actions") or []:
+        code = str(raw.get("action") or "REVIEW").upper()
+        rows.append({
+            "action": action_map.get(code, code),
+            "plan_action": code,
+            "ticker": str(raw.get("ticker") or "—").upper(),
+            "current_pct": finite_or_none(raw.get("current_weight_pct")),
+            "target_pct": finite_or_none(raw.get("review_target_weight_pct")),
+            "delta_pct": finite_or_none(raw.get("delta_weight_pct")),
+            "reason": raw.get("reason") or "새 전략 구조 전환",
+            "execution_state": "CANONICAL_PLAN_REQUIRED",
+            "indicative_value_usd": finite_or_none(
+                raw.get("indicative_value_usd")),
+            "estimated_commission_usd": finite_or_none(
+                raw.get("estimated_commission_usd")),
+            "funding_state": funding.get("state"),
+            "funding_options": list(funding.get("options") or []),
+            "transition_alignment": {
+                "code": "ALIGNED",
+                "label": "새 전략 생산 정렬",
+                "reason": "현재 생산 정책의 구조 전환 방향입니다.",
+            },
+            "order_authority": "DIRECTION_ONLY",
         })
     return rows
 
@@ -419,7 +462,13 @@ def build_operations_snapshot(
         }
 
     tactics = tactic_states(r)
-    overlays = [item["id"] for item in tactics if item["active"]]
+    overlays = [
+        item["id"] for item in tactics
+        if (
+            item.get("destination_active")
+            if auth.get("adaptive_production") else item["active"]
+        )
+    ]
     execution_state, execution_reasons = _execution_state(r, portfolio_status or {}, auth)
     if runtime_contract["state"] == "BLOCKED_POLICY_ENGINE":
         execution_state = "BLOCKED_POLICY_ENGINE"
@@ -526,7 +575,11 @@ def build_operations_snapshot(
         r.get("vix"), r.get("vix_weather"), layer0_active=layer0_active)
 
     candidate_bands = _asset_band_rows(snap)
-    actual_actions = _actual_action_rows(r, candidate_bands)
+    legacy_actions = _actual_action_rows(r, candidate_bands)
+    actual_actions = (
+        _adaptive_transition_action_rows(transition)
+        if auth.get("adaptive_production") else []
+    )
     accounting = snap.get("portfolio_accounting") or {}
     adaptive_market_values = {
         str(ticker).upper(): value
@@ -611,13 +664,16 @@ def build_operations_snapshot(
             "actual": {
                 "policy_version": auth.get("production_policy_version")
                 or LIVE_STRATEGY_POLICY["policy_version"],
-                "authority": "PRODUCTION",
+                "authority": auth.get("policy_authority"),
                 "actions": actual_actions,
             },
             "destination": {
                 "policy_version": auth.get("candidate_policy_version")
                 or ADAPTIVE_GROWTH_POLICY["policy_version"],
-                "authority": "PRODUCTION" if auth.get("adaptive_live") else "REVIEW_ONLY",
+                "authority": (
+                    "PRODUCTION" if auth.get("adaptive_production")
+                    else "BLOCKED_POLICY_AUTHORITY"
+                ),
                 "market_state": market_state,
                 "bands": candidate_bands,
                 "long_term_direction": ADAPTIVE_GROWTH_POLICY[
@@ -625,8 +681,17 @@ def build_operations_snapshot(
                 ],
                 "shadow_decision": adaptive_shadow,
             },
+            "legacy_reference": {
+                "policy_version": auth.get("archived_policy_version"),
+                "authority": "ARCHIVED_REFERENCE",
+                "actions": legacy_actions,
+            },
             "conflict_count": sum(
                 1 for item in actual_actions
+                if item["transition_alignment"]["code"] == "DIVERGENT"
+            ),
+            "legacy_conflict_count": sum(
+                1 for item in legacy_actions
                 if item["transition_alignment"]["code"] == "DIVERGENT"
             ),
         },

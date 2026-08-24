@@ -21,6 +21,17 @@
 같은 Phase 번호가 서로 다른 연구에 재사용된 경우 이름까지 함께 본다. 특히
 `Phase 31 위기 성격 연구`와 `Phase 31 운영 무결성`은 별개의 계열이다.
 
+## Phase 68 — adaptive v2 생산 판단 전환
+
+- 날짜: 2026-08-24
+- 상태: 채택
+- 설계서: `docs/PHASE68_ADAPTIVE_PRODUCTION_TRANSITION.md`
+- 핵심: `adaptive_growth_v2`를 유일한 생산 판단으로 전환하고 `legacy_v5`는 역사
+  replay·회귀 감사로 보관. 자동 주문은 OFF이며 canonical plan·자금 출처·결제·
+  비용·세금·사용자 승인을 별도 관문으로 유지
+- 데이터 감사: 운영 DB와 최근 수집은 핵심 판단 가능. 현재 보유의 RSSB·CTA·RSSY
+  Hard Cap, QQQM+위성 전환선, CASH_EQUIV 목표 미달은 숨기지 않고 구조 전환 과제로 유지
+
 ## Phase 67 — 현금 원장과 주문용 결제현금 경계
 
 - 현금 사건 원장과 브로커 잔고 감사를 분리하고 반복 주간 입력을 제거

@@ -1,4 +1,4 @@
-"""실제 운용과 새 전략 목적지를 분리한 전략·전술 화면."""
+"""adaptive_growth_v2 생산 운용과 구조 전환을 보여주는 전략·전술 화면."""
 
 from __future__ import annotations
 
@@ -96,21 +96,23 @@ def _evidence_text(evidence: dict) -> str:
 
 
 def _render_transition_review(console: dict) -> None:
-    """목적지 전략으로 가기 위한 현재 검토안과 사용자 결정을 먼저 보여준다."""
+    """adaptive 생산 정책으로 구조를 옮기는 현재 운용 방향을 보여준다."""
     transition = console["portfolio"].get("transition") or {}
     funding = transition.get("funding") or {}
     readiness = console["policy_snapshot"].get("structure_readiness") or {}
     authority = console.get("authority") or {}
     execution = console.get("execution") or {}
 
-    st.subheader("새 전략 전환 구조 초안 · 검토 전용")
-    if authority.get("adaptive_live") and authority.get("orders_enabled"):
-        st.success("새 전략이 실제 운용 권위로 승격되었습니다. 아래 전환 상태가 현재 실행 기준입니다.")
+    st.subheader("새 전략 v2 전환 운용")
+    if authority.get("adaptive_production"):
+        st.success(
+            "새 전략 v2가 현재 유일한 생산 판단 기준입니다. 아래는 구조를 v2로 "
+            "옮기는 운용 방향이며, 정수 주문은 canonical 계산기와 사용자 승인이 필요합니다."
+        )
     else:
-        st.warning(
-            "현재는 M0 그림자 검토 단계이며 후보 주문은 꺼져 있습니다. "
-            "아래는 목표 비중 차이를 금액으로 바꾼 구조 갭 초안입니다. "
-            "정수 수량·결제현금 사용 여부가 확정된 M1 주문 계산이나 주문 승인이 아닙니다."
+        st.error(
+            "새 전략 생산 권한 계약을 확인하지 못했습니다. 구전략으로 되돌아가지 않으며 "
+            "시스템 상태·복구에서 전환 상태를 복구하기 전 매매 판단을 보류합니다."
         )
     if execution.get("state") != "READY":
         st.error(
@@ -133,7 +135,7 @@ def _render_transition_review(console: dict) -> None:
     )
     summary = st.columns(5)
     summary[0].metric("전환 상태", execution_label(transition.get("state") or "REVIEW_ONLY"))
-    summary[1].metric("검토 행동", f"{len(actions)}건")
+    summary[1].metric("전환 운용 방향", f"{len(actions)}건")
     summary[2].metric(
         "구조 확보 필요액(비용 후)" if funding.get("costs_included") else "구조 확보 필요액",
         f"${float(funding.get(amount_key) or 0):,.2f}",
@@ -157,7 +159,7 @@ def _render_transition_review(console: dict) -> None:
     if checks:
         st.info("현재 구조 과제: " + " · ".join(structure_check_label(value) for value in checks))
     else:
-        st.success("새 전략의 구조 관문이 충족되어 승격 심사를 진행할 수 있습니다.")
+        st.success("새 전략의 목표 구조가 충족되었습니다. 다음 증거 관문을 계속 점검합니다.")
 
     if actions:
         action_labels = {
@@ -188,7 +190,7 @@ def _render_transition_review(console: dict) -> None:
             "이유": row.get("reason"),
         } for row in actions], hide_index=True, width="stretch")
     else:
-        st.info("현재 계산된 전환 검토 행동이 없습니다.")
+        st.info("현재 계산된 구조 전환 행동이 없습니다.")
 
     qqqm_action = next((row for row in actions if row.get("ticker") == "QQQM"), None)
     if qqqm_action:
@@ -206,16 +208,16 @@ def _render_transition_review(console: dict) -> None:
 
 
 def _render_legacy_reference(actual: dict, execution: dict, conflict_count: int) -> None:
-    """생산 권위의 추적 가능성은 보존하되 전환 화면의 기본 흐름에서는 접어 둔다."""
+    """구전략을 주문 권위 없이 감사·회귀 비교용으로만 보존한다."""
     actions = actual.get("actions") or []
     title = (
-        f"기존 전략 v5 참고 지시 · {len(actions)}건"
+        f"보관된 기존 전략 v5 비교 결과 · {len(actions)}건"
         f" · 새 전략과 반대 방향 {conflict_count}건"
     )
     with st.expander(title, expanded=False):
         st.caption(
-            "시스템의 실제 집행 권위는 아직 기존 전략 v5에 있지만, 전환 중 혼선을 막기 위해 상세 지시는 접어 둡니다. "
-            "새 전략 승격 전까지의 감사·비교용 정보입니다."
+            "기존 전략 v5는 생산·주문 권한이 없습니다. 과거 동작 회귀와 전환 효과를 "
+            "감사하기 위한 참고 결과이며 현재 매매 근거로 사용하지 않습니다."
         )
         if execution["state"] == "READY":
             st.success("데이터·보유 판단 가능 · 주문 승인과는 별개")
@@ -246,12 +248,12 @@ def _render_legacy_reference(actual: dict, execution: dict, conflict_count: int)
                     options = [funding_option_label(value) for value in item.get("funding_options") or []]
                     st.caption("자금 선택지: " + " · ".join(options or ["없음"]))
                 if alignment["code"] == "DIVERGENT":
-                    st.warning(alignment["reason"] + " 후보 정책을 현행 지시로 바꾸지는 않습니다.")
+                    st.warning(alignment["reason"] + " 보관 결과를 현재 지시로 승격하지 않습니다.")
 
 
 inject_console_css()
 st.title("🧭 전략·전술")
-st.caption("오늘 실제로 따르는 판단과 장기적으로 전환할 새 전략을 한 화면에서 구분합니다.")
+st.caption("새 전략 v2의 현재 생산 판단, 구조 전환 방향, 활성 전술을 한 화면에서 확인합니다.")
 
 try:
     console = _load_console()
@@ -269,17 +271,20 @@ destination = horizons["destination"]
 execution = console["execution"]
 
 _render_transition_review(console)
-_render_legacy_reference(actual, execution, int(horizons.get("conflict_count") or 0))
+_render_legacy_reference(
+    horizons.get("legacy_reference") or {},
+    execution,
+    int(horizons.get("legacy_conflict_count") or 0),
+)
 
 st.divider()
-st.subheader(f"새 전략 전환 나침반 — {policy_label(destination['policy_version'])}")
+st.subheader(f"현재 적용 밴드 — {policy_label(destination['policy_version'])}")
 if destination["authority"] == "PRODUCTION":
-    st.success("새 전략이 생산 권위로 승격되어 이 밴드가 실제 운용 기준입니다.")
+    st.success("이 밴드가 현재 생산 운용 기준입니다. 밴드 이탈은 방향 신호이며 주문 승인은 별도입니다.")
 else:
-    st.info(
-        "장기 목적지는 영구 코어 50% + 가변 성장·현금 50%입니다. "
-        "Green은 QLD 29% + QQQM·위성 통합 11% + 현금 10%이며, 위성은 별도 덧셈이 아닙니다. "
-        "현재는 검토 전용이며 승인 관문을 모두 통과하면 자동으로 실제 기준 표시가 전환됩니다."
+    st.error(
+        "adaptive 생산 권한을 확인하지 못해 밴드를 실행 판단에 사용할 수 없습니다. "
+        "구전략으로 자동 복귀하지 않습니다."
     )
 blocks = console["portfolio"]["structure_blocks"]
 render_structure_bar(blocks)
@@ -341,11 +346,11 @@ with st.expander(
 
 departures = [row for row in destination["bands"] if (row.get("status") or {}).get("code") not in {"IN_BAND", "TARGET_ONLY"}]
 normal_bands = [row for row in destination["bands"] if row not in departures]
-with st.expander(f"조치 확인이 필요한 후보 밴드 · {len(departures)}개", expanded=bool(departures)):
-    st.caption("새 전략 전환 기준입니다. Hard 이탈과 Soft 이탈을 구분하며 현재 주문 지시는 아닙니다.")
+with st.expander(f"조치 확인이 필요한 현재 밴드 · {len(departures)}개", expanded=bool(departures)):
+    st.caption("새 전략 v2 생산 기준입니다. Hard·Soft 이탈은 방향 신호이며 정수 주문 승인은 별도입니다.")
     for row in departures:
         render_band_card(row)
-with st.expander(f"정상 범위 후보 밴드 · {len(normal_bands)}개", expanded=False):
+with st.expander(f"정상 범위 현재 밴드 · {len(normal_bands)}개", expanded=False):
     for row in normal_bands:
         render_band_card(row)
 
@@ -380,14 +385,23 @@ for state in state_policies:
             st.caption("가상 미리보기 · 현재 지시 아님")
 
 st.divider()
-active_tactics = [item for item in console["tactics"] if item["active"]]
-inactive_tactics = [item for item in console["tactics"] if not item["active"]]
+active_tactics = [
+    item for item in console["tactics"]
+    if item["active"] and item.get("destination_enabled", True)
+]
+inactive_tactics = [
+    item for item in console["tactics"]
+    if not item["active"] and item.get("destination_enabled", True)
+]
 st.subheader(f"현재 생산 전술 · 활성 {len(active_tactics)}개")
-legacy_only_active = [item for item in active_tactics if not item.get("destination_enabled", True)]
+legacy_only_active = [
+    item for item in console["tactics"]
+    if item["active"] and not item.get("destination_enabled", True)
+]
 if legacy_only_active:
     st.info(
         " · ".join(item["label"] for item in legacy_only_active)
-        + "은 기존 전략에서만 활성입니다. 새 전략 v2에서는 폐기되어 승격 후 적용되지 않습니다."
+        + "은 보관된 구전략 전용이라 현재 생산 판단에는 적용되지 않습니다."
     )
 if not active_tactics:
     st.success("현재 기본 상태 밴드 위에 추가로 겹친 전술이 없습니다.")
@@ -395,8 +409,8 @@ for item in active_tactics:
     with st.expander(f"● {item['label']} · {item['category']}", expanded=True):
         st.caption(
             "적용 범위: "
-            + ("기존 전략만 · 새 전략에서는 폐기" if not item.get("destination_enabled", True)
-               else "기존 전략 · 새 전략 v2")
+            + ("구전략 전용 · 현재 비활성" if not item.get("destination_enabled", True)
+               else "새 전략 v2")
         )
         st.write(item["impact"])
         st.caption(f"현재 근거: {_evidence_text(item['evidence'])}")
@@ -405,7 +419,7 @@ for item in active_tactics:
 with st.expander(f"사용 가능한 전술 도감 · 비활성 {len(inactive_tactics)}개", expanded=False):
     st.dataframe([
         {"전술": item["label"], "분류": item["category"],
-         "새 전략": "사용" if item.get("destination_enabled", True) else "폐기",
+         "새 전략": "사용",
          "발동": item["trigger"], "해제": item["release"], "영향": item["impact"]}
         for item in inactive_tactics
     ], width="stretch", hide_index=True)

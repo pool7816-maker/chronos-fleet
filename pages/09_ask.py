@@ -187,23 +187,22 @@ st.caption(
 try:
     _visible_strategy = _load_visible_strategy_authority()
     _visible_authority = _visible_strategy["authority"]
-    if _visible_authority.get("adaptive_live"):
+    if _visible_authority.get("adaptive_production"):
         st.success(
-            f"AI 답변 권위: {_ADAPTIVE_POLICY_VERSION}이 생산 정책이며 활성화 계약과 주문 권한이 "
-            "모두 충족된 상태입니다."
+            f"AI 답변 권위: `{_ADAPTIVE_POLICY_VERSION}`이 유일한 생산 판단 정책입니다. "
+            "정수 주문은 로컬 canonical plan·최신 데이터·결제현금·사용자 승인을 별도로 확인합니다."
         )
     else:
         _visible_plan = _visible_strategy.get("plan") or {}
-        st.info(
-            f"AI 답변 권위: 실제 매매 판단은 현재 생산 정책 `{_LIVE_POLICY_VERSION}`을 따릅니다. "
-            f"장기 목적지는 `{_ADAPTIVE_POLICY_VERSION}`이며, AI는 현재 판단과 전환 방향을 나눠 답합니다. "
-            "후보 전략은 승격 전 주문으로 제시하지 않습니다. "
-            f"전환안 상태: `{_visible_plan.get('state') or 'REVIEW_ONLY'}`."
+        st.error(
+            f"AI 답변 보류: `{_ADAPTIVE_POLICY_VERSION}` 생산 전환 권한을 확인하지 못했습니다. "
+            "구전략으로 자동 복귀하지 않습니다. "
+            f"전환안 상태: `{_visible_plan.get('state') or 'UNKNOWN'}`."
         )
 except Exception as _authority_banner_exc:
     st.warning(
-        f"전략 권한 표시를 불러오지 못했습니다. 안전 기본값은 "
-        f"{_LIVE_POLICY_VERSION} 유지입니다: {_authority_banner_exc}"
+        "전략 권한 표시를 불러오지 못해 AI 매매 판단을 보류합니다. "
+        f"구전략으로 자동 복귀하지 않습니다: {_authority_banner_exc}"
     )
 
 # ──────────────────────────────────────────────────────────────────────
@@ -337,8 +336,9 @@ def _build_system_context() -> str:
                 f"structure_ready={_readiness.get('ready_now')} "
                 f"failed={_readiness.get('failed_checks') or []} | "
                 f"전환 missing={_plan.get('missing_inputs') or []} | "
-                f"장기 목적지={_ADAPTIVE_POLICY_VERSION} | 후보가 생산 권한을 얻기 전에는 "
-                "검토 수치이며 현재 주문 지시가 아님 | 답변은 현재 실제 판단/새 전략 전환 방향/충돌로 분리"
+                f"현재 생산 판단={_ADAPTIVE_POLICY_VERSION} | 자동 주문은 OFF이며 "
+                "canonical plan·사용자 승인 전에는 주문이 아님 | "
+                "답변은 v2 현재 판단/구조 전환 과제/실행 조건으로 분리"
             )
             _candidate_bands = _shadow.get("bands") or {}
             _accounting = _shadow.get("portfolio_accounting") or {}

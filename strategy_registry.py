@@ -11,6 +11,7 @@ from collections.abc import Mapping
 from config import (
     ADAPTIVE_GROWTH_POLICY,
     BENCHMARKS,
+    LEGACY_STRATEGY_POLICY,
     LIVE_STRATEGY_POLICY,
     PORTFOLIO_TICKERS,
     STRATEGY_MIGRATION_POLICY,
@@ -18,11 +19,16 @@ from config import (
 
 
 def policy_registry() -> dict[str, Mapping]:
-    """현재 코드가 이해하는 생산·목적지 정책을 버전으로 조회한다."""
-    return {
-        str(policy["policy_version"]): policy
-        for policy in (LIVE_STRATEGY_POLICY, ADAPTIVE_GROWTH_POLICY)
+    """현재 생산 정책과 봉인된 역사 정책을 버전으로 조회한다."""
+    registry = {
+        str(LEGACY_STRATEGY_POLICY["policy_version"]): LEGACY_STRATEGY_POLICY,
+        str(ADAPTIVE_GROWTH_POLICY["policy_version"]): ADAPTIVE_GROWTH_POLICY,
     }
+    # LIVE는 실행 투영이고 adaptive와 같은 버전을 쓴다. 같은 키로 상세 정책 메타를
+    # 덮어쓰지 않으며, 향후 별도 버전일 때만 독립 항목으로 노출한다.
+    live_version = str(LIVE_STRATEGY_POLICY["policy_version"])
+    registry.setdefault(live_version, LIVE_STRATEGY_POLICY)
+    return registry
 
 
 def policy_display_name(version: object) -> str:
@@ -47,10 +53,29 @@ def migration_phase_label(value: object | None) -> str:
 
 
 def production_ticker_configs(*, include_monitors: bool = False) -> list[dict]:
-    return [
-        dict(item) for item in PORTFOLIO_TICKERS
-        if include_monitors or float(item.get("weight") or 0.0) > 0.0
-    ]
+    """adaptive 생산 정책의 Green 중심 자산을 기존 메타데이터와 결합한다."""
+    metadata = {
+        str(item["ticker"]): dict(item) for item in PORTFOLIO_TICKERS
+    }
+    targets: dict[str, float] = {
+        str(ticker): float(band["target"])
+        for ticker, band in ADAPTIVE_GROWTH_POLICY["permanent_core"].items()
+    }
+    for ticker, band in ADAPTIVE_GROWTH_POLICY["growth_by_state"]["Green"].items():
+        if ticker != "CASH_EQUIV":
+            targets[str(ticker)] = float(band["target"])
+
+    result = []
+    for ticker, weight in targets.items():
+        row = metadata.get(ticker, {"ticker": ticker, "label_kr": ticker})
+        result.append({**row, "weight": weight})
+    if include_monitors:
+        active = set(targets)
+        result.extend(
+            dict(item) for item in PORTFOLIO_TICKERS
+            if str(item["ticker"]) not in active
+        )
+    return result
 
 
 def production_weight_map_pct() -> dict[str, int | float]:

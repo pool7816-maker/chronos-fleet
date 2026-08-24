@@ -20,7 +20,7 @@ from config import (
     PORTFOLIO_TICKERS,
 )
 from numeric_utils import finite_or_none
-from strategy_registry import destination_strategic_tickers
+from strategy_registry import destination_asset_tickers, destination_strategic_tickers
 
 
 BLOCKED_STATES = {
@@ -209,8 +209,15 @@ def _max_whole_shares(budget_usd: float, price_usd: float, cfg: dict,
 
 def _gate(
     context: dict, action: str = "BUY", ticker: str | None = None,
-    *, check_freshness: bool = True,
+    *, check_freshness: bool = True, requires_settled_cash: bool = False,
 ) -> dict | None:
+    authority = context.get("strategy_authority") or {}
+    if authority and not authority.get("adaptive_production"):
+        return {
+            "state": "BLOCKED_POLICY_AUTHORITY",
+            "reason": authority.get("fallback_reason")
+            or "adaptive 생산 판단 권한을 확인할 수 없음",
+        }
     # 구형 단위 테스트/설명 문맥에는 matrix가 없을 수 있다. 운영 계산은 항상
     # matrix를 넣고, 그 경우에만 정수 수량 생성 전 거래일 신선도를 강제한다.
     if check_freshness and context.get("as_of_matrix"):
@@ -232,7 +239,8 @@ def _gate(
         return {"state": "BLOCKED_JUDGE",
                 "reason": "행동 영향 판정 일부 실패 — fail-closed"}
     cash_status = context.get("cash_reconciliation") or {}
-    if action == "BUY" and cash_status and not cash_status.get("settlement_ready", False):
+    if (action == "BUY" and requires_settled_cash and cash_status
+            and not cash_status.get("settlement_ready", False)):
         return {
             "state": "BLOCKED_CASH",
             "reason": cash_status.get("reason") or "브로커 현금·결제가능액 재확인 필요",
@@ -326,7 +334,10 @@ def plan_order(
 ) -> dict:
     """단일 가상 주문의 정수 수량·비용·사후 비중을 계산한다."""
     action = str(action or "BUY").upper()
-    gate = _gate(context, action, ticker)
+    gate = _gate(
+        context, action, ticker,
+        requires_settled_cash=(funding_source == "EXISTING_CASH"),
+    )
     if gate:
         return _blocked_result(
             gate, kind="ORDER", amount_krw=amount_krw, ticker=ticker)
@@ -1070,7 +1081,10 @@ def plan_contribution(
     parking_ticker = str(controls.get("parking_ticker") or "SGOV").upper()
     # 전략이 위험자산을 막아도 SGOV 파킹 계산은 허용한다. 데이터·보유·판정
     # 게이트는 동일하게 유지한다.
-    gate = _gate(context, "BUY", parking_ticker, check_freshness=False)
+    gate = _gate(
+        context, "BUY", parking_ticker,
+        check_freshness=False, requires_settled_cash=False,
+    )
     if gate:
         return _blocked_result(gate, kind="CONTRIBUTION", amount_krw=amount_krw)
     cfg = _costs(cost_overrides)
@@ -1248,7 +1262,6 @@ def plan_contribution(
 def build_planning_context(regime_result: dict) -> dict:
     """운영 DB를 읽어 순수 계산기에 전달할 권위 스냅샷을 만든다."""
     from analyzers.exposure import _load_cash_usd
-    from analyzers.regime import _get_asset_band
     from analyzers.cash_reconciliation import evaluate_cash_reconciliation
     from database import (
         get_connection,
@@ -1316,7 +1329,7 @@ def build_planning_context(regime_result: dict) -> dict:
         """).fetchone()
         if row:
             fx_rate, fx_asof = finite_or_none(row[0]), row[1]
-        core = [p["ticker"] for p in PORTFOLIO_TICKERS if p.get("weight", 0) > 0]
+        core = destination_asset_tickers()
         if core:
             momentum_rows = con.execute("""
                 SELECT ticker, ret_1m FROM portfolio_etf
@@ -1361,34 +1374,43 @@ def build_planning_context(regime_result: dict) -> dict:
             except (TypeError, json.JSONDecodeError):
                 collection_source_asof = {}
 
-    hg_active = bool((regime_result.get("hourglass") or {}).get("active"))
-    infl_state = (regime_result.get("inflation_special") or {}).get("stage", "off")
-    bubble_max = (regime_result.get("bubble_layer1") or {}).get("qld_max")
-    bands = {}
-    for asset in PORTFOLIO_TICKERS:
-        if asset.get("weight", 0) <= 0:
-            continue
-        ticker = asset["ticker"]
-        min_dec, max_dec, label = _get_asset_band(
-            ticker, asset, infl_state, hg_active, bubble_qld_max=bubble_max)
-        bands[ticker] = {
-            "min_pct": min_dec * 100,
-            "target_pct": asset["weight"] * 100,
-            "max_pct": max_dec * 100,
-            "max_label": label,
+    # 실행 계산기의 밴드도 현재 생산 adaptive 정책에서 파생한다. QQQM 경계는
+    # 위성이 이미 차지한 성장 버킷 비중을 자동 차감한다.
+    from analyzers.adaptive_engine import effective_bands
+    from analyzers.policy_adapter import normalize_market_state
+
+    market_state = normalize_market_state(
+        (regime_result.get("annex_d_4tier") or {}).get("tier"))
+    latest_policy_snapshot = load_latest_strategy_policy_snapshot() or {}
+    qld_effective = finite_or_none(
+        (latest_policy_snapshot.get("qld_effective_cap") or {}).get("cap"))
+    current_weights = {
+        ticker: value / total * 100.0 for ticker, value in mvs.items()
+    } if total > 0 else {}
+    adaptive_bands = effective_bands(
+        market_state,
+        economic_quadrant=(
+            regime_result.get("quadrant_label")
+            or regime_result.get("quadrant")),
+        qld_effective_cap_pct=(
+            qld_effective * 100.0 if qld_effective is not None else None),
+        weights_pct=current_weights,
+        deep_buy_engaged=str(regime_result.get("gear_state") or "standby")
+        != "standby",
+    )
+    bands = {
+        ticker: {
+            "min_pct": finite_or_none(band.get("hard_floor")) * 100.0
+            if finite_or_none(band.get("hard_floor")) is not None else None,
+            "target_pct": finite_or_none(band.get("target")) * 100.0
+            if finite_or_none(band.get("target")) is not None else None,
+            "max_pct": finite_or_none(band.get("hard_cap")) * 100.0
+            if finite_or_none(band.get("hard_cap")) is not None else None,
+            "max_label": band.get("dynamic_cap_source") or "adaptive hard cap",
         }
-    # §2-E 조건부 컷로스의 실제 30/20↔25/15 목표를 ASK 사후비중 상한과
-    # 동일하게 유지한다.
-    cutloss = regime_result.get("cutloss") or {}
-    if "QLD" in bands and cutloss.get("status") in ("cutloss_1", "cutloss_2"):
-        target_key = (
-            "tier2_target" if cutloss.get("status") == "cutloss_2"
-            else "tier1_target")
-        cut_cap = finite_or_none(cutloss.get(target_key))
-        if cut_cap is not None and cut_cap < bands["QLD"]["max_pct"]:
-            bands["QLD"]["max_pct"] = cut_cap
-            bands["QLD"]["max_label"] = (
-                f"§2-E {cutloss.get('mode', 'peacetime')} 컷로스")
+        for ticker, band in adaptive_bands.items()
+        if ticker != "CASH_EQUIV"
+    }
 
     momentum_rank = [
         ticker for ticker, _ret in momentum_rows
@@ -1403,7 +1425,7 @@ def build_planning_context(regime_result: dict) -> dict:
         from analyzers.adaptive_engine import adaptive_runtime_contract
 
         strategy_authority = resolve_strategy_authority(
-            load_latest_strategy_policy_snapshot(),
+            latest_policy_snapshot,
             load_strategy_migration_state(),
         )
         policy_runtime = adaptive_runtime_contract(strategy_authority)
@@ -1516,7 +1538,7 @@ def build_planning_context(regime_result: dict) -> dict:
 
 
 def _policy_engine_gate(context: dict) -> dict | None:
-    """adaptive가 선택됐는데 전용 live planner가 없으면 legacy 혼용을 차단한다."""
+    """adaptive 생산 권위와 승인형 계산기 계약이 맞을 때만 수량 계산을 허용한다."""
     runtime = context.get("policy_runtime") or {}
     runtime_state = str(runtime.get("state") or "")
     if runtime_state.startswith("BLOCKED_"):
@@ -1529,20 +1551,24 @@ def _policy_engine_gate(context: dict) -> dict | None:
         authority.get("production_policy_version")
         or LIVE_STRATEGY_POLICY["policy_version"]
     )
-    if selected == LIVE_STRATEGY_POLICY["policy_version"]:
+    if (
+        selected == ADAPTIVE_GROWTH_POLICY["policy_version"]
+        and authority.get("adaptive_production")
+        and authority.get("manual_gated_execution_enabled")
+        and runtime_state in {"ADAPTIVE_TRANSITION_READY", "ADAPTIVE_LIVE_READY"}
+    ):
         return None
     return {
         "state": "BLOCKED_POLICY_ENGINE",
         "reason": runtime.get("reason") or (
-            f"{selected} 전용 live 주문 계산기가 승격되지 않아 legacy 계산을 사용하지 않음"),
+            f"{selected} 승인형 주문 계산기 권한을 확인하지 못해 수량 계산을 중단"),
     }
 
 
 def plan_order_for_policy(context: dict, **kwargs) -> dict:
     """선택된 생산 정책에 맞는 주문 계산기로 라우팅한다.
 
-    현재 adaptive는 그림자 전용이므로 정책 플래그가 잘못 켜지면 주문 계산을
-    차단한다. legacy로의 silent fallback은 하지 않는다.
+    adaptive 생산 밴드만 사용하며 legacy로의 silent fallback은 하지 않는다.
     """
     gate = _policy_engine_gate(context)
     if gate:
@@ -1903,7 +1929,7 @@ def plan_deep_buy_scenario(
     if not review_action:
         return finalize_execution_plan(base, context)
     ticker = str(review_action.get("ticker") or "").upper()
-    gate = _gate(context, "BUY", ticker)
+    gate = _gate(context, "BUY", ticker, requires_settled_cash=True)
     if gate:
         return finalize_execution_plan({**base, **gate}, context)
     fx, price = finite_or_none(context.get("fx_rate")), finite_or_none(

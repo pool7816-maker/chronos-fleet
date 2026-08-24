@@ -62,8 +62,10 @@ def build_provider_decision_brief(packet: Mapping[str, Any]) -> dict:
                 destination, "policy_version", "authority", "market_state",
                 "bands", "long_term_direction", "question_plan"),
             **_pick(
-                authority, "migration_phase", "adaptive_live",
+                authority, "migration_phase", "adaptive_production",
+                "policy_authority", "execution_mode", "adaptive_live",
                 "candidate_orders_enabled", "failed_activation_checks",
+                "failed_fully_live_checks",
                 "conflict_count"),
         },
         "data_quality": {
@@ -94,7 +96,8 @@ def build_provider_decision_brief(packet: Mapping[str, Any]) -> dict:
         "methodology": {
             **_pick(
                 methodology, "production_policy_version",
-                "destination_policy_version", "priority_order"),
+                "destination_policy_version", "archived_policy_version",
+                "priority_order"),
             "documents": [
                 _pick(item, "ref", "sha256", "authority")
                 for item in methodology.get("documents") or []

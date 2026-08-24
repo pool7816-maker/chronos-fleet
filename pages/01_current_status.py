@@ -206,9 +206,9 @@ def _risk_monitor_rows(regime: dict) -> list[dict]:
             "감시": item["label"], "분류": item["category"],
             "상태": "발동" if item["active"] else "평시",
             "적용 범위": (
-                "현행만 · 새 전략 폐기"
+                "구전략 전용 · 현재 비활성"
                 if not item.get("destination_enabled", True)
-                else "현행·새 전략"
+                else "새 전략 v2"
             ),
             "설명": detail, "active": item["active"],
         })
@@ -343,15 +343,18 @@ with st.expander("⚖️ 실질 위험노출 (모델 가정 — 정적 팩터)",
 
 regime = console["regime"]
 _risk_rows = _risk_monitor_rows(regime)
-_risk_active = sum(bool(row["active"]) for row in _risk_rows)
+_risk_active = sum(
+    bool(row["active"]) and row["적용 범위"] == "새 전략 v2"
+    for row in _risk_rows
+)
 _risk_rows = sorted(_risk_rows, key=lambda row: (not row["active"], row["분류"], row["감시"]))
 with st.expander(
     f"🛡️ 전술·리스크 감시 ({len(_risk_rows)}개" +
     (f" · ⚠️ {_risk_active}건 발동)" if _risk_active else " · 전부 평시)"),
     expanded=bool(_risk_active),
 ):
-    if any(row["active"] and row["적용 범위"].startswith("현행만") for row in _risk_rows):
-        st.info("현재 발동 항목 중 일부는 기존 전략에만 적용되며 새 전략 v2 승격 뒤에는 폐기됩니다.")
+    if any(row["active"] and row["적용 범위"].startswith("구전략 전용") for row in _risk_rows):
+        st.info("발동 계산이 남아 있어도 구전략 전용 항목은 현재 생산 판단에 적용되지 않습니다.")
     st.dataframe(
         [{k: v for k, v in row.items() if k != "active"} for row in _risk_rows],
         width="stretch",

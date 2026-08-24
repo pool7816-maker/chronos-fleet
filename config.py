@@ -232,14 +232,14 @@ PORTFOLIO_TICKERS = [
 ]
 
 # ──────────────────────────────────────────────
-# Phase 57 — adaptive_growth_v2 정책 후보 (M0 그림자 전용)
+# Phase 68 — adaptive_growth_v2 생산 전환
 # ──────────────────────────────────────────────
-# 중요: PORTFOLIO_TICKERS는 현재 생산 정책(legacy_v5)의 SSOT다. 아래 정책은
-# 독립 policy adapter에서만 소비하며 승격 관문 전에는 생산 주문/밴드를 바꾸지 않는다.
-LIVE_STRATEGY_POLICY = {
+# PORTFOLIO_TICKERS와 legacy_v5는 역사 replay·비교용으로 보존한다. 현재 판단 권위와
+# 밴드의 SSOT는 ADAPTIVE_GROWTH_POLICY다. 정책 생산 권위와 자동 주문 권한은 분리한다.
+LEGACY_STRATEGY_POLICY = {
     "policy_version": "legacy_v5",
     "display_name_kr": "기존 전략 v5",
-    "mode": "live",
+    "mode": "archived_reference",
 }
 
 # 브로커 잔고 확인은 CASH 원장의 일상 회계와 실제 주문에 쓸 결제가능액 증명을
@@ -261,17 +261,17 @@ CASH_RECONCILIATION_POLICY = {
 ADAPTIVE_GROWTH_POLICY = {
     "policy_version": "adaptive_growth_v2",
     "display_name_kr": "새 전략 v2",
-    "long_term_direction_kr": "목적지 전략 구조로 단계적 전환",
+    "long_term_direction_kr": "현재 생산 전략 구조로 승인형 단계 전환",
     # v2.1: 위성은 별도 총량 봉투가 아니라 QQQM과 상태별 성장 버킷을 완전히
     # 공유한다. 정책 이름은 아직 M0인 v2 목적지를 유지하고, 감사용 revision으로
     # 의미 변경을 구분한다.
     "policy_revision": "satellite_bucket_v2.1",
-    "mode": "adaptive_shadow",
-    "migration_phase": "M0_DESIGN_SHADOW",
+    "mode": "adaptive_transition_live",
+    "migration_phase": "M1_POLICY_TRANSITION_LIVE",
     "orders_enabled": False,
     # docs/INVESTMENT_METHODOLOGY_ADAPTIVE_GROWTH_V2.md의 UTF-8/LF 정규화 SHA-256.
     # 문서 확정 뒤 테스트가 실제 해시와 대조한다.
-    "source_sha256": "058F9D2A867497869E7576A275563FB42A5603BAF9FD0AE27A8CD52EA45134ED",
+    "source_sha256": "1ABF67C6B4164E2A483EA3BBBD0722817A9AFD8DB3A827F43897DA991181EF4C",
     "permanent_core": {
         "RSSB": {"target": 0.10, "soft_min": 0.08, "soft_max": 0.12,
                  "hard_floor": 0.07, "hard_cap": 0.14},
@@ -410,15 +410,28 @@ ADAPTIVE_GROWTH_POLICY = {
     },
 }
 
+# 현재 생산 판단 정책. adaptive_growth_v2의 목표·밴드·전술이 화면과 ASK의 유일한
+# 운용 권위다. 다만 orders_enabled=False이므로 정수 수량은 canonical 계산기,
+# 최신 데이터·결제현금·세금/비용 게이트와 사용자 승인을 별도로 통과해야 한다.
+LIVE_STRATEGY_POLICY = {
+    "policy_version": ADAPTIVE_GROWTH_POLICY["policy_version"],
+    "display_name_kr": ADAPTIVE_GROWTH_POLICY["display_name_kr"],
+    "mode": ADAPTIVE_GROWTH_POLICY["mode"],
+    "execution_mode": "manual_gated_transition",
+    "orders_enabled": False,
+}
+
 # 전략 전환 단계의 코드·표시명 정본. 화면마다 M1/M2 이름을 따로 적으면 DB의
 # 실제 단계 코드가 바뀌었을 때 라벨만 과거 상태로 남을 수 있으므로 한 곳에서
 # 파생한다. aliases는 과거 원장 값을 읽기 위한 표시 호환이며 새 저장값이 아니다.
 STRATEGY_MIGRATION_POLICY = {
     "default_phase": "M0_DESIGN_SHADOW",
+    "production_transition_phase": "M1_POLICY_TRANSITION_LIVE",
     "fully_live_phase": "FULLY_LIVE",
     "phases": (
         {"code": "M0_DESIGN_SHADOW", "label_kr": "M0 · 그림자 검증"},
         {"code": "M1_TRANSITION_PLAN", "label_kr": "M1 · 재원·수량 전환안 검토"},
+        {"code": "M1_POLICY_TRANSITION_LIVE", "label_kr": "M1 · 새 전략 전환 실운용"},
         {"code": "M2_STRUCTURE_READY", "label_kr": "M2 · 구조 준비 확인"},
         {"code": "M3_MOMENTUM_SHADOW", "label_kr": "M3 · 모멘텀 그림자 검증"},
         {"code": "M4_EXECUTION_READY", "label_kr": "M4 · 집행 준비 확인"},
@@ -488,6 +501,9 @@ BOND_COMOVEMENT_POLICY = {
 # snapshot 플래그만 바꿔 이 잠금을 우회할 수 없다.
 ADAPTIVE_RUNTIME_POLICY = {
     "shadow_engine_enabled": True,
+    # 목표·밴드·전술은 생산 판단에 사용한다. 자동 주문 실행은 별도 잠금이다.
+    "production_transition_enabled": True,
+    "manual_gated_execution_enabled": True,
     "live_execution_enabled": False,
     "planner_version": "adaptive_shadow_v2",
     "legacy_fallback_when_selected": False,

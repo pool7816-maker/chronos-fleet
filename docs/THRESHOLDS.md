@@ -3,7 +3,7 @@
 > ⚠️ **이 파일은 `gen_threshold_table.py` 가 config.py 에서 생성한다 — 직접 수정 금지.**
 > 코드(config.py)가 단일 진실원천(§47). 인수인계서 §2 본문과 다르면 이 표가 맞다.
 > 적응형 지표(SKEW/TNX/UMCSENT 등 BUFFER 계열)는 런타임 롤링 3년 분위수가 기본 임계를 덮어쓴다 (§39 — 여기 값은 base).
-> **권한 범위:** 이 표에는 현재 생산 브리지 `legacy_v5`와 장기 목적지 `adaptive_growth_v2`의 설정이 함께 있다. `PORTFOLIO_TICKERS`와 기존 전술 섹션은 생산/관측 근거이고, `ADAPTIVE_GROWTH_POLICY`는 목적지 검토 근거다. 어느 숫자도 정책 권한·DecisionPacket 없이 현재 주문으로 해석하지 않는다.
+> **권한 범위:** 현재 생산 판단과 목표 구조는 `adaptive_growth_v2`다. `PORTFOLIO_TICKERS`는 보관된 `legacy_v5` 역사 replay 표이며 현재 주문 권한이 없다. 어느 숫자도 정책 권한·DecisionPacket·canonical plan·사용자 승인 없이 정수 주문으로 해석하지 않는다.
 
 ## §2-D MDD 딥바이 단계 — `MDD_LEVELS`
 *QQQ 52주 MDD 격발 사다리*
@@ -637,19 +637,19 @@
 | min_measured_episodes | 5 |
 | automatic_rule_retirement | False |
 
-## adaptive_growth_v2 (Phase 57 M0) — `ADAPTIVE_GROWTH_POLICY`
-*그림자 정책 후보 — legacy_v5 생산 유지, 주문 권한 없음*
+## adaptive_growth_v2 생산 정책 — `ADAPTIVE_GROWTH_POLICY`
+*현재 생산 판단 권위 — 승인형 전환 실운용, 자동 주문 권한 없음*
 
 | 키 | 값 |
 |---|---|
 | policy_version | adaptive_growth_v2 |
 | display_name_kr | 새 전략 v2 |
-| long_term_direction_kr | 목적지 전략 구조로 단계적 전환 |
+| long_term_direction_kr | 현재 생산 전략 구조로 승인형 단계 전환 |
 | policy_revision | satellite_bucket_v2.1 |
-| mode | adaptive_shadow |
-| migration_phase | M0_DESIGN_SHADOW |
+| mode | adaptive_transition_live |
+| migration_phase | M1_POLICY_TRANSITION_LIVE |
 | orders_enabled | False |
-| source_sha256 | 058F9D2A867497869E7576A275563FB42A5603BAF9FD0AE27A8CD52EA45134ED |
+| source_sha256 | 1ABF67C6B4164E2A483EA3BBBD0722817A9AFD8DB3A827F43897DA991181EF4C |
 | permanent_core.RSSB.target | 0.1 |
 | permanent_core.RSSB.soft_min | 0.08 |
 | permanent_core.RSSB.soft_max | 0.12 |
@@ -815,11 +815,13 @@
 | promotion_gates.commander_approval | True |
 
 ## adaptive 실행 엔진 잠금 (Phase 49) — `ADAPTIVE_RUNTIME_POLICY`
-*결정론적 그림자 계산 ON, live 주문 OFF, adaptive 선택 시 legacy 폴백 금지*
+*생산 판단 ON, canonical 승인형 계산 ON, 자동 주문 OFF, legacy 폴백 금지*
 
 | 키 | 값 |
 |---|---|
 | shadow_engine_enabled | True |
+| production_transition_enabled | True |
+| manual_gated_execution_enabled | True |
 | live_execution_enabled | False |
 | planner_version | adaptive_shadow_v2 |
 | legacy_fallback_when_selected | False |
@@ -1072,8 +1074,8 @@
 | recession.weights.AVUV | 0.11 |
 | recession.triggers | `['샴룰 0.5 이상', 'HY 5.0% 이상', 'INDPRO_YOY 음수 지속']` |
 
-## 생산 브리지 자산별 밴드·특수 캡 — `PORTFOLIO_TICKERS` (`legacy_v5`)
-*현재 생산 정책 전용. weight=목표 / min·max=평시 밴드 / survival=§0 절대 생존선 / 특수 캡(모래시계·인플레)은 해당 룰 활성 시 max 를 대체*
+## 보관된 구전략 자산별 밴드·특수 캡 — `PORTFOLIO_TICKERS` (`legacy_v5`)
+*역사 replay·회귀 감사 전용이며 현재 생산·주문 권한 없음. weight=과거 목표 / min·max=과거 평시 밴드 / survival=§0 절대 생존선 / 특수 캡(모래시계·인플레)은 해당 룰 활성 시 max 를 대체*
 
 | 티커 | 목표 | min | max | 모래시계 max | 인플레 6-a | 인플레 6-b | 생존선 |
 |---|---|---|---|---|---|---|---|

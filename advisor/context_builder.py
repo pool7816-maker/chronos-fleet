@@ -13,6 +13,7 @@ from analyzers.execution_planner import parse_trade_intent
 from analyzers.tactic_registry import TACTIC_REGISTRY, tactic_states
 from config import (
     ADAPTIVE_GROWTH_POLICY,
+    LEGACY_STRATEGY_POLICY,
     LIVE_STRATEGY_POLICY,
     STRATEGY_MIGRATION_POLICY,
 )
@@ -129,7 +130,11 @@ def assemble_decision_packet(
     source_as_of = dict(ops.get("source_as_of") or {})
     tactics_catalog = list(ops.get("tactics") or tactic_states(r))
     active_tactics = [
-        str(item.get("id")) for item in tactics_catalog if item.get("active")
+        str(item.get("id")) for item in tactics_catalog
+        if (
+            item.get("destination_active")
+            if authority_raw.get("adaptive_production") else item.get("active")
+        )
     ]
     transition_plan = dict((ops.get("portfolio") or {}).get("transition") or {})
     migration = dict(ops.get("migration_state") or {})
@@ -154,6 +159,15 @@ def assemble_decision_packet(
                                    if qld_effective is not None else None),
             execution_plan=plan,
         )
+        if authority_raw.get("adaptive_production"):
+            # 함수명은 하위 호환을 위해 남아 있지만 M1에서는 v2 방향이 생산 권위다.
+            # 자동 주문 권한과 혼동하지 않도록 두 상태를 명시적으로 분리한다.
+            destination_question_plan = {
+                **destination_question_plan,
+                "review_only": False,
+                "policy_authority": "PRODUCTION_DIRECTION",
+                "orders_enabled": False,
+            }
     except Exception as exc:
         destination_question_plan = {
             "schema_version": "adaptive_question_shadow.v1",
@@ -178,7 +192,8 @@ def assemble_decision_packet(
                 "policy_version": authority_raw.get("production_policy_version")
                 or actual.get("policy_version")
                 or LIVE_STRATEGY_POLICY["policy_version"],
-                "authority": "EXECUTION_AUTHORITY",
+                "authority": authority_raw.get("policy_authority")
+                or "BLOCKED_POLICY_AUTHORITY",
                 "actions": actual.get("actions") or [],
             },
             "destination": {
@@ -195,11 +210,17 @@ def assemble_decision_packet(
             "migration_phase": authority_raw.get("phase")
             or migration.get("phase")
             or STRATEGY_MIGRATION_POLICY["default_phase"],
+            "adaptive_production": bool(
+                authority_raw.get("adaptive_production")),
+            "policy_authority": authority_raw.get("policy_authority"),
+            "execution_mode": authority_raw.get("execution_mode"),
             "adaptive_live": bool(authority_raw.get("adaptive_live")),
             "candidate_orders_enabled": bool(authority_raw.get("orders_enabled")),
             "activation_checks": authority_raw.get("authority_checks") or {},
             "failed_activation_checks": authority_raw.get(
                 "failed_activation_checks") or [],
+            "failed_fully_live_checks": authority_raw.get(
+                "failed_fully_live_checks") or [],
             "conflict_count": horizons.get("conflict_count") or 0,
         },
         "data_quality": {
@@ -280,6 +301,7 @@ def assemble_decision_packet(
         "methodology": {
             "production_policy_version": LIVE_STRATEGY_POLICY["policy_version"],
             "destination_policy_version": ADAPTIVE_GROWTH_POLICY["policy_version"],
+            "archived_policy_version": LEGACY_STRATEGY_POLICY["policy_version"],
             "documents": _document_evidence(),
             "priority_order": [
                 "DATA_AUTHORITY",

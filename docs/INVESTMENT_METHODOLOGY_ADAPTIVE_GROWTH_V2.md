@@ -1,6 +1,6 @@
 # 크로노스 투자 방법론 완전본 — `adaptive_growth_v2`
 
-> 상태: 장기 목적지 후보 · `M0_DESIGN_SHADOW` · `REVIEW_ONLY` · 주문 권한 OFF  
+> 상태: 현재 생산 판단 정책 · `M1_POLICY_TRANSITION_LIVE` · 승인형 전환 실운용 · 자동 주문 OFF
 > 수치 정본: `config.py`의 `ADAPTIVE_GROWTH_POLICY`와 `ADAPTIVE_RUNTIME_POLICY`  
 > AI 요약 정본: `docs/METHODOLOGY_DIGEST.md`
 
@@ -24,17 +24,23 @@
 
 ## 2. 권한과 전환
 
-현재 생산 정책은 `legacy_v5`다. `adaptive_growth_v2`는 목적지 그림자 정책이다.
-다음 조건이 모두 참이 되기 전에는 이 문서의 목표·밴드·가상 수량을 실제 주문으로
-해석하지 않는다.
+현재 유일한 생산 판단 정책은 `adaptive_growth_v2`다. `legacy_v5`는 역사 replay와
+회귀 감사에만 남으며 현재 매매 방향·ASK 답변·밴드의 권위가 아니다.
 
-- 정책 스냅샷과 마이그레이션 정책 버전이 `adaptive_growth_v2`로 일치
-- `FULLY_LIVE`, 구조·모멘텀·집행 준비, 사용자 승인 플래그가 모두 충족
-- `mode=adaptive_live`, `orders_enabled=true`
-- 별도 live 실행 잠금이 열림
+생산 판단 권위와 주문 권위는 분리한다.
 
-부분 충족이나 DB 플래그 하나만으로 승격하지 않는다. adaptive가 생산으로 잘못
-선택됐는데 실행 잠금이 닫혀 있으면 `legacy_v5`로 조용히 폴백하지 않고 차단한다.
+- `M1_POLICY_TRANSITION_LIVE`, `mode=adaptive_transition_live`이면 이 문서의 상태별
+  목표·밴드·전술과 구조 전환 방향이 현재 생산 판단이다.
+- `orders_enabled=false`인 동안 자동 주문과 모델 자체 수량 계산은 금지한다.
+- 실제 정수 주문은 최신 데이터·보유·가격·환율, 선택된 자금 출처, 결제현금 증거,
+  비용·세금, canonical `plan_id/hash`, 사용자 승인을 모두 통과해야 한다.
+- 현재 보유가 Hard Cap이나 현금 목표를 벗어난 사실은 구전략 유지 사유가 아니라
+  v2 구조 전환 과제다. 시스템은 이를 숨기거나 준비 완료로 조작하지 않는다.
+
+향후 `FULLY_LIVE`와 자동 주문 권한을 열려면 구조·모멘텀·집행 준비, 사용자 승인,
+`mode=adaptive_live`, `orders_enabled=true`, 별도 live 실행 잠금을 모두 충족해야 한다.
+부분 충족이나 DB 플래그 하나로 자동 주문을 열지 않는다. 생산 전환 계약이 깨지면
+`legacy_v5`로 조용히 폴백하지 않고 `BLOCKED_POLICY_AUTHORITY`로 닫는다.
 
 ## 3. 전체 구조
 
@@ -292,7 +298,7 @@ Golden, Panic Release, Counterattack은 별도 탄약을 새로 만들지 않고
 
 ## 14. 성과 검증과 승격
 
-후보 전략은 다음을 QQQ, SPY, NTSX, RPAR 및 생산 전략과 비교한다.
+현재 전략은 다음을 QQQ, SPY, NTSX, RPAR 및 보관된 구전략과 비교한다.
 
 - 전체 가능기간, 최근 10년, 5년, 3년, 1년과 롤링 3·5·10년
 - CAGR, 변동성, Sharpe/Sortino, MDD, 회복기간, Ulcer Index
@@ -307,9 +313,10 @@ Golden, Panic Release, Counterattack은 별도 탄약을 새로 만들지 않고
 
 ## 15. AI 상담 응답 계약
 
-AI는 먼저 생산 정책과 목적지 정책을 분리한다. 승격 전에는 `legacy_v5` 실제 판단,
-`adaptive_growth_v2` 전환 방향, 둘의 정렬·충돌을 각각 말한다. 매매 질문에는
-다음을 반드시 포함한다.
+AI는 `adaptive_growth_v2`만 현재 생산 판단으로 사용한다. `legacy_v5` 계산 결과는
+요청받은 역사 비교가 아니면 답변 근거로 사용하지 않는다. 자동 주문이 꺼져 있다는
+사실을 생산 정책이 후보라는 뜻으로 바꾸지 않는다. 매매 질문에는 다음을 반드시
+포함한다.
 
 1. 판단 생성·수집 성공·시장·포트폴리오·가격·현금·정책 기준시각
 2. 시장 상태, 4분면, Crisis Type, 활성 전술
@@ -317,7 +324,7 @@ AI는 먼저 생산 정책과 목적지 정책을 분리한다. 승격 전에는
 4. 데이터·보유·현금·비용·위험 게이트
 5. 필요액·가용액·부족액·자금 선택지
 6. 환율·수수료·정수수량·매매 후 비중
-7. 검토용인지 실제 주문 권한이 있는지
+7. 생산 방향인지, 정수 주문이 승인 가능한 canonical plan인지
 8. canonical `plan_id/hash` 검증 결과
 
 M1 질문은 반드시 `M1_TRANSITION` canonical plan으로 계산한다. 이 계획은
@@ -336,4 +343,4 @@ M1 질문은 반드시 `M1_TRANSITION` canonical plan으로 계산한다. 이 �
 코어·가변·위성 분류, 목표, 밴드, 상태 목표, 전술 숫자 중 하나를 바꾸면 반드시
 새 정책 버전을 만든다. `config.py`, 이 문서, 다이제스트, 임계표, 포트폴리오·전략
 화면, ASK/MCP 문맥, transition/readiness 계산, 회귀 테스트를 같은 커밋에서 맞춘다.
-생산 승격은 별도 사용자 승인과 증거 관문을 요구한다.
+자동 주문·`FULLY_LIVE` 승격은 별도 사용자 승인과 증거 관문을 요구한다.

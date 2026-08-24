@@ -1359,14 +1359,22 @@ def check_strategy_policy_health(db_path: str | None):
                 f"FULLY_LIVE 상태/정책 권한 불일치: mode={mode}, "
                 f"orders_enabled={orders_enabled}"
             )
-    elif mode == "adaptive_shadow" and orders_enabled is False and not orders:
+    elif (
+        mode == "adaptive_transition_live"
+        and str(state_row[0] if state_row else "") == "M1_POLICY_TRANSITION_LIVE"
+        and orders_enabled is False and not orders
+        and LIVE_STRATEGY_POLICY["policy_version"] == policy_version
+    ):
         _ok(
-            f"생산 {LIVE_STRATEGY_POLICY['policy_version']} / "
-            f"{policy_version} 그림자 주문 OFF"
+            f"생산 판단 {policy_version} / 승인형 전환 실운용 / 자동 주문 OFF"
+        )
+    elif mode == "adaptive_shadow" and orders_enabled is False and not orders:
+        _warn(
+            f"{policy_version} 생산 전환 미적용: 아직 그림자 모드"
         )
     else:
         _fail(
-            f"그림자 권한 불변식 위반: mode={mode}, "
+            f"전략 권한 불변식 위반: mode={mode}, "
             f"orders_enabled={orders_enabled}, orders={len(orders)}"
         )
 
@@ -1382,12 +1390,12 @@ def check_strategy_policy_health(db_path: str | None):
     if transition:
         if evidence.get("ready_for_transition_plan"):
             _ok(
-                f"M0 구조 갭 초안 입력 준비 완료 "
-                f"(검토 {transition.get('action_count', 0)}건, 주문 OFF)"
+                f"구조 전환 방향 입력 준비 완료 "
+                f"(방향 {transition.get('action_count', 0)}건, 자동 주문 OFF)"
             )
         else:
             _warn(
-                "M0 구조 갭 초안 입력 미충족: "
+                "구조 전환 방향 입력 미충족: "
                 + ", ".join(transition.get("missing_inputs") or ["unknown"])
             )
 

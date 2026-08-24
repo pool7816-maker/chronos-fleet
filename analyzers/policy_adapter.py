@@ -1,8 +1,7 @@
-"""Phase 57 adaptive_growth_v2 정책 어댑터.
+"""adaptive_growth_v2 정책 어댑터.
 
-기존 레짐/위기/집행 엔진을 재구축하지 않고 그 출력(시장 상태, 보유 스냅샷,
-데이터 품질)을 새 정책의 *그림자* 목표에 투영한다. M0에서는 이 모듈이 실제
-주문을 만들거나 ``PORTFOLIO_TICKERS``를 변경해서는 안 된다.
+기존 레짐·위기·데이터 엔진의 출력을 현재 adaptive 생산 정책의 목표에 투영한다.
+정책 판단 권위와 주문 권한은 분리하며 이 모듈은 실제 주문을 만들지 않는다.
 """
 
 from __future__ import annotations
@@ -52,13 +51,13 @@ def adaptive_bubble_cap(bubble_result: Mapping | None) -> float | None:
 
 
 def validate_adaptive_policy(policy: Mapping | None = None) -> list[str]:
-    """정책 상수의 합계·밴드·M0 주문 차단 불변식을 검증한다."""
+    """정책 상수의 합계·밴드·주문 차단 불변식을 검증한다."""
     p = policy or ADAPTIVE_GROWTH_POLICY
     issues: list[str] = []
-    if p.get("mode") != "adaptive_shadow":
-        issues.append("mode must remain adaptive_shadow before promotion")
+    if p.get("mode") not in {"adaptive_shadow", "adaptive_transition_live", "adaptive_live"}:
+        issues.append("unsupported adaptive policy mode")
     if p.get("orders_enabled") is not False:
-        issues.append("orders_enabled must be false in M0")
+        issues.append("orders_enabled must remain false until fully-live promotion")
     phase_codes = tuple(
         str(item.get("code")) for item in STRATEGY_MIGRATION_POLICY["phases"]
     )
@@ -445,7 +444,7 @@ def build_shadow_policy_snapshot(
     cash_reconciliation_status: Mapping | None = None,
     satellite_theme_by_ticker: Mapping[str, str] | None = None,
 ) -> dict:
-    """M0 정책 스냅샷. 실제 주문 권한은 의도적으로 항상 비어 있다."""
+    """현재 정책 스냅샷. 실제 주문 권한은 의도적으로 항상 비어 있다."""
     issues = validate_adaptive_policy()
     if issues:
         raise ValueError("invalid adaptive policy: " + "; ".join(issues))

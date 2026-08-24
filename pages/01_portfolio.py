@@ -104,7 +104,7 @@ detail_metrics[0].caption(
     f"Hard {float(growth.get('integrated_bucket_hard_floor_pct') or 0):g}~"
     f"{float(growth.get('integrated_bucket_hard_cap_pct') or 0):g}%")
 detail_metrics[1].metric(
-    "후보 밴드 이탈",
+    "현재 밴드 이탈",
     f"{len(hard) + len(soft)}개",
 )
 detail_metrics[1].caption(f"Hard {len(hard)} · Soft {len(soft)}")
@@ -125,12 +125,12 @@ if accounting.get("valid") and abs(structure_sum - 100.0) > 0.15:
     st.error(f"구조 합계가 100%와 대사되지 않습니다: {structure_sum:.3f}%")
 
 tab_structure, tab_perf, tab_risk, tab_cash, tab_transition = st.tabs([
-    "구조·밴드", "성과·보유", "분산·위험노출", "현금·배당·세금", "새 전략 전환"
+    "구조·밴드", "성과·보유", "분산·위험노출", "현금·배당·세금", "v2 구조 전환"
 ])
 
 with tab_structure:
     st.subheader("실제 보유 구조")
-    st.caption("막대는 현재 보유 합계입니다. 목표는 장기 전환 목적지이며 승격 전 주문 기준이 아닙니다.")
+    st.caption("막대는 현재 보유 합계이고 목표는 새 전략 v2의 생산 기준입니다. 정수 주문 승인은 별도입니다.")
     core_rows = [row for row in band_rows if row["block"] == "영구 코어"]
     variable_rows = [row for row in band_rows if row["block"] == "가변 성장"]
     col_core, col_variable = st.columns(2)
@@ -274,11 +274,14 @@ with tab_structure:
 
     departures = [r for r in band_rows if (r.get("status") or {}).get("code") not in {"IN_BAND", "TARGET_ONLY"}]
     normal_bands = [row for row in band_rows if row not in departures]
-    with st.expander(f"조치 확인이 필요한 후보 밴드 · {len(departures)}개", expanded=bool(departures)):
-        st.info("후보 밴드는 장기 전환 나침반입니다. Hard와 Soft 이탈을 구분하며 현재 주문 지시는 아닙니다.")
+    with st.expander(f"조치 확인이 필요한 현재 밴드 · {len(departures)}개", expanded=bool(departures)):
+        st.info(
+            "새 전략 v2의 현재 생산 밴드입니다. Hard와 Soft 이탈은 운용 방향을 정하지만, "
+            "정수 주문은 canonical 계산기·결제현금·사용자 승인을 별도로 통과해야 합니다."
+        )
         for row in departures:
             render_band_card(row)
-    with st.expander(f"정상 범위 후보 밴드 · {len(normal_bands)}개", expanded=False):
+    with st.expander(f"정상 범위 현재 밴드 · {len(normal_bands)}개", expanded=False):
         for row in normal_bands:
             render_band_card(row)
 
@@ -353,7 +356,10 @@ with tab_cash:
 with tab_transition:
     transition = portfolio.get("transition") or {}
     funding = transition.get("funding") or {}
-    st.info("장기 목적지는 새 전략 v2입니다. 현재 전환 정보는 검토용이며 주문이 아닙니다.")
+    st.info(
+        "새 전략 v2가 현재 생산 판단 기준입니다. 아래는 실제 보유를 v2 구조로 옮기는 "
+        "전환 운용 방향이며 정수 수량이 확정된 주문은 아닙니다."
+    )
     tr = st.columns(4)
     tr[0].metric("전환 상태", execution_label(transition.get("state") or "—"))
     tr[1].metric("자금 상태", execution_label(funding.get("state") or "—"))
@@ -390,7 +396,9 @@ with tab_transition:
             "자금 선택지: "
             + " · ".join(funding_option_label(value) for value in funding["options"])
         )
-    conflicts = console["strategy_horizons"].get("conflict_count", 0)
-    if conflicts:
-        st.warning(f"현행 지시 중 새 전략 목표와 반대 방향 {conflicts}건 — 전략·전술 화면에서 함께 검토하세요.")
+    legacy_conflicts = console["strategy_horizons"].get("legacy_conflict_count", 0)
+    if legacy_conflicts:
+        st.caption(
+            f"보관된 기존 전략 결과 중 v2와 반대 방향 {legacy_conflicts}건은 감사용으로만 보존됩니다."
+        )
     st.caption(transition.get("next_step") or "승인 전 실행하지 않습니다.")

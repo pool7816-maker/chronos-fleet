@@ -7,7 +7,11 @@ from advisor.prompt_policy import (
     DESTINATION_POLICY_VERSION,
     PRODUCTION_POLICY_VERSION,
 )
-from config import ADAPTIVE_GROWTH_POLICY, LIVE_STRATEGY_POLICY
+from config import (
+    ADAPTIVE_GROWTH_POLICY,
+    LEGACY_STRATEGY_POLICY,
+    LIVE_STRATEGY_POLICY,
+)
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -26,6 +30,8 @@ def test_shared_prompt_reads_policy_versions_and_enforces_packet_authority():
     assert "plan_id" in BASE_ADVISOR_SYSTEM_PROMPT
     assert "모델 자체 산술" in BASE_ADVISOR_SYSTEM_PROMPT
     assert "STALE_EXECUTION_INPUTS" in BASE_ADVISOR_SYSTEM_PROMPT
+    assert PRODUCTION_POLICY_VERSION == "adaptive_growth_v2"
+    assert LEGACY_STRATEGY_POLICY["policy_version"] == "legacy_v5"
 
 
 def test_ai_surfaces_share_current_prompt_without_obsolete_fixed_advice():
@@ -64,7 +70,7 @@ def test_generated_thresholds_and_legacy_views_declare_their_scope():
     backtest = _read("pages/06_backtest.py")
     dashboard = _read("pages/01_dashboard.py")
     assert "**권한 범위:**" in thresholds
-    assert "생산 브리지 자산별 밴드·특수 캡" in thresholds
-    for source in (backtest, dashboard):
-        assert "LIVE_STRATEGY_POLICY['policy_version']" in source
-        assert "생산 브리지" in source
+    assert "보관된 구전략 자산별 밴드·특수 캡" in thresholds
+    assert "LEGACY_STRATEGY_POLICY['policy_version']" in backtest
+    assert "보관된 구전략" in backtest
+    assert "LIVE_STRATEGY_POLICY['policy_version']" in dashboard

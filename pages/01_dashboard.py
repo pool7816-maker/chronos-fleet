@@ -1132,7 +1132,7 @@ if regime.get("actions_usable") is False:
         + ", ".join(regime.get("degraded_judges") or [])
         + " — 데이터/로그 확인 후 재수집을 권장합니다.")
 
-# 새 정책은 M0 관찰 후보임을 생산 전황판에서도 항상 분리해 보여준다.
+# 호환용 구 전황판에서도 현재 v2 생산 판단과 자동 주문 잠금을 정확히 표시한다.
 try:
     _shadow_policy = load_latest_strategy_policy_snapshot()
     _shadow_state = load_strategy_migration_state()
@@ -1146,29 +1146,35 @@ try:
         _failed_text = ", ".join(_failed[:5]) or "없음"
         if len(_failed) > 5:
             _failed_text += f" 외 {len(_failed) - 5}개"
-        st.info(
-            "🧪 **전략 권한 분리** — 생산 "
-            f"`{_authority.get('production_policy_version') or LIVE_STRATEGY_POLICY['policy_version']}` · 후보 "
-            f"`{_shadow_policy.get('policy_version') or ADAPTIVE_GROWTH_POLICY['policy_version']}` "
+        _adaptive_production = bool(_authority.get("adaptive_production"))
+        _message = (
+            "🧭 **v2 생산 판단 · 승인형 전환** — 생산 "
+            f"`{_authority.get('production_policy_version') or LIVE_STRATEGY_POLICY['policy_version']}` "
             f"`{(_shadow_state or {}).get('phase', _shadow_policy.get('migration_phase'))}` · "
-            f"주문 **{'ON' if _shadow_policy.get('orders_enabled') else 'OFF'}** · "
+            f"자동 주문 **{'ON' if _shadow_policy.get('orders_enabled') else 'OFF'}** · "
             f"기준일 {_shadow_policy.get('as_of_date', '—')}\n\n"
             f"구조 준비: {'충족' if _ready.get('ready_now') else '미충족'} "
             f"({_failed_text}). 전환안: `{_transition.get('state', '미생성')}` "
             f"{_transition.get('action_count', 0)}건 · "
             f"입력 준비: {'완료' if _evidence.get('ready_for_transition_plan') else '미완료'}. "
-            "이 후보 수치는 현재 매매지시가 아닙니다."
+            "정확한 주문은 canonical plan과 사용자 승인 전에는 실행하지 않습니다."
         )
+        if _adaptive_production:
+            st.info(_message)
+        else:
+            st.error(
+                "새 전략 생산 권한을 확인하지 못했습니다. 구전략으로 자동 복귀하지 "
+                f"않습니다. {_message}"
+            )
     else:
         st.warning(
-            f"🧪 {ADAPTIVE_GROWTH_POLICY['policy_version']} M0 스냅샷이 아직 없습니다. "
-            f"생산은 {LIVE_STRATEGY_POLICY['policy_version']}로 계속 동작하며 "
-            "새 정책 주문은 비활성입니다."
+            f"{ADAPTIVE_GROWTH_POLICY['policy_version']} 정책 스냅샷이 없습니다. "
+            "현재 판단을 구전략으로 대체하지 않으며 정책 권한 복구 전까지 차단합니다."
         )
 except Exception as _shadow_exc:
     st.warning(
-        f"🧪 M0 정책 상태 조회 실패 — 생산 "
-        f"{LIVE_STRATEGY_POLICY['policy_version']} 유지: {_shadow_exc}"
+        "v2 정책 상태 조회 실패 — 구전략으로 자동 복귀하지 않고 판단을 차단합니다: "
+        f"{_shadow_exc}"
     )
 
 # ── P29-K1: 미이행 지시 빨간 배너 (읽기 전용 — 대조는 스케줄러가 수행) ──

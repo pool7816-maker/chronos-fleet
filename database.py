@@ -3185,7 +3185,7 @@ def save_smart_split_log(date_str: str, base: dict, preview: dict) -> None:
 # ──────────────────────────────────────────────
 
 def persist_strategy_shadow(snapshot: dict) -> bool:
-    """정책 스냅샷과 M0 마이그레이션 상태를 한 트랜잭션으로 기록한다.
+    """정책 스냅샷과 마이그레이션 운영 증거를 한 트랜잭션으로 기록한다.
 
     이 함수는 단계 승격이나 주문을 수행하지 않는다. 이미 별도 승인으로 설정된
     단계·연속월·승격 플래그도 일일 M0 스냅샷이 되돌리지 않는다.
@@ -3261,6 +3261,7 @@ def persist_strategy_shadow(snapshot: dict) -> bool:
             ON CONFLICT(policy_version) DO UPDATE SET
                 structure_ready=CASE
                     WHEN strategy_migration_state.phase LIKE 'M0%'
+                      OR strategy_migration_state.phase='M1_POLICY_TRANSITION_LIVE'
                     THEN excluded.structure_ready
                     ELSE strategy_migration_state.structure_ready
                 END,
@@ -3271,6 +3272,118 @@ def persist_strategy_shadow(snapshot: dict) -> bool:
             1 if readiness.get("ready_now") else 0, evidence_json, now,
         ))
     return True
+
+
+def activate_adaptive_production_transition(
+    *,
+    approved_by: str = "COMMANDER",
+) -> dict:
+    """adaptive 정책을 생산 판단 권위로 전환하되 자동 주문은 잠근다.
+
+    호출자는 :func:`maintenance_guard.prepare_maintenance_apply`로 지정 기록자·schema·
+    백업을 먼저 확인해야 한다. 이 함수는 보유구조나 모멘텀 증거를 만들지 않고 기존
+    값을 그대로 보존한다.
+    """
+    from config import ADAPTIVE_GROWTH_POLICY, LIVE_STRATEGY_POLICY
+
+    policy_version = str(ADAPTIVE_GROWTH_POLICY["policy_version"])
+    target_phase = str(ADAPTIVE_GROWTH_POLICY["migration_phase"])
+    target_mode = str(ADAPTIVE_GROWTH_POLICY["mode"])
+    now = _now_kst()
+    with db_session(write=True) as con:
+        policy_row = con.execute(
+            """
+            SELECT as_of_date, policy_json
+            FROM strategy_policy_snapshot
+            WHERE policy_version=?
+            ORDER BY as_of_date DESC LIMIT 1
+            """,
+            (policy_version,),
+        ).fetchone()
+        if not policy_row:
+            raise RuntimeError("adaptive 정책 스냅샷이 없어 생산 전환을 중단합니다.")
+        try:
+            snapshot = json.loads(policy_row[1])
+        except (TypeError, json.JSONDecodeError) as exc:
+            raise RuntimeError("최신 adaptive 정책 스냅샷 JSON이 손상되었습니다.") from exc
+        if snapshot.get("policy_version") != policy_version:
+            raise RuntimeError("최신 정책 스냅샷 버전이 adaptive 정본과 다릅니다.")
+
+        state_row = con.execute(
+            """
+            SELECT phase, evidence_json
+            FROM strategy_migration_state
+            WHERE policy_version=?
+            """,
+            (policy_version,),
+        ).fetchone()
+        if not state_row:
+            raise RuntimeError("adaptive 마이그레이션 상태가 없어 생산 전환을 중단합니다.")
+        previous_phase = str(state_row[0])
+        try:
+            evidence = json.loads(state_row[1]) if state_row[1] else {}
+        except (TypeError, json.JSONDecodeError):
+            evidence = {}
+        promotion = evidence.get("promotion_evidence")
+        if not isinstance(promotion, dict):
+            promotion = {}
+        promotion["production_transition_activation"] = {
+            "approved_by": str(approved_by),
+            "activated_at": now,
+            "previous_phase": previous_phase,
+            "phase": target_phase,
+            "mode": target_mode,
+            "orders_enabled": False,
+            "readiness_flags_modified": False,
+        }
+        evidence["promotion_evidence"] = promotion
+
+        snapshot.update({
+            "live_policy_version": LIVE_STRATEGY_POLICY["policy_version"],
+            "mode": target_mode,
+            "migration_phase": target_phase,
+            "orders_enabled": False,
+            "orders": [],
+            "source_sha256": ADAPTIVE_GROWTH_POLICY["source_sha256"],
+            "policy_authority": "PRODUCTION_TRANSITION",
+        })
+        policy_json = json.dumps(snapshot, ensure_ascii=False, sort_keys=True)
+        con.execute(
+            """
+            UPDATE strategy_policy_snapshot
+            SET live_policy_version=?, mode=?, migration_phase=?, source_sha256=?,
+                policy_json=?, created_at=?
+            WHERE as_of_date=? AND policy_version=?
+            """,
+            (
+                LIVE_STRATEGY_POLICY["policy_version"], target_mode,
+                target_phase, ADAPTIVE_GROWTH_POLICY["source_sha256"],
+                policy_json, now, policy_row[0], policy_version,
+            ),
+        )
+        con.execute(
+            """
+            UPDATE strategy_migration_state
+            SET phase=?, fully_live=0, evidence_json=?, updated_at=?
+            WHERE policy_version=?
+            """,
+            (
+                target_phase,
+                json.dumps(evidence, ensure_ascii=False, sort_keys=True),
+                now,
+                policy_version,
+            ),
+        )
+    return {
+        "activated": True,
+        "policy_version": policy_version,
+        "previous_phase": previous_phase,
+        "phase": target_phase,
+        "mode": target_mode,
+        "orders_enabled": False,
+        "as_of_date": str(policy_row[0]),
+        "activated_at": now,
+    }
 
 
 def load_latest_strategy_policy_snapshot(

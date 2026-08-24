@@ -59,7 +59,7 @@ def test_developer_context_tracks_the_current_twelve_page_navigation():
     for title in titles:
         assert title in context
     assert "한 줄 등록이 전부" not in context
-    assert "M0_DESIGN_SHADOW / REVIEW_ONLY / orders OFF" in context
+    assert "M1_POLICY_TRANSITION_LIVE / adaptive_transition_live / orders OFF" in context
 
 
 def test_handover_has_change_impact_ownership_map():

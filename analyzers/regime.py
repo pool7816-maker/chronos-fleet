@@ -3464,7 +3464,7 @@ def _judge_annex_d_4tier(layer0_active: int, layer1_active: int,
         tier = "Green"
         label = (
             "🟢 Green (평시) — "
-            f"{LIVE_STRATEGY_POLICY['display_name_kr']} 생산 브리지 정상 운용"
+            f"{LIVE_STRATEGY_POLICY['display_name_kr']} 생산 판단 정상 운용"
         )
     return {"tier": tier, "label": label,
              "layer0_active": layer0_active,

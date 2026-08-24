@@ -21,7 +21,7 @@ from datetime import date, timedelta
 
 from database import get_connection
 from strategy_registry import benchmark_specs, production_weight_map_pct
-from config import ADAPTIVE_GROWTH_POLICY, LIVE_STRATEGY_POLICY, PORTFOLIO_TICKERS
+from config import ADAPTIVE_GROWTH_POLICY, LEGACY_STRATEGY_POLICY, PORTFOLIO_TICKERS
 
 st.title("🧪 백테스트 연구실")
 
@@ -453,7 +453,7 @@ with tab1:
             )
             st.markdown(
                 f"**생산 브리지 비교 기준 "
-                f"(`{LIVE_STRATEGY_POLICY['policy_version']}`, 장기 목적지 아님):**\n\n"
+                f"(`{LEGACY_STRATEGY_POLICY['policy_version']}`, 보관된 역사 비교 기준):**\n\n"
                 f"{weight_summary}"
             )
 
@@ -742,7 +742,7 @@ with tab3:
     st.markdown("---")
 
     st.markdown(
-        f"### E. 생산 브리지 `{LIVE_STRATEGY_POLICY['policy_version']}` 비교 기준"
+        f"### E. 보관된 구전략 `{LEGACY_STRATEGY_POLICY['policy_version']}` 비교 기준"
     )
     st.caption(
         "현재 실제 생산 정책을 재현하는 기준선입니다. 장기 목적지 "

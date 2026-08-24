@@ -19,9 +19,9 @@ def _policy_snapshot():
     return {
         "as_of_date": "2026-08-01",
         "policy_version": "adaptive_growth_v2",
-        "live_policy_version": "legacy_v5",
-        "mode": "adaptive_shadow",
-        "migration_phase": "M0_DESIGN_SHADOW",
+        "live_policy_version": "adaptive_growth_v2",
+        "mode": "adaptive_transition_live",
+        "migration_phase": "M1_POLICY_TRANSITION_LIVE",
         "market_state": "Green",
         "data_quality_level": "ok",
         "bands": bands,
@@ -91,7 +91,7 @@ def test_structure_does_not_double_count_sgov_cash_equiv():
             "gear_state": "standby", "vix_weather": "cruise",
         },
         policy_snapshot=_policy_snapshot(),
-        migration_state={"phase": "M0_DESIGN_SHADOW"},
+        migration_state={"phase": "M1_POLICY_TRANSITION_LIVE"},
         portfolio_snapshot={"found": True, "date": "2026-08-01"},
         portfolio_status={"usable_for_actions": True, "status": "complete", "date": "2026-08-01"},
         include_collection_health=False,
@@ -106,7 +106,7 @@ def test_structure_does_not_double_count_sgov_cash_equiv():
     )
     assert cash_row["current_value_usd"] == 8_000.0
     assert console["execution"]["state"] == "READY"
-    assert console["strategy_horizons"]["destination"]["authority"] == "REVIEW_ONLY"
+    assert console["strategy_horizons"]["destination"]["authority"] == "PRODUCTION"
     shadow = console["strategy_horizons"]["destination"]["shadow_decision"]
     assert shadow["accounting"]["total_value_usd"] == 100_000.0
 
@@ -120,7 +120,7 @@ def test_data_blocked_is_not_red_market_state():
             "gear_state": "standby", "vix_weather": "cruise",
         },
         policy_snapshot=_policy_snapshot(),
-        migration_state={"phase": "M0_DESIGN_SHADOW"},
+        migration_state={"phase": "M1_POLICY_TRANSITION_LIVE"},
         portfolio_snapshot={"found": True, "date": "2026-08-01"},
         portfolio_status={"usable_for_actions": True, "status": "complete", "date": "2026-08-01"},
         include_collection_health=False,
@@ -139,7 +139,7 @@ def test_absent_strategic_asset_is_zero_when_accounting_is_valid():
             "gear_state": "standby", "vix_weather": "cruise",
         },
         policy_snapshot=snapshot,
-        migration_state={"phase": "M0_DESIGN_SHADOW"},
+        migration_state={"phase": "M1_POLICY_TRANSITION_LIVE"},
         portfolio_snapshot={"found": True, "date": "2026-08-01"},
         portfolio_status={"usable_for_actions": True, "status": "complete", "date": "2026-08-01"},
         include_collection_health=False,
@@ -149,7 +149,7 @@ def test_absent_strategic_asset_is_zero_when_accounting_is_valid():
     assert qqqm["status"]["code"] == "BELOW_HARD"
 
 
-def test_actual_action_keeps_legacy_authority_and_marks_candidate_conflict():
+def test_actual_action_uses_adaptive_and_keeps_legacy_only_as_archived_reference():
     snapshot = _policy_snapshot()
     console = build_operations_snapshot(
         regime={
@@ -165,13 +165,17 @@ def test_actual_action_keeps_legacy_authority_and_marks_candidate_conflict():
             }],
         },
         policy_snapshot=snapshot,
-        migration_state={"phase": "M0_DESIGN_SHADOW"},
+        migration_state={"phase": "M1_POLICY_TRANSITION_LIVE"},
         portfolio_snapshot={"found": True, "date": "2026-08-01"},
         portfolio_status={"usable_for_actions": True, "status": "complete", "date": "2026-08-01"},
         include_collection_health=False,
     )
     actual = console["strategy_horizons"]["actual"]
-    assert actual["policy_version"] == "legacy_v5"
-    assert actual["actions"][0]["execution_state"] == "NEEDS_FUNDING_SOURCE"
-    assert actual["actions"][0]["transition_alignment"]["code"] == "DIVERGENT"
-    assert console["strategy_horizons"]["conflict_count"] == 1
+    assert actual["policy_version"] == "adaptive_growth_v2"
+    assert actual["authority"] == "PRODUCTION_TRANSITION"
+    archived = console["strategy_horizons"]["legacy_reference"]
+    assert archived["policy_version"] == "legacy_v5"
+    assert archived["authority"] == "ARCHIVED_REFERENCE"
+    assert archived["actions"][0]["execution_state"] == "NEEDS_FUNDING_SOURCE"
+    assert archived["actions"][0]["transition_alignment"]["code"] == "DIVERGENT"
+    assert console["strategy_horizons"]["legacy_conflict_count"] == 1

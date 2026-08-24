@@ -19,7 +19,7 @@ def _regime():
 
 
 def _operations(*, adaptive_live=False):
-    production = "adaptive_growth_v2" if adaptive_live else "legacy_v5"
+    production = "adaptive_growth_v2"
     return {
         "source_as_of": {
             "market": "2026-08-09",
@@ -29,14 +29,20 @@ def _operations(*, adaptive_live=False):
         "authority": {
             "production_policy_version": production,
             "candidate_policy_version": "adaptive_growth_v2",
-            "phase": "FULLY_LIVE" if adaptive_live else "M0_DESIGN_SHADOW",
+            "phase": "FULLY_LIVE" if adaptive_live else "M1_POLICY_TRANSITION_LIVE",
+            "adaptive_production": True,
+            "policy_authority": (
+                "PRODUCTION_FULLY_LIVE" if adaptive_live else "PRODUCTION_TRANSITION"),
+            "execution_mode": (
+                "automatic_live" if adaptive_live else "manual_gated_transition"),
             "adaptive_live": adaptive_live,
             "orders_enabled": adaptive_live,
             "authority_checks": {"phase_fully_live": adaptive_live},
-            "failed_activation_checks": [] if adaptive_live else ["phase_fully_live"],
+            "failed_activation_checks": [],
+            "failed_fully_live_checks": [] if adaptive_live else ["phase_fully_live"],
         },
         "migration_state": {
-            "phase": "FULLY_LIVE" if adaptive_live else "M0_DESIGN_SHADOW"
+            "phase": "FULLY_LIVE" if adaptive_live else "M1_POLICY_TRANSITION_LIVE"
         },
         "market_context": {
             "market_state": "Green",
@@ -48,7 +54,7 @@ def _operations(*, adaptive_live=False):
             "actual": {"policy_version": production, "actions": []},
             "destination": {
                 "policy_version": "adaptive_growth_v2",
-                "authority": "PRODUCTION" if adaptive_live else "REVIEW_ONLY",
+                "authority": "PRODUCTION",
                 "bands": [],
             },
             "conflict_count": 1,
@@ -115,11 +121,15 @@ def test_packet_contains_two_strategy_horizons_all_tactics_and_cash():
         },
         built_at="2026-08-10T12:00:00+09:00",
     )
-    assert packet["authority"]["production"]["policy_version"] == "legacy_v5"
+    assert packet["authority"]["production"]["policy_version"] == "adaptive_growth_v2"
+    assert packet["authority"]["adaptive_production"] is True
+    assert packet["authority"]["policy_authority"] == "PRODUCTION_TRANSITION"
     assert packet["authority"]["destination"]["policy_version"] == "adaptive_growth_v2"
     assert packet["authority"]["candidate_orders_enabled"] is False
     assert packet["authority"]["destination"]["question_plan"]["orders_enabled"] is False
-    assert packet["authority"]["destination"]["question_plan"]["review_only"] is True
+    assert packet["authority"]["destination"]["question_plan"]["review_only"] is False
+    assert packet["authority"]["destination"]["question_plan"][
+        "policy_authority"] == "PRODUCTION_DIRECTION"
     assert packet["portfolio"]["cash"]["settled_available_usd"] == 224.17
     assert packet["portfolio"]["risk_budget"]["policy"]["state"] == "POLICY_DEFINED"
     assert packet["portfolio"]["user_constraints"]["execution_costs"]["commission_bps"] == 7.0
@@ -134,7 +144,7 @@ def test_packet_contains_two_strategy_horizons_all_tactics_and_cash():
     )
 
 
-def test_packet_switches_production_only_after_authority_is_live():
+def test_packet_adds_automatic_authority_only_after_fully_live():
     packet = assemble_decision_packet(
         "현재 전략은?",
         regime=_regime(),

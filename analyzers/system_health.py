@@ -160,6 +160,19 @@ def findings_from_policy(
         ))
 
     auth = authority or {}
+    if auth and not auth.get("adaptive_production"):
+        out.append(finding(
+            "adaptive_production_authority_blocked",
+            category="policy", severity="BLOCKED",
+            title="새 전략 생산 권한 확인 실패",
+            summary=str(
+                auth.get("fallback_reason")
+                or "adaptive 생산 전환 계약이 불완전합니다."
+            ),
+            impact_scope=("ALL_ACTIONS",),
+            repair_action_id="controlled_policy_check",
+            details=auth,
+        ))
     if auth.get("adaptive_live") and not auth.get("orders_enabled"):
         out.append(finding(
             "adaptive_authority_conflict", category="policy", severity="INTEGRITY",

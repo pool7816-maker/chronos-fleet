@@ -16,7 +16,7 @@ from typing import Callable, Sequence
 from database import get_connection
 
 
-APP_SCHEMA_VERSION = "v2026.08.23-Phase62"
+APP_SCHEMA_VERSION = "v2026.08.24-Phase68"
 
 # Migration 1의 동결된 baseline 계약. 미래 schema 변경은 이 값을 고치지 말고
 # 새 Migration(version=N)의 signature/apply/validate로 추가한다.
@@ -428,6 +428,65 @@ def _validate_strategy_policy(con: sqlite3.Connection) -> list[str]:
     return issues
 
 
+_STRATEGY_TRANSITION_MODE_SQL = """
+DROP INDEX IF EXISTS idx_strategy_policy_snapshot_latest;
+ALTER TABLE strategy_policy_snapshot
+    RENAME TO strategy_policy_snapshot_phase68_old;
+CREATE TABLE strategy_policy_snapshot (
+    as_of_date          TEXT NOT NULL,
+    policy_version      TEXT NOT NULL,
+    live_policy_version TEXT NOT NULL,
+    mode                TEXT NOT NULL CHECK(mode IN
+                        ('adaptive_shadow','adaptive_transition_live','adaptive_live')),
+    migration_phase     TEXT NOT NULL,
+    market_state        TEXT NOT NULL CHECK(market_state IN ('Green','Amber','Orange','Red')),
+    data_quality_level  TEXT NOT NULL,
+    source_sha256       TEXT NOT NULL,
+    policy_json         TEXT NOT NULL,
+    readiness_json      TEXT NOT NULL,
+    created_at          TEXT NOT NULL,
+    PRIMARY KEY(as_of_date, policy_version)
+);
+INSERT INTO strategy_policy_snapshot(
+    as_of_date, policy_version, live_policy_version, mode, migration_phase,
+    market_state, data_quality_level, source_sha256, policy_json,
+    readiness_json, created_at)
+SELECT as_of_date, policy_version, live_policy_version, mode, migration_phase,
+       market_state, data_quality_level, source_sha256, policy_json,
+       readiness_json, created_at
+FROM strategy_policy_snapshot_phase68_old;
+DROP TABLE strategy_policy_snapshot_phase68_old;
+CREATE INDEX idx_strategy_policy_snapshot_latest
+    ON strategy_policy_snapshot(policy_version, as_of_date DESC);
+""".strip()
+
+
+def _apply_strategy_transition_mode(con: sqlite3.Connection) -> None:
+    statement = ""
+    for line in _STRATEGY_TRANSITION_MODE_SQL.splitlines(keepends=True):
+        statement += line
+        if sqlite3.complete_statement(statement):
+            con.execute(statement)
+            statement = ""
+    if statement.strip():
+        raise SchemaMigrationError("incomplete strategy_transition_mode migration SQL")
+
+
+def _validate_strategy_transition_mode(con: sqlite3.Connection) -> list[str]:
+    row = con.execute(
+        "SELECT sql FROM sqlite_master WHERE type='table' "
+        "AND name='strategy_policy_snapshot'"
+    ).fetchone()
+    if not row:
+        return ["missing table: strategy_policy_snapshot"]
+    sql = str(row[0] or "")
+    issues = []
+    if "adaptive_transition_live" not in sql:
+        issues.append("strategy_policy_snapshot mode missing adaptive_transition_live")
+    issues.extend(_validate_strategy_policy(con))
+    return issues
+
+
 def _validate_current_contract(con: sqlite3.Connection) -> list[str]:
     issues = []
     objects = {
@@ -502,6 +561,13 @@ MIGRATIONS = (
         signature=_SATELLITE_METADATA_SQL,
         apply=_apply_satellite_metadata,
         validate=_validate_satellite_metadata,
+    ),
+    Migration(
+        version=6,
+        name="adaptive_transition_mode",
+        signature=_STRATEGY_TRANSITION_MODE_SQL,
+        apply=_apply_strategy_transition_mode,
+        validate=_validate_strategy_transition_mode,
     ),
 )
 EXPECTED_SCHEMA_VERSION = MIGRATIONS[-1].version

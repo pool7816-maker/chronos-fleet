@@ -161,19 +161,23 @@ def render_authority_strip(snapshot: Mapping) -> None:
     migration = snapshot.get("migration_state") or {}
     execution = snapshot.get("execution") or {}
     production = escape(policy_label(authority.get("production_policy_version")))
-    candidate = escape(policy_label(authority.get("candidate_policy_version")))
+    archived = escape(policy_label(authority.get("archived_policy_version")))
     phase = escape(phase_label(migration.get("phase") or authority.get("phase")))
     exec_state = escape(execution_label(execution.get("state")))
-    order_text = "켜짐" if authority.get("orders_enabled") else "꺼짐"
-    order_label = "실제 주문" if authority.get("adaptive_live") else "후보 주문"
+    if authority.get("adaptive_live") and authority.get("orders_enabled"):
+        execution_text = "자동 주문 허용"
+    elif authority.get("adaptive_production"):
+        execution_text = "정본 계산·사용자 승인"
+    else:
+        execution_text = "정책 권한 차단"
     st.markdown(
         f"""
         <div class="chronos-strip">
           <span class="chronos-badge">실제 운용 · {production}</span>
-          <span class="chronos-badge">전환 후보 · {candidate}</span>
+          <span class="chronos-badge">구전략 · {archived} 보관</span>
           <span class="chronos-badge">단계 · {phase}</span>
           <span class="chronos-badge">판단 데이터 · {exec_state}</span>
-          <span class="chronos-badge">{order_label} · {order_text}</span>
+          <span class="chronos-badge">집행 · {execution_text}</span>
         </div>
         """,
         unsafe_allow_html=True,

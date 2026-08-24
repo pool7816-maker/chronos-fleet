@@ -112,7 +112,12 @@ def build_live_cash_accounting_view() -> dict:
     }
 
 
-def overlay_cash_on_policy_snapshot(snapshot: dict, view: dict | None = None) -> dict:
+def overlay_cash_on_policy_snapshot(
+    snapshot: dict,
+    view: dict | None = None,
+    *,
+    user_constraints: dict | None = None,
+) -> dict:
     """저장된 정책의 시장 상태는 유지하고 현금 회계·비중·전환안만 최신화한다."""
     snapshot = deepcopy(snapshot)
     view = view or build_live_cash_accounting_view()
@@ -149,7 +154,12 @@ def overlay_cash_on_policy_snapshot(snapshot: dict, view: dict | None = None) ->
         "cash_reconciliation": status,
     }
     snapshot["structure_readiness"] = readiness
-    snapshot["transition_plan"] = build_structure_transition_plan(snapshot)
+    if user_constraints is None:
+        from analyzers.user_constraints import load_effective_user_constraints
+
+        user_constraints = load_effective_user_constraints()
+    snapshot["transition_plan"] = build_structure_transition_plan(
+        snapshot, user_constraints=user_constraints)
     return snapshot
 
 

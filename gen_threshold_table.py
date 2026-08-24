@@ -21,6 +21,7 @@ import config
 
 _PRODUCTION_VERSION = str(config.LIVE_STRATEGY_POLICY["policy_version"])
 _DESTINATION_VERSION = str(config.ADAPTIVE_GROWTH_POLICY["policy_version"])
+_ARCHIVED_VERSION = str(config.LEGACY_STRATEGY_POLICY["policy_version"])
 
 
 # 생성 대상 레지스트리 — (섹션 제목, config 상수명, 한줄 설명)
@@ -108,10 +109,10 @@ REGISTRY = [
      "None은 사령관 미결값 — 코드가 임의 보충하지 않음"),
     ("룰 재심사 관문 (Phase 35)",           "RULE_REVIEW_POLICY",
      "90관측+측정 5건 전 유지·강등·폐기 심사 금지"),
-    (f"{_DESTINATION_VERSION} (Phase 57 M0)", "ADAPTIVE_GROWTH_POLICY",
-     f"그림자 정책 후보 — {_PRODUCTION_VERSION} 생산 유지, 주문 권한 없음"),
+    (f"{_DESTINATION_VERSION} 생산 정책", "ADAPTIVE_GROWTH_POLICY",
+     "현재 생산 판단 권위 — 승인형 전환 실운용, 자동 주문 권한 없음"),
     ("adaptive 실행 엔진 잠금 (Phase 49)",  "ADAPTIVE_RUNTIME_POLICY",
-     "결정론적 그림자 계산 ON, live 주문 OFF, adaptive 선택 시 legacy 폴백 금지"),
+     "생산 판단 ON, canonical 승인형 계산 ON, 자동 주문 OFF, legacy 폴백 금지"),
     ("브로커 현금 대사 (Phase 45)",         "CASH_RECONCILIATION_POLICY",
      "가격 스냅샷과 현금 사건을 분리하는 사건 기반 유효성"),
     ("비히클 생존 예외 (Phase 35)",         "VEHICLE_SURVIVAL_POLICY",
@@ -171,11 +172,10 @@ def build_markdown() -> str:
         "이 표가 맞다.",
         "> 적응형 지표(SKEW/TNX/UMCSENT 등 BUFFER 계열)는 런타임 롤링 3년 "
         "분위수가 기본 임계를 덮어쓴다 (§39 — 여기 값은 base).",
-        f"> **권한 범위:** 이 표에는 현재 생산 브리지 `{_PRODUCTION_VERSION}`와 "
-        f"장기 목적지 `{_DESTINATION_VERSION}`의 설정이 함께 있다. "
-        "`PORTFOLIO_TICKERS`와 기존 전술 "
-        "섹션은 생산/관측 근거이고, `ADAPTIVE_GROWTH_POLICY`는 목적지 검토 근거다. "
-        "어느 숫자도 정책 권한·DecisionPacket 없이 현재 주문으로 해석하지 않는다.",
+        f"> **권한 범위:** 현재 생산 판단과 목표 구조는 `{_PRODUCTION_VERSION}`다. "
+        f"`PORTFOLIO_TICKERS`는 보관된 `{_ARCHIVED_VERSION}` 역사 replay 표이며 "
+        "현재 주문 권한이 없다. 어느 숫자도 정책 권한·DecisionPacket·canonical "
+        "plan·사용자 승인 없이 정수 주문으로 해석하지 않는다.",
         "",
     ]
     for title, name, desc in REGISTRY:
@@ -198,10 +198,10 @@ def build_markdown() -> str:
     # v2026.07.12: QLD '각 상황별 상한' 질문(AI 참모)이 임계표 공백 적발 —
     # 평시 max(Let Run 상한)·모래시계 캡·인플레 특수 캡·생존선을 표로 박제.
     out.append(
-        "## 생산 브리지 자산별 밴드·특수 캡 — `PORTFOLIO_TICKERS` "
-        f"(`{_PRODUCTION_VERSION}`)"
+        "## 보관된 구전략 자산별 밴드·특수 캡 — `PORTFOLIO_TICKERS` "
+        f"(`{_ARCHIVED_VERSION}`)"
     )
-    out.append("*현재 생산 정책 전용. weight=목표 / min·max=평시 밴드 / survival=§0 절대 생존선 / "
+    out.append("*역사 replay·회귀 감사 전용이며 현재 생산·주문 권한 없음. weight=과거 목표 / min·max=과거 평시 밴드 / survival=§0 절대 생존선 / "
                "특수 캡(모래시계·인플레)은 해당 룰 활성 시 max 를 대체*")
     out.append("")
     out.append("| 티커 | 목표 | min | max | 모래시계 max | 인플레 6-a | 인플레 6-b | 생존선 |")

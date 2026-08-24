@@ -1,17 +1,21 @@
 # 크로노스 투자 방법론 다이제스트 — AI 컨텍스트용
 
-> 목적지 정책: `adaptive_growth_v2`
+> 현재 생산 판단 정책: `adaptive_growth_v2`
 >
 > 상세 정본: `docs/INVESTMENT_METHODOLOGY_ADAPTIVE_GROWTH_V2.md`
 > 수치 정본: `config.py`, `docs/THRESHOLDS.md`
 
 ## 권한
 
-현재 생산은 `legacy_v5`, 목적지는 `adaptive_growth_v2`, 단계는
-`M0_DESIGN_SHADOW`, 후보 주문은 OFF다. 실제 질문의 최신 전략 권한이
-`adaptive_live=true`, `orders_enabled=true`를 포함해 모든 관문을 통과하기 전에는
-목적지 수치를 주문으로 승격하지 않는다. 현재 실제 판단, 목적지 전환 방향,
-둘의 충돌을 분리한다.
+현재 유일한 생산 판단은 `adaptive_growth_v2`, 단계는
+`M1_POLICY_TRANSITION_LIVE`, 모드는 `adaptive_transition_live`다. v2 상태 목표·밴드·
+전술과 구조 전환 방향을 현재 운용 판단으로 사용한다. `legacy_v5`는 역사 replay·회귀
+감사에만 남고 현재 판단이나 fallback 권한이 없다.
+
+생산 판단과 자동 주문 권한은 분리한다. `orders_enabled=false`이므로 자동 주문과 모델
+자체 산술은 금지한다. 정확한 수량은 최신 데이터·보유·가격·환율, 선택한 자금 출처와
+결제현금, 비용·세금, canonical `plan_id/hash`, 사용자 승인을 모두 통과한 계산만
+설명한다. 정책 권한이 불명확하면 구전략으로 복귀하지 않고 판단을 차단한다.
 
 ## 목적
 
@@ -130,7 +134,7 @@ FIFO가 불완전하면 수량은 가능해도 수익 여부·평단·세금을 
 
 ## 검증과 AI 응답
 
-QQQ·SPY·NTSX·RPAR 및 생산 전략과 전체·롤링 기간의 CAGR, MDD, 회복기간,
+QQQ·SPY·NTSX·RPAR 및 보관된 구전략과 전체·롤링 기간의 CAGR, MDD, 회복기간,
 변동성, 적립식 성과, 비용·세금·whipsaw를 비교한다. 짧은 ETF는 프록시와 실제
 ETF 구간을 분리한다. 정적 프록시는 승격 증거가 아니다.
 

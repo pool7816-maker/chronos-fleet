@@ -72,7 +72,7 @@ def render_sidebar_health() -> None:
     )
     authority = snap.get("authority") or {}
     st.sidebar.caption(
-        "실제 집행: "
+        "생산 판단: "
         + policy_label(authority.get("production_policy_version") or "확인 불가")
     )
     st.sidebar.caption("시장 전술 발동과 시스템 고장은 별도 상태입니다.")

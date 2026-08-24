@@ -1,6 +1,7 @@
-"""Phase 57 adaptive_growth_v2 M0 정책 계약."""
+"""adaptive_growth_v2 생산 판단·승인형 실행 계약."""
 
 from datetime import date
+import json
 
 import pytest
 
@@ -23,6 +24,7 @@ from analyzers.strategy_transition import (
     strategy_authority_context,
 )
 from database import (
+    activate_adaptive_production_transition,
     get_trade_revision,
     load_authoritative_portfolio_snapshot,
     load_cash_ledger_evidence,
@@ -213,8 +215,8 @@ def test_red_cash_target_is_preposition_not_order_or_hard_floor():
     assert snap["bands"]["CASH_EQUIV"]["preposition_only"] is True
     assert snap["orders_enabled"] is False
     assert snap["orders"] == []
-    assert snap["mode"] == "adaptive_shadow"
-    assert snap["live_policy_version"] == "legacy_v5"
+    assert snap["mode"] == "adaptive_transition_live"
+    assert snap["live_policy_version"] == "adaptive_growth_v2"
     assert "cash_equiv_target_met" in snap["structure_readiness"]["failed_checks"]
 
 
@@ -339,23 +341,37 @@ def test_structure_draft_does_not_spend_settled_cash_without_user_choice():
     assert funding["available_pre_cost_usd"] == funding["review_sell_proceeds_usd"]
 
 
-def test_strategy_authority_fails_closed_until_every_live_flag_matches():
+def test_strategy_authority_separates_production_transition_from_automatic_orders():
     snap = build_shadow_policy_snapshot(
         as_of_date="2026-08-01", market_state="Green")
-    almost = {
-        "phase": "FULLY_LIVE", "structure_ready": 1, "momentum_ready": 1,
-        "execution_ready": 1, "fully_live": 1,
-    }
-    authority = resolve_strategy_authority(snap, almost)
-    assert authority["production_policy_version"] == "legacy_v5"
+    blocked = resolve_strategy_authority(
+        snap, {"phase": "M0_DESIGN_SHADOW"})
+    assert blocked["production_policy_version"] == "adaptive_growth_v2"
+    assert blocked["adaptive_production"] is False
+    assert blocked["policy_authority"] == "BLOCKED_POLICY_AUTHORITY"
+    assert "phase_transition_activated" in blocked["failed_activation_checks"]
+
+    authority = resolve_strategy_authority(
+        snap, {"phase": "M1_POLICY_TRANSITION_LIVE"})
+    assert authority["production_policy_version"] == "adaptive_growth_v2"
+    assert authority["archived_policy_version"] == "legacy_v5"
+    assert authority["adaptive_production"] is True
+    assert authority["policy_authority"] == "PRODUCTION_TRANSITION"
     assert authority["adaptive_live"] is False
-    assert "snapshot_adaptive_live" in authority["failed_activation_checks"]
+    assert authority["orders_enabled"] is False
+    assert authority["manual_gated_execution_enabled"] is True
 
     live_snap = dict(snap, mode="adaptive_live", orders_enabled=True)
-    live = resolve_strategy_authority(live_snap, almost)
+    live = resolve_strategy_authority(live_snap, {
+        "phase": "FULLY_LIVE", "structure_ready": 1, "momentum_ready": 1,
+        "execution_ready": 1, "fully_live": 1,
+    })
     assert live["production_policy_version"] == "adaptive_growth_v2"
-    assert live["adaptive_live"] is True
-    assert "생산=adaptive_growth_v2" in strategy_authority_context(live_snap, almost)
+    # 코드의 자동 주문 실행 잠금은 별도 증거 작업 전까지 닫혀 있다.
+    assert live["adaptive_live"] is False
+    assert "runtime_live_execution_enabled" in live["failed_fully_live_checks"]
+    assert "생산=adaptive_growth_v2" in strategy_authority_context(
+        snap, {"phase": "M1_POLICY_TRANSITION_LIVE"})
 
 
 def test_missing_market_state_fails_instead_of_guessing_green():
@@ -381,10 +397,61 @@ def test_shadow_snapshot_and_m0_state_persist_atomically(temp_db):
     state = load_strategy_migration_state()
     assert loaded["policy_version"] == "adaptive_growth_v2"
     assert loaded["orders_enabled"] is False
-    assert state["phase"] == "M0_DESIGN_SHADOW"
+    assert state["phase"] == "M1_POLICY_TRANSITION_LIVE"
     assert state["momentum_ready"] == 0
     assert state["execution_ready"] == 0
     assert state["fully_live"] == 0
+
+
+def test_activation_promotes_direction_without_faking_readiness_or_orders(temp_db):
+    snap = build_shadow_policy_snapshot(
+        as_of_date="2026-08-01", market_state="Green")
+    persist_strategy_shadow(snap)
+    with temp_db.conn() as con:
+        stored = dict(snap)
+        stored.update({
+            "live_policy_version": "legacy_v5",
+            "mode": "adaptive_shadow",
+            "migration_phase": "M0_DESIGN_SHADOW",
+            "orders_enabled": False,
+        })
+        con.execute(
+            """
+            UPDATE strategy_policy_snapshot
+            SET live_policy_version='legacy_v5', mode='adaptive_shadow',
+                migration_phase='M0_DESIGN_SHADOW', policy_json=?
+            WHERE policy_version='adaptive_growth_v2'
+            """,
+            (json.dumps(stored, ensure_ascii=False, sort_keys=True),),
+        )
+        con.execute(
+            """
+            UPDATE strategy_migration_state
+            SET phase='M0_DESIGN_SHADOW', structure_ready=0,
+                momentum_ready=0, execution_ready=0, fully_live=0
+            WHERE policy_version='adaptive_growth_v2'
+            """
+        )
+
+    result = activate_adaptive_production_transition(approved_by="TEST_COMMANDER")
+    assert result["activated"] is True
+    assert result["phase"] == "M1_POLICY_TRANSITION_LIVE"
+    assert result["orders_enabled"] is False
+
+    loaded = load_latest_strategy_policy_snapshot()
+    state = load_strategy_migration_state()
+    assert loaded["live_policy_version"] == "adaptive_growth_v2"
+    assert loaded["mode"] == "adaptive_transition_live"
+    assert loaded["orders_enabled"] is False
+    assert state["phase"] == "M1_POLICY_TRANSITION_LIVE"
+    assert state["structure_ready"] == 0
+    assert state["momentum_ready"] == 0
+    assert state["execution_ready"] == 0
+    assert state["fully_live"] == 0
+    activation = state["evidence"]["promotion_evidence"][
+        "production_transition_activation"]
+    assert activation["approved_by"] == "TEST_COMMANDER"
+    assert activation["readiness_flags_modified"] is False
 
 
 def test_daily_shadow_write_preserves_separately_approved_migration_state(temp_db):
@@ -578,6 +645,6 @@ def test_health_reports_shadow_lock_and_readiness_without_crashing(temp_db, caps
     assert delta["FAIL"] == 0
     assert delta["OK"] >= 3
     assert delta["WARN"] == 2
-    assert "adaptive_growth_v2 그림자 주문 OFF" in output
+    assert "생산 판단 adaptive_growth_v2 / 승인형 전환 실운용 / 자동 주문 OFF" in output
     assert "STRUCTURE_READY 미충족" in output
-    assert "M0 구조 갭 초안 입력 미충족" in output
+    assert "구조 전환 방향 입력 미충족" in output

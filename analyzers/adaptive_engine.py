@@ -1,9 +1,7 @@
-"""``adaptive_growth_v2``의 결정론적 그림자 실행 엔진.
+"""``adaptive_growth_v2``의 결정론적 정책·전환 실행 엔진.
 
-현재 생산 ``legacy_v5`` 행동을 변경하지 않는다. 신전략의 밴드·신규자금·
-Hard Cap 매도금·위성·MDD 전술을 같은 스냅샷에서 계산해 replay와 ASK에 제공한다.
-실제 주문 권한은 :data:`config.ADAPTIVE_RUNTIME_POLICY`의 별도 잠금과 Phase 40
-권한을 모두 통과하기 전까지 없다.
+신전략의 밴드·신규자금·Hard Cap 매도금·위성·MDD 전술을 같은 스냅샷에서 계산해
+화면과 ASK에 제공한다. 생산 판단 권위와 자동 주문 권한은 별도다.
 """
 
 from __future__ import annotations
@@ -43,8 +41,8 @@ def _number(value: Any, default: float = 0.0) -> float:
 def adaptive_runtime_contract(authority: Mapping | None = None) -> dict:
     """정책 플래그와 실행 엔진 권한을 분리한다.
 
-    adaptive가 생산 정책으로 선택됐는데 live 엔진 잠금이 닫혀 있으면 legacy로
-    조용히 폴백하지 않고 ``BLOCKED_POLICY_ENGINE``으로 닫는다.
+    전환 실운용은 자동 주문 엔진을 열지 않고도 생산 판단을 허용한다. 정책 전환
+    계약이 불완전하면 legacy로 폴백하지 않고 ``BLOCKED_POLICY_ENGINE``으로 닫는다.
     """
     auth = dict(authority or {})
     selected = str(
@@ -52,23 +50,29 @@ def adaptive_runtime_contract(authority: Mapping | None = None) -> dict:
         or LIVE_STRATEGY_POLICY["policy_version"]
     )
     adaptive_selected = selected == ADAPTIVE_GROWTH_POLICY["policy_version"]
+    production_ready = bool(auth.get("adaptive_production"))
+    transition_enabled = bool(
+        ADAPTIVE_RUNTIME_POLICY["production_transition_enabled"])
     live_enabled = bool(ADAPTIVE_RUNTIME_POLICY["live_execution_enabled"])
-    if adaptive_selected and not live_enabled:
+    if adaptive_selected and not production_ready:
         state = "BLOCKED_POLICY_ENGINE"
-        reason = "adaptive 생산 플래그가 켜졌지만 live 실행 엔진 승격 잠금이 닫혀 있음"
-    elif adaptive_selected:
+        reason = "adaptive 생산 전환 계약이 불완전하며 legacy 폴백은 금지됨"
+    elif adaptive_selected and auth.get("adaptive_live") and live_enabled:
         state = "ADAPTIVE_LIVE_READY"
         reason = "adaptive 권한과 live 실행 엔진 잠금이 모두 열림"
+    elif adaptive_selected and transition_enabled:
+        state = "ADAPTIVE_TRANSITION_READY"
+        reason = "adaptive가 생산 판단 권위이며 주문은 canonical plan·사용자 승인형"
     else:
-        state = "LEGACY_PRODUCTION"
-        reason = (
-            f"{LIVE_STRATEGY_POLICY['policy_version']}가 현재 생산 정책이며 "
-            "목적지 정책은 그림자 계산만 수행"
-        )
+        state = "BLOCKED_POLICY_ENGINE"
+        reason = "지원하지 않는 생산 정책 또는 전환 실행 잠금 상태"
     return {
         "state": state,
         "selected_policy_version": selected,
         "shadow_engine_enabled": bool(ADAPTIVE_RUNTIME_POLICY["shadow_engine_enabled"]),
+        "production_transition_enabled": transition_enabled,
+        "manual_gated_execution_enabled": bool(
+            ADAPTIVE_RUNTIME_POLICY["manual_gated_execution_enabled"]),
         "live_execution_enabled": live_enabled,
         "legacy_fallback_allowed": bool(
             ADAPTIVE_RUNTIME_POLICY["legacy_fallback_when_selected"]),
@@ -1176,15 +1180,19 @@ def build_adaptive_shadow_decision(
     blocked_buy_tickers: Sequence[str] | None = None,
     contribution_park_fraction: float = 0.0,
 ) -> dict:
-    """화면·DecisionPacket용 신전략 그림자 결론을 한 번에 만든다."""
+    """화면·DecisionPacket용 신전략 생산 판단을 한 번에 만든다."""
     weights, total, issues = _weights(
         market_values_usd, cash_equiv_value_usd=cash_equiv_value_usd)
     runtime = adaptive_runtime_contract(authority)
     return {
-        "schema_version": "adaptive_shadow_decision.v1",
+        "schema_version": "adaptive_policy_decision.v2",
         "policy_version": ADAPTIVE_GROWTH_POLICY["policy_version"],
         "runtime": runtime,
-        "review_only": True,
+        "review_only": not bool((authority or {}).get("adaptive_production")),
+        "policy_authority": (
+            "PRODUCTION" if (authority or {}).get("adaptive_production")
+            else "BLOCKED_POLICY_AUTHORITY"
+        ),
         "orders_enabled": False,
         "accounting": {"valid": not issues, "total_value_usd": total,
                        "weights_pct": weights, "issues": issues},

@@ -31,11 +31,12 @@ def test_policy_and_phase_labels_come_from_registry(monkeypatch):
 
 
 def test_ticker_sets_and_weights_follow_policy_changes(monkeypatch):
-    production = [dict(item) for item in registry.PORTFOLIO_TICKERS]
-    production.append({
-        "ticker": "NEWCORE", "weight": 0.03, "label_kr": "새 코어",
-    })
-    monkeypatch.setattr(registry, "PORTFOLIO_TICKERS", production)
+    production = deepcopy(registry.ADAPTIVE_GROWTH_POLICY)
+    production["permanent_core"]["NEWCORE"] = {
+        "target": 0.03, "soft_min": 0.01, "soft_max": 0.04,
+        "hard_floor": 0.0, "hard_cap": 0.05,
+    }
+    monkeypatch.setattr(registry, "ADAPTIVE_GROWTH_POLICY", production)
     assert registry.production_weight_map_pct()["NEWCORE"] == 3
     assert "NEWCORE" in registry.decision_context_tickers()
 

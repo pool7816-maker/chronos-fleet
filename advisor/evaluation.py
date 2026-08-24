@@ -113,6 +113,7 @@ def build_deterministic_facts(packet: Mapping[str, Any]) -> dict:
         "destination_policy": (authority.get("destination") or {}).get("policy_version"),
         "destination_authority": (authority.get("destination") or {}).get("authority"),
         "migration_phase": authority.get("migration_phase"),
+        "adaptive_production": bool(authority.get("adaptive_production")),
         "adaptive_live": bool(authority.get("adaptive_live")),
         "candidate_orders_enabled": bool(authority.get("candidate_orders_enabled")),
         "data_quality_level": (packet.get("data_quality") or {}).get("level"),

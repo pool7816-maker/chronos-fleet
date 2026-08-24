@@ -54,18 +54,22 @@
 - 예외는 `input-governance: allow-free-text`와 사유를 명시하고
   `tests/test_input_governance.py` 전 앱 정적 감사를 통과해야 한다.
 
-## Phase 65 현재 권한·AI 프롬프트 계약 ⭐
+## Phase 68 현재 권한·AI 프롬프트 계약 ⭐
 
 - AI 프롬프트에 전략 비중·밴드·전술 숫자를 복제하지 않는다. 실행 사실은 질문 시점
   `DecisionPacket`, 설명용 공급자 투영은 `DecisionBrief`, 수치 문서는 자동 생성
   `THRESHOLDS.md`가 담당한다.
 - ASK·AI 정밀 분석·투자일지 회고는 `advisor/prompt_policy.py`의 공통 권한 계약을
-  사용한다. 생산 `legacy_v5`와 목적지 `adaptive_growth_v2`를 섞지 않는다.
+  사용한다. 현재 유일한 생산 판단은 `adaptive_growth_v2`다. `legacy_v5`는 역사
+  replay·회귀 감사용이며 현재 방향이나 주문 근거로 섞지 않는다.
 - 모델 자체 주문 산술은 금지한다. 정확한 수량·비용·사후 비중은 plan ID/hash가
   검증된 canonical plan만 설명한다. 패킷 생성 실패와 stale 입력은 정상으로 표시하지
   않는다.
-- 구전략 구현은 생산 브리지·역사 재현에 필요한 동안 보존하되, 화면과 문서에서
-  장기 목적지 또는 최종 전략으로 표기하지 않는다.
+- 생산 판단과 주문 권한을 분리한다. `M1_POLICY_TRANSITION_LIVE`에서는 v2 방향과
+  밴드가 현재 권위지만 자동 주문은 OFF다. 정확한 주문은 최신 데이터와 canonical
+  plan ID/hash, 자금 출처·결제·비용·세금·사용자 승인을 모두 통과해야 한다.
+- 구전략 구현은 역사 재현에 필요한 동안 보존하되 현재 생산, 목적지 또는 fallback으로
+  표기·사용하지 않는다. v2 권한 계약이 깨지면 구전략으로 복귀하지 않고 차단한다.
 
 ## Phase 66 동적 정책 배선 계약 ⭐
 
@@ -89,6 +93,17 @@
 - 전략·전술 화면의 전환 표는 `STRUCTURE_GAP_DRAFT`이며, 정확한 수량과 재원 선택은
   canonical `M1_TRANSITION` 계산기만 만든다.
 - 상세 계약은 `docs/PHASE67_CASH_RECONCILIATION_EXECUTION_BOUNDARY.md`를 따른다.
+
+## Phase 68 adaptive v2 생산 판단 전환 ⭐
+
+- `adaptive_growth_v2`가 현재 상태·밴드·전술·구조 전환 방향의 유일한 생산 권위다.
+  `legacy_v5`는 역사 replay·회귀 감사에만 사용하며 현재 fallback이 아니다.
+- 현재 단계는 `M1_POLICY_TRANSITION_LIVE`, 자동 주문은 OFF다. 보유구조 미정렬은
+  숨기지 않고 v2 전환 과제로 표시한다.
+- 정확한 주문은 최신 DecisionPacket과 canonical plan ID/hash, 선택한 자금 출처,
+  결제 증거, 비용·세금, 사용자 승인을 모두 통과해야 한다. FULLY_LIVE 플래그를
+  임의로 채우지 않는다.
+- 상세 계약은 `docs/PHASE68_ADAPTIVE_PRODUCTION_TRANSITION.md`를 따른다.
 
 ## Phase 33·34 연구 증거 계약 ⭐
 
@@ -341,14 +356,15 @@ docs(v2026.08.02): 인수인계 연속성 색인과 복구 봉인 추가
 코어 또는 상태 가변부의 정식 편입·교체는 한 줄짜리 티커 등록이 아니다. 반드시
 다음을 함께 검토한다.
 
-1. `legacy_v5` 실제 생산과 `adaptive_growth_v2` 장기 목적지 중 어느 정책을 바꾸는지
+1. `adaptive_growth_v2` 현재 생산 정책을 바꾸는지, 보관된 `legacy_v5` 역사 비교만
+   바꾸는지
 2. 정책 버전, 목표·soft/hard 밴드, 합계와 상하한
 3. 역할 분류(영구/가변/위성/구체제)와 전환 단계
 4. 전략·포트폴리오 UI, ASK, 집행 가능성, 정책 스냅샷 소비처
 5. replay·회귀 검사와 사용자 승인
 
-새 목적지 정책은 현재 `M0_DESIGN_SHADOW / REVIEW_ONLY / orders OFF`다. 코드에
-등록됐다는 이유만으로 실제 주문 권한을 주지 않는다.
+현재 정책은 `M1_POLICY_TRANSITION_LIVE / adaptive_transition_live / orders OFF`다.
+v2가 현재 판단 권한을 가지지만 코드 등록만으로 자동 주문 권한을 주지 않는다.
 
 ## DB 계약과 역사
 

@@ -11,6 +11,8 @@ from typing import Mapping
 
 from config import (
     ADAPTIVE_GROWTH_POLICY,
+    ADAPTIVE_RUNTIME_POLICY,
+    LEGACY_STRATEGY_POLICY,
     LIVE_STRATEGY_POLICY,
     STRATEGY_MIGRATION_POLICY,
 )
@@ -320,14 +322,40 @@ def resolve_strategy_authority(
     snapshot: Mapping | None,
     migration_state: Mapping | None,
 ) -> dict:
-    """ASK/화면이 사용할 단일 생산 정책 권한을 fail-closed로 결정한다."""
+    """ASK/화면이 사용할 생산 판단 권한과 주문 권한을 분리해 결정한다."""
     snap = snapshot or {}
     state = migration_state or {}
     phase = canonical_migration_phase(
         state.get("phase") or snap.get("migration_phase")
     )
     fully_live_phase = str(STRATEGY_MIGRATION_POLICY["fully_live_phase"])
-    adaptive_checks = {
+    transition_phase = str(
+        STRATEGY_MIGRATION_POLICY["production_transition_phase"])
+    try:
+        transition_activated = (
+            PHASE_SEQUENCE.index(phase) >= PHASE_SEQUENCE.index(transition_phase)
+        )
+    except ValueError:
+        transition_activated = False
+    production_checks = {
+        "configured_production_policy_match": (
+            LIVE_STRATEGY_POLICY["policy_version"]
+            == ADAPTIVE_GROWTH_POLICY["policy_version"]
+        ),
+        "phase_transition_activated": transition_activated,
+        "snapshot_transition_mode": snap.get("mode") in {
+            "adaptive_transition_live", "adaptive_live",
+        },
+        "policy_version_match": (
+            snap.get("policy_version")
+            == ADAPTIVE_GROWTH_POLICY["policy_version"]
+        ),
+        "runtime_transition_enabled": bool(
+            ADAPTIVE_RUNTIME_POLICY["production_transition_enabled"]),
+    }
+    adaptive_production = all(production_checks.values())
+    fully_live_checks = {
+        "adaptive_production": adaptive_production,
         "phase_fully_live": phase == fully_live_phase,
         "structure_ready": bool(state.get("structure_ready")),
         "momentum_ready": bool(state.get("momentum_ready")),
@@ -335,23 +363,42 @@ def resolve_strategy_authority(
         "fully_live_flag": bool(state.get("fully_live")),
         "snapshot_adaptive_live": snap.get("mode") == "adaptive_live",
         "snapshot_orders_enabled": snap.get("orders_enabled") is True,
-        "policy_version_match": snap.get("policy_version") == ADAPTIVE_GROWTH_POLICY["policy_version"],
+        "runtime_live_execution_enabled": bool(
+            ADAPTIVE_RUNTIME_POLICY["live_execution_enabled"]),
     }
-    adaptive_live = all(adaptive_checks.values())
+    adaptive_live = all(fully_live_checks.values())
     return {
-        "production_policy_version": (
-            ADAPTIVE_GROWTH_POLICY["policy_version"]
-            if adaptive_live else LIVE_STRATEGY_POLICY["policy_version"]
-        ),
+        "production_policy_version": LIVE_STRATEGY_POLICY["policy_version"],
         "candidate_policy_version": ADAPTIVE_GROWTH_POLICY["policy_version"],
+        "archived_policy_version": LEGACY_STRATEGY_POLICY["policy_version"],
         "phase": phase,
+        "adaptive_production": adaptive_production,
+        "policy_authority": (
+            "PRODUCTION_FULLY_LIVE" if adaptive_live
+            else "PRODUCTION_TRANSITION" if adaptive_production
+            else "BLOCKED_POLICY_AUTHORITY"
+        ),
+        "execution_mode": (
+            "AUTOMATIC_ENABLED" if adaptive_live else "MANUAL_GATED"
+        ),
         "adaptive_live": adaptive_live,
         "orders_enabled": adaptive_live,
-        "authority_checks": adaptive_checks,
+        "manual_gated_execution_enabled": bool(
+            adaptive_production
+            and ADAPTIVE_RUNTIME_POLICY["manual_gated_execution_enabled"]
+        ),
+        "authority_checks": production_checks,
         "failed_activation_checks": [
-            name for name, passed in adaptive_checks.items() if not passed
+            name for name, passed in production_checks.items() if not passed
         ],
-        "fallback_reason": None if adaptive_live else "adaptive activation contract incomplete",
+        "fully_live_checks": fully_live_checks,
+        "failed_fully_live_checks": [
+            name for name, passed in fully_live_checks.items() if not passed
+        ],
+        "fallback_reason": (
+            None if adaptive_production
+            else "adaptive production transition contract incomplete; legacy fallback forbidden"
+        ),
     }
 
 
@@ -362,10 +409,11 @@ def strategy_authority_context(snapshot: Mapping | None, migration_state: Mappin
     return (
         f"생산={authority['production_policy_version']} | "
         f"후보={authority['candidate_policy_version']} | phase={authority['phase']} | "
+        f"policy_authority={authority['policy_authority']} | "
         f"adaptive_live={authority['adaptive_live']} | "
         f"orders_enabled={authority['orders_enabled']} | "
         f"전환안={plan.get('state')}({plan.get('action_count', 0)}건) | "
         f"자금={((plan.get('funding') or {}).get('state'))} "
         f"부족=${float((plan.get('funding') or {}).get('cash_shortfall_pre_cost_usd') or 0):,.2f} | "
-        "표시된 생산 정책만 실제 주문 판단에 사용"
+        "생산 정책 판단만 사용하며 정수 주문은 canonical plan과 사용자 승인을 별도 확인"
     )
