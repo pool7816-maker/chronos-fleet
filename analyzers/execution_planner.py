@@ -726,6 +726,14 @@ def plan_paired_rebalance(
             "after_pct": round(bucket_after, 4),
             "satellite_before_pct": satellite_before["total_weight_pct"],
             "satellite_after_pct": satellite_after["total_weight_pct"],
+            "satellite_theme_evidence_before": satellite_before["theme_evidence"],
+            "satellite_theme_evidence_after": satellite_after["theme_evidence"],
+            "unclassified_satellite_tickers_after": list(
+                satellite_after.get("unclassified_tickers") or []),
+            "satellite_theme_weights_after_pct": dict(
+                satellite_after.get("theme_weights_pct") or {}),
+            "satellite_limit_violations_after": list(
+                satellite_after.get("violations") or []),
         }
         if source == "QQQM" or source_is_satellite:
             source_assessed_pct_before = bucket_before
@@ -1639,8 +1647,17 @@ def plan_m1_transition(
     weights_before = {
         ticker: value / total * 100.0 for ticker, value in mvs.items()
     }
+    satellite_themes = {
+        str(ticker).upper(): str(group)
+        for ticker, group in (context.get("satellite_theme_by_ticker") or {}).items()
+        if str(group or "").strip()
+    }
     satellite = satellite_envelope(
-        weights_before, total_value_usd=total, market_state=market_state)
+        weights_before,
+        total_value_usd=total,
+        market_state=market_state,
+        theme_by_ticker=satellite_themes,
+    )
     satellite_pct = float(satellite.get("total_weight_pct") or 0.0)
     satellite_mv = satellite_pct / 100.0 * total
     configured_floor = min(
@@ -1659,6 +1676,7 @@ def plan_m1_transition(
         month_end_streaks=context.get("hard_cap_month_end_streaks") or {},
         economic_quadrant=context.get("economic_quadrant"),
         qld_effective_cap_pct=context.get("qld_effective_cap_pct"),
+        satellite_theme_by_ticker=satellite_themes,
     )
     hard_cap_actions = list(hard_cap_plan.get("sales") or [])
     immediate_hard_cap_actions = [
@@ -1818,6 +1836,19 @@ def plan_m1_transition(
         if total_after else 0.0)
     satellite_after_pct = (
         satellite_mv / total_after * 100.0 if total_after else 0.0)
+    post_mvs = dict(mvs)
+    post_mvs["CTA"] = max(0.0, cta_mv - sell_notional)
+    post_mvs["QQQM"] = qqqm_mv + buy_notional
+    weights_after = {
+        ticker: value / total_after * 100.0
+        for ticker, value in post_mvs.items() if total_after > 0
+    }
+    satellite_after = satellite_envelope(
+        weights_after,
+        total_value_usd=total_after,
+        market_state=market_state,
+        theme_by_ticker=satellite_themes,
+    )
     growth_bucket_before_pct = (
         (qqqm_mv + satellite_mv) / total * 100.0 if total else 0.0)
     growth_bucket_after_pct = qqqm_after_pct + satellite_after_pct
@@ -1895,6 +1926,20 @@ def plan_m1_transition(
             "QQQM_after_pct": round(qqqm_after_pct, 4),
             "satellite_before_pct": round(satellite_pct, 4),
             "satellite_after_pct": round(satellite_after_pct, 4),
+            "satellite_theme_evidence_before": satellite.get("theme_evidence"),
+            "satellite_theme_evidence_after": satellite_after.get("theme_evidence"),
+            "unclassified_satellite_tickers_before": list(
+                satellite.get("unclassified_tickers") or []),
+            "unclassified_satellite_tickers_after": list(
+                satellite_after.get("unclassified_tickers") or []),
+            "satellite_theme_weights_before_pct": dict(
+                satellite.get("theme_weights_pct") or {}),
+            "satellite_theme_weights_after_pct": dict(
+                satellite_after.get("theme_weights_pct") or {}),
+            "satellite_limit_violations_before": list(
+                satellite.get("violations") or []),
+            "satellite_limit_violations_after": list(
+                satellite_after.get("violations") or []),
             "required_QQQM_quantity": required_buy_qty,
             "planned_QQQM_quantity": buy_qty,
             "floor_met_after_plan": bool(

@@ -313,6 +313,7 @@ DecisionPacket은 같은 판정과 연구 목표를 읽는다.
 | Phase 67 | 현금 사건 원장·브로커 잔고 감사·주문용 결제현금 경계 분리 | `docs/PHASE67_CASH_RECONCILIATION_EXECUTION_BOUNDARY.md` |
 | Phase 68 | adaptive v2 생산 판단 전환·v5 역사 보관 | `docs/PHASE68_ADAPTIVE_PRODUCTION_TRANSITION.md` |
 | Phase 69 | 어드바이저 일지 예산·현금 차단·Hard Cap 설명 정합 | `docs/PHASE69_ADVISOR_CONTEXT_INTEGRITY.md` |
+| Phase 70 | 일지 계산 계속 기본계약·호출별 상태·위성 집중그룹 배선 | `docs/PHASE70_ADVISOR_DEFAULT_RESILIENCE.md` |
 
 과거 Phase 1~13의 흐름은 `docs/HISTORY_INDEX.md`에서 먼저 찾고, 정확한 구 문장이
 필요할 때만 `docs/archive/HANDOVER_LEGACY_MANIFEST_v2026.07.19.md`가 봉인한 Git

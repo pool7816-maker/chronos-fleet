@@ -106,6 +106,21 @@ def test_green_normal_split_is_70_restore_21_9_momentum():
     ), 2) == 700.0
 
 
+def test_contribution_shadow_preserves_satellite_theme_evidence():
+    result = plan_contribution_shadow(
+        market_state="Green",
+        market_values_usd=_values(CRWD=2_000, NVDA=1_000),
+        cash_equiv_value_usd=10_000,
+        contribution_usd=1_000,
+        satellite_theme_by_ticker={
+            "CRWD": "CLOUD_CYBERSECURITY",
+            "NVDA": "AI_PLATFORM_INFRA",
+        },
+    )
+    assert result["satellite"]["theme_evidence"] == "AVAILABLE"
+    assert result["satellite"]["unclassified_tickers"] == []
+
+
 def test_orange_and_red_preserve_cash_override():
     orange = plan_contribution_shadow(
         market_state="Orange", market_values_usd=_values(),

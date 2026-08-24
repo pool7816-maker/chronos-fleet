@@ -1345,6 +1345,12 @@ Claude Code 설치·구독 로그인이 준비됐을 때의 선택 adapter이며
   `BLOCKED_CASH`에는 이관 참조값의 증거 상태와 한 번 재확인/결제현금 제외 재계산
   경로를 구조화하고, 수량이 차단돼도 모든 Hard Cap 구조 위반·즉시 검토·자연 희석
   관찰을 계속 제공. 전략·밴드·DB·자동 주문 권한 변화 없음
+- Phase 70: 실사용 답변을 재감사해 M1 통합 성장 버킷이 운영 DB의 확정 위성
+  집중그룹을 전달받지 못하던 배선을 수정. M1·짝매도·적립·Hard Cap·운용 콘솔이
+  동일 정본 분류를 소비하고 증거 상태·미분류·그룹 비중을 canonical 필드로 제공한다.
+  일지 상태는 호출별 결과 패킷·프로필·예산과 함께 `journal_delivery`로 표시하며,
+  축약 시 계산 계속은 사용자 반복 문구가 아닌 기본 계약이다. 전략·밴드·DB·자동
+  주문 권한 변화 없음
 
 ### 19.2 기반 안전 계열
 
@@ -1390,6 +1396,7 @@ Claude Code 설치·구독 로그인이 준비됐을 때의 선택 adapter이며
 - `docs/STRATEGY_REVIEW_v2026.07.04.md`
 - `docs/PHASE68_ADAPTIVE_PRODUCTION_TRANSITION.md`
 - `docs/PHASE69_ADVISOR_CONTEXT_INTEGRITY.md`
+- `docs/PHASE70_ADVISOR_DEFAULT_RESILIENCE.md`
 - `docs/HISTORY_INDEX.md` — 초기 기반부터 Phase 68까지 채택·기각·철회 색인
 - `docs/archive/HANDOVER_LEGACY_MANIFEST_v2026.07.19.md` — 구 전문 Git 복구 봉인
 

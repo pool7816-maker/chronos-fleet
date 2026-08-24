@@ -201,6 +201,11 @@ def test_m1_uses_integrated_growth_bucket_and_exposes_true_cash_use():
             "GDE": 800.0, "AVUV": 800.0, "KMLM": 600.0,
             "ISRG": 200.0, "CRWD": 200.0, "NVDA": 100.0,
         },
+        satellite_theme_by_ticker={
+            "ISRG": "HEALTHCARE_ROBOTICS",
+            "CRWD": "CLOUD_CYBERSECURITY",
+            "NVDA": "AI_PLATFORM_INFRA",
+        },
     )
     out = plan_m1_transition(
         ctx, include_settled_cash=True, cost_overrides=costs)
@@ -208,6 +213,18 @@ def test_m1_uses_integrated_growth_bucket_and_exposes_true_cash_use():
     assert out["kind"] == "M1_TRANSITION"
     assert bucket["before_pct"] == 5.0
     assert bucket["transition_floor_pct"] == 8.0
+    assert bucket["satellite_theme_evidence_before"] == "AVAILABLE"
+    assert bucket["satellite_theme_evidence_after"] == "AVAILABLE"
+    assert bucket["unclassified_satellite_tickers_before"] == []
+    assert bucket["unclassified_satellite_tickers_after"] == []
+    assert bucket["satellite_theme_weights_before_pct"] == {
+        "AI_PLATFORM_INFRA": 1.0,
+        "CLOUD_CYBERSECURITY": 2.0,
+        "HEALTHCARE_ROBOTICS": 2.0,
+    }
+    assert set(bucket["satellite_theme_weights_after_pct"]) == {
+        "AI_PLATFORM_INFRA", "CLOUD_CYBERSECURITY", "HEALTHCARE_ROBOTICS"
+    }
     assert bucket["required_QQQM_quantity"] == 3
     assert out["post_trade_weights"]["QQQM_plus_satellite_pct"] == bucket["after_pct"]
     assert out["settled_cash_selected_for_funding"] is True

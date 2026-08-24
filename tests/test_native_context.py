@@ -200,6 +200,17 @@ def test_native_bundle_reduces_required_journals_instead_of_aborting_packet(monk
     assert selected["source_health"]["journals"]["state"] == "TRUNCATED"
     assert all(selected["source_health"]["journals"]["required_horizons"].values())
     assert len(selected["budget_reduced"]) == 3
+    delivery = bundle["journal_delivery"]
+    assert selected["journal_delivery"] == delivery
+    assert delivery["scope"] == "CURRENT_CONTEXT_CALL_ONLY"
+    assert delivery["result_packet_id"] == "dp_native_test"
+    assert delivery["profile"] == "execution"
+    assert delivery["state"] == "TRUNCATED"
+    assert delivery["selected_context_characters"] == selected["characters"]
+    assert delivery["selected_context_budget_characters"] == 45_000
+    assert delivery["calculation_policy"] == "CONTINUE_WITH_DECISION_PACKET"
+    assert delivery["calculation_authority_preserved"] is True
+    assert delivery["user_instruction_required"] is False
     assert envelope["truncation"]["applied"] is True
     assert envelope["truncation"]["reduced_sources"]
     assert bundle["decision_packet"]["identity"]["packet_id"] == "dp_native_test"

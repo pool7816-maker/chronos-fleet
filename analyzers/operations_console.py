@@ -393,6 +393,7 @@ def build_operations_snapshot(
     risk_budget: Mapping | None = None,
     hard_cap_streaks: Mapping[str, int] | None = None,
     bond_defense_overlay: Mapping | None = None,
+    satellite_theme_by_ticker: Mapping[str, str] | None = None,
     include_collection_health: bool = True,
 ) -> dict:
     """주입 인자가 없을 때만 최신 정본을 읽어 공통 화면 스냅샷을 만든다."""
@@ -422,6 +423,14 @@ def build_operations_snapshot(
             # 보조 지속성 파생값 조회 실패가 화면 전체를 깨뜨리지는 않되, 임의로
             # 초과 지속을 인정해 매도 검토를 만들지도 않는다.
             hard_cap_streaks = {}
+    satellite_themes = dict(satellite_theme_by_ticker or {})
+    if satellite_theme_by_ticker is None and live_policy_read:
+        try:
+            from database import satellite_theme_map
+
+            satellite_themes = satellite_theme_map()
+        except Exception:
+            satellite_themes = {}
     if portfolio_snapshot is None:
         from database import load_authoritative_portfolio_snapshot
         portfolio_snapshot = load_authoritative_portfolio_snapshot()
@@ -617,6 +626,7 @@ def build_operations_snapshot(
             blocked_buy_tickers=adaptive_controls.get("blocked_buy_tickers") or (),
             contribution_park_fraction=float(
                 adaptive_controls.get("contribution_park_pct") or 0.0),
+            satellite_theme_by_ticker=satellite_themes,
         )
     except Exception as exc:
         adaptive_shadow = {

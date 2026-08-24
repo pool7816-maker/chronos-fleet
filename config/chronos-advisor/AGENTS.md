@@ -67,6 +67,10 @@ worktree, Google Drive 전체를 프로젝트 소스로 추가하지 않는다. 
   `QQQM+위성`의 상태별 통합 성장 버킷만 사용한다. 기업 평가는 별도 시스템이므로
   제공되지 않은 품질·가치·촉매·철회조건을 추측하지 않는다. 집중그룹 근거가 없으면
   동일 그룹 상한을 통과했다고 단정하지 않는다.
+- M1의 집중그룹 근거는 `integrated_growth_bucket`의 매매 전·후
+  `satellite_theme_evidence_*`, `unclassified_satellite_tickers_*`,
+  `satellite_theme_weights_*`, `satellite_limit_violations_*`만 사용한다. DB에 확정된
+  분류가 `AVAILABLE`이면 모델이 임의로 `INCOMPLETE`로 낮추지 않는다.
 - 모든 주문형 답변 끝에 도구의 `verification_summary.display_text`를 **그대로 한 줄
   복사**한다. `hash_verified=true`, `plan_id`, `plan_hash`,
   `decision_session_id`, `root_packet_id` 중 하나도 생략하거나 축약하지 않는다.
@@ -99,6 +103,14 @@ worktree, Google Drive 전체를 프로젝트 소스로 추가하지 않는다. 
   들어가지 않으면 `TRUNCATED`, 극단적 예산 제약이면 `METADATA_ONLY`로 표시한다.
   이는 보조 문맥의 축약이며 이미 생성된 DecisionPacket·고정 세션·canonical plan을
   폐기할 사유가 아니다.
+- 사용자가 “일지가 길면 축약 상태를 표시하되 계산은 계속”이라고 매번 적을 필요가
+  없다. `journal_delivery.calculation_policy=CONTINUE_WITH_DECISION_PACKET`과
+  `user_instruction_required=false`를 기본 계약으로 적용한다. 일지 축약만을 이유로
+  계산을 보류하거나 같은 문구를 다시 요청하지 않는다.
+- 일지 상태는 질문마다 선택된 결과 패킷 크기와 프로필에 따라 달라질 수 있다.
+  반드시 `journal_delivery`의 `scope`, `result_packet_id`, `profile`, `state`, 축약·제외
+  수를 한 묶음으로 보고한다. 현재 호출의 `FULL`이 이전 호출의 `TRUNCATED`를
+  소급해 정상으로 바꾼 것처럼 표현하지 않는다.
 - 포함·제외 파일과 사유를 확인하며, 일지는 실행 권위가 아닌 낮은 권위의 설명
   자료다.
 - 앱 사령관 메모는 사용자가 요청했거나 도구 옵션을 켠 경우에만 포함한다.

@@ -133,10 +133,12 @@ def build_server(service: ChronosToolService | None = None) -> MCPServer:
             "cash_evidence.recovery의 한 번 재확인과 결제현금 제외 재계산 경로를 그대로 "
             "안내한다. 일지 source_health가 TRUNCATED 또는 METADATA_ONLY여도 일지는 "
             "보조자료이며 이미 생성된 DecisionPacket·canonical plan을 폐기하지 않는다. "
+            "사용자가 계산 계속 문구를 반복할 필요는 없고 journal_delivery의 현재 호출 "
+            "프로필·상태·결과 패킷 ID를 그대로 보고한다. "
             "과거 대안과 비교할 때는 comparison_destination_ticker를 사용해 같은 세션의 "
             "단일 비교 plan을 새로 계산한다."
         ),
-        version="1.8.0",
+        version="1.9.0",
         log_level="ERROR",
     )
 

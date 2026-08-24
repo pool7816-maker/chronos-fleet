@@ -491,6 +491,22 @@ def build_native_advisor_context_bundle(
             },
         },
     }
+    journal_delivery = {
+        "scope": "CURRENT_CONTEXT_CALL_ONLY",
+        "result_packet_id": packet_id,
+        "profile": journal_profile,
+        "state": journal_state,
+        "selected_context_characters": len(selected_text),
+        "selected_context_budget_characters": int(max_selected_context_chars),
+        "included_count": len(kept_sources),
+        "representation_counts": dict(source_health["journals"]["representation_counts"]),
+        "budget_reduced_count": len(reduced_sources),
+        "budget_dropped_count": len(dropped_sources),
+        "profile_excluded_count": len(profile_excluded),
+        "calculation_authority_preserved": True,
+        "calculation_policy": "CONTINUE_WITH_DECISION_PACKET",
+        "user_instruction_required": False,
+    }
     sections = [
         {
             "key": key,
@@ -515,6 +531,7 @@ def build_native_advisor_context_bundle(
         },
         "trade_records": trade_records,
         "source_health": source_health,
+        "journal_delivery": journal_delivery,
         "budget_dropped": dropped_sources,
         "budget_reduced": reduced_sources,
         "profile_excluded": profile_excluded,
@@ -558,6 +575,7 @@ def build_native_advisor_context_bundle(
             "methodology_sources": methodology_sources,
             "journal_profile": journal_profile,
         },
+        "journal_delivery": journal_delivery,
         "decision_packet": packet,
         "context_envelope": envelope,
     })

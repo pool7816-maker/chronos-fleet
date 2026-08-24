@@ -450,6 +450,7 @@ def plan_contribution_shadow(
     qld_effective_cap_pct: float | None = None,
     blocked_buy_tickers: Sequence[str] | None = None,
     contribution_park_fraction: float = 0.0,
+    satellite_theme_by_ticker: Mapping[str, str] | None = None,
 ) -> dict:
     """신전략 상태별 신규자금 배치. 수량·주문 권한은 만들지 않는다."""
     state = _state(market_state)
@@ -591,7 +592,11 @@ def plan_contribution_shadow(
         "allocated_usd": allocated,
         "unallocated_usd": round(max(0.0, float(contribution) - allocated), 2),
         "weights_before_pct": weights,
-        "satellite": satellite_envelope(weights, market_state=state),
+        "satellite": satellite_envelope(
+            weights,
+            market_state=state,
+            theme_by_ticker=satellite_theme_by_ticker,
+        ),
         "issues": [],
     }
 
@@ -605,6 +610,7 @@ def plan_hard_cap_sales_shadow(
     risk_override: bool = False,
     economic_quadrant: str | None = None,
     qld_effective_cap_pct: float | None = None,
+    satellite_theme_by_ticker: Mapping[str, str] | None = None,
 ) -> dict:
     """동일 스냅샷에서 Hard Cap 지속성과 매도금 배치를 계산한다."""
     state = _state(market_state)
@@ -751,7 +757,11 @@ def plan_hard_cap_sales_shadow(
         },
         "group_constraints": group_constraints,
         "satellite": satellite_envelope(
-            weights, total_value_usd=total, market_state=state),
+            weights,
+            total_value_usd=total,
+            market_state=state,
+            theme_by_ticker=satellite_theme_by_ticker,
+        ),
         "issues": [],
     }
 
@@ -917,6 +927,7 @@ def plan_question_shadow(
             blocked_buy_tickers=controls.get("blocked_buy_tickers") or (),
             contribution_park_fraction=float(
                 controls.get("contribution_park_pct") or 0.0),
+            satellite_theme_by_ticker=context.get("satellite_theme_by_ticker") or {},
         )
         return {
             **base, **plan, "amount_krw": int(amount_krw),
@@ -1179,6 +1190,7 @@ def build_adaptive_shadow_decision(
     risk_buys_blocked: bool = False,
     blocked_buy_tickers: Sequence[str] | None = None,
     contribution_park_fraction: float = 0.0,
+    satellite_theme_by_ticker: Mapping[str, str] | None = None,
 ) -> dict:
     """화면·DecisionPacket용 신전략 생산 판단을 한 번에 만든다."""
     weights, total, issues = _weights(
@@ -1197,7 +1209,11 @@ def build_adaptive_shadow_decision(
         "accounting": {"valid": not issues, "total_value_usd": total,
                        "weights_pct": weights, "issues": issues},
         "satellite": satellite_envelope(
-            weights, total_value_usd=total, market_state=market_state),
+            weights,
+            total_value_usd=total,
+            market_state=market_state,
+            theme_by_ticker=satellite_theme_by_ticker,
+        ),
         "hard_cap_plan": plan_hard_cap_sales_shadow(
             market_state=market_state,
             market_values_usd=market_values_usd,
@@ -1206,6 +1222,7 @@ def build_adaptive_shadow_decision(
             risk_override=risk_override,
             economic_quadrant=economic_quadrant,
             qld_effective_cap_pct=qld_effective_cap_pct,
+            satellite_theme_by_ticker=satellite_theme_by_ticker,
         ) if not issues else {"state": "BLOCKED_INPUT", "sales": []},
         "mdd_directive": adaptive_mdd_directive(
             qqq_mdd=qqq_mdd, market_state=market_state,

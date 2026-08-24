@@ -94,6 +94,7 @@ def test_structure_does_not_double_count_sgov_cash_equiv():
         migration_state={"phase": "M1_POLICY_TRANSITION_LIVE"},
         portfolio_snapshot={"found": True, "date": "2026-08-01"},
         portfolio_status={"usable_for_actions": True, "status": "complete", "date": "2026-08-01"},
+        satellite_theme_by_ticker={"NVDA": "AI_PLATFORM_INFRA"},
         include_collection_health=False,
     )
     blocks = {item["id"]: item["current_pct"] for item in console["portfolio"]["structure_blocks"]}
@@ -109,6 +110,7 @@ def test_structure_does_not_double_count_sgov_cash_equiv():
     assert console["strategy_horizons"]["destination"]["authority"] == "PRODUCTION"
     shadow = console["strategy_horizons"]["destination"]["shadow_decision"]
     assert shadow["accounting"]["total_value_usd"] == 100_000.0
+    assert shadow["satellite"]["theme_evidence"] == "AVAILABLE"
 
 
 def test_data_blocked_is_not_red_market_state():
