@@ -221,6 +221,61 @@ def test_native_bundle_reduces_required_journals_instead_of_aborting_packet(monk
     assert bundle["decision_packet"]["identity"]["packet_id"] == "dp_native_test"
 
 
+def test_compact_transport_reduces_only_explanation_evidence(monkeypatch):
+    monkeypatch.setattr(
+        "advisor.native_context._methodology_context",
+        lambda: (
+            "m" * 40_000,
+            [{"ref": "docs/METHODOLOGY_DIGEST.md", "characters": 40_000}],
+        ),
+    )
+    monkeypatch.setattr(
+        "advisor.native_context.build_trades_context",
+        lambda _count: (
+            "t" * 20_000,
+            [{"날짜": f"2026-08-{index:02d}", "ticker": "QLD"}
+             for index in range(1, 31)],
+        ),
+    )
+    blocks = [
+        {
+            "drop_rank": (2, 0, 0),
+            "required_horizon": True,
+            "text": kind * 5_000,
+            "src": {
+                "kind": kind,
+                "period": "latest",
+                "file": f"{kind}.md",
+                "original_characters": 5_000,
+                "sha256": "a" * 64,
+            },
+        }
+        for kind in ("주간", "월간", "분기")
+    ]
+    monkeypatch.setattr(
+        "advisor.native_context._journal_context",
+        lambda *_args, **_kwargs: (
+            "journal", [item["src"] for item in blocks], blocks, []),
+    )
+
+    bundle = build_native_advisor_context_bundle(
+        question="M1 전환 계산",
+        decision_packet=_packet(),
+        built_at="2026-08-25T12:00:00+09:00",
+        max_selected_context_chars=8_000,
+        transport_profile="compact",
+    )
+
+    selected = bundle["context_envelope"]["selected_context"]
+    assert selected["characters"] <= 8_000
+    assert bundle["context_delivery"]["state"] == "TRANSPORT_COMPACT"
+    assert bundle["context_delivery"]["decision_packet_preserved"] is True
+    assert bundle["decision_packet"]["identity"]["packet_id"] == "dp_native_test"
+    assert selected["source_health"]["trade_history"]["state"] == "TRUNCATED"
+    assert selected["source_health"]["trade_history"]["included_count"] == 10
+    assert bundle["journal_delivery"]["calculation_authority_preserved"] is True
+
+
 def test_commander_notes_are_optional_and_bounded(monkeypatch):
     monkeypatch.setattr(
         "database.list_period_documents",

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import hashlib
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Literal, Mapping
 
 from advisor.context_envelope import (
     build_context_envelope,
@@ -22,6 +22,7 @@ from analyzers.ai_context import build_trades_context
 
 NATIVE_CONTEXT_BUNDLE_SCHEMA_VERSION = "chronos.native_context_bundle.v1"
 NATIVE_CONTEXT_PROFILE = "full_advisor_semantic_v2"
+NATIVE_TRANSPORT_PROFILES = ("full", "compact")
 MAX_NATIVE_SELECTED_CONTEXT_CHARS = 90_000
 JOURNAL_BUDGET_BUFFER_CHARS = 512
 JOURNAL_METADATA_MIN_CHARS = 160
@@ -387,8 +388,12 @@ def build_native_advisor_context_bundle(
     max_selected_context_chars: int = MAX_NATIVE_SELECTED_CONTEXT_CHARS,
     journal_profile: str = "balanced",
     include_commander_notes: bool = False,
+    transport_profile: Literal["full", "compact"] = "full",
 ) -> dict:
     """한 번의 DB 읽기로 만든 DecisionPacket과 설명 문맥을 함께 반환한다."""
+    if transport_profile not in NATIVE_TRANSPORT_PROFILES:
+        raise NativeContextBundleError(
+            f"unsupported native transport profile: {transport_profile}")
     packet = normalize_json_value(decision_packet)
     packet_identity = packet.get("identity") or {}
     packet_id = str(packet_identity.get("packet_id") or "")
@@ -404,9 +409,40 @@ def build_native_advisor_context_bundle(
 
     methodology_text, methodology_sources = _methodology_context()
     trades_text, trade_records = build_trades_context(30)
+    methodology_original_characters = len(methodology_text)
+    trades_original_characters = len(trades_text)
+    trade_records_available_count = len(trade_records)
     journal_scaffold, _journal_sources, journal_blocks, profile_excluded = (
         _journal_context(journal_profile, include_commander_notes)
     )
+    if transport_profile == "compact":
+        # DecisionPacket과 고정 세션은 그대로 보존하고, 15만 자 MCP 전송 한도에
+        # 영향을 주는 낮은 권위의 원문만 결정론적으로 줄인다. 이 경로는 계산 실패나
+        # 재시도가 아니라 동일 패킷의 전송 표현 변경이다.
+        budget = max(1_500, int(max_selected_context_chars))
+        scaffold_chars = (
+            len(journal_scaffold)
+            + len(
+                "DecisionPacket v1은 이 번들의 별도 structured 필드이며 실행 권위다. "
+                "아래 텍스트는 설명용 보조 근거다."
+            )
+            + 64
+        )
+        journal_reserve = min(3_000, max(500, budget // 5))
+        fixed_evidence_budget = max(
+            400, budget - scaffold_chars - journal_reserve)
+        methodology_budget = max(250, fixed_evidence_budget * 3 // 4)
+        trades_budget = max(150, fixed_evidence_budget - methodology_budget)
+        methodology_text = _clip_text_to_budget(
+            methodology_text, methodology_budget)
+        trades_text = _clip_text_to_budget(trades_text, trades_budget)
+        trade_records = list(trade_records[:10])
+        for source in methodology_sources:
+            source["transport_representation"] = (
+                "TRUNCATED"
+                if len(methodology_text) < methodology_original_characters
+                else "FULL"
+            )
     fixed_sections = [
         (
             "structured_decision_packet",
@@ -472,8 +508,17 @@ def build_native_advisor_context_bundle(
         "trade_history": {
             "state": (
                 "ERROR" if trades_text.startswith("[매매 기록 로드 실패:")
-                else "EMPTY" if not trade_records else "OK"),
+                else "EMPTY" if not trade_records
+                else "TRUNCATED"
+                if (
+                    len(trades_text) < trades_original_characters
+                    or len(trade_records) < trade_records_available_count
+                )
+                else "OK"),
             "included_count": len(trade_records),
+            "available_count": trade_records_available_count,
+            "original_characters": trades_original_characters,
+            "sent_characters": len(trades_text),
             "latest_trade_date": (
                 trade_records[0].get("날짜") if trade_records else None),
             "filter": "EXCLUDE_CASH_AND_AUTO_CASH",
@@ -508,6 +553,7 @@ def build_native_advisor_context_bundle(
         "calculation_authority_preserved": True,
         "calculation_policy": "CONTINUE_WITH_DECISION_PACKET",
         "user_instruction_required": False,
+        "transport_profile": transport_profile,
     }
     sections = [
         {
@@ -525,6 +571,9 @@ def build_native_advisor_context_bundle(
         "sections": sections,
         "journal_sources": kept_sources,
         "journal_profile": journal_profile,
+        "transport_profile": transport_profile,
+        "methodology_original_characters": methodology_original_characters,
+        "methodology_sent_characters": len(methodology_text),
         "journal_policy": {
             "minimum_horizon_reserve": {"weekly": 1, "monthly": 1, "quarterly": 1},
             "selected_counts": JOURNAL_PROFILES[journal_profile]["counts"],
@@ -576,8 +625,21 @@ def build_native_advisor_context_bundle(
             ),
             "methodology_sources": methodology_sources,
             "journal_profile": journal_profile,
+            "transport_profile": transport_profile,
         },
         "journal_delivery": journal_delivery,
+        "context_delivery": {
+            "state": (
+                "TRANSPORT_COMPACT" if transport_profile == "compact" else "FULL"
+            ),
+            "reason": (
+                "MCP_TOOL_OUTPUT_BUDGET"
+                if transport_profile == "compact" else None
+            ),
+            "calculation_authority_preserved": True,
+            "decision_packet_preserved": True,
+            "user_instruction_required": False,
+        },
         "decision_packet": packet,
         "context_envelope": envelope,
     })

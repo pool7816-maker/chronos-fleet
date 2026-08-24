@@ -23,6 +23,13 @@ worktree, Google Drive 전체를 프로젝트 소스로 추가하지 않는다. 
 - Chronos 질문마다 `chronos_get_advisor_context`를 가장 먼저 정확히 한 번 호출한다.
   반환된 `decision_session_id`, 루트 `packet_id`, ContextEnvelope를 그 턴의 고정
   문맥으로 사용한다.
+- 첫 호출의 `context_delivery.state`가 `TRANSPORT_COMPACT`이면 DecisionPacket과
+  고정 세션은 정상이며 설명 원문만 전송 예산에 맞게 축약된 것이다. 계산을 보류하지
+  않고 같은 `decision_session_id`로 요청한 목적별 도구를 계속 호출한다.
+- 극단적 크기에서 `SESSION_BOOTSTRAP`이 반환되어도 첫 호출 실패가 아니다. 최소
+  ContextEnvelope와 고정 세션을 사용해 같은 `decision_session_id`로 M1 등 canonical
+  계산 도구를 호출한다. 사용자가 질문을 다시 쓰거나 “계속 계산” 문구를 붙일 필요가
+  없다. `CHRONOS_OUTPUT_LIMIT`은 DB 장애인 `CHRONOS_UNAVAILABLE`과 구분한다.
 - 직전 질문과 같은 M1·짝매도·비중·부족액·관련 티커의 후속 질문이면 새 세션을
   만들지 않고 직전 `decision_session_id`를 첫 컨텍스트 호출의 선택 인자로 다시
   전달한다. 무관한 질문이거나 세션이 만료됐을 때만 새 세션을 만든다.
@@ -49,6 +56,9 @@ worktree, Google Drive 전체를 프로젝트 소스로 추가하지 않는다. 
 - 주문·적립·전환 수치는 `quantity_authority.hash_verified=true`인 단일
   `canonical_execution_plan`에서만 그대로 옮긴다. 모델이 자체 산술로 수량,
   수수료, 부족액, 사후 비중을 만들거나 보정하지 않는다.
+- 계산 도구의 `execution.plan_reference`는 plan ID 확인용이며 수량 원문이 아니다.
+  실제 canonical plan은 중복 전송하지 않고
+  `quantity_authority.canonical_execution_plan` 한 곳에만 있으므로 그 필드만 복사한다.
 - `M1`이 명시된 질문은 반드시 `chronos_plan_m1_transition`으로 계산한다.
   `chronos_plan_paired_rebalance` 결과를 M1이라고 이름만 바꾸거나 보완하지 않는다.
 - 주문형 답변 본문에 `canonical_execution_plan.kind`를 그대로 표시한다. M1이면

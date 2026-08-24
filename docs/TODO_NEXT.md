@@ -157,6 +157,9 @@ P47-A/B/C/D1/D2/D3/D4와 API 명시 동의 UI를 완료했다.
   경과세션·허용세션을 canonical `execution_freshness`로 봉인
 - 완료: M1 재원을 고정 CTA가 아니라 즉시 Hard Cap 우선순위에서 동적으로 선택하고,
   명시적인 RSSY·CTA 등 재원 대안을 같은 M1 plan/hash 안에서 비교
+- 완료: 첫 네이티브 문맥이 150,000자 전송 한도를 넘기 전에 설명 근거만
+  `TRANSPORT_COMPACT`로 축약하고, 극단적 경우 `SESSION_BOOTSTRAP`으로 고정 세션을
+  반환해 M1 계산을 계속. `CHRONOS_OUTPUT_LIMIT`을 DB 장애와 분리하고 plan 전문 중복 제거
 - 완료: 짝매도·신규자금 M1·딥바이의 ASK/MCP 공통 계산기와 `plan_id`·hash 결속,
   관련 후속 질문의 연속 매매 세션
 - 완료: FIFO/브로커 평단 증거 상태가 불완전할 때 수익·평단 방향 단정 금지
@@ -323,6 +326,7 @@ DecisionPacket은 같은 판정과 연구 목표를 읽는다.
 | Phase 70 | 일지 계산 계속 기본계약·호출별 상태·위성 집중그룹 배선 | `docs/PHASE70_ADVISOR_DEFAULT_RESILIENCE.md` |
 | Phase 71 | XNYS 완료 세션 신선도·일지 REDUCED·stale 중 구조판정 보존 | `docs/PHASE71_MARKET_SESSION_FRESHNESS.md` |
 | Phase 72 | 성공 계획 신선도 증거·M1 정책 우선 재원·동일 plan 재원 비교 | `docs/PHASE72_ADVISOR_PLAN_EVIDENCE.md` |
+| Phase 73 | 첫 문맥 전송 예산·compact/bootstrap 고정 세션·plan 단일 전송 | `docs/PHASE73_ADVISOR_TRANSPORT_BUDGET.md` |
 
 과거 Phase 1~13의 흐름은 `docs/HISTORY_INDEX.md`에서 먼저 찾고, 정확한 구 문장이
 필요할 때만 `docs/archive/HANDOVER_LEGACY_MANIFEST_v2026.07.19.md`가 봉인한 Git

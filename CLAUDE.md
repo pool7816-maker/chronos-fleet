@@ -175,6 +175,10 @@
 - ❌ worktree 삭제 전 머지 확인 누락
 
 ### 최근 히스토리 참고
+- Phase 73 — 네이티브 첫 문맥이 150K 도구 전송 예산에 가까우면 설명 원문만
+  `TRANSPORT_COMPACT`로 축약하고, 극단적 크기도 `SESSION_BOOTSTRAP`으로 고정 세션을
+  먼저 반환해 같은 session의 canonical 계산을 계속. 출력 초과를 DB 장애와 분리하고
+  plan 전문 중복 제거. 전략·밴드·DB·자동주문 권한 불변 (2026-08-25)
 - Phase 72 — 성공한 canonical 수량 계획에도 XNYS 판단시각·관측일·경과/허용
   세션을 봉인. M1 고정 CTA 재원을 즉시 Hard Cap 정책 우선 재원으로 동적 정렬하고
   명시 재원 대안을 같은 plan/hash에서 비교. 전략 목표·밴드·DB·자동주문 권한 불변

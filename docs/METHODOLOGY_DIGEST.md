@@ -133,6 +133,10 @@ FIFO가 불완전하면 수량은 가능해도 수익 여부·평단·세금을 
   과거 성공 beta를 현재값처럼 쓰지 않는다.
 - CTA 등 영구 코어도 대안 목적지 밴드 판정 대상이며 Hard Cap 초과를 `UNASSESSED`로
   두지 않는다. 관련 후속 질문은 같은 동결 판단 세션을 재사용.
+- 첫 MCP 문맥이 크면 설명 원문만 `TRANSPORT_COMPACT`로 줄이고, 극단적 경우에도
+  `SESSION_BOOTSTRAP`의 고정 session ID로 canonical 계산을 계속한다. 전송 크기를
+  DB 장애나 계산 실패로 오해하지 않으며 사용자가 계산 계속 문구를 반복하지 않는다.
+  plan 전문은 `quantity_authority.canonical_execution_plan` 한 곳만 권위로 사용한다.
 
 ## 검증과 AI 응답
 

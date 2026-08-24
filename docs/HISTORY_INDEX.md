@@ -515,6 +515,14 @@
 - 문서: `docs/PHASE72_ADVISOR_PLAN_EVIDENCE.md`
 - 상태: 실행 입력·설명 상태 정합 보강. 전략·밴드·DB·자동 주문 권한 변화 없음
 
+### Phase 73 — 어드바이저 전송 예산과 고정 세션 보존
+
+- 150,000자 첫 문맥 한도에서 설명 원문만 compact하고 DecisionPacket·세션은 보존
+- 극단적 크기도 session bootstrap으로 canonical 계산을 계속하며 DB 장애와 분리
+- 계산 결과의 canonical plan 전문 중복을 제거하고 단일 수량 권위를 유지
+- 문서: `docs/PHASE73_ADVISOR_TRANSPORT_BUDGET.md`
+- 상태: MCP 전송 복원력 보강. 전략·밴드·DB·자동 주문 권한 변화 없음
+
 ## 8. 주제별 빠른 탐색
 
 | 바꾸려는 것 | 먼저 볼 역사 | 현재 권위 |

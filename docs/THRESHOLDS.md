@@ -649,7 +649,7 @@
 | mode | adaptive_transition_live |
 | migration_phase | M1_POLICY_TRANSITION_LIVE |
 | orders_enabled | False |
-| source_sha256 | 37B6B8884898914478EAFD39FBE9F6CCA34BD762064C0AFAF28813478A5A361F |
+| source_sha256 | 8B5190C6F7051C1DEB3C0C149BEC6A8AF7A7F24AC3216D2170E3753DAC146082 |
 | permanent_core.RSSB.target | 0.1 |
 | permanent_core.RSSB.soft_min | 0.08 |
 | permanent_core.RSSB.soft_max | 0.12 |

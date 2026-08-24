@@ -17,14 +17,19 @@ import time
 from typing import Any, Callable, Literal, Mapping, Protocol
 
 from advisor.contracts import canonical_json, normalize_json_value
+from advisor.context_envelope import build_context_envelope
+from advisor.model_policy import CODEX_SUBSCRIPTION_MODEL
 from advisor.native_context import (
     MAX_NATIVE_SELECTED_CONTEXT_CHARS,
+    NativeContextBundleError,
     build_native_advisor_context_bundle,
 )
 
 
 TOOL_SCHEMA_VERSION = "chronos.readonly_tools.v1"
 MAX_TOOL_OUTPUT_CHARS = 150_000
+COMPACT_SELECTED_CONTEXT_TARGET_CHARS = 18_000
+ADVISOR_RESULT_OVERHEAD_RESERVE_CHARS = 28_000
 EvidenceRef = Literal[
     "methodology",
     "thresholds",
@@ -476,6 +481,112 @@ class ChronosToolService:
         return result
 
     @staticmethod
+    def _execution_without_duplicate_plan(packet: Mapping) -> dict:
+        """canonical plan은 quantity_authority 한 곳에서만 전송한다."""
+        execution = dict(packet.get("execution") or {})
+        plan = dict(execution.pop("plan", None) or {})
+        if plan:
+            execution["plan_reference"] = {
+                "kind": plan.get("kind"),
+                "state": plan.get("state"),
+                "plan_id": plan.get("plan_id"),
+                "plan_hash": plan.get("plan_hash"),
+                "canonical_location": "quantity_authority.canonical_execution_plan",
+            }
+        return execution
+
+    def _advisor_bootstrap_payload(
+        self,
+        *,
+        request_text: str,
+        packet: Mapping,
+        session: DecisionSession,
+        continued: bool,
+        packet_chars: int,
+    ) -> dict:
+        """극단적 출력 압력에서도 고정 세션을 잃지 않는 최소 문맥."""
+        identity = self._identity(packet)
+        execution = dict(packet.get("execution") or {})
+        selected_text = (
+            "=== Chronos 전송 한도 안전 축약 ===\n"
+            "DecisionPacket 계산은 고정 세션에 보존됐습니다. 설명용 원문만 이번 첫 "
+            "호출에서 생략했습니다. 같은 decision_session_id로 목적별 조회·계산 도구를 "
+            "계속 호출하며 모델 자체 산술은 금지합니다."
+        )
+        journal_delivery = {
+            "scope": "CURRENT_CONTEXT_CALL_ONLY",
+            "result_packet_id": identity.get("packet_id"),
+            "profile": "transport_bootstrap",
+            "state": "TRANSPORT_OMITTED",
+            "calculation_authority_preserved": True,
+            "calculation_policy": "CONTINUE_WITH_FROZEN_SESSION",
+            "user_instruction_required": False,
+        }
+        envelope = build_context_envelope(
+            selected_context=selected_text,
+            context_meta={
+                "sections": [{
+                    "key": "transport_bootstrap",
+                    "characters": len(selected_text),
+                    "authority": "EXPLANATION_EVIDENCE_ONLY",
+                }],
+                "journal_profile": "transport_bootstrap",
+                "journal_delivery": journal_delivery,
+                "source_health": {
+                    "trade_history": {"state": "TRANSPORT_OMITTED"},
+                    "journals": {"state": "TRANSPORT_OMITTED"},
+                },
+                "built_at": identity.get("built_at"),
+                "refresh_reason": "mcp_tool_output_budget_bootstrap",
+            },
+            visible_messages=(),
+            current_question=request_text,
+            packet_identity=identity,
+            built_at=str(identity.get("built_at") or "unknown"),
+            surface="native_mcp",
+            context_profile="transport_bootstrap_v1",
+            conversation_transport="native_client_session",
+        )
+        return {
+            "packet_identity": identity,
+            "decision_session": self._session_binding(session, packet),
+            "continued_frozen_session": bool(continued),
+            "advisor_context": {
+                "schema_version": "chronos.native_context_bootstrap.v1",
+                "advisor_identity": {
+                    "display_name": "크로노스 어드바이저",
+                    "project_default_model": CODEX_SUBSCRIPTION_MODEL,
+                    "project_default_reasoning_effort": "high",
+                },
+                "authority": {
+                    "execution_authority": "frozen_decision_session",
+                    "provider_may_override": False,
+                    "model_arithmetic_allowed": False,
+                },
+                "context_delivery": {
+                    "state": "SESSION_BOOTSTRAP",
+                    "reason": "MCP_TOOL_OUTPUT_BUDGET",
+                    "packet_characters": int(packet_chars),
+                    "decision_packet_preserved_in_session": True,
+                    "calculation_authority_preserved": True,
+                    "next_action": (
+                        "같은 decision_session_id로 요청 목적의 chronos_* 조회 또는 "
+                        "canonical 계산 도구를 호출한다."
+                    ),
+                    "user_instruction_required": False,
+                },
+                "operating_context": self._operating_context(packet),
+                "strategy_authority": packet.get("authority") or {},
+                "execution_reference": {
+                    "state": execution.get("state"),
+                    "provider_may_override": execution.get("provider_may_override"),
+                },
+                "journal_delivery": journal_delivery,
+                "context_envelope": envelope,
+            },
+        }
+
+    @staticmethod
     def _identity(packet: Mapping) -> dict:
         return dict(packet.get("identity") or {})
 
@@ -551,24 +662,78 @@ class ChronosToolService:
             packet = session.root_packet
         identity = self._identity(packet)
         packet_chars = len(canonical_json(packet))
-        selected_budget = min(
-            MAX_NATIVE_SELECTED_CONTEXT_CHARS,
-            max(45_000, self._max_output_chars - packet_chars - 20_000),
+        remaining = self._max_output_chars - packet_chars
+        use_compact = (
+            remaining
+            < MAX_NATIVE_SELECTED_CONTEXT_CHARS
+            + ADVISOR_RESULT_OVERHEAD_RESERVE_CHARS
         )
-        bundle = build_native_advisor_context_bundle(
-            question=request_text,
-            decision_packet=packet,
-            built_at=str(identity.get("built_at") or "unknown"),
-            max_selected_context_chars=selected_budget,
-            journal_profile=journal_profile,
-            include_commander_notes=bool(include_commander_notes),
+        selected_budget = (
+            min(
+                COMPACT_SELECTED_CONTEXT_TARGET_CHARS,
+                max(1_500, remaining - ADVISOR_RESULT_OVERHEAD_RESERVE_CHARS),
+            )
+            if use_compact
+            else min(
+                MAX_NATIVE_SELECTED_CONTEXT_CHARS,
+                max(45_000, remaining - 20_000),
+            )
         )
-        return self._result("chronos_get_advisor_context", {
-            "packet_identity": identity,
-            "decision_session": self._session_binding(session, packet),
-            "continued_frozen_session": bool(decision_session_id),
-            "advisor_context": bundle,
-        })
+
+        def build_payload(transport_profile: str, budget: int) -> dict:
+            bundle = build_native_advisor_context_bundle(
+                question=request_text,
+                decision_packet=packet,
+                built_at=str(identity.get("built_at") or "unknown"),
+                max_selected_context_chars=int(budget),
+                journal_profile=journal_profile,
+                include_commander_notes=bool(include_commander_notes),
+                transport_profile=transport_profile,
+            )
+            return {
+                "packet_identity": identity,
+                "decision_session": self._session_binding(session, packet),
+                "continued_frozen_session": bool(decision_session_id),
+                "advisor_context": bundle,
+            }
+
+        profile = "compact" if use_compact else "full"
+        try:
+            return self._result(
+                "chronos_get_advisor_context",
+                build_payload(profile, selected_budget),
+            )
+        except (ToolOutputTooLarge, NativeContextBundleError) as exc:
+            if (
+                isinstance(exc, NativeContextBundleError)
+                and "budget" not in str(exc).lower()
+            ):
+                raise
+            # 원문 전송 크기는 계산 실패가 아니다. 같은 패킷·세션을 유지한 채 한 번만
+            # 보수적인 compact 표현으로 바꾸고, 그래도 크면 최소 bootstrap을 반환한다.
+            if profile != "compact":
+                try:
+                    return self._result(
+                        "chronos_get_advisor_context",
+                        build_payload(
+                            "compact",
+                            min(COMPACT_SELECTED_CONTEXT_TARGET_CHARS, 12_000),
+                        ),
+                    )
+                except (ToolOutputTooLarge, NativeContextBundleError) as compact_exc:
+                    if (
+                        isinstance(compact_exc, NativeContextBundleError)
+                        and "budget" not in str(compact_exc).lower()
+                    ):
+                        raise
+            bootstrap = self._advisor_bootstrap_payload(
+                request_text=request_text,
+                packet=packet,
+                session=session,
+                continued=bool(decision_session_id),
+                packet_chars=packet_chars,
+            )
+            return self._result("chronos_get_advisor_context", bootstrap)
 
     def get_strategy_authority(
         self, request_text: str, decision_session_id: str,
@@ -663,7 +828,7 @@ class ChronosToolService:
             "authority": packet.get("authority") or {},
             "data_quality": packet.get("data_quality") or {},
             "operating_context": self._operating_context(packet),
-            "execution": packet.get("execution") or {},
+            "execution": self._execution_without_duplicate_plan(packet),
             "decision_session": self._session_binding(session, packet),
             "quantity_authority": quantity_authority,
             "verification_summary": self._verification_summary(quantity_authority),
@@ -696,7 +861,7 @@ class ChronosToolService:
             "authority": packet.get("authority") or {},
             "data_quality": packet.get("data_quality") or {},
             "operating_context": self._operating_context(packet),
-            "execution": packet.get("execution") or {},
+            "execution": self._execution_without_duplicate_plan(packet),
             "decision_session": self._session_binding(session, packet),
             "quantity_authority": quantity_authority,
             "verification_summary": self._verification_summary(quantity_authority),
@@ -733,7 +898,7 @@ class ChronosToolService:
         return self._result("chronos_plan_paired_rebalance", {
             "packet_identity": self._identity(packet),
             "operating_context": self._operating_context(packet),
-            "execution": packet.get("execution") or {},
+            "execution": self._execution_without_duplicate_plan(packet),
             "decision_session": self._session_binding(session, packet),
             "quantity_authority": quantity_authority,
             "verification_summary": self._verification_summary(quantity_authority),
@@ -767,7 +932,7 @@ class ChronosToolService:
             "authority": packet.get("authority") or {},
             "transition": packet.get("transition") or {},
             "operating_context": self._operating_context(packet),
-            "execution": packet.get("execution") or {},
+            "execution": self._execution_without_duplicate_plan(packet),
             "decision_session": self._session_binding(session, packet),
             "quantity_authority": quantity_authority,
             "verification_summary": self._verification_summary(quantity_authority),
@@ -795,7 +960,7 @@ class ChronosToolService:
             "packet_identity": self._identity(packet),
             "authority": packet.get("authority") or {},
             "operating_context": self._operating_context(packet),
-            "execution": packet.get("execution") or {},
+            "execution": self._execution_without_duplicate_plan(packet),
             "decision_session": self._session_binding(session, packet),
             "quantity_authority": quantity_authority,
             "verification_summary": self._verification_summary(quantity_authority),

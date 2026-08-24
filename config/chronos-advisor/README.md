@@ -34,6 +34,11 @@ Chronos MCP가 노출되지 않는다.
 질문에서는 `chronos_get_advisor_context`가 먼저 호출되고, 그때 고정된 단일 판단
 세션 안에서만 추가 계산이 허용된다.
 
+첫 문맥이 커지면 `TRANSPORT_COMPACT`로 설명 원문만 자동 축약됩니다. 더 극단적인
+경우에도 `SESSION_BOOTSTRAP`으로 고정 `decision_session_id`와 최소 ContextEnvelope를
+먼저 반환한 뒤 같은 세션에서 M1 계산을 계속합니다. 이는 DB 장애가 아니며 사용자가
+질문을 다시 쓰거나 계산 계속 문구를 추가할 필요가 없습니다.
+
 주문형 답변의 `운용 전제`에는 시장 상태·경제 4분면·Crisis·활성 전술·기준일·
 데이터 게이트가 표시되어야 한다. `STALE_EXECUTION_INPUTS`이면 수량 대신 계산 계획의
 `stale_inputs`에 기록된 실제 원인과 복구 조건을 확인한다. 거래일 경과는 KST 날짜가

@@ -2,7 +2,7 @@
 
 > 전면 재작성일: 2026-08-02 KST
 >
-> 코드 기준: 2026-08-24 Phase 68 adaptive v2 생산 판단 전환까지
+> 코드 기준: 2026-08-25 Phase 73 어드바이저 전송 예산 복원까지
 >
 > 운영 데이터 기준: 2026-08-14 22:36 KST 공용 DB 읽기 전용 건강검사
 >
@@ -78,6 +78,10 @@
   실제 사용 가격의 관측일·경과세션·허용세션을 봉인한다. M1은 즉시 Hard Cap 축소
   검토의 첫 분할 재원을 CTA보다 먼저 선택하며, 명시 재원 비교는 같은 plan/hash의
   `bridge_alternatives`로만 수행한다. 자동 주문은 계속 OFF다.
+- Phase 73에서 첫 네이티브 문맥이 150,000자 전송 한도에 가까우면 DecisionPacket과
+  고정 세션은 보존하고 설명용 방법론·거래·일지만 `TRANSPORT_COMPACT`로 줄인다.
+  극단적 크기도 `SESSION_BOOTSTRAP`의 session ID로 M1 계산을 계속하며 출력 한도를
+  DB 장애로 잘못 안내하지 않는다. canonical plan 전문은 한 곳만 전송한다.
 - Phase 56에서 같은 QLD 매도의 CTA·QQQM 목적지를 동일 동결 입력으로 동시에
   계산하고 하나의 comparison plan/hash로 봉인한다. 대안별 수량·비용·잔여현금·
   정렬과 로컬 차이만 비교하며 한쪽이 stale이면 전부 보류한다. 모든 주문형 MCP
@@ -121,7 +125,7 @@
 | 항목 | 봉인값 |
 |---|---|
 | 원천 | `docs/INVESTMENT_METHODOLOGY_ADAPTIVE_GROWTH_V2.md` |
-| 정규화 UTF-8/LF SHA-256 | `37B6B8884898914478EAFD39FBE9F6CCA34BD762064C0AFAF28813478A5A361F` |
+| 정규화 UTF-8/LF SHA-256 | `8B5190C6F7051C1DEB3C0C149BEC6A8AF7A7F24AC3216D2170E3753DAC146082` |
 | 핵심 결정 | 코어 50 · QLD 29 · QQQM+위성 11 · 현금 10 |
 | 코드 봉인 | `config.py`의 `source_sha256` |
 
@@ -1368,6 +1372,11 @@ Claude Code 설치·구독 로그인이 준비됐을 때의 선택 adapter이며
   재원 비교를 요청하면 기존 11개 도구를 유지한 채 같은 M1 plan의
   `bridge_source_tickers/bridge_alternatives`로 비교한다. 전략 목표·밴드·DB·자동
   주문 권한 변화 없음
+- Phase 73: 실사용 M1 비교 첫 호출이 150K 전송 한도를 넘어 고정 세션까지 잃던
+  문제를 수정했다. packet 크기에 따라 설명 근거만 compact하고, 극단적 경우에도
+  session bootstrap을 반환해 같은 동결 입력의 canonical 계산을 계속한다. 출력 한도는
+  `CHRONOS_OUTPUT_LIMIT`으로 DB 장애와 분리하고 plan 전문 중복 전송을 제거했다.
+  전략·밴드·DB·자동 주문 권한 변화 없음
 
 ### 19.2 기반 안전 계열
 

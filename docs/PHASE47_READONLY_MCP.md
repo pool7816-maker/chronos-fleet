@@ -121,6 +121,11 @@ AI가 숫자를 설명할 때는 응답에 포함된 `packet_id`, `as_of`, 생�
 DecisionPacket·방법론·최근 체결은 일지 때문에 제거하지 않으며, 누락된 필수 의미
 범위나 packet ID 불일치는 `CHRONOS_UNAVAILABLE`로 닫힌다.
 
+전체 첫 응답이 150,000자 전송 한도에 가까우면 `TRANSPORT_COMPACT`가 방법론·거래·
+일지 원문만 줄이고 DecisionPacket과 고정 session을 보존한다. 그래도 큰 경우
+`SESSION_BOOTSTRAP`이 최소 ContextEnvelope와 session ID를 먼저 반환하며, AI는 같은
+세션으로 목적별 계산을 계속한다. 이는 DB 장애가 아니고 질문 재작성도 필요 없다.
+
 네이티브 Codex 자체의 웹검색을 별도로 사용한 경우 그 결과는 이 번들 밖의
 `RESEARCH_ONLY` 외부 정보다. 출처를 표시하고 DecisionPacket·밴드·현금·주문·전환
 상태를 덮지 않는다. 웹검색 가능 여부는 클라이언트 기능·설정에 따르며 MCP가 자동으로
@@ -130,6 +135,8 @@ DecisionPacket·방법론·최근 체결은 일지 때문에 제거하지 않으
 
 - `CHRONOS_UNAVAILABLE`: Google Drive 연결과 `CHRONOS_DB_PATH`를 확인한 뒤
   `check_chronos_mcp.py --live`를 다시 실행한다.
+- `CHRONOS_OUTPUT_LIMIT`: DB 장애가 아니라 특정 도구 결과의 전송 크기 문제다. 같은
+  고정 세션의 더 작은 허용 도구를 사용하며 누락 수치를 모델이 만들지 않는다.
 - `CHRONOS_SCOPE_REQUIRED`: 전용 프로젝트 설정과 opt-out 표현을 확인한다.
 - `DECISION_SESSION_REQUIRED`: 현재 메시지에서 컨텍스트를 먼저 다시 조회한다.
 - `PLAN_LINEAGE_MISMATCH`: 수량을 폐기하고 새 판단 세션에서 재계산한다.

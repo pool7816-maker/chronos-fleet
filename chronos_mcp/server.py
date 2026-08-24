@@ -16,6 +16,7 @@ from chronos_mcp.service import (
     ExplicitScopeRequired,
     M1CalculatorRequired,
     PlanLineageMismatch,
+    ToolOutputTooLarge,
 )
 
 
@@ -79,6 +80,20 @@ def _safe_call(callable_, *args, **kwargs) -> dict[str, Any]:
                 ),
             },
         }
+    except ToolOutputTooLarge as exc:
+        return {
+            "ok": False,
+            "tool_schema_version": "chronos.readonly_tools.v1",
+            "error": {
+                "code": "CHRONOS_OUTPUT_LIMIT",
+                "message": str(exc)[:500],
+                "recovery": (
+                    "DB 장애가 아니라 도구 전송 크기 문제입니다. 계산값을 추측하지 말고 "
+                    "동일 범위의 더 작은 허용 도구를 사용하거나 새 고정 세션에서 다시 "
+                    "조회하세요."
+                ),
+            },
+        }
     except (TypeError, ValueError) as exc:
         return {
             "ok": False,
@@ -135,6 +150,10 @@ def build_server(service: ChronosToolService | None = None) -> MCPServer:
             "보조자료이며 이미 생성된 DecisionPacket·canonical plan을 폐기하지 않는다. "
             "사용자가 계산 계속 문구를 반복할 필요는 없고 journal_delivery의 현재 호출 "
             "프로필·상태·결과 패킷 ID를 그대로 보고한다. "
+            "context_delivery가 TRANSPORT_COMPACT면 같은 세션의 계산을 계속하고, "
+            "SESSION_BOOTSTRAP이면 첫 호출 실패로 취급하지 말고 반환된 같은 "
+            "decision_session_id로 요청한 목적별 chronos_* 계산 도구를 호출한다. 설명 "
+            "원문 축약을 CHRONOS_UNAVAILABLE이나 DB 장애로 바꾸지 않는다. "
             "성공한 수량 계획도 execution_freshness의 판단시각·완료 XNYS 세션·관측일·"
             "경과/허용 세션만 사용하고 모델이 날짜를 다시 계산하지 않는다. M1 재원은 "
             "selected_bridge_ticker를 따르며 CTA로 고정하지 않는다. 재원 비교 질문은 "
@@ -142,7 +161,7 @@ def build_server(service: ChronosToolService | None = None) -> MCPServer:
             "과거 대안과 비교할 때는 comparison_destination_ticker를 사용해 같은 세션의 "
             "단일 비교 plan을 새로 계산한다."
         ),
-        version="1.10.0",
+        version="1.11.0",
         log_level="ERROR",
     )
 
@@ -150,7 +169,8 @@ def build_server(service: ChronosToolService | None = None) -> MCPServer:
         name="chronos_get_advisor_context",
         description=(
             "Chronos 질문마다 가장 먼저 호출한다. 같은 시점의 전체 DecisionPacket과 "
-            "ContextEnvelope, 이후 도구에 필수인 decision_session_id를 반환한다."
+            "ContextEnvelope, 이후 도구에 필수인 decision_session_id를 반환한다. 출력이 "
+            "크면 계산 권위와 세션은 유지하고 설명 원문만 자동 축약한다."
         ),
         annotations=READ_ONLY,
         structured_output=True,

@@ -336,6 +336,13 @@ M1 질문은 반드시 `M1_TRANSITION` canonical plan으로 계산한다. 이 �
 QQQM+위성 통합 성장 버킷으로 계산한다. 성공한 수량 계획에도 판단시각·관측일·
 경과세션·허용세션을 봉인한다. 관련 후속 질문은 같은 동결 판단 세션을 유지한다.
 
+첫 네이티브 문맥이 도구 전송 한도에 가까우면 낮은 권위의 방법론·거래·일지 원문을
+`TRANSPORT_COMPACT`로 줄이되 DecisionPacket과 고정 세션은 보존한다. 극단적으로
+전체 패킷을 첫 응답에 실을 수 없어도 `SESSION_BOOTSTRAP`의 같은 session ID로
+canonical 계산을 계속한다. 설명 원문 크기는 계산 보류나 DB 장애의 근거가 아니며,
+사용자가 계산 계속 문구를 반복할 필요가 없다. canonical plan 전문은
+`quantity_authority.canonical_execution_plan` 한 곳만 수량 권위로 사용한다.
+
 외부 리서치나 투자 일지가 정책 수치와 다르면 평균 내지 않고 관점 차이로 병기한다.
 외부 AI의 timeout이나 설명 실패는 완결된 로컬 판정을 폐기하지 않으며, 실패한
 방법을 자동 반복해 비용과 시간을 낭비하지 않는다.

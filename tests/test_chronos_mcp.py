@@ -159,6 +159,10 @@ def test_transition_calculators_share_loader_and_remain_read_only():
         "검증: hash_verified=true")
     assert loader.calls[1][1]["comparison_destination_ticker"] == "CTA"
     assert m1["execution"]["provider_may_override"] is False
+    assert "plan" not in m1["execution"]
+    assert m1["execution"]["plan_reference"]["canonical_location"] == (
+        "quantity_authority.canonical_execution_plan")
+    assert m1["quantity_authority"]["canonical_execution_plan"]["kind"] == "TEST_PLAN"
     assert loader.calls[2][1]["bridge_source_tickers"] == ["RSSY", "CTA"]
     assert deep["execution"]["provider_may_override"] is False
     assert deep["operating_context"]["market_state"] == "Green"
@@ -193,6 +197,63 @@ def test_advisor_context_uses_one_packet_and_preserves_identity(monkeypatch):
     assert result["decision_session"]["decision_session_id"].startswith("ds_")
     assert captured["decision_packet"]["identity"]["packet_id"] == "dp_test"
     assert result["advisor_context"]["context_envelope"]["identity"]["packet_id"] == "dp_test"
+
+
+def test_advisor_context_selects_compact_transport_before_output_overflow(monkeypatch):
+    calls = []
+
+    def fake_bundle(**kwargs):
+        calls.append(kwargs["transport_profile"])
+        return {
+            "schema_version": "chronos.native_context_bundle.v1",
+            "context_delivery": {"state": "TRANSPORT_COMPACT"},
+            "decision_packet": kwargs["decision_packet"],
+            "context_envelope": {
+                "identity": {"packet_id": "dp_test"},
+                "selected_context": {"text": "compact"},
+            },
+        }
+
+    monkeypatch.setattr(
+        "chronos_mcp.service.build_native_advisor_context_bundle", fake_bundle)
+    service = ChronosToolService(
+        FakeLoader(extra={"large_packet_section": "x" * 60_000}),
+        max_output_chars=150_000,
+    )
+    result = service.get_advisor_context(SCOPE)
+
+    assert calls == ["compact"]
+    assert result["advisor_context"]["context_delivery"]["state"] == (
+        "TRANSPORT_COMPACT")
+    assert result["decision_session"]["decision_session_id"].startswith("ds_")
+
+
+def test_advisor_context_returns_session_bootstrap_instead_of_losing_plan(monkeypatch):
+    def oversized_bundle(**kwargs):
+        return {
+            "schema_version": "chronos.native_context_bundle.v1",
+            "decision_packet": kwargs["decision_packet"],
+            "oversized_explanation": "x" * 40_000,
+            "context_envelope": {"identity": {"packet_id": "dp_test"}},
+        }
+
+    monkeypatch.setattr(
+        "chronos_mcp.service.build_native_advisor_context_bundle", oversized_bundle)
+    service = ChronosToolService(FakeLoader(), max_output_chars=20_000)
+    result = service.get_advisor_context(SCOPE)
+    session = result["decision_session"]["decision_session_id"]
+
+    assert result["advisor_context"]["context_delivery"]["state"] == (
+        "SESSION_BOOTSTRAP")
+    assert result["advisor_context"]["context_delivery"][
+        "calculation_authority_preserved"] is True
+    assert result["advisor_context"]["journal_delivery"][
+        "user_instruction_required"] is False
+    planned = service.plan_m1_transition(
+        "크로노스: M1 전환을 계산해줘", session, 1_000_000, False,
+        ["RSSY", "CTA"],
+    )
+    assert planned["quantity_authority"]["hash_verified"] is True
 
 
 def test_tactics_are_complete_and_evidence_is_opt_in():
@@ -493,6 +554,22 @@ def test_server_turns_failures_into_fail_closed_recovery_result():
     assert result.structured_content["ok"] is False
     assert result.structured_content["error"]["code"] == "CHRONOS_UNAVAILABLE"
     assert "추측하면 안 됩니다" in result.structured_content["error"]["recovery"]
+
+
+def test_server_reports_output_limit_as_transport_problem_not_db_failure():
+    service = ChronosToolService(
+        FakeLoader(extra={"oversized": "x" * 2_000}),
+        max_output_chars=100,
+    )
+    server = build_server(service)
+    session = _session(service)
+    result = asyncio.run(server.call_tool(
+        "chronos_get_decision_packet",
+        {"question": SCOPE, "decision_session_id": session},
+    ))
+
+    assert result.structured_content["error"]["code"] == "CHRONOS_OUTPUT_LIMIT"
+    assert "DB 장애가 아니라" in result.structured_content["error"]["recovery"]
 
 
 def test_server_keeps_legacy_diagnostics_off_mcp_stdout(capsys):
