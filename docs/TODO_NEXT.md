@@ -5,7 +5,7 @@
 > 크로노스 어드바이저 네이티브 경화: 2026-08-14 · adaptive v2 설계·화면 정비: 2026-08-15 ·
 > 위성·QQQM 통합 버킷 v2.1·표준 분류 UI: 2026-08-23 · 입력 분류 거버넌스·
 > 현재 권한/구전략 잔재 정합·동적 정책 배선·현금 실행 경계·v2 생산 전환·
-> 어드바이저 컨텍스트 정합: 2026-08-24
+> 어드바이저 컨텍스트 정합·미국 완료 세션 신선도: 2026-08-25
 >
 > 상세 정본: `chronos_handover_v2026.08.02.md`
 > 신전략 방법론 정본: `docs/INVESTMENT_METHODOLOGY_ADAPTIVE_GROWTH_V2.md`
@@ -149,7 +149,9 @@ P47-A/B/C/D1/D2/D3/D4와 API 명시 동의 UI를 완료했다.
   `logs/collect_runtime_status.json`에 running/ok/failed를 원자 기록. 최근 런타임 실패·
   장기 정체가 DB의 과거 성공 행에 가려지지 않도록 건강상태 BLOCKED/INTEGRITY 우선
 - 완료: 판정 생성·수집 성공·시장·포트폴리오·종목별 가격·현금·정책 기준일 분리,
-  XNYS 거래일 신선도 초과 시 `STALE_EXECUTION_INPUTS`로 수량 계산 차단
+  판단 시각 현재 폐장이 끝난 마지막 XNYS 세션까지 거래일 경과를 계산하고 허용 범위
+  초과 시 `STALE_EXECUTION_INPUTS`로 수량 계산 차단. KST 날짜 선행·미국 장중을
+  가짜 지연 세션으로 세지 않음
 - 완료: 짝매도·신규자금 M1·딥바이의 ASK/MCP 공통 계산기와 `plan_id`·hash 결속,
   관련 후속 질문의 연속 매매 세션
 - 완료: FIFO/브로커 평단 증거 상태가 불완전할 때 수익·평단 방향 단정 금지
@@ -314,6 +316,7 @@ DecisionPacket은 같은 판정과 연구 목표를 읽는다.
 | Phase 68 | adaptive v2 생산 판단 전환·v5 역사 보관 | `docs/PHASE68_ADAPTIVE_PRODUCTION_TRANSITION.md` |
 | Phase 69 | 어드바이저 일지 예산·현금 차단·Hard Cap 설명 정합 | `docs/PHASE69_ADVISOR_CONTEXT_INTEGRITY.md` |
 | Phase 70 | 일지 계산 계속 기본계약·호출별 상태·위성 집중그룹 배선 | `docs/PHASE70_ADVISOR_DEFAULT_RESILIENCE.md` |
+| Phase 71 | XNYS 완료 세션 신선도·일지 REDUCED·stale 중 구조판정 보존 | `docs/PHASE71_MARKET_SESSION_FRESHNESS.md` |
 
 과거 Phase 1~13의 흐름은 `docs/HISTORY_INDEX.md`에서 먼저 찾고, 정확한 구 문장이
 필요할 때만 `docs/archive/HANDOVER_LEGACY_MANIFEST_v2026.07.19.md`가 봉인한 Git

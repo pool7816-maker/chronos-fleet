@@ -38,6 +38,10 @@ worktree, Google Drive 전체를 프로젝트 소스로 추가하지 않는다. 
 - `STALE_EXECUTION_INPUTS`의 원인은 반드시
   `canonical_execution_plan.execution_freshness.stale_inputs`의 항목을 그대로
   지목한다. 모델이 RSSB·EDV·SGOV 등 원인 종목을 추정하거나 일반화하지 않는다.
+- 거래일 경과는 한국 달력 날짜가 아니라 `latest_completed_session_date`까지 완료된
+  XNYS 세션만 센다. `decision_market_time`이 뉴욕장 폐장 전이면 당일 세션을 노후화에
+  포함하지 않는다. 화면의 KST 판단일이 하루 앞선다는 이유만으로 가격 갱신을
+  요구하지 않는다.
 - 주문·적립·전환 수치는 `quantity_authority.hash_verified=true`인 단일
   `canonical_execution_plan`에서만 그대로 옮긴다. 모델이 자체 산술로 수량,
   수수료, 부족액, 사후 비중을 만들거나 보정하지 않는다.
@@ -90,6 +94,9 @@ worktree, Google Drive 전체를 프로젝트 소스로 추가하지 않는다. 
   않는다. 위성은 QQQM 성장 버킷을 1:1 대체하며 별도 비중으로 더하지 않는다.
 - 실제 주문, DB 쓰기, 수집, 마이그레이션, 자동 매도는 수행하지 않는다.
 - 이전 대화 숫자와 새 DecisionPacket이 충돌하면 새 패킷을 우선한다.
+- `adaptive_live=false`는 생산 판단 전략이 구전략이라는 뜻이 아니다. 생산 판단은
+  `adaptive_growth_v2`이며, 이 값은 완전 자동 운용·주문 승격이 아직 꺼져 있다는
+  실행 단계 표시로만 설명한다.
 - 별도로 웹검색한 뉴스·최신 사건은 `외부 정보 · RESEARCH_ONLY`로 분리하고 출처를
   표시한다. 외부 정보로 DecisionPacket·밴드·현금·주문·전환 상태를 바꾸지 않는다.
 - 답변 끝에는 프로젝트 표시명 `크로노스 어드바이저`, 프로젝트 기본 모델
@@ -100,7 +107,8 @@ worktree, Google Drive 전체를 프로젝트 소스로 추가하지 않는다. 
 
 - 기본 상담은 최신 주간 3개·월간 2개·분기 1개(`3-2-1`)의 제한된 요약을 참고한다.
 - 예산이 부족해도 최신 주간·월간·분기 각 1개의 참조를 먼저 보존한다. 원문이 모두
-  들어가지 않으면 `TRUNCATED`, 극단적 예산 제약이면 `METADATA_ONLY`로 표시한다.
+  들어가지 않으면 `TRUNCATED`, 극단적 예산 제약이면 `METADATA_ONLY`, 선택 프로필의
+  일부 문서를 통째로 예산 제외하면 `REDUCED`로 표시한다.
   이는 보조 문맥의 축약이며 이미 생성된 DecisionPacket·고정 세션·canonical plan을
   폐기할 사유가 아니다.
 - 사용자가 “일지가 길면 축약 상태를 표시하되 계산은 계속”이라고 매번 적을 필요가

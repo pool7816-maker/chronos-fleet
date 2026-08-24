@@ -1,6 +1,7 @@
 from analyzers.execution_lineage import (
     assess_execution_freshness,
     finalize_execution_plan,
+    latest_completed_xnys_session,
     trading_sessions_after,
     validate_execution_plan_identity,
 )
@@ -47,6 +48,50 @@ def _context(**overrides):
 def test_xnys_age_excludes_weekend_and_us_holiday():
     assert trading_sessions_after("2026-07-02", "2026-07-06") == 1
     assert trading_sessions_after("2026-08-07", "2026-08-09") == 0
+
+
+def test_execution_freshness_uses_latest_completed_new_york_session():
+    before_close = _context(built_at="2026-08-25T00:16:00+09:00")
+    before_close["as_of_matrix"] = {
+        "decision_generated_at": "2026-08-25T00:16:00+09:00",
+        "portfolio_snapshot_date": "2026-08-24",
+        "price_observation_dates": {"CTA": "2026-08-21"},
+    }
+    freshness = assess_execution_freshness(before_close, tickers=["CTA"])
+    assert freshness["state"] == "FRESH"
+    assert freshness["decision_market_time"].startswith("2026-08-24T11:16:00")
+    assert freshness["latest_completed_session_date"] == "2026-08-21"
+    assert freshness["portfolio_age_sessions"] == 0
+    assert freshness["price_age_sessions"]["CTA"] == 0
+
+    after_monday_close = dict(before_close)
+    after_monday_close["as_of_matrix"] = {
+        **before_close["as_of_matrix"],
+        "decision_generated_at": "2026-08-25T06:00:00+09:00",
+    }
+    freshness = assess_execution_freshness(after_monday_close, tickers=["CTA"])
+    assert freshness["state"] == "FRESH"
+    assert freshness["latest_completed_session_date"] == "2026-08-24"
+    assert freshness["price_age_sessions"]["CTA"] == 1
+
+    after_tuesday_close = dict(before_close)
+    after_tuesday_close["as_of_matrix"] = {
+        **before_close["as_of_matrix"],
+        "decision_generated_at": "2026-08-26T06:00:00+09:00",
+    }
+    freshness = assess_execution_freshness(after_tuesday_close, tickers=["CTA"])
+    assert freshness["state"] == "STALE_EXECUTION_INPUTS"
+    assert freshness["latest_completed_session_date"] == "2026-08-25"
+    assert freshness["price_age_sessions"]["CTA"] == 2
+    assert freshness["stale_inputs"][0]["observation_date"] == "2026-08-21"
+
+
+def test_latest_completed_session_handles_early_close():
+    before = latest_completed_xnys_session("2026-11-28T02:30:00+09:00")
+    after = latest_completed_xnys_session("2026-11-28T03:30:00+09:00")
+    assert before["latest_completed_session_date"] == "2026-11-25"
+    assert after["latest_completed_session_date"] == "2026-11-27"
+    assert after["market_close_time"] == "13:00"
 
 
 def test_stale_execution_inputs_emit_no_quantity():
@@ -168,6 +213,39 @@ def test_m1_and_deep_buy_are_review_only_and_have_plan_identity():
     assert m1["plan_id"].startswith("plan_")
     assert deep["review_only"] and not deep["orders_enabled"]
     assert deep["plan_id"].startswith("plan_")
+
+
+def test_m1_stale_price_keeps_price_independent_transition_priorities():
+    ctx = _context(
+        built_at="2026-08-26T06:00:00+09:00",
+        market_values={
+            "CTA": 850.0, "QQQM": 0.0, "QLD": 2900.0,
+            "RSSY": 1200.0, "RSSB": 1500.0, "EDV": 700.0,
+            "GDE": 800.0, "AVUV": 800.0, "KMLM": 600.0,
+            "ISRG": 200.0, "CRWD": 200.0, "NVDA": 100.0,
+        },
+        satellite_theme_by_ticker={
+            "ISRG": "HEALTHCARE_ROBOTICS",
+            "CRWD": "CLOUD_CYBERSECURITY",
+            "NVDA": "AI_PLATFORM_INFRA",
+        },
+    )
+    ctx["as_of_matrix"] = {
+        "decision_generated_at": "2026-08-26T06:00:00+09:00",
+        "portfolio_snapshot_date": "2026-08-25",
+        "price_observation_dates": {"CTA": "2026-08-21", "QQQM": "2026-08-21"},
+    }
+    out = plan_m1_transition(ctx, new_capital_krw=1_000_000)
+    assert out["state"] == "STALE_EXECUTION_INPUTS"
+    assert out["orders"] == []
+    priorities = out["portfolio_transition_priorities"]
+    assert priorities["execution_price_independent"] is True
+    assert priorities["selected_CTA_bridge_is_highest_priority"] is False
+    assert [row["ticker"] for row in priorities["immediate_hard_cap_actions"]] == [
+        "RSSY"]
+    assert out["integrated_growth_bucket"]["after_pct"] is None
+    assert out["integrated_growth_bucket"]["quantity_status"] == "UNAVAILABLE"
+    assert out["quantity_evidence"]["price_independent_structure_preserved"] is True
 
 
 def test_m1_settled_cash_is_explicit_and_separate_from_fifo():

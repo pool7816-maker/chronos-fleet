@@ -153,7 +153,12 @@ def test_native_bundle_reserves_latest_week_month_quarter(monkeypatch):
     )
     kinds = {row["kind"] for row in bundle["context_envelope"]["selected_context"]["journal_sources"]}
     assert {"주간", "월간", "분기"} <= kinds
-    assert bundle["context_envelope"]["selected_context"]["source_health"]["journals"]["state"] == "OK"
+    selected = bundle["context_envelope"]["selected_context"]
+    assert selected["source_health"]["journals"]["state"] == "REDUCED"
+    assert selected["journal_delivery"]["state"] == "REDUCED"
+    assert selected["journal_delivery"]["calculation_policy"] == (
+        "CONTINUE_WITH_DECISION_PACKET")
+    assert selected["journal_delivery"]["user_instruction_required"] is False
     assert bundle["context_envelope"]["selected_context"]["profile_excluded"] == []
 
 

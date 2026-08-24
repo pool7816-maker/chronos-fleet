@@ -464,6 +464,8 @@ def build_native_advisor_context_bundle(
         journal_state = "METADATA_ONLY"
     elif "TRUNCATED" in journal_representations:
         journal_state = "TRUNCATED"
+    elif dropped_sources:
+        journal_state = "REDUCED"
     else:
         journal_state = "OK"
     source_health = {

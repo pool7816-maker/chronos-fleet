@@ -1601,6 +1601,147 @@ def plan_contribution_for_policy(context: dict, **kwargs) -> dict:
     return plan_contribution(context, **kwargs)
 
 
+def _m1_structure_without_execution_prices(
+    context: dict, *, growth_bucket_transition_floor_pct: float | None = None,
+) -> dict:
+    """가격이 막혀도 보유 비중만으로 확정 가능한 M1 구조 판단을 보존한다."""
+    from analyzers.adaptive_engine import (
+        plan_hard_cap_sales_shadow,
+        satellite_envelope,
+    )
+    from analyzers.policy_adapter import normalize_market_state
+
+    total = float(context.get("total_value_usd") or 0.0)
+    mvs = {
+        str(ticker).upper(): max(0.0, float(value or 0.0))
+        for ticker, value in (context.get("market_values") or {}).items()
+    }
+    market_state = normalize_market_state(context.get("market_state"))
+    satellite_themes = {
+        str(ticker).upper(): str(group)
+        for ticker, group in (context.get("satellite_theme_by_ticker") or {}).items()
+        if str(group or "").strip()
+    }
+    if total <= 0:
+        return {
+            "portfolio_transition_priorities": {
+                "state": "UNAVAILABLE",
+                "reason": "총자산이 없어 가격 독립 구조 우선순위를 계산할 수 없음",
+            },
+            "integrated_growth_bucket": {
+                "market_state": market_state,
+                "quantity_status": "UNAVAILABLE",
+                "reason": "총자산 필요",
+            },
+        }
+
+    weights_before = {
+        ticker: value / total * 100.0 for ticker, value in mvs.items()
+    }
+    satellite = satellite_envelope(
+        weights_before,
+        total_value_usd=total,
+        market_state=market_state,
+        theme_by_ticker=satellite_themes,
+    )
+    satellite_pct = float(satellite.get("total_weight_pct") or 0.0)
+    qqqm_pct = float(mvs.get("QQQM") or 0.0) / total * 100.0
+    configured_floor = min(
+        0.08,
+        float(ADAPTIVE_GROWTH_POLICY["growth_by_state"][market_state]["QQQM"]["target"]),
+    ) * 100.0
+    transition_floor_pct = (
+        configured_floor if growth_bucket_transition_floor_pct is None
+        else max(0.0, float(growth_bucket_transition_floor_pct))
+    )
+    hard_cap_plan = plan_hard_cap_sales_shadow(
+        market_state=market_state,
+        market_values_usd=mvs,
+        cash_equiv_value_usd=float(
+            context.get("cash_accounting_usd") or context.get("cash_usd") or 0.0),
+        month_end_streaks=context.get("hard_cap_month_end_streaks") or {},
+        economic_quadrant=context.get("economic_quadrant"),
+        qld_effective_cap_pct=context.get("qld_effective_cap_pct"),
+        satellite_theme_by_ticker=satellite_themes,
+    )
+    hard_cap_actions = list(hard_cap_plan.get("sales") or [])
+    immediate_hard_cap_actions = [
+        row for row in hard_cap_actions
+        if row.get("action") == "REVIEW_TRIM_TO_SOFT_MAX"
+    ]
+    watched_hard_caps = [
+        row for row in hard_cap_actions
+        if row.get("action") == "WATCH_NATURAL_DILUTION"
+    ]
+    core_status = []
+    for ticker, band in ADAPTIVE_GROWTH_POLICY["permanent_core"].items():
+        current_pct = mvs.get(ticker, 0.0) / total * 100.0
+        if current_pct > float(band["hard_cap"]) * 100.0 + 1e-9:
+            band_state = "HARD_CAP_BREACH"
+        elif current_pct > float(band["soft_max"]) * 100.0 + 1e-9:
+            band_state = "SOFT_MAX_EXCESS"
+        elif current_pct < float(band["hard_floor"]) * 100.0 - 1e-9:
+            band_state = "HARD_FLOOR_BREACH"
+        elif current_pct < float(band["soft_min"]) * 100.0 - 1e-9:
+            band_state = "SOFT_MIN_SHORTFALL"
+        else:
+            band_state = "WITHIN_SOFT_BAND"
+        core_status.append({
+            "ticker": ticker,
+            "current_pct": round(current_pct, 4),
+            "target_pct": round(float(band["target"]) * 100.0, 4),
+            "hard_floor_pct": round(float(band["hard_floor"]) * 100.0, 4),
+            "soft_min_pct": round(float(band["soft_min"]) * 100.0, 4),
+            "soft_max_pct": round(float(band["soft_max"]) * 100.0, 4),
+            "hard_cap_pct": round(float(band["hard_cap"]) * 100.0, 4),
+            "band_state": band_state,
+        })
+    return {
+        "portfolio_transition_priorities": {
+            "ordering_rule": (
+                "IMMEDIATE_HARD_CAP_REVIEW_THEN_GROWTH_FLOOR_THEN_CASH_"
+                "THEN_SOFT_MAX_NATURAL_DILUTION"),
+            "classification_contract": {
+                "structural_hard_cap_breaches": "현재 비중이 Hard Cap을 넘은 모든 자산",
+                "immediate_hard_cap_actions": (
+                    "위반 중 지속성·초과폭·위기 규칙을 충족해 지금 축소 검토할 자산"),
+                "watched_hard_cap_breaches": (
+                    "구조 위반은 맞지만 즉시 매도 관문 전이라 신규 매수 중지와 자연 희석을 관찰할 자산"),
+            },
+            "structural_hard_cap_breaches": hard_cap_actions,
+            "immediate_hard_cap_actions": immediate_hard_cap_actions,
+            "watched_hard_cap_breaches": watched_hard_caps,
+            "core_band_status": core_status,
+            "selected_CTA_bridge_is_highest_priority": not bool(
+                immediate_hard_cap_actions),
+            "hard_cap_plan": hard_cap_plan,
+            "execution_price_independent": True,
+        },
+        "integrated_growth_bucket": {
+            "market_state": market_state,
+            "transition_floor_pct": round(transition_floor_pct, 4),
+            "before_pct": round(qqqm_pct + satellite_pct, 4),
+            "after_pct": None,
+            "QQQM_before_pct": round(qqqm_pct, 4),
+            "QQQM_after_pct": None,
+            "satellite_before_pct": round(satellite_pct, 4),
+            "satellite_after_pct": None,
+            "satellite_theme_evidence_before": satellite.get("theme_evidence"),
+            "unclassified_satellite_tickers_before": list(
+                satellite.get("unclassified_tickers") or []),
+            "satellite_theme_weights_before_pct": dict(
+                satellite.get("theme_weights_pct") or {}),
+            "satellite_limit_violations_before": list(
+                satellite.get("violations") or []),
+            "floor_met_before_plan": bool(
+                qqqm_pct + satellite_pct >= transition_floor_pct - 1e-9),
+            "floor_met_after_plan": None,
+            "quantity_status": "UNAVAILABLE",
+            "reason": "실행 가격 신선도 복구 전 사후 수량·비중 미산출",
+        },
+    }
+
+
 def plan_m1_transition(
     context: dict, *, new_capital_krw: int = 0,
     include_settled_cash: bool = False,
@@ -1628,7 +1769,26 @@ def plan_m1_transition(
             "orders_enabled": False, "orders": [], "executable": False}
     gate = _gate(context, "SELL", "CTA") or _gate(context, "BUY", "QQQM")
     if gate:
-        return finalize_execution_plan({**base, **gate}, context)
+        price_independent = (
+            _m1_structure_without_execution_prices(
+                context,
+                growth_bucket_transition_floor_pct=growth_bucket_transition_floor_pct,
+            )
+            if gate.get("state") == "STALE_EXECUTION_INPUTS" else {}
+        )
+        quantity_evidence = (
+            {
+                "quantity_evidence": {
+                    "status": "UNAVAILABLE",
+                    "reason": "실행 가격 신선도 기준 미충족",
+                    "price_independent_structure_preserved": True,
+                }
+            }
+            if price_independent else {}
+        )
+        return finalize_execution_plan({
+            **base, **gate, **price_independent, **quantity_evidence,
+        }, context)
     total = float(context.get("total_value_usd") or 0.0)
     fx = finite_or_none(context.get("fx_rate"))
     prices = context.get("prices") or {}

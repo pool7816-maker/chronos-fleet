@@ -499,6 +499,14 @@
 - 문서: `docs/PHASE70_ADVISOR_DEFAULT_RESILIENCE.md`
 - 상태: 읽기 전용 상담 근거 정합 보강. 전략·밴드·DB·자동 주문 권한 변화 없음
 
+### Phase 71 — 미국 완료 세션 기준 실행 신선도
+
+- KST 판단일을 그대로 세던 false stale을 폐장 완료 XNYS 세션 기준으로 교체
+- 일지 일부 예산 제외는 `OK`가 아닌 `REDUCED`로 표시하되 계산 권위는 보존
+- 가격이 stale이어도 Hard Cap 우선순위 등 가격 독립 M1 구조 판단은 계속 제공
+- 문서: `docs/PHASE71_MARKET_SESSION_FRESHNESS.md`
+- 상태: 실행 입력·설명 상태 정합 보강. 전략·밴드·DB·자동 주문 권한 변화 없음
+
 ## 8. 주제별 빠른 탐색
 
 | 바꾸려는 것 | 먼저 볼 역사 | 현재 권위 |

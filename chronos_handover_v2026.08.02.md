@@ -1351,6 +1351,12 @@ Claude Code 설치·구독 로그인이 준비됐을 때의 선택 adapter이며
   일지 상태는 호출별 결과 패킷·프로필·예산과 함께 `journal_delivery`로 표시하며,
   축약 시 계산 계속은 사용자 반복 문구가 아닌 기본 계약이다. 전략·밴드·DB·자동
   주문 권한 변화 없음
+- Phase 71: KST 판단 날짜를 XNYS 세션 경과의 끝점으로 사용해 미국 장중에도 금요일
+  종가를 2세션 지연으로 오판하던 false stale을 수정했다. timezone 있는 판단 시각은
+  뉴욕 현지 폐장 완료 세션으로 변환하고, 포트폴리오 KST 스냅샷은 미래 세션으로
+  세지 않는다. 선택 일지 일부가 예산 제외되면 `REDUCED`로 표시하되 계산은 계속하며,
+  가격 stale 차단 중에도 Hard Cap 우선순위와 현재 통합 성장 버킷 같은 가격 독립 M1
+  구조 근거를 보존한다. 전략·밴드·DB·자동 주문 권한 변화 없음
 
 ### 19.2 기반 안전 계열
 
@@ -1397,6 +1403,7 @@ Claude Code 설치·구독 로그인이 준비됐을 때의 선택 adapter이며
 - `docs/PHASE68_ADAPTIVE_PRODUCTION_TRANSITION.md`
 - `docs/PHASE69_ADVISOR_CONTEXT_INTEGRITY.md`
 - `docs/PHASE70_ADVISOR_DEFAULT_RESILIENCE.md`
+- `docs/PHASE71_MARKET_SESSION_FRESHNESS.md`
 - `docs/HISTORY_INDEX.md` — 초기 기반부터 Phase 68까지 채택·기각·철회 색인
 - `docs/archive/HANDOVER_LEGACY_MANIFEST_v2026.07.19.md` — 구 전문 Git 복구 봉인
 

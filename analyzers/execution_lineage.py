@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import hashlib
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from typing import Any, Mapping
+from zoneinfo import ZoneInfo
 
 from advisor.contracts import canonical_json, normalize_json_value
 from config import ORDER_PLANNER
@@ -14,6 +15,7 @@ MAX_PORTFOLIO_AGE_SESSIONS = int(
     ORDER_PLANNER.get("max_portfolio_age_trading_sessions", 1))
 MAX_PRICE_AGE_SESSIONS = int(
     ORDER_PLANNER.get("max_price_age_trading_sessions", 1))
+XNYS_TIMEZONE = ZoneInfo("America/New_York")
 
 
 def _day(value: object) -> date | None:
@@ -75,6 +77,79 @@ def nyse_holidays(year: int) -> set[date]:
     return days
 
 
+def _is_xnys_session(day: date) -> bool:
+    return day.weekday() < 5 and day not in nyse_holidays(day.year)
+
+
+def _previous_xnys_session(day: date, *, include_day: bool = True) -> date:
+    current = day if include_day else day - timedelta(days=1)
+    while not _is_xnys_session(current):
+        current -= timedelta(days=1)
+    return current
+
+
+def _xnys_close_time(day: date) -> time:
+    """대표적인 XNYS 조기 폐장일을 포함한 현지 폐장 시각.
+
+    수량 신선도 판정은 장이 끝난 세션만 세어야 한다. 미국 독립기념일 전날,
+    추수감사절 다음 날, 크리스마스이브가 실제 거래일이면 통상 13시에 닫힌다.
+    """
+    thanksgiving = _nth_weekday(day.year, 11, 3, 4)
+    if day == thanksgiving + timedelta(days=1):
+        return time(13, 0)
+    if day.month == 7 and day.day == 3:
+        return time(13, 0)
+    if day.month == 12 and day.day == 24:
+        return time(13, 0)
+    return time(16, 0)
+
+
+def latest_completed_xnys_session(reference: object) -> dict:
+    """판단 시각 현재 완료된 마지막 XNYS 세션을 반환한다.
+
+    timezone이 있는 시각은 뉴욕 현지시각과 폐장 시각을 비교한다. 날짜 전용 또는
+    timezone 없는 과거 입력은 기존 호환성을 위해 해당 날짜 세션이 완료된 것으로
+    취급한다.
+    """
+    raw = str(reference or "").strip()
+    reference_day = _day(reference)
+    parsed: datetime | None = reference if isinstance(reference, datetime) else None
+    if parsed is None and "T" in raw:
+        try:
+            parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        except ValueError:
+            parsed = None
+    if parsed is None or parsed.tzinfo is None:
+        completed = (
+            _previous_xnys_session(reference_day)
+            if reference_day is not None else None
+        )
+        return {
+            "decision_market_time": None,
+            "latest_completed_session_date": completed.isoformat() if completed else None,
+            "market_close_time": None,
+            "timezone_aware": False,
+        }
+
+    market_dt = parsed.astimezone(XNYS_TIMEZONE)
+    market_day = market_dt.date()
+    market_day_is_session = _is_xnys_session(market_day)
+    close_at = _xnys_close_time(market_day) if market_day_is_session else None
+    if (market_day_is_session and close_at is not None
+            and market_dt.time().replace(tzinfo=None) >= close_at):
+        completed = market_day
+    else:
+        completed = _previous_xnys_session(market_day, include_day=False)
+    return {
+        "decision_market_time": market_dt.isoformat(),
+        "latest_completed_session_date": completed.isoformat(),
+        "market_close_time": (
+            close_at.isoformat(timespec="minutes") if close_at else None),
+        "decision_market_day_is_session": market_day_is_session,
+        "timezone_aware": True,
+    }
+
+
 def trading_sessions_after(observed: object, reference: object) -> int | None:
     """관측일 다음 날부터 기준일까지 열린 XNYS 정규 세션 수."""
     start, end = _day(observed), _day(reference)
@@ -92,36 +167,62 @@ def trading_sessions_after(observed: object, reference: object) -> int | None:
     return count
 
 
+def _age_sessions(observed: object, completed_session: object) -> int | None:
+    """완료 세션보다 늦은 KST 스냅샷 날짜는 0세션 경과로 취급한다."""
+    observed_day, reference_day = _day(observed), _day(completed_session)
+    if observed_day is None or reference_day is None:
+        return None
+    if observed_day >= reference_day:
+        return 0
+    return trading_sessions_after(observed_day, reference_day)
+
+
 def assess_execution_freshness(
     context: Mapping[str, Any], *, tickers: list[str] | None = None,
 ) -> dict:
     matrix = dict(context.get("as_of_matrix") or {})
     reference = matrix.get("decision_generated_at") or context.get("built_at")
-    reference_day = str(reference or "")[:10]
+    completed = latest_completed_xnys_session(reference)
+    reference_day = completed.get("latest_completed_session_date")
     portfolio_asof = matrix.get("portfolio_snapshot_date") or context.get("portfolio_asof")
     price_dates = dict(matrix.get("price_observation_dates") or context.get("price_asof") or {})
     selected_source = list(price_dates) if tickers is None else tickers
     selected = [str(item).upper() for item in selected_source if item]
-    portfolio_age = trading_sessions_after(portfolio_asof, reference_day)
-    price_ages = {ticker: trading_sessions_after(price_dates.get(ticker), reference_day)
+    portfolio_age = _age_sessions(portfolio_asof, reference_day)
+    price_ages = {ticker: _age_sessions(price_dates.get(ticker), reference_day)
                   for ticker in selected}
     stale: list[dict] = []
     if portfolio_age is None:
-        stale.append({"input": "portfolio", "reason": "기준일 없음"})
+        stale.append({"input": "portfolio", "reason": "기준일 없음",
+                      "observation_date": portfolio_asof,
+                      "latest_completed_session_date": reference_day})
     elif portfolio_age > MAX_PORTFOLIO_AGE_SESSIONS:
-        stale.append({"input": "portfolio", "age_sessions": portfolio_age})
+        stale.append({"input": "portfolio", "age_sessions": portfolio_age,
+                      "max_age_sessions": MAX_PORTFOLIO_AGE_SESSIONS,
+                      "observation_date": portfolio_asof,
+                      "latest_completed_session_date": reference_day})
     for ticker, age in price_ages.items():
         if age is None:
-            stale.append({"input": f"price:{ticker}", "reason": "기준일 없음"})
+            stale.append({"input": f"price:{ticker}", "reason": "기준일 없음",
+                          "observation_date": price_dates.get(ticker),
+                          "latest_completed_session_date": reference_day})
         elif age > MAX_PRICE_AGE_SESSIONS:
-            stale.append({"input": f"price:{ticker}", "age_sessions": age})
+            stale.append({"input": f"price:{ticker}", "age_sessions": age,
+                          "max_age_sessions": MAX_PRICE_AGE_SESSIONS,
+                          "observation_date": price_dates.get(ticker),
+                          "latest_completed_session_date": reference_day})
     return {
         "state": "STALE_EXECUTION_INPUTS" if stale else "FRESH",
+        "decision_generated_at": reference or None,
+        "decision_market_time": completed.get("decision_market_time"),
+        "decision_calendar_date": str(reference or "")[:10] or None,
         "reference_date": reference_day or None,
+        "latest_completed_session_date": reference_day or None,
+        "market_close_time": completed.get("market_close_time"),
         "portfolio_age_sessions": portfolio_age,
         "price_age_sessions": price_ages,
         "stale_inputs": stale,
-        "calendar": "XNYS_REGULAR_SESSIONS",
+        "calendar": "XNYS_COMPLETED_SESSIONS",
         "directional_explanation_allowed": True,
         "deterministic_numbers_allowed": not stale,
     }
