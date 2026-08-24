@@ -13,8 +13,14 @@ import json
 from datetime import date, datetime
 from typing import Any
 
-from config import ADAPTIVE_GROWTH_POLICY, ORDER_PLANNER, PORTFOLIO_TICKERS
+from config import (
+    ADAPTIVE_GROWTH_POLICY,
+    LIVE_STRATEGY_POLICY,
+    ORDER_PLANNER,
+    PORTFOLIO_TICKERS,
+)
 from numeric_utils import finite_or_none
+from strategy_registry import destination_strategic_tickers
 
 
 BLOCKED_STATES = {
@@ -643,7 +649,8 @@ def plan_paired_rebalance(
     production_destination_max = finite_or_none(destination_band.get("max_pct"))
     production_alignment = {
         "policy_version": ((context.get("strategy_authority") or {}).get(
-            "production_policy_version") or "legacy_v5"),
+            "production_policy_version")
+            or LIVE_STRATEGY_POLICY["policy_version"]),
         "source_leg": _distance_alignment(
             source_before_pct, source_after_pct, production_source_target),
         "destination_leg": _distance_alignment(
@@ -659,10 +666,7 @@ def plan_paired_rebalance(
 
     adaptive = ADAPTIVE_GROWTH_POLICY
     market_state = normalize_market_state(context.get("market_state") or "Green")
-    strategic_tickers = set(adaptive.get("permanent_core") or {}) | {
-        "QLD", "QQQM", "CASH_EQUIV", "SGOV", "CASH", "USD_CASH",
-        "KRW_CASH", "QUAL",
-    }
+    strategic_tickers = destination_strategic_tickers()
     source_is_satellite = source not in strategic_tickers
     destination_is_satellite = destination not in strategic_tickers
     legacy_sleeve = adaptive.get("legacy_sleeve") or {}
@@ -1405,7 +1409,7 @@ def build_planning_context(regime_result: dict) -> dict:
         policy_runtime = adaptive_runtime_contract(strategy_authority)
     except Exception as exc:
         strategy_authority = {
-            "production_policy_version": "legacy_v5",
+            "production_policy_version": LIVE_STRATEGY_POLICY["policy_version"],
             "adaptive_live": False,
             "orders_enabled": False,
         }
@@ -1521,8 +1525,11 @@ def _policy_engine_gate(context: dict) -> dict | None:
             "reason": runtime.get("reason") or "전략 권한 또는 실행 엔진 상태를 확인할 수 없음",
         }
     authority = context.get("strategy_authority") or {}
-    selected = str(authority.get("production_policy_version") or "legacy_v5")
-    if selected == "legacy_v5":
+    selected = str(
+        authority.get("production_policy_version")
+        or LIVE_STRATEGY_POLICY["policy_version"]
+    )
+    if selected == LIVE_STRATEGY_POLICY["policy_version"]:
         return None
     return {
         "state": "BLOCKED_POLICY_ENGINE",

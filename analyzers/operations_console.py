@@ -6,7 +6,12 @@ from datetime import datetime
 from typing import Mapping
 from zoneinfo import ZoneInfo
 
-from config import ADAPTIVE_GROWTH_POLICY, LIVE_STRATEGY_POLICY, VIX_WEATHER
+from config import (
+    ADAPTIVE_GROWTH_POLICY,
+    LIVE_STRATEGY_POLICY,
+    STRATEGY_MIGRATION_POLICY,
+    VIX_WEATHER,
+)
 from numeric_utils import finite_or_none
 
 from analyzers.panel_activation import (
@@ -14,7 +19,7 @@ from analyzers.panel_activation import (
     default_open_panels,
     state_signature,
 )
-from analyzers.policy_adapter import policy_bands
+from analyzers.policy_adapter import VALID_STATES, normalize_market_state, policy_bands
 from analyzers.strategy_transition import resolve_strategy_authority
 from analyzers.system_health import collect_health_findings, summarize_findings
 from analyzers.tactic_registry import tactic_states
@@ -22,14 +27,15 @@ from analyzers.adaptive_engine import (
     adaptive_runtime_contract,
     build_adaptive_shadow_decision,
 )
+from strategy_registry import destination_asset_tickers, destination_strategic_tickers
 
 
 CORE_TICKERS = tuple(ADAPTIVE_GROWTH_POLICY["permanent_core"])
-VARIABLE_TICKERS = ("QLD", "QQQM")
-LEGACY_TICKERS = ("QUAL",)
-NON_SATELLITE = set(CORE_TICKERS) | set(VARIABLE_TICKERS) | {
-    "SGOV", "CASH", "CASH_EQUIV", *LEGACY_TICKERS,
-}
+VARIABLE_TICKERS = tuple(
+    ticker for ticker in destination_asset_tickers() if ticker not in CORE_TICKERS
+)
+LEGACY_TICKERS = tuple(ADAPTIVE_GROWTH_POLICY.get("legacy_sleeve") or {})
+NON_SATELLITE = destination_strategic_tickers()
 
 
 def band_position(
@@ -397,15 +403,12 @@ def build_operations_snapshot(
         or (r.get("annex_d_4tier") or {}).get("tier")
         or "Unknown"
     )
-    if market_state == "yellow":
-        market_state = "Amber"
-    elif market_state == "yellow_deep":
-        market_state = "Orange"
-    market_state = market_state.title() if market_state.casefold() in {
-        "green", "amber", "orange", "red"
-    } else market_state
+    try:
+        market_state = normalize_market_state(market_state)
+    except ValueError:
+        pass
 
-    if not snap and market_state in {"Green", "Amber", "Orange", "Red"}:
+    if not snap and market_state in VALID_STATES:
         snap = {
             "as_of_date": r.get("date"),
             "market_state": market_state,
@@ -477,7 +480,11 @@ def build_operations_snapshot(
         for row in ((risk_budget.get("policy") or {}).get("checks") or [])
     )
     funding = transition.get("funding") or {}
-    phase = str(migration.get("phase") or snap.get("migration_phase") or "M0_DESIGN_SHADOW")
+    phase = str(
+        migration.get("phase")
+        or snap.get("migration_phase")
+        or STRATEGY_MIGRATION_POLICY["default_phase"]
+    )
     panels = default_open_panels(
         market_state=market_state,
         overlays=overlays,
@@ -602,16 +609,20 @@ def build_operations_snapshot(
         },
         "strategy_horizons": {
             "actual": {
-                "policy_version": auth.get("production_policy_version", "legacy_v5"),
+                "policy_version": auth.get("production_policy_version")
+                or LIVE_STRATEGY_POLICY["policy_version"],
                 "authority": "PRODUCTION",
                 "actions": actual_actions,
             },
             "destination": {
-                "policy_version": auth.get("candidate_policy_version", "adaptive_growth_v2"),
+                "policy_version": auth.get("candidate_policy_version")
+                or ADAPTIVE_GROWTH_POLICY["policy_version"],
                 "authority": "PRODUCTION" if auth.get("adaptive_live") else "REVIEW_ONLY",
                 "market_state": market_state,
                 "bands": candidate_bands,
-                "long_term_direction": "adaptive_growth_v2를 최종 구조로 전환",
+                "long_term_direction": ADAPTIVE_GROWTH_POLICY[
+                    "long_term_direction_kr"
+                ],
                 "shadow_decision": adaptive_shadow,
             },
             "conflict_count": sum(

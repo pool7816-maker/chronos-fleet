@@ -48,6 +48,7 @@ from config import (
     HOURGLASS,
     WHIPSAW_FILTER,
     TLH_CONFIG,                # ★ v4.7 Phase4-① 상시 세금 추수 (§2-F)
+    LIVE_STRATEGY_POLICY,
 )
 
 
@@ -3461,7 +3462,10 @@ def _judge_annex_d_4tier(layer0_active: int, layer1_active: int,
         label = "🟡 Amber (조기경보) — 매수 50% 감속 / 컷로스 25/15 활성"
     else:
         tier = "Green"
-        label = "🟢 Green (평시) — legacy_v5 생산 브리지 정상 운용"
+        label = (
+            "🟢 Green (평시) — "
+            f"{LIVE_STRATEGY_POLICY['display_name_kr']} 생산 브리지 정상 운용"
+        )
     return {"tier": tier, "label": label,
              "layer0_active": layer0_active,
              "layer1_active": layer1_active,

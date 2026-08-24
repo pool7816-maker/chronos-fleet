@@ -11,6 +11,7 @@ import json
 from typing import Mapping
 
 from analyzers.tactic_registry import active_tactic_ids
+from config import STRATEGY_MIGRATION_POLICY
 
 
 def active_overlay_ids(regime: Mapping | None) -> list[str]:
@@ -23,7 +24,7 @@ def default_open_panels(
     market_state: str,
     overlays: list[str] | tuple[str, ...] | None = None,
     execution_state: str = "READY",
-    migration_phase: str = "FULLY_LIVE",
+    migration_phase: str = STRATEGY_MIGRATION_POLICY["fully_live_phase"],
     transition_state: str | None = None,
     funding_state: str | None = None,
 ) -> list[str]:
@@ -33,7 +34,7 @@ def default_open_panels(
     if execution_state != "READY":
         panels.append("gate:execution")
     transition_active = (
-        migration_phase != "FULLY_LIVE"
+        migration_phase != STRATEGY_MIGRATION_POLICY["fully_live_phase"]
         and (
             transition_state not in {None, "", "REVIEW_NO_STRUCTURAL_ACTION"}
             or funding_state in {"NEEDS_FUNDING_SOURCE", "BLOCKED_INPUT"}

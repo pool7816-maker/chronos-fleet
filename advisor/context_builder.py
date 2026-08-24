@@ -11,7 +11,11 @@ from zoneinfo import ZoneInfo
 from advisor.contracts import finalize_decision_packet
 from analyzers.execution_planner import parse_trade_intent
 from analyzers.tactic_registry import TACTIC_REGISTRY, tactic_states
-from config import ADAPTIVE_GROWTH_POLICY, LIVE_STRATEGY_POLICY
+from config import (
+    ADAPTIVE_GROWTH_POLICY,
+    LIVE_STRATEGY_POLICY,
+    STRATEGY_MIGRATION_POLICY,
+)
 
 
 _ROOT = Path(__file__).resolve().parents[1]
@@ -190,7 +194,7 @@ def assemble_decision_packet(
             },
             "migration_phase": authority_raw.get("phase")
             or migration.get("phase")
-            or "M0_DESIGN_SHADOW",
+            or STRATEGY_MIGRATION_POLICY["default_phase"],
             "adaptive_live": bool(authority_raw.get("adaptive_live")),
             "candidate_orders_enabled": bool(authority_raw.get("orders_enabled")),
             "activation_checks": authority_raw.get("authority_checks") or {},

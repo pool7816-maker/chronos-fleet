@@ -238,6 +238,7 @@ PORTFOLIO_TICKERS = [
 # 독립 policy adapter에서만 소비하며 승격 관문 전에는 생산 주문/밴드를 바꾸지 않는다.
 LIVE_STRATEGY_POLICY = {
     "policy_version": "legacy_v5",
+    "display_name_kr": "기존 전략 v5",
     "mode": "live",
 }
 
@@ -256,6 +257,8 @@ CASH_RECONCILIATION_POLICY = {
 
 ADAPTIVE_GROWTH_POLICY = {
     "policy_version": "adaptive_growth_v2",
+    "display_name_kr": "새 전략 v2",
+    "long_term_direction_kr": "목적지 전략 구조로 단계적 전환",
     # v2.1: 위성은 별도 총량 봉투가 아니라 QQQM과 상태별 성장 버킷을 완전히
     # 공유한다. 정책 이름은 아직 M0인 v2 목적지를 유지하고, 감사용 revision으로
     # 의미 변경을 구분한다.
@@ -364,11 +367,32 @@ ADAPTIVE_GROWTH_POLICY = {
         "settlement_is_execution_only": True,
     },
     "accumulation": {
-        "Green": {"restore": 0.70, "momentum": 0.30, "cash_equiv": 0.00},
-        "Amber": {"restore": 0.70, "momentum": 0.15, "cash_equiv": 0.15},
+        "Green": {
+            "mode": "NORMAL", "restore": 0.70, "momentum": 0.30,
+            "cash_equiv": 0.00, "hard_cap_restore_fraction": 1.00,
+            "hard_cap_restore_stages": ("hard_floor", "soft_min", "target"),
+            "crisis_override": False,
+            "criteria_kr": "Layer 1 점수 0이며 Layer 0 비활성 — 평시",
+        },
+        "Amber": {
+            "mode": "NORMAL", "restore": 0.70, "momentum": 0.15,
+            "cash_equiv": 0.15, "hard_cap_restore_fraction": 0.50,
+            "hard_cap_restore_stages": ("hard_floor", "soft_min"),
+            "crisis_override": False,
+            "criteria_kr": "Layer 0 활성 + Layer 1 점수 0 — 조기경보",
+        },
         "Orange": {"hard_floor_restore_max": 0.30, "momentum": 0.00,
-                   "cash_equiv_min": 0.70},
-        "Red": {"restore": 0.00, "momentum": 0.00, "cash_equiv": 1.00},
+                   "cash_equiv_min": 0.70, "mode": "DEFENSIVE",
+                   "hard_cap_restore_fraction": 0.30,
+                   "hard_cap_restore_stages": ("hard_floor",),
+                   "crisis_override": True,
+                   "criteria_kr": "Layer 0 활성 + Layer 1 점수 1 — 경계"},
+        "Red": {
+            "mode": "RED_PREPOSITION", "restore": 0.00, "momentum": 0.00,
+            "cash_equiv": 1.00, "hard_cap_restore_fraction": 0.00,
+            "hard_cap_restore_stages": (), "crisis_override": True,
+            "criteria_kr": "Layer 1 점수 2 이상 또는 Layer 2 가격 훼손 — 전시",
+        },
         "minimum_history_bd": 252,
         "minimum_virtual_months": 12,
     },
@@ -380,6 +404,26 @@ ADAPTIVE_GROWTH_POLICY = {
         "no_lookahead": True,
         "no_major_conflicts": True,
         "commander_approval": True,
+    },
+}
+
+# 전략 전환 단계의 코드·표시명 정본. 화면마다 M1/M2 이름을 따로 적으면 DB의
+# 실제 단계 코드가 바뀌었을 때 라벨만 과거 상태로 남을 수 있으므로 한 곳에서
+# 파생한다. aliases는 과거 원장 값을 읽기 위한 표시 호환이며 새 저장값이 아니다.
+STRATEGY_MIGRATION_POLICY = {
+    "default_phase": "M0_DESIGN_SHADOW",
+    "fully_live_phase": "FULLY_LIVE",
+    "phases": (
+        {"code": "M0_DESIGN_SHADOW", "label_kr": "M0 · 그림자 검증"},
+        {"code": "M1_TRANSITION_PLAN", "label_kr": "M1 · 전환안 검토"},
+        {"code": "M2_STRUCTURE_READY", "label_kr": "M2 · 구조 준비 확인"},
+        {"code": "M3_MOMENTUM_SHADOW", "label_kr": "M3 · 모멘텀 그림자 검증"},
+        {"code": "M4_EXECUTION_READY", "label_kr": "M4 · 집행 준비 확인"},
+        {"code": "FULLY_LIVE", "label_kr": "실전 운용"},
+    ),
+    "aliases": {
+        "M1_REVIEW": "M1_TRANSITION_PLAN",
+        "M2_STRUCTURE_CONFIRMATION": "M2_STRUCTURE_READY",
     },
 }
 

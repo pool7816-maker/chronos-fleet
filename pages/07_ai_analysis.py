@@ -33,6 +33,7 @@ from analyzers.execution_planner import (
     plan_deep_buy_scenario,
 )
 from analyzers.user_constraints import load_effective_user_constraints
+from strategy_registry import decision_context_tickers
 
 st.title("🔬 AI 정밀 분석")
 
@@ -58,6 +59,7 @@ tab1, tab2 = st.tabs([
 
 # AI 모델 정의는 ai_models.py 단일 레지스트리에서 가져온다 (Phase 14-⑥)
 from ai_models import (
+    DEFAULT_API_MODEL_KEY as _DEFAULT_API_MODEL,
     GEMINI_KEYS as _GEMINI_MODELS,
     GEMINI_ID_MAP as _GEMINI_ID_MAP,
     OPENAI_KEYS as _OPENAI_MODELS,
@@ -70,7 +72,7 @@ from ai_models import (
 )
 
 def _call_ai(system_prompt: str, user_prompt: str,
-             model: str = "claude-opus-5",
+             model: str = _DEFAULT_API_MODEL,
              max_tokens: int = 4000) -> str:
     """Claude / Gemini / OpenAI API 통합 호출."""
     try:
@@ -140,7 +142,7 @@ def _call_ai(system_prompt: str, user_prompt: str,
 
 # 하위 호환
 def _call_claude(system_prompt: str, user_prompt: str,
-                 model: str = "claude-opus-5",
+                 model: str = _DEFAULT_API_MODEL,
                  max_tokens: int = 4000) -> str:
     return _call_ai(system_prompt, user_prompt, model, max_tokens)
 
@@ -307,7 +309,7 @@ def _build_situation_context(
 [ETF 수익률 (1M/MDD)]"""
 
     from analyzers.ai_context import format_etf_perf
-    for ticker in ["QLD", "RSSB", "EDV", "KMLM", "CTA", "GDE", "RSSY", "AVUV"]:
+    for ticker in decision_context_tickers():
         r = portfolio.get("etf_rets", {}).get(ticker)
         if r:
             # H: None/NaN 안전 포맷(ret_1m/mdd_52w None 이어도 N/A — 크래시 차단)
@@ -967,8 +969,9 @@ with tab2:
 4. 생산 브리지와 adaptive 목적지의 대응 차이
 5. 선행 지표 TOP 3"""
 
-                response = _call_claude(SYSTEM_PROMPT, user_msg,
-                                        "claude-opus-5", max_tokens=4000)
+                response = _call_claude(
+                    SYSTEM_PROMPT, user_msg, _DEFAULT_API_MODEL, max_tokens=4000
+                )
             st.markdown(response)
 
     # ── Sub 3: 아카이브 ───────────────────────

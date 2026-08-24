@@ -10,6 +10,12 @@ from datetime import datetime, timedelta
 import pytz
 import re
 
+from config import (
+    CORR_BENCHMARK_EXCLUDED,
+    CORR_GROUP,
+    MARKET_TICKERS as MARKET_TICKER_CONFIG,
+    PORTFOLIO_TICKERS as PORTFOLIO_TICKER_CONFIG,
+)
 from database import get_fred_key
 KST = pytz.timezone("Asia/Seoul")
 
@@ -77,41 +83,14 @@ def fetch_fred_indicators():
 
 # 시장 지표 티커
 MARKET_TICKERS = {
-    "VIX":     "^VIX",
-    "VXN":     "^VXN",
-    "MOVE":    "^MOVE",
-    "TNX":     "^TNX",
-    "NDX":     "^NDX",
-    "INX":     "^GSPC",
-    "RUT":     "^RUT",
-    "SOXX":    "SOXX",
-    "USD/KRW": "KRW=X",
-    "DXY":     "DX-Y.NYB",
-    "GLD":     "GLD",
-    "CPER":    "CPER",
-    "TLT":     "TLT",
-    "WTI":     "CL=F",
-    "HYG":     "HYG",
-    "COPPER":  "HG=F",
-    "GOLD":    "GC=F",
+    str(item["keyword"]): str(item["ticker"])
+    for item in MARKET_TICKER_CONFIG
 }
 
 # 포트폴리오 ETF 티커
 PORTFOLIO_TICKERS = {
-    "QLD":  "QLD",
-    "QQQ":  "QQQ",
-    "RSSB": "RSSB",
-    "EDV":  "EDV",
-    "KMLM": "KMLM",
-    "CTA":  "CTA",
-    "GDE":  "GDE",
-    "AVUV": "AVUV",
-    "RSP":  "RSP",
-    "SPY":  "SPY",
-    "QUAL": "QUAL",
-    "RSST": "RSST",
-    "RSSY": "RSSY",
-    "SGOV": "SGOV",
+    str(item["ticker"]): str(item["ticker"])
+    for item in PORTFOLIO_TICKER_CONFIG
 }
 
 # 주간/월간 수익률 계산 대상
@@ -227,7 +206,10 @@ def fetch_portfolio_analysis():
     # 롤링 상관계수 (SPY 기준)
     print("\n  [롤링 상관계수 vs SPY]")
     spy_closes = all_closes.get("SPY")
-    corr_targets = ["RSSB", "KMLM", "EDV", "CTA", "RSST", "GDE", "RSSY"]
+    corr_targets = [
+        ticker for ticker in CORR_GROUP
+        if ticker not in CORR_BENCHMARK_EXCLUDED
+    ]
 
     if spy_closes is not None:
         for keyword in corr_targets:

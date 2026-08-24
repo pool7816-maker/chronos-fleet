@@ -35,7 +35,7 @@ def _variable_figure(console: dict) -> go.Figure:
     growth_bucket = readiness.get("growth_bucket_weight_pct")
     if growth_bucket is None:
         growth_bucket = float(weights.get("QQQM") or 0)
-    states = ["현재 실제", "Green", "Amber", "Orange", "Red"]
+    states = ["현재 실제", *ADAPTIVE_GROWTH_POLICY["growth_by_state"]]
     values = {
         "QLD": [float(weights.get("QLD") or 0)],
         "QQQM+위성": [float(growth_bucket)],
@@ -344,22 +344,19 @@ st.subheader("시장 상태 판정과 상태별 운용")
 st.caption("Layer 0 조기경보 → Layer 1 확정 신호 → Layer 2 가격 훼손 순으로 보수성이 높아집니다.")
 current_state = console["market_context"]["market_state"]
 regime = console["regime"]
-criteria = {
-    "Green": "Layer 1 점수 0이며 Layer 0 비활성 — 평시",
-    "Amber": "Layer 0 활성 + Layer 1 점수 0 — 조기경보",
-    "Orange": "Layer 0 활성 + Layer 1 점수 1 — 경계",
-    "Red": "Layer 1 점수 2 이상 또는 Layer 2 가격 훼손 — 전시",
-}
-for state in ("Green", "Amber", "Orange", "Red"):
+state_policies = ADAPTIVE_GROWTH_POLICY["growth_by_state"]
+accumulation = ADAPTIVE_GROWTH_POLICY["accumulation"]
+for state in state_policies:
     active = state == current_state
-    with st.expander(f"{'●' if active else '○'} {state} · {criteria[state]}", expanded=active):
+    criteria = str((accumulation.get(state) or {}).get("criteria_kr") or "정책 정의 상태")
+    with st.expander(f"{'●' if active else '○'} {state} · {criteria}", expanded=active):
         if active:
             l0, l1 = regime.get("layer0") or {}, regime.get("layer1") or {}
             st.markdown(
                 f"**현재 근거:** Layer 0 {l0.get('score', 0)}/4 · "
                 f"Layer 1 {l1.get('score', 0)}/4 · 상태 {current_state}"
             )
-        policy = ADAPTIVE_GROWTH_POLICY["growth_by_state"][state]
+        policy = state_policies[state]
         st.dataframe([
             {"자산": "QQQM+위성" if ticker == "QQQM" else ticker,
              "목표": format_percent_label(float(band.get("target") or 0) * 100),

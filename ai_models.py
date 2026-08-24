@@ -52,6 +52,12 @@ AI_MODELS = {
 ORDER = ["claude-opus-5", "claude-fable-5", "gemini-flash",
          "gpt-luna", "gpt-sol"]
 
+# 기본 모델도 화면마다 ID를 다시 적지 않고 레지스트리 순서에서 파생한다.
+DEFAULT_API_MODEL_KEY = ORDER[0]
+DEFAULT_ANTHROPIC_MODEL_KEY = next(
+    key for key in ORDER if AI_MODELS[key]["provider"] == "anthropic"
+)
+
 
 # ══════════════════════════════════════════════
 # 추론 강도 (Reasoning effort) — v2026.07.19 (사령관 요청 + 실측 정정)

@@ -45,9 +45,18 @@ from database import (
     load_strategy_migration_state,
     save_action_log,
 )
-from config import (PORTFOLIO_TICKERS, MDD_LEVELS, GEAR_STATES,
-                    SENTIMENT_THRESHOLDS, CORR_BENCHMARK_EXCLUDED)
+from config import (
+    ADAPTIVE_GROWTH_POLICY,
+    CORR_BENCHMARK_EXCLUDED,
+    CRISIS_ALPHA,
+    GEAR_STATES,
+    MDD_LEVELS,
+    PORTFOLIO_TICKERS,
+    SENTIMENT_THRESHOLDS,
+    LIVE_STRATEGY_POLICY,
+)
 from schema_migrations import inspect_schema
+from strategy_registry import benchmark_primary_tickers, production_ticker_configs
 
 def _get_skew_from_pc():
     """SKEW는 put_call_history 테이블에서 조회"""
@@ -608,8 +617,8 @@ def _render_annex_d_panel(regime: dict):
 
     # 4단계 안내
     with st.expander("ℹ️ 4단계 신호등 행동 가이드"):
-        st.markdown("""
-- 🟢 **Green** (평시): `legacy_v5` 생산 브리지 정상 운용, QLD 가속 허용, §2-E 컷로스 30/20
+        st.markdown(f"""
+- 🟢 **Green** (평시): `{LIVE_STRATEGY_POLICY['policy_version']}` 생산 브리지 정상 운용, QLD 가속 허용, §2-E 컷로스 30/20
 - 🟡 **Amber** (조기경보): 신규 매수 50% 감속, 현금 buffer +5%, §2-E 컷로스 25/15 활성
 - 🟠 **Orange** (경계): 선발대(QQQ) 동결, QLD 신규 매수 중단, §2-D Yellow Light 행동
 - 🔴 **Red** (전시): §2-D 교전 수칙 정상 격발, 딥바이 프로토콜 우선
@@ -1139,8 +1148,8 @@ try:
             _failed_text += f" 외 {len(_failed) - 5}개"
         st.info(
             "🧪 **전략 권한 분리** — 생산 "
-            f"`{_authority.get('production_policy_version', 'legacy_v5')}` · 후보 "
-            f"`{_shadow_policy.get('policy_version', 'adaptive_growth_v2')}` "
+            f"`{_authority.get('production_policy_version') or LIVE_STRATEGY_POLICY['policy_version']}` · 후보 "
+            f"`{_shadow_policy.get('policy_version') or ADAPTIVE_GROWTH_POLICY['policy_version']}` "
             f"`{(_shadow_state or {}).get('phase', _shadow_policy.get('migration_phase'))}` · "
             f"주문 **{'ON' if _shadow_policy.get('orders_enabled') else 'OFF'}** · "
             f"기준일 {_shadow_policy.get('as_of_date', '—')}\n\n"
@@ -1152,11 +1161,15 @@ try:
         )
     else:
         st.warning(
-            "🧪 adaptive_growth_v2 M0 스냅샷이 아직 없습니다. "
-            "생산은 legacy_v5로 계속 동작하며 새 정책 주문은 비활성입니다."
+            f"🧪 {ADAPTIVE_GROWTH_POLICY['policy_version']} M0 스냅샷이 아직 없습니다. "
+            f"생산은 {LIVE_STRATEGY_POLICY['policy_version']}로 계속 동작하며 "
+            "새 정책 주문은 비활성입니다."
         )
 except Exception as _shadow_exc:
-    st.warning(f"🧪 M0 정책 상태 조회 실패 — 생산 legacy_v5 유지: {_shadow_exc}")
+    st.warning(
+        f"🧪 M0 정책 상태 조회 실패 — 생산 "
+        f"{LIVE_STRATEGY_POLICY['policy_version']} 유지: {_shadow_exc}"
+    )
 
 # ── P29-K1: 미이행 지시 빨간 배너 (읽기 전용 — 대조는 스케줄러가 수행) ──
 # overdue = 매칭 윈도 초과 + 신호 지속 중인 BUY/SELL 지시. 코요리 Q2 리뷰
@@ -1774,7 +1787,7 @@ with tab_now:
     st.subheader("🛡️ 위기 알파 현황")
     st.caption("방어 자산의 1M/3M 수익률 — -15% 이후 매도 타이밍 판단용")
 
-    DEFENSE_ASSETS = ["KMLM", "CTA", "EDV", "RSSY"]
+    DEFENSE_ASSETS = list(CRISIS_ALPHA["tickers"])
 
     try:
         con = get_connection()
@@ -1825,7 +1838,8 @@ with tab_now:
             # Phase E 불변식2: portfolio_holdings MAX(date) → 권위 스냅샷 holdings
             from database import load_authoritative_portfolio_snapshot as _lap
             _hold = _lap().get("holdings") or {}
-            ammo = {t: _hold[t] for t in ('EDV', 'SGOV', 'KMLM', 'CTA') if t in _hold}
+            ammo_tickers = list(dict.fromkeys([*CRISIS_ALPHA["tickers"], "SGOV"]))
+            ammo = {t: _hold[t] for t in ammo_tickers if t in _hold}
 
             # SGOV 통합 풀 = SGOV 수량 + 달러 현금(CASH) 잔고
             cur2 = con.execute("""
@@ -1835,31 +1849,51 @@ with tab_now:
                 GROUP BY ticker
             """)
             cash_rows = {r[0]: float(r[1] or 0) for r in cur2.fetchall()}
+            price_row = con.execute("""
+                SELECT price FROM portfolio_etf
+                WHERE ticker='SGOV' AND price IS NOT NULL
+                ORDER BY date DESC LIMIT 1
+            """).fetchone()
             con.close()
 
             sgov_qty  = cash_rows.get("SGOV", 0)
             cash_usd  = cash_rows.get("CASH", 0)
-            sgov_price = 100.43  # 근사값, portfolio_etf에서 갱신 가능
-            total_pool_usd = sgov_qty * sgov_price + cash_usd
+            sgov_price = float(price_row[0]) if price_row else None
+            total_pool_usd = (
+                sgov_qty * sgov_price + cash_usd if sgov_price is not None else None
+            )
 
-            ammo_cfg = {
-                "EDV":  {"target": 10, "max": 14, "role": "딥바이 탄약"},
-                "SGOV": {"target": 0,  "max": 100,"role": "파킹 실탄"},
-                "KMLM": {"target": 10, "max": 20, "role": "추세 탄약"},
-                "CTA":  {"target": 10, "max": 14, "role": "추세 탄약"},
+            production_cfg = {
+                str(item["ticker"]): item for item in PORTFOLIO_TICKERS
             }
+            role_labels = {"EDV": "듀레이션", "KMLM": "추세", "CTA": "추세 분산"}
+            ammo_cfg = {}
+            for ticker in CRISIS_ALPHA["tickers"]:
+                item = production_cfg.get(ticker) or {}
+                ammo_cfg[ticker] = {
+                    "target": float(item.get("weight") or 0) * 100,
+                    "max": (
+                        float(item["max"]) * 100 if item.get("max") is not None else None
+                    ),
+                    "role": role_labels.get(ticker, item.get("label_kr") or "방어 자산"),
+                }
+            ammo_cfg["SGOV"] = {"target": 0.0, "max": None, "role": "파킹 실탄"}
             for ticker, cfg in ammo_cfg.items():
                 pct = ammo.get(ticker, 0)
+                max_text = f" / Max {cfg['max']:g}%" if cfg["max"] is not None else ""
                 st.markdown(
                     f"**{ticker}** ({cfg['role']}): "
-                    f"`{pct:.1f}%` / 목표 {cfg['target']}% / Max {cfg['max']}%"
+                    f"`{pct:.1f}%` / 목표 {cfg['target']:g}%{max_text}"
                 )
             # SGOV 통합 풀 합계 표시 ($ 이스케이프 — markdown 이 $...$ 쌍을
             # LaTeX 수식으로 해석해 "SGOV 0 + 달러현금 0+달러현금640" 깨짐 수정)
-            st.markdown(
-                f"💵 **SGOV 통합 풀**: SGOV \\${sgov_qty * sgov_price:,.0f} "
-                f"+ 달러현금 \\${cash_usd:,.0f} = **\\${total_pool_usd:,.0f}**"
-            )
+            if total_pool_usd is None:
+                st.warning("SGOV 최신 가격이 없어 통합 풀 금액 계산을 보류합니다.")
+            else:
+                st.markdown(
+                    f"💵 **SGOV 통합 풀**: SGOV \\${sgov_qty * sgov_price:,.0f} "
+                    f"+ 달러현금 \\${cash_usd:,.0f} = **\\${total_pool_usd:,.0f}**"
+                )
         except Exception as e:
             st.error(f"탄약 로드 실패: {e}")
 
@@ -3351,8 +3385,10 @@ with tab_week:
             st.caption("⚪ 이번 주 portfolio_etf 데이터 없음")
         else:
             import pandas as _pd
-            target_tickers = ["QLD", "RSSB", "EDV", "RSSY", "KMLM",
-                              "CTA", "GDE", "AVUV", "QQQ", "SPY"]
+            target_tickers = list(dict.fromkeys([
+                *(str(item["ticker"]) for item in production_ticker_configs()),
+                *benchmark_primary_tickers()[:2],
+            ]))
             rows = []
             for tk in target_tickers:
                 d = port.get(tk)
@@ -3577,8 +3613,10 @@ with tab_month:
             st.caption("⚪ 이번 달 portfolio_etf 데이터 없음")
         else:
             import pandas as _pd
-            target_tickers_m = ["QLD", "RSSB", "EDV", "RSSY", "KMLM",
-                                 "CTA", "GDE", "AVUV", "QQQ", "SPY"]
+            target_tickers_m = list(dict.fromkeys([
+                *(str(item["ticker"]) for item in production_ticker_configs()),
+                *benchmark_primary_tickers()[:2],
+            ]))
             rows_m = []
             for tk in target_tickers_m:
                 d = port_m.get(tk)

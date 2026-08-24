@@ -6,9 +6,9 @@ import plotly.graph_objects as go
 import streamlit as st
 
 from analyzers.operations_console import build_operations_snapshot
-from config import ADAPTIVE_GROWTH_POLICY
 from database import load_satellite_asset_metadata
 from satellite_taxonomy import build_satellite_group_view
+from strategy_registry import destination_strategic_tickers
 from ui.console_components import (
     execution_label,
     funding_option_label,
@@ -64,9 +64,7 @@ satellite_tickers = {
     for row in daily_rows
     if row.get("is_satellite") and str(row.get("ticker") or "").strip()
 }
-strategic_tickers = set(ADAPTIVE_GROWTH_POLICY.get("permanent_core") or {}) | {
-    "QLD", "QQQM", "CASH_EQUIV", "SGOV", "CASH", "USD_CASH", "KRW_CASH", "QUAL",
-}
+strategic_tickers = destination_strategic_tickers()
 satellite_tickers.update(
     ticker for ticker, weight in accounting_weights.items()
     if weight > 1e-9 and ticker not in strategic_tickers

@@ -11,25 +11,28 @@ from copy import deepcopy
 from datetime import date
 from typing import Mapping
 
-from config import ADAPTIVE_GROWTH_POLICY, LIVE_STRATEGY_POLICY
+from config import (
+    ADAPTIVE_GROWTH_POLICY,
+    LIVE_STRATEGY_POLICY,
+    STRATEGY_MIGRATION_POLICY,
+)
 from numeric_utils import finite_or_none
+from strategy_registry import destination_strategic_tickers
 
 
-VALID_STATES = ("Green", "Amber", "Orange", "Red")
+VALID_STATES = tuple(ADAPTIVE_GROWTH_POLICY["growth_by_state"])
 _EPS = 1e-9
 
 
 def normalize_market_state(value: str | None) -> str:
     """기존 Annex D 표기를 adaptive 정책의 4상태로 정규화한다."""
     raw = str(value or "").strip().casefold()
-    aliases = {
-        "green": "Green",
-        "amber": "Amber",
-        "yellow": "Amber",
-        "orange": "Orange",
-        "yellow_deep": "Orange",
-        "red": "Red",
-    }
+    aliases = {state.casefold(): state for state in VALID_STATES}
+    legacy_aliases = {"yellow": "Amber", "yellow_deep": "Orange"}
+    aliases.update({
+        alias: target for alias, target in legacy_aliases.items()
+        if target in VALID_STATES
+    })
     if raw not in aliases:
         raise ValueError(f"unknown adaptive market state: {value!r}")
     return aliases[raw]
@@ -56,13 +59,30 @@ def validate_adaptive_policy(policy: Mapping | None = None) -> list[str]:
         issues.append("mode must remain adaptive_shadow before promotion")
     if p.get("orders_enabled") is not False:
         issues.append("orders_enabled must be false in M0")
+    phase_codes = tuple(
+        str(item.get("code")) for item in STRATEGY_MIGRATION_POLICY["phases"]
+    )
+    if len(phase_codes) != len(set(phase_codes)):
+        issues.append("migration phase codes must be unique")
+    if p.get("migration_phase") not in phase_codes:
+        issues.append("adaptive migration_phase is not registered")
+    if STRATEGY_MIGRATION_POLICY["default_phase"] not in phase_codes:
+        issues.append("default migration phase is not registered")
+    if STRATEGY_MIGRATION_POLICY["fully_live_phase"] not in phase_codes:
+        issues.append("fully-live migration phase is not registered")
+    aliases = STRATEGY_MIGRATION_POLICY.get("aliases") or {}
+    if any(target not in phase_codes for target in aliases.values()):
+        issues.append("migration phase alias targets must be registered")
 
     core = p.get("permanent_core") or {}
+    states = tuple((p.get("growth_by_state") or {}).keys())
+    if not states:
+        issues.append("growth_by_state must not be empty")
     core_total = sum(float(v.get("target", 0.0)) for v in core.values())
     if abs(core_total - 0.50) > _EPS:
         issues.append(f"permanent core targets must total 0.50 (got {core_total})")
 
-    for state in VALID_STATES:
+    for state in states:
         block = (p.get("growth_by_state") or {}).get(state)
         if not block:
             issues.append(f"missing growth state: {state}")
@@ -78,7 +98,7 @@ def validate_adaptive_policy(policy: Mapping | None = None) -> list[str]:
             issues.append(f"{ticker} has incomplete band")
         elif ordered != sorted(ordered):
             issues.append(f"{ticker} band is not monotonic")
-    for state in VALID_STATES:
+    for state in states:
         for ticker in ("QLD", "QQQM"):
             band = ((p.get("growth_by_state") or {}).get(state) or {}).get(ticker) or {}
             ordered = [band.get(k) for k in (
@@ -89,11 +109,23 @@ def validate_adaptive_policy(policy: Mapping | None = None) -> list[str]:
                 issues.append(f"{state}.{ticker} band is not monotonic")
     satellite = p.get("satellite") or {}
     buy_flags = satellite.get("new_buys_by_state") or {}
-    for state in VALID_STATES:
+    accumulation = p.get("accumulation") or {}
+    allowed_modes = {"NORMAL", "DEFENSIVE", "RED_PREPOSITION"}
+    for state in states:
         if state not in buy_flags:
             issues.append(f"missing satellite buy flag for {state}")
-    if buy_flags.get("Red") is not False:
-        issues.append("Red satellite new buys must remain disabled")
+        state_policy = accumulation.get(state) or {}
+        mode = state_policy.get("mode")
+        if mode not in allowed_modes:
+            issues.append(f"missing or invalid accumulation mode for {state}")
+        if "hard_cap_restore_fraction" not in state_policy:
+            issues.append(f"missing hard-cap restore fraction for {state}")
+        if "hard_cap_restore_stages" not in state_policy:
+            issues.append(f"missing hard-cap restore stages for {state}")
+        if "crisis_override" not in state_policy:
+            issues.append(f"missing crisis override flag for {state}")
+        if mode == "RED_PREPOSITION" and buy_flags.get(state) is not False:
+            issues.append(f"{state} satellite new buys must remain disabled")
     deep_buy = p.get("tactical_overrides") or {}
     if deep_buy.get("skew", {}).get("sma20_tightening") is not False:
         issues.append("adaptive SKEW must not retain legacy SMA20 tightening")
@@ -316,9 +348,7 @@ def assess_structure_readiness(
     if qld_cap is None:
         qld_cap = bands["QLD"]["hard_cap"]
     cash_weight = max(0.0, float(finite_or_none(cash_equiv_weight_pct) or 0.0) / 100.0)
-    strategic = set(ADAPTIVE_GROWTH_POLICY["permanent_core"])
-    strategic.update({"QLD", "QQQM", "SGOV", "QUAL", "CASH", "CASH_EQUIV",
-                      "USD_CASH", "KRW_CASH"})
+    strategic = destination_strategic_tickers()
     satellite_weight = sum(v for t, v in weights.items() if t not in strategic)
     satellite_positions = {
         ticker: value for ticker, value in weights.items() if ticker not in strategic
@@ -445,8 +475,8 @@ def build_shadow_policy_snapshot(
         "live_policy_version": LIVE_STRATEGY_POLICY["policy_version"],
         "policy_version": ADAPTIVE_GROWTH_POLICY["policy_version"],
         "policy_revision": ADAPTIVE_GROWTH_POLICY.get("policy_revision"),
-        "mode": "adaptive_shadow",
-        "migration_phase": "M0_DESIGN_SHADOW",
+        "mode": ADAPTIVE_GROWTH_POLICY["mode"],
+        "migration_phase": ADAPTIVE_GROWTH_POLICY["migration_phase"],
         "market_state": state,
         "data_quality_level": data_quality_level or "unknown",
         "source_sha256": ADAPTIVE_GROWTH_POLICY["source_sha256"],

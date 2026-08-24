@@ -25,7 +25,15 @@ from analyzers.performance import (
     weighted_benchmark_curve,
 )
 from config import BENCHMARKS
+from strategy_registry import benchmark_primary_tickers
 from ui.console_components import inject_console_css
+
+
+_BENCHMARK_TICKERS = benchmark_primary_tickers()
+_BENCHMARK_META = {
+    next(iter(item["tickers"])): item
+    for item in BENCHMARKS if len(item.get("tickers") or {}) == 1
+}
 
 
 @st.cache_data(ttl=300, show_spinner=False)
@@ -280,8 +288,8 @@ with tab_snapshot:
     with c_benchmark:
         snapshot_benchmarks = st.multiselect(
             "로컬 벤치마크",
-            options=["SPY", "QQQ", "NTSX", "RPAR"],
-            default=["SPY", "QQQ"],
+            options=_BENCHMARK_TICKERS,
+            default=_BENCHMARK_TICKERS[:2],
             key="snapshot_perf_benchmarks",
         )
     scope = {"전체 자산": "all", "코어만": "core", "위성만": "satellite"}[scope_label]
@@ -315,14 +323,16 @@ with tab_snapshot:
                 + " · ".join(unavailable)
             )
 
-        labels = {
-            "fleet": scope_label, "SPY": "SPY · 시장", "QQQ": "QQQ · 성장",
-            "NTSX": "NTSX · 효율 레버리지", "RPAR": "RPAR · 리스크패리티",
-        }
-        colors = {
-            "fleet": "#202733", "SPY": "#378ADD", "QQQ": "#8A61A8",
-            "NTSX": "#1D9E75", "RPAR": "#BA7517",
-        }
+        labels = {"fleet": scope_label}
+        labels.update({
+            ticker: str(meta.get("label_kr") or ticker)
+            for ticker, meta in _BENCHMARK_META.items()
+        })
+        colors = {"fleet": "#202733"}
+        colors.update({
+            ticker: str(meta.get("color") or "#6c757d")
+            for ticker, meta in _BENCHMARK_META.items()
+        })
         cards = st.columns(len(view.columns))
         for col, name in zip(cards, view.columns):
             summary = _summary(view[name].dropna())

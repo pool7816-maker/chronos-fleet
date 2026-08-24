@@ -643,6 +643,8 @@
 | 키 | 값 |
 |---|---|
 | policy_version | adaptive_growth_v2 |
+| display_name_kr | 새 전략 v2 |
+| long_term_direction_kr | 목적지 전략 구조로 단계적 전환 |
 | policy_revision | satellite_bucket_v2.1 |
 | mode | adaptive_shadow |
 | migration_phase | M0_DESIGN_SHADOW |
@@ -770,18 +772,38 @@
 | cash_equiv.components | `('SGOV', 'USD_CASH', 'KRW_CASH')` |
 | cash_equiv.purpose_subaccounts | False |
 | cash_equiv.settlement_is_execution_only | True |
+| accumulation.Green.mode | NORMAL |
 | accumulation.Green.restore | 0.7 |
 | accumulation.Green.momentum | 0.3 |
 | accumulation.Green.cash_equiv | 0 |
+| accumulation.Green.hard_cap_restore_fraction | 1 |
+| accumulation.Green.hard_cap_restore_stages | `('hard_floor', 'soft_min', 'target')` |
+| accumulation.Green.crisis_override | False |
+| accumulation.Green.criteria_kr | Layer 1 점수 0이며 Layer 0 비활성 — 평시 |
+| accumulation.Amber.mode | NORMAL |
 | accumulation.Amber.restore | 0.7 |
 | accumulation.Amber.momentum | 0.15 |
 | accumulation.Amber.cash_equiv | 0.15 |
+| accumulation.Amber.hard_cap_restore_fraction | 0.5 |
+| accumulation.Amber.hard_cap_restore_stages | `('hard_floor', 'soft_min')` |
+| accumulation.Amber.crisis_override | False |
+| accumulation.Amber.criteria_kr | Layer 0 활성 + Layer 1 점수 0 — 조기경보 |
 | accumulation.Orange.hard_floor_restore_max | 0.3 |
 | accumulation.Orange.momentum | 0 |
 | accumulation.Orange.cash_equiv_min | 0.7 |
+| accumulation.Orange.mode | DEFENSIVE |
+| accumulation.Orange.hard_cap_restore_fraction | 0.3 |
+| accumulation.Orange.hard_cap_restore_stages | `('hard_floor',)` |
+| accumulation.Orange.crisis_override | True |
+| accumulation.Orange.criteria_kr | Layer 0 활성 + Layer 1 점수 1 — 경계 |
+| accumulation.Red.mode | RED_PREPOSITION |
 | accumulation.Red.restore | 0 |
 | accumulation.Red.momentum | 0 |
 | accumulation.Red.cash_equiv | 1 |
+| accumulation.Red.hard_cap_restore_fraction | 0 |
+| accumulation.Red.hard_cap_restore_stages | `()` |
+| accumulation.Red.crisis_override | True |
+| accumulation.Red.criteria_kr | Layer 1 점수 2 이상 또는 Layer 2 가격 훼손 — 전시 |
 | accumulation.minimum_history_bd | 252 |
 | accumulation.minimum_virtual_months | 12 |
 | promotion_gates.target_band_replay | True |

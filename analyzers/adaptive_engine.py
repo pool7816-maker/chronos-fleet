@@ -15,18 +15,18 @@ from typing import Any, Mapping, Sequence
 from config import (
     ADAPTIVE_GROWTH_POLICY,
     ADAPTIVE_RUNTIME_POLICY,
+    LIVE_STRATEGY_POLICY,
     MDD_LEVELS,
     SMART_ACCUMULATION,
 )
 from numeric_utils import finite_or_none
+from strategy_registry import destination_asset_tickers, destination_strategic_tickers
 
 
 _EPS = 1e-9
 _CORE = tuple(ADAPTIVE_GROWTH_POLICY["permanent_core"])
-_VARIABLE = ("QLD", "QQQM")
-_STRATEGIC = set(_CORE) | set(_VARIABLE) | {
-    "CASH_EQUIV", "SGOV", "CASH", "USD_CASH", "KRW_CASH", "CTA", "QUAL",
-}
+_VARIABLE = tuple(ticker for ticker in destination_asset_tickers() if ticker not in _CORE)
+_STRATEGIC = destination_strategic_tickers()
 
 
 def _state(value: str | None) -> str:
@@ -47,7 +47,10 @@ def adaptive_runtime_contract(authority: Mapping | None = None) -> dict:
     조용히 폴백하지 않고 ``BLOCKED_POLICY_ENGINE``으로 닫는다.
     """
     auth = dict(authority or {})
-    selected = str(auth.get("production_policy_version") or "legacy_v5")
+    selected = str(
+        auth.get("production_policy_version")
+        or LIVE_STRATEGY_POLICY["policy_version"]
+    )
     adaptive_selected = selected == ADAPTIVE_GROWTH_POLICY["policy_version"]
     live_enabled = bool(ADAPTIVE_RUNTIME_POLICY["live_execution_enabled"])
     if adaptive_selected and not live_enabled:
@@ -58,7 +61,10 @@ def adaptive_runtime_contract(authority: Mapping | None = None) -> dict:
         reason = "adaptive 권한과 live 실행 엔진 잠금이 모두 열림"
     else:
         state = "LEGACY_PRODUCTION"
-        reason = "legacy_v5가 현재 생산 정책이며 adaptive는 그림자 계산만 수행"
+        reason = (
+            f"{LIVE_STRATEGY_POLICY['policy_version']}가 현재 생산 정책이며 "
+            "목적지 정책은 그림자 계산만 수행"
+        )
     return {
         "state": state,
         "selected_policy_version": selected,
@@ -473,27 +479,30 @@ def plan_contribution_shadow(
         if ticker not in blocked and band.get("hard_floor") is not None
     )
     policy = ADAPTIVE_GROWTH_POLICY["accumulation"][state]
+    allocation_mode = str(policy.get("mode") or "")
     if hard_floor_breached:
         restore_budget = allocatable_contribution
         momentum_budget = 0.0
         required_cash_budget = forced_cash_budget
         mode = "EMERGENCY_RESTORE"
-    elif state in {"Green", "Amber"}:
+    elif allocation_mode == "NORMAL":
         restore_budget = allocatable_contribution * _number(policy.get("restore"))
         momentum_budget = allocatable_contribution * _number(policy.get("momentum"))
         required_cash_budget = forced_cash_budget + (
             allocatable_contribution * _number(policy.get("cash_equiv")))
         mode = "NORMAL"
-    elif state == "Orange":
+    elif allocation_mode == "DEFENSIVE":
         restore_budget = allocatable_contribution * _number(policy.get("hard_floor_restore_max"))
         momentum_budget = 0.0
         required_cash_budget = float(contribution) - restore_budget
         mode = "DEFENSIVE"
-    else:
+    elif allocation_mode == "RED_PREPOSITION":
         restore_budget = 0.0
         momentum_budget = 0.0
         required_cash_budget = float(contribution)
         mode = "RED_PREPOSITION"
+    else:
+        raise ValueError(f"unsupported accumulation mode: {allocation_mode!r}")
 
     allocations = []
     # 상태 현금 목표는 단순히 신규자금의 고정 비율만 파킹해서는 복원되지 않는다.
@@ -513,7 +522,7 @@ def plan_contribution_shadow(
             })
             restore_budget -= cash_restore
 
-    restore_stages = ("hard_floor",) if state == "Orange" and not hard_floor_breached else (
+    restore_stages = ("hard_floor",) if allocation_mode == "DEFENSIVE" and not hard_floor_breached else (
         "hard_floor", "soft_min", "target")
     restorable_bands = {
         ticker: band for ticker, band in bands.items() if ticker not in blocked
@@ -634,6 +643,8 @@ def plan_hard_cap_sales_shadow(
         "forced_target": False,
     }]
     persistence = ADAPTIVE_RUNTIME_POLICY["hard_cap_persistence"]
+    state_policy = ADAPTIVE_GROWTH_POLICY["accumulation"][state]
+    crisis_override = bool(state_policy.get("crisis_override"))
     streak_required = int(persistence["month_end_streak"])
     immediate_pp = float(persistence["immediate_excess_pct_points"])
     sales = []
@@ -648,7 +659,7 @@ def plan_hard_cap_sales_shadow(
         excess = current - cap
         streak = int((month_end_streaks or {}).get(ticker, 0))
         execute_review = bool(
-            risk_override or state in {"Orange", "Red"}
+            risk_override or crisis_override
             or excess >= immediate_pp or streak >= streak_required)
         target = _number(band.get("soft_max")) * 100.0
         full_amount = max(0.0, current - target) / 100.0 * total if execute_review else 0.0
@@ -660,7 +671,7 @@ def plan_hard_cap_sales_shadow(
             "current_pct": round(current, 4), "hard_cap_pct": round(cap, 4),
             "soft_max_pct": round(target, 4), "excess_pct_points": round(excess, 4),
             "month_end_streak": streak,
-            "risk_or_crisis_override": bool(risk_override or state in {"Orange", "Red"}),
+            "risk_or_crisis_override": bool(risk_override or crisis_override),
             "full_trim_usd": round(full_amount, 2),
             "installment_count": installments,
             "indicative_proceeds_usd": round(amount, 2),
@@ -674,27 +685,16 @@ def plan_hard_cap_sales_shadow(
         row["ticker"],
     ))
 
-    if state == "Green":
-        restore_fraction = 1.0
-    elif state == "Amber":
-        restore_fraction = 0.50
-    elif state == "Orange":
-        restore_fraction = 0.30
-    else:
-        restore_fraction = 0.0
+    restore_fraction = _number(state_policy.get("hard_cap_restore_fraction"))
     restore_budget = total_proceeds * restore_fraction
-    stages = (
-        ("hard_floor",) if state == "Orange"
-        else ("hard_floor", "soft_min") if state == "Amber"
-        else ("hard_floor", "soft_min", "target")
-    )
+    stages = tuple(state_policy.get("hard_cap_restore_stages") or ())
     # QLD 초과분은 가능한 범위에서 QQQM 목표까지 먼저 받아 레버리지부터 낮춘다.
     qld_proceeds = sum(
         row["indicative_proceeds_usd"] for row in sales
         if row["ticker"] == "QLD" and row["action"] == "REVIEW_TRIM_TO_SOFT_MAX")
     priority_rows = []
     qqqm_priority = 0.0
-    if state != "Red" and qld_proceeds > 0 and restore_budget > 0 and "QQQM" in bands:
+    if restore_fraction > 0 and qld_proceeds > 0 and restore_budget > 0 and "QQQM" in bands:
         qqqm_value = _number(market_values_usd.get("QQQM"))
         qqqm_boundary_name = (
             "target" if state == "Green"

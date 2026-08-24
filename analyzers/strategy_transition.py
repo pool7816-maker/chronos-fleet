@@ -9,17 +9,17 @@ from __future__ import annotations
 from datetime import date
 from typing import Mapping
 
-from config import ADAPTIVE_GROWTH_POLICY, LIVE_STRATEGY_POLICY
+from config import (
+    ADAPTIVE_GROWTH_POLICY,
+    LIVE_STRATEGY_POLICY,
+    STRATEGY_MIGRATION_POLICY,
+)
 from numeric_utils import finite_or_none
+from strategy_registry import canonical_migration_phase, destination_strategic_tickers
 
 
-PHASE_SEQUENCE = (
-    "M0_DESIGN_SHADOW",
-    "M1_TRANSITION_PLAN",
-    "M2_STRUCTURE_READY",
-    "M3_MOMENTUM_SHADOW",
-    "M4_EXECUTION_READY",
-    "FULLY_LIVE",
+PHASE_SEQUENCE = tuple(
+    str(item["code"]) for item in STRATEGY_MIGRATION_POLICY["phases"]
 )
 
 _OPERATIONAL_CHECKS = (
@@ -133,9 +133,7 @@ def build_structure_transition_plan(
         if qual > 1e-9:
             add_action("QUAL", "REVIEW_EXIT", 0.0, "새 정책 생산 목표 0%")
 
-        strategic = set(ADAPTIVE_GROWTH_POLICY["permanent_core"])
-        strategic.update({"QLD", "QQQM", "SGOV", "QUAL", "CASH", "CASH_EQUIV",
-                          "USD_CASH", "KRW_CASH"})
+        strategic = destination_strategic_tickers()
         satellite = sum(value for ticker, value in weights.items()
                         if ticker not in strategic)
         growth_bucket = weights.get("QQQM", 0.0) + satellite
@@ -299,9 +297,12 @@ def resolve_strategy_authority(
     """ASK/화면이 사용할 단일 생산 정책 권한을 fail-closed로 결정한다."""
     snap = snapshot or {}
     state = migration_state or {}
-    phase = str(state.get("phase") or snap.get("migration_phase") or "M0_DESIGN_SHADOW")
+    phase = canonical_migration_phase(
+        state.get("phase") or snap.get("migration_phase")
+    )
+    fully_live_phase = str(STRATEGY_MIGRATION_POLICY["fully_live_phase"])
     adaptive_checks = {
-        "phase_fully_live": phase == "FULLY_LIVE",
+        "phase_fully_live": phase == fully_live_phase,
         "structure_ready": bool(state.get("structure_ready")),
         "momentum_ready": bool(state.get("momentum_ready")),
         "execution_ready": bool(state.get("execution_ready")),

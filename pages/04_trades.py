@@ -60,6 +60,7 @@ from satellite_taxonomy import (
     risk_tag_label,
     risk_tag_options,
 )
+from strategy_registry import destination_strategic_tickers
 
 # Phase 11: 투자일지/방송아카이브/리뷰결산 모두 pages/08_review_journal.py 로 이동.
 # 관련 상수(BROADCAST_*, VERDICT_*, KIP_TAGS) 와 trade_journal/broadcast_log
@@ -503,11 +504,7 @@ if is_tab1:
                     "weights_pct") or {}).items()
             )
         }
-        _strategic_tickers = set(
-            ADAPTIVE_GROWTH_POLICY.get("permanent_core") or {}) | {
-                "QLD", "QQQM", "CASH_EQUIV", "SGOV", "CASH",
-                "USD_CASH", "KRW_CASH", "QUAL",
-            }
+        _strategic_tickers = destination_strategic_tickers()
         # 마이그레이션은 명시적인 [SATELLITE] 거래만 보수적으로 시드한다.
         # 현재 보유 중이지만 과거 메모가 없는 종목도 가짜 거래 없이 분류할 수 있어야 한다.
         _metadata_ticker_set.update(

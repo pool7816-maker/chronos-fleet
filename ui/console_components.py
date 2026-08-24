@@ -9,6 +9,7 @@ from typing import Mapping
 import streamlit as st
 
 from numeric_utils import finite_or_none
+from strategy_registry import migration_phase_label, policy_display_name
 
 
 STATE_COLORS = {
@@ -17,18 +18,6 @@ STATE_COLORS = {
     "Orange": "#e46f2e",
     "Red": "#cf3f4f",
     "Unknown": "#7b8494",
-}
-
-POLICY_LABELS = {
-    "legacy_v5": "기존 전략 v5",
-    "adaptive_growth_v2": "새 전략 v2",
-}
-
-PHASE_LABELS = {
-    "M0_DESIGN_SHADOW": "M0 · 그림자 검증",
-    "M1_REVIEW": "M1 · 전환안 검토",
-    "M2_STRUCTURE_CONFIRMATION": "M2 · 체결 후 구조 확인",
-    "FULLY_LIVE": "실전 운용",
 }
 
 EXECUTION_LABELS = {
@@ -88,13 +77,11 @@ def format_percent_label(value: float | int | None) -> str:
 
 
 def policy_label(value: object) -> str:
-    raw = str(value or "—")
-    return POLICY_LABELS.get(raw, raw)
+    return policy_display_name(value)
 
 
 def phase_label(value: object) -> str:
-    raw = str(value or "—")
-    return PHASE_LABELS.get(raw, raw.replace("_", " "))
+    return migration_phase_label(value)
 
 
 def execution_label(value: object) -> str:
@@ -173,8 +160,7 @@ def render_authority_strip(snapshot: Mapping) -> None:
     migration = snapshot.get("migration_state") or {}
     execution = snapshot.get("execution") or {}
     production = escape(policy_label(authority.get("production_policy_version")))
-    candidate = escape(policy_label(
-        authority.get("candidate_policy_version") or "adaptive_growth_v2"))
+    candidate = escape(policy_label(authority.get("candidate_policy_version")))
     phase = escape(phase_label(migration.get("phase") or authority.get("phase")))
     exec_state = escape(execution_label(execution.get("state")))
     order_text = "켜짐" if authority.get("orders_enabled") else "꺼짐"

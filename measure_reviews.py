@@ -9,7 +9,7 @@
 #   python -X utf8 measure_reviews.py            # 기본(주4/월3/분1) 비용 추정
 #   python -X utf8 measure_reviews.py --rate 15  # 입력 1M토큰당 $15 가정
 #
-# 토큰은 Anthropic count_tokens API 로 정확히 센다(claude-opus-4-8).
+# 토큰은 공통 모델 레지스트리의 기본 Anthropic 모델로 센다.
 # ══════════════════════════════════════════════
 
 import sys
@@ -21,6 +21,7 @@ from analyzers.market_review_reader import (
     list_recent_monthlies, find_monthly_review,
     list_recent_quarterlies, find_quarterly_review,
 )
+from ai_models import DEFAULT_ANTHROPIC_MODEL_KEY, api_id
 
 CAPS = {"weekly": 2500, "monthly": 3500, "quarterly": 4000}
 # AI 참모 기본 선택 (Phase 12-⑫): 주간 4 / 월간 3 / 분기 1
@@ -46,7 +47,7 @@ def count_tokens(text: str) -> int:
             "https://api.anthropic.com/v1/messages/count_tokens",
             headers={"x-api-key": _KEY, "anthropic-version": "2023-06-01",
                      "content-type": "application/json"},
-            json={"model": "claude-opus-4-8",
+            json={"model": api_id(DEFAULT_ANTHROPIC_MODEL_KEY),
                   "messages": [{"role": "user", "content": text}]},
             timeout=30,
         )

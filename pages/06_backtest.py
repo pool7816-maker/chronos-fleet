@@ -20,7 +20,8 @@ import yfinance as yf
 from datetime import date, timedelta
 
 from database import get_connection
-from config import PORTFOLIO_TICKERS, BENCHMARKS
+from strategy_registry import benchmark_specs, production_weight_map_pct
+from config import ADAPTIVE_GROWTH_POLICY, LIVE_STRATEGY_POLICY, PORTFOLIO_TICKERS
 
 st.title("🧪 백테스트 연구실")
 
@@ -226,31 +227,28 @@ with tab1:
         st.caption("합계가 100%가 되도록 조정하세요.")
 
         # 현재 생산 브리지 비교 기준 (legacy_v5)
-        DEFAULT_WEIGHTS = {
-            "QLD":  20, "RSSB": 20, "EDV":  10,
-            "RSSY": 10, "KMLM": 10, "CTA":  10,
-            "GDE":  10, "AVUV": 10,
-        }
+        DEFAULT_WEIGHTS = production_weight_map_pct()
 
         weights_input = {}
-        total_w = 0
+        total_w = 0.0
         for ticker, default_w in DEFAULT_WEIGHTS.items():
             w = st.slider(
-                ticker, 0, 60, default_w,
-                step=5, key=f"bt1_w_{ticker}"
+                ticker, 0.0, 60.0, float(default_w),
+                step=0.5, key=f"bt1_w_{ticker}"
             )
             weights_input[ticker] = w
             total_w += w
 
         # 합계 표시
-        color = "green" if total_w == 100 else "red"
+        weights_sum_valid = abs(total_w - 100.0) < 1e-9
+        color = "green" if weights_sum_valid else "red"
         st.markdown(
             f"<b>합계: <span style='color:{color}'>{total_w}%</span></b>",
             unsafe_allow_html=True
         )
 
         run_bt = st.button("▶️ 백테스트 실행", key="bt1_run",
-                           disabled=(total_w != 100))
+                           disabled=not weights_sum_valid)
 
     with col_result:
         if run_bt or "bt1_result" in st.session_state:
@@ -258,7 +256,12 @@ with tab1:
                 with st.spinner("가격 데이터 다운로드 중..."):
                     # 포트폴리오 + BM 티커
                     port_tickers = [t for t, w in weights_input.items() if w > 0]
-                    bm_tickers   = ["SPY", "QQQ", "TLT"]
+                    benchmark_rows = benchmark_specs()
+                    bm_tickers = list(dict.fromkeys(
+                        ticker
+                        for item in benchmark_rows
+                        for ticker in (item.get("tickers") or {})
+                    ))
                     all_tickers  = list(set(port_tickers + bm_tickers))
 
                     prices = _load_price_data(
@@ -291,12 +294,11 @@ with tab1:
 
                     # BM 백테스트
                     bm_results = {}
-                    for bm in [
-                        {"name": "SPY 100%",     "w": {"SPY": 1.0}},
-                        {"name": "QQQ 100%",     "w": {"QQQ": 1.0}},
-                        {"name": "60/40",         "w": {"SPY": 0.6, "TLT": 0.4}},
-                    ]:
-                        bm_results[bm["name"]] = _run_backtest(bm["w"], prices_aligned, "monthly")
+                    for bm in benchmark_rows:
+                        name = str(bm.get("label_kr") or bm.get("name"))
+                        bm_results[name] = _run_backtest(
+                            dict(bm.get("tickers") or {}), prices_aligned, "monthly"
+                        )
 
                     st.session_state["bt1_result"] = {
                         "port_ret":   port_ret,
@@ -321,9 +323,10 @@ with tab1:
                 metrics_rows.append(port_metrics)
 
                 bm_colors = {
-                    "SPY 100%": "#378ADD",
-                    "QQQ 100%": "#1D9E75",
-                    "60/40":    "#BA7517",
+                    str(item.get("label_kr") or item.get("name")): str(
+                        item.get("color") or "#6c757d"
+                    )
+                    for item in benchmark_specs()
                 }
                 for bm_name, bm_ret in bm_results.items():
                     m = _calc_metrics(bm_ret)
@@ -374,11 +377,7 @@ with tab1:
                 ))
 
                 # BM
-                bm_line_colors = {
-                    "SPY 100%": "#378ADD",
-                    "QQQ 100%": "#1D9E75",
-                    "60/40":    "#BA7517",
-                }
+                bm_line_colors = bm_colors
                 for bm_name, bm_ret in bm_results.items():
                     bm_cum = (1 + bm_ret).cumprod()
                     fig.add_trace(go.Scatter(
@@ -448,12 +447,15 @@ with tab1:
 
         else:
             st.info("👈 왼쪽에서 비중을 설정하고 **백테스트 실행** 버튼을 눌러주세요.")
-            st.markdown("""
-            **생산 브리지 비교 기준 (`legacy_v5`, 장기 목적지 아님):**
-            - QLD 20% / RSSB 20% / EDV 10%
-            - RSSY 10% / KMLM 10% / CTA 10%
-            - GDE 10% / AVUV 10%
-            """)
+            weight_summary = " / ".join(
+                f"{ticker} {weight:g}%"
+                for ticker, weight in production_weight_map_pct().items()
+            )
+            st.markdown(
+                f"**생산 브리지 비교 기준 "
+                f"(`{LIVE_STRATEGY_POLICY['policy_version']}`, 장기 목적지 아님):**\n\n"
+                f"{weight_summary}"
+            )
 
 
 # ══════════════════════════════════════════════
@@ -739,21 +741,26 @@ with tab3:
 
     st.markdown("---")
 
-    st.markdown("### E. 생산 브리지 `legacy_v5` 비교 기준")
+    st.markdown(
+        f"### E. 생산 브리지 `{LIVE_STRATEGY_POLICY['policy_version']}` 비교 기준"
+    )
     st.caption(
         "현재 실제 생산 정책을 재현하는 기준선입니다. 장기 목적지 "
-        "`adaptive_growth_v2`의 최종 구조로 해석하지 않습니다."
+        f"`{ADAPTIVE_GROWTH_POLICY['policy_version']}`의 최종 구조로 해석하지 않습니다."
     )
 
     portfolio_data = [
-        ["QLD",  "20%", "15%~40%", "나스닥 2x 레버리지 (주력 엔진)"],
-        ["RSSB", "20%", "16%~25%", "주식+채권 스태킹 (글로벌 뼈대)"],
-        ["EDV",  "10%", "7%~14%",  "초장기 국채 (딥바이 탄약)"],
-        ["CTA",  "10%", "7%~14%",  "추세추종+캐리 (전천후 중추)"],
-        ["KMLM", "10%", "7%~20%",  "추세추종 (특수 별동대, 인플레 20%)"],
-        ["RSSY", "10%", "7%~15%",  "캐리 (보급 기지, 침체 15%)"],
-        ["GDE",  "10%", "7%~20%",  "주식+금 (스태그 방어, 인플레 20%)"],
-        ["AVUV", "10%", "7%~14%",  "소형가치주 (팩터 기동대)"],
+        [
+            str(item["ticker"]),
+            f"{float(item['weight']) * 100:g}%",
+            (
+                f"{float(item['min']) * 100:g}%~"
+                f"{float(item.get('max_inflation_full', item['max'])) * 100:g}%"
+                if item.get("min") is not None and item.get("max") is not None else "—"
+            ),
+            str(item.get("label_kr") or item["ticker"]),
+        ]
+        for item in PORTFOLIO_TICKERS if float(item.get("weight") or 0) > 0
     ]
     df_port = pd.DataFrame(portfolio_data,
                            columns=["티커", "목표비중", "밴드", "역할"])

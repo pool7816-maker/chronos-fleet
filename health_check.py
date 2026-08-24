@@ -1291,9 +1291,10 @@ def check_local_script_safety():
 
 
 def check_strategy_policy_health(db_path: str | None):
-    """생산/그림자 정책 권한 분리와 M0 원장 최신성을 점검한다."""
-    _section("전략 정책 M0")
-    from config import ADAPTIVE_GROWTH_POLICY
+    """생산/목적지 정책 권한 분리와 현재 전환 원장 최신성을 점검한다."""
+    _section("전략 정책 전환")
+    from config import ADAPTIVE_GROWTH_POLICY, LIVE_STRATEGY_POLICY
+    from strategy_registry import migration_phase_label
     policy_version = str(ADAPTIVE_GROWTH_POLICY["policy_version"])
     if not db_path or not os.path.exists(db_path):
         _warn("DB 경로가 없어 전략 정책 상태를 확인하지 못했습니다")
@@ -1338,10 +1339,13 @@ def check_strategy_policy_health(db_path: str | None):
     except (TypeError, ValueError):
         _fail(f"전략 정책 기준일 형식 오류: {snap_row[0]!r}")
         return
+    phase_label = migration_phase_label(
+        state_row[0] if state_row else snapshot.get("migration_phase")
+    )
     if age_days > 4:
-        _warn(f"M0 스냅샷 {age_days}일 지연 (기준일 {snap_row[0]})")
+        _warn(f"{phase_label} 스냅샷 {age_days}일 지연 (기준일 {snap_row[0]})")
     else:
-        _ok(f"M0 스냅샷 최신성 {age_days}일 (기준일 {snap_row[0]})")
+        _ok(f"{phase_label} 스냅샷 최신성 {age_days}일 (기준일 {snap_row[0]})")
 
     mode = snapshot.get("mode")
     orders_enabled = snapshot.get("orders_enabled")
@@ -1356,7 +1360,10 @@ def check_strategy_policy_health(db_path: str | None):
                 f"orders_enabled={orders_enabled}"
             )
     elif mode == "adaptive_shadow" and orders_enabled is False and not orders:
-        _ok(f"생산 legacy_v5 / {policy_version} 그림자 주문 OFF")
+        _ok(
+            f"생산 {LIVE_STRATEGY_POLICY['policy_version']} / "
+            f"{policy_version} 그림자 주문 OFF"
+        )
     else:
         _fail(
             f"그림자 권한 불변식 위반: mode={mode}, "

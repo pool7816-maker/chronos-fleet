@@ -57,10 +57,12 @@ from analyzers.trade_session import resolve_trade_session as _resolve_trade_sess
 from analyzers.user_constraints import load_effective_user_constraints as _load_user_constraints
 from config import (
     ADAPTIVE_GROWTH_POLICY as _ADAPTIVE_GROWTH_POLICY,
+    LIVE_STRATEGY_POLICY as _LIVE_STRATEGY_POLICY,
     ORDER_PLANNER as _ORDER_PLANNER,
 )
 
 _ADAPTIVE_POLICY_VERSION = str(_ADAPTIVE_GROWTH_POLICY["policy_version"])
+_LIVE_POLICY_VERSION = str(_LIVE_STRATEGY_POLICY["policy_version"])
 from advisor.context_builder import (
     build_live_decision_packet as _build_live_decision_packet,
 )
@@ -193,13 +195,16 @@ try:
     else:
         _visible_plan = _visible_strategy.get("plan") or {}
         st.info(
-            "AI 답변 권위: 실제 매매 판단은 현재 생산 정책 `legacy_v5`를 따릅니다. "
+            f"AI 답변 권위: 실제 매매 판단은 현재 생산 정책 `{_LIVE_POLICY_VERSION}`을 따릅니다. "
             f"장기 목적지는 `{_ADAPTIVE_POLICY_VERSION}`이며, AI는 현재 판단과 전환 방향을 나눠 답합니다. "
             "후보 전략은 승격 전 주문으로 제시하지 않습니다. "
             f"전환안 상태: `{_visible_plan.get('state') or 'REVIEW_ONLY'}`."
         )
 except Exception as _authority_banner_exc:
-    st.warning(f"전략 권한 표시를 불러오지 못했습니다. 안전 기본값은 legacy_v5 유지입니다: {_authority_banner_exc}")
+    st.warning(
+        f"전략 권한 표시를 불러오지 못했습니다. 안전 기본값은 "
+        f"{_LIVE_POLICY_VERSION} 유지입니다: {_authority_banner_exc}"
+    )
 
 # ──────────────────────────────────────────────────────────────────────
 # AI 모델 선택지 (Claude + Gemini — 07_ai_analysis 와 동일 매핑)
@@ -354,11 +359,15 @@ def _build_system_context() -> str:
                 parts.append("[새 전략 전환 나침반 · 현재 주문 아님] " + " | ".join(_candidate_lines))
         else:
             parts.append(
-                f"[전략 권한 분리] 생산=legacy_v5 | {_ADAPTIVE_POLICY_VERSION} M0 스냅샷 없음 | "
+                f"[전략 권한 분리] 생산={_LIVE_POLICY_VERSION} | "
+                f"{_ADAPTIVE_POLICY_VERSION} M0 스냅샷 없음 | "
                 "후보 주문 권한 없음"
             )
     except Exception as _shadow_exc:
-        parts.append(f"[전략 권한 분리] M0 조회 실패={_shadow_exc} | 생산=legacy_v5 유지")
+        parts.append(
+            f"[전략 권한 분리] M0 조회 실패={_shadow_exc} | "
+            f"생산={_LIVE_POLICY_VERSION} 유지"
+        )
 
     # N3 fail-closed: 판정 신뢰도 노출 — AI 참모가 보류 상태를 인지하도록.
     if r.get("actions_usable") is False:

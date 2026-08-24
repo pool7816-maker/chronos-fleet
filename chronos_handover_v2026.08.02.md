@@ -2,7 +2,7 @@
 
 > 전면 재작성일: 2026-08-02 KST
 >
-> 코드 기준: 2026-08-24 Phase 65 현재 권한·구전략 잔재 정합 감사까지
+> 코드 기준: 2026-08-24 Phase 66 동적 정책 배선·하드코딩 감사까지
 >
 > 운영 데이터 기준: 2026-08-14 22:36 KST 공용 DB 읽기 전용 건강검사
 >
@@ -875,8 +875,8 @@ git diff --check
 UI 변경은 핵심 페이지 실제 DB 렌더와 페이지 로드 무쓰기·무네트워크 계약도
 확인한다.
 
-현재 Phase 65 기준 Python **277개 compile**과 비-live 회귀
-**1,155 passed / 17 deselected**를 통과했다. 과거 Phase별 수치는 아래 이력 재현용이며
+현재 Phase 66 기준 Python **279개 compile**과 비-live 회귀
+**1,162 passed / 17 deselected**를 통과했다. 과거 Phase별 수치는 아래 이력 재현용이며
 현재 검증 기준선으로 사용하지 않는다.
 
 ### 14.3 3자 동기화
@@ -1323,6 +1323,10 @@ Claude Code 설치·구독 로그인이 준비됐을 때의 선택 adapter이며
   canonical 계산만 설명하도록 제한하고, 생산 `legacy_v5`와 목적지
   `adaptive_growth_v2`의 화면·임계표 범위를 명시. 인수인계의 방법론 SHA·GDE/AVUV
   목적지 8%·위험헌법 완료 상태를 현재 정본과 동기화. 전략·밴드·주문·DB 권한 변화 없음
+- Phase 66: 정책명·전환 단계·생산/목적지 종목·위성 제외 집합·AI 모델·성과
+  벤치마크·백테스트 기준의 화면별 복제값을 정본 레지스트리 파생으로 교체하고,
+  종목·단계·벤치마크·밴드 변이 회귀를 추가. 구 대시보드의 위기 알파 종목 불일치와
+  SGOV 고정가격도 제거. 전략·밴드·주문·DB schema·권한 변화 없음
 
 ### 19.2 기반 안전 계열
 
@@ -1343,6 +1347,7 @@ Claude Code 설치·구독 로그인이 준비됐을 때의 선택 adapter이며
 - `docs/PHASE61_BOND_STOCK_COMOVEMENT_DESIGN.md`
 - `docs/PHASE63_SATELLITE_CLASSIFICATION_UI.md`
 - `docs/PHASE64_INPUT_CLASSIFICATION_GOVERNANCE.md`
+- `docs/PHASE66_DYNAMIC_POLICY_WIRING_AUDIT.md`
 - `docs/PHASE38_ADAPTIVE_GROWTH_MIGRATION.md`
 - `docs/PHASE39_PRODUCTION_SAFETY_M0_HARDENING.md`
 - `docs/PHASE40_ADAPTIVE_TRANSITION_CONTROL.md`
@@ -1364,7 +1369,7 @@ Claude Code 설치·구독 로그인이 준비됐을 때의 선택 adapter이며
 - `docs/EMERGENCY_PROTOCOL.md`
 - `docs/PORTFOLIO_AUTHORITY_DESIGN.md`
 - `docs/STRATEGY_REVIEW_v2026.07.04.md`
-- `docs/HISTORY_INDEX.md` — 초기 기반부터 Phase 65까지 채택·기각·철회 색인
+- `docs/HISTORY_INDEX.md` — 초기 기반부터 Phase 66까지 채택·기각·철회 색인
 - `docs/archive/HANDOVER_LEGACY_MANIFEST_v2026.07.19.md` — 구 전문 Git 복구 봉인
 
 ### 19.4 재개 체크리스트

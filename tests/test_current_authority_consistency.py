@@ -65,5 +65,6 @@ def test_generated_thresholds_and_legacy_views_declare_their_scope():
     dashboard = _read("pages/01_dashboard.py")
     assert "**권한 범위:**" in thresholds
     assert "생산 브리지 자산별 밴드·특수 캡" in thresholds
-    assert "생산 브리지 `legacy_v5` 비교 기준" in backtest
-    assert "legacy_v5` 생산 브리지 정상 운용" in dashboard
+    for source in (backtest, dashboard):
+        assert "LIVE_STRATEGY_POLICY['policy_version']" in source
+        assert "생산 브리지" in source

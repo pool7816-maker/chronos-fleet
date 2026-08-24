@@ -22,7 +22,19 @@ import streamlit as st
 from datetime import date, timedelta
 
 from database import get_connection
-from config import VIX_WEATHER, MOVE_THRESHOLDS, SKEW_BRAKE, HY_THRESHOLDS, SAHM_THRESHOLDS, MACRO_THRESHOLDS, SENTIMENT_THRESHOLDS, BUFFER_INDICATORS
+from config import (
+    BUFFER_INDICATORS,
+    CORR_BENCHMARK_EXCLUDED,
+    CORR_GROUP,
+    CORR_RULES,
+    HY_THRESHOLDS,
+    MACRO_THRESHOLDS,
+    MOVE_THRESHOLDS,
+    SAHM_THRESHOLDS,
+    SENTIMENT_THRESHOLDS,
+    SKEW_BRAKE,
+    VIX_WEATHER,
+)
 
 st.title("📈 시장·전략 이력")
 
@@ -343,7 +355,10 @@ with tab2:
 with tab3:
     st.subheader("🔗 ETF별 SPY 상관계수 트렌드")
 
-    CORR_TICKERS = ["RSSB", "KMLM", "EDV", "CTA", "GDE", "RSSY", "AVUV"]
+    CORR_TICKERS = [
+        ticker for ticker in CORR_GROUP
+        if ticker not in CORR_BENCHMARK_EXCLUDED
+    ]
     CORR_COLORS  = {
         "RSSB": "#378ADD", "KMLM": "#1D9E75", "EDV": "#BA7517",
         "CTA":  "#9b59b6", "GDE": "#e67e22",  "RSSY": "#27ae60",
@@ -397,11 +412,14 @@ with tab3:
         st.error(f"데이터 로드 실패: {e}")
 
     # 경계선
+    _danger_corr = float(CORR_RULES["stacking"]["caution"][0])
+    _caution_corr = float(CORR_RULES["stacking"]["normal"][0])
+    _negative_corr = -float(CORR_RULES["alternative"]["normal_max"])
     for th, lc, txt in [
-        (0.85, "#e74c3c", "위험(0.85)"),
-        (0.40, "#f39c12", "주의(0.40)"),
+        (_danger_corr, "#e74c3c", f"위험({_danger_corr:.2f})"),
+        (_caution_corr, "#f39c12", f"주의({_caution_corr:.2f})"),
         (0.0,  "#3498db", "중립(0)"),
-        (-0.20,"#9b59b6", "역상관(-0.20)"),
+        (_negative_corr, "#9b59b6", f"역상관({_negative_corr:.2f})"),
     ]:
         fig_corr.add_hline(
             y=th, line_dash="dash", line_color=lc, line_width=1,
@@ -424,21 +442,25 @@ with tab3:
     st.markdown("**📊 최신 상관계수 요약**")
     try:
         con = get_connection()
-        df_latest_corr = pd.read_sql_query("""
+        placeholders = ",".join(["?"] * len(CORR_TICKERS))
+        df_latest_corr = pd.read_sql_query(f"""
             SELECT ticker, corr_21d, corr_63d, corr_252d
             FROM portfolio_etf
-            WHERE ticker IN ('RSSB','KMLM','EDV','CTA','GDE','RSSY','AVUV')
+            WHERE ticker IN ({placeholders})
             AND date = (SELECT MAX(date) FROM portfolio_etf)
-        """, con)
+        """, con, params=CORR_TICKERS)
         con.close()
 
         if not df_latest_corr.empty:
             def _color_corr(val):
                 try:
                     v = float(val)
-                    if v > 0.85:  return "background-color: #f8d7da"
-                    if v > 0.40:  return "background-color: #fff3cd"
-                    if v < -0.20: return "background-color: #d4edda"
+                    danger = float(CORR_RULES["stacking"]["caution"][0])
+                    caution = float(CORR_RULES["stacking"]["normal"][0])
+                    negative = -float(CORR_RULES["alternative"]["normal_max"])
+                    if v > danger: return "background-color: #f8d7da"
+                    if v > caution: return "background-color: #fff3cd"
+                    if v < negative: return "background-color: #d4edda"
                 except (TypeError, ValueError): pass
                 return ""
 

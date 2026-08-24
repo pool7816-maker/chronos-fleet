@@ -4,7 +4,7 @@
 > adaptive 그림자 실행 엔진·ASK/수집 실패 가시성·실행 계보: 2026-08-11 ·
 > 크로노스 어드바이저 네이티브 경화: 2026-08-14 · adaptive v2 설계·화면 정비: 2026-08-15 ·
 > 위성·QQQM 통합 버킷 v2.1·표준 분류 UI: 2026-08-23 · 입력 분류 거버넌스·
-> 현재 권한/구전략 잔재 정합: 2026-08-24
+    > 현재 권한/구전략 잔재 정합·동적 정책 배선 감사: 2026-08-24
 >
 > 상세 정본: `chronos_handover_v2026.08.02.md`
 > 신전략 방법론 정본: `docs/INVESTMENT_METHODOLOGY_ADAPTIVE_GROWTH_V2.md`
@@ -33,6 +33,9 @@
 - AI 상담·AI 정밀 분석·투자일지 회고는 공통 현재 권한 프롬프트를 사용한다. 프롬프트에
   과거 전략 숫자를 복제하지 않고 DecisionPacket/DecisionBrief와 canonical plan만
   실행 사실로 사용한다. v5 화면은 장기 목적지가 아니라 생산 브리지로 표시한다.
+- 정책명·전환 단계·생산/목적지 자산·벤치마크·상태 목록은 `config.py`와
+  `strategy_registry.py`에서 파생한다. 화면별 목록 복제를 금지하며 변이 테스트가
+  향후 정책 변경의 동시 반영을 검증한다.
 
 ## P0 — 다음 실제 입력
 
@@ -311,6 +314,7 @@ DecisionPacket은 같은 판정과 연구 목표를 읽는다.
 | Phase 41~44 | 운용 UI·성과·두 시간축 완료 | `docs/PHASE41_*`~`PHASE44_*` |
 | Phase 45~47 | 현금 정합·단일입력 생산화, 공급자 중립 참모 설계 | 인수인계서 §8·§19, `docs/PHASE46_*`, `docs/PHASE47_*` |
 | Phase 49 | adaptive 결정론적 그림자 실행 엔진·ASK 목적지 모의판정·위험 의미 모드 | `docs/PHASE49_ADAPTIVE_SHADOW_EXECUTION_ENGINE.md` |
+| Phase 66 | 정책명·단계·종목·벤치마크·모델의 동적 정본 배선과 변이 회귀 감사 | `docs/PHASE66_DYNAMIC_POLICY_WIRING_AUDIT.md` |
 
 과거 Phase 1~13의 흐름은 `docs/HISTORY_INDEX.md`에서 먼저 찾고, 정확한 구 문장이
 필요할 때만 `docs/archive/HANDOVER_LEGACY_MANIFEST_v2026.07.19.md`가 봉인한 Git

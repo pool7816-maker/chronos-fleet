@@ -19,6 +19,10 @@ import sys
 import config
 
 
+_PRODUCTION_VERSION = str(config.LIVE_STRATEGY_POLICY["policy_version"])
+_DESTINATION_VERSION = str(config.ADAPTIVE_GROWTH_POLICY["policy_version"])
+
+
 # 생성 대상 레지스트리 — (섹션 제목, config 상수명, 한줄 설명)
 # ⚠️ config 에 *_THRESHOLDS / *_RULES 등 룰 상수를 신설하면 여기에도 등록해야
 #    한다 — tests/test_threshold_table.py 커버리지 가드가 누락을 적발한다.
@@ -104,8 +108,8 @@ REGISTRY = [
      "None은 사령관 미결값 — 코드가 임의 보충하지 않음"),
     ("룰 재심사 관문 (Phase 35)",           "RULE_REVIEW_POLICY",
      "90관측+측정 5건 전 유지·강등·폐기 심사 금지"),
-    ("adaptive_growth_v2 (Phase 57 M0)",    "ADAPTIVE_GROWTH_POLICY",
-     "그림자 정책 후보 — legacy_v5 생산 유지, 주문 권한 없음"),
+    (f"{_DESTINATION_VERSION} (Phase 57 M0)", "ADAPTIVE_GROWTH_POLICY",
+     f"그림자 정책 후보 — {_PRODUCTION_VERSION} 생산 유지, 주문 권한 없음"),
     ("adaptive 실행 엔진 잠금 (Phase 49)",  "ADAPTIVE_RUNTIME_POLICY",
      "결정론적 그림자 계산 ON, live 주문 OFF, adaptive 선택 시 legacy 폴백 금지"),
     ("브로커 현금 대사 (Phase 45)",         "CASH_RECONCILIATION_POLICY",
@@ -167,8 +171,9 @@ def build_markdown() -> str:
         "이 표가 맞다.",
         "> 적응형 지표(SKEW/TNX/UMCSENT 등 BUFFER 계열)는 런타임 롤링 3년 "
         "분위수가 기본 임계를 덮어쓴다 (§39 — 여기 값은 base).",
-        "> **권한 범위:** 이 표에는 현재 생산 브리지 `legacy_v5`와 장기 목적지 "
-        "`adaptive_growth_v2`의 설정이 함께 있다. `PORTFOLIO_TICKERS`와 기존 전술 "
+        f"> **권한 범위:** 이 표에는 현재 생산 브리지 `{_PRODUCTION_VERSION}`와 "
+        f"장기 목적지 `{_DESTINATION_VERSION}`의 설정이 함께 있다. "
+        "`PORTFOLIO_TICKERS`와 기존 전술 "
         "섹션은 생산/관측 근거이고, `ADAPTIVE_GROWTH_POLICY`는 목적지 검토 근거다. "
         "어느 숫자도 정책 권한·DecisionPacket 없이 현재 주문으로 해석하지 않는다.",
         "",
@@ -192,7 +197,10 @@ def build_markdown() -> str:
     # ── 특수 표 ① 자산별 밴드·특수 캡 (PORTFOLIO_TICKERS 코어 — list 라 별도 렌더) ──
     # v2026.07.12: QLD '각 상황별 상한' 질문(AI 참모)이 임계표 공백 적발 —
     # 평시 max(Let Run 상한)·모래시계 캡·인플레 특수 캡·생존선을 표로 박제.
-    out.append("## 생산 브리지 자산별 밴드·특수 캡 — `PORTFOLIO_TICKERS` (`legacy_v5`)")
+    out.append(
+        "## 생산 브리지 자산별 밴드·특수 캡 — `PORTFOLIO_TICKERS` "
+        f"(`{_PRODUCTION_VERSION}`)"
+    )
     out.append("*현재 생산 정책 전용. weight=목표 / min·max=평시 밴드 / survival=§0 절대 생존선 / "
                "특수 캡(모래시계·인플레)은 해당 룰 활성 시 max 를 대체*")
     out.append("")

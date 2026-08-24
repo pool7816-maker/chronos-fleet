@@ -16,6 +16,7 @@ from advisor.context_envelope import (
     validate_context_envelope,
 )
 from advisor.contracts import canonical_json, normalize_json_value
+from advisor.model_policy import CODEX_SUBSCRIPTION_MODEL
 from analyzers.ai_context import build_trades_context
 
 
@@ -422,7 +423,7 @@ def build_native_advisor_context_bundle(
         "schema_version": NATIVE_CONTEXT_BUNDLE_SCHEMA_VERSION,
         "advisor_identity": {
             "display_name": "크로노스 어드바이저",
-            "project_default_model": "gpt-5.6-sol",
+            "project_default_model": CODEX_SUBSCRIPTION_MODEL,
             "project_default_reasoning_effort": "high",
             "effective_client_selection_available_to_mcp": False,
             "display_rule": "클라이언트 실제 선택값이 있으면 기본값과 구분해 우선 표시",
