@@ -1339,6 +1339,12 @@ Claude Code 설치·구독 로그인이 준비됐을 때의 선택 adapter이며
   자금 출처·결제·비용·세금·사용자 승인을 실제 주문의 별도 관문으로 유지. 후속
   전환 감사에서 CTA만 축소하던 구조 초안을 제거하고 정책 사전의 모든 영구 코어
   Hard Cap을 동적으로 순회해 RSSB·CTA·RSSY 같은 동시 초과를 함께 표시하도록 보강
+- Phase 69: 실사용 긴 질문에서 최신 주·월·분기 일지 원문 예약이 컨텍스트 예산을
+  넘으면 첫 호출 전체가 실패하던 문제를 수정. 보조 일지는 `TRUNCATED` 또는
+  `METADATA_ONLY`로 낮추되 DecisionPacket·고정 세션·canonical plan을 보존한다.
+  `BLOCKED_CASH`에는 이관 참조값의 증거 상태와 한 번 재확인/결제현금 제외 재계산
+  경로를 구조화하고, 수량이 차단돼도 모든 Hard Cap 구조 위반·즉시 검토·자연 희석
+  관찰을 계속 제공. 전략·밴드·DB·자동 주문 권한 변화 없음
 
 ### 19.2 기반 안전 계열
 
@@ -1383,6 +1389,7 @@ Claude Code 설치·구독 로그인이 준비됐을 때의 선택 adapter이며
 - `docs/PORTFOLIO_AUTHORITY_DESIGN.md`
 - `docs/STRATEGY_REVIEW_v2026.07.04.md`
 - `docs/PHASE68_ADAPTIVE_PRODUCTION_TRANSITION.md`
+- `docs/PHASE69_ADVISOR_CONTEXT_INTEGRITY.md`
 - `docs/HISTORY_INDEX.md` — 초기 기반부터 Phase 68까지 채택·기각·철회 색인
 - `docs/archive/HANDOVER_LEGACY_MANIFEST_v2026.07.19.md` — 구 전문 Git 복구 봉인
 

@@ -470,6 +470,27 @@
 - 문서: `docs/PHASE66_DYNAMIC_POLICY_WIRING_AUDIT.md`
 - 상태: 정책 소비자 배선·회귀 방지 구현. 전략·밴드·주문·DB 권한 변화 없음
 
+### Phase 67 — 현금 대사·주문용 결제현금 경계
+
+- 현금 사건 원장과 브로커 잔고 감사를 분리하고 반복 입력 제거
+- 이관 참조값은 회계에는 사용하되 주문가능액 증거로 자동 승격하지 않음
+- 문서: `docs/PHASE67_CASH_RECONCILIATION_EXECUTION_BOUNDARY.md`
+- 상태: 실행 증거 경계 구현. 전략·밴드·자동 주문 권한 변화 없음
+
+### Phase 68 — adaptive v2 생산 판단 전환
+
+- `adaptive_growth_v2`를 유일한 생산 판단으로 전환하고 v5를 역사 보관
+- 보유구조 미정렬과 자동 주문 OFF를 유지한 채 승인형 M1 전환으로 분리
+- 문서: `docs/PHASE68_ADAPTIVE_PRODUCTION_TRANSITION.md`
+- 상태: 생산 판단 전환 완료. 실제 체결·자동 주문 승격은 별도
+
+### Phase 69 — 어드바이저 컨텍스트·차단 설명 정합
+
+- 최신 주·월·분기 일지가 예산을 넘으면 축약하고 DecisionPacket·세션·계획은 보존
+- 현금 차단 복구 경로와 Hard Cap 구조 위반/즉시 검토/관찰 분류를 구조화
+- 문서: `docs/PHASE69_ADVISOR_CONTEXT_INTEGRITY.md`
+- 상태: 읽기 전용 상담 정합 보강. 전략·밴드·DB·자동 주문 권한 변화 없음
+
 ## 8. 주제별 빠른 탐색
 
 | 바꾸려는 것 | 먼저 볼 역사 | 현재 권위 |

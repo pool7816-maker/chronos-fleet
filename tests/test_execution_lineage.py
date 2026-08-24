@@ -216,8 +216,11 @@ def test_m1_uses_integrated_growth_bucket_and_exposes_true_cash_use():
     assert out["post_trade_cash_usd"] >= 0
     priorities = out["portfolio_transition_priorities"]
     assert priorities["selected_CTA_bridge_is_highest_priority"] is False
+    assert [row["ticker"] for row in priorities["structural_hard_cap_breaches"]] == [
+        "RSSY", "RSSB"]
     assert [row["ticker"] for row in priorities["immediate_hard_cap_actions"]] == ["RSSY"]
     assert [row["ticker"] for row in priorities["watched_hard_cap_breaches"]] == ["RSSB"]
+    assert "현재 비중" in priorities["classification_contract"]["structural_hard_cap_breaches"]
 
 
 def test_paired_destination_alignment_covers_permanent_core_and_growth_bucket():
@@ -241,7 +244,22 @@ def test_paired_destination_alignment_covers_permanent_core_and_growth_bucket():
 
 
 def test_m1_rejects_unreconciled_settled_cash():
-    ctx = _context(cash_reconciliation={"settlement_ready": False})
+    ctx = _context(cash_reconciliation={
+        "settlement_ready": False,
+        "status": "MIGRATED_REFERENCE",
+        "confirmation_source": "MIGRATED_REFERENCE",
+        "human_confirmed": False,
+        "accounting_ready": True,
+        "reconciliation_date": "2026-08-24",
+        "observed_at": "2026-08-24T05:04:36+09:00",
+    })
     out = plan_m1_transition(ctx, include_settled_cash=True)
     assert out["state"] == "BLOCKED_CASH"
     assert out["orders"] == []
+    assert out["settled_cash_requested_for_funding"] is True
+    assert out["settled_cash_selected_for_funding"] is False
+    assert out["settled_cash_usable_usd"] == 0
+    assert out["cash_evidence"]["status"] == "MIGRATED_REFERENCE"
+    assert out["cash_evidence"]["recovery"]["required_only_when_using_existing_cash"] is True
+    assert out["cash_evidence"]["recovery"]["alternative_action"] == (
+        "RECALCULATE_WITHOUT_SETTLED_CASH")

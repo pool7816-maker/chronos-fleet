@@ -1651,17 +1651,106 @@ def plan_m1_transition(
         configured_floor if growth_bucket_transition_floor_pct is None
         else max(0.0, float(growth_bucket_transition_floor_pct))
     )
+    settled_cash = max(0.0, float(context.get("cash_usd") or 0.0))
+    hard_cap_plan = plan_hard_cap_sales_shadow(
+        market_state=market_state,
+        market_values_usd=mvs,
+        cash_equiv_value_usd=float(context.get("cash_accounting_usd") or settled_cash),
+        month_end_streaks=context.get("hard_cap_month_end_streaks") or {},
+        economic_quadrant=context.get("economic_quadrant"),
+        qld_effective_cap_pct=context.get("qld_effective_cap_pct"),
+    )
+    hard_cap_actions = list(hard_cap_plan.get("sales") or [])
+    immediate_hard_cap_actions = [
+        row for row in hard_cap_actions
+        if row.get("action") == "REVIEW_TRIM_TO_SOFT_MAX"
+    ]
+    watched_hard_caps = [
+        row for row in hard_cap_actions
+        if row.get("action") == "WATCH_NATURAL_DILUTION"
+    ]
+    core_bands = ADAPTIVE_GROWTH_POLICY["permanent_core"]
+    core_status = []
+    for ticker, band in core_bands.items():
+        current_pct = mvs.get(ticker, 0.0) / total * 100.0
+        if current_pct > float(band["hard_cap"]) * 100.0 + 1e-9:
+            band_state = "HARD_CAP_BREACH"
+        elif current_pct > float(band["soft_max"]) * 100.0 + 1e-9:
+            band_state = "SOFT_MAX_EXCESS"
+        elif current_pct < float(band["hard_floor"]) * 100.0 - 1e-9:
+            band_state = "HARD_FLOOR_BREACH"
+        elif current_pct < float(band["soft_min"]) * 100.0 - 1e-9:
+            band_state = "SOFT_MIN_SHORTFALL"
+        else:
+            band_state = "WITHIN_SOFT_BAND"
+        core_status.append({
+            "ticker": ticker,
+            "current_pct": round(current_pct, 4),
+            "target_pct": round(float(band["target"]) * 100.0, 4),
+            "hard_floor_pct": round(float(band["hard_floor"]) * 100.0, 4),
+            "soft_min_pct": round(float(band["soft_min"]) * 100.0, 4),
+            "soft_max_pct": round(float(band["soft_max"]) * 100.0, 4),
+            "hard_cap_pct": round(float(band["hard_cap"]) * 100.0, 4),
+            "band_state": band_state,
+        })
+    transition_priorities = {
+        "ordering_rule": (
+            "IMMEDIATE_HARD_CAP_REVIEW_THEN_GROWTH_FLOOR_THEN_CASH_"
+            "THEN_SOFT_MAX_NATURAL_DILUTION"),
+        "classification_contract": {
+            "structural_hard_cap_breaches": (
+                "현재 비중이 Hard Cap을 넘은 모든 자산"),
+            "immediate_hard_cap_actions": (
+                "위반 중 지속성·초과폭·위기 규칙을 충족해 지금 축소 검토할 자산"),
+            "watched_hard_cap_breaches": (
+                "구조 위반은 맞지만 즉시 매도 관문 전이라 신규 매수 중지와 자연 희석을 관찰할 자산"),
+        },
+        "structural_hard_cap_breaches": hard_cap_actions,
+        "immediate_hard_cap_actions": immediate_hard_cap_actions,
+        "watched_hard_cap_breaches": watched_hard_caps,
+        "core_band_status": core_status,
+        "selected_CTA_bridge_is_highest_priority": not bool(
+            immediate_hard_cap_actions),
+        "hard_cap_plan": hard_cap_plan,
+    }
     effective_fx, new_usd = _effective_fx(
         max(0, int(new_capital_krw or 0)), float(fx), cfg)
     cash_reconciliation = dict(context.get("cash_reconciliation") or {})
     settlement_ready = bool(cash_reconciliation.get("settlement_ready"))
-    settled_cash = max(0.0, float(context.get("cash_usd") or 0.0))
     if include_settled_cash and not settlement_ready:
+        cash_evidence = {
+            "status": str(cash_reconciliation.get("status") or "MISSING"),
+            "label": str(cash_reconciliation.get("label") or "현금 증거 확인 필요"),
+            "reason": str(cash_reconciliation.get("reason") or "결제가능 현금 증거가 유효하지 않음"),
+            "reconciliation_date": cash_reconciliation.get("reconciliation_date"),
+            "observed_at": cash_reconciliation.get("observed_at"),
+            "confirmation_source": cash_reconciliation.get("confirmation_source"),
+            "human_confirmed": bool(cash_reconciliation.get("human_confirmed")),
+            "accounting_ready": bool(cash_reconciliation.get("accounting_ready")),
+            "settlement_ready": False,
+            "known_ledger_cash_usd": cash_reconciliation.get("ledger_cash_usd"),
+            "known_broker_cash_usd": cash_reconciliation.get("broker_cash_usd"),
+            "recovery": {
+                "required_only_when_using_existing_cash": True,
+                "primary_action": "CONFIRM_BROKER_SETTLED_CASH_ONCE",
+                "primary_action_label": "기존 현금을 쓸 때 브로커 잔고 맞추기에서 한 번 재확인",
+                "alternative_action": "RECALCULATE_WITHOUT_SETTLED_CASH",
+                "alternative_action_label": "기존 현금을 쓰지 않으면 결제현금 제외로 다시 계산",
+                "repeat_rule": "현금 사건이 없으면 정책상 허용 기간 동안 자동 이월",
+            },
+        }
         return finalize_execution_plan({
             **base,
             "state": "BLOCKED_CASH",
             "reason": "결제완료 현금 대사가 유효하지 않아 M1 재원으로 사용할 수 없음",
             "include_settled_cash": True,
+            "settled_cash_requested_for_funding": True,
+            "settled_cash_selected_for_funding": False,
+            "settled_cash_available_usd": round(settled_cash, 2),
+            "settled_cash_usable_usd": 0.0,
+            "post_trade_cash_usd": None,
+            "cash_evidence": cash_evidence,
+            "portfolio_transition_priorities": transition_priorities,
             "quantity_evidence": {
                 "status": "UNAVAILABLE",
                 "reason": "결제가능 현금 증거가 유효하지 않음",
@@ -1733,47 +1822,6 @@ def plan_m1_transition(
         (qqqm_mv + satellite_mv) / total * 100.0 if total else 0.0)
     growth_bucket_after_pct = qqqm_after_pct + satellite_after_pct
 
-    hard_cap_plan = plan_hard_cap_sales_shadow(
-        market_state=market_state,
-        market_values_usd=mvs,
-        cash_equiv_value_usd=float(context.get("cash_accounting_usd") or settled_cash),
-        month_end_streaks=context.get("hard_cap_month_end_streaks") or {},
-        economic_quadrant=context.get("economic_quadrant"),
-        qld_effective_cap_pct=context.get("qld_effective_cap_pct"),
-    )
-    hard_cap_actions = list(hard_cap_plan.get("sales") or [])
-    immediate_hard_cap_actions = [
-        row for row in hard_cap_actions
-        if row.get("action") == "REVIEW_TRIM_TO_SOFT_MAX"
-    ]
-    watched_hard_caps = [
-        row for row in hard_cap_actions
-        if row.get("action") == "WATCH_NATURAL_DILUTION"
-    ]
-    core_bands = ADAPTIVE_GROWTH_POLICY["permanent_core"]
-    core_status = []
-    for ticker, band in core_bands.items():
-        current_pct = mvs.get(ticker, 0.0) / total * 100.0
-        if current_pct > float(band["hard_cap"]) * 100.0 + 1e-9:
-            band_state = "HARD_CAP_BREACH"
-        elif current_pct > float(band["soft_max"]) * 100.0 + 1e-9:
-            band_state = "SOFT_MAX_EXCESS"
-        elif current_pct < float(band["hard_floor"]) * 100.0 - 1e-9:
-            band_state = "HARD_FLOOR_BREACH"
-        elif current_pct < float(band["soft_min"]) * 100.0 - 1e-9:
-            band_state = "SOFT_MIN_SHORTFALL"
-        else:
-            band_state = "WITHIN_SOFT_BAND"
-        core_status.append({
-            "ticker": ticker,
-            "current_pct": round(current_pct, 4),
-            "target_pct": round(float(band["target"]) * 100.0, 4),
-            "hard_floor_pct": round(float(band["hard_floor"]) * 100.0, 4),
-            "soft_min_pct": round(float(band["soft_min"]) * 100.0, 4),
-            "soft_max_pct": round(float(band["soft_max"]) * 100.0, 4),
-            "hard_cap_pct": round(float(band["hard_cap"]) * 100.0, 4),
-            "band_state": band_state,
-        })
     actions = []
     if sell_qty:
         actions.append({"stage": "M1_1_LEGACY_TRIM", "action": "SELL", "ticker": "CTA",
@@ -1852,17 +1900,7 @@ def plan_m1_transition(
             "floor_met_after_plan": bool(
                 growth_bucket_after_pct >= transition_floor_pct - 1e-9),
         },
-        "portfolio_transition_priorities": {
-            "ordering_rule": (
-                "IMMEDIATE_HARD_CAP_REVIEW_THEN_GROWTH_FLOOR_THEN_CASH_"
-                "THEN_SOFT_MAX_NATURAL_DILUTION"),
-            "immediate_hard_cap_actions": immediate_hard_cap_actions,
-            "watched_hard_cap_breaches": watched_hard_caps,
-            "core_band_status": core_status,
-            "selected_CTA_bridge_is_highest_priority": not bool(
-                immediate_hard_cap_actions),
-            "hard_cap_plan": hard_cap_plan,
-        },
+        "portfolio_transition_priorities": transition_priorities,
         "stages": ["M1_1_LEGACY_TRIM", "M1_2_QQQM_STRUCTURE", "M1_3_RECONCILE"],
         "quantity_evidence": {
             "status": "COMPLETE",

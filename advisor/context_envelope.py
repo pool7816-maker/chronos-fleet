@@ -89,6 +89,7 @@ def build_context_envelope(
             "profile_excluded": meta.get("profile_excluded") or [],
             "trade_records": meta.get("trade_records") or [],
             "source_health": meta.get("source_health") or {},
+            "budget_reduced": meta.get("budget_reduced") or [],
         },
         "conversation": {
             "messages": _conversation_excerpt(visible_messages),
@@ -101,9 +102,14 @@ def build_context_envelope(
             "refresh_reason": meta.get("refresh_reason"),
         },
         "truncation": {
-            "applied": bool(meta.get("budget_dropped")),
+            "applied": bool(
+                meta.get("budget_dropped") or meta.get("budget_reduced")),
             "dropped_sources": meta.get("budget_dropped") or [],
-            "policy": "latest_weekly_monthly_quarterly_reserved_then_optional_oldest_first",
+            "reduced_sources": meta.get("budget_reduced") or [],
+            "policy": (
+                "latest_weekly_monthly_quarterly_reference_reserved_then_"
+                "optional_oldest_first_then_required_excerpt_reduced"
+            ),
         },
     }
     digest = compute_context_envelope_hash(envelope)

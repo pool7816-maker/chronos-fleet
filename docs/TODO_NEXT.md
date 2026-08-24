@@ -4,7 +4,8 @@
 > adaptive 그림자 실행 엔진·ASK/수집 실패 가시성·실행 계보: 2026-08-11 ·
 > 크로노스 어드바이저 네이티브 경화: 2026-08-14 · adaptive v2 설계·화면 정비: 2026-08-15 ·
 > 위성·QQQM 통합 버킷 v2.1·표준 분류 UI: 2026-08-23 · 입력 분류 거버넌스·
-> 현재 권한/구전략 잔재 정합·동적 정책 배선·현금 실행 경계·v2 생산 전환: 2026-08-24
+> 현재 권한/구전략 잔재 정합·동적 정책 배선·현금 실행 경계·v2 생산 전환·
+> 어드바이저 컨텍스트 정합: 2026-08-24
 >
 > 상세 정본: `chronos_handover_v2026.08.02.md`
 > 신전략 방법론 정본: `docs/INVESTMENT_METHODOLOGY_ADAPTIVE_GROWTH_V2.md`
@@ -176,6 +177,10 @@ P47-A/B/C/D1/D2/D3/D4와 API 명시 동의 UI를 완료했다.
   우선순위, 결제현금 선택/실사용/사후잔액, QQQM+위성 사후 통합 비중을 canonical
   필드로 제공. 영구 코어 목적지 밴드 판정과 관련 후속 질문 동결 세션 재사용,
   일지·거래 주입 건강 상태를 추가
+- 완료: 긴 M1·짝매도 질문에서 최신 주·월·분기 원문 예약량이 예산을 넘더라도
+  `TRUNCATED`·`METADATA_ONLY`로 낮춰 DecisionPacket·고정 세션·canonical plan을
+  보존. `BLOCKED_CASH`의 한 번 재확인/현금 제외 재계산 경로와 현금 차단 중 전체
+  Hard Cap 구조·즉시·관찰 분류를 제공
 - 관찰 중: 구조화 평가 가능 실사용 30회까지 사실 일치율·provider 응답 거부율·
   guard 개입률 축적. 유료 API 자유문은 v2 adapter 전까지 비교 승격 근거에서 제외
 - 다음 1: 최신 패킷에서 CTA 순매도대금·선택한 결제완료 현금·신규자금을 분리한
@@ -306,6 +311,8 @@ DecisionPacket은 같은 판정과 연구 목표를 읽는다.
 | Phase 49 | adaptive 결정론적 그림자 실행 엔진·ASK 목적지 모의판정·위험 의미 모드 | `docs/PHASE49_ADAPTIVE_SHADOW_EXECUTION_ENGINE.md` |
 | Phase 66 | 정책명·단계·종목·벤치마크·모델의 동적 정본 배선과 변이 회귀 감사 | `docs/PHASE66_DYNAMIC_POLICY_WIRING_AUDIT.md` |
 | Phase 67 | 현금 사건 원장·브로커 잔고 감사·주문용 결제현금 경계 분리 | `docs/PHASE67_CASH_RECONCILIATION_EXECUTION_BOUNDARY.md` |
+| Phase 68 | adaptive v2 생산 판단 전환·v5 역사 보관 | `docs/PHASE68_ADAPTIVE_PRODUCTION_TRANSITION.md` |
+| Phase 69 | 어드바이저 일지 예산·현금 차단·Hard Cap 설명 정합 | `docs/PHASE69_ADVISOR_CONTEXT_INTEGRITY.md` |
 
 과거 Phase 1~13의 흐름은 `docs/HISTORY_INDEX.md`에서 먼저 찾고, 정확한 구 문장이
 필요할 때만 `docs/archive/HANDOVER_LEGACY_MANIFEST_v2026.07.19.md`가 봉인한 Git

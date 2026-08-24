@@ -23,6 +23,8 @@ from analyzers.ai_context import build_trades_context
 NATIVE_CONTEXT_BUNDLE_SCHEMA_VERSION = "chronos.native_context_bundle.v1"
 NATIVE_CONTEXT_PROFILE = "full_advisor_semantic_v2"
 MAX_NATIVE_SELECTED_CONTEXT_CHARS = 90_000
+JOURNAL_BUDGET_BUFFER_CHARS = 512
+JOURNAL_METADATA_MIN_CHARS = 160
 JOURNAL_PROFILES = {
     "execution": {
         "counts": {"weekly": 1, "monthly": 1, "quarterly": 1},
@@ -245,27 +247,115 @@ def _journal_context(
 def _apply_journal_budget(
     blocks: list[dict], fixed_chars: int, budget_chars: int,
 ) -> tuple[list[dict], list[dict]]:
-    """최신 주·월·분기 각 1개를 보존하고 선택 자료만 예산에 맞춰 제외한다."""
-    total = fixed_chars + sum(len(block.get("text") or "") for block in blocks)
+    """최신 주·월·분기의 존재를 보존하되 보조 원문이 계산을 막지 않게 한다.
+
+    오래된 선택 일지는 먼저 제외한다. 그래도 부족하면 최신 주·월·분기 원문을
+    공평하게 축약하며, 극단적으로 예산이 작을 때도 기간·파일·해시 메타데이터는
+    남긴다. DecisionPacket은 이 텍스트와 별도 필드이므로 일지 원문 부족을 이유로
+    실행 권위 패킷을 폐기하지 않는다.
+    """
+    kept = [
+        {**block, "src": dict(block.get("src") or {})}
+        for block in blocks
+    ]
+    total = fixed_chars + sum(len(block.get("text") or "") for block in kept)
     if total <= budget_chars:
-        return list(blocks), []
+        for block in kept:
+            block["src"].setdefault("representation", "FULL")
+        return kept, []
     optional = sorted(
-        [block for block in blocks if not block.get("required_horizon")],
+        [block for block in kept if not block.get("required_horizon")],
         key=lambda block: block.get("drop_rank", (0, 0, 0)),
     )
     dropped: list[dict] = []
-    kept = list(blocks)
     for block in optional:
         if total <= budget_chars:
             break
         kept.remove(block)
         dropped.append(block)
         total -= len(block.get("text") or "")
-    if total > budget_chars:
-        raise NativeContextBundleError(
-            "latest weekly/monthly/quarterly journal reserve exceeds context budget"
-        )
+
+    required = [block for block in kept if block.get("required_horizon")]
+    optional_kept_chars = sum(
+        len(block.get("text") or "")
+        for block in kept if not block.get("required_horizon")
+    )
+    raw_available = max(
+        0,
+        int(budget_chars) - int(fixed_chars) - optional_kept_chars,
+    )
+    assembly_buffer = min(
+        JOURNAL_BUDGET_BUFFER_CHARS,
+        max(0, raw_available // 10),
+    )
+    available = max(0, raw_available - assembly_buffer)
+    required_chars = sum(len(block.get("text") or "") for block in required)
+    if required and required_chars > available:
+        base = min(JOURNAL_METADATA_MIN_CHARS, available // len(required))
+        allocations = [min(len(block.get("text") or ""), base) for block in required]
+        remaining = max(0, available - sum(allocations))
+        while remaining > 0:
+            active = [
+                idx for idx, block in enumerate(required)
+                if allocations[idx] < len(block.get("text") or "")
+            ]
+            if not active:
+                break
+            share = max(1, remaining // len(active))
+            progressed = 0
+            for idx in active:
+                need = len(required[idx].get("text") or "") - allocations[idx]
+                add = min(need, share, remaining)
+                allocations[idx] += add
+                remaining -= add
+                progressed += add
+                if remaining <= 0:
+                    break
+            if progressed <= 0:
+                break
+
+        for block, limit in zip(required, allocations):
+            text = str(block.get("text") or "")
+            source = block["src"]
+            kind = str(source.get("kind") or "일지")
+            period = str(source.get("period") or "unknown")
+            digest = str(source.get("sha256") or "")
+            metadata = (
+                f"\n--- {kind} {period} ---\n"
+                "[컨텍스트 예산으로 원문 대신 메타데이터만 포함] "
+                f"파일 {source.get('file') or 'unknown'} · "
+                f"원문 {int(source.get('original_characters') or 0):,}자"
+                + (f" · SHA256 {digest[:12]}" if digest else "")
+            )
+            if limit < JOURNAL_METADATA_MIN_CHARS:
+                replacement = _clip_text_to_budget(metadata, limit)
+                representation = "METADATA_ONLY"
+            else:
+                replacement = _clip_text_to_budget(text, limit)
+                representation = "TRUNCATED"
+            block["text"] = replacement
+            source["sent_characters"] = len(replacement)
+            source["representation"] = representation
+    for block in kept:
+        block["src"].setdefault("representation", "FULL")
     return kept, dropped
+
+
+def _clip_text_to_budget(text: str, limit: int) -> str:
+    """헤더와 최근 결론을 함께 남기는 결정론적 문자 예산 축약."""
+    raw = str(text or "")
+    cap = max(0, int(limit))
+    if len(raw) <= cap:
+        return raw
+    if cap <= 0:
+        return ""
+    marker = "\n[중간 내용 예산상 생략]\n"
+    if cap <= len(marker) + 8:
+        return raw[:cap]
+    body = cap - len(marker)
+    head = max(1, body * 2 // 5)
+    tail = max(1, body - head)
+    return raw[:head] + marker + raw[-tail:]
 
 
 def _semantic_coverage(packet: Mapping[str, Any]) -> dict[str, bool]:
@@ -352,6 +442,11 @@ def build_native_advisor_context_bundle(
     dropped_sources = [
         {**item["src"], "reason": "CONTEXT_BUDGET"} for item in dropped
     ]
+    reduced_sources = [
+        {**item, "reason": "CONTEXT_BUDGET_REPRESENTATION_REDUCED"}
+        for item in kept_sources
+        if str(item.get("representation") or "FULL") != "FULL"
+    ]
     context_fingerprint = hashlib.sha256(
         selected_text.encode("utf-8")
     ).hexdigest()
@@ -360,6 +455,17 @@ def build_native_advisor_context_bundle(
         "monthly": any(item.get("kind") == "월간" for item in kept_sources),
         "quarterly": any(item.get("kind") == "분기" for item in kept_sources),
     }
+    journal_representations = {
+        str(item.get("representation") or "FULL") for item in kept_sources
+    }
+    if not all(journal_horizons.values()):
+        journal_state = "INCOMPLETE"
+    elif "METADATA_ONLY" in journal_representations:
+        journal_state = "METADATA_ONLY"
+    elif "TRUNCATED" in journal_representations:
+        journal_state = "TRUNCATED"
+    else:
+        journal_state = "OK"
     source_health = {
         "trade_history": {
             "state": (
@@ -371,11 +477,18 @@ def build_native_advisor_context_bundle(
             "filter": "EXCLUDE_CASH_AND_AUTO_CASH",
         },
         "journals": {
-            "state": "OK" if all(journal_horizons.values()) else "INCOMPLETE",
+            "state": journal_state,
             "included_count": len(kept_sources),
             "required_horizons": journal_horizons,
             "profile_excluded_count": len(profile_excluded),
             "budget_dropped_count": len(dropped_sources),
+            "representation_counts": {
+                state: sum(
+                    1 for item in kept_sources
+                    if str(item.get("representation") or "FULL") == state
+                )
+                for state in ("FULL", "TRUNCATED", "METADATA_ONLY")
+            },
         },
     }
     sections = [
@@ -403,6 +516,7 @@ def build_native_advisor_context_bundle(
         "trade_records": trade_records,
         "source_health": source_health,
         "budget_dropped": dropped_sources,
+        "budget_reduced": reduced_sources,
         "profile_excluded": profile_excluded,
         "built_at": built_at,
         "fingerprint": context_fingerprint,

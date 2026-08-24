@@ -157,6 +157,54 @@ def test_native_bundle_reserves_latest_week_month_quarter(monkeypatch):
     assert bundle["context_envelope"]["selected_context"]["profile_excluded"] == []
 
 
+def test_native_bundle_reduces_required_journals_instead_of_aborting_packet(monkeypatch):
+    monkeypatch.setattr(
+        "advisor.native_context._methodology_context",
+        lambda: ("m" * 37_000, [{"ref": "docs/METHODOLOGY_DIGEST.md"}]),
+    )
+    monkeypatch.setattr(
+        "advisor.native_context.build_trades_context",
+        lambda _count: ("recent trades", []),
+    )
+    blocks = []
+    for kind, size in (("주간", 2_500), ("월간", 3_500), ("분기", 4_000)):
+        blocks.append({
+            "drop_rank": (2, 0, 0),
+            "required_horizon": True,
+            "text": kind * size,
+            "src": {
+                "kind": kind,
+                "period": "latest",
+                "file": f"{kind}.md",
+                "original_characters": size * len(kind),
+                "sha256": "a" * 64,
+            },
+        })
+    monkeypatch.setattr(
+        "advisor.native_context._journal_context",
+        lambda *_args, **_kwargs: (
+            "journal", [block["src"] for block in blocks], blocks, []),
+    )
+
+    bundle = build_native_advisor_context_bundle(
+        question="M1 전체 전환 우선순위를 계산해줘",
+        decision_packet=_packet(),
+        built_at="2026-08-24T20:00:00+09:00",
+        max_selected_context_chars=45_000,
+        journal_profile="execution",
+    )
+
+    envelope = bundle["context_envelope"]
+    selected = envelope["selected_context"]
+    assert len(selected["text"]) <= 45_000
+    assert selected["source_health"]["journals"]["state"] == "TRUNCATED"
+    assert all(selected["source_health"]["journals"]["required_horizons"].values())
+    assert len(selected["budget_reduced"]) == 3
+    assert envelope["truncation"]["applied"] is True
+    assert envelope["truncation"]["reduced_sources"]
+    assert bundle["decision_packet"]["identity"]["packet_id"] == "dp_native_test"
+
+
 def test_commander_notes_are_optional_and_bounded(monkeypatch):
     monkeypatch.setattr(
         "database.list_period_documents",

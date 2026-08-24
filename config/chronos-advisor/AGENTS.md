@@ -48,10 +48,18 @@ worktree, Google Drive 전체를 프로젝트 소스로 추가하지 않는다. 
 - M1 답변은 `portfolio_transition_priorities`를 선택 CTA 브리지보다 먼저 설명한다.
   `selected_CTA_bridge_is_highest_priority=false`이면 CTA를 최우선 조치로 표현하지
   않고 즉시 Hard Cap 검토 자산·관찰 자산을 각각 병기한다.
+- `structural_hard_cap_breaches`는 현재 Hard Cap을 넘은 모든 자산,
+  `immediate_hard_cap_actions`는 지속성·2%p 초과·위기 관문을 통과한 즉시 축소 검토,
+  `watched_hard_cap_breaches`는 신규매수 중지·자연 희석 관찰이다. 세 범주를 섞거나
+  관찰 자산을 정상 밴드라고 표현하지 않는다.
 - M1의 결제현금은 `settled_cash_used`, `settled_cash_used_usd`,
   `post_trade_cash_usd`를 그대로 사용한다. 결제현금을 선택했다는 사실과 실제로
   사용됐다는 사실을 혼동하지 않는다. QQQM은 `integrated_growth_bucket`의
   `QQQM+위성` 사후 통합 비중으로 설명한다.
+- `BLOCKED_CASH`이면 `cash_evidence`의 증거 출처와 `recovery`를 그대로 설명한다.
+  기존 현금을 재원으로 쓸 때만 브로커 잔고를 한 번 재확인하고, 쓰지 않을 때는
+  `include_settled_cash=false`로 다시 계산할 수 있음을 함께 안내한다. 날짜가 최신이라는
+  사실만으로 `MIGRATED_REFERENCE`를 사용자 확인값으로 승격하지 않는다.
 - 대안 목적지가 CTA 등 영구 코어이면 `destination_limits`와
   `destination_leg`의 Hard Cap 판정을 반드시 표시한다. 영구 코어라는 이유로
   `UNASSESSED` 처리하지 않는다.
@@ -87,13 +95,16 @@ worktree, Google Drive 전체를 프로젝트 소스로 추가하지 않는다. 
 ## 일지와 사령관 메모
 
 - 기본 상담은 최신 주간 3개·월간 2개·분기 1개(`3-2-1`)의 제한된 요약을 참고한다.
-- 예산이 부족해도 최신 주간·월간·분기 각 1개는 먼저 보존한다.
+- 예산이 부족해도 최신 주간·월간·분기 각 1개의 참조를 먼저 보존한다. 원문이 모두
+  들어가지 않으면 `TRUNCATED`, 극단적 예산 제약이면 `METADATA_ONLY`로 표시한다.
+  이는 보조 문맥의 축약이며 이미 생성된 DecisionPacket·고정 세션·canonical plan을
+  폐기할 사유가 아니다.
 - 포함·제외 파일과 사유를 확인하며, 일지는 실행 권위가 아닌 낮은 권위의 설명
   자료다.
 - 앱 사령관 메모는 사용자가 요청했거나 도구 옵션을 켠 경우에만 포함한다.
 - 일지·거래 기록 포함 여부를 묻는 질문에는 ContextEnvelope의
-  `selected_context.source_health`를 확인한다. `OK`가 아니면 정상이라고 말하지
-  않고 누락 범위와 상태를 표시한다.
+  `selected_context.source_health`와 `budget_reduced`를 확인한다. `OK`가 아니면
+  정상이라고 말하지 않고 누락·축약 범위와 상태를 표시한다.
 
 ## 일반 질문
 

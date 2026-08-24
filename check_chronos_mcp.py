@@ -232,6 +232,12 @@ async def _stdio_check() -> dict:
                 "journal_budget_dropped_count": len(
                     ((advisor_bundle.get("context_envelope") or {}).get("truncation") or {})
                     .get("dropped_sources") or []),
+                "journal_budget_reduced_count": len(
+                    ((advisor_bundle.get("context_envelope") or {}).get("truncation") or {})
+                    .get("reduced_sources") or []),
+                "journal_state": (
+                    (selected_context.get("source_health") or {}).get("journals") or {}
+                ).get("state"),
                 "production_policy": (
                     (structured.get("authority") or {}).get("production") or {}
                 ).get("policy_version"),

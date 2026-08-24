@@ -126,10 +126,17 @@ def build_server(service: ChronosToolService | None = None) -> MCPServer:
             "M1 질문은 chronos_plan_m1_transition으로만 계산하며 범용 짝매도 계산기로 "
             "우회하지 않는다. 주문형 답변에는 실제 plan.kind를 표시하고 끝에는 "
             "verification_summary.display_text를 그대로 표시한다. "
+            "M1의 structural_hard_cap_breaches는 모든 현재 구조 위반이고, "
+            "immediate_hard_cap_actions는 지속성·초과폭·위기 관문을 통과한 즉시 검토, "
+            "watched_hard_cap_breaches는 신규매수 중지·자연 희석 관찰이다. 세 범주를 "
+            "서로 바꾸거나 일부 구조 위반을 숨기지 않는다. BLOCKED_CASH이면 "
+            "cash_evidence.recovery의 한 번 재확인과 결제현금 제외 재계산 경로를 그대로 "
+            "안내한다. 일지 source_health가 TRUNCATED 또는 METADATA_ONLY여도 일지는 "
+            "보조자료이며 이미 생성된 DecisionPacket·canonical plan을 폐기하지 않는다. "
             "과거 대안과 비교할 때는 comparison_destination_ticker를 사용해 같은 세션의 "
             "단일 비교 plan을 새로 계산한다."
         ),
-        version="1.7.0",
+        version="1.8.0",
         log_level="ERROR",
     )
 
