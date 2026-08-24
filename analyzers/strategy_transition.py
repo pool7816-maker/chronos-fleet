@@ -140,13 +140,6 @@ def build_structure_transition_plan(
 
     growth_bucket_floor = _state_aware_growth_bucket_transition_floor(snap)
     if weights and total:
-        cta = weights.get("CTA", 0.0)
-        cta_band = bands.get("CTA") or {}
-        cta_soft_max = finite_or_none(cta_band.get("soft_max")) or 0.07
-        cta_target = finite_or_none(cta_band.get("target")) or 0.05
-        if cta > cta_soft_max + 1e-9:
-            add_action("CTA", "REVIEW_TRIM", float(cta_target),
-                       "영구 코어 CTA Soft Max 초과분을 목표 5%로 축소 검토")
         qual = weights.get("QUAL", 0.0)
         if qual > 1e-9:
             add_action("QUAL", "REVIEW_EXIT", 0.0, "새 정책 생산 목표 0%")
@@ -165,7 +158,16 @@ def build_structure_transition_plan(
         for ticker in ADAPTIVE_GROWTH_POLICY["permanent_core"]:
             band = bands.get(ticker) or {}
             floor = finite_or_none(band.get("hard_floor"))
-            if floor is not None and weights.get(ticker, 0.0) < floor - 1e-9:
+            cap = finite_or_none(band.get("hard_cap"))
+            soft_max = finite_or_none(band.get("soft_max"))
+            current = weights.get(ticker, 0.0)
+            if cap is not None and current > cap + 1e-9:
+                review_target = soft_max if soft_max is not None else cap
+                add_action(
+                    ticker, "REVIEW_TRIM_CAP", float(review_target),
+                    "영구 코어 Hard Cap 초과 — Soft Max까지 축소 검토",
+                )
+            elif floor is not None and current < floor - 1e-9:
                 add_action(
                     ticker, "REVIEW_RESTORE_FLOOR", float(floor),
                     "영구 코어 Hard Floor 복원")

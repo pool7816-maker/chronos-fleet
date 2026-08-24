@@ -3284,12 +3284,15 @@ def activate_adaptive_production_transition(
     백업을 먼저 확인해야 한다. 이 함수는 보유구조나 모멘텀 증거를 만들지 않고 기존
     값을 그대로 보존한다.
     """
+    from analyzers.strategy_transition import build_structure_transition_plan
+    from analyzers.user_constraints import load_effective_user_constraints
     from config import ADAPTIVE_GROWTH_POLICY, LIVE_STRATEGY_POLICY
 
     policy_version = str(ADAPTIVE_GROWTH_POLICY["policy_version"])
     target_phase = str(ADAPTIVE_GROWTH_POLICY["migration_phase"])
     target_mode = str(ADAPTIVE_GROWTH_POLICY["mode"])
     now = _now_kst()
+    constraints = load_effective_user_constraints()
     with db_session(write=True) as con:
         policy_row = con.execute(
             """
@@ -3327,16 +3330,20 @@ def activate_adaptive_production_transition(
         promotion = evidence.get("promotion_evidence")
         if not isinstance(promotion, dict):
             promotion = {}
+        prior_activation = promotion.get("production_transition_activation")
+        if not isinstance(prior_activation, dict):
+            prior_activation = {}
         promotion["production_transition_activation"] = {
-            "approved_by": str(approved_by),
-            "activated_at": now,
-            "previous_phase": previous_phase,
+            "approved_by": str(prior_activation.get("approved_by") or approved_by),
+            "activated_at": str(prior_activation.get("activated_at") or now),
+            "last_verified_at": now,
+            "previous_phase": str(
+                prior_activation.get("previous_phase") or previous_phase),
             "phase": target_phase,
             "mode": target_mode,
             "orders_enabled": False,
             "readiness_flags_modified": False,
         }
-        evidence["promotion_evidence"] = promotion
 
         snapshot.update({
             "live_policy_version": LIVE_STRATEGY_POLICY["policy_version"],
@@ -3347,6 +3354,12 @@ def activate_adaptive_production_transition(
             "source_sha256": ADAPTIVE_GROWTH_POLICY["source_sha256"],
             "policy_authority": "PRODUCTION_TRANSITION",
         })
+        # 전환 재검증 시에도 오래된 3종 고정 초안을 남기지 않는다. 현재 정책 밴드와
+        # 저장된 비용 설정으로 모든 영구 코어 Hard Cap을 다시 계산한다.
+        snapshot["transition_plan"] = build_structure_transition_plan(
+            snapshot, user_constraints=constraints)
+        evidence["promotion_evidence"] = promotion
+        evidence["transition_plan"] = snapshot["transition_plan"]
         policy_json = json.dumps(snapshot, ensure_ascii=False, sort_keys=True)
         con.execute(
             """

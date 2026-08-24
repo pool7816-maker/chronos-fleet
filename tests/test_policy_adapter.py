@@ -271,6 +271,31 @@ def test_transition_plan_is_review_only_and_never_emits_orders():
     assert plan["funding"]["costs_included"] is False
 
 
+def test_transition_plan_reviews_every_permanent_core_hard_cap():
+    snap = build_shadow_policy_snapshot(
+        as_of_date="2026-08-01", market_state="Green",
+        weights_pct={
+            "RSSB": 15, "EDV": 7, "GDE": 8, "AVUV": 8,
+            "KMLM": 6, "CTA": 8.5, "RSSY": 12,
+            "QLD": 29, "QQQM": 8,
+        },
+        cash_equiv_weight_pct=10,
+        data_quality_level="ok", holdings_reconciled=True,
+        cash_reconciled=True, settlement_reconciled=True,
+        accounting_valid=True, total_value_usd=100_000,
+    )
+    plan = build_structure_transition_plan(snap)
+    trims = {
+        item["ticker"]: item
+        for item in plan["actions"]
+        if item["action"] == "REVIEW_TRIM_CAP"
+    }
+    assert set(trims) == {"RSSB", "CTA", "RSSY"}
+    assert trims["RSSB"]["review_target_weight_pct"] == 12
+    assert trims["CTA"]["review_target_weight_pct"] == 7
+    assert trims["RSSY"]["review_target_weight_pct"] == 7.5
+
+
 def test_transition_plan_uses_confirmed_costs_but_never_enables_orders():
     snap = build_shadow_policy_snapshot(
         as_of_date="2026-08-01", market_state="Green",
@@ -452,6 +477,8 @@ def test_activation_promotes_direction_without_faking_readiness_or_orders(temp_d
         "production_transition_activation"]
     assert activation["approved_by"] == "TEST_COMMANDER"
     assert activation["readiness_flags_modified"] is False
+    assert activation["last_verified_at"]
+    assert state["evidence"]["transition_plan"] == loaded["transition_plan"]
 
 
 def test_daily_shadow_write_preserves_separately_approved_migration_state(temp_db):
