@@ -119,8 +119,10 @@ FIFO가 불완전하면 수량은 가능해도 수익 여부·평단·세금을 
 - 현금 부족: 필요액·가용액·부족액·선택지만 표시.
 - 자동 입금·짝매도·주문·미래 적립 가정 금지.
 - 동일 DecisionPacket의 canonical `plan_id/hash`만 수량 권위로 사용. 모델 자체 산술 금지.
-- M1은 `M1_TRANSITION` 계산기만 사용. 전체 Hard Cap 우선순위를 CTA 선택 브리지보다
-  먼저 제시하고, 결제현금 선택/실사용/사후 잔액과 QQQM+위성 사후 통합 비중을 표시.
+- M1은 `M1_TRANSITION` 계산기만 사용. 즉시 Hard Cap 축소 검토의 첫 분할 재원을
+  CTA보다 먼저 선택하고, 명시 비교는 같은 plan의 `bridge_alternatives`만 사용.
+  결제현금 선택/실사용/사후 잔액과 QQQM+위성 사후 통합 비중을 표시하며 성공
+  수량 계획에도 XNYS 신선도 증거를 봉인.
 - 코어 대체 질문은 `docs/CORE_VEHICLE_REPLACEMENT_GUIDE.md`를 따른다. 과거 fallback
   문자열은 연구 출발점일 뿐 승인 대체재가 아니며, 역할 삭제·합병·목표 변경은 새
   정책 버전 없이는 제안하지 않는다.

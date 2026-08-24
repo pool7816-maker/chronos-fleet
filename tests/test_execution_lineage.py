@@ -63,6 +63,11 @@ def test_execution_freshness_uses_latest_completed_new_york_session():
     assert freshness["latest_completed_session_date"] == "2026-08-21"
     assert freshness["portfolio_age_sessions"] == 0
     assert freshness["price_age_sessions"]["CTA"] == 0
+    assert freshness["portfolio_observation_date"] == "2026-08-24"
+    assert freshness["max_portfolio_age_sessions"] == 1
+    assert freshness["max_price_age_sessions"] == 1
+    assert freshness["price_observations"]["CTA"] == {
+        "observation_date": "2026-08-21", "age_sessions": 0}
 
     after_monday_close = dict(before_close)
     after_monday_close["as_of_matrix"] = {
@@ -105,6 +110,20 @@ def test_stale_execution_inputs_emit_no_quantity():
     assert out["execution_freshness"]["stale_inputs"]
 
 
+def test_successful_quantity_plan_preserves_freshness_evidence():
+    out = plan_order(
+        _context(), ticker="QLD", amount_krw=1_000_000,
+        funding_source="NEW_CONTRIBUTION",
+        cost_overrides={"costs_configured": True},
+    )
+    freshness = out["execution_freshness"]
+    assert freshness["state"] == "FRESH"
+    assert freshness["deterministic_numbers_allowed"] is True
+    assert freshness["portfolio_observation_date"] == "2026-08-11"
+    assert freshness["price_observations"]["QLD"] == {
+        "observation_date": "2026-08-10", "age_sessions": 0}
+
+
 def test_alternative_comparison_fail_closed_removes_partial_quantities():
     ctx = _context()
     ctx["as_of_matrix"]["price_observation_dates"]["QQQM"] = "2026-08-06"
@@ -117,6 +136,18 @@ def test_alternative_comparison_fail_closed_removes_partial_quantities():
     assert all("buy_quantity" not in row for row in out["alternatives"])
     assert any(item["input"] == "price:QQQM"
                for item in out["execution_freshness"]["stale_inputs"])
+
+
+def test_alternative_comparison_success_preserves_all_price_evidence():
+    out = compare_paired_rebalance(
+        _context(), source_ticker="QLD", source_target_weight_pct=20,
+        destination_tickers=["CTA", "QQQM"],
+        cost_overrides={"costs_configured": True})
+    assert out["state"] == "REVIEW_REQUIRED_ALTERNATIVE_COMPARISON"
+    assert out["execution_freshness"]["state"] == "FRESH"
+    assert set(out["execution_freshness"]["price_observations"]) == {
+        "QLD", "CTA", "QQQM"}
+    assert validate_execution_plan_identity(out)["valid"] is True
 
 
 def test_contribution_ignores_unused_parking_ticker_but_checks_allocated_assets():
@@ -166,6 +197,10 @@ def test_trade_session_continues_related_followup_and_parses_new_intents():
     assert follow["trade_session_id"] == session["session_id"]
     assert next_session["turn_count"] == 2
     assert parse_trade_intent("MDD -20% 딥바이 시나리오에 100만원")["kind"] == "DEEP_BUY_SCENARIO"
+    m1_compare = parse_trade_intent(
+        "M1에서 RSSY 우선안과 CTA 브리지안을 같은 조건으로 비교해줘")
+    assert m1_compare["kind"] == "M1_TRANSITION"
+    assert m1_compare["bridge_source_tickers"] == ["RSSY", "CTA"]
 
     paired, paired_session = resolve_trade_session(
         "QLD 비중을 25%까지 줄이고 그 매도금으로 CTA를 매수해")
@@ -284,7 +319,10 @@ def test_m1_uses_integrated_growth_bucket_and_exposes_true_cash_use():
             "CRWD": "CLOUD_CYBERSECURITY",
             "NVDA": "AI_PLATFORM_INFRA",
         },
+        prices={"CTA": 25.0, "QQQM": 100.0, "QLD": 100.0,
+                "RSSY": 25.0},
     )
+    ctx["as_of_matrix"]["price_observation_dates"]["RSSY"] = "2026-08-10"
     out = plan_m1_transition(
         ctx, include_settled_cash=True, cost_overrides=costs)
     bucket = out["integrated_growth_bucket"]
@@ -311,11 +349,74 @@ def test_m1_uses_integrated_growth_bucket_and_exposes_true_cash_use():
     assert out["post_trade_cash_usd"] >= 0
     priorities = out["portfolio_transition_priorities"]
     assert priorities["selected_CTA_bridge_is_highest_priority"] is False
+    assert priorities["selected_bridge"] == "RSSY_TO_INTEGRATED_GROWTH_BUCKET"
+    assert priorities["selected_bridge_is_highest_priority"] is True
+    assert out["selected_bridge_ticker"] == "RSSY"
+    assert out["orders"][0]["ticker"] == "RSSY"
     assert [row["ticker"] for row in priorities["structural_hard_cap_breaches"]] == [
         "RSSY", "RSSB"]
     assert [row["ticker"] for row in priorities["immediate_hard_cap_actions"]] == ["RSSY"]
     assert [row["ticker"] for row in priorities["watched_hard_cap_breaches"]] == ["RSSB"]
     assert "현재 비중" in priorities["classification_contract"]["structural_hard_cap_breaches"]
+
+
+def test_m1_compares_policy_first_and_cta_bridge_on_one_fresh_plan():
+    costs = {"costs_configured": True, "commission_bps": 7.0,
+             "minimum_commission_usd": 0.0, "fx_spread_bps": 7.5}
+    ctx = _context(
+        market_values={"CTA": 800.0, "QQQM": 0.0, "QLD": 2900.0,
+                       "RSSY": 1200.0, "RSSB": 1500.0, "EDV": 700.0,
+                       "GDE": 800.0, "AVUV": 800.0, "KMLM": 600.0,
+                       "ISRG": 200.0, "CRWD": 200.0, "NVDA": 100.0},
+        prices={"CTA": 25.0, "QQQM": 100.0, "QLD": 100.0,
+                "RSSY": 25.0},
+        satellite_theme_by_ticker={
+            "ISRG": "HEALTHCARE_ROBOTICS",
+            "CRWD": "CLOUD_CYBERSECURITY",
+            "NVDA": "AI_PLATFORM_INFRA",
+        },
+    )
+    ctx["as_of_matrix"]["price_observation_dates"]["RSSY"] = "2026-08-10"
+    out = plan_m1_transition(
+        ctx, bridge_source_tickers=["RSSY", "CTA"],
+        cost_overrides=costs)
+    assert out["selected_bridge"] == "RSSY_TO_INTEGRATED_GROWTH_BUCKET"
+    assert [row["source_ticker"] for row in out["bridge_alternatives"]] == [
+        "RSSY", "CTA"]
+    assert out["bridge_alternatives"][0]["priority_class"] == (
+        "IMMEDIATE_HARD_CAP_ACTION")
+    assert out["execution_freshness"]["state"] == "FRESH"
+    assert set(out["execution_freshness"]["price_observations"]) == {
+        "RSSY", "CTA", "QQQM"}
+    assert validate_execution_plan_identity(out)["valid"] is True
+
+
+def test_m1_unused_cta_price_does_not_block_policy_first_plan():
+    ctx = _context(
+        market_values={"CTA": 800.0, "QQQM": 0.0, "QLD": 2900.0,
+                       "RSSY": 1200.0, "RSSB": 1500.0, "EDV": 700.0,
+                       "GDE": 800.0, "AVUV": 800.0, "KMLM": 600.0,
+                       "ISRG": 200.0, "CRWD": 200.0, "NVDA": 100.0},
+        prices={"CTA": 25.0, "QQQM": 100.0, "QLD": 100.0,
+                "RSSY": 25.0},
+        satellite_theme_by_ticker={
+            "ISRG": "HEALTHCARE_ROBOTICS",
+            "CRWD": "CLOUD_CYBERSECURITY",
+            "NVDA": "AI_PLATFORM_INFRA",
+        },
+    )
+    ctx["as_of_matrix"]["price_observation_dates"].update({
+        "RSSY": "2026-08-10", "CTA": "2026-08-06"})
+    selected_only = plan_m1_transition(ctx)
+    assert selected_only["state"] != "STALE_EXECUTION_INPUTS"
+    assert set(selected_only["execution_freshness"]["price_observations"]) == {
+        "RSSY", "QQQM"}
+
+    comparison = plan_m1_transition(
+        ctx, bridge_source_tickers=["RSSY", "CTA"])
+    assert comparison["state"] == "STALE_EXECUTION_INPUTS"
+    assert any(row["input"] == "price:CTA"
+               for row in comparison["execution_freshness"]["stale_inputs"])
 
 
 def test_paired_destination_alignment_covers_permanent_core_and_growth_bucket():

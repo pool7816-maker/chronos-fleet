@@ -98,6 +98,14 @@ def parse_trade_intent(text: str, known_tickers: list[str] | None = None) -> dic
     )
     m1_transition = bool(re.search(r"(?:M1|전환)", raw, re.IGNORECASE)) and bool(
         re.search(r"신규\s*자금|새\s*돈|추가\s*납입|CTA|QQQM|부족액", raw, re.IGNORECASE))
+    m1_bridge_comparison = bool(
+        m1_transition
+        and re.search(r"비교|대신|차이|어느\s*(?:쪽|것)", raw)
+    )
+    m1_bridge_source_tickers = (
+        [item for item in ticker_mentions if item != "QQQM"]
+        if m1_bridge_comparison else []
+    )
     include_settled_cash = bool(re.search(
         r"(?:결제(?:완료|가능)?\s*현금|보유\s*현금).{0,12}(?:포함|사용|써|투입)|"
         r"(?:포함|사용|써|투입).{0,12}(?:결제(?:완료|가능)?\s*현금|보유\s*현금)",
@@ -163,6 +171,7 @@ def parse_trade_intent(text: str, known_tickers: list[str] | None = None) -> dic
         "amount_krw": amount,
         "new_capital_krw": amount if m1_transition else None,
         "include_settled_cash": include_settled_cash if m1_transition else None,
+        "bridge_source_tickers": m1_bridge_source_tickers,
         "qqq_mdd_pct": qqq_mdd_pct,
         "available_capital_krw": amount if deep_buy else None,
         "scout_executed": scout_executed,
@@ -291,6 +300,22 @@ def _gate(
     return None
 
 
+def _execution_freshness_evidence(
+    context: dict, *, tickers: list[str],
+) -> dict | None:
+    """계산에 실제 사용한 종목의 FRESH/STALE 근거를 canonical 본문에 남긴다."""
+    if not context.get("as_of_matrix"):
+        return None
+    from analyzers.execution_lineage import assess_execution_freshness
+
+    selected = []
+    for raw in tickers:
+        ticker = str(raw or "").upper()
+        if ticker and ticker not in selected:
+            selected.append(ticker)
+    return assess_execution_freshness(context, tickers=selected)
+
+
 def _exposure(market_values: dict[str, float], cash_usd: float) -> dict:
     total = sum(market_values.values()) + cash_usd
     if total <= 0:
@@ -341,6 +366,8 @@ def plan_order(
     if gate:
         return _blocked_result(
             gate, kind="ORDER", amount_krw=amount_krw, ticker=ticker)
+    execution_freshness = _execution_freshness_evidence(
+        context, tickers=[ticker])
 
     cfg = _costs(cost_overrides)
     fx = finite_or_none(context.get("fx_rate"))
@@ -422,7 +449,7 @@ def plan_order(
     else:
         state, reason = "READY_PLAN", "데이터·보유·자금·한도·비용 확인 완료"
 
-    return {
+    result = {
         "kind": "ORDER",
         "state": state,
         "executable": state == "READY_PLAN",
@@ -463,6 +490,9 @@ def plan_order(
         "costs_configured": bool(cfg.get("costs_configured")),
         "conditional_only": state != "READY_PLAN",
     }
+    if execution_freshness is not None:
+        result["execution_freshness"] = execution_freshness
+    return result
 
 
 def _distance_alignment(before_pct: float, after_pct: float,
@@ -556,6 +586,8 @@ def plan_paired_rebalance(
     if buy_gate:
         return _blocked_result(
             buy_gate, kind="PAIRED_REBALANCE", ticker=destination) | base
+    execution_freshness = _execution_freshness_evidence(
+        context, tickers=[source, destination])
 
     cfg = _costs(cost_overrides)
     mvs = {str(k).upper(): float(v) for k, v in
@@ -834,7 +866,7 @@ def plan_paired_rebalance(
         state = "REVIEW_REQUIRED"
         reason = "두 다리 주문의 세금 로트·결제 가능 시점·사용자 승인을 재확인해야 함"
 
-    return {
+    result = {
         **base,
         "state": state,
         "reason": reason,
@@ -892,6 +924,9 @@ def plan_paired_rebalance(
         },
         "costs_configured": bool(cfg.get("costs_configured")),
     }
+    if execution_freshness is not None:
+        result["execution_freshness"] = execution_freshness
+    return result
 
 
 def compare_paired_rebalance(
@@ -940,6 +975,25 @@ def compare_paired_rebalance(
     if len(destinations) < 2 or source in destinations:
         return finalize_execution_plan(base, context)
 
+    comparison_freshness = _execution_freshness_evidence(
+        context, tickers=[source, *destinations])
+    if (comparison_freshness is not None
+            and comparison_freshness["state"] == "STALE_EXECUTION_INPUTS"):
+        return finalize_execution_plan({
+            **base,
+            "state": "STALE_EXECUTION_INPUTS",
+            "reason": "공통 매도 또는 비교 목적지 가격이 거래 계산 허용 범위를 초과",
+            "execution_freshness": comparison_freshness,
+            "alternatives": [
+                {
+                    "destination_ticker": ticker,
+                    "state": "STALE_EXECUTION_INPUTS",
+                    "reason": "단일 비교 계획의 신선도 관문 미충족",
+                }
+                for ticker in destinations
+            ],
+        }, context)
+
     alternatives = [
         plan_paired_rebalance(
             context,
@@ -985,6 +1039,8 @@ def compare_paired_rebalance(
         }
         if (cause or {}).get("execution_freshness") is not None:
             result["execution_freshness"] = cause["execution_freshness"]
+        elif comparison_freshness is not None:
+            result["execution_freshness"] = comparison_freshness
         return finalize_execution_plan(result, context)
 
     sell_quantities = {int(plan["sell_quantity"]) for plan in alternatives}
@@ -1047,6 +1103,8 @@ def compare_paired_rebalance(
             "tax_preview": shared_tax,
         },
     }
+    if comparison_freshness is not None:
+        result["execution_freshness"] = comparison_freshness
     return finalize_execution_plan(result, context)
 
 
@@ -1205,12 +1263,12 @@ def plan_contribution(
 
     # 수량이 실제로 생긴 종목만 거래일 신선도를 검사한다. 파킹 비중이 0인데
     # SGOV 기준일이 없다는 이유로 RSSB/EDV 적립 전체를 막지 않는다.
-    if context.get("as_of_matrix"):
-        from analyzers.execution_lineage import assess_execution_freshness
-
-        allocated_tickers = sorted({str(order.get("ticker") or "").upper()
-                                    for order in orders if order.get("quantity")})
-        freshness = assess_execution_freshness(context, tickers=allocated_tickers)
+    allocated_tickers = sorted({str(order.get("ticker") or "").upper()
+                                for order in orders if order.get("quantity")})
+    execution_freshness = _execution_freshness_evidence(
+        context, tickers=allocated_tickers)
+    if execution_freshness is not None:
+        freshness = execution_freshness
         if freshness["state"] == "STALE_EXECUTION_INPUTS":
             return _blocked_result({
                 "state": "STALE_EXECUTION_INPUTS",
@@ -1238,7 +1296,7 @@ def plan_contribution(
             "READY_PLAN",
             "전략 게이트→Step 0→Step 1·파킹·정수 수량·한도·비용 확인 완료",
         )
-    return {
+    result = {
         "kind": "CONTRIBUTION",
         "state": state,
         "executable": state == "READY_PLAN",
@@ -1265,6 +1323,9 @@ def plan_contribution(
         "costs_configured": bool(cfg.get("costs_configured")),
         "conditional_only": state != "READY_PLAN",
     }
+    if execution_freshness is not None:
+        result["execution_freshness"] = execution_freshness
+    return result
 
 
 def build_planning_context(regime_result: dict) -> dict:
@@ -1673,6 +1734,14 @@ def _m1_structure_without_execution_prices(
         row for row in hard_cap_actions
         if row.get("action") == "WATCH_NATURAL_DILUTION"
     ]
+    selected_bridge_source = str(
+        (immediate_hard_cap_actions[0] if immediate_hard_cap_actions else {}).get(
+            "ticker") or "CTA").upper()
+    selected_bridge = f"{selected_bridge_source}_TO_INTEGRATED_GROWTH_BUCKET"
+    selected_bridge_is_highest_priority = bool(
+        not immediate_hard_cap_actions
+        or selected_bridge_source == str(immediate_hard_cap_actions[0].get("ticker") or "").upper()
+    )
     core_status = []
     for ticker, band in ADAPTIVE_GROWTH_POLICY["permanent_core"].items():
         current_pct = mvs.get(ticker, 0.0) / total * 100.0
@@ -1712,8 +1781,11 @@ def _m1_structure_without_execution_prices(
             "immediate_hard_cap_actions": immediate_hard_cap_actions,
             "watched_hard_cap_breaches": watched_hard_caps,
             "core_band_status": core_status,
-            "selected_CTA_bridge_is_highest_priority": not bool(
-                immediate_hard_cap_actions),
+            "selected_bridge": selected_bridge,
+            "selected_bridge_ticker": selected_bridge_source,
+            "selected_bridge_is_highest_priority": selected_bridge_is_highest_priority,
+            "selected_CTA_bridge_is_highest_priority": bool(
+                selected_bridge_source == "CTA" and selected_bridge_is_highest_priority),
             "hard_cap_plan": hard_cap_plan,
             "execution_price_independent": True,
         },
@@ -1747,61 +1819,130 @@ def plan_m1_transition(
     include_settled_cash: bool = False,
     cta_target_weight_pct: float = 5.0,
     growth_bucket_transition_floor_pct: float | None = None,
+    bridge_source_tickers: list[str] | None = None,
     cost_overrides: dict | None = None,
 ) -> dict:
-    """M1의 CTA 브리지와 전체 v2 전환 우선순위를 한 패킷에서 계산한다.
+    """M1 정책 우선 재원과 QQQM+위성 전환선을 한 canonical plan으로 계산한다.
 
-    CTA 매도는 기존 M1의 선택 경로일 뿐 포트폴리오 전체의 최우선 조치로 간주하지
-    않는다. QQQM 필요량은 QQQM 단독 8%가 아니라 QQQM+위성 통합 버킷의 상태별
-    전환 최소선을 기준으로 계산한다.
+    즉시 Hard Cap 축소 검토가 있으면 그 첫 분할 재원을 CTA보다 먼저 선택한다.
+    명시적인 ``bridge_source_tickers``가 있으면 허용된 재원 대안을 같은 동결 입력과
+    신선도 관문으로 비교하되, 하나라도 불완전하면 부분 수량을 노출하지 않는다.
     """
     from analyzers.execution_lineage import finalize_execution_plan
     from analyzers.adaptive_engine import (
-        plan_hard_cap_sales_shadow,
         satellite_envelope,
     )
     from analyzers.policy_adapter import normalize_market_state
 
-    base = {"kind": "M1_TRANSITION", "review_only": True,
-            "scope": "PORTFOLIO_TRANSITION_WITH_CTA_BRIDGE",
-            "selected_bridge": "CTA_TO_INTEGRATED_GROWTH_BUCKET",
-            "global_optimizer": False,
-            "orders_enabled": False, "orders": [], "executable": False}
-    gate = _gate(context, "SELL", "CTA") or _gate(context, "BUY", "QQQM")
+    structure = _m1_structure_without_execution_prices(
+        context,
+        growth_bucket_transition_floor_pct=growth_bucket_transition_floor_pct,
+    )
+    transition_priorities = dict(
+        structure.get("portfolio_transition_priorities") or {})
+    immediate_hard_cap_actions = list(
+        transition_priorities.get("immediate_hard_cap_actions") or [])
+    selected_source = str(
+        (immediate_hard_cap_actions[0] if immediate_hard_cap_actions else {}).get(
+            "ticker") or "CTA").upper()
+    selected_bridge = f"{selected_source}_TO_INTEGRATED_GROWTH_BUCKET"
+    highest_priority = bool(
+        not immediate_hard_cap_actions
+        or selected_source == str(
+            immediate_hard_cap_actions[0].get("ticker") or "").upper())
+    valid_sources = []
+    for raw in [*(row.get("ticker") for row in immediate_hard_cap_actions), "CTA"]:
+        ticker = str(raw or "").upper()
+        if ticker and ticker not in valid_sources:
+            valid_sources.append(ticker)
+    requested_sources = []
+    for raw in bridge_source_tickers or []:
+        ticker = str(raw or "").upper()
+        if ticker and ticker not in requested_sources:
+            requested_sources.append(ticker)
+    rejected_sources = [ticker for ticker in requested_sources
+                        if ticker not in valid_sources]
+    comparison_requested = bool(requested_sources)
+    evaluated_sources = [ticker for ticker in requested_sources
+                         if ticker in valid_sources]
+    if selected_source not in evaluated_sources:
+        evaluated_sources.insert(0, selected_source)
+    if not evaluated_sources:
+        evaluated_sources = [selected_source]
+
+    transition_priorities.update({
+        "selected_bridge": selected_bridge,
+        "selected_bridge_ticker": selected_source,
+        "selected_bridge_is_highest_priority": highest_priority,
+        "selected_CTA_bridge_is_highest_priority": bool(
+            selected_source == "CTA" and highest_priority),
+        "available_bridge_source_tickers": valid_sources,
+    })
+    base = {
+        "kind": "M1_TRANSITION",
+        "review_only": True,
+        "scope": "PORTFOLIO_TRANSITION_WITH_POLICY_PRIORITY_BRIDGE",
+        "selected_bridge": selected_bridge,
+        "selected_bridge_ticker": selected_source,
+        "bridge_comparison_requested": comparison_requested,
+        "evaluated_bridge_source_tickers": evaluated_sources,
+        "rejected_bridge_source_tickers": rejected_sources,
+        "global_optimizer": False,
+        "orders_enabled": False,
+        "orders": [],
+        "executable": False,
+    }
+
+    gate = (
+        _gate(context, "SELL", selected_source, check_freshness=False)
+        or _gate(context, "BUY", "QQQM", check_freshness=False)
+    )
     if gate:
-        price_independent = (
-            _m1_structure_without_execution_prices(
-                context,
-                growth_bucket_transition_floor_pct=growth_bucket_transition_floor_pct,
-            )
-            if gate.get("state") == "STALE_EXECUTION_INPUTS" else {}
-        )
-        quantity_evidence = (
-            {
-                "quantity_evidence": {
-                    "status": "UNAVAILABLE",
-                    "reason": "실행 가격 신선도 기준 미충족",
-                    "price_independent_structure_preserved": True,
-                }
-            }
-            if price_independent else {}
-        )
         return finalize_execution_plan({
-            **base, **gate, **price_independent, **quantity_evidence,
+            **base,
+            **gate,
+            **structure,
+            "portfolio_transition_priorities": transition_priorities,
         }, context)
+
+    execution_freshness = _execution_freshness_evidence(
+        context, tickers=[*evaluated_sources, "QQQM"])
+    if (execution_freshness is not None
+            and execution_freshness["state"] == "STALE_EXECUTION_INPUTS"):
+        return finalize_execution_plan({
+            **base,
+            "state": "STALE_EXECUTION_INPUTS",
+            "reason": "선택 또는 비교한 M1 재원 가격이 거래 계산 허용 범위를 초과",
+            "execution_freshness": execution_freshness,
+            **structure,
+            "portfolio_transition_priorities": transition_priorities,
+            "quantity_evidence": {
+                "status": "UNAVAILABLE",
+                "reason": "실행 가격 신선도 기준 미충족",
+                "price_independent_structure_preserved": True,
+            },
+        }, context)
+
     total = float(context.get("total_value_usd") or 0.0)
     fx = finite_or_none(context.get("fx_rate"))
-    prices = context.get("prices") or {}
-    cta_px, qqqm_px = finite_or_none(prices.get("CTA")), finite_or_none(prices.get("QQQM"))
-    if total <= 0 or not fx or not cta_px or not qqqm_px:
+    prices = {str(ticker).upper(): value for ticker, value in
+              (context.get("prices") or {}).items()}
+    qqqm_px = finite_or_none(prices.get("QQQM"))
+    missing_prices = [ticker for ticker in evaluated_sources
+                      if not finite_or_none(prices.get(ticker))]
+    if total <= 0 or not fx or not qqqm_px or missing_prices:
         return finalize_execution_plan({**base, "state": "NEEDS_INPUT",
-            "reason": "총자산·환율·CTA/QQQM 가격 필요"}, context)
+            "reason": "총자산·환율·QQQM 및 선택 재원 가격 필요",
+            "missing_price_tickers": missing_prices,
+            "execution_freshness": execution_freshness,
+            **structure,
+            "portfolio_transition_priorities": transition_priorities,
+        }, context)
     cfg = _costs(cost_overrides)
     mvs = {
         str(ticker).upper(): max(0.0, float(value or 0.0))
         for ticker, value in (context.get("market_values") or {}).items()
     }
-    cta_mv = float(mvs.get("CTA") or 0.0)
     qqqm_mv = float(mvs.get("QQQM") or 0.0)
     market_state = normalize_market_state(context.get("market_state"))
     weights_before = {
@@ -1829,68 +1970,6 @@ def plan_m1_transition(
         else max(0.0, float(growth_bucket_transition_floor_pct))
     )
     settled_cash = max(0.0, float(context.get("cash_usd") or 0.0))
-    hard_cap_plan = plan_hard_cap_sales_shadow(
-        market_state=market_state,
-        market_values_usd=mvs,
-        cash_equiv_value_usd=float(context.get("cash_accounting_usd") or settled_cash),
-        month_end_streaks=context.get("hard_cap_month_end_streaks") or {},
-        economic_quadrant=context.get("economic_quadrant"),
-        qld_effective_cap_pct=context.get("qld_effective_cap_pct"),
-        satellite_theme_by_ticker=satellite_themes,
-    )
-    hard_cap_actions = list(hard_cap_plan.get("sales") or [])
-    immediate_hard_cap_actions = [
-        row for row in hard_cap_actions
-        if row.get("action") == "REVIEW_TRIM_TO_SOFT_MAX"
-    ]
-    watched_hard_caps = [
-        row for row in hard_cap_actions
-        if row.get("action") == "WATCH_NATURAL_DILUTION"
-    ]
-    core_bands = ADAPTIVE_GROWTH_POLICY["permanent_core"]
-    core_status = []
-    for ticker, band in core_bands.items():
-        current_pct = mvs.get(ticker, 0.0) / total * 100.0
-        if current_pct > float(band["hard_cap"]) * 100.0 + 1e-9:
-            band_state = "HARD_CAP_BREACH"
-        elif current_pct > float(band["soft_max"]) * 100.0 + 1e-9:
-            band_state = "SOFT_MAX_EXCESS"
-        elif current_pct < float(band["hard_floor"]) * 100.0 - 1e-9:
-            band_state = "HARD_FLOOR_BREACH"
-        elif current_pct < float(band["soft_min"]) * 100.0 - 1e-9:
-            band_state = "SOFT_MIN_SHORTFALL"
-        else:
-            band_state = "WITHIN_SOFT_BAND"
-        core_status.append({
-            "ticker": ticker,
-            "current_pct": round(current_pct, 4),
-            "target_pct": round(float(band["target"]) * 100.0, 4),
-            "hard_floor_pct": round(float(band["hard_floor"]) * 100.0, 4),
-            "soft_min_pct": round(float(band["soft_min"]) * 100.0, 4),
-            "soft_max_pct": round(float(band["soft_max"]) * 100.0, 4),
-            "hard_cap_pct": round(float(band["hard_cap"]) * 100.0, 4),
-            "band_state": band_state,
-        })
-    transition_priorities = {
-        "ordering_rule": (
-            "IMMEDIATE_HARD_CAP_REVIEW_THEN_GROWTH_FLOOR_THEN_CASH_"
-            "THEN_SOFT_MAX_NATURAL_DILUTION"),
-        "classification_contract": {
-            "structural_hard_cap_breaches": (
-                "현재 비중이 Hard Cap을 넘은 모든 자산"),
-            "immediate_hard_cap_actions": (
-                "위반 중 지속성·초과폭·위기 규칙을 충족해 지금 축소 검토할 자산"),
-            "watched_hard_cap_breaches": (
-                "구조 위반은 맞지만 즉시 매도 관문 전이라 신규 매수 중지와 자연 희석을 관찰할 자산"),
-        },
-        "structural_hard_cap_breaches": hard_cap_actions,
-        "immediate_hard_cap_actions": immediate_hard_cap_actions,
-        "watched_hard_cap_breaches": watched_hard_caps,
-        "core_band_status": core_status,
-        "selected_CTA_bridge_is_highest_priority": not bool(
-            immediate_hard_cap_actions),
-        "hard_cap_plan": hard_cap_plan,
-    }
     effective_fx, new_usd = _effective_fx(
         max(0, int(new_capital_krw or 0)), float(fx), cfg)
     cash_reconciliation = dict(context.get("cash_reconciliation") or {})
@@ -1929,6 +2008,7 @@ def plan_m1_transition(
             "post_trade_cash_usd": None,
             "cash_evidence": cash_evidence,
             "portfolio_transition_priorities": transition_priorities,
+            "execution_freshness": execution_freshness,
             "quantity_evidence": {
                 "status": "UNAVAILABLE",
                 "reason": "결제가능 현금 증거가 유효하지 않음",
@@ -1941,93 +2021,211 @@ def plan_m1_transition(
             },
         }, context)
     selected_settled_cash_usd = settled_cash if include_settled_cash else 0.0
-    sell_required = max(0.0, cta_mv - total * cta_target_weight_pct / 100.0)
-    sell_qty = min(int(math.floor(cta_mv / cta_px + 1e-9)),
-                   int(math.floor(sell_required / cta_px + 1e-9)))
-    sell_notional = sell_qty * cta_px
-    sell_fee = _commission(sell_notional, cfg)
-    sell_proceeds = max(0.0, sell_notional - sell_fee)
-    available = sell_proceeds + selected_settled_cash_usd + new_usd
-
-    # 수수료로 분모가 줄어드는 것까지 반영해 통합 성장 버킷 최소선을 충족하는
-    # 최소 정수 QQQM 수량을 결정한다. 모델이 이 산술을 다시 만들지 않는다.
-    max_required_qty = max(0, int(math.ceil(
-        max(0.0, (total + new_usd) * transition_floor_pct / 100.0
-            - qqqm_mv - satellite_mv) / qqqm_px + 2.0)))
-    required_buy_qty = 0
-    for quantity in range(max_required_qty + 1):
-        notional = quantity * qqqm_px
-        fee = _commission(notional, cfg)
-        total_after_candidate = total + new_usd - sell_fee - fee
-        bucket_after_candidate = (
-            (qqqm_mv + satellite_mv + notional) / total_after_candidate * 100.0
-            if total_after_candidate > 0 else 0.0
-        )
-        if bucket_after_candidate >= transition_floor_pct - 1e-9:
-            required_buy_qty = quantity
-            break
-    required_buy_notional = required_buy_qty * qqqm_px
-    required_buy_fee = _commission(required_buy_notional, cfg)
-    funding_required = required_buy_notional + required_buy_fee
-    buy_qty = min(
-        required_buy_qty,
-        _max_whole_shares(available, qqqm_px, cfg),
-    )
-    buy_notional = buy_qty * qqqm_px
-    buy_fee = _commission(buy_notional, cfg)
-    buy_total = buy_notional + buy_fee
-    shortfall = max(0.0, funding_required - available)
-    funding_residual = max(0.0, available - buy_total)
-
-    remaining_use = buy_total
-    used_sell = min(sell_proceeds, remaining_use)
-    remaining_use -= used_sell
-    used_new = min(new_usd, remaining_use)
-    remaining_use -= used_new
-    used_settled_cash = min(selected_settled_cash_usd, remaining_use)
-    post_trade_cash = max(
-        0.0, settled_cash + sell_proceeds + new_usd - buy_total)
-    total_after = max(0.0, total + new_usd - sell_fee - buy_fee)
-    cta_after_pct = (
-        max(0.0, cta_mv - sell_notional) / total_after * 100.0
-        if total_after else 0.0)
-    qqqm_after_pct = (
-        (qqqm_mv + buy_notional) / total_after * 100.0
-        if total_after else 0.0)
-    satellite_after_pct = (
-        satellite_mv / total_after * 100.0 if total_after else 0.0)
-    post_mvs = dict(mvs)
-    post_mvs["CTA"] = max(0.0, cta_mv - sell_notional)
-    post_mvs["QQQM"] = qqqm_mv + buy_notional
-    weights_after = {
-        ticker: value / total_after * 100.0
-        for ticker, value in post_mvs.items() if total_after > 0
-    }
-    satellite_after = satellite_envelope(
-        weights_after,
-        total_value_usd=total_after,
-        market_state=market_state,
-        theme_by_ticker=satellite_themes,
-    )
     growth_bucket_before_pct = (
         (qqqm_mv + satellite_mv) / total * 100.0 if total else 0.0)
-    growth_bucket_after_pct = qqqm_after_pct + satellite_after_pct
+    immediate_by_ticker = {
+        str(row.get("ticker") or "").upper(): row
+        for row in immediate_hard_cap_actions
+    }
 
-    actions = []
-    if sell_qty:
-        actions.append({"stage": "M1_1_LEGACY_TRIM", "action": "SELL", "ticker": "CTA",
-                        "quantity": sell_qty, "price_usd": round(cta_px, 4),
-                        "notional_usd": round(sell_notional, 2),
-                        "commission_usd": round(sell_fee, 2)})
-    if buy_qty:
-        actions.append({"stage": "M1_2_QQQM_STRUCTURE", "action": "BUY", "ticker": "QQQM",
-                        "quantity": buy_qty, "price_usd": round(qqqm_px, 4),
-                        "notional_usd": round(buy_notional, 2),
-                        "commission_usd": round(buy_fee, 2)})
+    def _simulate_bridge(source_ticker: str) -> dict:
+        source_price = float(finite_or_none(prices.get(source_ticker)) or 0.0)
+        source_mv = float(mvs.get(source_ticker) or 0.0)
+        source_row = dict(immediate_by_ticker.get(source_ticker) or {})
+        if source_row:
+            sell_budget = max(0.0, float(
+                source_row.get("indicative_proceeds_usd") or 0.0))
+            source_target_pct = float(
+                source_row.get("soft_max_pct") or 0.0)
+            sell_scope = (
+                "FIRST_INSTALLMENT_TO_SOFT_MAX"
+                if int(source_row.get("installment_count") or 1) > 1
+                else "TRIM_TO_SOFT_MAX"
+            )
+            priority_class = "IMMEDIATE_HARD_CAP_ACTION"
+        else:
+            sell_budget = max(
+                0.0, source_mv - total * cta_target_weight_pct / 100.0)
+            source_target_pct = float(cta_target_weight_pct)
+            sell_scope = "CTA_TRANSITION_TARGET"
+            priority_class = "CTA_TRANSITION_BRIDGE"
+        authoritative_quantity = finite_or_none(
+            (context.get("quantities") or {}).get(source_ticker))
+        max_holding = max(0, int(math.floor(
+            authoritative_quantity + 1e-9
+            if authoritative_quantity is not None
+            else source_mv / source_price + 1e-9)))
+        sell_qty = min(
+            max_holding,
+            max(0, int(math.floor(sell_budget / source_price + 1e-9))),
+        )
+        sell_notional = sell_qty * source_price
+        sell_fee = _commission(sell_notional, cfg)
+        sell_proceeds = max(0.0, sell_notional - sell_fee)
+        available = sell_proceeds + selected_settled_cash_usd + new_usd
+
+        max_required_qty = max(0, int(math.ceil(
+            max(0.0, (total + new_usd) * transition_floor_pct / 100.0
+                - qqqm_mv - satellite_mv) / float(qqqm_px) + 2.0)))
+        required_buy_qty = 0
+        for quantity in range(max_required_qty + 1):
+            notional = quantity * float(qqqm_px)
+            fee = _commission(notional, cfg)
+            total_after_candidate = total + new_usd - sell_fee - fee
+            bucket_after_candidate = (
+                (qqqm_mv + satellite_mv + notional)
+                / total_after_candidate * 100.0
+                if total_after_candidate > 0 else 0.0)
+            if bucket_after_candidate >= transition_floor_pct - 1e-9:
+                required_buy_qty = quantity
+                break
+        required_buy_notional = required_buy_qty * float(qqqm_px)
+        required_buy_fee = _commission(required_buy_notional, cfg)
+        funding_required = required_buy_notional + required_buy_fee
+        buy_qty = min(
+            required_buy_qty,
+            _max_whole_shares(available, float(qqqm_px), cfg),
+        )
+        buy_notional = buy_qty * float(qqqm_px)
+        buy_fee = _commission(buy_notional, cfg)
+        buy_total = buy_notional + buy_fee
+        shortfall = max(0.0, funding_required - available)
+        funding_residual = max(0.0, available - buy_total)
+
+        remaining_use = buy_total
+        used_sell = min(sell_proceeds, remaining_use)
+        remaining_use -= used_sell
+        used_new = min(new_usd, remaining_use)
+        remaining_use -= used_new
+        used_settled_cash = min(selected_settled_cash_usd, remaining_use)
+        post_trade_cash = max(
+            0.0, settled_cash + sell_proceeds + new_usd - buy_total)
+        total_after = max(0.0, total + new_usd - sell_fee - buy_fee)
+        post_mvs = dict(mvs)
+        post_mvs[source_ticker] = max(0.0, source_mv - sell_notional)
+        post_mvs["QQQM"] = qqqm_mv + buy_notional
+        weights_after = {
+            ticker: value / total_after * 100.0
+            for ticker, value in post_mvs.items() if total_after > 0
+        }
+        satellite_after = satellite_envelope(
+            weights_after,
+            total_value_usd=total_after,
+            market_state=market_state,
+            theme_by_ticker=satellite_themes,
+        )
+        source_after_pct = (
+            post_mvs[source_ticker] / total_after * 100.0
+            if total_after else 0.0)
+        qqqm_after_pct = (
+            post_mvs["QQQM"] / total_after * 100.0 if total_after else 0.0)
+        satellite_after_pct = float(
+            satellite_after.get("total_weight_pct") or 0.0)
+        growth_bucket_after_pct = qqqm_after_pct + satellite_after_pct
+        orders = []
+        if sell_qty:
+            orders.append({
+                "stage": "M1_1_POLICY_PRIORITY_TRIM",
+                "action": "SELL",
+                "ticker": source_ticker,
+                "quantity": sell_qty,
+                "price_usd": round(source_price, 4),
+                "notional_usd": round(sell_notional, 2),
+                "commission_usd": round(sell_fee, 2),
+            })
+        if buy_qty:
+            orders.append({
+                "stage": "M1_2_QQQM_STRUCTURE",
+                "action": "BUY",
+                "ticker": "QQQM",
+                "quantity": buy_qty,
+                "price_usd": round(float(qqqm_px), 4),
+                "notional_usd": round(buy_notional, 2),
+                "commission_usd": round(buy_fee, 2),
+            })
+        return {
+            "source_ticker": source_ticker,
+            "selected": source_ticker == selected_source,
+            "priority_class": priority_class,
+            "sell_scope": sell_scope,
+            "source_target_weight_pct": round(source_target_pct, 4),
+            "source_weight_before_pct": round(source_mv / total * 100.0, 4),
+            "source_weight_after_pct": round(source_after_pct, 4),
+            "sell_quantity": sell_qty,
+            "sellable_quantity_source": (
+                "authoritative_portfolio_snapshot"
+                if authoritative_quantity is not None
+                else "market_value_divided_by_snapshot_price"),
+            "sell_price_usd": round(source_price, 4),
+            "sell_notional_usd": round(sell_notional, 2),
+            "sell_commission_usd": round(sell_fee, 2),
+            "net_sell_proceeds_usd": round(sell_proceeds, 2),
+            "required_QQQM_quantity": required_buy_qty,
+            "planned_QQQM_quantity": buy_qty,
+            "QQQM_buy_price_usd": round(float(qqqm_px), 4),
+            "QQQM_buy_notional_usd": round(buy_notional, 2),
+            "QQQM_buy_commission_usd": round(buy_fee, 2),
+            "funding_required_usd": round(funding_required, 2),
+            "funding_available_usd": round(available, 2),
+            "cash_shortfall_usd": round(shortfall, 2),
+            "funding_residual_usd": round(funding_residual, 2),
+            "used_source_proceeds_usd": round(used_sell, 2),
+            "used_new_capital_usd": round(used_new, 2),
+            "used_settled_cash_usd": round(used_settled_cash, 2),
+            "post_trade_cash_usd": round(post_trade_cash, 2),
+            "post_total_value_usd": round(total_after, 2),
+            "post_trade_weights": {
+                "selected_source_pct": round(source_after_pct, 4),
+                "CTA_pct": round(
+                    post_mvs.get("CTA", 0.0) / total_after * 100.0, 4)
+                    if total_after else 0.0,
+                "QQQM_pct": round(qqqm_after_pct, 4),
+                "satellite_pct": round(satellite_after_pct, 4),
+                "QQQM_plus_satellite_pct": round(
+                    growth_bucket_after_pct, 4),
+            },
+            "integrated_growth_bucket": {
+                "market_state": market_state,
+                "transition_floor_pct": round(transition_floor_pct, 4),
+                "before_pct": round(growth_bucket_before_pct, 4),
+                "after_pct": round(growth_bucket_after_pct, 4),
+                "QQQM_before_pct": round(qqqm_mv / total * 100.0, 4),
+                "QQQM_after_pct": round(qqqm_after_pct, 4),
+                "satellite_before_pct": round(satellite_pct, 4),
+                "satellite_after_pct": round(satellite_after_pct, 4),
+                "satellite_theme_evidence_before": satellite.get("theme_evidence"),
+                "satellite_theme_evidence_after": satellite_after.get("theme_evidence"),
+                "unclassified_satellite_tickers_before": list(
+                    satellite.get("unclassified_tickers") or []),
+                "unclassified_satellite_tickers_after": list(
+                    satellite_after.get("unclassified_tickers") or []),
+                "satellite_theme_weights_before_pct": dict(
+                    satellite.get("theme_weights_pct") or {}),
+                "satellite_theme_weights_after_pct": dict(
+                    satellite_after.get("theme_weights_pct") or {}),
+                "satellite_limit_violations_before": list(
+                    satellite.get("violations") or []),
+                "satellite_limit_violations_after": list(
+                    satellite_after.get("violations") or []),
+                "required_QQQM_quantity": required_buy_qty,
+                "planned_QQQM_quantity": buy_qty,
+                "floor_met_after_plan": bool(
+                    growth_bucket_after_pct >= transition_floor_pct - 1e-9),
+            },
+            "orders": orders,
+        }
+
+    bridge_alternatives = [
+        _simulate_bridge(ticker) for ticker in evaluated_sources]
+    selected = next(
+        row for row in bridge_alternatives
+        if row["source_ticker"] == selected_source)
+    shortfall = float(selected["cash_shortfall_usd"])
     state = "REVIEW_ONLY" if shortfall <= 0.01 else "NEEDS_FUNDING_SOURCE"
+    source_funding_name = f"{selected_source}_NET_PROCEEDS"
     plan = {
         **base, "state": state,
-        "reason": "adaptive 목적지 M1 구조 검토안이며 사용자 승인 전 주문이 아님",
+        "reason": "정책 우선순위와 통합 성장 전환선을 결속한 M1 검토안이며 사용자 승인 전 주문이 아님",
         "new_capital_krw": int(new_capital_krw or 0),
         "new_capital_usd": round(new_usd, 2),
         "spot_fx_rate": round(float(fx), 4),
@@ -2037,24 +2235,25 @@ def plan_m1_transition(
         "settled_cash_selected_for_funding": bool(include_settled_cash),
         "existing_settled_cash_usd": round(selected_settled_cash_usd, 2),
         "settled_cash_available_usd": round(settled_cash, 2),
-        "settled_cash_used_usd": round(used_settled_cash, 2),
-        "settled_cash_used": bool(used_settled_cash > 0.005),
+        "settled_cash_used_usd": selected["used_settled_cash_usd"],
+        "settled_cash_used": bool(
+            float(selected["used_settled_cash_usd"]) > 0.005),
         "funding_application_order": [
-            "CTA_NET_PROCEEDS", "NEW_CAPITAL", "EXISTING_SETTLED_CASH"],
-        "post_trade_cash_usd": round(post_trade_cash, 2),
-        "selected_funding_residual_usd": round(funding_residual, 2),
+            source_funding_name, "NEW_CAPITAL", "EXISTING_SETTLED_CASH"],
+        "post_trade_cash_usd": selected["post_trade_cash_usd"],
+        "selected_funding_residual_usd": selected["funding_residual_usd"],
         "funding_sources": [
             {
-                "source": "CTA_NET_PROCEEDS",
-                "amount_usd": round(sell_proceeds, 2),
-                "selected": bool(sell_proceeds > 0),
-                "used_usd": round(used_sell, 2),
+                "source": source_funding_name,
+                "amount_usd": selected["net_sell_proceeds_usd"],
+                "selected": bool(selected["net_sell_proceeds_usd"] > 0),
+                "used_usd": selected["used_source_proceeds_usd"],
             },
             {
                 "source": "EXISTING_SETTLED_CASH",
                 "amount_usd": round(selected_settled_cash_usd, 2),
                 "selected": bool(include_settled_cash),
-                "used_usd": round(used_settled_cash, 2),
+                "used_usd": selected["used_settled_cash_usd"],
                 "settlement_ready": settlement_ready,
             },
             {
@@ -2062,51 +2261,25 @@ def plan_m1_transition(
                 "amount_usd": round(new_usd, 2),
                 "amount_krw": int(new_capital_krw or 0),
                 "selected": bool(new_usd > 0),
-                "used_usd": round(used_new, 2),
+                "used_usd": selected["used_new_capital_usd"],
             },
         ],
-        "funding_required_usd": round(funding_required, 2),
-        "funding_available_usd": round(available, 2),
-        "cash_shortfall_usd": round(shortfall, 2),
+        "funding_required_usd": selected["funding_required_usd"],
+        "funding_available_usd": selected["funding_available_usd"],
+        "cash_shortfall_usd": selected["cash_shortfall_usd"],
         "funding_options": (["NEW_CASH", "ADDITIONAL_APPROVED_SELL", "DEFER_TRANSITION"]
                             if shortfall > 0.01 else []),
-        "orders": actions,
-        "post_trade_weights": {
-            "CTA_pct": round(cta_after_pct, 4),
-            "QQQM_pct": round(qqqm_after_pct, 4),
-            "satellite_pct": round(satellite_after_pct, 4),
-            "QQQM_plus_satellite_pct": round(growth_bucket_after_pct, 4),
-        },
-        "integrated_growth_bucket": {
-            "market_state": market_state,
-            "transition_floor_pct": round(transition_floor_pct, 4),
-            "before_pct": round(growth_bucket_before_pct, 4),
-            "after_pct": round(growth_bucket_after_pct, 4),
-            "QQQM_before_pct": round(qqqm_mv / total * 100.0, 4),
-            "QQQM_after_pct": round(qqqm_after_pct, 4),
-            "satellite_before_pct": round(satellite_pct, 4),
-            "satellite_after_pct": round(satellite_after_pct, 4),
-            "satellite_theme_evidence_before": satellite.get("theme_evidence"),
-            "satellite_theme_evidence_after": satellite_after.get("theme_evidence"),
-            "unclassified_satellite_tickers_before": list(
-                satellite.get("unclassified_tickers") or []),
-            "unclassified_satellite_tickers_after": list(
-                satellite_after.get("unclassified_tickers") or []),
-            "satellite_theme_weights_before_pct": dict(
-                satellite.get("theme_weights_pct") or {}),
-            "satellite_theme_weights_after_pct": dict(
-                satellite_after.get("theme_weights_pct") or {}),
-            "satellite_limit_violations_before": list(
-                satellite.get("violations") or []),
-            "satellite_limit_violations_after": list(
-                satellite_after.get("violations") or []),
-            "required_QQQM_quantity": required_buy_qty,
-            "planned_QQQM_quantity": buy_qty,
-            "floor_met_after_plan": bool(
-                growth_bucket_after_pct >= transition_floor_pct - 1e-9),
-        },
+        "orders": selected["orders"],
+        "post_trade_weights": selected["post_trade_weights"],
+        "integrated_growth_bucket": selected["integrated_growth_bucket"],
+        "bridge_alternatives": bridge_alternatives,
         "portfolio_transition_priorities": transition_priorities,
-        "stages": ["M1_1_LEGACY_TRIM", "M1_2_QQQM_STRUCTURE", "M1_3_RECONCILE"],
+        "execution_freshness": execution_freshness,
+        "stages": [
+            "M1_1_POLICY_PRIORITY_TRIM",
+            "M1_2_QQQM_STRUCTURE",
+            "M1_3_RECONCILE",
+        ],
         "quantity_evidence": {
             "status": "COMPLETE",
             "holdings_source": "authoritative_portfolio_snapshot",
@@ -2175,6 +2348,8 @@ def plan_deep_buy_scenario(
     gate = _gate(context, "BUY", ticker, requires_settled_cash=True)
     if gate:
         return finalize_execution_plan({**base, **gate}, context)
+    execution_freshness = _execution_freshness_evidence(
+        context, tickers=[ticker])
     fx, price = finite_or_none(context.get("fx_rate")), finite_or_none(
         (context.get("prices") or {}).get(ticker))
     if not fx or not price or available_capital_krw <= 0:
@@ -2200,6 +2375,8 @@ def plan_deep_buy_scenario(
     base["fx_spread_bps"] = round(float(cfg.get("fx_spread_bps") or 0.0), 4)
     base["funding_fraction"] = float(review_action.get("funding_fraction") or 0.0)
     base["engaged_wartime_caps_pct"] = directive.get("engaged_wartime_caps_pct")
+    if execution_freshness is not None:
+        base["execution_freshness"] = execution_freshness
     return finalize_execution_plan(base, context)
 
 

@@ -287,6 +287,8 @@ class LivePacketLoader:
                 planning,
                 new_capital_krw=int(request.get("new_capital_krw") or 0),
                 include_settled_cash=bool(request.get("include_settled_cash")),
+                bridge_source_tickers=list(
+                    request.get("bridge_source_tickers") or []),
                 cost_overrides=cost_overrides,
             )
         elif request.get("kind") == "DEEP_BUY_SCENARIO":
@@ -740,13 +742,24 @@ class ChronosToolService:
     def plan_m1_transition(
         self, request_text: str, decision_session_id: str,
         new_capital_krw: int = 0, include_settled_cash: bool = False,
+        bridge_source_tickers: list[str] | None = None,
     ) -> dict:
         request_text = require_explicit_scope(request_text)
         if int(new_capital_krw) < 0 or int(new_capital_krw) > 10_000_000_000:
             raise ValueError("new_capital_krw must be between 0 and 10000000000")
+        bridge_sources = []
+        for raw in bridge_source_tickers or []:
+            ticker = str(raw or "").strip().upper()
+            if not re.fullmatch(r"[A-Z][A-Z0-9.\-]{0,11}", ticker):
+                raise ValueError("bridge_source_tickers contains invalid ticker")
+            if ticker not in bridge_sources:
+                bridge_sources.append(ticker)
+        if len(bridge_sources) > 4:
+            raise ValueError("bridge_source_tickers supports at most 4 tickers")
         packet, session = self._load_in_session(decision_session_id, request_text, {
             "kind": "M1_TRANSITION", "new_capital_krw": int(new_capital_krw),
             "include_settled_cash": bool(include_settled_cash),
+            "bridge_source_tickers": bridge_sources,
         })
         quantity_authority = self._quantity_authority(session, packet)
         return self._result("chronos_plan_m1_transition", {

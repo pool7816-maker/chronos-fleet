@@ -1627,6 +1627,8 @@ if user_q:
                 _plan = _plan_m1_transition(
                     _planning_ctx,
                     new_capital_krw=int(_intent.get("amount_krw") or 0),
+                    bridge_source_tickers=list(
+                        _intent.get("bridge_source_tickers") or []),
                     cost_overrides=_planner_cost_overrides,
                 )
             elif _intent.get("kind") == "DEEP_BUY_SCENARIO":

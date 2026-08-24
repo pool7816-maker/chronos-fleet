@@ -47,7 +47,11 @@ Chronos MCP가 노출되지 않는다.
 
 M1 질문은 전용 `M1_TRANSITION` 계산기만 사용한다. 답변에서 실제 `plan.kind`, 전체
 Hard Cap 우선순위, 결제현금 실제 사용액·사후 잔액, QQQM+위성 사후 통합 비중을
-확인한다. 같은 전환의 후속 질문은 직전 동결 판단 세션을 이어 쓴다.
+확인한다. 즉시 Hard Cap 축소 검토가 있으면 계산기가 그 재원을 CTA보다 먼저
+선택하며, 재원 비교 질문은 같은 M1 호출의 `bridge_source_tickers`와
+`bridge_alternatives`로 비교한다. 같은 전환의 후속 질문은 직전 동결 판단 세션을
+이어 쓴다. 성공한 수량 계획에도 XNYS 판단시각·관측일·경과세션·허용세션이
+`execution_freshness`로 함께 봉인된다.
 
 Hard Cap 답변은 모든 구조 위반, 즉시 축소 검토, 자연 희석 관찰을 구분해야 한다.
 일지가 길면 최신 주·월·분기 참조를 축약할 수 있지만, 그 때문에 DecisionPacket이나

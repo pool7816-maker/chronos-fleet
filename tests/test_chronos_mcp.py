@@ -146,7 +146,8 @@ def test_transition_calculators_share_loader_and_remain_read_only():
         "크로노스: QLD를 줄여 CTA와 QQQM 비교", session, "QLD", 25,
         "QQQM", comparison_destination_ticker="CTA")
     m1 = service.plan_m1_transition(
-        "크로노스: M1 신규자금 포함", session, 1_000_000, True)
+        "크로노스: M1 신규자금 포함 RSSY와 CTA 비교", session,
+        1_000_000, True, ["RSSY", "CTA"])
     deep = service.plan_deep_buy_scenario(
         "크로노스: MDD -20 딥바이", session, -20, 1_000_000,
         True, True, False)
@@ -158,6 +159,7 @@ def test_transition_calculators_share_loader_and_remain_read_only():
         "검증: hash_verified=true")
     assert loader.calls[1][1]["comparison_destination_ticker"] == "CTA"
     assert m1["execution"]["provider_may_override"] is False
+    assert loader.calls[2][1]["bridge_source_tickers"] == ["RSSY", "CTA"]
     assert deep["execution"]["provider_may_override"] is False
     assert deep["operating_context"]["market_state"] == "Green"
     assert deep["operating_context"]["economic_quadrant"] == "Q1"

@@ -42,6 +42,10 @@ worktree, Google Drive 전체를 프로젝트 소스로 추가하지 않는다. 
   XNYS 세션만 센다. `decision_market_time`이 뉴욕장 폐장 전이면 당일 세션을 노후화에
   포함하지 않는다. 화면의 KST 판단일이 하루 앞선다는 이유만으로 가격 갱신을
   요구하지 않는다.
+- 수량이 생성된 성공 계획도 `execution_freshness.state=FRESH`와
+  `decision_market_time`, `latest_completed_session_date`, 포트폴리오·가격
+  `observation_date/age_sessions`, 각 `max_*_age_sessions`를 그대로 표시할 수 있다.
+  모델이 날짜를 다시 환산하거나 허용 세션을 추정하지 않는다.
 - 주문·적립·전환 수치는 `quantity_authority.hash_verified=true`인 단일
   `canonical_execution_plan`에서만 그대로 옮긴다. 모델이 자체 산술로 수량,
   수수료, 부족액, 사후 비중을 만들거나 보정하지 않는다.
@@ -49,9 +53,13 @@ worktree, Google Drive 전체를 프로젝트 소스로 추가하지 않는다. 
   `chronos_plan_paired_rebalance` 결과를 M1이라고 이름만 바꾸거나 보완하지 않는다.
 - 주문형 답변 본문에 `canonical_execution_plan.kind`를 그대로 표시한다. M1이면
   반드시 `M1_TRANSITION`이어야 하며 다르면 수량 답변을 폐기한다.
-- M1 답변은 `portfolio_transition_priorities`를 선택 CTA 브리지보다 먼저 설명한다.
-  `selected_CTA_bridge_is_highest_priority=false`이면 CTA를 최우선 조치로 표현하지
-  않고 즉시 Hard Cap 검토 자산·관찰 자산을 각각 병기한다.
+- M1 답변은 `portfolio_transition_priorities`를 선택 재원 브리지보다 먼저 설명한다.
+  계산기의 `selected_bridge_ticker`와 `selected_bridge_is_highest_priority`를 사용하며
+  CTA를 고정 재원으로 가정하지 않는다. 즉시 Hard Cap 검토 자산이 있으면 계산기가
+  그 첫 분할 재원을 우선 선택하고, 없을 때만 CTA 전환 브리지가 기본 후보가 된다.
+- 사용자가 RSSY·CTA 등 M1 재원 대안을 비교해 달라고 하면 같은
+  `chronos_plan_m1_transition` 호출의 `bridge_source_tickers`에 모두 넣는다.
+  `bridge_alternatives`만 비교 근거로 쓰고 다른 plan의 수량을 섞지 않는다.
 - `structural_hard_cap_breaches`는 현재 Hard Cap을 넘은 모든 자산,
   `immediate_hard_cap_actions`는 지속성·2%p 초과·위기 관문을 통과한 즉시 축소 검토,
   `watched_hard_cap_breaches`는 신규매수 중지·자연 희석 관찰이다. 세 범주를 섞거나

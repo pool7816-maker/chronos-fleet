@@ -507,6 +507,14 @@
 - 문서: `docs/PHASE71_MARKET_SESSION_FRESHNESS.md`
 - 상태: 실행 입력·설명 상태 정합 보강. 전략·밴드·DB·자동 주문 권한 변화 없음
 
+### Phase 72 — 성공 계획 증거와 M1 정책 우선 재원
+
+- 성공한 canonical 수량 계획에도 XNYS 판단시각·관측일·경과/허용 세션을 봉인
+- M1 고정 CTA 브리지를 즉시 Hard Cap 우선 재원으로 동적 정렬하고 동일 plan 안의
+  재원 대안 비교를 지원
+- 문서: `docs/PHASE72_ADVISOR_PLAN_EVIDENCE.md`
+- 상태: 실행 입력·설명 상태 정합 보강. 전략·밴드·DB·자동 주문 권한 변화 없음
+
 ## 8. 주제별 빠른 탐색
 
 | 바꾸려는 것 | 먼저 볼 역사 | 현재 권위 |

@@ -5,7 +5,7 @@
 > 크로노스 어드바이저 네이티브 경화: 2026-08-14 · adaptive v2 설계·화면 정비: 2026-08-15 ·
 > 위성·QQQM 통합 버킷 v2.1·표준 분류 UI: 2026-08-23 · 입력 분류 거버넌스·
 > 현재 권한/구전략 잔재 정합·동적 정책 배선·현금 실행 경계·v2 생산 전환·
-> 어드바이저 컨텍스트 정합·미국 완료 세션 신선도: 2026-08-25
+> 어드바이저 컨텍스트 정합·완료 세션 신선도·M1 재원 정렬: 2026-08-25
 >
 > 상세 정본: `chronos_handover_v2026.08.02.md`
 > 신전략 방법론 정본: `docs/INVESTMENT_METHODOLOGY_ADAPTIVE_GROWTH_V2.md`
@@ -84,8 +84,9 @@ v2의 Hard Cap 초과 축소, 현금·통합 성장 버킷 복원을 같은 기�
 
 구조 방향은 정책 사전의 모든 영구 코어 Hard Cap을 매번 순회해 초과 자산을
 Soft Max까지 축소 검토하고, QQQM+위성 통합 성장 버킷을 현재 상태의 전환 floor
-이상으로 확보하는 것이다. CTA만 고정 우선하지 않으며 같은 기준에서 RSSB·RSSY 등
-다른 초과 자산도 함께 제시한다.
+이상으로 확보하는 것이다. 즉시 Hard Cap 축소 검토 자산의 첫 분할 재원을 CTA보다
+먼저 선택하며, 사용자가 요구한 재원 대안은 같은 M1 plan 안에서 비교한다. 관찰 중인
+Hard Cap 위반은 자동 매도 재원으로 승격하지 않는다.
 전략·전술 화면은 `STRUCTURE_GAP_DRAFT`로 현재 비중·목표 차이·매도재원·미충족
 구조 갭을 보여 준다. 이는 정수 수량이나 의무 신규 입금액이 아니다. 기존 결제현금은
 사용자가 M1 계산기에서 선택한 경우에만 포함한다. 문서에 복사된 과거 수치로 주문하지
@@ -152,6 +153,10 @@ P47-A/B/C/D1/D2/D3/D4와 API 명시 동의 UI를 완료했다.
   판단 시각 현재 폐장이 끝난 마지막 XNYS 세션까지 거래일 경과를 계산하고 허용 범위
   초과 시 `STALE_EXECUTION_INPUTS`로 수량 계산 차단. KST 날짜 선행·미국 장중을
   가짜 지연 세션으로 세지 않음
+- 완료: 성공한 수량 계획에도 판단시각·완료 XNYS 세션·포트폴리오/가격 관측일·
+  경과세션·허용세션을 canonical `execution_freshness`로 봉인
+- 완료: M1 재원을 고정 CTA가 아니라 즉시 Hard Cap 우선순위에서 동적으로 선택하고,
+  명시적인 RSSY·CTA 등 재원 대안을 같은 M1 plan/hash 안에서 비교
 - 완료: 짝매도·신규자금 M1·딥바이의 ASK/MCP 공통 계산기와 `plan_id`·hash 결속,
   관련 후속 질문의 연속 매매 세션
 - 완료: FIFO/브로커 평단 증거 상태가 불완전할 때 수익·평단 방향 단정 금지
@@ -185,7 +190,7 @@ P47-A/B/C/D1/D2/D3/D4와 API 명시 동의 UI를 완료했다.
   Hard Cap 구조·즉시·관찰 분류를 제공
 - 관찰 중: 구조화 평가 가능 실사용 30회까지 사실 일치율·provider 응답 거부율·
   guard 개입률 축적. 유료 API 자유문은 v2 adapter 전까지 비교 승격 근거에서 제외
-- 다음 1: 최신 패킷에서 CTA 순매도대금·선택한 결제완료 현금·신규자금을 분리한
+- 다음 1: 최신 패킷에서 정책 우선 매도 순대금·선택한 결제완료 현금·신규자금을 분리한
   M1 전환안을 사용자가 검토. 실제 체결·adaptive 승격은 여전히 별도 승인
 - 장기: 증거 축적 뒤 adaptive 승격 심사
 - 선택: Claude Code 설치·구독 로그인이 준비되면 P47-E adapter 구현
@@ -317,6 +322,7 @@ DecisionPacket은 같은 판정과 연구 목표를 읽는다.
 | Phase 69 | 어드바이저 일지 예산·현금 차단·Hard Cap 설명 정합 | `docs/PHASE69_ADVISOR_CONTEXT_INTEGRITY.md` |
 | Phase 70 | 일지 계산 계속 기본계약·호출별 상태·위성 집중그룹 배선 | `docs/PHASE70_ADVISOR_DEFAULT_RESILIENCE.md` |
 | Phase 71 | XNYS 완료 세션 신선도·일지 REDUCED·stale 중 구조판정 보존 | `docs/PHASE71_MARKET_SESSION_FRESHNESS.md` |
+| Phase 72 | 성공 계획 신선도 증거·M1 정책 우선 재원·동일 plan 재원 비교 | `docs/PHASE72_ADVISOR_PLAN_EVIDENCE.md` |
 
 과거 Phase 1~13의 흐름은 `docs/HISTORY_INDEX.md`에서 먼저 찾고, 정확한 구 문장이
 필요할 때만 `docs/archive/HANDOVER_LEGACY_MANIFEST_v2026.07.19.md`가 봉인한 Git

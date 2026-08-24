@@ -135,10 +135,14 @@ def build_server(service: ChronosToolService | None = None) -> MCPServer:
             "보조자료이며 이미 생성된 DecisionPacket·canonical plan을 폐기하지 않는다. "
             "사용자가 계산 계속 문구를 반복할 필요는 없고 journal_delivery의 현재 호출 "
             "프로필·상태·결과 패킷 ID를 그대로 보고한다. "
+            "성공한 수량 계획도 execution_freshness의 판단시각·완료 XNYS 세션·관측일·"
+            "경과/허용 세션만 사용하고 모델이 날짜를 다시 계산하지 않는다. M1 재원은 "
+            "selected_bridge_ticker를 따르며 CTA로 고정하지 않는다. 재원 비교 질문은 "
+            "bridge_source_tickers를 한 M1 호출에 넣고 bridge_alternatives만 비교한다. "
             "과거 대안과 비교할 때는 comparison_destination_ticker를 사용해 같은 세션의 "
             "단일 비교 plan을 새로 계산한다."
         ),
-        version="1.9.0",
+        version="1.10.0",
         log_level="ERROR",
     )
 
@@ -300,7 +304,8 @@ def build_server(service: ChronosToolService | None = None) -> MCPServer:
         name="chronos_plan_m1_transition",
         description=(
             "M1 질문의 유일한 계산기다. 고정 판단 세션에서 전체 Hard Cap 우선순위, "
-            "CTA 선택 브리지, QQQM+위성 통합 비중, 결제현금 실제 사용액과 사후 현금을 계산한다."
+            "정책 우선 재원 브리지, QQQM+위성 통합 비중, 결제현금 실제 사용액과 "
+            "사후 현금을 계산한다. 재원 대안 비교 시 bridge_source_tickers를 함께 넣는다."
         ),
         annotations=READ_ONLY,
         structured_output=True,
@@ -308,10 +313,11 @@ def build_server(service: ChronosToolService | None = None) -> MCPServer:
     def plan_m1_transition(
         request_text: str, decision_session_id: str, new_capital_krw: int = 0,
         include_settled_cash: bool = False,
+        bridge_source_tickers: list[str] | None = None,
     ) -> dict[str, Any]:
         return _safe_call(
             tools.plan_m1_transition, request_text, decision_session_id,
-            new_capital_krw, include_settled_cash)
+            new_capital_krw, include_settled_cash, bridge_source_tickers)
 
     @server.tool(
         name="chronos_plan_deep_buy_scenario",

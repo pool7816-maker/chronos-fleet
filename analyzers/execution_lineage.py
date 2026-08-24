@@ -219,8 +219,18 @@ def assess_execution_freshness(
         "reference_date": reference_day or None,
         "latest_completed_session_date": reference_day or None,
         "market_close_time": completed.get("market_close_time"),
+        "portfolio_observation_date": portfolio_asof or None,
         "portfolio_age_sessions": portfolio_age,
+        "max_portfolio_age_sessions": MAX_PORTFOLIO_AGE_SESSIONS,
+        "price_observations": {
+            ticker: {
+                "observation_date": price_dates.get(ticker),
+                "age_sessions": price_ages.get(ticker),
+            }
+            for ticker in selected
+        },
         "price_age_sessions": price_ages,
+        "max_price_age_sessions": MAX_PRICE_AGE_SESSIONS,
         "stale_inputs": stale,
         "calendar": "XNYS_COMPLETED_SESSIONS",
         "directional_explanation_allowed": True,

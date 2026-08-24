@@ -74,6 +74,10 @@
   실제 배정 종목만 신선도를 검사하고, 차단 원인은 `stale_inputs`로 그대로 공개한다.
   adaptive 그림자·M1·딥바이에 저장 비용을 적용했으며 MDD·초기 탄약·선발대 체결·
   이평선 확인과 운용 전제를 canonical plan에 결속했다. 전략·밴드·권한은 그대로다.
+- Phase 72에서 성공한 수량 계획에도 판단시각·마지막 완료 XNYS 세션·포트폴리오와
+  실제 사용 가격의 관측일·경과세션·허용세션을 봉인한다. M1은 즉시 Hard Cap 축소
+  검토의 첫 분할 재원을 CTA보다 먼저 선택하며, 명시 재원 비교는 같은 plan/hash의
+  `bridge_alternatives`로만 수행한다. 자동 주문은 계속 OFF다.
 - Phase 56에서 같은 QLD 매도의 CTA·QQQM 목적지를 동일 동결 입력으로 동시에
   계산하고 하나의 comparison plan/hash로 봉인한다. 대안별 수량·비용·잔여현금·
   정렬과 로컬 차이만 비교하며 한쪽이 stale이면 전부 보류한다. 모든 주문형 MCP
@@ -117,7 +121,7 @@
 | 항목 | 봉인값 |
 |---|---|
 | 원천 | `docs/INVESTMENT_METHODOLOGY_ADAPTIVE_GROWTH_V2.md` |
-| 정규화 UTF-8/LF SHA-256 | `1ABF67C6B4164E2A483EA3BBBD0722817A9AFD8DB3A827F43897DA991181EF4C` |
+| 정규화 UTF-8/LF SHA-256 | `37B6B8884898914478EAFD39FBE9F6CCA34BD762064C0AFAF28813478A5A361F` |
 | 핵심 결정 | 코어 50 · QLD 29 · QQQM+위성 11 · 현금 10 |
 | 코드 봉인 | `config.py`의 `source_sha256` |
 
@@ -1357,6 +1361,13 @@ Claude Code 설치·구독 로그인이 준비됐을 때의 선택 adapter이며
   세지 않는다. 선택 일지 일부가 예산 제외되면 `REDUCED`로 표시하되 계산은 계속하며,
   가격 stale 차단 중에도 Hard Cap 우선순위와 현재 통합 성장 버킷 같은 가격 독립 M1
   구조 근거를 보존한다. 전략·밴드·DB·자동 주문 권한 변화 없음
+- Phase 72: 어드바이저 스트레스 대화 18턴을 감사해 성공 계획에서 신선도 근거가
+  사라지던 결함과, RSSY 즉시 축소 우선이라고 설명하면서 수량은 CTA로 고정하던
+  불일치를 수정했다. 모든 성공 수량 plan에 완료 세션·관측일·경과/허용 세션을
+  보존하고, M1 기본 재원을 즉시 Hard Cap 우선순위에서 동적으로 선택한다. 사용자가
+  재원 비교를 요청하면 기존 11개 도구를 유지한 채 같은 M1 plan의
+  `bridge_source_tickers/bridge_alternatives`로 비교한다. 전략 목표·밴드·DB·자동
+  주문 권한 변화 없음
 
 ### 19.2 기반 안전 계열
 
