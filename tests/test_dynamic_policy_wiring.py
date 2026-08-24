@@ -118,7 +118,7 @@ def test_active_consumers_do_not_duplicate_current_registry_values():
         ),
         "ui/console_components.py": (
             '"legacy_v5": "기존 전략 v5"',
-            '"M1_REVIEW": "M1 · 전환안 검토"',
+            '"M1_REVIEW": "M1 · 재원·수량 전환안 검토"',
         ),
     }
     for relative, forbidden in forbidden_by_file.items():

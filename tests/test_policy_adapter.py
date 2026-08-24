@@ -306,7 +306,7 @@ def test_transition_plan_uses_confirmed_costs_but_never_enables_orders():
     assert plan["orders"] == []
 
 
-def test_missing_cash_reconciliation_blocks_plan_but_not_snapshot():
+def test_missing_cash_reconciliation_does_not_block_structure_draft():
     snap = build_shadow_policy_snapshot(
         as_of_date="2026-08-01", market_state="Amber",
         weights_pct={"RSSB": 15, "QLD": 20, "QQQM": 10},
@@ -315,10 +315,28 @@ def test_missing_cash_reconciliation_blocks_plan_but_not_snapshot():
         accounting_valid=True, total_value_usd=100_000,
     )
     plan = snap["transition_plan"]
-    assert plan["state"] == "BLOCKED_INPUT"
+    assert plan["state"] in {"REVIEW_ONLY", "REVIEW_NO_STRUCTURAL_ACTION"}
     assert plan["orders"] == []
-    assert plan["missing_inputs"] == ["cash_reconciled", "settlement_reconciled"]
-    assert plan["funding"]["state"] == "BLOCKED_INPUT"
+    assert plan["missing_inputs"] == []
+    assert plan["evidence_readiness"]["execution_deferred_checks"] == [
+        "cash_reconciled", "settlement_reconciled"]
+    assert plan["plan_kind"] == "STRUCTURE_GAP_DRAFT"
+
+
+def test_structure_draft_does_not_spend_settled_cash_without_user_choice():
+    snap = build_shadow_policy_snapshot(
+        as_of_date="2026-08-01", market_state="Green",
+        weights_pct={"CTA": 20, "QQQM": 0, "QLD": 29},
+        data_quality_level="ok", holdings_reconciled=True,
+        cash_reconciled=True, settlement_reconciled=True,
+        accounting_valid=True, total_value_usd=100_000,
+        settled_cash_available_usd=500.0,
+    )
+    funding = snap["transition_plan"]["funding"]
+    assert funding["settled_cash_reference_usd"] == 500.0
+    assert funding["settled_cash_selected_usd"] == 0.0
+    assert "USE_SETTLED_CASH" in funding["options"]
+    assert funding["available_pre_cost_usd"] == funding["review_sell_proceeds_usd"]
 
 
 def test_strategy_authority_fails_closed_until_every_live_flag_matches():
@@ -431,9 +449,11 @@ def test_broker_cash_reconciliation_is_atomic_and_complete(temp_db):
     assert out["cash_krw"] == 260_000.0
     assert out["settled_cash_available_usd"] == 75.0
     assert out["memo"] == "broker check"
+    assert out["confirmation_source"] == "USER_CONFIRMED"
+    assert out["human_confirmed"] is True
     assert out["observed_at"]
     assert out["valid"] is True
-    assert temp_db.count("manual_indicators") == 3
+    assert temp_db.count("manual_indicators") == 4
     with temp_db.conn() as con:
         adjustment = con.execute(
             "SELECT action,quantity,leg_type,amount_krw FROM trades").fetchone()
@@ -442,6 +462,17 @@ def test_broker_cash_reconciliation_is_atomic_and_complete(temp_db):
     assert evidence["ledger_cash_usd"] == 100.0
     assert evidence["latest_cash_event"] is None
     assert evidence["latest_reconciliation_adjustment"]["quantity"] == 100.0
+
+
+def test_migration_memo_without_explicit_source_is_not_human_confirmation(temp_db):
+    save_strategy_cash_reconciliation(
+        "2026-08-01", cash_usd=100.0, cash_krw=0.0,
+        settled_cash_available_usd=100.0,
+        memo="Phase 46 stored broker balance migration",
+    )
+    out = load_latest_strategy_cash_reconciliation()
+    assert out["confirmation_source"] == "MIGRATED_REFERENCE"
+    assert out["human_confirmed"] is False
 
 
 def test_repeated_broker_reconciliation_is_idempotent_and_correction_is_delta(temp_db):
@@ -549,4 +580,4 @@ def test_health_reports_shadow_lock_and_readiness_without_crashing(temp_db, caps
     assert delta["WARN"] == 2
     assert "adaptive_growth_v2 그림자 주문 OFF" in output
     assert "STRUCTURE_READY 미충족" in output
-    assert "M1 전환안 입력 미충족" in output
+    assert "M0 구조 갭 초안 입력 미충족" in output

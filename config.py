@@ -242,11 +242,14 @@ LIVE_STRATEGY_POLICY = {
     "mode": "live",
 }
 
-# 브로커 현금 대사는 가격만 바뀐 일일 포트폴리오 스냅샷 때문에 무효화하지 않는다.
-# 마지막 확인 뒤 CASH 원장 사건이 없고 USD 원장과 일치할 때만 제한 기간 이월한다.
-# 실제 입출금·배당·환전·자산 매매의 CASH 짝행이 생기면 즉시 재확인이 필요하다.
+# 브로커 잔고 확인은 CASH 원장의 일상 회계와 실제 주문에 쓸 결제가능액 증명을
+# 분리한다. 가격 스냅샷이나 단순 시간 경과는 원장 회계를 무효화하지 않는다.
+# 다만 기존 현금을 실제 주문 재원으로 선택할 때는 최근 브로커 확인만 허용한다.
 CASH_RECONCILIATION_POLICY = {
+    # 결제가능액을 실제 주문 재원으로 쓸 수 있는 확인 유효기간.
     "carry_forward_max_business_days": 5,
+    # 원장과 일치해도 장기간 확인하지 않았음을 알려 주는 비차단 감사 알림.
+    "audit_reminder_business_days": 20,
     # 소수주·환율 역산에서 생기는 센트 미만 누적 오차만 허용한다.
     "ledger_tolerance_usd": 0.05,
     # 브로커 입력은 센트 단위 권위값이다. 반 센트 미만만 부동소수점 잡음으로 본다.
@@ -415,7 +418,7 @@ STRATEGY_MIGRATION_POLICY = {
     "fully_live_phase": "FULLY_LIVE",
     "phases": (
         {"code": "M0_DESIGN_SHADOW", "label_kr": "M0 · 그림자 검증"},
-        {"code": "M1_TRANSITION_PLAN", "label_kr": "M1 · 전환안 검토"},
+        {"code": "M1_TRANSITION_PLAN", "label_kr": "M1 · 재원·수량 전환안 검토"},
         {"code": "M2_STRUCTURE_READY", "label_kr": "M2 · 구조 준비 확인"},
         {"code": "M3_MOMENTUM_SHADOW", "label_kr": "M3 · 모멘텀 그림자 검증"},
         {"code": "M4_EXECUTION_READY", "label_kr": "M4 · 집행 준비 확인"},

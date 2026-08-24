@@ -47,6 +47,7 @@ FUNDING_OPTION_LABELS = {
     "PAIRED_SELL": "승인된 짝매도",
     "NEXT_CONTRIBUTION_WAIT": "다음 적립까지 대기",
     "NEW_CASH": "신규 자금",
+    "USE_SETTLED_CASH": "기존 결제현금 사용",
     "ADDITIONAL_APPROVED_SELL": "추가 승인 매도",
     "DEFER_TRANSITION": "전환 보류",
 }

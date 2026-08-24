@@ -843,6 +843,7 @@
 | 키 | 값 |
 |---|---|
 | carry_forward_max_business_days | 5 |
+| audit_reminder_business_days | 20 |
 | ledger_tolerance_usd | 0.05 |
 | ledger_adjustment_epsilon_usd | 0.005 |
 | material_adjustment_usd | 10 |

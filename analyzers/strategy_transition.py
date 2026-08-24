@@ -22,11 +22,13 @@ PHASE_SEQUENCE = tuple(
     str(item["code"]) for item in STRATEGY_MIGRATION_POLICY["phases"]
 )
 
-_OPERATIONAL_CHECKS = (
+_REVIEW_OPERATIONAL_CHECKS = (
     "holdings_reconciled",
+    "accounting_denominator_valid",
+)
+_EXECUTION_ONLY_CHECKS = (
     "cash_reconciled",
     "settlement_reconciled",
-    "accounting_denominator_valid",
 )
 _BLOCKED_DATA_LEVELS = {"blocked", "unknown", "missing", "error", ""}
 
@@ -45,14 +47,28 @@ def assess_m0_evidence_readiness(snapshot: Mapping | None) -> dict:
         "portfolio_accounting_available": bool(accounting.get("weights_pct"))
         and accounting_total is not None and accounting_total > 0,
     }
-    checks.update({name: bool(structure_checks.get(name)) for name in _OPERATIONAL_CHECKS})
+    checks.update({
+        name: bool(structure_checks.get(name))
+        for name in (*_REVIEW_OPERATIONAL_CHECKS, *_EXECUTION_ONLY_CHECKS)
+    })
+    review_check_names = (
+        "data_quality_usable",
+        "snapshot_date_present",
+        "portfolio_accounting_available",
+        *_REVIEW_OPERATIONAL_CHECKS,
+    )
+    failed_review_checks = [name for name in review_check_names if not checks[name]]
     return {
-        "ready_for_transition_plan": all(checks.values()),
+        "ready_for_transition_plan": not failed_review_checks,
         "checks": checks,
-        "failed_checks": [name for name, passed in checks.items() if not passed],
+        "failed_checks": failed_review_checks,
+        "execution_deferred_checks": [
+            name for name in _EXECUTION_ONLY_CHECKS if not checks[name]
+        ],
         "structure_target_checks_deferred": [
             name for name, passed in structure_checks.items()
-            if name not in _OPERATIONAL_CHECKS and not passed
+            if name not in (*_REVIEW_OPERATIONAL_CHECKS, *_EXECUTION_ONLY_CHECKS)
+            and not passed
         ],
         "automatic_phase_advance": False,
     }
@@ -70,7 +86,7 @@ def build_structure_transition_plan(
     *,
     user_constraints: Mapping | None = None,
 ) -> dict:
-    """M1 검토용 구조 전환 초안. 주문 수량이나 실행 권한은 만들지 않는다."""
+    """M0 구조 갭 초안. M1 주문 수량이나 실행 권한은 만들지 않는다."""
     snap = snapshot or {}
     evidence = assess_m0_evidence_readiness(snap)
     accounting = snap.get("portfolio_accounting") or {}
@@ -187,12 +203,15 @@ def build_structure_transition_plan(
         float(item["estimated_commission_usd"] or 0.0)
         for item in actions if item["action"] in sell_actions)
     costs_configured = bool(execution_costs.get("costs_configured"))
-    settled = finite_or_none(accounting.get("settled_cash_available_usd"))
-    settled = max(0.0, float(settled or 0.0))
-    funding_available = settled + gross_sell
+    settled_reference = finite_or_none(accounting.get("settled_cash_available_usd"))
+    settled_reference = max(0.0, float(settled_reference or 0.0))
+    # 구조 초안은 사용자가 기존 현금 사용을 선택했다고 가정하지 않는다. 실제 M1
+    # 계산기에서 include_settled_cash를 선택한 경우에만 주문 재원으로 편입한다.
+    settled_selected = 0.0
+    funding_available = settled_selected + gross_sell
     funding_shortfall = max(0.0, gross_buy - funding_available)
     gross_buy_after_cost = gross_buy + buy_commission
-    funding_after_cost = settled + max(0.0, gross_sell - sell_commission)
+    funding_after_cost = settled_selected + max(0.0, gross_sell - sell_commission)
     shortfall_after_cost = max(0.0, gross_buy_after_cost - funding_after_cost)
     effective_shortfall = shortfall_after_cost if costs_configured else funding_shortfall
     if state == "BLOCKED_INPUT":
@@ -215,6 +234,7 @@ def build_structure_transition_plan(
         review_state = "READY_FOR_COMMANDER_REVIEW"
     return {
         "state": state,
+        "plan_kind": "STRUCTURE_GAP_DRAFT",
         "review_only": True,
         "orders_enabled": False,
         "orders": [],
@@ -242,7 +262,10 @@ def build_structure_transition_plan(
             "state": funding_state,
             "gross_buy_required_usd": round(gross_buy, 2),
             "review_sell_proceeds_usd": round(gross_sell, 2),
-            "settled_cash_available_usd": round(settled, 2),
+            # 호환 필드는 실제 확인된 참고액이다. 초안에 반영된 금액은 selected 필드.
+            "settled_cash_available_usd": round(settled_reference, 2),
+            "settled_cash_reference_usd": round(settled_reference, 2),
+            "settled_cash_selected_usd": round(settled_selected, 2),
             "available_pre_cost_usd": round(funding_available, 2),
             "cash_shortfall_pre_cost_usd": round(funding_shortfall, 2),
             "estimated_buy_commission_usd": (
@@ -270,18 +293,21 @@ def build_structure_transition_plan(
                 "신규 원화 자금 선택 시에만 저장된 환전 스프레드를 별도 적용"
             ),
             "options": (
-                ["NEW_CASH", "ADDITIONAL_APPROVED_SELL", "DEFER_TRANSITION"]
+                (
+                    (["USE_SETTLED_CASH"] if settled_reference > 0.01 else [])
+                    + ["NEW_CASH", "ADDITIONAL_APPROVED_SELL", "DEFER_TRANSITION"]
+                )
                 if effective_shortfall > 0.01 else []
             ),
         },
         "next_step": (
-            "현금·보유·결제 대사와 데이터 품질을 먼저 복구"
+            "보유·회계 분모와 데이터 품질을 먼저 복구"
             if state == "BLOCKED_INPUT"
             else (
                 "주문 비용과 사용자 위험헌법을 입력한 뒤 다시 검토"
                 if review_state != "READY_FOR_COMMANDER_REVIEW"
                 else (
-                    "자금 출처 선택과 사령관 승인 전에는 실행하지 않음"
+                    "M1 계산기에서 재원 사용 여부를 선택하고 사령관 승인 전에는 실행하지 않음"
                     if funding_state == "NEEDS_FUNDING_SOURCE"
                     else "사령관 검토 전에는 실행하지 않음"
                 )

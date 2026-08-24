@@ -61,10 +61,25 @@ def test_fractional_share_rounding_within_five_cents_is_safe():
     assert out["ready"] is True
 
 
-def test_weekly_recheck_after_five_business_days():
+def test_old_confirmation_keeps_accounting_but_not_execution_cash():
     out = _evaluate(portfolio_date="2026-08-11")
     assert out["age_business_days"] == 6
-    assert out["status"] == "STALE"
+    assert out["status"] == "SETTLEMENT_CONFIRMATION_STALE"
+    assert out["accounting_ready"] is True
+    assert out["settlement_ready"] is False
+    assert out["ready"] is False
+
+
+def test_migrated_reference_never_proves_orderable_cash():
+    recon = _recon(date="2026-08-03")
+    recon.update({
+        "confirmation_source": "MIGRATED_REFERENCE",
+        "human_confirmed": False,
+    })
+    out = _evaluate(reconciliation=recon, portfolio_date="2026-08-03")
+    assert out["status"] == "MIGRATED_REFERENCE"
+    assert out["accounting_ready"] is True
+    assert out["settlement_ready"] is False
 
 
 def test_weekend_does_not_age_cash_confirmation():

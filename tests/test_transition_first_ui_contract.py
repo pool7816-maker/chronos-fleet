@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 def test_strategy_page_shows_transition_review_before_legacy_reference():
     source = (ROOT / "pages" / "01_strategy_tactics.py").read_text(encoding="utf-8")
 
-    assert source.index('st.subheader("새 전략 전환 운용 · 검토 전용")') < source.index(
+    assert source.index('st.subheader("새 전략 전환 구조 초안 · 검토 전용")') < source.index(
         'f"기존 전략 v5 참고 지시 · {len(actions)}건"'
     )
     assert 'with st.expander(title, expanded=False):' in source

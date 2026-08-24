@@ -1,9 +1,9 @@
-"""브로커 현금 대사의 사건 기반 유효성 판정.
+"""CASH 원장 회계와 브로커 결제가능액 증명의 분리 판정.
 
 가격만 갱신된 권위 포트폴리오 스냅샷은 현금 잔고를 바꾸지 않는다. 따라서
-포트폴리오 날짜의 기계적 동일성 대신 마지막 브로커 확인 뒤 CASH 원장 사건,
-원장 잔고 일치, 제한된 영업일 신선도를 함께 본다. 순수 판정 모듈이며 DB 쓰기나
-네트워크를 발생시키지 않는다.
+포트폴리오 날짜의 기계적 동일성 대신 마지막 브로커 확인 뒤 CASH 원장 사건과
+원장 잔고 일치를 본다. 단순 시간 경과는 원장 회계를 막지 않지만, 실제 주문에
+결제가능 현금을 쓰려면 제한된 영업일 안의 사용자 확인이 필요하다.
 """
 
 from __future__ import annotations
@@ -56,11 +56,12 @@ def evaluate_cash_reconciliation(
     max_age_business_days: int | None = None,
     tolerance_usd: float | None = None,
 ) -> dict:
-    """현금 대사를 EXACT/CARRIED/차단 상태로 판정한다.
+    """원장 회계와 주문용 결제가능액의 준비 상태를 따로 판정한다.
 
     ``observed_at`` 이후 CASH 거래가 하나라도 기록되면 날짜가 같아도 무효다.
     반대로 CASH 사건이 없으면 가격 스냅샷만 새로 생겼다는 이유로 재입력을
-    요구하지 않고 최대 5영업일까지 기존 브로커 확인을 이월한다.
+    요구하지 않는다. 사용자 확인은 최대 5영업일까지 주문 재원 증명으로 쓰고,
+    그 뒤에도 사건과 불일치가 없으면 원장 회계는 계속 유효하다.
     """
     recon = dict(reconciliation or {})
     event = dict(latest_cash_event or {})
@@ -72,6 +73,16 @@ def evaluate_cash_reconciliation(
         CASH_RECONCILIATION_POLICY["ledger_tolerance_usd"]
         if tolerance_usd is None else tolerance_usd
     )
+    audit_age = int(CASH_RECONCILIATION_POLICY["audit_reminder_business_days"])
+    source = str(recon.get("confirmation_source") or "").strip().upper()
+    if not source:
+        source = (
+            "MIGRATED_REFERENCE"
+            if "migration" in str(recon.get("memo") or "").casefold()
+            else "USER_CONFIRMED_LEGACY"
+        )
+    human_confirmed = bool(
+        recon.get("human_confirmed", source.startswith("USER_CONFIRMED")))
     base = {
         "ready": False,
         "accounting_ready": False,
@@ -84,7 +95,11 @@ def evaluate_cash_reconciliation(
         "observed_at": recon.get("observed_at"),
         "age_business_days": None,
         "max_age_business_days": max_age,
+        "audit_reminder_business_days": audit_age,
+        "audit_due": False,
         "carried_forward": False,
+        "confirmation_source": source,
+        "human_confirmed": human_confirmed,
         "ledger_cash_usd": finite_or_none(ledger_cash_usd),
         "broker_cash_usd": finite_or_none(recon.get("cash_usd")),
         "latest_cash_event_date": event.get("date"),
@@ -133,12 +148,28 @@ def evaluate_cash_reconciliation(
                 if diff is None else f"브로커-원장 차이 ${diff:+,.2f}를 확인해야 합니다."
             ),
         }
+    if not human_confirmed:
+        return {
+            **base,
+            "accounting_ready": True,
+            "status": "MIGRATED_REFERENCE",
+            "label": "원장 정상·주문 전 확인",
+            "reason": "이 값은 이관 참조값이라 실제 주문의 결제가능액 증명으로 사용하지 않습니다.",
+            "carried_forward": recon_date != port_date,
+            "audit_due": True,
+        }
     if age is None or age > max_age:
         return {
             **base,
-            "status": "STALE",
-            "label": "주간 재확인 필요",
-            "reason": f"현금 변동은 없지만 마지막 확인 후 {age if age is not None else '?'}영업일이 지났습니다.",
+            "accounting_ready": True,
+            "status": "SETTLEMENT_CONFIRMATION_STALE",
+            "label": "원장 정상·주문 전 확인",
+            "reason": (
+                f"원장은 일치하지만 브로커 확인 후 {age if age is not None else '?'}영업일이 지나 "
+                "기존 현금을 실제 주문에 쓸 때만 다시 확인합니다."
+            ),
+            "carried_forward": True,
+            "audit_due": age is None or age > audit_age,
         }
 
     exact = recon_date == port_date
@@ -158,4 +189,5 @@ def evaluate_cash_reconciliation(
         "label": label,
         "reason": reason,
         "carried_forward": not exact,
+        "audit_due": age is not None and age > audit_age,
     }

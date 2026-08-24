@@ -1382,12 +1382,12 @@ def check_strategy_policy_health(db_path: str | None):
     if transition:
         if evidence.get("ready_for_transition_plan"):
             _ok(
-                f"M1 검토용 전환안 입력 준비 완료 "
+                f"M0 구조 갭 초안 입력 준비 완료 "
                 f"(검토 {transition.get('action_count', 0)}건, 주문 OFF)"
             )
         else:
             _warn(
-                "M1 전환안 입력 미충족: "
+                "M0 구조 갭 초안 입력 미충족: "
                 + ", ".join(transition.get("missing_inputs") or ["unknown"])
             )
 

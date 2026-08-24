@@ -708,6 +708,11 @@ _STRATEGY_CASH_KEYS = (
     "BROKER_CASH_KRW",
     "BROKER_SETTLED_CASH_USD",
 )
+_STRATEGY_CASH_CONFIRMATION_KEY = "BROKER_CASH_CONFIRMATION_SOURCE"
+_STRATEGY_CASH_CONFIRMATION_CODES = {
+    "MIGRATED_REFERENCE": 0.0,
+    "USER_CONFIRMED": 1.0,
+}
 
 _USER_CONSTRAINT_KEYS = {
     "USER_COSTS_CONFIGURED": ("execution_costs", "costs_configured"),
@@ -861,6 +866,7 @@ def save_strategy_cash_reconciliation(
     settled_cash_available_usd: float,
     memo: str = "",
     adjustment_type: str = "RECONCILIATION",
+    confirmation_source: str | None = None,
 ) -> dict:
     """브로커 현금 3개 값과 USD CASH 원장을 한 번에 원자 대사한다.
 
@@ -898,6 +904,17 @@ def save_strategy_cash_reconciliation(
     adjustment_type = str(adjustment_type or "").upper()
     if adjustment_type not in {"RECONCILIATION", "RECONCILIATION_EXTERNAL"}:
         raise ValueError("invalid cash reconciliation adjustment type")
+    # 과거 이관 호출은 source 인자가 없고 migration 메모만 남겼다. UI는 명시적으로
+    # USER_CONFIRMED를 넘기므로, 사용자가 오래된 메모를 남겨도 실제 확인을 보존한다.
+    if confirmation_source is None:
+        confirmation_source = (
+            "MIGRATED_REFERENCE"
+            if "migration" in str(memo or "").casefold()
+            else "USER_CONFIRMED"
+        )
+    confirmation_source = str(confirmation_source).strip().upper()
+    if confirmation_source not in _STRATEGY_CASH_CONFIRMATION_CODES:
+        raise ValueError("invalid cash reconciliation confirmation source")
 
     result = {
         "saved": False,
@@ -964,6 +981,17 @@ def save_strategy_cash_reconciliation(
             (str(as_of_date), key, float(values[key]), str(memo or ""))
             for key in _STRATEGY_CASH_KEYS
         ])
+        con.execute("""
+            INSERT INTO manual_indicators(date, keyword, value, memo)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(date, keyword) DO UPDATE SET
+                value=excluded.value, memo=excluded.memo,
+                created_at=datetime('now')
+        """, (
+            str(as_of_date), _STRATEGY_CASH_CONFIRMATION_KEY,
+            _STRATEGY_CASH_CONFIRMATION_CODES[confirmation_source],
+            str(memo or ""),
+        ))
 
         reweight = _reweight_latest_snapshot_for_cash(
             con,
@@ -1077,8 +1105,22 @@ def load_latest_strategy_cash_reconciliation() -> dict:
         values = {item[0]: item[1] for item in detail_rows}
         observed_at = max((item[3] for item in detail_rows if item[3]), default=None)
         memo = next((item[2] for item in detail_rows if item[2]), "")
+        source_row = con.execute("""
+            SELECT value FROM manual_indicators
+            WHERE date=? AND keyword=? LIMIT 1
+        """, (date_str, _STRATEGY_CASH_CONFIRMATION_KEY)).fetchone()
     parsed = {key: finite_or_none(values.get(key)) for key in _STRATEGY_CASH_KEYS}
     valid = all(value is not None and value >= 0 for value in parsed.values())
+    source_code = finite_or_none(source_row[0]) if source_row else None
+    if source_code == _STRATEGY_CASH_CONFIRMATION_CODES["USER_CONFIRMED"]:
+        confirmation_source = "USER_CONFIRMED"
+    elif source_code == _STRATEGY_CASH_CONFIRMATION_CODES["MIGRATED_REFERENCE"]:
+        confirmation_source = "MIGRATED_REFERENCE"
+    elif "migration" in str(memo or "").casefold():
+        confirmation_source = "MIGRATED_REFERENCE"
+    else:
+        # 출처 필드 도입 전 사용자가 화면에서 저장한 기존 묶음은 호환 유지.
+        confirmation_source = "USER_CONFIRMED_LEGACY"
     return {
         "found": True,
         "date": date_str,
@@ -1088,6 +1130,8 @@ def load_latest_strategy_cash_reconciliation() -> dict:
         "observed_at": observed_at,
         "memo": memo,
         "valid": valid,
+        "confirmation_source": confirmation_source,
+        "human_confirmed": confirmation_source.startswith("USER_CONFIRMED"),
     }
 
 

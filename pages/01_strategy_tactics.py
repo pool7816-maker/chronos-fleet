@@ -103,13 +103,14 @@ def _render_transition_review(console: dict) -> None:
     authority = console.get("authority") or {}
     execution = console.get("execution") or {}
 
-    st.subheader("새 전략 전환 운용 · 검토 전용")
+    st.subheader("새 전략 전환 구조 초안 · 검토 전용")
     if authority.get("adaptive_live") and authority.get("orders_enabled"):
         st.success("새 전략이 실제 운용 권위로 승격되었습니다. 아래 전환 상태가 현재 실행 기준입니다.")
     else:
         st.warning(
             "현재는 M0 그림자 검토 단계이며 후보 주문은 꺼져 있습니다. "
-            "아래 수치는 새 전략으로 이동하기 위한 검토안이지 실제 주문 승인이 아닙니다."
+            "아래는 목표 비중 차이를 금액으로 바꾼 구조 갭 초안입니다. "
+            "정수 수량·결제현금 사용 여부가 확정된 M1 주문 계산이나 주문 승인이 아닙니다."
         )
     if execution.get("state") != "READY":
         st.error(
@@ -134,17 +135,23 @@ def _render_transition_review(console: dict) -> None:
     summary[0].metric("전환 상태", execution_label(transition.get("state") or "REVIEW_ONLY"))
     summary[1].metric("검토 행동", f"{len(actions)}건")
     summary[2].metric(
-        "비용 후 필요액" if funding.get("costs_included") else "비용 전 필요액",
+        "구조 확보 필요액(비용 후)" if funding.get("costs_included") else "구조 확보 필요액",
         f"${float(funding.get(amount_key) or 0):,.2f}",
     )
     summary[3].metric(
-        "매도·현금 가용액",
+        "초안 반영 매도재원",
         f"${float(funding.get(available_key) or 0):,.2f}",
     )
     summary[4].metric(
-        "추가 필요액",
+        "미충족 구조 갭",
         f"${float(funding.get(shortfall_key) or 0):,.2f}",
     )
+    settled_reference = float(funding.get("settled_cash_reference_usd") or 0)
+    if settled_reference > 0:
+        st.caption(
+            f"확인된 결제가능 현금 ${settled_reference:,.2f}은 아직 초안 재원에 넣지 않았습니다. "
+            "M1 계산기에서 ‘기존 결제현금 사용’을 선택한 경우에만 반영됩니다."
+        )
 
     checks = readiness.get("failed_checks") or []
     if checks:
@@ -157,6 +164,9 @@ def _render_transition_review(console: dict) -> None:
             "REVIEW_TRIM": "축소 검토",
             "REVIEW_RAISE": "확보 검토",
             "REVIEW_BUILD_CASH": "현금 확보",
+            "REVIEW_RESTORE_FLOOR": "하한 복원 검토",
+            "REVIEW_EXIT": "정리 검토",
+            "REVIEW_TRIM_CAP": "상한 축소 검토",
         }
         st.dataframe([{
             "자산": row.get("ticker"),

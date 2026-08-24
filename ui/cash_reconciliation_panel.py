@@ -26,7 +26,10 @@ def _status_message(status: dict) -> None:
         st.success(message)
     elif code == "CARRIED_FORWARD":
         st.info(message)
-    elif code in {"MISSING", "STALE", "CASH_EVENT_AFTER_RECONCILIATION"}:
+    elif code in {
+        "MISSING", "SETTLEMENT_CONFIRMATION_STALE", "MIGRATED_REFERENCE",
+        "CASH_EVENT_AFTER_RECONCILIATION",
+    }:
         st.warning(message)
     else:
         st.error(message)
@@ -70,7 +73,7 @@ def render_cash_balance_summary(view: dict | None = None) -> dict:
     st.caption(
         f"브로커 확인 {recon.get('date') or '없음'} · "
         f"포트폴리오 {view['portfolio'].get('date') or '없음'} · "
-        "현금 사건이 없으면 최대 5영업일까지 자동 이월하며, 거래·입출금·배당·환전 뒤에는 즉시 재확인합니다."
+        "거래원장은 계속 사용합니다. 브로커 확인은 잔고 불일치가 있거나 기존 현금을 실제 주문에 쓸 때만 갱신합니다."
     )
     return view
 
@@ -87,11 +90,11 @@ def render_cash_reconciliation_panel(
     if toast_key in st.session_state:
         st.toast(st.session_state.pop(toast_key), icon="✅")
     if heading:
-        st.subheader("💵 브로커 현금 대사")
+        st.subheader("💵 브로커 잔고 확인 (필요할 때만)")
         st.caption(
-            "브로커의 USD·KRW·결제 가능액을 한 묶음으로 확인합니다. "
+            "매일·매주 입력하는 절차가 아닙니다. 브로커의 USD·KRW·결제 가능액을 필요할 때 한 묶음으로 확인합니다. "
             "USD 차이는 거래원장에 잔고대사 조정으로 자동 기록되며 선택한 분류에 "
-            "따라 성과형 조정 또는 외부 입출금으로 처리됩니다."
+            "따라 성과형 조정 또는 외부 입출금으로 처리됩니다. 같은 차이를 현금 입출금에 다시 기록하지 마세요."
         )
     view = load_cash_reconciliation_view()
     if show_summary:
@@ -105,12 +108,16 @@ def render_cash_reconciliation_panel(
             default_date = datetime.strptime(portfolio_date, "%Y-%m-%d").date()
         except ValueError:
             pass
-    expanded = False if force_collapsed else not bool(view["status"].get("ready"))
+    blocking_statuses = {
+        "MISSING", "INVALID", "BAD_DATE", "FUTURE_DATE",
+        "CASH_EVENT_AFTER_RECONCILIATION", "LEDGER_MISMATCH",
+    }
+    expanded = False if force_collapsed else view["status"].get("status") in blocking_statuses
     with st.expander("브로커 잔고 맞추기 · 원장 자동 조정", expanded=expanded):
         st.caption(
-            "금액이 변하지 않았다면 이전 값 그대로 저장할 수 있습니다. "
+            "평소에는 접어 두세요. 금액이 변하지 않았다면 다시 저장할 필요가 없습니다. "
             "USD 차이는 한 번에 원장에 반영되고 포트폴리오 비중도 즉시 다시 계산됩니다. "
-            "가격 스냅샷 날짜만 바뀐 경우에는 자동 이월되므로 매일 저장할 필요가 없습니다."
+            "입출금 사건은 거래·현금 기록에 한 번만 입력하고, 미기록 차이 발견 또는 실제 주문 전 결제가능액 확인 때만 사용합니다."
         )
         with st.form(f"{key_prefix}_cash_reconciliation_form"):
             left, right = st.columns(2)
@@ -162,6 +169,7 @@ def render_cash_reconciliation_panel(
                         as_of.isoformat(), cash_usd=cash_usd, cash_krw=cash_krw,
                         settled_cash_available_usd=settled, memo=memo,
                         adjustment_type=adjustment_type,
+                        confirmation_source="USER_CONFIRMED",
                     )
                 except Exception as exc:
                     st.error(f"현금 대사 저장 실패 — 기존 묶음은 보존됩니다: {exc}")
