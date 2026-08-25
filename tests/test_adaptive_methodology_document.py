@@ -31,8 +31,9 @@ def test_permanent_core_targets_and_bands_are_documented():
         for key in ("target", "soft_min", "soft_max", "hard_floor", "hard_cap"):
             assert f"{float(band[key]) * 100:g}" in method
     assert "CTA 미보유만으로 긴급 복원이나 신규매수를" in method
-    assert "CORE_VEHICLE_REPLACEMENT_GUIDE.md" in method
     assert "ETF 티커가 아니라 역할 슬롯" in method
+    assert "후보 80점 이상" in method
+    assert "126관측·2개 분기말" in method
 
 
 def test_state_targets_total_fifty_and_green_29_11_10_is_explicit():
@@ -68,3 +69,24 @@ def test_digest_and_entry_documents_link_v2_methodology():
         "chronos_handover_v2026.08.02.md", "docs/TODO_NEXT.md",
     ):
         assert METHOD_NAME in _read(relative), relative
+
+
+def test_methodology_is_a_standalone_strategy_tactics_and_validation_contract():
+    method = METHOD_PATH.read_text(encoding="utf-8")
+    required = (
+        "## 0. 한 장 운용 요약",
+        "### 8.1 Green·Amber·Orange·Red 판정",
+        "### 8.2 경제 4분면의 입력과 계산",
+        "### 11.1 등록된 17개 전술과 실제 효과",
+        "### 14.2 과최적화·모델 위험",
+        "## 17. 상황별 행동 플레이북",
+        "## 18. 운영 주기와 체크리스트",
+        "## 19. 알려진 한계와 미결 연구",
+        "## 21. 전체 방법론 검증 질문",
+    )
+    for heading in required:
+        assert heading in method
+    assert "이 파일 하나로" in method
+    assert "구전략 숫자가 남아 있다" in method
+    assert "이 숫자는 v2 주문 목표가 아니다" in method
+    assert "자동 주문 OFF" in method

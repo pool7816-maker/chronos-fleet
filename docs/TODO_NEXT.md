@@ -6,7 +6,8 @@
 > 위성·QQQM 통합 버킷 v2.1·표준 분류 UI: 2026-08-23 · 입력 분류 거버넌스·
 > 현재 권한/구전략 잔재 정합·동적 정책 배선·현금 실행 경계·v2 생산 전환·
 > 어드바이저 컨텍스트 정합·완료 세션 신선도·M1 재원 정렬·거래 즉시 포트폴리오
-> 동기화·수집 저하 표시·전 시스템 연결 및 거짓 성공 감사·인수인계 완전성 감사:
+> 동기화·수집 저하 표시·전 시스템 연결 및 거짓 성공 감사·인수인계 완전성 감사·
+> 독립 투자 운용 헌장 통합 감사:
 > 2026-08-25
 >
 > 상세 정본: `chronos_handover_v2026.08.02.md`
@@ -346,6 +347,7 @@ DecisionPacket은 같은 판정과 연구 목표를 읽는다.
 | Phase 74 | 거래 직후 권위 포트폴리오 즉시 재발행·수집 저하 원천 가독성 | `docs/PHASE74_TRADE_PORTFOLIO_IMMEDIATE_SYNC.md` |
 | Phase 75 | 활성 입력→DB→포트폴리오→정책→ASK 연결·거짓 성공·내비게이션 단일 정본 감사 | `docs/PHASE75_SYSTEM_CONNECTION_AUDIT.md` |
 | Phase 76 | 인수인계 전체 본문·현재 DB·AI·동기화·새 창 재개 정보 완전성 감사 | `docs/PHASE76_HANDOVER_COMPLETENESS_AUDIT.md` |
+| Phase 77 | 투자 목표·자료·신호·전략·전술·행동·검증·과최적화 위험을 독립 방법론 한 파일로 통합 | `docs/INVESTMENT_METHODOLOGY_ADAPTIVE_GROWTH_V2.md` |
 
 과거 Phase 1~13의 흐름은 `docs/HISTORY_INDEX.md`에서 먼저 찾고, 정확한 구 문장이
 필요할 때만 `docs/archive/HANDOVER_LEGACY_MANIFEST_v2026.07.19.md`가 봉인한 Git

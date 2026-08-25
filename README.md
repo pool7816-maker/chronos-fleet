@@ -264,7 +264,7 @@ venv\Scripts\python.exe -X utf8 handover_sync.py --check
 - `ai_models.py` — AI 모델 레지스트리 / `collect_all.py` — 일일 수집
 - `docs/HISTORY_INDEX.md` — 초기 기반~Phase 44의 채택·기각·철회와 근거 문서 색인
 - `docs/archive/HANDOVER_LEGACY_MANIFEST_v2026.07.19.md` — 구 인수인계서 원문 복구 봉인
-- `docs/INVESTMENT_METHODOLOGY_ADAPTIVE_GROWTH_V2.md` — 신전략 투자 논리·전략·전술 완전본
+- `docs/INVESTMENT_METHODOLOGY_ADAPTIVE_GROWTH_V2.md` — 목표·자료·신호·밴드·전략·전술·행동·검증·과최적화 감사를 한 파일에 담은 독립 투자 운용 헌장
 - `docs/METHODOLOGY_DIGEST.md` — 위 완전본에서 파생된 AI용 압축 컨텍스트
 - 개발 규칙: **`CLAUDE.md`**, 투자방법론 정본:
   **`docs/INVESTMENT_METHODOLOGY_ADAPTIVE_GROWTH_V2.md`**, 구현·운용 정본:
