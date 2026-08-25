@@ -1,11 +1,43 @@
 from datetime import date
 
 from analyzers.system_health import (
+    collection_run_details,
     findings_from_policy,
     findings_from_portfolio,
     findings_from_regime,
     summarize_findings,
 )
+
+
+def test_collection_details_parse_double_encoded_source_lists_for_ui():
+    details = collection_run_details(
+        "run-1",
+        '["fetch_fred:ATLANTA_WAGE", "fetch_fred:ICSA"]',
+        "[]",
+    )
+    assert details["missing_count"] == 2
+    assert details["fallback_count"] == 0
+    assert details["detail_parse_error"] is False
+    assert details["missing_sources"] == [
+        {
+            "stage": "fetch_fred",
+            "stage_label": "FRED 거시지표",
+            "code": "ATLANTA_WAGE",
+            "label": "애틀랜타 연은 임금 추적",
+        },
+        {
+            "stage": "fetch_fred",
+            "stage_label": "FRED 거시지표",
+            "code": "ICSA",
+            "label": "주간 신규 실업수당 청구",
+        },
+    ]
+
+
+def test_collection_details_do_not_hide_malformed_ledger_payload():
+    details = collection_run_details("run-2", "not-json", "[]")
+    assert details["missing_sources"] == []
+    assert details["detail_parse_error"] is True
 
 
 def test_degraded_data_warns_but_does_not_claim_all_actions_blocked():

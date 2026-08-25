@@ -33,6 +33,32 @@ def _load_console() -> dict:
     return build_operations_snapshot()
 
 
+def _render_collection_details(details: dict) -> None:
+    """수집 원장의 이중 JSON 문자열을 원천명 중심으로 읽기 쉽게 표시한다."""
+    if details.get("run_id"):
+        st.caption(f"수집 실행 ID: {details['run_id']}")
+    missing = details.get("missing_sources") or []
+    fallback = details.get("fallback_sources") or []
+    if missing:
+        st.markdown("**이번 실행에서 받지 못한 원천**")
+        for item in missing:
+            st.markdown(
+                f"- {item.get('label') or item.get('code')} "
+                f"(`{item.get('code')}` · {item.get('stage_label')})"
+            )
+    if fallback:
+        st.markdown("**대체 원천을 사용한 항목**")
+        for item in fallback:
+            st.markdown(
+                f"- {item.get('label') or item.get('code')} "
+                f"(`{item.get('code')}` · {item.get('stage_label')})"
+            )
+    if details.get("detail_parse_error"):
+        st.warning("수집 상세 목록 형식을 읽지 못했습니다. 실행 원장 형식을 점검해야 합니다.")
+    if details.get("error"):
+        st.code(str(details["error"]))
+
+
 inject_console_css()
 st.title("🩺 시스템 상태·복구")
 st.caption("문제의 원인·영향·해결 경로를 보여줍니다. 페이지를 여는 것만으로 수리 작업은 실행되지 않습니다.")
@@ -86,6 +112,11 @@ else:
             action = item.get("repair_action_id")
             if action == "collect_now":
                 st.info("해결: 지정 기록자에서 시장·포트폴리오 수집을 다시 실행한 뒤 재검사합니다.")
+            elif action == "wait_for_next_collection":
+                st.info(
+                    "다음 예약 수집에서 자동으로 다시 시도합니다. 같은 원천이 연속으로 "
+                    "누락되거나 별도의 데이터 제한·차단이 함께 뜰 때만 수동 수집을 사용하세요."
+                )
             elif action == "wait_for_source_release":
                 st.info(
                     "해결: 반복 수집으로 바뀌지 않습니다. 다음 미국 고용보고서 이후 "
@@ -97,8 +128,15 @@ else:
             elif action and action.startswith("controlled"):
                 st.warning("통제 작업입니다. 화면에서 즉시 실행하지 않고 공식 점검 절차를 따라야 합니다.")
             if item.get("details"):
-                st.caption("기술 상세 · 필요할 때만 펼쳐 확인")
-                st.json(item["details"], expanded=False)
+                details = item["details"]
+                if item.get("finding_id") in {
+                    "collection_last_degraded", "collection_last_failed"
+                }:
+                    st.caption("수집 원천 상세")
+                    _render_collection_details(details)
+                else:
+                    st.caption("기술 상세 · 필요할 때만 펼쳐 확인")
+                    st.json(details, expanded=False)
 
 st.divider()
 st.subheader("안전한 복구")

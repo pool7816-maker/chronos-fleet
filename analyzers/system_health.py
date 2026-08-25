@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 from datetime import date, datetime, timedelta
+import json
 from pathlib import Path
 from typing import Mapping
 
@@ -22,6 +23,72 @@ SEVERITY_ORDER = {
     "BLOCKED": 4,
     "INTEGRITY": 5,
 }
+
+
+_COLLECTION_STAGE_LABELS = {
+    "fetch_fred": "FRED 거시지표",
+    "fetch_portfolio": "포트폴리오 가격",
+    "fetch_yahoo_market": "시장 가격",
+}
+
+_COLLECTION_SOURCE_LABELS = {
+    "ATLANTA_WAGE": "애틀랜타 연은 임금 추적",
+    "CAPEX_INFO_EQUIP_SW": "기업 설비투자(정보처리 장비·소프트웨어)",
+    "ICSA": "주간 신규 실업수당 청구",
+    "M2SL": "M2 통화량",
+    "UMCSENT": "미시간대 소비심리",
+}
+
+
+def _collection_key_items(raw_value) -> tuple[list[dict], bool]:
+    """collection_run의 JSON 문자열을 사용자용 원천 목록으로 정규화한다."""
+    if raw_value in (None, "", []):
+        return [], False
+    try:
+        values = json.loads(raw_value) if isinstance(raw_value, str) else raw_value
+    except (TypeError, ValueError, json.JSONDecodeError):
+        return [], True
+    if not isinstance(values, list):
+        return [], True
+    items = []
+    for value in values:
+        raw = str(value or "").strip()
+        if not raw:
+            continue
+        stage, separator, code = raw.partition(":")
+        if not separator:
+            code = stage
+            stage = ""
+        items.append({
+            "stage": stage or None,
+            "stage_label": _COLLECTION_STAGE_LABELS.get(stage, stage or "수집 원천"),
+            "code": code,
+            "label": _COLLECTION_SOURCE_LABELS.get(code, code),
+        })
+    return items, False
+
+
+def collection_run_details(
+    run_id: str | None,
+    missing_json,
+    fallback_json,
+    *,
+    exit_code=None,
+    error=None,
+) -> dict:
+    """원시 JSON 문자열을 화면·감사용 구조화 상세로 바꾼다."""
+    missing, missing_error = _collection_key_items(missing_json)
+    fallback, fallback_error = _collection_key_items(fallback_json)
+    return {
+        "run_id": run_id,
+        "missing_count": len(missing),
+        "missing_sources": missing,
+        "fallback_count": len(fallback),
+        "fallback_sources": fallback,
+        "detail_parse_error": bool(missing_error or fallback_error),
+        "exit_code": exit_code,
+        "error": error,
+    }
 
 
 def finding(
@@ -400,22 +467,34 @@ def collection_findings(
             impact_scope=("MACRO_CONTEXT",), repair_action_id="collect_now",
         )]
     run_id, finished_at, status, missing_json, fallback_json, exit_code, error = row
+    run_details = collection_run_details(
+        run_id, missing_json, fallback_json, exit_code=exit_code, error=error)
     if status == "failed":
         return [finding(
             "collection_last_failed", category="collection", severity="BLOCKED",
             title="최근 수집 실패", summary=f"{finished_at} 실행이 실패했습니다.",
             impact_scope=("ALL_ACTIONS",), repair_action_id="collect_now",
-            details={
-                "run_id": run_id, "missing": missing_json, "fallback": fallback_json,
-                "exit_code": exit_code, "error": error,
-            },
+            details=run_details,
         )]
     if status == "degraded":
+        missing_count = run_details["missing_count"]
+        fallback_count = run_details["fallback_count"]
+        detail = []
+        if missing_count:
+            detail.append(f"원천 누락 {missing_count}개")
+        if fallback_count:
+            detail.append(f"대체 원천 {fallback_count}개")
+        detail_text = " · ".join(detail) or "원천 세부 상태 확인 필요"
         return [finding(
             "collection_last_degraded", category="collection", severity="WARN",
-            title="최근 수집 일부 저하", summary=f"{finished_at} 실행에 누락·대체 원천이 있습니다.",
-            impact_scope=("MACRO_CONTEXT",), repair_action_id="collect_now",
-            details={"run_id": run_id, "missing": missing_json, "fallback": fallback_json},
+            title="최근 수집 일부 저하",
+            summary=(
+                f"{finished_at} 실행은 완료됐지만 {detail_text}입니다. 다음 성공 수집이 "
+                "확인되면 이 경고는 자동으로 사라집니다."
+            ),
+            impact_scope=("MACRO_CONTEXT",),
+            repair_action_id="wait_for_next_collection",
+            details=run_details,
         )]
     return runtime_findings
 

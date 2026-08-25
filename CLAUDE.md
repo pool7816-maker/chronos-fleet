@@ -43,6 +43,18 @@
   degraded(exit 0), critical 실패는 failed(exit 1)다.
 - 실행·단계 원장은 `collection_run/collection_stage`, 비상 로그는
   `logs/collect_runs/*.json`이다. 과거 lineage는 거짓 소급 생성하지 않는다.
+- 최근 `degraded` 수집은 원천 누락을 한글 목록으로 표시하고 다음 예약 수집에서
+  자동 재평가한다. 한 번의 선택 원천 누락에 같은 수동 수집을 반복 권고하지 않는다.
+
+## Phase 74 거래·포트폴리오 즉시 정합 계약 ⭐
+
+- 사용자가 거래·현금·보유 기준점을 명시적으로 저장·수정·삭제하면 같은 작업 경계에서
+  전체 원장을 재생해 권위 포트폴리오를 즉시 재발행한다.
+- 직전 complete 가격과 실제 체결가만 사용하며 네트워크를 호출하지 않는다. 단순
+  증감이 아니라 전체 재생이므로 재호출에도 같은 거래가 두 번 반영되지 않는다.
+- 가격 증거 부족·동시 거래 revision 변경·계산 오류면 원 거래는 보존하고 dirty를
+  유지한다. 화면은 거래 저장 성공과 포트폴리오 반영 대기를 분리하며 다음 정기
+  수집이 복구한다.
 
 ## Phase 64 입력 분류 거버넌스 ⭐
 
@@ -346,7 +358,8 @@ docs(v2026.08.02): 인수인계 연속성 색인과 복구 봉인 추가
 - `analyzers/regime.py` — 생산 레짐 판정과 행동 생성
 - `analyzers/operations_console.py` — 현재 생산과 장기 목적지를 합성한 운용 읽기 모델
 - `analyzers/tactic_registry.py` — 17개 전술 설명 단일 정본
-- `analyzers/portfolio_state.py`와 포지션 원장·세금 모듈 — 보유·현금·성과 입력
+- `analyzers/portfolio_state.py`와 포지션 원장·세금 모듈 — 보유·현금·성과 입력,
+  명시적 거래 뒤 네트워크 없는 즉시 권위 재발행
 - `analyzers/performance.py` / `analyzers/snapshot_engine.py` — 장기 원장·최근 스냅샷 성과
 - `ai_models.py` / `ai_context.py` / ASK 안전·계획 모듈 — 모델·컨텍스트·실행 게이트
 - `database.py` / `schema_migrations.py` / `migrate_db.py` — 공용 DB 권위와 명시 migration

@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 from datetime import date, timedelta
-from typing import Optional
+from typing import Mapping, Optional
 
 from numeric_utils import finite_or_none  # N1: 읽기 경계 NaN/inf 차단
 from database import (
@@ -126,8 +126,14 @@ def _get_peak_252d(con, ticker: str, target_date: str) -> Optional[float]:
     return finite_or_none(r[0]) if (r and r[0]) else None   # N1: 비유한 강등
 
 
-def auto_snapshot_portfolio_state(target_date: str | None = None,
-                                    verbose: bool = True) -> dict:
+def auto_snapshot_portfolio_state(
+    target_date: str | None = None,
+    verbose: bool = True,
+    *,
+    allow_network: bool = True,
+    price_overrides: Mapping[str, tuple[float, str | None]] | None = None,
+    source: str = "collect_all",
+) -> dict:
     """
     오늘(또는 target_date) 함대 상태 자동 스냅샷 → portfolio_daily_state UPSERT.
 
@@ -136,6 +142,10 @@ def auto_snapshot_portfolio_state(target_date: str | None = None,
          "total_value_usd": float, "n_satellite": int}
         status ∈ complete(빈 포트=complete·saved0 포함) / partial / failed /
                 trade_revision_changed  — S1 수집 상태 계약(빈 정상 vs 실패 구별).
+
+    ``allow_network=False``는 사용자가 거래를 저장한 직후의 명시적 동기화 경로다.
+    직전 권위 스냅샷 가격과 실제 체결가만 사용하며 외부 조회를 하지 않는다. 전체
+    원장을 매번 다시 계산하므로 같은 거래를 두 번 반영하지 않는다.
     """
     target_date = target_date or date.today().isoformat()
 
@@ -166,7 +176,7 @@ def auto_snapshot_portfolio_state(target_date: str | None = None,
             from database import record_snapshot_attempt
             record_snapshot_attempt(target_date, "partial",
                                     error=f"FIFO 치명 오류: {fatal_errors}",
-                                    source="collect_all")
+                                    source=source)
             if verbose:
                 print(f"  ⚠️ FIFO 치명 오류 {fatal_errors} → partial(발행 보류·기존 보존)")
             return {"saved": 0, "status": "failed", "tickers": [],
@@ -178,7 +188,7 @@ def auto_snapshot_portfolio_state(target_date: str | None = None,
             # 전량 매도(보유 0)도 **정상 상태** → 빈 complete 스냅샷 발행해 dirty 해제.
             # (조기 return 시 dirty 영구 잔존 + MAX(date) 과거 보유 오인 — 권위 불변식 ①)
             from database import publish_portfolio_snapshot
-            pub = publish_portfolio_snapshot(target_date, [], [], source="collect_all",
+            pub = publish_portfolio_snapshot(target_date, [], [], source=source,
                                              source_revision=rev0, expected_revision=rev0)
             if verbose:
                 print(f"  ⚠️ 보유 자산 없음(전량 매도/거래없음) — 빈 권위 스냅샷 발행(dirty 해제)")
@@ -187,6 +197,17 @@ def auto_snapshot_portfolio_state(target_date: str | None = None,
 
         # ── 2) portfolio_etf 가격 + 위성 yfinance fallback ──
         prices, price_asof_map = _get_current_prices(con, target_date)
+        for raw_ticker, raw_value in (price_overrides or {}).items():
+            ticker = str(raw_ticker or "").strip().upper()
+            try:
+                override_price, override_asof = raw_value
+                override_price = float(override_price)
+            except (TypeError, ValueError):
+                continue
+            if ticker and override_price > 0:
+                prices[ticker] = override_price
+                price_asof_map[ticker] = (
+                    str(override_asof)[:10] if override_asof else target_date)
         port_tickers_set = {p["ticker"] for p in PORTFOLIO_TICKERS}
         target_map = {p["ticker"]: p["weight"] * 100 for p in PORTFOLIO_TICKERS}
 
@@ -197,7 +218,7 @@ def auto_snapshot_portfolio_state(target_date: str | None = None,
         #      MAX(date) 폴백이 위성 전일가를 현재가로 잘못 채워도, 항상 그날
         #      yfinance 로 새로 받아 덮어쓴다 (daily_ret 0 고정 버그 방지).
         for t, _, _ in held:
-            if t not in port_tickers_set:
+            if t not in port_tickers_set and allow_network:
                 yp, yp_asof = _get_yfinance_price(t)
                 if yp is not None:
                     prices[t] = yp
@@ -253,7 +274,7 @@ def auto_snapshot_portfolio_state(target_date: str | None = None,
             record_snapshot_attempt(target_date, "partial",
                                     missing_tickers=[t for t, _, _ in held],
                                     error="총 평가금액 0 — 가격 전량 미확보",
-                                    source="collect_all")
+                                    source=source)
             if verbose:
                 print(f"  ⚠️ 총 평가금액 0 — 가격 전량 미확보 → partial(기존 스냅샷 보존)")
             return {"saved": 0, "status": "partial", "tickers": [],
@@ -313,7 +334,7 @@ def auto_snapshot_portfolio_state(target_date: str | None = None,
         # 발행하지 않고 시도만 기록 (record_snapshot_attempt).
         from database import record_snapshot_attempt
         record_snapshot_attempt(target_date, "partial",
-                                missing_tickers=missing, source="collect_all")
+                                missing_tickers=missing, source=source)
         saved = 0
         status = "partial"
         if verbose:
@@ -323,7 +344,7 @@ def auto_snapshot_portfolio_state(target_date: str | None = None,
         # E-2: CAS(expected_revision=rev0) — 계산 중 거래 변경 시 발행 거부(partial).
         from database import publish_portfolio_snapshot
         pub = publish_portfolio_snapshot(target_date, rows, holding_rows,
-                                          source="collect_all",
+                                          source=source,
                                           source_revision=rev0, price_asof=min_asof,
                                           expected_revision=rev0)
         saved = pub.get("row_count", 0)
@@ -346,6 +367,62 @@ def auto_snapshot_portfolio_state(target_date: str | None = None,
         "tickers": [r["ticker"] for r in rows],
         "total_value_usd": round(total_value, 2),
         "n_satellite": n_sat,
+    }
+
+
+def refresh_portfolio_after_ledger_change(
+    changed_date: str | None = None,
+    *,
+    executed_prices: Mapping[str, tuple[float, str | None]] | None = None,
+) -> dict:
+    """명시적 거래·현금·보유 보정 뒤 현재 포트폴리오를 즉시 재발행한다.
+
+    거래 원장을 기준으로 수량을 처음부터 재생하고, 직전 권위 스냅샷의 검증된 가격과
+    이번 실제 체결가만 사용한다. 네트워크는 호출하지 않는다. 계산 중 다른 거래가
+    들어오면 ``trades_revision`` CAS가 발행을 거부해 오래된 결과가 dirty를 지우지
+    못한다. 파생 스냅샷 재발행이 실패해도 원 거래는 보존되며 다음 정기 수집이 복구한다.
+    """
+    from database import load_authoritative_portfolio_snapshot
+
+    auth = load_authoritative_portfolio_snapshot()
+    candidates = [date.today().isoformat()]
+    if auth.get("date"):
+        candidates.append(str(auth["date"])[:10])
+    if changed_date:
+        candidates.append(str(changed_date)[:10])
+    target_date = max(candidates)
+
+    price_seeds: dict[str, tuple[float, str | None]] = {}
+    prior_asof = auth.get("price_asof") or auth.get("date")
+    for row in auth.get("daily_rows") or []:
+        ticker = str(row.get("ticker") or "").strip().upper()
+        price = finite_or_none(row.get("current_price"))
+        if ticker and price is not None and price > 0:
+            price_seeds[ticker] = (float(price), str(prior_asof)[:10])
+
+    for raw_ticker, raw_value in (executed_prices or {}).items():
+        ticker = str(raw_ticker or "").strip().upper()
+        try:
+            trade_price, trade_asof = raw_value
+            trade_price = float(trade_price)
+        except (TypeError, ValueError):
+            continue
+        if ticker and trade_price > 0:
+            price_seeds[ticker] = (
+                trade_price, str(trade_asof or changed_date or target_date)[:10])
+
+    result = auto_snapshot_portfolio_state(
+        target_date,
+        verbose=False,
+        allow_network=False,
+        price_overrides=price_seeds,
+        source="trade_ledger_sync",
+    )
+    return {
+        **result,
+        "trigger_date": str(changed_date or "")[:10] or None,
+        "network_used": False,
+        "price_seed_count": len(price_seeds),
     }
 
 

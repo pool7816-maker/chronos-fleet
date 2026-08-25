@@ -38,6 +38,7 @@ from config import (
     ADAPTIVE_GROWTH_POLICY, PORTFOLIO_TICKERS, TAX_RATE, TAX_DEDUCTION,
 )
 from analyzers.cash_accounting import build_live_cash_accounting_view
+from analyzers.portfolio_state import refresh_portfolio_after_ledger_change
 from analyzers.user_constraints import (
     estimate_commission_usd,
     load_effective_user_constraints,
@@ -139,9 +140,38 @@ def _notify(msg: str, icon: str = "✅") -> None:
     """다음 rerun 후 화면에 토스트를 표시하도록 예약한다."""
     st.session_state["_pending_toast"] = {"msg": msg, "icon": icon}
 
+
+def _sync_portfolio_after_ledger_change(
+    changed_date,
+    *,
+    executed_prices: dict[str, tuple[float, str | None]] | None = None,
+) -> dict:
+    """명시적 원장 변경 뒤 네트워크 없이 권위 보유를 즉시 다시 계산한다."""
+    try:
+        result = refresh_portfolio_after_ledger_change(
+            changed_date.isoformat()
+            if hasattr(changed_date, "isoformat")
+            else str(changed_date),
+            executed_prices=executed_prices,
+        )
+    except Exception as exc:
+        # 원 거래는 이미 원자 저장됐다. 파생 화면 갱신 실패를 거래 저장 실패로
+        # 오인시키지 않고 dirty 상태와 다음 정기 수집의 복구 경로를 그대로 둔다.
+        result = {"status": "failed", "error": str(exc)}
+    finally:
+        st.cache_data.clear()
+    if result.get("status") != "complete":
+        st.session_state["_pending_portfolio_sync_warning"] = (
+            "거래 원장은 저장됐지만 포트폴리오 즉시 반영은 완료되지 않았습니다. "
+            f"상태: {result.get('status') or 'failed'} · 다음 정기 수집에서 다시 맞춥니다."
+        )
+    return result
+
 if "_pending_toast" in st.session_state:
     _t = st.session_state.pop("_pending_toast")
     st.toast(_t["msg"], icon=_t["icon"])
+if "_pending_portfolio_sync_warning" in st.session_state:
+    st.warning(st.session_state.pop("_pending_portfolio_sync_warning"))
 
 
 # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -335,6 +365,16 @@ if is_tab1:
                 finally:
                     con.close()
 
+                _portfolio_sync = _sync_portfolio_after_ledger_change(
+                    trade_date,
+                    executed_prices={final_ticker: (price_usd, trade_date.isoformat())},
+                )
+                _sync_suffix = (
+                    " · 포트폴리오 즉시 반영"
+                    if _portfolio_sync.get("status") == "complete"
+                    else " · 포트폴리오 반영 대기"
+                )
+
                 if prefill:
                     gear_memo = prefill.get("gear_memo", memo)
                     save_action_log(
@@ -344,9 +384,13 @@ if is_tab1:
                         memo=gear_memo
                     )
                     st.session_state.pop("trade_prefill", None)
-                    _notify(f"✅ 저장 완료 + 기어 업데이트: {action} {final_ticker} {quantity}주 @ ${price_usd}", icon="✅")
+                    _notify(
+                        f"✅ 저장 완료 + 기어 업데이트: {action} {final_ticker} "
+                        f"{quantity}주 @ ${price_usd}{_sync_suffix}", icon="✅")
                 else:
-                    _notify(f"✅ 저장 완료: {action} {final_ticker} {quantity}주 @ ${price_usd} ({trade_date})", icon="✅")
+                    _notify(
+                        f"✅ 저장 완료: {action} {final_ticker} {quantity}주 "
+                        f"@ ${price_usd} ({trade_date}){_sync_suffix}", icon="✅")
                 st.rerun()
 
     st.markdown("---")
@@ -486,10 +530,19 @@ if is_tab1:
                     st.stop()
                 finally:
                     con.close()
+                _portfolio_sync = _sync_portfolio_after_ledger_change(
+                    sat_date,
+                    executed_prices={sat_clean_ticker: (sat_price, sat_date.isoformat())},
+                )
+                _sync_suffix = (
+                    " · 포트폴리오 즉시 반영"
+                    if _portfolio_sync.get("status") == "complete"
+                    else " · 포트폴리오 반영 대기"
+                )
                 suffix = "" if sat_group.strip() else " · 테마 미분류 확인 필요"
                 _notify(
                     f"✅ 위성 매매 저장: {sat_action} {sat_ticker} {sat_quantity}주 "
-                    f"@ ${sat_price}{suffix}", icon="✅")
+                    f"@ ${sat_price}{suffix}{_sync_suffix}", icon="✅")
                 st.rerun()
 
     with st.expander("🏷️ 위성 집중그룹·외부 평가 참조 관리"):
@@ -631,7 +684,15 @@ if is_tab1:
                 mark_portfolio_snapshot_dirty(con=con)
                 con.commit()
                 con.close()
-                _notify(f"✅ 현금 기록 완료: {cash_type} {krw_val:,.0f}원", icon="✅")
+                _portfolio_sync = _sync_portfolio_after_ledger_change(cash_date)
+                _sync_suffix = (
+                    " · 포트폴리오 즉시 반영"
+                    if _portfolio_sync.get("status") == "complete"
+                    else " · 포트폴리오 반영 대기"
+                )
+                _notify(
+                    f"✅ 현금 기록 완료: {cash_type} {krw_val:,.0f}원{_sync_suffix}",
+                    icon="✅")
                 st.rerun()
 
     render_cash_reconciliation_panel(
@@ -693,7 +754,15 @@ if is_tab1:
                              source="manual_broker", note=cp_note)
                 if ok:
                     mark_portfolio_snapshot_dirty()   # 세금/추정 재계산 트리거
-                    _notify(f"✅ 기준점 저장: {cp_ticker.upper()} {cp_date}", icon="✅")
+                    _portfolio_sync = _sync_portfolio_after_ledger_change(cp_date)
+                    _sync_suffix = (
+                        " · 포트폴리오 즉시 반영"
+                        if _portfolio_sync.get("status") == "complete"
+                        else " · 포트폴리오 반영 대기"
+                    )
+                    _notify(
+                        f"✅ 기준점 저장: {cp_ticker.upper()} {cp_date}{_sync_suffix}",
+                        icon="✅")
                     st.rerun()
                 else:
                     st.error("저장 실패")
@@ -711,6 +780,7 @@ if is_tab1:
                 if _c2.button("🗑 삭제", key=f"cp_del_{_cp['ticker']}_{_cp['as_of_date']}"):
                     _del_cp(_cp["ticker"], _cp["as_of_date"])
                     mark_portfolio_snapshot_dirty()
+                    _sync_portfolio_after_ledger_change(_cp["as_of_date"])
                     st.rerun()
 
     st.markdown("---")
@@ -996,7 +1066,22 @@ if is_tab1:
 
                         # database.py의 update_trade 함수에 final_memo 전달
                         if update_trade(target_rowid, edit_date.isoformat(), edit_action, edit_ticker, edit_quantity, edit_price, edit_amount, final_memo):
-                            _notify(f"✅ ID {target_rowid} 수정 완료", icon="✅")
+                            _portfolio_sync = _sync_portfolio_after_ledger_change(
+                                edit_date,
+                                executed_prices=(
+                                    {}
+                                    if is_cash
+                                    else {str(edit_ticker).upper(): (
+                                        edit_price, edit_date.isoformat())}
+                                ),
+                            )
+                            _sync_suffix = (
+                                " · 포트폴리오 즉시 반영"
+                                if _portfolio_sync.get("status") == "complete"
+                                else " · 포트폴리오 반영 대기"
+                            )
+                            _notify(
+                                f"✅ ID {target_rowid} 수정 완료{_sync_suffix}", icon="✅")
                             st.rerun()
                         else:
                             st.error("수정에 실패했습니다.")
@@ -1014,7 +1099,15 @@ if is_tab1:
                         disabled=(not del_chk) or is_locked_cash,
                     ):
                         if delete_trade(target_rowid):
-                            _notify(f"🗑️ ID {target_rowid} 삭제 완료", icon="⚠️")
+                            _portfolio_sync = _sync_portfolio_after_ledger_change(
+                                str(target_data["date"]))
+                            _sync_suffix = (
+                                " · 포트폴리오 즉시 반영"
+                                if _portfolio_sync.get("status") == "complete"
+                                else " · 포트폴리오 반영 대기"
+                            )
+                            _notify(
+                                f"🗑️ ID {target_rowid} 삭제 완료{_sync_suffix}", icon="⚠️")
                             st.rerun()
                         else:
                             st.error("삭제에 실패했습니다.")

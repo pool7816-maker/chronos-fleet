@@ -84,3 +84,79 @@ def test_status_revision_changed(temp_db, monkeypatch):
 
     res = ps.auto_snapshot_portfolio_state(today, verbose=False)
     assert res["status"] == "trade_revision_changed"
+
+
+def test_ledger_change_immediately_republishes_holdings_without_double_apply(
+    temp_db, monkeypatch
+):
+    """매도 저장 뒤 전체 원장을 재생해 즉시 발행하며 재호출해도 중복 차감하지 않는다."""
+    monkeypatch.setattr(ps, "get_connection", db.get_connection)
+    today = date.today().isoformat()
+    _seed_trade(temp_db, today, "RSSB", "BUY", 100, 90.0)
+    _seed_trade(temp_db, today, "RSSY", "BUY", 50, 25.0)
+    with temp_db.conn() as c:
+        c.executemany(
+            "INSERT INTO portfolio_etf(date,ticker,price,price_asof) VALUES(?,?,?,?)",
+            [
+                (today, "RSSB", 100.0, today),
+                (today, "RSSY", 25.0, today),
+            ],
+        )
+    initial = ps.auto_snapshot_portfolio_state(today, verbose=False)
+    assert initial["status"] == "complete"
+
+    with temp_db.conn() as c:
+        c.execute(
+            "INSERT INTO trades(date,action,ticker,quantity,price) VALUES(?,?,?,?,?)",
+            (today, "SELL", "RSSB", 30, 101.0),
+        )
+        db.mark_portfolio_snapshot_dirty(con=c)
+    assert db.load_authoritative_portfolio_snapshot()["dirty"] is True
+
+    first = ps.refresh_portfolio_after_ledger_change(
+        today, executed_prices={"RSSB": (101.0, today)}
+    )
+    assert first["status"] == "complete"
+    assert first["network_used"] is False
+    authority = db.load_authoritative_portfolio_snapshot()
+    rssb = next(row for row in authority["daily_rows"] if row["ticker"] == "RSSB")
+    assert rssb["shares"] == 70
+    assert rssb["current_price"] == 101.0
+    assert authority["dirty"] is False
+
+    second = ps.refresh_portfolio_after_ledger_change(today)
+    assert second["status"] == "complete"
+    authority_again = db.load_authoritative_portfolio_snapshot()
+    rssb_again = next(
+        row for row in authority_again["daily_rows"] if row["ticker"] == "RSSB"
+    )
+    assert rssb_again["shares"] == 70
+
+
+def test_ledger_change_keeps_dirty_when_new_holding_has_no_price_evidence(
+    temp_db, monkeypatch
+):
+    """새 위성의 체결가도 기존 가격도 없으면 추측하지 않고 다음 수집을 기다린다."""
+    monkeypatch.setattr(ps, "get_connection", db.get_connection)
+    today = date.today().isoformat()
+    _seed_trade(temp_db, today, "QLD", "BUY", 10, 90.0)
+    with temp_db.conn() as c:
+        c.execute(
+            "INSERT INTO portfolio_etf(date,ticker,price,price_asof) VALUES(?,?,?,?)",
+            (today, "QLD", 95.0, today),
+        )
+    assert ps.auto_snapshot_portfolio_state(today, verbose=False)["status"] == "complete"
+
+    with temp_db.conn() as c:
+        c.execute(
+            "INSERT INTO trades(date,action,ticker,quantity,price) VALUES(?,?,?,?,?)",
+            (today, "BUY", "NEWX", 2, 50.0),
+        )
+        db.mark_portfolio_snapshot_dirty(con=c)
+
+    result = ps.refresh_portfolio_after_ledger_change(today)
+    assert result["status"] == "partial"
+    assert result["network_used"] is False
+    authority = db.load_authoritative_portfolio_snapshot()
+    assert authority["dirty"] is True
+    assert {row["ticker"] for row in authority["daily_rows"]} == {"QLD"}
