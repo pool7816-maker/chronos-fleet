@@ -1,16 +1,19 @@
-# 크로노스 함대 — 개발·운용 인수인계서 v2026.08.02
+# 크로노스 함대 — 개발·운용 인수인계서 현재 정본
 
-> 전면 재작성일: 2026-08-02 KST
+> 고정 배포 파일명: `chronos_handover_v2026.08.02.md` — 코드·동기화 경로의 호환성을
+> 위해 이름은 유지하고 제목과 본문을 현재 정본으로 갱신한다.
 >
-> 코드 기준: 2026-08-25 Phase 74 거래·포트폴리오 즉시 정합까지
+> 전면 재작성일: 2026-08-02 KST · 전체 정합 감사: 2026-08-25 KST
 >
-> 운영 데이터 기준: 2026-08-25 11:52 KST 공용 DB 읽기 전용 확인
+> 코드 기준: Phase 75 전 시스템 연결 감사까지 · Phase 76 인수인계 완전성 감사 반영
 >
-> 문서 성격: 상세 투자방법론과 실제 주문 권한·데이터·DB·운영 계약을 잇는 최상위 안내서
+> 운영 데이터 기준: 2026-08-25 14:00 KST 공용 DB 읽기 전용 확인
+>
+> 문서 성격: 상세 투자방법론과 실제 주문 권한·데이터·DB·AI·운영 계약을 잇는 최상위 안내서
 
 이 문서는 이전 인수인계서에 새 기록을 덧붙인 개정판이 아니다. 2026-07-19판
 5,689줄 전체의 제목·본문·코드 덤프·완료 기록을 다시 분류하고, 현재 코드와
-공용 DB 및 Phase 31~44 설계서를 대조해 새 전략 중심으로 다시 쓴 문서다.
+공용 DB 및 Phase 31~75 설계서를 대조해 새 전략 중심으로 다시 쓴 문서다.
 
 과거 세부 이력은 Git과 `docs/PHASE*.md`에 보존한다. 이 문서에는 지금도 유효한
 계약, 현재와 목적지의 차이, 안전하게 목적지로 이동하는 방법만 남긴다.
@@ -87,10 +90,53 @@
   사용하고 네트워크는 호출하지 않는다. 증거 부족이면 거래는 보존하고 반영 대기와
   다음 수집 복구를 명시한다. 수집 일부 저하는 원시 JSON 대신 한글 원천 목록으로
   표시하며 다음 성공 수집에서 자동 해제한다.
+- Phase 75에서 활성 12개 화면의 입력→DB→포트폴리오→정책/M1→ASK 연결을 전수
+  감사했다. 원본 commit 성공과 파생 갱신 성공을 분리하고, 파생 실패는 `partial` 또는
+  `BLOCKED_POLICY_ACCOUNTING`으로 드러낸다. 배당·위성 분류·비용·위험헌법까지 실제
+  소비처에 연결하며 이전 성공값으로 정상인 척하지 않는다.
 - Phase 56에서 같은 QLD 매도의 CTA·QQQM 목적지를 동일 동결 입력으로 동시에
   계산하고 하나의 comparison plan/hash로 봉인한다. 대안별 수량·비용·잔여현금·
   정렬과 로컬 차이만 비교하며 한쪽이 stale이면 전부 보류한다. 모든 주문형 MCP
   답변에는 `hash_verified=true`를 포함한 검증 전문을 표시한다.
+
+### 0.4 새 창 재개 카드
+
+이 절만 먼저 읽으면 새 Codex 창에서 작업 위치와 권한을 잘못 잡지 않을 수 있다.
+
+| 항목 | 현재 정본 |
+|---|---|
+| 개발 저장소 | `D:\chronos-fleet`의 Git 추적 `master` |
+| 기능 작업 위치 | `D:\chronos-fleet\.worktrees\codex-*` 또는 별도 `codex/*` worktree |
+| 네이티브 상담 프로젝트 | `D:\chronos-advisor` — 읽기 전용 Chronos MCP 전용 |
+| 운영 DB | `G:\내 드라이브\chronos-fleet-db\chronos.db` |
+| 상세 전략 | `docs/INVESTMENT_METHODOLOGY_ADAPTIVE_GROWTH_V2.md` |
+| 다음 작업 | `docs/TODO_NEXT.md` |
+| 현재 판단 권위 | `adaptive_growth_v2 / M1_POLICY_TRANSITION_LIVE / MANUAL_GATED` |
+| 자동 주문 | OFF |
+
+새 창의 첫 순서는 다음과 같다.
+
+```bat
+cd D:\chronos-fleet
+venv\Scripts\python.exe -X utf8 handover_sync.py --check
+git status
+git branch --show-current
+set CHRONOS_DB_PATH=G:\내 드라이브\chronos-fleet-db\chronos.db
+venv\Scripts\python.exe -X utf8 health_check.py
+```
+
+PowerShell에서는 `set` 대신
+`$env:CHRONOS_DB_PATH='G:\내 드라이브\chronos-fleet-db\chronos.db'`를 사용한다.
+DB 자동 탐색이 실패해도 이 정확한 파일이 실제로 존재하면 경로를 명시해 다시 검사한다.
+경로를 명시해도 파일이 없으면 Google Drive 연결 문제이므로 로컬 DB로 폴백하지 않는다.
+
+2026-08-25 감사 시작 시 로컬 `master`는 실제 `origin/master`와 Drive 미러보다 앞서
+있었다. 이 문서 갱신 작업에는 원격 push 승인이 포함되지 않았으므로 새 창은 반드시
+`handover_sync.py --check` 결과로 현재 드리프트를 다시 확인한다. GitHub push 성공 전
+Drive 미러를 먼저 덮어쓰거나 Drive 문서를 저장소로 역복사하지 않는다.
+
+시장·보유·현금·실행 수치는 동적이다. §15의 값은 감사 재현용 스냅샷이며 실제 매매에는
+현재 전황 또는 새 DecisionPacket과 canonical plan만 사용한다.
 
 ---
 
@@ -680,12 +726,14 @@ adaptive는 M1에서 이미 생산 판단 권한을 가진다. 다음이 모두 
 
 ### 10.3 schema migration
 
-현재 공용 DB는 migration 4/4다.
+현재 공용 DB는 migration 6/6이다.
 
 1. current schema 채택
 2. 수집 lease
 3. data lineage와 collection run/stage
 4. adaptive 정책 스냅샷과 migration 상태
+5. 위성 자산 집중그룹·위험 노출 메타데이터와 변경 이력
+6. adaptive 생산 전환 mode와 보관 정책 권한 분리
 
 앱과 수집 런타임은 schema를 자동 변경하지 않는다.
 
@@ -707,7 +755,7 @@ venv\Scripts\python.exe -X utf8 health_check.py
 | 포트폴리오·거래 | `trades`, `portfolio_holdings`, `portfolio_snapshot_meta`, `portfolio_daily_state` |
 | 판정·행동 | `regime_log`, `action_log`, `hysteresis_state`, `scenario_log`, `early_warning_log` |
 | 관찰·연구 | `shadow_portfolio_state`, `shadow_cashflow_log`, `rule_attribution`, `smart_split_log` |
-| 전략 전환 | `strategy_policy_snapshot`, `strategy_migration_state` |
+| 전략 전환·위성 분류 | `strategy_policy_snapshot`, `strategy_migration_state`, `satellite_asset_metadata`, `satellite_asset_metadata_history` |
 | 운영 | `schema_migrations`, `collect_lease`, `collection_run`, `collection_stage` |
 
 옛 문서에 있던 `trade_journal`, `broadcast_log`, `review_settlement`,
@@ -786,7 +834,9 @@ venv\Scripts\python.exe -X utf8 health_check.py
 ### 12.1 모델 정본
 
 `ai_models.py`가 모델 ID, 공급자, 표시 이름의 단일 레지스트리다. 현재 기본
-Claude 정밀 모델은 공식 API ID `claude-opus-5`다. OpenAI, Anthropic, Gemini
+Claude 정밀 모델은 공식 API ID `claude-opus-5`다. 크로노스 어드바이저의 프로젝트
+기본값은 `gpt-5.6-sol`·추론 `high`이고, 사용자가 클라이언트에서 다른 모델을 직접
+고르면 실제 선택값이 우선하므로 답변 표시값을 확인한다. OpenAI, Anthropic, Gemini
 키는 공용 DB 폴더의 `secrets.json`에서 읽는다.
 
 모델 이름을 화면별로 따로 하드코딩하지 않는다.
@@ -805,19 +855,44 @@ Claude 정밀 모델은 공식 API ID `claude-opus-5`다. OpenAI, Anthropic, Gem
 재생성한다. 대화 다중 턴 이력은 유지하되 오래된 시스템 컨텍스트를 답변 권위로
 재사용하지 않는다.
 
-모든 Codex 질문은 검증된 `ProviderDecisionBrief v1`, 최신 방법론 다이제스트와
-최근 대화 최대 4개만 사용한다. 전체 DecisionPacket은 로컬 정본으로 남기고 원시
-일지·전체 거래내역·전체 임계표·대형 전술 catalog·중복 시스템/실행 문맥은 제외한다.
-주문·적립·다중 매매는 기본적으로 로컬 계산으로 완결한다. 사용자가 `Codex 심층 해설`
-을 켠 경우에만 한 번 호출하며, TIMEOUT·형식 변화·금지 활동은 동일 조건으로 자동
-재시도하지 않는다. 최근 실패는 같은 응답 계약에 대해 30분 회로 차단으로 표시하고
-CLI 로그인 READY와 실제 응답 성공을 구분한다. 유료 API로 자동 전환하지 않는다.
+앱의 AI 상담은 검증된 `ProviderDecisionBrief v1`, 최신 방법론 다이제스트와 최근
+대화 최대 4개만 선택 전송한다. 전체 DecisionPacket은 로컬 정본으로 남기고 주문·적립·
+다중 매매는 로컬 계산으로 완결한다. 사용자가 `Codex 심층 해설`을 켠 경우에만 한 번
+호출하며 TIMEOUT·형식 변화·금지 활동을 같은 조건으로 자동 재시도하지 않는다. 최근
+실패는 같은 응답 계약에 대해 30분 회로 차단으로 표시하고 CLI 로그인 READY와 실제
+응답 성공을 구분한다. 유료 API로 자동 전환하지 않는다.
+
+네이티브 `D:\chronos-advisor` 프로젝트는 질문마다
+`chronos_get_advisor_context`를 먼저 호출해 DecisionPacket·ContextEnvelope와 동결
+`decision_session_id`를 만든다. 기본 일지 프로필은 주간3·월간2·분기1을 선택하되
+최신 각 1개를 먼저 보존한다. 예산이 좁으면 `REDUCED`·`TRUNCATED`·
+`METADATA_ONLY`로 낮추고 계산은 계속한다. 사용자가 “일지가 길어도 계산 계속”을
+반복할 필요가 없다. 전송 한도에 가까우면 `TRANSPORT_COMPACT`, 극단적 크기면
+`SESSION_BOOTSTRAP`으로 같은 세션을 먼저 보존한다.
 
 `AdvisorResponse v3`에서 AI는 정성 설명·packet ID·근거 식별자·불확실성만 반환한다.
 수량·비용·비중·세금 등 결정론 수치는 로컬 렌더러만 출력하며 AI가 숫자 주문 주장을
 재서술하거나 packet ID가 다르면 응답을 폐기한다.
 
 외부 웹 자료는 시스템 정본과 분리해 출처를 달고, 룰을 자동 덮어쓰지 않는다.
+
+### 12.3 크로노스 어드바이저의 읽기 전용 도구 11개
+
+1. `chronos_get_advisor_context`
+2. `chronos_get_current_status`
+3. `chronos_get_strategy_authority`
+4. `chronos_get_decision_packet`
+5. `chronos_get_tactics`
+6. `chronos_plan_order`
+7. `chronos_plan_contribution`
+8. `chronos_plan_paired_rebalance`
+9. `chronos_plan_m1_transition`
+10. `chronos_plan_deep_buy_scenario`
+11. `chronos_explain_evidence`
+
+임의 SQL·파일 경로·수집·migration·DB 쓰기·실주문 도구는 없다. M1 질문은 9번,
+짝매도 대안 비교는 8번의 단일 comparison plan, 딥바이는 10번만 수량 권위로 쓴다.
+모든 수량 답변은 같은 session의 `plan_id/hash`와 `hash_verified=true`가 있어야 한다.
 
 ---
 
@@ -851,6 +926,14 @@ venv\Scripts\python.exe -X utf8 health_check.py
 
 FAIL부터 해결한다. WARN은 원인과 소비처 영향을 확인한다. 공식 발표주기가 긴
 월간·분기 지표를 단순 “일수 오래됨”으로 오판하지 않는다.
+
+새 터미널·격리 환경에서 Drive 자동 탐색이 되지 않으면 먼저 다음처럼 정식 DB를
+명시한다. 이 경로 없이 나온 “DB 없음” 결과를 운영 DB 장애로 확정하지 않는다.
+
+```powershell
+$env:CHRONOS_DB_PATH='G:\내 드라이브\chronos-fleet-db\chronos.db'
+venv\Scripts\python.exe -X utf8 health_check.py
+```
 
 수집 일부 저하의 원천 목록이 보이더라도 최신 예약 수집이 정상으로 끝났다면 경고는
 자동으로 사라진다. 같은 원천이 반복 누락되지 않는 한 사용자가 앱을 켤 때마다
@@ -902,9 +985,10 @@ git diff --check
 UI 변경은 핵심 페이지 실제 DB 렌더와 페이지 로드 무쓰기·무네트워크 계약도
 확인한다.
 
-현재 Phase 67 기준 Python **279개 compile**과 비-live 회귀
-**1,165 passed / 17 deselected**를 통과했다. 과거 Phase별 수치는 아래 이력 재현용이며
-현재 검증 기준선으로 사용하지 않는다.
+현재 Phase 76 기준 Python **283개 compile**과 비-live 회귀
+**1,202 passed / 17 deselected** 및 `git diff --check`를 통과했다. 세부 감사 결과는
+`docs/PHASE76_HANDOVER_COMPLETENESS_AUDIT.md`에 기록했다. 과거 Phase별 수치는 아래
+이력 재현용이며 현재 검증 기준선으로 사용하지 않는다.
 
 ### 14.3 3자 동기화
 
@@ -932,101 +1016,78 @@ Drive 파일을 검증된 임시 파일로 원자 교체한다. Drive를 저장�
 
 ---
 
-## 15. 2026-08-02 실제 스냅샷
+## 15. 2026-08-25 실제 검증 스냅샷
 
-> 이 절은 영구 방법론이 아니라 2026-08-02 14:02 KST의 관찰값이다.
+> 이 절은 영구 방법론이나 주문서가 아니라 2026-08-25 14:00 KST 공용 DB의 읽기
+> 전용 재현값이다. 다음 수집·거래·현금 사건 뒤에는 최신 패킷으로 다시 계산한다.
 
-### 15.1 시장
+### 15.1 시장·권한
 
 | 항목 | 값 |
 |---|---|
 | 시장 상태 | Green |
 | 경제 4분면 | Q1 — 인플레 호황(Reflation) |
-| 성장축 | +1.395 |
-| 인플레이션축 | +1.306 |
-| VIX | 15.99, 순항 |
-| QQQ MDD | -7.69% |
-| Layer 0 | 1/4, 비활성 |
-| 기어 | standby |
+| VIX | 15.85 |
+| Layer 0 / Layer 1 | 0 / 0, 평시 |
 | Crisis Type | 평시 |
 | 활성 전술 | 없음 |
+| 생산 판단 | `adaptive_growth_v2`, `PRODUCTION_TRANSITION` |
+| 전환 단계 | `M1_POLICY_TRANSITION_LIVE` |
+| 실행 방식 | `MANUAL_GATED`, 자동 주문 OFF |
+| 실행 데이터 게이트 | `READY` |
 
-### 15.2 후보 구조 관찰
+### 15.2 권위 포트폴리오와 v2 밴드
 
-2026-08-02의 v1 비중 표는 v2 목적지의 현재 구조를 설명하지 못하므로 주문·전환
-입력에서 제외했다. 현재 구조는 포트폴리오 화면 또는 최신 DecisionPacket의
-영구 코어, QLD, `QQQM+위성`, CASH_EQUIV를 동일 총자산 분모로 사용한다. 후보
-주문 권한이 꺼져 있으므로 밴드 이탈은 자동 매수·매도 명령이 아니다.
+총자산은 **$62,326.08**, 기준일은 2026-08-25다.
 
-### 15.3 전환 준비
+| 자산·버킷 | 현재 | v2 목표 | 상태 |
+|---|---:|---:|---|
+| RSSB | 13.53% | 10% | Soft Max 초과, 신규매수 중지·자연 희석 |
+| EDV | 6.86% | 7% | 정상 밴드 |
+| GDE | 8.75% | 8% | 정상 밴드 |
+| AVUV | 8.88% | 8% | 정상 밴드 |
+| KMLM | 8.12% | 6% | Soft Max 초과, 신규매수 중지·자연 희석 |
+| CTA | 8.37% | 5% | Hard Cap 8% 초과, 현재 지속성·초과폭 관문 전 관찰 |
+| RSSY | 11.03% | 6% | Hard Cap 9% 초과, 즉시 축소 검토 우선 |
+| QLD | 26.74% | 29% | Green 정상 밴드 |
+| QQQM+위성 | 4.64% | 11% | Hard Floor 5% 미달, 전환 floor 8% 복원 과제 |
+| CASH_EQUIV | 3.08% · $1,919.75 | 10% | Soft Min 8% 미달, 복원 과제 |
 
-구조 검토 기준:
+위성 4.64%는 ISRG 1.80%, GOOGL 1.26%, CRWD 0.92%, NVDA 0.67%이며 모두 개별
+2% 이내다. 집중그룹 증거는 `AVAILABLE`, 미분류 0, 동일 집중그룹 4% 위반 0이다.
+QQQM은 0%이므로 통합 버킷 전부가 현재 위성이다.
 
-- CTA ≤ 목적지 Hard Cap 8% (목표 5%, Hard Floor 0%)
-- QQQM+위성 ≥ Green 전환 floor 8%
+### 15.3 현금·전환 판단
 
-현금 원장 회계와 주문용 결제가능액을 분리한다. 구조 검토는 원장과 회계 분모가
-정상이면 가능하다. 주문에서 기존 결제현금을 선택할 때만 마지막 사용자 확인,
-이후 현금 사건, 5영업일 시효를 적용한다.
+현금 원장과 CASH_EQUIV 회계는 $1,919.75로 포트폴리오 방향 계산에 사용할 수 있다.
+다만 마지막 브로커 확인 2026-08-24 뒤 2026-08-25 매매 현금 사건이 생겨 주문용
+증거는 `CASH_EVENT_AFTER_RECONCILIATION`, `human_confirmed=false`,
+`settlement_ready=false`다. 기존 결제현금을 실제 M1 재원으로 쓸 때만 브로커의 USD·
+KRW·결제가능 USD를 한 번 다시 확인한다. 새 가격 스냅샷마다 반복 입력하지 않는다.
 
-M0 `STRUCTURE_GAP_DRAFT` 방향:
+현재 구조 우선순위는 다음과 같다.
 
-- CTA가 Soft Max 7%를 넘으면 목표 5% 축소 검토
-- QQQM+위성 통합 버킷을 Green 전환 floor 8% 이상으로 검토 확보
-- 현재 비중·목표 차이·매도재원·미충족 구조 갭은 최신 패킷에서 재계산
-- 후보 주문은 사용자 승인 전 0개
+1. RSSY Hard Cap 초과의 2회 분할 축소 검토 — 첫 분할 검토 재원 $1,099.25.
+2. QQQM+위성 통합 버킷을 Green 전환 floor 8% 이상으로 복원 검토.
+3. CASH_EQUIV를 Green Soft Min 8%, 장기 목표 10% 방향으로 복원.
+4. CTA Hard Cap 초과, RSSB·KMLM Soft Max 초과는 신규매수 중지·자연 희석 관찰.
 
-이는 정수 수량이나 의무 신규 입금액을 뜻하는 주문서가 아니다. 정확한 M1 주문안은
-canonical `M1_TRANSITION` 계산기에서 자금 출처와 기존 결제현금 사용 여부를 선택해
-만들며 사용자 승인 전에는 실행하지 않는다.
+이 금액과 순서는 방향성 구조 초안이다. 실제 수량·수수료·세금·사후현금은 최신
+`M1_TRANSITION` plan에서 자금 출처와 결제현금 사용 여부를 선택해 다시 계산한다.
 
-### 15.4 시스템 건강
+### 15.4 시스템·어드바이저 건강
 
-- DB `PRAGMA quick_check`: ok
-- schema migration 4/4
-- 최근 수집: 2026-08-02 14:02, status ok, missing 0, fallback 0
-- 지정 기록자 일치, 활성 lease 없음
-- 백업 60개 존재
-- FAIL 0
-- 2026-08-09 `venv`를 Python 3.14.3으로 재구성하고 Streamlit health 200 및
-  Streamlit 1.55.0·Pandas 2.3.3·NumPy 2.4.4 import를 확인했다. 삭제된 Python
-  3.13을 가리키던 구환경은 `venv-py313-broken-20260809`로 보존한다.
-- Phase 47-D1 기준 Python 235개 compile과 비실 API 전체 987개가 통과했고 17개
-  `live_api` 테스트는 기본 suite에서 제외됐다. 저장된 ChatGPT 로그인은 공식 Codex
-  CLI에서 확인했으며 동일한 ephemeral/read-only/schema 옵션의 실제 구조화 호출도
-  성공했다.
-  ASK·패킷·라우터·응답 가드·전체 페이지 무쓰기 핵심 회귀 42개도 별도 통과했다.
-  정식 Drive DB를 지정한 실데이터 패킷과 Streamlit health 200도 확인했다.
-  Python 3.14에서 pytest가 결과 출력 뒤 종료를 지연하는
-  현상은 테스트 러너 정비 항목이며 앱 런타임에는 영향이 없다.
-- Phase 50 기준 전체 Python compile과 비실 API 1,057개가 통과했고 17개
-  `live_api` 테스트는 제외했다. 다중 매매·축약 프로필·TIMEOUT 재시도·FIFO
-  가상세금·감사 메타데이터 집중 회귀 62개도 통과했다. 실제 공급자 호출·과금·DB
-  쓰기는 하지 않았다.
-- Phase 51 기준 Python 258개 compile, 집중 회귀 47개, 비실 API 전체 1,061개가
-  통과했고 `live_api` 17개는 제외했다. 주문형 로컬 완결, 최소 공급자 투영,
-  추론·timeout 분리, payload 감사, 세금·비용·기준일 표현을 검증했다. 실제 공급자
-  호출·과금·DB 쓰기는 하지 않았다.
-- Phase 52는 자동 수집 런타임 원장, 과거 성공 은폐 방지, ASK 단일 호출·회로 차단,
-  정성 설명 v3와 숫자 주장 거부를 추가했다. Python 262개 compile과 비실 API
-  1,074개가 통과했고 `live_api` 17개는 제외했다. 실제 공급자 호출·과금·운영 DB
-  쓰기는 하지 않았다.
-- Phase 53은 판정·수집·시장·포트폴리오·종목가격·현금·정책 기준일을 분리하고,
-  XNYS 신선도 게이트·ASK/MCP 11개 도구·짝매도/M1/딥바이 공통 계산·plan ID·
-  세금/평단 발언 제한을 추가했다. Python 265개 compile과 비실 API 1,081개가
-  통과했고 `live_api` 17개는 제외했다. 이후 health 외부조회 정체 회귀를 추가해
-  최종 비실 API 1,082개가 통과했다. 공용 DB는 읽기 전용으로 QQQM 0주 가격
-  보완과 M1 부족액 계산만 검증했으며 공급자 호출·과금·운영 DB 쓰기는 하지 않았다.
-
-관찰 WARN:
-
-- 실질 GDP 나우캐스트 원천 지연/중단 의심 — 성장 점수 입력 여부와 대체 검토
-- RSSB 1년 SPY 상관 +0.961 — 단기 3개월은 정상, 관찰 우선
-- KMLM 1년 SPY 상관 +0.750 — 단기 3개월은 음(-0.25), 관찰 우선
-- adaptive 구조·M1 현금 관문 미충족
-- `logs/quarantine/check_move.py` 정리 검토
-
-WARN만으로 자동 매도하거나 전략을 바꾸지 않는다.
+- DB `PRAGMA quick_check`: ok, schema migration **6/6**, 지정 기록자 일치, lease 없음.
+- 최근 수집: 2026-08-25 11:52:54, `ok`, missing 0, fallback 0, 단계 전부 ok.
+- 백업 60개, FAIL 0. 전체 health는 **OK 113 / WARN 4 / FAIL 0**.
+- WARN은 RSSB·KMLM 장기 상관 관찰, 구조 준비 미충족, 격리 진단 파일 정리다.
+  WARN만으로 자동 매도하거나 전략을 바꾸지 않는다.
+- 채권 방어 연구 입력 정상: 명목 beta 90일 +0.282, 완료분기 3년 +0.104.
+- MCP stdio live: `chronos-readonly` v1.11.0, 읽기 전용 도구 11개, packet/session 결속
+  정상, 생산 `adaptive_growth_v2`, 단계 `M1_POLICY_TRANSITION_LIVE`.
+- live 점검의 balanced 일지는 예산에 따라 최신 주·월·분기 각 1개가
+  `TRUNCATED`였지만 DecisionPacket·동결 세션·계산 권위는 유지됐다. 이는 정상 축약이며
+  사용자가 계산 계속 문구를 붙일 필요가 없다.
 
 ---
 
@@ -1034,8 +1095,10 @@ WARN만으로 자동 매도하거나 전략을 바꾸지 않는다.
 
 ### 16.1 우선순위
 
-1. 브로커 잔고 불일치 또는 기존 현금 주문 사용 때만 잔고 확인
-2. 구조 갭 초안을 보고 M1 계산기의 자금 출처와 사용자 승인 여부 결정
+1. 2026-08-25 현금 사건 뒤의 기존 결제현금을 실제 주문 재원으로 쓸 때만 브로커
+   잔고를 한 번 재확인. 기존 현금을 쓰지 않으면 즉시 입력 의무 없음
+2. 최신 M1 구조 갭을 보고 RSSY 우선 축소 검토, 성장 버킷·현금 복원, 자금 출처와
+   사용자 승인 여부 결정
 3. 스마트 적립 v2의 252영업일·12가상월 증거 축적
 4. 그림자 90관측·룰별 5에피소드 축적
 5. 월말 구조 준비 2회 연속과 최종 승격 검토
@@ -1059,7 +1122,8 @@ WARN만으로 자동 매도하거나 전략을 바꾸지 않는다.
 
 ### 16.3 선택 정비
 
-- 실질 GDP 나우캐스트의 활성 소비처 확인 후 원천 교체 또는 명시적 비활성
+- 실질 GDP 나우캐스트는 현재 cadence health가 정상이다. 활성 소비처와 장기 원천
+  적합성 검토는 선택 정비로 남기되 현재 오류나 수동 재수집 사유로 표시하지 않음
 - `logs/quarantine/check_move.py`를 정식 도구로 승격하거나 보존 이유 기록 후 정리
 - Claude/Gemini 웹검색 실제 호출 각 1회와 출처 각주 확인
 - 증권사 대조 전 세금 FIFO 레거시 예외를 생산 판단에 사용하지 않기
@@ -1079,10 +1143,11 @@ Claude는 네이티브 앱의 읽기 전용 Chronos 도구와 ASK 내 월정액 
 제공한다. 월정액 실패 시 유료 API로 자동 전환하지 않으며 API는 명시 과금 동의가
 있는 요청에서만 사용한다. Gemini 월정액은 공식 자동화 인증 지원 확인 전 비활성이다.
 
-새 전략 전환 권한은 공급자가 아니라 기존 Phase 40 관문이 계속 결정한다. 전환 전
-답변은 현재 실제 판단→목적지 방향→충돌/승인 순서를 지키고, `FULLY_LIVE` 승격 뒤
-다음 패킷부터 adaptive가 production 권한을 자동 획득한다. 어느 단계에서도 AI에 DB
-쓰기·정책 변경·주문 실행 권한을 주지 않는다.
+전략 권한은 공급자가 아니라 정책·전환 관문이 결정한다. `adaptive_growth_v2`는 이미
+`M1_POLICY_TRANSITION_LIVE`의 생산 판단 권한을 가진다. `FULLY_LIVE`는 이 판단 권한을
+새로 주는 단계가 아니라, 구조·모멘텀·집행·사용자 승인 뒤 자동 주문 권한을 별도로
+여는 단계다. 어느 단계에서도 설명 AI에 DB 쓰기·정책 변경·주문 실행 권한을 주지
+않는다. 즉 v2는 이미 M1 생산 판단이고, FULLY_LIVE는 자동 주문 승격이다.
 
 P47-A/B/C/D1/D2/D3/D4의 현재 생산 상태:
 
@@ -1220,6 +1285,9 @@ Claude Code 설치·구독 로그인이 준비됐을 때의 선택 adapter이며
 | 장문 ASK·복합 주문이 TIMEOUT 또는 구일지에 오염 | 주문형 로컬 완결, 압축 최신 문맥, 단일 호출·회로 차단 | 심층 해설은 사용자가 필요할 때만 켬 |
 | AI 도구가 운영 DB를 변경 | MCP read-only 주석 + 프로세스 강제 `query_only` | 클라이언트에는 쓰기·수집·주문 도구를 추가하지 않음 |
 | 일반 질문을 투자 질문으로 오해 | 전역 MCP 제거 + 전용 프로젝트 한정 기본 작동 + `크로노스 제외`/일반 질문 opt-out | 프로젝트 밖에는 MCP를 등록하지 않음 |
+| 입력은 저장됐지만 파생 화면이 예전 상태 | 공통 mutation sync와 즉시 원장 재생, 원본/파생 성공 분리 | `partial` 또는 `BLOCKED_POLICY_ACCOUNTING`이면 이전 수량 재사용 금지 |
+| 긴 첫 문맥을 DB 장애로 오해 | `TRANSPORT_COMPACT`·`SESSION_BOOTSTRAP`·`CHRONOS_OUTPUT_LIMIT` 분리 | 같은 session ID로 목적별 계산을 계속하고 질문 반복 금지 |
+| 격리 터미널에서 Drive DB 자동 탐색 실패 | 정확한 `CHRONOS_DB_PATH` 명시 후 재검사 | 명시 경로도 없으면 로컬 폴백 없이 Drive 연결 복구 |
 
 ---
 
@@ -1412,6 +1480,10 @@ Claude Code 설치·구독 로그인이 준비됐을 때의 선택 adapter이며
   ASK 보조 문맥 누락도 더는 숨기지 않는다. 내비게이션은 `APP_NAVIGATION` 단일
   정본에서 파생하고 구 대시보드·비교 화면은 활성 경로에서 제외했다. 상세는
   `docs/PHASE75_SYSTEM_CONNECTION_AUDIT.md`. 전략·밴드·DB schema·자동 주문 권한 변화 없음
+- Phase 76: 인수인계 전체 본문을 코드·공용 DB·Phase 31~75 정본과 재대조했다.
+  오래된 Phase 67 검증선·migration 4/4·8월 2일 스냅샷·과거 AI 권한 문장을 제거하고,
+  새 창 재개 카드·현재 6/6 DB·v2 포트폴리오·현금 증거·MCP 11개·Phase 75 연결 계약을
+  본문에 흡수했다. 상세는 `docs/PHASE76_HANDOVER_COMPLETENESS_AUDIT.md`
 
 ### 19.2 기반 안전 계열
 
@@ -1430,8 +1502,10 @@ Claude Code 설치·구독 로그인이 준비됐을 때의 선택 adapter이며
 - `docs/PHASE58_OPERATIONS_UI_READABILITY.md`
 - `docs/PHASE59_ADVISOR_TRANSITION_INTEGRITY.md`
 - `docs/PHASE61_BOND_STOCK_COMOVEMENT_DESIGN.md`
+- `docs/PHASE62_SATELLITE_BUCKET_V21.md`
 - `docs/PHASE63_SATELLITE_CLASSIFICATION_UI.md`
 - `docs/PHASE64_INPUT_CLASSIFICATION_GOVERNANCE.md`
+- `docs/PHASE65_CURRENT_AUTHORITY_CONSISTENCY.md`
 - `docs/PHASE66_DYNAMIC_POLICY_WIRING_AUDIT.md`
 - `docs/PHASE67_CASH_RECONCILIATION_EXECUTION_BOUNDARY.md`
 - `docs/PHASE38_ADAPTIVE_GROWTH_MIGRATION.md`
@@ -1459,9 +1533,12 @@ Claude Code 설치·구독 로그인이 준비됐을 때의 선택 adapter이며
 - `docs/PHASE69_ADVISOR_CONTEXT_INTEGRITY.md`
 - `docs/PHASE70_ADVISOR_DEFAULT_RESILIENCE.md`
 - `docs/PHASE71_MARKET_SESSION_FRESHNESS.md`
+- `docs/PHASE72_ADVISOR_PLAN_EVIDENCE.md`
+- `docs/PHASE73_ADVISOR_TRANSPORT_BUDGET.md`
 - `docs/PHASE74_TRADE_PORTFOLIO_IMMEDIATE_SYNC.md`
 - `docs/PHASE75_SYSTEM_CONNECTION_AUDIT.md`
-- `docs/HISTORY_INDEX.md` — 초기 기반부터 Phase 68까지 채택·기각·철회 색인
+- `docs/PHASE76_HANDOVER_COMPLETENESS_AUDIT.md`
+- `docs/HISTORY_INDEX.md` — 초기 기반부터 Phase 76까지 채택·기각·철회 색인
 - `docs/archive/HANDOVER_LEGACY_MANIFEST_v2026.07.19.md` — 구 전문 Git 복구 봉인
 
 ### 19.4 재개 체크리스트
@@ -1476,6 +1553,7 @@ Claude Code 설치·구독 로그인이 준비됐을 때의 선택 adapter이며
 6. `health_check.py`
 7. 전략·전술·ASK 작업이면 `docs/INVESTMENT_METHODOLOGY_ADAPTIVE_GROWTH_V2.md`
 8. 작업에 필요한 Phase 설계서
+9. 어드바이저 작업이면 `check_chronos_mcp.py --live`와 전용 프로젝트 scope 확인
 
 Phase 1~13의 정확한 과거 문장·구조가 필요하면 역사 색인에서 범위를 확인한 뒤
 legacy 매니페스트가 봉인한 Git 객체를 읽는다. 구 문서를 현재 정본 위에 복원하거나

@@ -6,7 +6,8 @@
 > 위성·QQQM 통합 버킷 v2.1·표준 분류 UI: 2026-08-23 · 입력 분류 거버넌스·
 > 현재 권한/구전략 잔재 정합·동적 정책 배선·현금 실행 경계·v2 생산 전환·
 > 어드바이저 컨텍스트 정합·완료 세션 신선도·M1 재원 정렬·거래 즉시 포트폴리오
-> 동기화·수집 저하 표시·전 시스템 연결 및 거짓 성공 감사: 2026-08-25
+> 동기화·수집 저하 표시·전 시스템 연결 및 거짓 성공 감사·인수인계 완전성 감사:
+> 2026-08-25
 >
 > 상세 정본: `chronos_handover_v2026.08.02.md`
 > 신전략 방법론 정본: `docs/INVESTMENT_METHODOLOGY_ADAPTIVE_GROWTH_V2.md`
@@ -48,6 +49,9 @@
   거래·현금·배당·기준점·대사는 공통 동기화 경로를 사용하고, 위성 분류와 비용·
   위험헌법은 정책 전환안만 즉시 갱신한다. 파생 실패는 `partial` 또는
   `BLOCKED_POLICY_ACCOUNTING`으로 노출하며 이전 수량을 재사용하지 않는다.
+- 2026-08-25 14:00 감사 스냅샷은 Green·데이터 실행 게이트 READY다. 다만 당일 매매
+  현금 사건이 마지막 브로커 확인 뒤 생겨, 기존 결제현금을 실제 주문 재원으로 쓸
+  때만 브로커 잔고를 한 번 재확인한다. 회계·방향 판단을 매일 막는 조건은 아니다.
 
 ## P0 — 다음 실제 입력
 
@@ -290,8 +294,9 @@ DecisionPacket은 같은 판정과 연구 목표를 읽는다.
 
 ### 10. 실질 GDP 나우캐스트
 
-2026-08-02 health에서 원천 지연·중단 의심 WARN이 있다. 실제 성장 점수 소비처를
-확인하고 다음 중 하나를 선택한다.
+2026-08-25 cadence health는 정상이며 현재 오류나 반복 수집 사유가 아니다. 선택
+정비로 실제 성장 점수 소비처와 장기 원천 적합성을 확인한 뒤 필요할 때만 다음 중
+하나를 선택한다.
 
 - 공식 대체 원천으로 교체
 - 정보성으로 격하
@@ -340,6 +345,7 @@ DecisionPacket은 같은 판정과 연구 목표를 읽는다.
 | Phase 73 | 첫 문맥 전송 예산·compact/bootstrap 고정 세션·plan 단일 전송 | `docs/PHASE73_ADVISOR_TRANSPORT_BUDGET.md` |
 | Phase 74 | 거래 직후 권위 포트폴리오 즉시 재발행·수집 저하 원천 가독성 | `docs/PHASE74_TRADE_PORTFOLIO_IMMEDIATE_SYNC.md` |
 | Phase 75 | 활성 입력→DB→포트폴리오→정책→ASK 연결·거짓 성공·내비게이션 단일 정본 감사 | `docs/PHASE75_SYSTEM_CONNECTION_AUDIT.md` |
+| Phase 76 | 인수인계 전체 본문·현재 DB·AI·동기화·새 창 재개 정보 완전성 감사 | `docs/PHASE76_HANDOVER_COMPLETENESS_AUDIT.md` |
 
 과거 Phase 1~13의 흐름은 `docs/HISTORY_INDEX.md`에서 먼저 찾고, 정확한 구 문장이
 필요할 때만 `docs/archive/HANDOVER_LEGACY_MANIFEST_v2026.07.19.md`가 봉인한 Git

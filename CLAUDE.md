@@ -56,6 +56,18 @@
   유지한다. 화면은 거래 저장 성공과 포트폴리오 반영 대기를 분리하며 다음 정기
   수집이 복구한다.
 
+## Phase 75 전 시스템 연결 계약 ⭐
+
+- 거래·위성·현금·배당·보유 기준점·브로커 대사는 공통 mutation sync를 거쳐
+  포트폴리오를 재발행하고 정책/M1 파생을 갱신한다.
+- 위성 분류와 비용·위험헌법처럼 보유수량을 바꾸지 않는 입력도 정책 전환안을 즉시
+  갱신한다. 원본 저장 성공과 파생 갱신 성공은 별도 상태다.
+- 파생 실패는 원본 사건을 지우지 않고 `partial`로 표시한다. 회계→정책 오버레이가
+  실패하면 `BLOCKED_POLICY_ACCOUNTING`으로 닫고 이전 수량·계획을 재사용하지 않는다.
+- 활성 메뉴는 `config.py`의 `APP_NAVIGATION` 12개가 단일 정본이다. 구 대시보드·비교
+  화면은 회귀 감사용일 뿐 활성 경로로 다시 연결하지 않는다.
+- 상세 계약은 `docs/PHASE75_SYSTEM_CONNECTION_AUDIT.md`를 따른다.
+
 ## Phase 64 입력 분류 거버넌스 ⭐
 
 - 분류·유형·상태·그룹·태그·단계·등급은 도메인 taxonomy의 안정 코드/한글 라벨과
@@ -152,7 +164,7 @@
 ### 단계
 1. **작업 브랜치 (worktree) 에서 구현**
    - 커밋 메시지: `feat(v2026.05.X-PhaseY①): 한글 설명`
-   - 푸터: `Co-Authored-By: Codex Opus 4.8 <noreply@anthropic.com>`
+   - 실제 공동 작업자가 없으면 `Co-Authored-By` 푸터를 만들지 않는다.
    - 검증: py_compile + `pytest -m "not live_api"` (외부 API 무관 룰/스키마) 후 커밋
 
 2. **머지 전 체크**
@@ -187,6 +199,16 @@
 - ❌ worktree 삭제 전 머지 확인 누락
 
 ### 최근 히스토리 참고
+- Phase 76 — 인수인계 본문을 현재 코드·6/6 공용 DB·Phase 31~75 정본과 재대조.
+  새 창 재개 카드, 최신 v2 포트폴리오·현금 증거·MCP 11개·Phase 75 연결 계약을
+  본문에 흡수하고 오래된 스냅샷·검증선·AI 권한 문장을 제거 (2026-08-25)
+- Phase 75 — 활성 12개 화면의 입력→DB→포트폴리오→정책/M1→ASK 연결을 전수 감사.
+  공통 mutation sync, 원본/파생 성공 분리, `BLOCKED_POLICY_ACCOUNTING`, 보조 문맥
+  누락 표시와 `APP_NAVIGATION` 단일 정본을 확립. 전략·밴드·DB schema·자동주문 권한
+  불변 (2026-08-25)
+- Phase 74 — 거래·현금·기준점 변경 뒤 직전 complete 가격과 실제 체결가로 전체
+  원장을 즉시 재생해 권위 포트폴리오를 발행. 중복 반영·동시 revision·가격 증거
+  부족을 fail-closed하고 수집 저하를 한글 원천·영향으로 표시 (2026-08-25)
 - Phase 73 — 네이티브 첫 문맥이 150K 도구 전송 예산에 가까우면 설명 원문만
   `TRANSPORT_COMPACT`로 축약하고, 극단적 크기도 `SESSION_BOOTSTRAP`으로 고정 세션을
   먼저 반환해 같은 session의 canonical 계산을 계속. 출력 초과를 DB 장애와 분리하고
@@ -389,7 +411,8 @@ v2가 현재 판단 권한을 가지지만 코드 등록만으로 자동 주문 
 
 ## DB 계약과 역사
 
-활성 테이블·migration 정본은 현재 인수인계서 §10과 `schema_migrations.py`다.
+활성 테이블·migration 정본은 현재 인수인계서 §10과 `schema_migrations.py`다. 현재
+공용 DB는 위성 메타데이터와 adaptive 전환 mode를 포함한 migration 6/6이다.
 `trade_journal`, `broadcast_log`, `review_settlement`, `prediction_verdict`는 제거된
 레거시이며 자동 생성하지 않는다. 앱 로드에서 DB write·DDL·수집·백필·네트워크를
 발생시키지 않는다.

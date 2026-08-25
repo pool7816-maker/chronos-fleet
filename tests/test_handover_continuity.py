@@ -34,6 +34,7 @@ def test_history_index_preserves_foundation_withdrawal_and_current_endpoint():
     assert "Phase 37" in history
     assert "철회" in history
     assert "Phase 44" in history
+    assert "Phase 76" in history
     assert "HANDOVER_LEGACY_MANIFEST_v2026.07.19.md" in history
 
 
@@ -93,4 +94,63 @@ def test_handover_glossary_uses_v2_50_50_structure():
     assert "성장·현금 구성이 바뀌는 50%" in handover
     assert "장기 역할을 유지하는 60%" not in handover
     assert "성장·현금 구성이 바뀌는 35%" not in handover
+
+
+def test_handover_records_current_policy_schema_and_mutation_boundary():
+    handover = _read(HANDOVER_NAME)
+
+    for token in (
+        "adaptive_growth_v2 / M1_POLICY_TRANSITION_LIVE / MANUAL_GATED",
+        "migration 6/6",
+        "BLOCKED_POLICY_ACCOUNTING",
+        "CASH_EVENT_AFTER_RECONCILIATION",
+        "APP_NAVIGATION",
+        "Phase 75",
+        "Phase 76",
+    ):
+        assert token in handover
+    assert "## 15. 2026-08-02 실제 스냅샷" not in handover
+    assert "현재 Phase 67 기준" not in handover
+
+
+def test_handover_lists_the_exact_readonly_advisor_tools():
+    handover = _read(HANDOVER_NAME)
+    tools = (
+        "chronos_get_advisor_context",
+        "chronos_get_current_status",
+        "chronos_get_strategy_authority",
+        "chronos_get_decision_packet",
+        "chronos_get_tactics",
+        "chronos_plan_order",
+        "chronos_plan_contribution",
+        "chronos_plan_paired_rebalance",
+        "chronos_plan_m1_transition",
+        "chronos_plan_deep_buy_scenario",
+        "chronos_explain_evidence",
+    )
+
+    for tool in tools:
+        assert f"`{tool}`" in handover
+    assert "읽기 전용 도구 11개" in handover
+    assert "SESSION_BOOTSTRAP" in handover
+    assert "TRANSPORT_COMPACT" in handover
+
+
+def test_handover_links_every_current_phase_reference():
+    handover = _read(HANDOVER_NAME)
+
+    for phase in range(62, 77):
+        matches = list(ROOT.glob(f"docs/PHASE{phase}_*.md"))
+        if not matches:
+            continue
+        for path in matches:
+            assert f"docs/{path.name}" in handover, path.name
+
+
+def test_handover_distinguishes_production_decisions_from_fully_live_orders():
+    handover = _read(HANDOVER_NAME)
+
+    assert "v2는 이미 M1 생산 판단" in handover
+    assert "`FULLY_LIVE`는 이 판단 권한을" in handover
+    assert "FULLY_LIVE 승격 뒤 다음 패킷부터 adaptive가 production 권한" not in handover
 

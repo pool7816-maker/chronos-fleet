@@ -77,11 +77,12 @@ venv\Scripts\python.exe -X utf8 health_check.py
 
 ## 5. 매일 자동 수집
 
-- 스크립트: `run_collect.bat` (→ `collect_all.py` 실행, 로그는 `logs\collect_log.txt`)
+- 스크립트: `run_collect.bat` (→ `collect_runtime.py`가 import 전 상태를 기록한 뒤
+  `collect_all.py` 실행, 로그는 `logs\collect_log.txt`)
 - 스케줄러: Windows 작업 스케줄러 `ChronosFleet_Collect` (09:00 + 15:00 KST + 로그온 시 + 놓치면 따라잡기)
 - 스케줄러와 수동 수집은 지정 기록자 PC에서만 실행된다.
 - 수동 실행: `run_collect.bat` 더블클릭 또는
-  `venv\Scripts\python.exe -X utf8 collect_all.py --source cli_manual`.
+  `venv\Scripts\python.exe -X utf8 collect_runtime.py --source cli_manual`.
 - 같은 DB의 수집은 lease로 한 번에 하나만 허용한다. 중복 실행은 종료 코드 3으로
   거부되며, stale lease는 12분 TTL 뒤 자동 회복한다. 원인 확인 전 행을 직접
   삭제하지 않는다.
