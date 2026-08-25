@@ -6,7 +6,7 @@
 > 위성·QQQM 통합 버킷 v2.1·표준 분류 UI: 2026-08-23 · 입력 분류 거버넌스·
 > 현재 권한/구전략 잔재 정합·동적 정책 배선·현금 실행 경계·v2 생산 전환·
 > 어드바이저 컨텍스트 정합·완료 세션 신선도·M1 재원 정렬·거래 즉시 포트폴리오
-> 동기화·수집 저하 표시 정비: 2026-08-25
+> 동기화·수집 저하 표시·전 시스템 연결 및 거짓 성공 감사: 2026-08-25
 >
 > 상세 정본: `chronos_handover_v2026.08.02.md`
 > 신전략 방법론 정본: `docs/INVESTMENT_METHODOLOGY_ADAPTIVE_GROWTH_V2.md`
@@ -44,6 +44,10 @@
 - 최근 선택 원천 수집이 `degraded`이면 원시 JSON 대신 한글 원천 목록과 영향을
   표시한다. 다음 예약 수집이 `ok`면 자동 해제되므로 일시 누락에 수동 수집을 반복하지
   않는다.
+- 활성 입력은 원본 commit 성공과 포트폴리오·정책 파생 갱신 성공을 분리해 표시한다.
+  거래·현금·배당·기준점·대사는 공통 동기화 경로를 사용하고, 위성 분류와 비용·
+  위험헌법은 정책 전환안만 즉시 갱신한다. 파생 실패는 `partial` 또는
+  `BLOCKED_POLICY_ACCOUNTING`으로 노출하며 이전 수량을 재사용하지 않는다.
 
 ## P0 — 다음 실제 입력
 
@@ -335,6 +339,7 @@ DecisionPacket은 같은 판정과 연구 목표를 읽는다.
 | Phase 72 | 성공 계획 신선도 증거·M1 정책 우선 재원·동일 plan 재원 비교 | `docs/PHASE72_ADVISOR_PLAN_EVIDENCE.md` |
 | Phase 73 | 첫 문맥 전송 예산·compact/bootstrap 고정 세션·plan 단일 전송 | `docs/PHASE73_ADVISOR_TRANSPORT_BUDGET.md` |
 | Phase 74 | 거래 직후 권위 포트폴리오 즉시 재발행·수집 저하 원천 가독성 | `docs/PHASE74_TRADE_PORTFOLIO_IMMEDIATE_SYNC.md` |
+| Phase 75 | 활성 입력→DB→포트폴리오→정책→ASK 연결·거짓 성공·내비게이션 단일 정본 감사 | `docs/PHASE75_SYSTEM_CONNECTION_AUDIT.md` |
 
 과거 Phase 1~13의 흐름은 `docs/HISTORY_INDEX.md`에서 먼저 찾고, 정확한 구 문장이
 필요할 때만 `docs/archive/HANDOVER_LEGACY_MANIFEST_v2026.07.19.md`가 봉인한 Git

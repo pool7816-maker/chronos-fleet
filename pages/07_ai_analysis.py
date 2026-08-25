@@ -22,8 +22,14 @@ import pandas as pd
 import streamlit as st
 from datetime import date, timedelta
 
-from database import (get_connection, get_anthropic_key,
-                      get_gemini_key, get_openai_key)
+from database import (
+    get_connection,
+    get_anthropic_key,
+    get_gemini_key,
+    get_openai_key,
+    save_action_log,
+    save_external_intelligence,
+)
 from advisor.context_builder import build_live_decision_packet
 from advisor.contracts import canonical_json
 from advisor.prompt_policy import BASE_ADVISOR_SYSTEM_PROMPT, RESEARCH_ONLY_ADDENDUM
@@ -655,17 +661,12 @@ with tab1:
                 response = _call_claude(SYSTEM_PROMPT, user_msg, model_choice)
             st.markdown(response)
 
-            # action_log 저장
-            try:
-                con = get_connection()
-                con.execute("""
-                    INSERT OR IGNORE INTO action_log (date, suggested_action, executed, memo)
-                    VALUES (?, '전황 분석', 0, ?)
-                """, (date.today().isoformat(), response[:300]))
-                con.commit()
-                con.close()
-            except Exception:
-                pass
+            # 분석 결과는 보조 감사 로그이며, 저장 실패를 정상으로 숨기지 않는다.
+            if not save_action_log(
+                date.today().isoformat(), "전황 분석", executed=0,
+                memo=response[:300],
+            ):
+                st.warning("분석은 완료됐지만 감사 로그 저장에 실패했습니다.")
 
     # ── ② 매매 타이밍 점검 ────────────────────
     with st.expander("② 매매 타이밍 점검"):
@@ -921,25 +922,23 @@ with tab2:
                 st.warning("⚠️ 시스템과 충돌이 감지됐습니다. 주의 깊게 확인하세요.")
             st.markdown(response)
 
-            # DB 저장
-            try:
-                regime = _get_latest_regime()
-                con    = get_connection()
-                con.execute("""
-                    INSERT INTO external_intelligence
-                    (date, source, report_type, raw_text,
-                     claude_summary, conflict_flag, regime_snapshot)
-                    VALUES (?, ?, ?, ?, ?, ?, ?)
-                """, (
-                    date.today().isoformat(), report_source, report_type,
-                    raw_text[:2000], response[:2000], conflict,
-                    json.dumps(regime, ensure_ascii=False)[:500],
-                ))
-                con.commit()
-                con.close()
+            # DB 저장 — 실제 commit 성공을 확인한 때만 성공으로 표시한다.
+            regime = _get_latest_regime()
+            if save_external_intelligence(
+                date.today().isoformat(),
+                report_source,
+                report_type,
+                raw_text,
+                response,
+                conflict,
+                json.dumps(regime, ensure_ascii=False),
+            ):
                 st.success("✅ 아카이브에 저장됐습니다.")
-            except Exception as e:
-                st.error(f"저장 실패: {e}")
+            else:
+                st.error(
+                    "분석 답변은 생성됐지만 아카이브 저장에 실패했습니다. "
+                    "시스템 상태·복구에서 DB 상태를 확인하세요."
+                )
 
     # ── Sub 2: 심층 거시 검증 ─────────────────
     elif intel_mode == "🔭 심층 거시 검증":

@@ -1,7 +1,8 @@
 """Current handover must stay compact without losing historical continuity."""
 
 from pathlib import Path
-import re
+
+from config import APP_NAVIGATION
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -51,9 +52,12 @@ def test_legacy_manifest_seals_exact_git_identity():
 
 
 def test_developer_context_tracks_the_current_twelve_page_navigation():
-    app = _read("app.py")
     context = _read("CLAUDE.md")
-    titles = re.findall(r'st\.Page\([^\n]+title="([^"]+)"', app)
+    titles = [
+        page["title"]
+        for group in APP_NAVIGATION
+        for page in group["pages"]
+    ]
 
     assert len(titles) == 12
     for title in titles:

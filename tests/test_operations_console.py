@@ -181,3 +181,43 @@ def test_actual_action_uses_adaptive_and_keeps_legacy_only_as_archived_reference
     assert archived["actions"][0]["execution_state"] == "NEEDS_FUNDING_SOURCE"
     assert archived["actions"][0]["transition_alignment"]["code"] == "DIVERGENT"
     assert console["strategy_horizons"]["legacy_conflict_count"] == 1
+
+
+def test_live_policy_accounting_overlay_failure_blocks_actions(monkeypatch):
+    import database
+    from analyzers import cash_accounting
+
+    monkeypatch.setattr(
+        database, "load_latest_strategy_policy_snapshot", lambda: _policy_snapshot())
+    monkeypatch.setattr(
+        cash_accounting, "overlay_cash_on_policy_snapshot",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(RuntimeError("cash link down")),
+    )
+    console = build_operations_snapshot(
+        regime={
+            "date": "2026-08-25", "actions_usable": True,
+            "data_quality": {"level": "ok"}, "annex_d_4tier": {"tier": "Green"},
+            "gear_state": "standby", "vix_weather": "cruise",
+        },
+        quadrant_snapshot={},
+        policy_snapshot=None,
+        migration_state={"phase": "M1_POLICY_TRANSITION_LIVE"},
+        portfolio_snapshot={"found": True, "date": "2026-08-25"},
+        portfolio_status={
+            "usable_for_actions": True, "status": "complete", "date": "2026-08-25",
+        },
+        user_constraints={},
+        risk_budget={"available": False},
+        hard_cap_streaks={},
+        bond_defense_overlay={"state": "AVAILABLE", "as_of_date": "2026-08-25"},
+        satellite_theme_by_ticker={},
+        include_collection_health=False,
+    )
+
+    assert console["execution"]["state"] == "BLOCKED_POLICY_ACCOUNTING"
+    assert console["execution"]["actions_usable"] is False
+    assert console["execution"]["policy_accounting_overlay"]["status"] == "failed"
+    assert any(
+        row["finding_id"] == "policy_accounting_overlay_failed"
+        for row in console["health"]["findings"]
+    )

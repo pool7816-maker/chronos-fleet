@@ -12,6 +12,7 @@ from analyzers.user_constraints import (
     constraint_readiness,
     load_effective_user_constraints,
 )
+from analyzers.mutation_sync import synchronize_policy_dependents
 from database import save_user_investment_constraints
 
 
@@ -178,7 +179,16 @@ def render_user_constraints_panel(*, key_prefix: str = "constraints") -> None:
             except Exception as exc:
                 st.error(f"저장 실패 — 기존 입력은 보존됩니다: {exc}")
             else:
-                st.success("비용·위험헌법 묶음을 저장했습니다. 검토안이 즉시 다시 계산됩니다.")
+                st.cache_data.clear()
+                sync = synchronize_policy_dependents()
+                if sync["status"] == "complete":
+                    st.success(
+                        "비용·위험헌법과 M1 검토안을 함께 갱신했습니다.")
+                else:
+                    st.warning(
+                        "비용·위험헌법은 저장됐지만 M1 검토안 즉시 갱신은 "
+                        f"완료되지 않았습니다: {sync['reason']}"
+                    )
                 st.rerun()
 
         missing = [_RISK_LABELS[key] for key in readiness["missing_risk_fields"]]

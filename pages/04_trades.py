@@ -32,13 +32,16 @@ from database import (
     get_connection, save_portfolio_holdings, save_action_log,
     save_trade, create_trade_group, mark_portfolio_snapshot_dirty,
     load_satellite_asset_metadata, upsert_satellite_asset_metadata,
-    load_latest_strategy_policy_snapshot,
+    load_latest_strategy_policy_snapshot, save_dividend,
 )
 from config import (
     ADAPTIVE_GROWTH_POLICY, PORTFOLIO_TICKERS, TAX_RATE, TAX_DEDUCTION,
 )
 from analyzers.cash_accounting import build_live_cash_accounting_view
-from analyzers.portfolio_state import refresh_portfolio_after_ledger_change
+from analyzers.mutation_sync import (
+    synchronize_policy_dependents,
+    synchronize_portfolio_dependents,
+)
 from analyzers.user_constraints import (
     estimate_commission_usd,
     load_effective_user_constraints,
@@ -47,6 +50,7 @@ from ui.cash_reconciliation_panel import (
     render_cash_balance_summary,
     render_cash_reconciliation_panel,
 )
+from ui.console_components import render_page_link
 from ui.input_governance import (
     parse_optional_iso_date,
     serialize_optional_iso_date,
@@ -68,6 +72,8 @@ from strategy_registry import destination_strategic_tickers
 # 테이블 보장 로직 모두 제거. 매매 입력 & 포트폴리오 현황 두 탭만 유지.
 
 st.title("🧾 거래·현금 기록")
+st.caption("실제 체결·현금 사건을 저장하는 원장입니다. 현재 비중과 밴드는 정본 포트폴리오 화면에서 확인하세요.")
+render_page_link("pages/01_portfolio.py", label="포트폴리오 현황 열기", icon="💼")
 
 # Phase 31-D: 페이지 rerun에서 DDL 금지. schema는 읽기 전용으로 확인한다.
 from schema_migrations import inspect_schema
@@ -102,36 +108,10 @@ try:
 except Exception:
     _execution_costs = {}
 
-# ══════════════════════════════════════════════
-# v4.31 업그레이드: 세션 기반 네비게이션 (에러 없는 강제 이동)
-# ══════════════════════════════════════════════
-
-if "active_tab" not in st.session_state:
-    st.session_state["active_tab"] = "📋 매매 입력 & 기록"
-
-# Phase 11: 투자일지/방송아카이브/리뷰결산 → pages/08_review_journal.py 로 이동
-_TABS = [
-    "📋 매매 입력 & 기록",
-    "⚖️ 포트폴리오 현황",
-]
-
-selected_tab = st.segmented_control(
-    "이동",
-    options=_TABS,
-    default=st.session_state["active_tab"],
-    label_visibility="collapsed"
-)
-
-if selected_tab:
-    st.session_state["active_tab"] = selected_tab
-
-is_tab1 = (st.session_state["active_tab"] == _TABS[0])
-is_tab5 = (st.session_state["active_tab"] == _TABS[1])
-
-# Phase 11 deprecated — pages/08_review_journal.py 로 이동 후 제거됨
-is_tab2 = False    # 📓 투자 일지 (deprecated)
-is_tab3 = False    # 📺 방송 아카이브 (deprecated)
-is_tab4 = False    # 📊 리뷰 결산 (deprecated)
+# 현재 화면은 원장 입력 하나만 권위가 있다. 이전 내부 포트폴리오 탭은
+# pages/01_portfolio.py로, 일지는 pages/08_review_journal.py로 분리됐다.
+is_tab1 = True
+is_tab5 = False
 
 # ── 토스트 알림: rerun 이후 다음 사이클에서 표시 ──
 # st.toast()는 st.rerun() 직전에 호출하면 렌더 전에 페이지가 교체되어
@@ -148,7 +128,7 @@ def _sync_portfolio_after_ledger_change(
 ) -> dict:
     """명시적 원장 변경 뒤 네트워크 없이 권위 보유를 즉시 다시 계산한다."""
     try:
-        result = refresh_portfolio_after_ledger_change(
+        result = synchronize_portfolio_dependents(
             changed_date.isoformat()
             if hasattr(changed_date, "isoformat")
             else str(changed_date),
@@ -162,8 +142,9 @@ def _sync_portfolio_after_ledger_change(
         st.cache_data.clear()
     if result.get("status") != "complete":
         st.session_state["_pending_portfolio_sync_warning"] = (
-            "거래 원장은 저장됐지만 포트폴리오 즉시 반영은 완료되지 않았습니다. "
-            f"상태: {result.get('status') or 'failed'} · 다음 정기 수집에서 다시 맞춥니다."
+            "거래 원장은 저장됐지만 포트폴리오·전환안 즉시 반영은 완료되지 않았습니다. "
+            f"사유: {result.get('reason') or result.get('status') or 'failed'} · "
+            "시스템 상태·복구에서 확인하거나 다음 정기 수집으로 복구하세요."
         )
     return result
 
@@ -172,6 +153,8 @@ if "_pending_toast" in st.session_state:
     st.toast(_t["msg"], icon=_t["icon"])
 if "_pending_portfolio_sync_warning" in st.session_state:
     st.warning(st.session_state.pop("_pending_portfolio_sync_warning"))
+if "_pending_write_warning" in st.session_state:
+    st.warning(st.session_state.pop("_pending_write_warning"))
 
 
 # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -377,12 +360,17 @@ if is_tab1:
 
                 if prefill:
                     gear_memo = prefill.get("gear_memo", memo)
-                    save_action_log(
+                    action_log_saved = save_action_log(
                         trade_date.isoformat(),
                         f"{action} {final_ticker}",
                         executed=1,
                         memo=gear_memo
                     )
+                    if not action_log_saved:
+                        st.session_state["_pending_write_warning"] = (
+                            "거래는 저장됐지만 전술 이행 로그는 저장되지 않았습니다. "
+                            "시스템 상태·복구에서 DB 상태를 확인하세요."
+                        )
                     st.session_state.pop("trade_prefill", None)
                     _notify(
                         f"✅ 저장 완료 + 기어 업데이트: {action} {final_ticker} "
@@ -633,6 +621,13 @@ if is_tab1:
                         st.stop()
                     finally:
                         con.close()
+                    st.cache_data.clear()
+                    metadata_sync = synchronize_policy_dependents()
+                    if metadata_sync["status"] != "complete":
+                        st.session_state["_pending_portfolio_sync_warning"] = (
+                            "위성 분류는 저장됐지만 통합 성장 버킷·전환안 갱신은 "
+                            f"완료되지 않았습니다: {metadata_sync['reason']}"
+                        )
                     _notify(f"✅ {_edit_ticker} 위성 분류 저장 완료")
                     st.rerun()
 
@@ -643,7 +638,11 @@ if is_tab1:
     # ══════════════════════════════════════════
 
     st.subheader("💵 현금 입출금")
-    st.caption("원화 → 달러 환전 또는 입출금 기록. trades 테이블에 CASH 티커로 저장됩니다.")
+    st.caption(
+        "계좌 밖↔계좌 안의 실제 자금 이동만 기록합니다. "
+        "달러 매매만 있었다면 자산 매매의 자동현금에 이미 반영되므로 "
+        "여기에 다시 입력하지 않습니다."
+    )
     _cash_reconciliation_view = render_cash_balance_summary()
 
     cash_date = st.date_input("날짜", value=date.today(), key="cash_date")  # T4: 폼 밖
@@ -653,7 +652,7 @@ if is_tab1:
         with col1:
             st.caption(f"📅 {cash_date} · 환율 기본값 {_fx_cash:,.0f}원/$ (거래일 기준)")
             cash_type = st.selectbox(
-                "유형", ["입금(원화→달러)", "출금(달러→원화)", "원화 입금", "원화 출금"])
+                "유형", ["계좌 외부에서 입금 후 달러 환전", "달러 매도 후 계좌 외부로 출금"])
         with col2:
             cash_amount_krw = st.number_input(
                 "원화 금액 (원)", min_value=0, step=10000, value=0)
@@ -669,21 +668,39 @@ if is_tab1:
         if submitted_cash:
             if cash_amount_krw == 0 and cash_amount_usd == 0:
                 st.error("금액을 입력해주세요.")
+            elif cash_fx <= 0:
+                st.error("환율은 0보다 커야 합니다.")
+            elif (
+                cash_amount_krw > 0
+                and cash_amount_usd > 0
+                and abs(cash_amount_krw / cash_fx - cash_amount_usd)
+                > max(0.01, cash_amount_usd * 0.01)
+            ):
+                st.error(
+                    "원화·달러 금액이 입력 환율 기준으로 1% 이상 다릅니다. "
+                    "한 금액만 입력하거나 실제 환전 결과와 환율을 맞추세요."
+                )
             else:
                 # 원화 금액 우선, 없으면 달러×환율
                 krw_val = cash_amount_krw if cash_amount_krw > 0 else cash_amount_usd * cash_fx
                 usd_val = cash_amount_usd if cash_amount_usd > 0 else cash_amount_krw / cash_fx
                 action_cash = "BUY" if "입금" in cash_type else "SELL"
                 con = get_connection()
-                # 순수 입출금 = 외부 현금흐름(EXTERNAL_CASH) — TWR이 입출금으로 인식
-                create_trade_group(con, [
-                    {"date": cash_date.isoformat(), "ticker": "CASH",
-                     "action": action_cash, "quantity": usd_val, "price": 1.0,
-                     "amount_krw": krw_val, "memo": f"[현금] {cash_type} | {cash_memo}",
-                     "leg_type": "EXTERNAL_CASH"}])
-                mark_portfolio_snapshot_dirty(con=con)
-                con.commit()
-                con.close()
+                try:
+                    # 순수 입출금 = 외부 현금흐름(EXTERNAL_CASH) — TWR이 입출금으로 인식
+                    create_trade_group(con, [
+                        {"date": cash_date.isoformat(), "ticker": "CASH",
+                         "action": action_cash, "quantity": usd_val, "price": 1.0,
+                         "amount_krw": krw_val, "memo": f"[현금] {cash_type} | {cash_memo}",
+                         "leg_type": "EXTERNAL_CASH"}])
+                    mark_portfolio_snapshot_dirty(con=con)
+                    con.commit()
+                except Exception as exc:
+                    con.rollback()
+                    st.error(f"❌ 현금 기록 저장 실패 (롤백됨): {exc}")
+                    st.stop()
+                finally:
+                    con.close()
                 _portfolio_sync = _sync_portfolio_after_ledger_change(cash_date)
                 _sync_suffix = (
                     " · 포트폴리오 즉시 반영"
@@ -693,6 +710,45 @@ if is_tab1:
                 _notify(
                     f"✅ 현금 기록 완료: {cash_type} {krw_val:,.0f}원{_sync_suffix}",
                     icon="✅")
+                st.rerun()
+
+    with st.expander("💸 배당·분배금 입금 기록", expanded=False):
+        st.caption(
+            "배당은 외부 신규자금이 아닌 계좌 성과로 기록합니다. "
+            "저장 후 CASH 원장·포트폴리오·ASK에 즉시 반영됩니다."
+        )
+        with st.form("form_dividend"):
+            dv1, dv2, dv3 = st.columns(3)
+            dv_date = dv1.date_input("입금일", value=date.today(), key="dividend_date")
+            dv_ticker = dv2.text_input("배당 원천 티커", key="dividend_ticker")
+            dv_amount = dv3.number_input(
+                "실수령 금액 (USD)", min_value=0.0, step=0.01,
+                value=0.0, format="%.2f", key="dividend_amount")
+            dv_fx = st.number_input(
+                "입금일 환율", min_value=0.01, step=1.0,
+                value=_fx_for_date(dv_date), key=f"dividend_fx_{dv_date.isoformat()}")
+            dv_memo = st.text_input("메모 (선택)", key="dividend_memo")
+            submitted_dividend = st.form_submit_button("💾 배당 입금 저장")
+        if submitted_dividend:
+            clean_ticker = dv_ticker.strip().upper()
+            if not clean_ticker:
+                st.error("배당 원천 티커를 입력하세요.")
+            elif dv_amount <= 0:
+                st.error("실수령 금액을 입력하세요.")
+            elif not save_dividend(
+                dv_date.isoformat(), clean_ticker, dv_amount, dv_fx, dv_memo
+            ):
+                st.error("배당 입금 저장에 실패했습니다. 기존 원장은 보존됩니다.")
+            else:
+                sync = _sync_portfolio_after_ledger_change(dv_date)
+                suffix = (
+                    " · 포트폴리오 즉시 반영"
+                    if sync.get("status") == "complete" else " · 파생 화면 반영 대기"
+                )
+                _notify(
+                    f"✅ 배당 입금 저장: {clean_ticker} ${dv_amount:,.2f}{suffix}",
+                    icon="✅",
+                )
                 st.rerun()
 
     render_cash_reconciliation_panel(
@@ -753,7 +809,6 @@ if is_tab1:
                              cost_usd=(None if _is_zero else cp_cost_usd),
                              source="manual_broker", note=cp_note)
                 if ok:
-                    mark_portfolio_snapshot_dirty()   # 세금/추정 재계산 트리거
                     _portfolio_sync = _sync_portfolio_after_ledger_change(cp_date)
                     _sync_suffix = (
                         " · 포트폴리오 즉시 반영"
@@ -778,10 +833,11 @@ if is_tab1:
                 _c1.write(f"**{_cp['ticker']}** · {_cp['as_of_date']} · {_kind}"
                           f"{(' · ' + _cp['note']) if _cp.get('note') else ''}")
                 if _c2.button("🗑 삭제", key=f"cp_del_{_cp['ticker']}_{_cp['as_of_date']}"):
-                    _del_cp(_cp["ticker"], _cp["as_of_date"])
-                    mark_portfolio_snapshot_dirty()
-                    _sync_portfolio_after_ledger_change(_cp["as_of_date"])
-                    st.rerun()
+                    if _del_cp(_cp["ticker"], _cp["as_of_date"]):
+                        _sync_portfolio_after_ledger_change(_cp["as_of_date"])
+                        st.rerun()
+                    else:
+                        st.error("기준점 삭제에 실패했습니다. 기존 기록은 보존됩니다.")
 
     st.markdown("---")
 
@@ -1114,16 +1170,16 @@ if is_tab1:
                     
                     # --- v4.31 신규: 일지 작성 및 탭 강제 이동 ---
                     st.markdown("---")
-                    if st.button("🚀 이 매매 기록으로 지금 바로 일지 작성하기", width='stretch', type="secondary"):
+                    render_page_link(
+                        "pages/08_review_journal.py",
+                        label="📓 투자 일지·리뷰 열기",
+                        icon="📓",
+                    )
                         # 1. 일지 탭으로 넘길 데이터 세팅
-                        st.session_state["journal_prefill_trades"] = [target_rowid]
                         
                         # ✅ v4.31 핵심 수정: 위젯의 고유 키값을 직접 변경하여 조종간을 강제로 꺾음
-                        st.session_state["nav_bar"] = "📓 투자 일지"
-                        st.session_state["active_tab"] = "📓 투자 일지"
                         
                         # 2. 앱 재실행하여 화면 전환
-                        st.rerun()
             else:
                 st.info("조회된 매매 기록이 없습니다.")
                 

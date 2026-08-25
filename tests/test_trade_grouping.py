@@ -101,6 +101,33 @@ def test_update_asset_recomputes_autocash(temp_db):
     assert abs(cash[2] - 2_600_000) < 1e-6   # 원화 재계산
 
 
+def test_update_asset_preserves_original_fee_and_fx_in_autocash(temp_db):
+    with temp_db.conn() as c:
+        gid = db.create_trade_group(c, [
+            {"date": "2026-06-19", "ticker": "QLD", "action": "BUY",
+             "quantity": 10, "price": 90.0, "amount_krw": 1_170_000,
+             "memo": "[INVEST]", "leg_type": "ASSET"},
+            {"date": "2026-06-19", "ticker": "CASH", "action": "SELL",
+             "quantity": 900.07, "price": 1.0, "amount_krw": 1_170_091,
+             "memo": "[자동현금동기화]", "leg_type": "AUTO_CASH"},
+        ])
+        c.commit()
+        rid = c.execute("SELECT rowid FROM trades WHERE ticker='QLD'").fetchone()[0]
+
+    assert db.update_trade(
+        rid, "2026-06-20", "BUY", "QLD", 20, 100.0,
+        2_600_000, "[INVEST] 수정",
+    ) is True
+    with temp_db.conn() as c:
+        cash = c.execute(
+            "SELECT quantity, amount_krw FROM trades "
+            "WHERE trade_group_id=? AND leg_type='AUTO_CASH'",
+            (gid,),
+        ).fetchone()
+    assert abs(cash[0] - 2000.07) < 1e-8
+    assert abs(cash[1] - 2_600_091) < 1e-6
+
+
 # ── S4 레거시 삭제: 유일 후보만 삭제 / 모호(다수)면 자동현금 미삭제 ──────
 def test_legacy_delete_unique_cash_pair(temp_db):
     with temp_db.conn() as c:

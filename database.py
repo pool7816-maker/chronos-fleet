@@ -684,7 +684,7 @@ def save_qqq_sma(date_str, sma_data):
         conn.close()
 
 
-def save_manual(date_str, keyword, value, memo=""):
+def save_manual(date_str, keyword, value, memo="") -> bool:
     """수동 입력 지표 저장 (Bull-Bear, ISM, FMS)"""
     # (v4.7 Phase3③) 트랜잭션 보호
     conn = get_connection()
@@ -695,10 +695,12 @@ def save_manual(date_str, keyword, value, memo=""):
         """, (date_str, keyword, value, memo))
         conn.commit()
         print(f"✅ 수동 입력 저장: {keyword} = {value} ({date_str})")
+        return True
     except Exception as e:
         try: conn.rollback()
         except Exception: pass
         print(f"❌ 수동 입력 저장 실패: {e}")
+        return False
     finally:
         conn.close()
 
@@ -1624,7 +1626,7 @@ def save_hysteresis(date_str: str, hysteresis: dict) -> None:
 
 
 def save_action_log(date_str: str, suggested_action: str,
-                    executed: int = 0, reason: str = "", memo: str = "") -> None:
+                    executed: int = 0, reason: str = "", memo: str = "") -> bool:
     """
     매매 지시 이행 기록을 action_log 테이블에 저장.
 
@@ -1643,12 +1645,48 @@ def save_action_log(date_str: str, suggested_action: str,
             VALUES (?, ?, ?, ?, ?)
         """, (date_str, suggested_action, executed, reason, memo))
         con.commit()
+        return True
     except Exception as e:
         try: con.rollback()
         except Exception: pass
         print(f"[database] action_log 저장 실패: {e}")
+        return False
     finally:
         con.close()
+
+
+def save_external_intelligence(
+    date_str: str,
+    source: str,
+    report_type: str,
+    raw_text: str,
+    summary: str,
+    conflict_flag: int,
+    regime_snapshot: str,
+) -> bool:
+    """외부 리포트 대조 결과를 하나의 트랜잭션으로 보관한다.
+
+    UI가 성공을 추측하지 않도록 commit 여부를 bool로 반환한다.
+    """
+    try:
+        with db_session(write=True) as con:
+            con.execute(
+                """
+                INSERT INTO external_intelligence
+                (date, source, report_type, raw_text,
+                 claude_summary, conflict_flag, regime_snapshot)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    str(date_str), str(source or ""), str(report_type or ""),
+                    str(raw_text or "")[:2000], str(summary or "")[:2000],
+                    1 if conflict_flag else 0, str(regime_snapshot or "")[:500],
+                ),
+            )
+        return True
+    except Exception as exc:
+        print(f"[database] 외부 지성 아카이브 저장 실패: {exc}")
+        return False
 
 
 def save_portfolio_holdings(date_str: str, holdings: list) -> None:
@@ -2353,11 +2391,12 @@ def update_trade(row_id: int, date_str: str, action: str, ticker: str,
     try:
         with db_session(write=True) as con:
             row = con.execute(
-                "SELECT trade_group_id, leg_type FROM trades WHERE rowid = ?",
+                "SELECT trade_group_id, leg_type, action, quantity, price "
+                "FROM trades WHERE rowid = ?",
                 (row_id,)).fetchone()
             if not row:
                 return False                       # 없는 row
-            group_id, leg_type = row[0], row[1]
+            group_id, leg_type, old_action, old_quantity, old_price = row
             if leg_type in {"RECONCILIATION", "RECONCILIATION_EXTERNAL"}:
                 print("[database] 잔고대사 조정행 직접 수정 거부 — 새 브로커 대사로 정정")
                 return False
@@ -2374,11 +2413,37 @@ def update_trade(row_id: int, date_str: str, action: str, ticker: str,
                     "SELECT COUNT(*) FROM trades WHERE trade_group_id=? AND leg_type='AUTO_CASH'",
                     (group_id,)).fetchone()[0]
                 if cnt == 1:
+                    cash_row = con.execute(
+                        "SELECT quantity, amount_krw FROM trades "
+                        "WHERE trade_group_id=? AND leg_type='AUTO_CASH'",
+                        (group_id,),
+                    ).fetchone()
+                    old_gross = float(old_quantity or 0.0) * float(old_price or 0.0)
+                    old_cash_quantity = float(cash_row[0] or 0.0)
+                    implied_fee = max(
+                        0.0,
+                        old_cash_quantity - old_gross
+                        if str(old_action).upper() == "BUY"
+                        else old_gross - old_cash_quantity,
+                    )
+                    gross = q * p
                     cash_action = "SELL" if action == "BUY" else "BUY"
+                    cash_quantity = (
+                        gross + implied_fee if action == "BUY"
+                        else max(0.0, gross - implied_fee)
+                    )
+                    old_cash_amount = finite_or_none(cash_row[1])
+                    implied_fx = (
+                        float(old_cash_amount) / old_cash_quantity
+                        if old_cash_amount is not None and old_cash_quantity > 0 else None
+                    )
+                    cash_amount_krw = (
+                        cash_quantity * implied_fx if implied_fx is not None else a
+                    )
                     con.execute("""
                         UPDATE trades SET date=?, action=?, quantity=?, amount_krw=?
                         WHERE trade_group_id=? AND leg_type='AUTO_CASH'
-                    """, (date_str, cash_action, q * p, a, group_id))
+                    """, (date_str, cash_action, cash_quantity, cash_amount_krw, group_id))
                 elif cnt > 1:
                     print(f"[database] AUTO_CASH leg {cnt}행(≠1) — 현금 재계산 생략(수동 확인)")
 
@@ -4002,19 +4067,21 @@ def save_dividend(date_str: str, source_ticker: str, amount_usd: float,
     현금 원장에 자연 유입(포지션/FIFO 무영향), 그림자 미러 제외.
     memo 규약 '[배당] {ticker}' — get_dividend_summary 가 파싱.
     """
-    con = get_connection()
     try:
-        con.execute(
-            "INSERT INTO trades (date, ticker, action, quantity, price, "
-            "amount_krw, memo, leg_type) VALUES (?,?,?,?,?,?,?,?)",
-            (date_str, "CASH", "BUY", float(amount_usd), 1.0,
-             float(amount_usd) * float(fx_rate) if fx_rate else None,
-             f"[배당] {source_ticker} {memo}".strip(), "DIVIDEND"))
-        con.commit()
+        amount = float(amount_usd)
+        if not math.isfinite(amount) or amount <= 0:
+            return False
+        with db_session(write=True) as con:
+            con.execute(
+                "INSERT INTO trades (date, ticker, action, quantity, price, "
+                "amount_krw, memo, leg_type) VALUES (?,?,?,?,?,?,?,?)",
+                (date_str, "CASH", "BUY", amount, 1.0,
+                 amount * float(fx_rate) if fx_rate else None,
+                 f"[배당] {str(source_ticker).strip().upper()} {memo}".strip(),
+                 "DIVIDEND"))
+            mark_portfolio_snapshot_dirty(con=con)
         return True
     except Exception as e:
-        try: con.rollback()
-        except Exception: pass
         print(f"[database] 배당 기록 실패: {e}")
         return False
 

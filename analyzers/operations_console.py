@@ -21,7 +21,7 @@ from analyzers.panel_activation import (
 )
 from analyzers.policy_adapter import VALID_STATES, normalize_market_state, policy_bands
 from analyzers.strategy_transition import resolve_strategy_authority
-from analyzers.system_health import collect_health_findings, summarize_findings
+from analyzers.system_health import collect_health_findings, finding, summarize_findings
 from analyzers.tactic_registry import tactic_states
 from analyzers.adaptive_engine import (
     adaptive_runtime_contract,
@@ -399,6 +399,7 @@ def build_operations_snapshot(
     """주입 인자가 없을 때만 최신 정본을 읽어 공통 화면 스냅샷을 만든다."""
     live_read = regime is None
     live_policy_read = policy_snapshot is None
+    policy_overlay_error: str | None = None
     if live_read:
         from analyzers.regime import evaluate_regime
         regime = evaluate_regime()
@@ -441,9 +442,10 @@ def build_operations_snapshot(
         try:
             from analyzers.cash_accounting import overlay_cash_on_policy_snapshot
             policy_snapshot = overlay_cash_on_policy_snapshot(dict(policy_snapshot))
-        except Exception:
-            # 저장된 정책은 안전한 폴백이다. 현금 읽기 실패를 화면 전체 실패로 키우지 않는다.
-            pass
+        except Exception as exc:
+            # 저장 정책은 설명용 폴백으로 보존하되, 최신 회계 연결
+            # 실패를 정상으로 위장하지 않고 주문·수량 권위를 차단한다.
+            policy_overlay_error = f"{type(exc).__name__}: {exc}"
 
     r = dict(regime or {})
     snap = dict(policy_snapshot or {})
@@ -479,6 +481,11 @@ def build_operations_snapshot(
         )
     ]
     execution_state, execution_reasons = _execution_state(r, portfolio_status or {}, auth)
+    if policy_overlay_error:
+        execution_state = "BLOCKED_POLICY_ACCOUNTING"
+        execution_reasons = [
+            "최신 포트폴리오·현금 회계를 정책 스냅샷에 연결하지 못했습니다."
+        ]
     if runtime_contract["state"] == "BLOCKED_POLICY_ENGINE":
         execution_state = "BLOCKED_POLICY_ENGINE"
         execution_reasons = [runtime_contract["reason"]]
@@ -559,6 +566,20 @@ def build_operations_snapshot(
         bond_defense_overlay=bond_defense_overlay,
         include_collection=include_collection_health,
     )
+    if policy_overlay_error:
+        findings.append(finding(
+            "policy_accounting_overlay_failed",
+            category="strategy_engine",
+            severity="BLOCKED",
+            title="포트폴리오·정책 연결 실패",
+            summary=(
+                "저장된 정책은 보존됐지만 최신 보유·현금·전환안을 "
+                "재계산하지 못해 주문 수량 판단을 보류합니다."
+            ),
+            impact_scope=("BAND_CALCULATION", "ALL_ACTIONS"),
+            repair_action_id="inspect_policy_accounting",
+            details={"error": policy_overlay_error},
+        ))
     signature = state_signature(
         as_of_date=snap.get("as_of_date") or r.get("date"),
         market_state=market_state,
@@ -667,8 +688,13 @@ def build_operations_snapshot(
         "execution": {
             "state": execution_state,
             "reasons": execution_reasons,
-            "actions_usable": r.get("actions_usable", True),
+            "actions_usable": bool(
+                r.get("actions_usable", True) and not policy_overlay_error),
             "policy_runtime": runtime_contract,
+            "policy_accounting_overlay": {
+                "status": "failed" if policy_overlay_error else "ok",
+                "error": policy_overlay_error,
+            },
         },
         "strategy_horizons": {
             "actual": {

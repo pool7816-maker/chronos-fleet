@@ -163,8 +163,8 @@ def overlay_cash_on_policy_snapshot(
     return snapshot
 
 
-def refresh_latest_strategy_cash_policy() -> dict:
-    """명시적 잔고 저장 뒤 최신 그림자 정책의 현금·비중·전환안을 즉시 갱신한다."""
+def refresh_latest_strategy_portfolio_policy() -> dict:
+    """명시적 원장 변경 뒤 최신 정책의 현금·비중·전환안을 즉시 갱신한다."""
     snapshot = load_latest_strategy_policy_snapshot()
     if not snapshot:
         return {"updated": False, "reason": "NO_POLICY_SNAPSHOT"}
@@ -175,8 +175,13 @@ def refresh_latest_strategy_cash_policy() -> dict:
     readiness = snapshot.get("structure_readiness") or {}
     return {
         "updated": True,
-        "reason": "POLICY_CASH_REFRESHED",
+        "reason": "POLICY_PORTFOLIO_REFRESHED",
         "cash_equiv_value_usd": accounting.get("cash_equiv_value_usd"),
         "cash_equiv_weight_pct": readiness.get("cash_equiv_weight_pct"),
         "cash_status": status.get("status"),
     }
+
+
+def refresh_latest_strategy_cash_policy() -> dict:
+    """구 호출자 호환 별칭. 실제로는 전체 포트폴리오 회계를 갱신한다."""
+    return refresh_latest_strategy_portfolio_policy()

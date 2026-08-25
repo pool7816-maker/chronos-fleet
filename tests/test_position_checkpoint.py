@@ -28,6 +28,31 @@ def test_set_load_delete(temp_db):
     assert "TQQQ" not in pc.load_checkpoints()
 
 
+def test_checkpoint_mutations_mark_portfolio_snapshot_dirty_atomically(temp_db):
+    with temp_db.conn() as con:
+        con.execute(
+            "INSERT INTO portfolio_snapshot_meta"
+            "(date,status,published_at,published_row_count,last_attempt_at) "
+            "VALUES(?,?,?,?,?)",
+            ("2026-08-25", "complete", "2026-08-25T10:00:00+09:00", 0,
+             "2026-08-25T10:00:00+09:00"),
+        )
+    assert pc.set_checkpoint("SPY", "2026-08-25", 1, cost_usd=100) is True
+    with temp_db.conn() as con:
+        assert con.execute(
+            "SELECT dirty_since FROM portfolio_snapshot_meta WHERE date='2026-08-25'"
+        ).fetchone()[0]
+        con.execute(
+            "UPDATE portfolio_snapshot_meta SET dirty_since=NULL "
+            "WHERE date='2026-08-25'"
+        )
+    assert pc.delete_checkpoint("SPY", "2026-08-25") is True
+    with temp_db.conn() as con:
+        assert con.execute(
+            "SELECT dirty_since FROM portfolio_snapshot_meta WHERE date='2026-08-25'"
+        ).fetchone()[0]
+
+
 # ── zero 체크포인트 → over_sell 오염 종료(엔진 DB 통합) ──────────
 def test_zero_checkpoint_clears_oversell(temp_db):
     _add_trade(temp_db, "2024-05-01", "TQQQ", "BUY", 5, 500_000)

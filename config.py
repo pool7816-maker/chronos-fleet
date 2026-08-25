@@ -1138,14 +1138,60 @@ CRISIS_ALPHA = {
 # Streamlit 페이지 설정
 # ──────────────────────────────────────────────
 
+# 현재 앱 메뉴의 단일 진실. ``app.py``는 이 레지스트리만 렌더링한다.
+# 예전 ``01_dashboard.py``·``05_comparison.py``는 회귀 감사용 보관 코드이며
+# 현재 운용 메뉴나 제3의 네비게이션 설정에 다시 연결하지 않는다.
+APP_NAVIGATION = (
+    {
+        "section": "오늘의 운용",
+        "pages": (
+            {"id": "current_status", "title": "현재 전황", "icon": "📡",
+             "file": "pages/01_current_status.py", "default": True},
+            {"id": "strategy_tactics", "title": "전략·전술", "icon": "🧭",
+             "file": "pages/01_strategy_tactics.py"},
+            {"id": "portfolio", "title": "포트폴리오", "icon": "💼",
+             "file": "pages/01_portfolio.py"},
+            {"id": "ask", "title": "AI 상담", "icon": "💬", "file": "pages/09_ask.py"},
+        ),
+    },
+    {
+        "section": "실행·기록",
+        "pages": (
+            {"id": "trades", "title": "거래·현금 기록", "icon": "🧾",
+             "file": "pages/04_trades.py"},
+            {"id": "manual_input", "title": "입력·대사 센터", "icon": "🔧",
+             "file": "pages/02_manual_input.py"},
+            {"id": "review_journal", "title": "투자 일지·리뷰", "icon": "📓",
+             "file": "pages/08_review_journal.py"},
+        ),
+    },
+    {
+        "section": "분석·연구",
+        "pages": (
+            {"id": "history", "title": "시장·전략 이력", "icon": "📈",
+             "file": "pages/03_history.py"},
+            {"id": "ai_analysis", "title": "AI 정밀 분석", "icon": "🔬",
+             "file": "pages/07_ai_analysis.py"},
+            {"id": "backtest", "title": "백테스트 연구실", "icon": "🧪",
+             "file": "pages/06_backtest.py"},
+            {"id": "performance", "title": "성과·벤치마크", "icon": "📊",
+             "file": "pages/05_performance.py"},
+        ),
+    },
+    {
+        "section": "시스템",
+        "pages": (
+            {"id": "system_health", "title": "시스템 상태·복구", "icon": "🩺",
+             "file": "pages/10_system_health.py"},
+        ),
+    },
+)
+
+# 기존 조회자·검사기용 평면 뷰. 이 목록도 위 정본에서만 생성한다.
 PAGES = [
-    {"id": "dashboard",    "label": "📊 현재 전황판",  "file": "pages/01_dashboard.py"},
-    {"id": "manual_input", "label": "✏️ 수동 입력",    "file": "pages/02_manual_input.py"},
-    {"id": "history",      "label": "📅 과거 기록",    "file": "pages/03_history.py"},
-    {"id": "trades",       "label": "💼 매매 달력",    "file": "pages/04_trades.py"},
-    {"id": "comparison",   "label": "⚖️ BM 성과 비교", "file": "pages/05_comparison.py"},
-    {"id": "backtest",     "label": "🧪 백테스트",     "file": "pages/06_backtest.py"},
-    {"id": "ai_analysis",  "label": "🤖 AI 분석",      "file": "pages/07_ai_analysis.py"},
+    {**page, "section": group["section"], "label": f"{page['icon']} {page['title']}"}
+    for group in APP_NAVIGATION
+    for page in group["pages"]
 ]
 
 # ──────────────────────────────────────────────

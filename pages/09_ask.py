@@ -287,7 +287,7 @@ def _build_system_context() -> str:
     v2026.07.19 참모 격차 보수: 07_ai 대비·대시보드 대비 판단 누락 봉합 —
     기어/격발 진행(A1) + 집행 원장(A2) + 실질 노출·탄약(A3) + 보조 판정
     상태(A4) + 세금·환율(A5) + 히스테리시스/거래량/Layer1 상세(B).
-    각 블록 fail-open (실패 시 해당 블록만 생략 — R1 교훈).
+    각 보조 블록은 핵심 계산을 막지 않되, 실패한 항목을 문맥에 명시한다.
     """
     try:
         from analyzers.regime import run_regime
@@ -401,8 +401,8 @@ def _build_system_context() -> str:
             parts.append(
                 f"  · 딥바이 1단계({MDD_LEVELS['level1']*100:.0f}%)까지 "
                 f"{(_qm - MDD_LEVELS['level1'])*100:.1f}%p 남음 (QQQ MDD 기준)")
-    except Exception:
-        pass
+    except Exception as exc:
+        parts.append(f"[보조 문맥 누락] 기어·격발 진행: {type(exc).__name__}")
 
     # QQQ + VIX  (v2026.06.19 ④: qqq_mdd 키가 존재하되 None 이면 .get 기본값 무효
     #             → None*100 크래시. or 0 으로 None/누락 모두 0 처리)
@@ -476,8 +476,8 @@ def _build_system_context() -> str:
         if _mm:
             _line += f"\n  · {_mm}"
         parts.append(_line)
-    except Exception:
-        pass
+    except Exception as exc:
+        parts.append(f"[보조 문맥 누락] 경기 사이클: {type(exc).__name__}")
 
     # 4분면 좌표 + 선행 좌표  (v2026.06.19 ④: growth 만 가드하고 inflation 은 무가드라
     #   부분 좌표(inflation=None) 시 :+.2f 크래시 → 둘 다 None 아님 확인)
@@ -525,8 +525,8 @@ def _build_system_context() -> str:
             f"실물capex={_lc['capex']['label']}(2층 분기) / "
             f"Type2 선행경보={_lc['type2_lead']['label']} — {_lc['type2_lead']['reason']}"
             + (f" [{_lc['type2_lead']['calib']}]" if _lc['type2_lead'].get('calib') else ""))
-    except Exception:
-        pass
+    except Exception as exc:
+        parts.append(f"[보조 문맥 누락] 유동성·capex: {type(exc).__name__}")
 
     # (A3) 실질 위험노출 + 평시 탄약 (19-② + P29-K4) — "지금 얼마나 공격적인가"
     try:
@@ -542,8 +542,8 @@ def _build_system_context() -> str:
                                      r.get("gear_state"))
             if _af and _af.get("warn"):
                 parts.append(f"  · {_af['msg']}")
-    except Exception:
-        pass
+    except Exception as exc:
+        parts.append(f"[보조 문맥 누락] 실질 위험노출·탄약: {type(exc).__name__}")
 
     # (A2) 집행 원장 (P29-K1) — 지시가 실체결로 이어졌는지 (미이행 가시화)
     try:
@@ -564,8 +564,8 @@ def _build_system_context() -> str:
             parts.append(f"[집행 원장] 집행 대기 {len(_wait)}건 (매칭 윈도 5영업일 내)")
         else:
             parts.append("[집행 원장] 미이행 지시 없음")
-    except Exception:
-        pass
+    except Exception as exc:
+        parts.append(f"[보조 문맥 누락] 집행 원장: {type(exc).__name__}")
 
     # (A4) 보조 판정 상태 — §룰별 현재 label (룰 문맥 질문 즉답용)
     try:
@@ -600,8 +600,8 @@ def _build_system_context() -> str:
             "  · 준 숏 SEMI: "
             + (", ".join(_semi["active"]) + " 발동"
                if _semi.get("active") else "3종 모두 미발동"))
-    except Exception:
-        pass
+    except Exception as exc:
+        parts.append(f"[보조 문맥 누락] 보조 판정 상태: {type(exc).__name__}")
 
     # (A5) 세금·환율 (Phase 19-③ 이식) — 매매 조언의 세금·환전 맥락
     try:
@@ -618,8 +618,8 @@ def _build_system_context() -> str:
             parts.append("[세금·환율] 실현손익 산출 불가 (원가 미확인분 존재)")
         _fz = fx_zone(r.get("usdkrw_zscore"))
         parts.append(f"  · USD/KRW: {_fz[0]} {_fz[1]}")
-    except Exception:
-        pass
+    except Exception as exc:
+        parts.append(f"[보조 문맥 누락] 세금·환율: {type(exc).__name__}")
 
     # (B) 히스테리시스 ACTIVE 목록 — 발동 배경 설명용
     try:
@@ -627,8 +627,8 @@ def _build_system_context() -> str:
         _act = sorted(k for k, v in _hyst.items() if v == "ACTIVE")
         parts.append("[히스테리시스] ACTIVE: "
                      + (", ".join(_act) if _act else "없음"))
-    except Exception:
-        pass
+    except Exception as exc:
+        parts.append(f"[보조 문맥 누락] 히스테리시스: {type(exc).__name__}")
 
     # (B) PHASE30-T2 거래량 확인 (정보성 — 격발 무연결)
     try:
@@ -650,8 +650,8 @@ def _build_system_context() -> str:
                     _line += f" | 20일 실현변동성 {_rv_row[0]:.1f}% (연율)"
                 _line += " · 격발 판정과 무관"
                 parts.append(_line)
-    except Exception:
-        pass
+    except Exception as exc:
+        parts.append(f"[보조 문맥 누락] 거래량 확인: {type(exc).__name__}")
 
     # 액션 아이템
     ai = r.get("action_items", [])

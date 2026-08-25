@@ -1404,6 +1404,14 @@ Claude Code 설치·구독 로그인이 준비됐을 때의 선택 adapter이며
   화면은 한글 원천 목록·영향·다음 예약 수집 자동 해제 경로로 바꿨다. 최신 11:52
   수집은 `ok`, missing 0, fallback 0이며 RSSB 272주·RSSY 269주가 권위 포트폴리오에
   반영됐다. 전략·밴드·DB schema·자동 주문 권한 변화 없음
+- Phase 75: 활성 12개 화면의 입력→DB→포트폴리오→정책/M1→ASK 연결을 전수
+  감사했다. 거래·위성·현금·배당·기준점·브로커 대사는 공통 동기화 계층을 사용하고,
+  위성 분류와 비용·위험헌법도 정책 전환안을 즉시 갱신한다. 수동 지표·전술 로그·
+  외부 지성 저장은 실제 commit 성공일 때만 성공을 표시한다. 회계→정책 오버레이가
+  실패하면 `BLOCKED_POLICY_ACCOUNTING`을 화면과 DecisionPacket에 우선 적용하며,
+  ASK 보조 문맥 누락도 더는 숨기지 않는다. 내비게이션은 `APP_NAVIGATION` 단일
+  정본에서 파생하고 구 대시보드·비교 화면은 활성 경로에서 제외했다. 상세는
+  `docs/PHASE75_SYSTEM_CONNECTION_AUDIT.md`. 전략·밴드·DB schema·자동 주문 권한 변화 없음
 
 ### 19.2 기반 안전 계열
 
@@ -1452,6 +1460,7 @@ Claude Code 설치·구독 로그인이 준비됐을 때의 선택 adapter이며
 - `docs/PHASE70_ADVISOR_DEFAULT_RESILIENCE.md`
 - `docs/PHASE71_MARKET_SESSION_FRESHNESS.md`
 - `docs/PHASE74_TRADE_PORTFOLIO_IMMEDIATE_SYNC.md`
+- `docs/PHASE75_SYSTEM_CONNECTION_AUDIT.md`
 - `docs/HISTORY_INDEX.md` — 초기 기반부터 Phase 68까지 채택·기각·철회 색인
 - `docs/archive/HANDOVER_LEGACY_MANIFEST_v2026.07.19.md` — 구 전문 Git 복구 봉인
 

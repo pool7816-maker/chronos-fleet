@@ -157,6 +157,36 @@ def test_packet_adds_automatic_authority_only_after_fully_live():
     assert packet["authority"]["candidate_orders_enabled"] is True
 
 
+def test_broken_production_overlay_overrides_prebuilt_plan_state():
+    operations = _operations()
+    operations["execution"] = {
+        "state": "BLOCKED_POLICY_ACCOUNTING",
+        "actions_usable": False,
+        "policy_accounting_overlay": {
+            "status": "failed",
+            "error": "RuntimeError: cash link down",
+        },
+    }
+    packet = assemble_decision_packet(
+        "QQQM 8주 매수해도 돼?",
+        regime=_regime(),
+        operations_snapshot=operations,
+        planning_context=_planning(),
+        execution_plan={
+            "state": "READY",
+            "plan_id": "old-plan",
+            "plan_hash": "old-hash",
+            "orders": [{"ticker": "QQQM", "quantity": 8}],
+        },
+        built_at="2026-08-10T12:00:00+09:00",
+    )
+
+    assert packet["execution"]["state"] == "BLOCKED_POLICY_ACCOUNTING"
+    assert packet["data_quality"]["actions_usable"] is False
+    assert packet["execution"]["production_gate"][
+        "policy_accounting_overlay"]["status"] == "failed"
+
+
 def test_live_builder_passes_current_quadrant_to_operations(monkeypatch):
     captured = {}
 

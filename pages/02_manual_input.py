@@ -29,6 +29,21 @@ from ui.cash_reconciliation_panel import render_cash_reconciliation_panel
 from ui.user_constraints_panel import render_user_constraints_panel
 
 
+if "_manual_input_toast" in st.session_state:
+    st.toast(st.session_state.pop("_manual_input_toast"), icon="✅")
+
+
+def _save_manual_value(date_str: str, keyword: str, value: float,
+                       memo: str, success_message: str) -> None:
+    """실제 DB 성공일 때만 성공을 표시하고 모든 읽기 캐시를 폐기한다."""
+    if not save_manual(date_str, keyword, value, memo):
+        st.error("저장에 실패했습니다. 기존 값은 보존됩니다. DB 상태를 확인하세요.")
+        return
+    st.cache_data.clear()
+    st.session_state["_manual_input_toast"] = success_message
+    st.rerun()
+
+
 # ══════════════════════════════════════════════════════════════════════
 # 헬퍼 함수
 # ══════════════════════════════════════════════════════════════════════
@@ -223,7 +238,7 @@ try:
             st.warning(
                 "전환 작업은 시작됐지만 입력 관문이 남았습니다: "
                 + ", ".join(_missing)
-                + ". 위 현금 묶음을 저장한 뒤 다음 정기 수집에서 자동 재평가됩니다."
+                + ". 위 현금 묶음을 저장하면 포트폴리오·전환안을 즉시 재평가합니다."
             )
         else:
             if _user_inputs.get("review_state") == "READY_FOR_COMMANDER_REVIEW":
@@ -371,8 +386,10 @@ with st.form("form_bull_bear"):
     bb_memo = st.text_input("메모 (선택)", key="bb_memo")
     submitted = st.form_submit_button("💾 저장")
     if submitted:
-        save_manual(bb_date.isoformat(), "Bull-Bear Spread", bb_val, bb_memo)
-        st.success(f"저장 완료: Bull-Bear Spread = {bb_val:.1f}% ({bb_date})")
+        _save_manual_value(
+            bb_date.isoformat(), "Bull-Bear Spread", bb_val, bb_memo,
+            f"저장 완료: Bull-Bear Spread = {bb_val:.1f}% ({bb_date})",
+        )
 
 st.markdown("---")
 
@@ -414,8 +431,10 @@ with st.form("form_ism_mfg"):
         )
     submitted = st.form_submit_button("💾 저장")
     if submitted:
-        save_manual(ism_m_date.isoformat(), "ISM_MANUFACTURING", ism_m_val, ism_m_memo)
-        st.success(f"저장 완료: ISM 제조업 = {ism_m_val:.1f} ({ism_m_date})")
+        _save_manual_value(
+            ism_m_date.isoformat(), "ISM_MANUFACTURING", ism_m_val, ism_m_memo,
+            f"저장 완료: ISM 제조업 = {ism_m_val:.1f} ({ism_m_date})",
+        )
 
 st.markdown("---")
 
@@ -452,8 +471,10 @@ with st.form("form_ism_svc"):
     ism_s_memo = st.text_input("메모 (선택)", key="ism_s_memo")
     submitted = st.form_submit_button("💾 저장")
     if submitted:
-        save_manual(ism_s_date.isoformat(), "ISM_SERVICES", ism_s_val, ism_s_memo)
-        st.success(f"저장 완료: ISM 서비스업 = {ism_s_val:.1f} ({ism_s_date})")
+        _save_manual_value(
+            ism_s_date.isoformat(), "ISM_SERVICES", ism_s_val, ism_s_memo,
+            f"저장 완료: ISM 서비스업 = {ism_s_val:.1f} ({ism_s_date})",
+        )
 
 st.markdown("---")
 
@@ -497,7 +518,9 @@ with st.form("form_fms"):
 
     submitted = st.form_submit_button("💾 저장")
     if submitted:
-        save_manual(fms_date.isoformat(), "BofA_FMS_CASH", fms_val, fms_memo)
-        st.success(f"저장 완료: BofA FMS Cash = {fms_val:.1f}% ({fms_date})")
+        _save_manual_value(
+            fms_date.isoformat(), "BofA_FMS_CASH", fms_val, fms_memo,
+            f"저장 완료: BofA FMS Cash = {fms_val:.1f}% ({fms_date})",
+        )
 
 st.markdown("---")

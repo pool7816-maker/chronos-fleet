@@ -62,6 +62,19 @@ def test_dividend_save_and_summary(temp_db):
     assert ds["by_source"]["GDE"] == pytest.approx(300 * 1450)
 
 
+def test_external_intelligence_save_reports_real_commit(temp_db):
+    from database import save_external_intelligence
+
+    assert save_external_intelligence(
+        "2026-08-25", "TEST", "MACRO", "raw", "summary", 0, "{}"
+    ) is True
+    with temp_db.conn() as con:
+        row = con.execute(
+            "SELECT source, claude_summary FROM external_intelligence"
+        ).fetchone()
+    assert row == ("TEST", "summary")
+
+
 def test_dividend_flows_to_cash_not_position(temp_db):
     """배당은 현금 원장 유입 — 원천 티커 포지션 무영향 (핀)."""
     from database import save_dividend

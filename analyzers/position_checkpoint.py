@@ -38,7 +38,7 @@ def set_checkpoint(ticker: str, as_of_date: str, quantity: float,
                    source: str = "manual", note: str = "") -> bool:
     """기준점 upsert (P2 통합 — 보유+세금).
     quantity=0 이면 zero(오염 종료), >0 이면 opening(cost_usd=보유 평단/세금 cost_krw 권장)."""
-    from database import db_session, _now_kst
+    from database import db_session, mark_portfolio_snapshot_dirty, _now_kst
     try:
         with db_session(write=True) as con:
             con.execute("""
@@ -52,6 +52,7 @@ def set_checkpoint(ticker: str, as_of_date: str, quantity: float,
                   (float(cost_krw) if cost_krw not in (None, "") else None),
                   (float(cost_usd) if cost_usd not in (None, "") else None),
                   source, note, _now_kst()))
+            mark_portfolio_snapshot_dirty(con=con)
         return True
     except Exception as e:
         print(f"[position_checkpoint] set 실패: {e}")
@@ -59,11 +60,16 @@ def set_checkpoint(ticker: str, as_of_date: str, quantity: float,
 
 
 def delete_checkpoint(ticker: str, as_of_date: str) -> bool:
-    from database import db_session
+    from database import db_session, mark_portfolio_snapshot_dirty
     try:
         with db_session(write=True) as con:
-            con.execute("DELETE FROM position_checkpoint WHERE ticker=? AND as_of_date=?",
-                        (ticker.strip().upper(), as_of_date))
+            cur = con.execute(
+                "DELETE FROM position_checkpoint WHERE ticker=? AND as_of_date=?",
+                (ticker.strip().upper(), as_of_date),
+            )
+            if cur.rowcount == 0:
+                return False
+            mark_portfolio_snapshot_dirty(con=con)
         return True
     except Exception as e:
         print(f"[position_checkpoint] delete 실패: {e}")

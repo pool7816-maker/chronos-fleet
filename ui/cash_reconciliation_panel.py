@@ -6,10 +6,8 @@ from datetime import date, datetime
 
 import streamlit as st
 
-from analyzers.cash_accounting import (
-    build_live_cash_accounting_view,
-    refresh_latest_strategy_cash_policy,
-)
+from analyzers.cash_accounting import build_live_cash_accounting_view
+from analyzers.mutation_sync import synchronize_portfolio_dependents
 from config import CASH_RECONCILIATION_POLICY
 from database import save_strategy_cash_reconciliation
 
@@ -87,8 +85,11 @@ def render_cash_reconciliation_panel(
 ) -> dict:
     """브로커 권위 잔고 저장과 CASH 원장 조정을 한 번에 수행하는 폼."""
     toast_key = f"_{key_prefix}_cash_reconciliation_toast"
+    warning_key = f"_{key_prefix}_cash_reconciliation_warning"
     if toast_key in st.session_state:
         st.toast(st.session_state.pop(toast_key), icon="✅")
+    if warning_key in st.session_state:
+        st.warning(st.session_state.pop(warning_key))
     if heading:
         st.subheader("💵 브로커 잔고 확인 (필요할 때만)")
         st.caption(
@@ -174,18 +175,30 @@ def render_cash_reconciliation_panel(
                 except Exception as exc:
                     st.error(f"현금 대사 저장 실패 — 기존 묶음은 보존됩니다: {exc}")
                 else:
-                    refresh_error = None
-                    try:
-                        refresh_latest_strategy_cash_policy()
-                    except Exception as exc:
-                        refresh_error = str(exc)
+                    sync = synchronize_portfolio_dependents(
+                        as_of.isoformat(),
+                        portfolio_already_current=bool(
+                            save_result.get("portfolio_reweighted")),
+                        portfolio_source=str(
+                            save_result.get("portfolio_refresh_reason")
+                            or "cash_reconciliation"),
+                    )
+                    st.cache_data.clear()
                     delta = float(save_result.get("ledger_adjustment_usd") or 0.0)
                     if abs(delta) >= float(CASH_RECONCILIATION_POLICY["ledger_adjustment_epsilon_usd"]):
                         message = f"브로커 잔고 저장 및 CASH 원장 {delta:+,.2f} USD 자동 조정 완료"
                     else:
                         message = "브로커 잔고 저장 완료 · CASH 원장은 이미 일치합니다."
-                    if refresh_error:
-                        message += " · 정책 화면 갱신은 다음 로드에서 재시도합니다."
+                    if sync.get("status") != "complete":
+                        message += " · 파생 화면 반영 대기"
+                        st.session_state[warning_key] = (
+                            "브로커 잔고와 CASH 원장은 저장됐지만 포트폴리오·"
+                            "전환안 즉시 반영은 완료되지 않았습니다. "
+                            f"사유: {sync.get('reason') or 'UNKNOWN'} · "
+                            "시스템 상태·복구에서 확인하거나 다음 정기 수집으로 복구하세요."
+                        )
+                    else:
+                        message += " · 포트폴리오·전환안 즉시 반영"
                     st.session_state[toast_key] = message
                     st.rerun()
     return view

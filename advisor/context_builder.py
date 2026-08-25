@@ -140,10 +140,14 @@ def assemble_decision_packet(
     migration = dict(ops.get("migration_state") or {})
     generated = built_at or datetime.now(ZoneInfo("Asia/Seoul")).isoformat(
         timespec="seconds")
+    production_gate = dict(ops.get("execution") or {})
+    production_actions_usable = production_gate.get("actions_usable", True) is not False
+    # 실행 원장이 이미 생성됐어도 최신 포트폴리오·현금→정책 연결이
+    # 깨지면 생산 게이트가 계획 상태보다 우선한다. 이전 수량을 재사용하지 않는다.
     execution_state = str(
-        plan.get("state")
-        or ((ops.get("execution") or {}).get("state"))
-        or "NOT_REQUESTED"
+        production_gate.get("state")
+        if not production_actions_usable
+        else (plan.get("state") or production_gate.get("state") or "NOT_REQUESTED")
     )
     from analyzers.adaptive_engine import plan_question_shadow
 
@@ -226,7 +230,8 @@ def assemble_decision_packet(
         "data_quality": {
             "level": (planning.get("data_quality") or {}).get("level") or "unknown",
             "detail": planning.get("data_quality") or {},
-            "actions_usable": planning.get("actions_usable", False),
+            "actions_usable": bool(
+                planning.get("actions_usable", False) and production_actions_usable),
             "source_as_of": source_as_of,
             "portfolio_revision": planning.get("portfolio_revision"),
             "health": ops.get("health") or {},
@@ -284,7 +289,7 @@ def assemble_decision_packet(
             "state": execution_state,
             "intent": intent,
             "plan": plan or None,
-            "production_gate": ops.get("execution") or {},
+            "production_gate": production_gate,
             "provider_may_override": False,
             "quantity_authority": (
                 {

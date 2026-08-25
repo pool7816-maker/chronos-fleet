@@ -14,14 +14,15 @@
 #                     Tab3 상관계수 코드 중복 제거
 # ══════════════════════════════════════════════════════════════════════
 
-import sqlite3
 import json
+import math
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
+from uuid import uuid4
 
-from database import get_connection
+from database import get_connection, save_market_indicator_rows
 from config import (
     BUFFER_INDICATORS,
     CORR_BENCHMARK_EXCLUDED,
@@ -37,6 +38,49 @@ from config import (
 )
 
 st.title("📈 시장·전략 이력")
+
+_BACKFILL_KEYWORDS = {
+    "VIX": "공포지수",
+    "MOVE": "국채 변동성",
+    "HY_SPREAD": "하이일드 스프레드",
+    "SAHM_RULE": "샴 룰",
+    "T10YIE": "10년 기대인플레이션",
+    "UMCSENT": "미시간대 소비자심리",
+    "SKEW": "SKEW",
+    "GRID": "Fear & Greed",
+}
+
+
+def _save_backfill_rows(
+    rows: list[tuple[str, str, float]], *, memo: str = ""
+) -> int:
+    """허용된 지표만 lineage와 함께 원자적으로 소급 저장한다."""
+    if not rows:
+        raise ValueError("저장할 행이 없습니다.")
+    for date_str, keyword, value in rows:
+        date.fromisoformat(str(date_str))
+        if keyword not in _BACKFILL_KEYWORDS:
+            raise ValueError(f"허용되지 않은 지표: {keyword}")
+        if not math.isfinite(float(value)):
+            raise ValueError(f"유한한 숫자가 아닌 값: {keyword}={value}")
+    run_id = f"manual_backfill_{uuid4().hex}"
+    lineage = {
+        (date_str, keyword): {
+            "source": "manual_backfill",
+            "source_series": keyword,
+            "observation_date": date_str,
+            "fetch_status": "ok",
+            "derivation_version": "manual_backfill.v1",
+            "inputs_json": {"memo": str(memo or "").strip()} if memo else {},
+        }
+        for date_str, keyword, _value in rows
+    }
+    return save_market_indicator_rows(
+        rows,
+        lineage=lineage,
+        run_id=run_id,
+        retrieved_at=datetime.now().astimezone().isoformat(timespec="seconds"),
+    )
 
 tab1, tab2, tab3, tab4 = st.tabs([
     "📈 지표 트렌드",
@@ -484,7 +528,10 @@ with tab3:
 
 with tab4:
     st.subheader("📥 CSV 소급 입력")
-    st.caption("과거 지표 데이터를 수동으로 소급 입력합니다. CSV 형식: date,keyword,value")
+    st.caption(
+        "자동 수집의 역사 공백을 지정 지표로만 보정합니다. "
+        "저장 시 수동 보정 lineage를 함께 남기며, 현재 시점 값은 수집 화면을 우선하세요."
+    )
 
     input_method = st.radio(
         "입력 방식",
@@ -502,36 +549,27 @@ with tab4:
             with col2:
                 m_keyword = st.selectbox(
                     "지표",
-                    [ind["keyword"] for ind in [
-                        {"keyword": "VIX"}, {"keyword": "MOVE"},
-                        {"keyword": "HY_SPREAD"}, {"keyword": "SAHM_RULE"},
-                        {"keyword": "T10YIE"}, {"keyword": "UMCSENT"},
-                        {"keyword": "SKEW"}, {"keyword": "GRID"},
-                        {"keyword": "기타 (직접 입력)"},
-                    ]],
+                    list(_BACKFILL_KEYWORDS),
+                    format_func=lambda key: f"{_BACKFILL_KEYWORDS[key]} ({key})",
                     key="t4_keyword"
                 )
             with col3:
                 m_value = st.number_input("값", step=0.01, key="t4_value")
-
-            if m_keyword == "기타 (직접 입력)":
-                m_keyword = st.text_input("키워드 직접 입력", key="t4_keyword_custom")
 
             m_memo = st.text_input("메모", key="t4_memo")
             submitted4 = st.form_submit_button("💾 저장")
 
             if submitted4:
                 try:
-                    con = get_connection()
-                    con.execute("""
-                        INSERT OR REPLACE INTO market_indicators (date, keyword, value)
-                        VALUES (?, ?, ?)
-                    """, (m_date.isoformat(), m_keyword, m_value))
-                    con.commit()
-                    con.close()
-                    st.success(f"✅ 저장: {m_date} {m_keyword} = {m_value}")
+                    _save_backfill_rows([
+                        (m_date.isoformat(), m_keyword, float(m_value)),
+                    ], memo=m_memo)
                 except Exception as e:
                     st.error(f"저장 실패: {e}")
+                else:
+                    st.cache_data.clear()
+                    st.success(f"✅ 저장: {m_date} {m_keyword} = {m_value}")
+                    st.rerun()
 
     else:
         st.markdown("**CSV 파일 업로드**")
@@ -545,18 +583,27 @@ with tab4:
                 st.markdown(f"총 {len(df_csv)}행 감지")
 
                 if st.button("💾 전체 저장", key="t4_save_csv"):
-                    con = get_connection()
+                    required = {"date", "keyword", "value"}
+                    if not required.issubset(df_csv.columns):
+                        raise ValueError("CSV에 date, keyword, value 헤더가 모두 필요합니다.")
                     data_to_insert = [
-                        (str(row["date"]), str(row["keyword"]), float(row["value"]))
+                        (
+                            date.fromisoformat(str(row["date"])[:10]).isoformat(),
+                            str(row["keyword"]).strip().upper(),
+                            float(row["value"]),
+                        )
                         for _, row in df_csv.iterrows()
                     ]
-                    con.executemany("""
-                        INSERT OR REPLACE INTO market_indicators (date, keyword, value)
-                        VALUES (?, ?, ?)
-                    """, data_to_insert)
-                    con.commit()
-                    con.close()
+                    invalid = sorted({
+                        keyword for _date, keyword, _value in data_to_insert
+                        if keyword not in _BACKFILL_KEYWORDS
+                    })
+                    if invalid:
+                        raise ValueError("허용되지 않은 지표: " + ", ".join(invalid))
+                    _save_backfill_rows(data_to_insert)
+                    st.cache_data.clear()
                     st.success(f"✅ {len(data_to_insert)}건 저장 완료")
+                    st.rerun()
 
             except Exception as e:
                 st.error(f"CSV 처리 실패: {e}")
