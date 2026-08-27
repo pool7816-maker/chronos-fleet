@@ -11,7 +11,8 @@
 # 데이터 흐름:
 #   1) trades GROUP BY ticker → net_qty + avg_buy (USD)
 #   2) portfolio_etf 또는 yfinance 에서 current_price (USD)
-#   3) config.PORTFOLIO_TICKERS.weight → target_weight
+#   3) 최신 adaptive 정책 스냅샷 → 임시 target_weight
+#      (수집 후 현금 포함 정책 회계로 한 번 더 정확히 투영)
 #   4) portfolio_etf 252일 시계열 → peak_price + MDD
 #   5) 일변화율 → 전일 portfolio_etf.price 대비 ret
 #   6) save_portfolio_daily_state UPSERT
@@ -209,7 +210,31 @@ def auto_snapshot_portfolio_state(
                 price_asof_map[ticker] = (
                     str(override_asof)[:10] if override_asof else target_date)
         port_tickers_set = {p["ticker"] for p in PORTFOLIO_TICKERS}
-        target_map = {p["ticker"]: p["weight"] * 100 for p in PORTFOLIO_TICKERS}
+        from strategy_registry import (
+            destination_strategic_tickers,
+            production_weight_map_pct,
+        )
+        strategic_tickers = destination_strategic_tickers()
+        target_map = dict(production_weight_map_pct())
+        # 당일 regime 저장 전 단계이므로 가장 최근 adaptive 상태 밴드를 우선 사용한다.
+        # 수집 뒤 apply_policy_fields_to_daily_state가 당일 상태·현금 분모로 교정한다.
+        try:
+            import json
+            from config import ADAPTIVE_GROWTH_POLICY
+
+            policy_row = con.execute(
+                """
+                SELECT policy_json FROM strategy_policy_snapshot
+                WHERE policy_version=? ORDER BY as_of_date DESC LIMIT 1
+                """,
+                (ADAPTIVE_GROWTH_POLICY["policy_version"],),
+            ).fetchone()
+            policy = json.loads(policy_row[0]) if policy_row and policy_row[0] else {}
+            for ticker, band in (policy.get("bands") or {}).items():
+                if ticker != "CASH_EQUIV" and finite_or_none(band.get("target")) is not None:
+                    target_map[str(ticker).upper()] = float(band["target"]) * 100.0
+        except (TypeError, ValueError):
+            pass
 
         # 위성 (config 미존재) ticker 가격 yfinance 조회
         # + portfolio_etf 에 가격 저장 → 다음날 전일가 확보 (daily_ret 계산용).
@@ -290,14 +315,14 @@ def auto_snapshot_portfolio_state(
             mv = net_qty * cp
             weight = mv / total_value * 100
 
-            target = target_map.get(ticker, 0.0)
-            is_sat = 1 if ticker not in port_tickers_set else 0
+            target = finite_or_none(target_map.get(ticker))
+            is_sat = 1 if ticker not in strategic_tickers else 0
             if is_sat:
                 n_sat += 1
 
             pnl_pct = ((cp - avg_buy) / avg_buy * 100) if avg_buy else None
             pnl_usd = (cp - avg_buy) * net_qty if avg_buy else None
-            drift = weight - target
+            drift = weight - target if target is not None else None
 
             prev_p = _get_prev_price(con, ticker, target_date)
             daily_ret = ((cp - prev_p) / prev_p * 100) if prev_p else None
@@ -312,8 +337,8 @@ def auto_snapshot_portfolio_state(
                 "current_price": round(cp, 4),
                 "market_value_usd": round(mv, 2),
                 "weight_pct": round(weight, 4),
-                "target_weight_pct": round(target, 2),
-                "drift_pct": round(drift, 4),
+                "target_weight_pct": round(target, 2) if target is not None else None,
+                "drift_pct": round(drift, 4) if drift is not None else None,
                 "pnl_pct": round(pnl_pct, 4) if pnl_pct is not None else None,
                 "pnl_usd": round(pnl_usd, 2) if pnl_usd is not None else None,
                 "daily_ret_pct": round(daily_ret, 4) if daily_ret is not None else None,
@@ -356,10 +381,13 @@ def auto_snapshot_portfolio_state(
         print(f"  ✅ {saved}/{len(held)}자산 스냅샷 — "
               f"총 평가 ${total_value:,.0f} / 위성 {n_sat}건")
         for r in sorted(rows, key=lambda x: -x["weight_pct"])[:5]:
+            target_text = (
+                f", 목표 {r['target_weight_pct']:>4.1f}%, 괴리 {r['drift_pct']:+.2f}%"
+                if r["target_weight_pct"] is not None and r["drift_pct"] is not None
+                else ", 개별 목표 없음"
+            )
             print(f"    {r['ticker']:5s} {r['weight_pct']:5.2f}% "
-                  f"(목표 {r['target_weight_pct']:>4.1f}%, "
-                  f"괴리 {r['drift_pct']:+.2f}%, "
-                  f"손익 {(r['pnl_pct'] or 0):+.2f}%)")
+                  f"(손익 {(r['pnl_pct'] or 0):+.2f}%{target_text})")
 
     return {
         "saved": saved,

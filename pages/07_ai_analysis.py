@@ -527,18 +527,29 @@ def _build_situation_context(
     except Exception:
         pass
 
-    # ── (v2026.05.01 Phase 10-B/C) 함대 현재 상태 자동 주입 ──
-    # portfolio_daily_state 최신 시점 기반 — AI가 매매 조언 시 비중·MDD·괴리·손익 모두 파악
+    # ── 함대 현재 상태 자동 주입 ──
+    # 가격·손익은 일별 원장, 비중·목표·괴리는 현재 adaptive 정책·현금 포함 분모만 사용.
     try:
         from database import get_latest_portfolio_state
+        from analyzers.portfolio_policy_view import build_portfolio_policy_evidence
+
         fleet = get_latest_portfolio_state()
         if fleet:
-            tot_mv = sum((r.get("market_value_usd") or 0) for r in fleet)
-            tot_pnl = sum((r.get("pnl_usd") or 0) for r in fleet)
+            evidence = build_portfolio_policy_evidence(fleet)
+            if evidence.get("status") != "OK":
+                ctx += (
+                    "\n\n[함대 정책 회계 차단] "
+                    f"{evidence.get('status')} · {evidence.get('reason') or '원인 미상'} · "
+                    "과거 목표·괴리로 폴백하지 않음"
+                )
+                raise RuntimeError("policy portfolio evidence blocked")
+            tot_mv = float(evidence.get("total_value_usd") or 0)
+            tot_pnl = float(evidence.get("total_pnl_usd") or 0)
             tot_pnl_pct = (tot_pnl / tot_mv * 100) if tot_mv > 0 else 0
-            n_held = len(fleet)
-            n_sat = sum(1 for r in fleet if r.get("is_satellite"))
-            fleet_mdds = [r.get("mdd_from_peak") for r in fleet
+            holdings = evidence.get("holdings") or []
+            n_held = len(holdings)
+            n_sat = sum(1 for r in holdings if r.get("is_satellite"))
+            fleet_mdds = [r.get("mdd_from_peak") for r in holdings
                           if r.get("mdd_from_peak") is not None
                           and not r.get("is_satellite")]
             avg_mdd = (sum(fleet_mdds) / len(fleet_mdds)) if fleet_mdds else None
@@ -553,29 +564,29 @@ def _build_situation_context(
             if avg_mdd is not None:
                 ctx += f" / 함대 평균 MDD {avg_mdd:+.2f}%"
 
-            # 비중 괴리 TOP 3 (절댓값)
-            drift_sorted = sorted(
-                [r for r in fleet if r.get("drift_pct") is not None],
-                key=lambda r: -abs(r["drift_pct"]),
-            )[:3]
+            # 현재 정책 밴드 기준(통합 성장 버킷·현금 포함) 괴리 TOP 3.
+            drift_sorted = (evidence.get("drift_rows") or [])[:3]
             if drift_sorted:
                 drift_str = " / ".join(
-                    f"{r['ticker']}={r['drift_pct']:+.2f}%" for r in drift_sorted
+                    f"{r['ticker']}={r['drift_pct']:+.2f}%p" for r in drift_sorted
                 )
-                ctx += f"\n- 비중 괴리 TOP3: {drift_str}"
+                ctx += f"\n- 현재 정책 목표 괴리 TOP3: {drift_str}"
 
             # 보유 비중 TOP 5 (자세히)
-            top5 = sorted(fleet, key=lambda r: -(r.get("weight_pct") or 0))[:5]
+            top5 = holdings[:5]
             if top5:
                 ctx += "\n- 보유 비중 TOP5:"
                 for r in top5:
                     sat = " (위성)" if r.get("is_satellite") else ""
+                    target = r.get("target_pct")
+                    target_text = (
+                        f"/목표 {target:.1f}%" if target is not None
+                        else "/개별 목표 없음(버킷·상한 판정)"
+                    )
                     ctx += (
                         f"\n    · {r['ticker']:5s}{sat} "
-                        f"비중 {r.get('weight_pct', 0):.2f}%"
-                        f"/{r.get('target_weight_pct', 0):.1f}% "
-                        f"(괴리 {r.get('drift_pct', 0):+.2f}%) "
-                        f"손익 {r.get('pnl_pct', 0):+.2f}% "
+                        f"비중 {r.get('current_pct', 0):.2f}%{target_text} "
+                        f"손익 {(r.get('pnl_pct') or 0):+.2f}% "
                         f"MDD {(r.get('mdd_from_peak') or 0):+.2f}%"
                     )
     except Exception:

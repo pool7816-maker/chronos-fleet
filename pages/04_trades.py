@@ -49,6 +49,7 @@ from analyzers.user_constraints import (
     estimate_commission_usd,
     load_effective_user_constraints,
 )
+from strategy_registry import destination_strategic_tickers
 from ui.cash_reconciliation_panel import (
     render_cash_balance_summary,
     render_cash_reconciliation_panel,
@@ -1415,8 +1416,13 @@ if is_tab5:
             )
 
         if holdings_raw:
-            target_map    = {p["ticker"]: p["weight"] * 100 for p in PORTFOLIO_TICKERS}
-            PORT_TICKERS  = {p["ticker"] for p in PORTFOLIO_TICKERS}  # 포트폴리오 티커 집합
+            _policy_bands = _latest_policy_snapshot.get("bands") or {}
+            target_map = {
+                str(ticker).upper(): float(band.get("target") or 0.0) * 100.0
+                for ticker, band in _policy_bands.items()
+                if str(ticker).upper() != "CASH_EQUIV"
+            }
+            STRATEGIC_TICKERS = destination_strategic_tickers()
             rows_port     = []   # 포트폴리오 행
             rows_satellite = []  # 위성 행
             total_val     = 0.0
@@ -1430,16 +1436,23 @@ if is_tab5:
                 market_val    = net_qty * current_price if current_price else 0
                 total_val    += market_val
 
-                # 포트폴리오 vs 위성 분류
-                # config에 없는 티커 or 목표비중 0인 비-모니터링 티커 → 위성
-                is_satellite = ticker not in PORT_TICKERS
+                # 포트폴리오 vs 위성 분류는 현재 목적지 정책 taxonomy만 사용한다.
+                # 과거 PORTFOLIO_TICKERS의 모니터링 목록을 전략 자산으로 오인하지 않는다.
+                is_satellite = ticker not in STRATEGIC_TICKERS
+                _target_pct = target_map.get(ticker)
                 row = {
                     "티커":          ticker,
                     "순보유":        f"{net_qty:.2f}주",
                     "평단(참고)":    f"${avg_buy:.2f}" if avg_buy else "N/A",  # ★ 전량매도 후 재매수 시 부정확할 수 있음
                     "현재가":        f"${current_price:.2f}" if current_price else "N/A",
                     "평가금액(USD)": market_val,
-                    "목표비중":      f"{target_map.get(ticker, 0):.0f}%",
+                    "정책기준": (
+                        "개별 Hard Cap 2%" if is_satellite
+                        else f"통합 버킷 목표 {_target_pct:g}%" if ticker == "QQQM" and _target_pct is not None
+                        else f"목표 {_target_pct:g}%" if _target_pct is not None
+                        else "해소·관찰 대상"
+                    ),
+                    "_target_pct": _target_pct,
                 }
                 if is_satellite:
                     rows_satellite.append(row)
@@ -1456,16 +1469,22 @@ if is_tab5:
                     )
                 }
 
-                def _calc_display(rows):
+                def _calc_display(rows, *, satellite=False):
                     for r in rows:
                         current_pct = _canonical_weights.get(
                             str(r["티커"]).upper(),
                             r["평가금액(USD)"] / total_val * 100)
-                        target_pct  = float(r["목표비중"].replace("%",""))
-                        diff = current_pct - target_pct
                         r["현재비중"] = f"{current_pct:.1f}%"
-                        r["괴리율"]   = f"{diff:+.1f}%"
+                        if satellite:
+                            r["상한여유"] = f"{2.0 - current_pct:+.1f}%p"
+                        elif r["티커"] == "QQQM":
+                            r["목표괴리"] = "통합 버킷에서 판정"
+                        elif r.get("_target_pct") is not None:
+                            r["목표괴리"] = f"{current_pct - float(r['_target_pct']):+.1f}%p"
+                        else:
+                            r["목표괴리"] = "개별 목표 없음"
                         r["평가금액(USD)"] = f"${r['평가금액(USD)']:,.0f}"
+                        r.pop("_target_pct", None)
 
                 def _color_diff_h(val):
                     if "%" not in str(val): return ""
@@ -1481,14 +1500,14 @@ if is_tab5:
                 if rows_port:
                     _calc_display(rows_port)
                     df_port = pd.DataFrame(rows_port)
-                    styled_port = df_port.style.map(_color_diff_h, subset=["괴리율"])
+                    styled_port = df_port.style.map(_color_diff_h, subset=["목표괴리"])
                     st.dataframe(styled_port, width='stretch', hide_index=True)
                     st.caption("💡 '평단(참고)'은 전량 매도 후 재매수 이력이 있으면 부정확할 수 있습니다.")
 
                 # ── 위성 계좌: 개별·테마 제한 + QQQM 통합 성장 버킷 ─
                 if rows_satellite:
                     st.markdown("**🛸 위성 계좌**")
-                    _calc_display(rows_satellite)
+                    _calc_display(rows_satellite, satellite=True)
                     sat_tickers = [str(r["티커"]).upper() for r in rows_satellite]
                     sat_total_pct = sum(
                         _canonical_weights.get(ticker, 0.0) for ticker in sat_tickers)
@@ -1550,7 +1569,7 @@ if is_tab5:
                                 f"{concentration_group_label(group)} {weight:.2f}% / 4%"
                                 for group, weight in sorted(group_weights.items())))
                     df_sat = pd.DataFrame(rows_satellite)
-                    st.dataframe(df_sat.style.map(_color_diff_h, subset=["괴리율"]),
+                    st.dataframe(df_sat.style.map(_color_diff_h, subset=["상한여유"]),
                                  width='stretch', hide_index=True)
 
                 # v2026.06.17 Phase A: 페이지 열람 시 portfolio_holdings 자동 저장 제거.

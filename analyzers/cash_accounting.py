@@ -170,6 +170,9 @@ def refresh_latest_strategy_portfolio_policy() -> dict:
         return {"updated": False, "reason": "NO_POLICY_SNAPSHOT"}
     snapshot = overlay_cash_on_policy_snapshot(snapshot)
     persist_strategy_shadow(snapshot)
+    from analyzers.portfolio_policy_view import apply_policy_fields_to_daily_state
+
+    apply_policy_fields_to_daily_state(snapshot, target_date=snapshot.get("as_of_date"))
     accounting = snapshot.get("portfolio_accounting") or {}
     status = accounting.get("cash_reconciliation") or {}
     readiness = snapshot.get("structure_readiness") or {}

@@ -2,7 +2,7 @@
 # analyzers/sma.py
 #
 # QQQ 이동평균선(SMA) 판정 모듈
-# 20일선 3일 연속 안착 여부와 VIX 크러시 즉시 격발 조건을 판정합니다.
+# 20일선 3일 연속 안착 여부와 VIX 안정 보조 조건을 판정합니다.
 #
 # 사용법:
 #   from analyzers.sma import check_qqq_sma
@@ -19,7 +19,7 @@ def check_qqq_sma() -> dict | None:
 
     판정 기준:
         - 3일 연속 20일선 위에서 마감 → 🔵 안착 확정 (본대 1차 격발 조건)
-        - VIX 25 이하 + 20일선 위 → ⚡ VIX 크러시 즉시 격발
+        - VIX 25 이하 + 20일선 위 → VIX 안정 보조 표시(3일 안착을 우회하지 않음)
         - 안착 중이지만 미확정 → ⏳ 안착 진행 중
         - 20일선 아래 → ❌ 20일선 하회
 
@@ -73,19 +73,20 @@ def check_qqq_sma() -> dict | None:
         # ── 판정 로직 ──────────────────────────
         above_sma = current > sma20
 
-        # VIX 크러시: VIX가 기준치 이하이고 20일선 위에 있으면 즉시 격발
-        vix_crush = (
+        # adaptive_growth_v2의 MAIN1은 SMA20 3일 안착이 원칙이다. VIX가 낮다는
+        # 이유만으로 정상장에서도 매일 '즉시 격발'을 만들지 않고 보조 근거로만 쓴다.
+        vix_stable = (
             vix is not None
             and vix <= VIX_CRUSH_THRESHOLD
             and above_sma
         )
 
-        if vix_crush and consec >= 1:
-            status = f"⚡ VIX 크러시 즉시 격발 (VIX: {vix:.1f})"
-        elif consec >= QQQ_CONSEC_REQUIRED:
+        if consec >= QQQ_CONSEC_REQUIRED:
             status = f"🔵 안착 확정 ({consec}일 연속)"
         elif above_sma and consec > 0:
             status = f"⏳ 안착 진행 중 ({consec}/{QQQ_CONSEC_REQUIRED}일)"
+            if vix_stable:
+                status += f" · VIX 안정 {vix:.1f}"
         else:
             status = "❌ 20일선 하회"
 

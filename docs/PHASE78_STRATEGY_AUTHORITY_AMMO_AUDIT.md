@@ -28,6 +28,23 @@
 - 호환성용 자연어 금액은 최초 분모를 바꾸지 않는다.
 - 생산 판단은 계속 v2이며 자동 주문은 OFF다.
 
+## 후속 운영 연결 감사
+
+- `portfolio_daily_state`에 남아 있던 v5 목표·드리프트를 현재 판단처럼 소비하지
+  않도록 현재 v2 정책과 현금 원장의 단일 투영 계층을 추가했다. 수집·현금 동기화 뒤
+  오늘 스냅샷도 같은 계층으로 다시 기록한다.
+- 대시보드 ETF 표, 거래·현금 기록, ASK, AI 정밀 분석은 위 투영을 공통 사용한다.
+  QQQM은 위성과 합친 상태별 성장 버킷으로 판정하고, 위성 개별 종목에는 존재하지
+  않는 0% 목표·드리프트를 만들지 않는다. 위성은 개별 2%와 집중그룹 4% 한도로
+  관리한다.
+- 현재 정책 투영을 만들 수 없으면 v5 값으로 폴백하지 않고 증거를 사용할 수 없는
+  상태로 닫는다.
+- 저VIX는 Green 딥바이의 보조 증거일 뿐 즉시 격발 조건이 아니다. MAIN1은 계속
+  QQQ가 SMA20 위에서 3거래일 연속 안착해야 하며, 1~2일은 `안착 진행 중`으로만
+  표시한다.
+- Windows 예약 작업 `ChronosFleet_Collect`가 저장소 런타임을 직접 사용해 정상
+  종료하고 자동 실행 원장과 수집 결과를 함께 남기는지 실제 경로로 검증했다.
+
 ## 향후 과제
 
 - 충분한 OOS·롤링·실제 비용 증거 뒤 수치 수용 기준을 사용자와 확정한다.
@@ -37,10 +54,11 @@
 
 ## 검증 결과
 
-- Python 285개 compile, `pytest -m "not live_api"`: 1,211 passed / 17 deselected.
+- Python 288개 compile, `pytest -m "not live_api"`: 1,214 passed / 17 deselected.
 - 공용 DB 백업 뒤 schema migration 7/7, `PRAGMA quick_check=ok`.
-- 건강검사: OK 110 / WARN 7 / FAIL 0. 경고는 최근 수집 FRED 5개 일시 누락,
-  RSSB·KMLM 상관 관찰, M1 구조 미충족이며 시스템 실패로 숨기지 않는다.
+- 최신 예약 수집은 `ok`, 누락 0, fallback 0으로 종료했다. 건강검사 결과는
+  OK 114 / WARN 3 / FAIL 0이며 WARN은 RSSB·KMLM 장기 상관 관찰과 M1 구조
+  미충족뿐이다. 시스템 실패로 숨기거나 WARN만으로 전략을 바꾸지 않는다.
 - 크로노스 어드바이저: 읽기 전용 MCP 11개 schema/live 통과, 전용 프로젝트 격리·
   모델 고정·context-first·패킷 결속·semantic coverage 통과.
 - 실제 live 패킷은 `adaptive_growth_v2 / M1_POLICY_TRANSITION_LIVE`, 실행 게이트

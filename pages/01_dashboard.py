@@ -3133,9 +3133,15 @@ with tab_now:
             con.close()
 
             if rows:
-                target_map = {p["ticker"]: p["weight"] * 100 for p in PORTFOLIO_TICKERS}
+                _policy = load_latest_strategy_policy_snapshot() or {}
+                _bands = _policy.get("bands") or {}
+                target_map = {
+                    str(ticker): float(band.get("target") or 0.0) * 100.0
+                    for ticker, band in _bands.items()
+                    if ticker != "CASH_EQUIV"
+                }
                 etf_map    = {r[0]: r for r in rows}
-                COLS = ["티커", "현재가", "1M", "3M", "6M", "52W MDD", "SMA20", "SMA60", "63일상관", "목표비중"]
+                COLS = ["티커", "현재가", "1M", "3M", "6M", "52W MDD", "SMA20", "SMA60", "63일상관", "현재 정책 기준"]
 
                 for group in ETF_GROUPS:
                     group_rows = []
@@ -3156,7 +3162,13 @@ with tab_now:
                                 f"{r[8]:.3f}" if r[8] is not None
                                 else ("해당없음" if r[0] in CORR_BENCHMARK_EXCLUDED
                                       else "N/A")),
-                            "목표비중": f"{target_map.get(r[0], 0):.0f}%",
+                            "현재 정책 기준": (
+                                f"통합 버킷 {target_map[r[0]]:g}%"
+                                if r[0] == "QQQM" and r[0] in target_map
+                                else f"목표 {target_map[r[0]]:g}%"
+                                if r[0] in target_map
+                                else "관찰 전용"
+                            ),
                         })
 
                     if not group_rows:

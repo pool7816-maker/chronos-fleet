@@ -1677,6 +1677,11 @@ def _collect_all_body(
                 satellite_theme_by_ticker=satellite_theme_map(),
             )
             persist_strategy_shadow(snapshot)
+            # 일별 가격·손익 원장은 그대로 두되 정책 목표·괴리와 비중 분모는 같은
+            # adaptive 정책 스냅샷(현금 포함)으로 다시 투영한다. legacy_v5 목표가
+            # AI·보조 화면에 재유입되는 것을 차단한다.
+            from analyzers.portfolio_policy_view import apply_policy_fields_to_daily_state
+            apply_policy_fields_to_daily_state(snapshot, target_date=today)
             return 1
 
         if _regime_stage is not None and _regime_stage.status == "ok":

@@ -203,6 +203,11 @@ def _asset_band_rows(policy_snapshot: Mapping | None) -> list[dict]:
     return rows
 
 
+def asset_band_rows(policy_snapshot: Mapping | None) -> list[dict]:
+    """현재 정책의 자산 밴드를 화면·AI가 공유하는 공개 읽기 모델로 반환한다."""
+    return _asset_band_rows(policy_snapshot)
+
+
 def _structure_blocks(policy_snapshot: Mapping | None) -> list[dict]:
     snap = policy_snapshot or {}
     accounting = snap.get("portfolio_accounting") or {}
