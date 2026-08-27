@@ -14,6 +14,7 @@ from config import (
     ADAPTIVE_RUNTIME_POLICY,
     LEGACY_STRATEGY_POLICY,
     LIVE_STRATEGY_POLICY,
+    STRATEGY_ACCEPTANCE_POLICY,
     STRATEGY_MIGRATION_POLICY,
 )
 from numeric_utils import finite_or_none
@@ -367,6 +368,15 @@ def resolve_strategy_authority(
         "snapshot_orders_enabled": snap.get("orders_enabled") is True,
         "runtime_live_execution_enabled": bool(
             ADAPTIVE_RUNTIME_POLICY["live_execution_enabled"]),
+        "acceptance_criteria_defined": (
+            STRATEGY_ACCEPTANCE_POLICY.get("status") == "DEFINED"
+            and all(
+                finite_or_none(value) is not None
+                for value in (
+                    STRATEGY_ACCEPTANCE_POLICY.get("criteria") or {}
+                ).values()
+            )
+        ),
     }
     adaptive_live = all(fully_live_checks.values())
     return {
@@ -397,6 +407,15 @@ def resolve_strategy_authority(
         "failed_fully_live_checks": [
             name for name, passed in fully_live_checks.items() if not passed
         ],
+        "strategy_acceptance": {
+            **STRATEGY_ACCEPTANCE_POLICY,
+            "m1_transition_blocked": bool(
+                STRATEGY_ACCEPTANCE_POLICY.get("blocks_m1_transition", False)
+            ),
+            "fully_live_blocked": not fully_live_checks[
+                "acceptance_criteria_defined"
+            ],
+        },
         "fallback_reason": (
             None if adaptive_production
             else "adaptive production transition contract incomplete; legacy fallback forbidden"

@@ -1,5 +1,12 @@
 # 크로노스 투자 방법론 완전본 — `adaptive_growth_v1`
 
+> **권한: `ARCHIVED_REFERENCE`**
+>
+> 이 문서는 역사 replay·회귀 감사 전용이다. 현재 판단, ASK 답변, 밴드, fallback,
+> 주문 수량 또는 실행 권한이 없다. 현재 생산 정본은
+> `docs/INVESTMENT_METHODOLOGY_ADAPTIVE_GROWTH_V2.md`다. 아래 v1 수치는 현재 운용에
+> 적용하지 않는다.
+
 > 문서 버전: 2026-08-03
 >
 > 목적: 사용자가 자신의 투자 논리·전략·전술을 처음부터 끝까지 검토하는 상세 정본

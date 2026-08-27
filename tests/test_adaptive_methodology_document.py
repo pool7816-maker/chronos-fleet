@@ -3,7 +3,11 @@
 import hashlib
 from pathlib import Path
 
-from config import ADAPTIVE_GROWTH_POLICY, ADAPTIVE_RUNTIME_POLICY
+from config import (
+    ADAPTIVE_GROWTH_POLICY,
+    ADAPTIVE_RUNTIME_POLICY,
+    STRATEGY_ACCEPTANCE_POLICY,
+)
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -57,6 +61,30 @@ def test_satellite_and_deep_buy_contracts_are_documented():
                 deep["main2_fraction_after_sma60"])) == 1.0
     assert "40·30·30" in method
     assert "Level 3 즉시 올인하지 않는다" in method
+    for phrase in (
+        "같은 canonical plan",
+        "SUPPLEMENTAL_AMMO",
+        "NEEDS_AMMO_SNAPSHOT",
+        "ammo_snapshot_hash",
+    ):
+        assert phrase in method
+
+
+def test_single_confirmation_watch_and_acceptance_gate_are_documented():
+    method = METHOD_PATH.read_text(encoding="utf-8")
+    assert "SINGLE_CONFIRMATION_WATCH" in method
+    assert "강제 매도·매수" in method
+    assert STRATEGY_ACCEPTANCE_POLICY["status"] == "UNSET"
+    assert STRATEGY_ACCEPTANCE_POLICY["blocks_m1_transition"] is False
+    assert STRATEGY_ACCEPTANCE_POLICY["blocks_phase"] == "FULLY_LIVE"
+    assert "docs/STRATEGY_ACCEPTANCE_CRITERIA_V2.md" in method
+    assert "실증 beta 추정치가 아니라" in method
+
+
+def test_v1_methodology_is_explicitly_archived():
+    archived = _read("docs/INVESTMENT_METHODOLOGY_ADAPTIVE_GROWTH_V1.md")
+    assert "ARCHIVED_REFERENCE" in archived[:800]
+    assert METHOD_NAME in archived[:800]
 
 
 def test_digest_and_entry_documents_link_v2_methodology():

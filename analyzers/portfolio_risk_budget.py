@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 from datetime import date
+from typing import Mapping, Sequence
 
 from config import (
     AMMO_FLOOR,
@@ -108,17 +109,45 @@ def build_risk_budget_snapshot(
     asof: str | None = None,
     policy: dict | None = None,
     risk_modes: dict | None = None,
+    satellite_tickers: Sequence[str] | None = None,
+    satellite_nasdaq_beta: Mapping[str, float] | None = None,
 ) -> dict:
     from analyzers.exposure import compute_exposure
 
     current = compute_exposure(weights, cash_pct=cash_pct)
     target = compute_exposure(_target_weights())
+    satellite_set = {
+        str(ticker).upper() for ticker in (satellite_tickers or ())
+    }
+    beta_map = {
+        str(ticker).upper(): float(value)
+        for ticker, value in (satellite_nasdaq_beta or {}).items()
+        if finite_or_none(value) is not None and float(value) >= 0
+    }
+    included_satellites = {
+        ticker: round(float(weights.get(ticker) or 0.0) * beta_map[ticker], 4)
+        for ticker in sorted(satellite_set)
+        if ticker in beta_map and float(weights.get(ticker) or 0.0) > 0
+    }
+    missing_satellite_beta = sorted(
+        ticker for ticker in satellite_set
+        if float(weights.get(ticker) or 0.0) > 0 and ticker not in beta_map
+    )
     current["nasdaq_equivalent_pct"] = round(
         float(weights.get("QLD") or 0.0) * 2.0
         + float(weights.get("QQQM") or 0.0)
-        + float(weights.get("QQQ") or 0.0),
+        + float(weights.get("QQQ") or 0.0)
+        + sum(included_satellites.values()),
         2,
     )
+    current["nasdaq_equivalent_evidence"] = {
+        "status": "INCOMPLETE" if missing_satellite_beta else "AVAILABLE",
+        "satellite_method": "CONFIRMED_SATELLITE_POLICY_PROXY_1X",
+        "coefficient_authority": "POLICY_PROXY_NOT_EMPIRICAL_BETA",
+        "included_satellite_contributions_pct": included_satellites,
+        "missing_satellite_beta_tickers": missing_satellite_beta,
+        "model_may_fill_missing_beta": False,
+    }
     target_weights = _target_weights()
     target["nasdaq_equivalent_pct"] = round(
         float(target_weights.get("QLD") or 0.0) * 2.0
@@ -159,7 +188,11 @@ def build_risk_budget_snapshot(
 
 def load_current_risk_budget() -> dict:
     from analyzers.exposure import _load_cash_usd
-    from database import load_authoritative_portfolio_snapshot
+    from database import (
+        load_authoritative_portfolio_snapshot,
+        load_satellite_asset_metadata,
+    )
+    from strategy_registry import destination_strategic_tickers
 
     auth = load_authoritative_portfolio_snapshot()
     if not auth.get("found") or not auth.get("daily_rows"):
@@ -177,6 +210,22 @@ def load_current_risk_budget() -> dict:
     weights = {ticker: value / total * 100.0
                for ticker, value in market_values.items()}
     cash_pct = cash_usd / total * 100.0
+    strategic = destination_strategic_tickers()
+    satellite_tickers = sorted(
+        ticker for ticker, weight in weights.items()
+        if ticker not in strategic and weight > 1e-9
+    )
+    satellite_beta = {}
+    for row in load_satellite_asset_metadata():
+        ticker = str(row.get("ticker") or "").upper()
+        if (
+            ticker in satellite_tickers
+            and row.get("classification_status") == "CONFIRMED"
+            and bool(row.get("concentration_group"))
+        ):
+            # 위성은 QQQM을 1:1 대체하는 생산 정책이므로, 분류가 확인된 위성만
+            # 1배 정책 프록시로 포함한다. 이는 실측 회귀 beta가 아니다.
+            satellite_beta[ticker] = 1.0
     try:
         from analyzers.user_constraints import load_effective_user_constraints
 
@@ -189,6 +238,8 @@ def load_current_risk_budget() -> dict:
         asof=auth.get("date"),
         policy=constraints["risk_policy"],
         risk_modes=constraints.get("risk_modes"),
+        satellite_tickers=satellite_tickers,
+        satellite_nasdaq_beta=satellite_beta,
     )
     result["user_constraints_as_of"] = constraints.get("as_of_date")
     return result

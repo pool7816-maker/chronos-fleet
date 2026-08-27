@@ -390,11 +390,6 @@ def _build_situation_context(
             r3m_s = f"{r3m:+.2f}%" if r3m is not None else "N/A"
             ctx += f"\n    · {a.get('ticker')}: 1M {r1m_s} / 3M {r3m_s} → {a.get('readiness_icon')} {a.get('readiness')}"
 
-    # 스냅샷 (§2-B Yellow 진입)
-    snap = regime.get("ammo_snapshot") or {}
-    if snap and snap.get("active"):
-        ctx += f"\n- Yellow 스냅샷(§2-B): {snap.get('label', 'N/A')}"
-
     # ── (v4.8 옵션 B-④) 인플레 특수 기동 (§INFLATION_SPECIAL) ──
     isp = regime.get("inflation_special") or {}
     if isp:
@@ -741,13 +736,12 @@ with tab1:
 
     # ── ④ 딥바이 시뮬 ─────────────────────────
     with st.expander("④ 딥바이 시뮬 분석"):
-        st.caption("가정 MDD에서 딥바이 프로토콜 집행 시뮬레이션을 분석합니다.")
-        col_d1, col_d2 = st.columns(2)
-        with col_d1:
-            sim_mdd  = st.slider("가정 QQQ MDD (%)", -50, -5, -20, step=5, key="sim_mdd")
-        with col_d2:
-            sim_sgov = st.number_input("초기 딥바이 가용자금 (만원)", min_value=0,
-                                       value=1000, step=100, key="sim_sgov")
+        st.caption(
+            "가정 MDD에서 승인된 v2 고정 탄약 스냅샷의 40·30·30을 분석합니다. "
+            "질문마다 임의 금액을 새 분모로 만들지 않습니다."
+        )
+        sim_mdd = st.slider(
+            "가정 QQQ MDD (%)", -50, -5, -20, step=5, key="sim_mdd")
 
         if st.button("🎯 딥바이 시뮬 실행", key="btn_deepsim"):
             with st.spinner("시뮬레이션 분석 중..."):
@@ -758,11 +752,12 @@ with tab1:
                 local_plan = plan_deep_buy_scenario(
                     planning,
                     qqq_mdd_pct=sim_mdd,
-                    available_capital_krw=int(sim_sgov * 10_000),
+                    available_capital_krw=0,
                     cost_overrides=saved_costs,
                 )
+                ammo = planning.get("deep_buy_ammo") or {}
                 ctx = _build_situation_context(
-                    f"QQQ MDD {sim_mdd}%와 초기 탄약 {sim_sgov}만원 딥바이 시나리오",
+                    f"QQQ MDD {sim_mdd}%와 승인된 고정 탄약 딥바이 시나리오",
                     regime_result=regime,
                     planning_context=planning,
                     execution_plan=local_plan,
@@ -771,7 +766,9 @@ with tab1:
 
 딥바이 프로토콜 시뮬레이션:
 - 가정 QQQ MDD: {sim_mdd}%
-- 초기 딥바이 가용자금: {sim_sgov}만원
+- 탄약 cycle_id: {ammo.get('cycle_id') or '없음'}
+- 고정 초기 탄약: {ammo.get('initial_ammo_usd') if ammo else '없음'} USD
+- 탄약 snapshot_hash: {ammo.get('snapshot_hash') or '없음'}
 - 거시 신호등: {regime.get('macro_light', 'N/A')}
 - HY 스프레드: {indic.get('HY_SPREAD', 'N/A')}% / 샴룰: {indic.get('SAHM_RULE', 'N/A')}
 - VIX: {regime.get('vix', 'N/A')}

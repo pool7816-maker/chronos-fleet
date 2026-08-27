@@ -225,6 +225,8 @@ def assemble_decision_packet(
                 "failed_activation_checks") or [],
             "failed_fully_live_checks": authority_raw.get(
                 "failed_fully_live_checks") or [],
+            "strategy_acceptance": authority_raw.get(
+                "strategy_acceptance") or {},
             "conflict_count": horizons.get("conflict_count") or 0,
         },
         "data_quality": {
@@ -240,6 +242,10 @@ def assemble_decision_packet(
             **dict(ops.get("market_context") or {}),
             "priority": planning.get("priority"),
             "annex_d_4tier": r.get("annex_d_4tier") or {},
+            "single_confirmation_watch": (
+                (r.get("annex_d_4tier") or {}).get(
+                    "single_confirmation_watch") or {}
+            ),
             "layer0": r.get("layer0") or {},
             "layer1": r.get("layer1") or {},
             "strategy_controls": planning.get("strategy_controls") or {},
@@ -259,6 +265,7 @@ def assemble_decision_packet(
             "structure_blocks": (ops.get("portfolio") or {}).get(
                 "structure_blocks") or [],
             "risk_budget": (ops.get("portfolio") or {}).get("risk_budget") or {},
+            "deep_buy_ammo": planning.get("deep_buy_ammo") or {},
             "user_constraints": transition_plan.get("user_inputs") or {},
         },
         "tactics": {

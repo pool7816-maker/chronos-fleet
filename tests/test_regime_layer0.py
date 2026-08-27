@@ -38,9 +38,32 @@ def test_annex_d_red_by_price_breach():
 
 
 def test_annex_d_score1_without_layer0_is_green():
-    """L1 점수 1 이지만 L0 비활성 → Orange/Amber 아님 → Green."""
+    """L1 1점·L0 비활성은 Green 밴드와 별도 단일확인 관찰을 유지한다."""
     out = regime._judge_annex_d_4tier(layer0_active=0, layer1_active=0, layer1_score=1)
     assert out["tier"] == "Green"
+    assert out["single_confirmation_watch"]["active"] is True
+    assert out["single_confirmation_watch"]["changes_market_state"] is False
+    assert out["single_confirmation_watch"]["forces_trade"] is False
+
+
+def test_annex_d_all_binary_l0_l1_and_price_combinations_are_deterministic():
+    for l0 in (0, 1):
+        for score in range(5):
+            for price_breach in (False, True):
+                out = regime._judge_annex_d_4tier(
+                    l0, int(score >= 2), score,
+                    price_layer_breached=price_breach,
+                )
+                expected = (
+                    "Red" if score >= 2 or price_breach
+                    else "Orange" if l0 and score == 1
+                    else "Amber" if l0 and score == 0
+                    else "Green"
+                )
+                assert out["tier"] == expected
+                assert out["single_confirmation_watch"]["active"] is bool(
+                    not price_breach and not l0 and score == 1
+                )
 
 
 # ── 빌딩블록 ────────────────────────────────────────────────────────────

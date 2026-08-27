@@ -3,11 +3,11 @@
 > 고정 배포 파일명: `chronos_handover_v2026.08.02.md` — 코드·동기화 경로의 호환성을
 > 위해 이름은 유지하고 제목과 본문을 현재 정본으로 갱신한다.
 >
-> 전면 재작성일: 2026-08-02 KST · 전체 정합 감사: 2026-08-25 KST
+> 전면 재작성일: 2026-08-02 KST · 전체 정합 감사: 2026-08-27 KST
 >
-> 코드 기준: Phase 77 투자 운용 헌장·전략·전술 독립 정본 감사까지 반영
+> 코드 기준: Phase 78 전략 권한·딥바이 탄약·레짐 경계 감사까지 반영
 >
-> 운영 데이터 기준: 2026-08-25 14:00 KST 공용 DB 읽기 전용 확인
+> 운영 데이터 기준: 2026-08-28 05:52 KST 공용 DB·어드바이저 live 감사
 >
 > 문서 성격: 상세 투자방법론과 실제 주문 권한·데이터·DB·AI·운영 계약을 잇는 최상위 안내서
 
@@ -37,6 +37,9 @@
 | 구조 전환 상태 | 동적 | v2 밴드 대비 Hard Cap·현금·성장 버킷 과제를 질문 시점 계산 |
 | v2 계산기 | 현재 생산 방향·승인형 수량 | QQQM+위성 통합 밴드·적립·Hard Cap·40·30·30 MDD, 자동 주문 없음 |
 | 채권 역할 판정 | Phase 61 연구 그림자 | 명목/실질/기대인플레 beta와 듀레이션 스트레스, 주문 권한 없음 |
+| 단일 확인 관찰 | Green 유지·`SINGLE_CONFIRMATION_WATCH` | Layer 0 비활성·Layer 1 1점·Layer 2 비활성, 거래 권한 없음 |
+| 딥바이 탄약 | 승인된 고정 cycle/hash | 검증 CASH_EQUIV+같은 plan의 승인 매도 순대금, 40/30/30 공통 분모 |
+| 수치 수용 기준 | `UNSET` | M1 비차단, `FULLY_LIVE`·자동 주문 차단 |
 
 ### 0.2 해석 원칙
 
@@ -94,6 +97,14 @@
   감사했다. 원본 commit 성공과 파생 갱신 성공을 분리하고, 파생 실패는 `partial` 또는
   `BLOCKED_POLICY_ACCOUNTING`으로 드러낸다. 배당·위성 분류·비용·위험헌법까지 실제
   소비처에 연결하며 이전 성공값으로 정상인 척하지 않는다.
+- Phase 78에서 Layer 1 단독 1점을 Green의 단일 확인 관찰로 명시하고 거래 권한을
+  부여하지 않았다. 딥바이 최초 분모를 검증된 CASH_EQUIV와 같은 canonical plan의
+  승인 매도 순대금으로 고정하고, 결제현금 중복과 이후 적립·배당의 분모 확대를
+  막았다. 40/30/30은 같은 cycle/hash를 쓰며 스냅샷이 없으면
+  `NEEDS_AMMO_SNAPSHOT`으로 수량을 차단한다. 추가 자금은 별도 승인
+  `SUPPLEMENTAL_AMMO` 사건이다. v1·구 Yellow 탄약·팩터 순환은 보관 권한으로
+  내렸고, 확인된 위성을 나스닥 정책 프록시에 포함했다. 수치 수용 기준은 `UNSET`으로
+  남겨 M1은 유지하고 `FULLY_LIVE`만 차단한다.
 - Phase 56에서 같은 QLD 매도의 CTA·QQQM 목적지를 동일 동결 입력으로 동시에
   계산하고 하나의 comparison plan/hash로 봉인한다. 대안별 수량·비용·잔여현금·
   정렬과 로컬 차이만 비교하며 한쪽이 stale이면 전부 보류한다. 모든 주문형 MCP
@@ -177,7 +188,7 @@ Drive 미러를 먼저 덮어쓰거나 Drive 문서를 저장소로 역복사하
 | 항목 | 봉인값 |
 |---|---|
 | 원천 | `docs/INVESTMENT_METHODOLOGY_ADAPTIVE_GROWTH_V2.md` |
-| 정규화 UTF-8/LF SHA-256 | `8976D3DC18FD371E158A33331CA19747D10EA204F7832D53B5E9A3ECDFC7EE99` |
+| 정규화 UTF-8/LF SHA-256 | `F016C5C16D3A898F8169A33F2F3524C4FB8BBDE919DB624259CFFE390B3BDEB8` |
 | 핵심 결정 | 코어 50 · QLD 29 · QQQM+위성 11 · 현금 10 |
 | 코드 봉인 | `config.py`의 `source_sha256` |
 
@@ -727,7 +738,8 @@ adaptive는 M1에서 이미 생산 판단 권한을 가진다. 다음이 모두 
 
 ### 10.3 schema migration
 
-현재 공용 DB는 migration 6/6이다.
+현재 공용 DB는 migration 7/7이다. Phase 78 적용 전 백업
+`backups/chronos_20260827_224620.db`를 생성한 뒤 탄약 사이클·사건 테이블을 추가했다.
 
 1. current schema 채택
 2. 수집 lease
@@ -757,6 +769,7 @@ venv\Scripts\python.exe -X utf8 health_check.py
 | 판정·행동 | `regime_log`, `action_log`, `hysteresis_state`, `scenario_log`, `early_warning_log` |
 | 관찰·연구 | `shadow_portfolio_state`, `shadow_cashflow_log`, `rule_attribution`, `smart_split_log` |
 | 전략 전환·위성 분류 | `strategy_policy_snapshot`, `strategy_migration_state`, `satellite_asset_metadata`, `satellite_asset_metadata_history` |
+| 딥바이 탄약 계보 | `deep_buy_ammo_cycle`, `deep_buy_ammo_event` |
 | 운영 | `schema_migrations`, `collect_lease`, `collection_run`, `collection_stage` |
 
 옛 문서에 있던 `trade_journal`, `broadcast_log`, `review_settlement`,
@@ -986,8 +999,8 @@ git diff --check
 UI 변경은 핵심 페이지 실제 DB 렌더와 페이지 로드 무쓰기·무네트워크 계약도
 확인한다.
 
-현재 Phase 77 기준 Python **283개 compile**과 비-live 회귀
-**1,203 passed / 17 deselected** 및 `git diff --check`를 통과했다. 통합 방법론의
+현재 Phase 78 기준 Python **285개 compile**과 비-live 회귀
+**1,211 passed / 17 deselected** 및 `git diff --check`를 통과했다. 통합 방법론의
 해시·정책 상수·자동 임계표·인수인계 연결도 회귀검사로 봉인했다. 과거 Phase별
 수치는 아래 이력 재현용이며 현재 검증 기준선으로 사용하지 않는다.
 
@@ -1078,17 +1091,23 @@ KRW·결제가능 USD를 한 번 다시 확인한다. 새 가격 스냅샷마다
 
 ### 15.4 시스템·어드바이저 건강
 
-- DB `PRAGMA quick_check`: ok, schema migration **6/6**, 지정 기록자 일치, lease 없음.
-- 최근 수집: 2026-08-25 11:52:54, `ok`, missing 0, fallback 0, 단계 전부 ok.
-- 백업 60개, FAIL 0. 전체 health는 **OK 113 / WARN 4 / FAIL 0**.
-- WARN은 RSSB·KMLM 장기 상관 관찰, 구조 준비 미충족, 격리 진단 파일 정리다.
+- 아래 건강 상태는 포트폴리오 스냅샷보다 나중인 2026-08-28 05:52 KST 재감사다.
+- DB `PRAGMA quick_check`: ok, schema migration **7/7**, 지정 기록자 일치, lease 없음.
+- 최근 수집: 2026-08-27 15:03:41, `degraded`, FRED 5개 일시 누락,
+  fallback 0. 개별 FRED 신선도 조회는 모두 정상이며 누락을 성공으로 숨기지 않는다.
+- 백업 60개, FAIL 0. 전체 health는 **OK 110 / WARN 7 / FAIL 0**.
+- WARN은 worktree의 자동 수집 런타임 원장 부재, 최근 FRED 단계 저하,
+  RSSB·KMLM 장기 상관 관찰과 구조 준비 미충족이다.
   WARN만으로 자동 매도하거나 전략을 바꾸지 않는다.
-- 채권 방어 연구 입력 정상: 명목 beta 90일 +0.282, 완료분기 3년 +0.104.
+- 채권 방어 연구 입력 정상: 명목 beta 90일 +0.286, 완료분기 3년 +0.104.
 - MCP stdio live: `chronos-readonly` v1.11.0, 읽기 전용 도구 11개, packet/session 결속
-  정상, 생산 `adaptive_growth_v2`, 단계 `M1_POLICY_TRANSITION_LIVE`.
+  정상, semantic coverage 완전, 생산 `adaptive_growth_v2`, 단계
+  `M1_POLICY_TRANSITION_LIVE`.
 - live 점검의 balanced 일지는 예산에 따라 최신 주·월·분기 각 1개가
   `TRUNCATED`였지만 DecisionPacket·동결 세션·계산 권위는 유지됐다. 이는 정상 축약이며
   사용자가 계산 계속 문구를 붙일 필요가 없다.
+- 앱 provider 누적 평가 파일은 2026-08-11의 TIMEOUT 거부 5건·구조화 graded 0건이다.
+  현재 native MCP live 실패는 아니지만 provider 승격·품질 통계 근거로도 쓰지 않는다.
 
 ---
 
@@ -1483,7 +1502,7 @@ Claude Code 설치·구독 로그인이 준비됐을 때의 선택 adapter이며
   `docs/PHASE75_SYSTEM_CONNECTION_AUDIT.md`. 전략·밴드·DB schema·자동 주문 권한 변화 없음
 - Phase 76: 인수인계 전체 본문을 코드·공용 DB·Phase 31~75 정본과 재대조했다.
   오래된 Phase 67 검증선·migration 4/4·8월 2일 스냅샷·과거 AI 권한 문장을 제거하고,
-  새 창 재개 카드·현재 6/6 DB·v2 포트폴리오·현금 증거·MCP 11개·Phase 75 연결 계약을
+  새 창 재개 카드·당시 6/6 DB·v2 포트폴리오·현금 증거·MCP 11개·Phase 75 연결 계약을
   본문에 흡수했다. 상세는 `docs/PHASE76_HANDOVER_COMPLETENESS_AUDIT.md`
 - Phase 77: 기존 방법론 정본을 869줄 독립 투자 운용 헌장으로 확장했다. 계좌 전제,
   목적·반증조건, 50/40/10 구조와 모든 밴드, Layer 0·1·2, 경제 4분면 입력,
@@ -1492,6 +1511,11 @@ Claude Code 설치·구독 로그인이 준비됐을 때의 선택 adapter이며
   통합했다. 구형 탐지기의 15/20% 목표가 v2 Hard Cap을 우회하지 못하도록 원시
   신호와 생산 행동의 권한 경계를 명시했다. 전략 수치·DB schema·자동 주문 권한은
   변경하지 않았다.
+- Phase 78: Green 단일 확인 관찰, 고정 딥바이 탄약 cycle/hash와 별도 보충 사건,
+  v1·구전술 보관 권한, 확인된 위성의 나스닥 정책 프록시, 수치 수용 기준 `UNSET`의
+  FULLY_LIVE 차단을 구현했다. schema v7에 탄약 사이클·사건 테이블을 추가했으며
+  M1 생산 판단과 자동 주문 OFF는 유지했다. 상세는
+  `docs/PHASE78_STRATEGY_AUTHORITY_AMMO_AUDIT.md`다.
 
 ### 19.2 기반 안전 계열
 
@@ -1506,6 +1530,8 @@ Claude Code 설치·구독 로그인이 준비됐을 때의 선택 adapter이며
 ### 19.3 핵심 문서
 
 - `docs/INVESTMENT_METHODOLOGY_ADAPTIVE_GROWTH_V2.md`
+- `docs/STRATEGY_ACCEPTANCE_CRITERIA_V2.md`
+- `docs/PHASE78_STRATEGY_AUTHORITY_AMMO_AUDIT.md`
 - `docs/PHASE57_ADAPTIVE_GROWTH_V2_50_40_10.md`
 - `docs/PHASE58_OPERATIONS_UI_READABILITY.md`
 - `docs/PHASE59_ADVISOR_TRANSITION_INTEGRITY.md`

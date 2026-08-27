@@ -575,12 +575,10 @@ def _build_system_context() -> str:
             ("§4-A 모래시계", r.get("hourglass")),
             ("§3-B 휩소 필터", r.get("whipsaw")),
             ("§4-1 MOVE 밴드", r.get("move_band")),
-            ("§2-H 팩터 순환", r.get("factor_rotation")),
             ("§INFLATION 특수", r.get("inflation_special")),
             ("§2-F 상시 TLH", r.get("tlh")),
             ("§2-C#5 연말 TLH", r.get("year_end_tlh")),
             ("역VIX 트리거", r.get("reverse_vix")),
-            ("§2-B Yellow 스냅샷", r.get("ammo_snapshot")),
         ]
         _jl = [f"  · {name}: {j.get('label')}" for name, j in _judges
                if isinstance(j, dict) and j.get("label")]

@@ -55,13 +55,22 @@ TACTIC_REGISTRY = (
     {"id": "skew", "label": "SKEW 감속", "category": "위험 제한", "source": "skew_brake",
      "trigger": "SKEW 감속 조건 활성", "release": "히스테리시스 해제",
      "impact": "QLD 적립 또는 상한을 감속"},
-    {"id": "ammo_snapshot", "label": "Yellow 탄약 스냅샷", "category": "기록·통제", "source": "ammo_snapshot",
+    {"id": "ammo_snapshot", "label": "구 Yellow 탄약 스냅샷", "category": "기록·통제", "source": "ammo_snapshot",
      "trigger": "Yellow 계열 낙폭에서 기준 탄약 기록", "release": "복귀 조건 충족",
-     "impact": "후속 투입 기준액을 고정해 추적"},
+     "impact": "보관된 20/40/40 기록의 역사 재현만 허용"},
     {"id": "tax", "label": "세금 전술", "category": "세금", "source": "tlh/year_end_tlh",
      "trigger": "TLH 또는 연말 TLH 조건 활성", "release": "대체·보유기간 조건 종료",
      "impact": "세후 효율을 위한 교체 후보 제시"},
 )
+
+
+# 전술 탐지기가 남아 있다는 사실과 현재 생산 권위를 분리한다. 구 Yellow
+# ammo_snapshot과 폐기된 factor rotation은 감사/replay용이며 v2 행동에 합성하지
+# 않는다. 다른 전술은 생산 오버레이지만 자동 주문 권한은 별도 실행 게이트가 갖는다.
+TACTIC_AUTHORITY = {
+    "ammo_snapshot": "ARCHIVED_REFERENCE",
+    "factor_rotation": "ARCHIVED_REFERENCE",
+}
 
 
 def _active(tactic_id: str, regime: Mapping) -> bool:
@@ -115,19 +124,25 @@ def tactic_states(regime: Mapping | None) -> list[dict]:
             else:
                 evidence = dict(evidence)
         active = _active(spec["id"], r)
-        destination_enabled = spec["id"] != "factor_rotation"
+        authority_tier = TACTIC_AUTHORITY.get(spec["id"], "PRODUCTION_OVERLAY")
+        destination_enabled = authority_tier == "PRODUCTION_OVERLAY"
         rows.append({
             **spec,
             "active": active,
             "production_legacy_enabled": True,
+            "authority_tier": authority_tier,
             "destination_enabled": destination_enabled,
             "destination_active": bool(active and destination_enabled),
             "destination_status": (
-                "ENABLED" if destination_enabled else "ABOLISHED_IN_ADAPTIVE"),
+                "ENABLED" if destination_enabled else "ARCHIVED_IN_ADAPTIVE"),
             "evidence": evidence,
         })
     return rows
 
 
 def active_tactic_ids(regime: Mapping | None) -> list[str]:
-    return [row["id"] for row in tactic_states(regime) if row["active"]]
+    """현재 adaptive 생산 권위에서 실제로 겹치는 전술만 반환한다."""
+    return [
+        row["id"] for row in tactic_states(regime)
+        if row["destination_active"]
+    ]

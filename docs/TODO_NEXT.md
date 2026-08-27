@@ -7,8 +7,9 @@
 > 현재 권한/구전략 잔재 정합·동적 정책 배선·현금 실행 경계·v2 생산 전환·
 > 어드바이저 컨텍스트 정합·완료 세션 신선도·M1 재원 정렬·거래 즉시 포트폴리오
 > 동기화·수집 저하 표시·전 시스템 연결 및 거짓 성공 감사·인수인계 완전성 감사·
-> 독립 투자 운용 헌장 통합 감사:
-> 2026-08-25
+> 독립 투자 운용 헌장 통합 감사·레짐 단일 확인 관찰·딥바이 고정 탄약 v2·전략 권한
+> 경계 감사:
+> 2026-08-27
 >
 > 상세 정본: `chronos_handover_v2026.08.02.md`
 > 신전략 방법론 정본: `docs/INVESTMENT_METHODOLOGY_ADAPTIVE_GROWTH_V2.md`
@@ -22,6 +23,12 @@
   동일 집중그룹 4%, QQQM+위성 통합 상태 밴드 사용
 - 전환 단계: `M1_POLICY_TRANSITION_LIVE`
 - 자동 주문: OFF — canonical 계산과 사용자 승인형 수동 전환만 허용
+- Layer 0 비활성·Layer 1 1점·Layer 2 비활성은 Green을 유지하되
+  `SINGLE_CONFIRMATION_WATCH`를 표시한다. 이는 거래나 밴드 변경 권한이 없다.
+- 딥바이 40/30/30은 승인된 `deep_buy_ammo_cycle`의 고정 분모·cycle/hash만 사용한다.
+  스냅샷이 없으면 수량은 `NEEDS_AMMO_SNAPSHOT`으로 차단한다.
+- 전략 수치 수용 기준은 `UNSET`이다. M1은 계속하지만 `FULLY_LIVE`와 자동 주문은
+  `docs/STRATEGY_ACCEPTANCE_CRITERIA_V2.md`의 기준 확정·검증·사용자 승인 전 차단한다.
 - 최신 정책·포트폴리오·시장·건강상태와 실제 지시는 ASK가 질문마다 만드는
   `DecisionPacket v1` 또는 현재 전황 화면을 정본으로 삼는다. 이 TODO의 금액·비중을
   매매 입력으로 사용하지 않는다.
@@ -209,6 +216,9 @@ P47-A/B/C/D1/D2/D3/D4와 API 명시 동의 UI를 완료했다.
   Hard Cap 구조·즉시·관찰 분류를 제공
 - 관찰 중: 구조화 평가 가능 실사용 30회까지 사실 일치율·provider 응답 거부율·
   guard 개입률 축적. 유료 API 자유문은 v2 adapter 전까지 비교 승격 근거에서 제외
+- 2026-08-28 감사: 네이티브 MCP 11개 live와 패킷 결속은 정상이다. 앱 provider의
+  기존 감사 원장은 2026-08-11 TIMEOUT 5건·graded 0건뿐이므로 현재 연결 실패로
+  해석하지 않되 provider 승격 근거로도 사용하지 않는다.
 - 다음 1: 최신 패킷에서 정책 우선 매도 순대금·선택한 결제완료 현금·신규자금을 분리한
   M1 전환안을 사용자가 검토. 실제 체결·adaptive 승격은 여전히 별도 승인
 - 장기: 증거 축적 뒤 adaptive 승격 심사
@@ -250,8 +260,12 @@ M0/M1에서는 실주문과 연결하지 않는다.
 - 월말 구조 준비 2회 연속
 - `structure_ready`, `momentum_ready`, `execution_ready`
 - 사용자 최종 승인
+- QQQ 대비 성장·MDD·회복기간·비용·회전율의 수치 수용 기준 확정과 검증
 
 모두 충족하기 전 `FULLY_LIVE`, `adaptive_live`, `orders_enabled=true`로 바꾸지 않는다.
+
+현재 수치 수용 기준은 `UNSET`이다. 이 미결값은 현재 M1 수동 전환을 막지 않으며,
+시스템이 임의 숫자로 보충하지 않는다.
 
 ### 9.1 영구 코어 구현체 교체 — 가이드 확정, 평가기 대기
 
@@ -348,6 +362,7 @@ DecisionPacket은 같은 판정과 연구 목표를 읽는다.
 | Phase 75 | 활성 입력→DB→포트폴리오→정책→ASK 연결·거짓 성공·내비게이션 단일 정본 감사 | `docs/PHASE75_SYSTEM_CONNECTION_AUDIT.md` |
 | Phase 76 | 인수인계 전체 본문·현재 DB·AI·동기화·새 창 재개 정보 완전성 감사 | `docs/PHASE76_HANDOVER_COMPLETENESS_AUDIT.md` |
 | Phase 77 | 투자 목표·자료·신호·전략·전술·행동·검증·과최적화 위험을 독립 방법론 한 파일로 통합 | `docs/INVESTMENT_METHODOLOGY_ADAPTIVE_GROWTH_V2.md` |
+| Phase 78 | Green 단일 확인 관찰, v2 고정 탄약 cycle/hash·보충 탄약 분리, v1/구전술 보관 권한, 위성 포함 나스닥 정책 프록시, FULLY_LIVE 수치 수용 관문 | `docs/PHASE78_STRATEGY_AUTHORITY_AMMO_AUDIT.md` |
 
 과거 Phase 1~13의 흐름은 `docs/HISTORY_INDEX.md`에서 먼저 찾고, 정확한 구 문장이
 필요할 때만 `docs/archive/HANDOVER_LEGACY_MANIFEST_v2026.07.19.md`가 봉인한 Git

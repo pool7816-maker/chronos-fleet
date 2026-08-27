@@ -5,6 +5,7 @@ from analyzers.execution_lineage import (
     trading_sessions_after,
     validate_execution_plan_identity,
 )
+from analyzers.deep_buy_ammo import build_ammo_snapshot
 from analyzers.execution_planner import (
     compare_paired_rebalance,
     parse_trade_intent,
@@ -40,6 +41,14 @@ def _context(**overrides):
         "price_asof": {"CTA": "2026-08-10", "QQQM": "2026-08-10", "QLD": "2026-08-10"},
         "fx_rate": 1400.0,
         "bands": {"QQQM": {"max_pct": 15.0}, "QLD": {"max_pct": 35.0}},
+        "deep_buy_ammo": build_ammo_snapshot(
+            cash_equiv_usd=1_000.0,
+            as_of_date="2026-08-11",
+            portfolio_revision=1,
+            cash_reconciliation_date="2026-08-11",
+            cycle_id="ammo_test_cycle",
+            approved_at="2026-08-11T10:00:00+09:00",
+        ),
     }
     base.update(overrides)
     return base
@@ -233,7 +242,11 @@ def test_deep_buy_natural_language_binds_scout_and_confirmation_to_plan():
     assert out["scenario_assumptions"]["sma20_confirmed"] is True
     assert out["directive"]["actions"][0]["ticker"] == "QLD"
     assert out["directive"]["actions"][0]["funding_fraction"] == 0.3
-    assert out["capital_basis"] == "INITIAL_DEEP_BUY_CAPITAL"
+    assert out["capital_basis"] == "FIXED_APPROVED_AMMO_SNAPSHOT"
+    assert out["cycle_id"] == "ammo_test_cycle"
+    assert out["tranche_budget_usd"] == 300.0
+    assert out["requested_supplemental_capital_krw"] == 1_000_000
+    assert out["supplemental_capital_included_in_denominator"] is False
 
 
 def test_m1_and_deep_buy_are_review_only_and_have_plan_identity():
@@ -248,6 +261,29 @@ def test_m1_and_deep_buy_are_review_only_and_have_plan_identity():
     assert m1["plan_id"].startswith("plan_")
     assert deep["review_only"] and not deep["orders_enabled"]
     assert deep["plan_id"].startswith("plan_")
+
+
+def test_deep_buy_without_approved_ammo_snapshot_blocks_quantity():
+    ctx = _context()
+    ctx["deep_buy_ammo"] = None
+    out = plan_deep_buy_scenario(
+        ctx, qqq_mdd_pct=-20, available_capital_krw=1_000_000,
+        cost_overrides={"costs_configured": True},
+    )
+    assert out["state"] == "NEEDS_AMMO_SNAPSHOT"
+    assert out["orders"] == []
+    assert out["quantity_evidence"]["status"] == "UNAVAILABLE"
+
+
+def test_deep_buy_stages_keep_same_cycle_and_snapshot_hash():
+    ctx = _context()
+    scout = plan_deep_buy_scenario(ctx, qqq_mdd_pct=-20)
+    main1 = plan_deep_buy_scenario(
+        ctx, qqq_mdd_pct=-20, scout_executed=True, sma20_confirmed=True)
+    assert scout["cycle_id"] == main1["cycle_id"] == "ammo_test_cycle"
+    assert scout["ammo_snapshot_hash"] == main1["ammo_snapshot_hash"]
+    assert scout["tranche_budget_usd"] == 400.0
+    assert main1["tranche_budget_usd"] == 300.0
 
 
 def test_m1_stale_price_keeps_price_independent_transition_priorities():

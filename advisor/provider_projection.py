@@ -65,7 +65,7 @@ def build_provider_decision_brief(packet: Mapping[str, Any]) -> dict:
                 authority, "migration_phase", "adaptive_production",
                 "policy_authority", "execution_mode", "adaptive_live",
                 "candidate_orders_enabled", "failed_activation_checks",
-                "failed_fully_live_checks",
+                "failed_fully_live_checks", "strategy_acceptance",
                 "conflict_count"),
         },
         "data_quality": {
@@ -79,12 +79,14 @@ def build_provider_decision_brief(packet: Mapping[str, Any]) -> dict:
             market, "market_state", "economic_quadrant", "label",
             "active_rule", "macro_light", "vix_weather", "qqq_mdd", "vix",
             "gear_state", "crisis_type", "active_overlays", "priority",
-            "strategy_controls", "bond_defense_regime"),
+            "strategy_controls", "bond_defense_regime",
+            "single_confirmation_watch"),
         "portfolio": {
             **_pick(portfolio, "as_of", "revision", "total_value_usd"),
             "cash": portfolio.get("cash") or {},
             "holdings": portfolio.get("holdings") or [],
             "bands": portfolio.get("bands") or {},
+            "deep_buy_ammo": portfolio.get("deep_buy_ammo") or {},
             "user_constraints": portfolio.get("user_constraints") or {},
         },
         "tactics": _pick(

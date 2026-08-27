@@ -113,6 +113,8 @@ REGISTRY = [
      "현재 생산 판단 권위 — 승인형 전환 실운용, 자동 주문 권한 없음"),
     ("adaptive 실행 엔진 잠금 (Phase 49)",  "ADAPTIVE_RUNTIME_POLICY",
      "생산 판단 ON, canonical 승인형 계산 ON, 자동 주문 OFF, legacy 폴백 금지"),
+    ("전략 수치 수용 관문 (Phase 78)", "STRATEGY_ACCEPTANCE_POLICY",
+     "UNSET은 M1 비차단·FULLY_LIVE 차단, 코드가 임의 수치 보충 금지"),
     ("브로커 현금 대사 (Phase 45)",         "CASH_RECONCILIATION_POLICY",
      "가격 스냅샷과 현금 사건을 분리하는 사건 기반 유효성"),
     ("비히클 생존 예외 (Phase 35)",         "VEHICLE_SURVIVAL_POLICY",

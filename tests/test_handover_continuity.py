@@ -101,7 +101,7 @@ def test_handover_records_current_policy_schema_and_mutation_boundary():
 
     for token in (
         "adaptive_growth_v2 / M1_POLICY_TRANSITION_LIVE / MANUAL_GATED",
-        "migration 6/6",
+        "migration 7/7",
         "BLOCKED_POLICY_ACCOUNTING",
         "CASH_EVENT_AFTER_RECONCILIATION",
         "APP_NAVIGATION",

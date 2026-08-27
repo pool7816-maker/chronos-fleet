@@ -683,6 +683,10 @@ def build_operations_snapshot(
             "gear_state": r.get("gear_state") or "standby",
             "crisis_type": (r.get("crisis_scenario") or {}).get("type") or "평시",
             "active_overlays": overlays,
+            "single_confirmation_watch": (
+                (r.get("annex_d_4tier") or {}).get(
+                    "single_confirmation_watch") or {}
+            ),
             "bond_defense_regime": dict(bond_defense_overlay or {}),
         },
         "execution": {

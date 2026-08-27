@@ -263,6 +263,11 @@ secondary[2].metric("활성 전술", f"{len(ctx.get('active_overlays') or [])}�
 
 if ctx.get("active_overlays"):
     st.warning("현재 겹쳐 있는 상황: " + ", ".join(ctx["active_overlays"]))
+single_watch = ctx.get("single_confirmation_watch") or {}
+if single_watch.get("active"):
+    st.warning(
+        f"{single_watch.get('label')}\n\n{single_watch.get('reason')}"
+    )
 
 quadrant_detail = ctx.get("economic_quadrant_detail") or {}
 with st.expander("🧭 경제 4분면 산출 근거 · 현재/1주/1개월/분기 비교", expanded=False):

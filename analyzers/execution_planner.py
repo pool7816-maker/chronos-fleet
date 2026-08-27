@@ -1335,6 +1335,7 @@ def build_planning_context(regime_result: dict) -> dict:
     from database import (
         get_connection,
         load_adaptive_hard_cap_streaks,
+        load_active_deep_buy_ammo_cycle,
         load_authoritative_portfolio_snapshot,
         load_cash_ledger_evidence,
         load_latest_strategy_policy_snapshot,
@@ -1522,6 +1523,10 @@ def build_planning_context(regime_result: dict) -> dict:
         hard_cap_streaks = load_adaptive_hard_cap_streaks()
     except Exception:
         hard_cap_streaks = {}
+    try:
+        deep_buy_ammo = load_active_deep_buy_ammo_cycle()
+    except Exception:
+        deep_buy_ammo = None
     built_at = datetime.now().astimezone().isoformat(timespec="seconds")
     policy_asof = (
         (strategy_authority or {}).get("as_of_date")
@@ -1573,6 +1578,7 @@ def build_planning_context(regime_result: dict) -> dict:
         "economic_quadrant": regime_result.get("economic_quadrant"),
         "qld_effective_cap_pct": qld_effective_cap_pct,
         "hard_cap_month_end_streaks": hard_cap_streaks,
+        "deep_buy_ammo": deep_buy_ammo,
         "portfolio_asof": auth.get("date"),
         "portfolio_revision": auth.get("source_revision"),
         "portfolio_status": regime_result.get("portfolio_status"),
@@ -2339,27 +2345,71 @@ def plan_deep_buy_scenario(
                 "sma20_confirmed": bool(sma20_confirmed),
                 "sma60_confirmed": bool(sma60_confirmed),
             },
-            "capital_basis": "INITIAL_DEEP_BUY_CAPITAL"}
+            "capital_basis": "FIXED_APPROVED_AMMO_SNAPSHOT",
+            "requested_supplemental_capital_krw": int(available_capital_krw or 0),
+            "supplemental_capital_included_in_denominator": False}
     review_action = next((a for a in directive.get("actions") or []
                           if a.get("action") == "REVIEW_BUY"), None)
     if not review_action:
         return finalize_execution_plan(base, context)
     ticker = str(review_action.get("ticker") or "").upper()
-    gate = _gate(context, "BUY", ticker, requires_settled_cash=True)
+    ammo_snapshot = context.get("deep_buy_ammo") or {}
+    from analyzers.deep_buy_ammo import tranche_budget, verify_ammo_snapshot
+
+    ammo_verification = verify_ammo_snapshot(ammo_snapshot)
+    base["ammo_snapshot"] = {
+        "cycle_id": ammo_snapshot.get("cycle_id"),
+        "snapshot_hash": ammo_snapshot.get("snapshot_hash"),
+        "status": ammo_verification["status"],
+        "initial_ammo_usd": finite_or_none(
+            ammo_snapshot.get("initial_ammo_usd")),
+        "supplemental_ammo_usd": finite_or_none(
+            ammo_snapshot.get("supplemental_ammo_usd")) or 0.0,
+        "verification_reasons": ammo_verification["reasons"],
+    }
+    if not ammo_verification["valid"]:
+        base.update({
+            "state": "NEEDS_AMMO_SNAPSHOT",
+            "reason": (
+                "사용자 승인으로 고정된 v2 딥바이 탄약 스냅샷이 없어 "
+                "40/30/30 수량을 계산하지 않습니다."
+            ),
+            "quantity_evidence": {
+                "status": "UNAVAILABLE",
+                "reason": "NEEDS_AMMO_SNAPSHOT",
+                "model_arithmetic_allowed": False,
+            },
+        })
+        return finalize_execution_plan(base, context)
+    gate = _gate(context, "BUY", ticker, requires_settled_cash=False)
     if gate:
         return finalize_execution_plan({**base, **gate}, context)
     execution_freshness = _execution_freshness_evidence(
         context, tickers=[ticker])
-    fx, price = finite_or_none(context.get("fx_rate")), finite_or_none(
-        (context.get("prices") or {}).get(ticker))
-    if not fx or not price or available_capital_krw <= 0:
+    price = finite_or_none((context.get("prices") or {}).get(ticker))
+    if not price or price <= 0:
         return finalize_execution_plan({**base, "state": "NEEDS_INPUT",
-            "reason": "딥바이 가상 수량에는 가용 신규자금·환율·종목 가격 필요"}, context)
+            "reason": "딥바이 수량에는 유효한 종목 가격이 필요"}, context)
     cfg = _costs(cost_overrides)
-    effective_fx, available_capital_usd = _effective_fx(
-        int(available_capital_krw), float(fx), cfg)
-    budget = available_capital_usd * float(review_action.get("funding_fraction") or 0.0)
+    tranche = str(review_action.get("tranche") or "").upper()
+    budget = tranche_budget(ammo_snapshot, tranche)
     qty = _max_whole_shares(budget, price, cfg)
+    if qty <= 0:
+        base.update({
+            "state": "NO_WHOLE_SHARE",
+            "reason": (
+                f"고정 탄약의 {tranche} 예산 ${budget:,.2f}로 "
+                f"{ticker} 정수 1주와 수수료를 충당할 수 없습니다."
+            ),
+            "initial_ammo_usd": round(
+                float(ammo_snapshot["initial_ammo_usd"]), 2),
+            "tranche_budget_usd": round(budget, 2),
+            "cycle_id": ammo_snapshot["cycle_id"],
+            "ammo_snapshot_hash": ammo_snapshot["snapshot_hash"],
+        })
+        if execution_freshness is not None:
+            base["execution_freshness"] = execution_freshness
+        return finalize_execution_plan(base, context)
     notional = qty * price
     fee = _commission(notional, cfg)
     base["orders"] = [{"stage": directive.get("level"), "action": "REVIEW_BUY",
@@ -2367,13 +2417,23 @@ def plan_deep_buy_scenario(
                        "ticker": ticker, "quantity": qty, "price_usd": round(price, 4),
                        "notional_usd": round(notional, 2), "commission_usd": round(fee, 2)}]
     base["state"] = "REVIEW_ONLY"
-    base["reason"] = "딥바이 그림자 지시의 가상 계산이며 생산 주문 권한 없음"
-    base["available_capital_krw"] = int(available_capital_krw)
-    base["available_capital_usd"] = round(available_capital_usd, 2)
-    base["spot_fx_rate"] = round(float(fx), 4)
-    base["effective_fx_rate"] = round(effective_fx, 4)
-    base["fx_spread_bps"] = round(float(cfg.get("fx_spread_bps") or 0.0), 4)
+    base["reason"] = (
+        "동일 cycle_id/hash의 고정 탄약 분모로 계산한 승인 전 검토값이며 "
+        "실제 결제가능액과 사용자 주문 승인을 별도로 확인해야 함"
+    )
+    base["initial_ammo_usd"] = round(float(ammo_snapshot["initial_ammo_usd"]), 2)
+    base["tranche_budget_usd"] = round(budget, 2)
+    base["cycle_id"] = ammo_snapshot["cycle_id"]
+    base["ammo_snapshot_hash"] = ammo_snapshot["snapshot_hash"]
     base["funding_fraction"] = float(review_action.get("funding_fraction") or 0.0)
+    base["settlement_execution_required"] = True
+    base["quantity_evidence"] = {
+        "status": "COMPLETE",
+        "ammo_snapshot_verified": True,
+        "cycle_id": ammo_snapshot["cycle_id"],
+        "snapshot_hash": ammo_snapshot["snapshot_hash"],
+        "model_arithmetic_allowed": False,
+    }
     base["engaged_wartime_caps_pct"] = directive.get("engaged_wartime_caps_pct")
     if execution_freshness is not None:
         base["execution_freshness"] = execution_freshness

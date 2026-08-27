@@ -61,5 +61,5 @@ def test_registry_adds_previously_hidden_tactics_without_duplicates():
         "skew_brake": {"active": True},
     }
     assert active_overlay_ids(regime) == [
-        "whipsaw", "move_band", "golden_signal", "factor_rotation", "skew"
+        "whipsaw", "move_band", "golden_signal", "skew"
     ]

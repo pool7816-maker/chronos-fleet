@@ -43,6 +43,8 @@ def test_ai_surfaces_share_current_prompt_without_obsolete_fixed_advice():
     assert "SGOV 50% → QLD 권고" not in ask
     assert "포트폴리오 v5.0 목표 비중" not in analysis
     assert "AVUV↔RSP" not in analysis
+    assert "§2-B Yellow 스냅샷" not in ask
+    assert "Yellow 스냅샷(§2-B)" not in analysis
     assert "방법론 기준: v2026.05.22." not in review
 
 

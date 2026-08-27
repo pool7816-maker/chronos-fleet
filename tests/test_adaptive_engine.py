@@ -305,7 +305,15 @@ def test_factor_rotation_is_not_part_of_adaptive_runtime():
     factor = next(row for row in rows if row["id"] == "factor_rotation")
     assert factor["active"] is True
     assert factor["destination_active"] is False
-    assert factor["destination_status"] == "ABOLISHED_IN_ADAPTIVE"
+    assert factor["destination_status"] == "ARCHIVED_IN_ADAPTIVE"
+    assert factor["authority_tier"] == "ARCHIVED_REFERENCE"
+
+    ammo = next(row for row in tactic_states({
+        "ammo_snapshot": {"active": True}
+    }) if row["id"] == "ammo_snapshot")
+    assert ammo["active"] is True
+    assert ammo["destination_active"] is False
+    assert ammo["authority_tier"] == "ARCHIVED_REFERENCE"
 
 
 def test_momentum_v2_excludes_qld_and_requires_evidence_gates():

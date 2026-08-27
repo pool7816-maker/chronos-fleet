@@ -33,11 +33,14 @@ from database import (
     save_trade, create_trade_group, mark_portfolio_snapshot_dirty,
     load_satellite_asset_metadata, upsert_satellite_asset_metadata,
     load_latest_strategy_policy_snapshot, save_dividend,
+    load_active_deep_buy_ammo_cycle, save_deep_buy_ammo_cycle,
+    add_deep_buy_ammo_event, close_deep_buy_ammo_cycle,
 )
 from config import (
     ADAPTIVE_GROWTH_POLICY, PORTFOLIO_TICKERS, TAX_RATE, TAX_DEDUCTION,
 )
 from analyzers.cash_accounting import build_live_cash_accounting_view
+from analyzers.deep_buy_ammo import build_ammo_snapshot, verify_ammo_snapshot
 from analyzers.mutation_sync import (
     synchronize_policy_dependents,
     synchronize_portfolio_dependents,
@@ -757,6 +760,173 @@ if is_tab1:
         show_summary=False,
         force_collapsed=True,
     )
+
+    with st.expander("🎯 딥바이 고정 탄약 사이클 · v2", expanded=False):
+        st.caption(
+            "교전 승인 시점의 검증된 CASH_EQUIV와 같은 canonical plan에서 "
+            "승인된 방어자산 매도 순대금만 최초 탄약으로 고정합니다. "
+            "결제현금은 CASH_EQUIV에 이미 포함되므로 두 번 더하지 않습니다."
+        )
+        _active_ammo = load_active_deep_buy_ammo_cycle()
+        if _active_ammo:
+            _ammo_verified = verify_ammo_snapshot(_active_ammo)
+            _am = st.columns(4)
+            _am[0].metric("최초 고정 탄약", f"${float(_active_ammo['initial_ammo_usd']):,.2f}")
+            _am[1].metric("CASH_EQUIV", f"${float(_active_ammo['cash_equiv_usd']):,.2f}")
+            _am[2].metric("승인 매도 순대금", f"${float(_active_ammo['defensive_sale_net_usd']):,.2f}")
+            _am[3].metric("보충 탄약(별도)", f"${float(_active_ammo.get('supplemental_ammo_usd') or 0):,.2f}")
+            st.write(
+                f"`{_active_ammo['cycle_id']}` · 기준 {_active_ammo['as_of_date']} · "
+                f"해시 `{_active_ammo['snapshot_hash'][:16]}…` · "
+                f"{_ammo_verified['status']}"
+            )
+            st.caption(
+                "SCOUT 40%·MAIN1 30%·MAIN2 30%는 이 최초 분모를 계속 씁니다. "
+                "보충 탄약은 최초 분모를 키우지 않으며 별도 승인 근거로만 남습니다."
+            )
+            with st.form("form_deep_buy_supplement"):
+                _sup1, _sup2, _sup3 = st.columns(3)
+                _sup_amount = _sup1.number_input(
+                    "보충 탄약 (USD)", min_value=0.0, step=10.0,
+                    value=0.0, format="%.2f")
+                # input-governance: allow-free-text — 외부 canonical 계획 식별자.
+                _sup_plan_id = _sup2.text_input("canonical plan_id (선택)")
+                # input-governance: allow-free-text — 외부 canonical 계획 해시.
+                _sup_plan_hash = _sup3.text_input("canonical plan_hash (선택)")
+                _sup_approved = st.checkbox(
+                    "보충 탄약을 최초 40·30·30 분모와 분리해 기록함을 승인")
+                _sup_submit = st.form_submit_button("➕ 보충 탄약 기록")
+            if _sup_submit:
+                if _sup_amount <= 0:
+                    st.error("보충 탄약 금액을 입력하세요.")
+                elif bool(_sup_plan_id.strip()) != bool(_sup_plan_hash.strip()):
+                    st.error("plan_id와 plan_hash는 함께 입력해야 합니다.")
+                elif not _sup_approved:
+                    st.error("분리 기록 승인을 확인하세요.")
+                else:
+                    con = get_connection()
+                    try:
+                        add_deep_buy_ammo_event(
+                            con, cycle_id=_active_ammo["cycle_id"],
+                            event_type="SUPPLEMENTAL_AMMO",
+                            amount_usd=_sup_amount,
+                            source_plan_id=_sup_plan_id,
+                            source_plan_hash=_sup_plan_hash,
+                            evidence={"approved_in": "trades_ui"},
+                        )
+                        con.commit()
+                    except Exception as exc:
+                        con.rollback()
+                        st.error(f"보충 탄약 기록 실패: {exc}")
+                        st.stop()
+                    finally:
+                        con.close()
+                    _notify("보충 탄약을 최초 분모와 분리해 기록했습니다.")
+                    st.rerun()
+
+            with st.form("form_deep_buy_cycle_close"):
+                _close_reason = st.selectbox("사이클 종료 사유", (
+                    "CYCLE_COMPLETED", "CYCLE_CANCELLED", "POLICY_RESET"))
+                _close_confirm = st.checkbox("활성 탄약 사이클 종료를 확인")
+                _close_submit = st.form_submit_button("🔒 사이클 종료")
+            if _close_submit:
+                if not _close_confirm:
+                    st.error("사이클 종료를 확인하세요.")
+                else:
+                    con = get_connection()
+                    try:
+                        closed = close_deep_buy_ammo_cycle(
+                            con, cycle_id=_active_ammo["cycle_id"],
+                            reason=_close_reason)
+                        con.commit()
+                    except Exception as exc:
+                        con.rollback()
+                        st.error(f"사이클 종료 실패: {exc}")
+                        st.stop()
+                    finally:
+                        con.close()
+                    if closed:
+                        _notify("딥바이 탄약 사이클을 종료했습니다.")
+                        st.rerun()
+                    st.error("활성 사이클을 종료하지 못했습니다.")
+        else:
+            _cash_equiv = (_live_accounting_view.get("cash_equiv") or {})
+            _cash_status = (_live_accounting_view.get("status") or {})
+            _portfolio_evidence = (_live_accounting_view.get("portfolio") or {})
+            _cash_equiv_usd = _cash_equiv.get("cash_equiv_value_usd")
+            _snapshot_ready = bool(
+                _cash_equiv.get("valid")
+                and _cash_status.get("accounting_ready")
+                and _portfolio_evidence.get("found")
+                and not _portfolio_evidence.get("dirty")
+                and _portfolio_evidence.get("integrity_ok")
+                and _cash_equiv_usd is not None
+            )
+            st.metric("승인 후 고정할 현재 CASH_EQUIV",
+                      f"${float(_cash_equiv_usd or 0):,.2f}")
+            if not _snapshot_ready:
+                st.error(
+                    "현재 CASH_EQUIV·보유·현금 회계 근거가 완전하지 않아 "
+                    "탄약 스냅샷을 만들 수 없습니다."
+                )
+            with st.form("form_deep_buy_cycle_create"):
+                _ammo1, _ammo2, _ammo3 = st.columns(3)
+                _defense_net = _ammo1.number_input(
+                    "승인된 방어자산 매도 순대금 (USD)",
+                    min_value=0.0, step=10.0, value=0.0, format="%.2f")
+                # input-governance: allow-free-text — 매도 순대금을 산출한 canonical plan ID.
+                _ammo_plan_id = _ammo2.text_input("canonical plan_id (매도 포함 시 필수)")
+                # input-governance: allow-free-text — 매도 순대금을 산출한 canonical plan hash.
+                _ammo_plan_hash = _ammo3.text_input("canonical plan_hash (매도 포함 시 필수)")
+                _ammo_approved = st.checkbox(
+                    "표시된 CASH_EQUIV와 승인 매도 순대금을 이 사이클의 "
+                    "불변 40·30·30 분모로 고정")
+                _ammo_submit = st.form_submit_button("🎯 탄약 사이클 승인·생성")
+            if _ammo_submit:
+                if not _snapshot_ready:
+                    st.error("회계·보유 근거를 먼저 복구하세요.")
+                elif _defense_net > 0 and (
+                    not _ammo_plan_id.strip() or not _ammo_plan_hash.strip()
+                ):
+                    st.error("방어자산 매도 순대금은 plan_id/hash와 같이 승인해야 합니다.")
+                elif not _ammo_approved:
+                    st.error("고정 분모 승인을 확인하세요.")
+                else:
+                    try:
+                        _portfolio_date = str(_portfolio_evidence.get("date") or "")
+                        _snapshot = build_ammo_snapshot(
+                            cash_equiv_usd=float(_cash_equiv_usd),
+                            defensive_sale_net_usd=_defense_net,
+                            as_of_date=_portfolio_date,
+                            portfolio_revision=_portfolio_evidence.get("source_revision"),
+                            cash_reconciliation_date=(
+                                (_live_accounting_view.get("reconciliation") or {}).get(
+                                    "as_of_date")
+                            ),
+                            source_plan_id=_ammo_plan_id,
+                            source_plan_hash=_ammo_plan_hash,
+                            evidence={
+                                "cash_status": _cash_status.get("status"),
+                                "cash_equiv_valid": _cash_equiv.get("valid"),
+                                "portfolio_integrity_ok": _portfolio_evidence.get(
+                                    "integrity_ok"),
+                                "settled_cash_added_separately": False,
+                            },
+                        )
+                        con = get_connection()
+                        try:
+                            save_deep_buy_ammo_cycle(con, _snapshot)
+                            con.commit()
+                        except Exception:
+                            con.rollback()
+                            raise
+                        finally:
+                            con.close()
+                    except Exception as exc:
+                        st.error(f"탄약 사이클 생성 실패: {exc}")
+                        st.stop()
+                    _notify("딥바이 40·30·30 고정 탄약 사이클을 생성했습니다.")
+                    st.rerun()
 
     st.markdown("---")
 

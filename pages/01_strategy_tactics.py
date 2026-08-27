@@ -6,7 +6,9 @@ import plotly.graph_objects as go
 import streamlit as st
 
 from analyzers.operations_console import build_operations_snapshot
+from analyzers.deep_buy_ammo import verify_ammo_snapshot
 from config import ADAPTIVE_GROWTH_POLICY
+from database import load_active_deep_buy_ammo_cycle
 from ui.console_components import (
     action_label,
     execution_label,
@@ -277,6 +279,30 @@ _render_legacy_reference(
     int(horizons.get("legacy_conflict_count") or 0),
 )
 
+_ammo_cycle = load_active_deep_buy_ammo_cycle()
+_gear_active = str((console.get("regime") or {}).get("gear_state") or "standby") != "standby"
+if _gear_active and not _ammo_cycle:
+    st.error(
+        "딥바이 기어는 활성인데 승인된 v2 고정 탄약 스냅샷이 없습니다. "
+        "거래·현금 기록에서 사이클을 승인하기 전 수량은 NEEDS_AMMO_SNAPSHOT입니다."
+    )
+elif _ammo_cycle:
+    _ammo_check = verify_ammo_snapshot(_ammo_cycle)
+    with st.expander(
+        f"🎯 딥바이 고정 탄약 · ${float(_ammo_cycle['initial_ammo_usd']):,.2f} · "
+        f"{_ammo_check['status']}",
+        expanded=_gear_active,
+    ):
+        st.write(
+            f"cycle `{_ammo_cycle['cycle_id']}` · 기준 {_ammo_cycle['as_of_date']} · "
+            f"snapshot `{_ammo_cycle['snapshot_hash'][:16]}…`"
+        )
+        st.caption(
+            "SCOUT 40% → MAIN1 30% → MAIN2 30%가 같은 분모를 사용합니다. "
+            f"별도 승인 보충 탄약 ${float(_ammo_cycle.get('supplemental_ammo_usd') or 0):,.2f}은 "
+            "초기 분모에 합치지 않습니다. 생성·종료는 거래·현금 기록에서 합니다."
+        )
+
 st.divider()
 st.subheader(f"현재 적용 밴드 — {policy_label(destination['policy_version'])}")
 if destination["authority"] == "PRODUCTION":
@@ -359,6 +385,11 @@ st.subheader("시장 상태 판정과 상태별 운용")
 st.caption("Layer 0 조기경보 → Layer 1 확정 신호 → Layer 2 가격 훼손 순으로 보수성이 높아집니다.")
 current_state = console["market_context"]["market_state"]
 regime = console["regime"]
+single_watch = console["market_context"].get("single_confirmation_watch") or {}
+if single_watch.get("active"):
+    st.warning(
+        f"{single_watch.get('label')}\n\n{single_watch.get('reason')}"
+    )
 state_policies = ADAPTIVE_GROWTH_POLICY["growth_by_state"]
 accumulation = ADAPTIVE_GROWTH_POLICY["accumulation"]
 for state in state_policies:

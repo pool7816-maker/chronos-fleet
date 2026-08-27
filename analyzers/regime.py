@@ -3446,11 +3446,17 @@ def _judge_annex_d_4tier(layer0_active: int, layer1_active: int,
     """
     Annex D 4단계 신호등 (Green/Amber/Orange/Red).
 
-    🟢 Green:  L0 비활성 AND L1 점수 0
+    🟢 Green:  L0 비활성 AND L1 확정 전(점수 0~1)
+               단, L1 1점은 단일 확인 관찰 오버레이로 별도 표시
     🟡 Amber:  L0 활성 AND L1 점수 0 (조기경보 — 매수 감속만, 매도 X)
     🟠 Orange: L0 활성 AND L1 점수 1
     🔴 Red:    L1 점수 ≥ 2 OR Layer 2(가격) 깨짐 (전시)
     """
+    single_confirmation_watch = bool(
+        not price_layer_breached
+        and not layer0_active
+        and layer1_score == 1
+    )
     if layer1_score >= 2 or price_layer_breached:
         tier = "Red"
         label = "🔴 Red (전시) — §2-D 교전 수칙 정상 격발"
@@ -3466,10 +3472,28 @@ def _judge_annex_d_4tier(layer0_active: int, layer1_active: int,
             "🟢 Green (평시) — "
             f"{LIVE_STRATEGY_POLICY['display_name_kr']} 생산 판단 정상 운용"
         )
-    return {"tier": tier, "label": label,
-             "layer0_active": layer0_active,
-             "layer1_active": layer1_active,
-             "layer1_score":  layer1_score}
+    return {
+        "tier": tier,
+        "label": label,
+        "layer0_active": layer0_active,
+        "layer1_active": layer1_active,
+        "layer1_score": layer1_score,
+        "single_confirmation_watch": {
+            "active": single_confirmation_watch,
+            "code": "L1_SINGLE_CONFIRMATION_WATCH",
+            "label": (
+                "🟡 단일 확인 관찰 — Green 밴드 유지"
+                if single_confirmation_watch else "비활성"
+            ),
+            "reason": (
+                "Layer 0은 비활성이지만 Layer 1 확정 신호 1개가 감지됐습니다. "
+                "상태 밴드·적립·주문은 Green을 유지하고 추가 확인만 요구합니다."
+                if single_confirmation_watch else None
+            ),
+            "changes_market_state": False,
+            "forces_trade": False,
+        },
+    }
 
 
 def _save_early_warning_to_db(date_str: str, l0: dict,

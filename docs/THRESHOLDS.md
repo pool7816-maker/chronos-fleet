@@ -649,7 +649,7 @@
 | mode | adaptive_transition_live |
 | migration_phase | M1_POLICY_TRANSITION_LIVE |
 | orders_enabled | False |
-| source_sha256 | 8976D3DC18FD371E158A33331CA19747D10EA204F7832D53B5E9A3ECDFC7EE99 |
+| source_sha256 | F016C5C16D3A898F8169A33F2F3524C4FB8BBDE919DB624259CFFE390B3BDEB8 |
 | permanent_core.RSSB.target | 0.1 |
 | permanent_core.RSSB.soft_min | 0.08 |
 | permanent_core.RSSB.soft_max | 0.12 |
@@ -779,7 +779,7 @@
 | accumulation.Green.hard_cap_restore_fraction | 1 |
 | accumulation.Green.hard_cap_restore_stages | `('hard_floor', 'soft_min', 'target')` |
 | accumulation.Green.crisis_override | False |
-| accumulation.Green.criteria_kr | Layer 1 점수 0이며 Layer 0 비활성 — 평시 |
+| accumulation.Green.criteria_kr | Layer 0 비활성 + Layer 1 확정 전 — 1점이면 단일 확인 관찰 |
 | accumulation.Amber.mode | NORMAL |
 | accumulation.Amber.restore | 0.7 |
 | accumulation.Amber.momentum | 0.15 |
@@ -838,6 +838,25 @@
 | hard_cap_persistence.month_end_streak | 2 |
 | hard_cap_persistence.immediate_excess_pct_points | 2 |
 | hard_cap_persistence.natural_dilution_max_months | 2 |
+
+## 전략 수치 수용 관문 (Phase 78) — `STRATEGY_ACCEPTANCE_POLICY`
+*UNSET은 M1 비차단·FULLY_LIVE 차단, 코드가 임의 수치 보충 금지*
+
+| 키 | 값 |
+|---|---|
+| schema_version | strategy_acceptance.v1 |
+| status | UNSET |
+| blocks_phase | FULLY_LIVE |
+| blocks_m1_transition | False |
+| criteria.minimum_evaluation_years | None |
+| criteria.minimum_rolling_windows | None |
+| criteria.qqq_relative_cagr_floor_pct_points | None |
+| criteria.minimum_mdd_improvement_pct_points | None |
+| criteria.maximum_recovery_extension_months | None |
+| criteria.maximum_annual_turnover_pct | None |
+| requires_cost_and_tax_sensitivity | True |
+| requires_out_of_sample_evidence | True |
+| requires_commander_approval | True |
 
 ## 브로커 현금 대사 (Phase 45) — `CASH_RECONCILIATION_POLICY`
 *가격 스냅샷과 현금 사건을 분리하는 사건 기반 유효성*

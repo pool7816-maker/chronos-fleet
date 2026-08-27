@@ -47,6 +47,28 @@ def test_risk_budget_exposes_factor_overlap_and_cash_floor():
     assert any(row["ticker"] == "QLD" for row in out["contributions"])
 
 
+def test_nasdaq_equivalent_includes_only_classified_satellite_policy_proxy():
+    complete = build_risk_budget_snapshot(
+        weights={"QLD": 20.0, "QQQM": 5.0, "NVDA": 2.0},
+        satellite_tickers=["NVDA"],
+        satellite_nasdaq_beta={"NVDA": 1.0},
+    )
+    assert complete["exposure"]["nasdaq_equivalent_pct"] == 47.0
+    evidence = complete["exposure"]["nasdaq_equivalent_evidence"]
+    assert evidence["status"] == "AVAILABLE"
+    assert evidence["coefficient_authority"] == "POLICY_PROXY_NOT_EMPIRICAL_BETA"
+
+    incomplete = build_risk_budget_snapshot(
+        weights={"QLD": 20.0, "QQQM": 5.0, "NVDA": 2.0},
+        satellite_tickers=["NVDA"],
+    )
+    assert incomplete["exposure"]["nasdaq_equivalent_pct"] == 45.0
+    assert incomplete["exposure"]["nasdaq_equivalent_evidence"]["status"] == (
+        "INCOMPLETE")
+    assert incomplete["exposure"]["nasdaq_equivalent_evidence"][
+        "missing_satellite_beta_tickers"] == ["NVDA"]
+
+
 def test_rule_review_requires_both_time_and_measured_episodes():
     summary = {"available": True, "rules": [
         {"rule_id": "R", "label": "룰", "measured": 5},

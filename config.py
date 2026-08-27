@@ -271,7 +271,7 @@ ADAPTIVE_GROWTH_POLICY = {
     "orders_enabled": False,
     # docs/INVESTMENT_METHODOLOGY_ADAPTIVE_GROWTH_V2.md의 UTF-8/LF 정규화 SHA-256.
     # 문서 확정 뒤 테스트가 실제 해시와 대조한다.
-    "source_sha256": "8976D3DC18FD371E158A33331CA19747D10EA204F7832D53B5E9A3ECDFC7EE99",
+    "source_sha256": "F016C5C16D3A898F8169A33F2F3524C4FB8BBDE919DB624259CFFE390B3BDEB8",
     "permanent_core": {
         "RSSB": {"target": 0.10, "soft_min": 0.08, "soft_max": 0.12,
                  "hard_floor": 0.07, "hard_cap": 0.14},
@@ -375,7 +375,9 @@ ADAPTIVE_GROWTH_POLICY = {
             "cash_equiv": 0.00, "hard_cap_restore_fraction": 1.00,
             "hard_cap_restore_stages": ("hard_floor", "soft_min", "target"),
             "crisis_override": False,
-            "criteria_kr": "Layer 1 점수 0이며 Layer 0 비활성 — 평시",
+            "criteria_kr": (
+                "Layer 0 비활성 + Layer 1 확정 전 — 1점이면 단일 확인 관찰"
+            ),
         },
         "Amber": {
             "mode": "NORMAL", "restore": 0.70, "momentum": 0.15,
@@ -441,6 +443,27 @@ STRATEGY_MIGRATION_POLICY = {
         "M1_REVIEW": "M1_TRANSITION_PLAN",
         "M2_STRUCTURE_CONFIRMATION": "M2_STRUCTURE_READY",
     },
+}
+
+# FULLY_LIVE 승격의 수치 성공 기준. 아직 사용자가 확정하지 않은 숫자를 코드가
+# 대신 만들지 않는다. UNSET은 현재 M1 수동 승인형 생산 판단을 막지 않지만,
+# 장기 증거를 해석해 FULLY_LIVE로 승격하는 관문은 명시적으로 닫는다.
+STRATEGY_ACCEPTANCE_POLICY = {
+    "schema_version": "strategy_acceptance.v1",
+    "status": "UNSET",
+    "blocks_phase": "FULLY_LIVE",
+    "blocks_m1_transition": False,
+    "criteria": {
+        "minimum_evaluation_years": None,
+        "minimum_rolling_windows": None,
+        "qqq_relative_cagr_floor_pct_points": None,
+        "minimum_mdd_improvement_pct_points": None,
+        "maximum_recovery_extension_months": None,
+        "maximum_annual_turnover_pct": None,
+    },
+    "requires_cost_and_tax_sensitivity": True,
+    "requires_out_of_sample_evidence": True,
+    "requires_commander_approval": True,
 }
 
 # Phase 61 — Campbell·Pflueger·Viceira 채권-주식 동행성 연구 오버레이.

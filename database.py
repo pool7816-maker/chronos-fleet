@@ -1721,7 +1721,8 @@ def save_portfolio_holdings(date_str: str, holdings: list) -> None:
 
 def get_active_ammo_snapshot() -> dict | None:
     """
-    현재 활성 상태(released_date IS NULL)인 ammo_snapshot을 반환.
+    ARCHIVED_REFERENCE인 구 Yellow ammo_snapshot을 역사 replay용으로 반환.
+    adaptive_growth_v2 수량·상태·주문 권한으로 사용하지 않는다.
     여러 개 있을 경우 가장 최근(id DESC) 1개.
     """
     try:
@@ -1753,7 +1754,8 @@ def get_active_ammo_snapshot() -> dict | None:
 
 def save_ammo_snapshot(light: str, triggered_date: str, memo: str = "") -> int | None:
     """
-    신규 ammo_snapshot 저장 (활성 스냅샷 없을 때만).
+    ARCHIVED_REFERENCE인 구 Yellow ammo_snapshot 저장 (활성 스냅샷 없을 때만).
+    신규 v2 딥바이는 save_deep_buy_ammo_cycle을 사용한다.
     이미 활성 스냅샷이 있으면 None 반환.
 
     Returns:
@@ -1828,6 +1830,173 @@ def update_ammo_snapshot_krw(snapshot_id: int, snap_krw: float) -> bool:
         return False
     finally:
         con.close()
+
+
+def load_active_deep_buy_ammo_cycle(con=None) -> dict | None:
+    """현재 adaptive v2 딥바이 고정 탄약 사이클을 읽는다."""
+    own = con is None
+    if own:
+        con = get_connection()
+    try:
+        row = con.execute("""
+            SELECT cycle_id, policy_version, status, as_of_date,
+                   portfolio_revision, cash_reconciliation_date,
+                   cash_equiv_usd, defensive_sale_net_usd, initial_ammo_usd,
+                   source_plan_id, source_plan_hash, snapshot_hash,
+                   evidence_json, approved_at, closed_at, close_reason
+            FROM deep_buy_ammo_cycle
+            WHERE status='ACTIVE'
+            ORDER BY approved_at DESC LIMIT 1
+        """).fetchone()
+        if not row:
+            return None
+        events = con.execute("""
+            SELECT event_id, event_type, amount_usd, tranche, source_plan_id,
+                   source_plan_hash, evidence_json, memo, approved_at
+            FROM deep_buy_ammo_event
+            WHERE cycle_id=? ORDER BY approved_at, event_id
+        """, (row[0],)).fetchall()
+        event_rows = []
+        for event in events:
+            try:
+                event_evidence = json.loads(event[6] or "{}")
+            except (TypeError, json.JSONDecodeError):
+                event_evidence = {}
+            event_rows.append({
+                "event_id": event[0], "event_type": event[1],
+                "amount_usd": float(event[2]), "tranche": event[3],
+                "source_plan_id": event[4], "source_plan_hash": event[5],
+                "evidence": event_evidence, "memo": event[7] or "",
+                "approved_at": event[8],
+            })
+        try:
+            evidence = json.loads(row[12] or "{}")
+        except (TypeError, json.JSONDecodeError):
+            evidence = {}
+        supplemental = sum(
+            event["amount_usd"] for event in event_rows
+            if event["event_type"] == "SUPPLEMENTAL_AMMO"
+        )
+        return {
+            "schema_version": "deep_buy_ammo_snapshot.v1",
+            "cycle_id": row[0], "policy_version": row[1], "status": row[2],
+            "as_of_date": row[3], "portfolio_revision": row[4],
+            "cash_reconciliation_date": row[5],
+            "cash_equiv_usd": float(row[6]),
+            "defensive_sale_net_usd": float(row[7]),
+            "initial_ammo_usd": float(row[8]),
+            "settled_cash_added_separately": False,
+            "source_plan_id": row[9], "source_plan_hash": row[10],
+            "snapshot_hash": row[11], "evidence": evidence,
+            "approved_at": row[13], "closed_at": row[14],
+            "close_reason": row[15],
+            "tranche_fractions": {"SCOUT": 0.4, "MAIN1": 0.3, "MAIN2": 0.3},
+            "supplemental_ammo_usd": round(supplemental, 2),
+            "events": event_rows,
+        }
+    except sqlite3.OperationalError:
+        return None
+    finally:
+        if own:
+            con.close()
+
+
+def save_deep_buy_ammo_cycle(con, snapshot: dict) -> dict:
+    """명시적 사용자 승인으로 만든 v2 탄약 스냅샷을 원자 저장한다."""
+    from analyzers.deep_buy_ammo import verify_ammo_snapshot
+
+    verification = verify_ammo_snapshot(snapshot)
+    if not verification["valid"]:
+        raise ValueError(
+            "유효하지 않은 딥바이 탄약 스냅샷: "
+            + ",".join(verification["reasons"])
+        )
+    if con.execute(
+        "SELECT 1 FROM deep_buy_ammo_cycle WHERE status='ACTIVE' LIMIT 1"
+    ).fetchone():
+        raise ValueError("이미 활성 딥바이 탄약 사이클이 있습니다.")
+    con.execute("""
+        INSERT INTO deep_buy_ammo_cycle(
+            cycle_id, policy_version, status, as_of_date, portfolio_revision,
+            cash_reconciliation_date, cash_equiv_usd, defensive_sale_net_usd,
+            initial_ammo_usd, source_plan_id, source_plan_hash, snapshot_hash,
+            evidence_json, approved_at)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+    """, (
+        snapshot["cycle_id"], snapshot["policy_version"], "ACTIVE",
+        snapshot["as_of_date"], snapshot.get("portfolio_revision"),
+        snapshot.get("cash_reconciliation_date"), snapshot["cash_equiv_usd"],
+        snapshot["defensive_sale_net_usd"], snapshot["initial_ammo_usd"],
+        snapshot.get("source_plan_id"), snapshot.get("source_plan_hash"),
+        snapshot["snapshot_hash"],
+        json.dumps(snapshot.get("evidence") or {}, ensure_ascii=False, sort_keys=True),
+        snapshot["approved_at"],
+    ))
+    return dict(snapshot)
+
+
+def add_deep_buy_ammo_event(
+    con,
+    *,
+    cycle_id: str,
+    event_type: str,
+    amount_usd: float,
+    tranche: str | None = None,
+    source_plan_id: str | None = None,
+    source_plan_hash: str | None = None,
+    evidence: dict | None = None,
+    memo: str | None = None,
+) -> dict:
+    """보충 탄약 또는 체결된 tranche를 초기 분모와 분리해 기록한다."""
+    kind = str(event_type or "").upper()
+    if kind not in {"SUPPLEMENTAL_AMMO", "TRANCHE_RECORDED"}:
+        raise ValueError("지원하지 않는 딥바이 탄약 이벤트입니다.")
+    amount = finite_or_none(amount_usd)
+    if amount is None or amount < 0:
+        raise ValueError("amount_usd must be a non-negative finite number")
+    plan_id = str(source_plan_id or "").strip() or None
+    plan_hash = str(source_plan_hash or "").strip() or None
+    if bool(plan_id) != bool(plan_hash):
+        raise ValueError("source_plan_id와 source_plan_hash는 함께 입력해야 합니다.")
+    if not con.execute(
+        "SELECT 1 FROM deep_buy_ammo_cycle WHERE cycle_id=? AND status='ACTIVE'",
+        (cycle_id,),
+    ).fetchone():
+        raise ValueError("활성 딥바이 탄약 사이클을 찾을 수 없습니다.")
+    event_id = f"ammoevt_{uuid.uuid4().hex[:20]}"
+    approved_at = _now_kst()
+    con.execute("""
+        INSERT INTO deep_buy_ammo_event(
+            event_id, cycle_id, event_type, amount_usd, tranche,
+            source_plan_id, source_plan_hash, evidence_json, memo, approved_at)
+        VALUES(?,?,?,?,?,?,?,?,?,?)
+    """, (
+        event_id, cycle_id, kind, float(amount),
+        str(tranche or "").upper() or None, plan_id, plan_hash,
+        json.dumps(evidence or {}, ensure_ascii=False, sort_keys=True),
+        str(memo or "").strip() or None, approved_at,
+    ))
+    return {
+        "event_id": event_id, "cycle_id": cycle_id, "event_type": kind,
+        "amount_usd": round(float(amount), 2), "tranche": tranche,
+        "source_plan_id": plan_id, "source_plan_hash": plan_hash,
+        "approved_at": approved_at,
+    }
+
+
+def close_deep_buy_ammo_cycle(
+    con, *, cycle_id: str, reason: str, closed_at: str | None = None,
+) -> bool:
+    """활성 사이클을 완료·취소하되 역사 기록은 보존한다."""
+    code = str(reason or "").strip().upper()
+    if code not in {"CYCLE_COMPLETED", "CYCLE_CANCELLED", "POLICY_RESET"}:
+        raise ValueError("지원하지 않는 딥바이 사이클 종료 사유입니다.")
+    cur = con.execute("""
+        UPDATE deep_buy_ammo_cycle
+        SET status='CLOSED', closed_at=?, close_reason=?
+        WHERE cycle_id=? AND status='ACTIVE'
+    """, (closed_at or _now_kst(), code, cycle_id))
+    return cur.rowcount == 1
 
 
 def get_current_factor_position() -> dict:

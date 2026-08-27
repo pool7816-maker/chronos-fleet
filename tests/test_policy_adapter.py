@@ -385,6 +385,8 @@ def test_strategy_authority_separates_production_transition_from_automatic_order
     assert authority["adaptive_live"] is False
     assert authority["orders_enabled"] is False
     assert authority["manual_gated_execution_enabled"] is True
+    assert authority["strategy_acceptance"]["m1_transition_blocked"] is False
+    assert authority["strategy_acceptance"]["fully_live_blocked"] is True
 
     live_snap = dict(snap, mode="adaptive_live", orders_enabled=True)
     live = resolve_strategy_authority(live_snap, {
@@ -395,6 +397,7 @@ def test_strategy_authority_separates_production_transition_from_automatic_order
     # 코드의 자동 주문 실행 잠금은 별도 증거 작업 전까지 닫혀 있다.
     assert live["adaptive_live"] is False
     assert "runtime_live_execution_enabled" in live["failed_fully_live_checks"]
+    assert "acceptance_criteria_defined" in live["failed_fully_live_checks"]
     assert "생산=adaptive_growth_v2" in strategy_authority_context(
         snap, {"phase": "M1_POLICY_TRANSITION_LIVE"})
 

@@ -342,8 +342,10 @@ def build_server(service: ChronosToolService | None = None) -> MCPServer:
     @server.tool(
         name="chronos_plan_deep_buy_scenario",
         description=(
-            "고정 판단 세션에서 MDD와 최초 딥바이 탄약, QQQM 선발대 체결, "
-            "20/60일선 확인을 신전략 그림자 시나리오로 계산한다."
+            "고정 판단 세션에서 MDD와 DB에 승인된 불변 딥바이 탄약 snapshot, "
+            "QQQM 선발대 체결, 20/60일선 확인을 계산한다. snapshot이 없으면 "
+            "NEEDS_AMMO_SNAPSHOT으로 수량을 차단한다. available_capital_krw는 "
+            "호환용 보충 요청 표시일 뿐 40/30/30 분모를 바꾸지 않는다."
         ),
         annotations=READ_ONLY,
         structured_output=True,

@@ -487,6 +487,99 @@ def _validate_strategy_transition_mode(con: sqlite3.Connection) -> list[str]:
     return issues
 
 
+_DEEP_BUY_AMMO_CYCLE_SQL = """
+CREATE TABLE IF NOT EXISTS deep_buy_ammo_cycle (
+    cycle_id                    TEXT PRIMARY KEY,
+    policy_version              TEXT NOT NULL,
+    status                      TEXT NOT NULL CHECK(status IN ('ACTIVE','CLOSED')),
+    as_of_date                  TEXT NOT NULL,
+    portfolio_revision          INTEGER,
+    cash_reconciliation_date    TEXT,
+    cash_equiv_usd              REAL NOT NULL CHECK(cash_equiv_usd >= 0),
+    defensive_sale_net_usd      REAL NOT NULL DEFAULT 0
+                                 CHECK(defensive_sale_net_usd >= 0),
+    initial_ammo_usd            REAL NOT NULL CHECK(initial_ammo_usd >= 0),
+    source_plan_id              TEXT,
+    source_plan_hash            TEXT,
+    snapshot_hash               TEXT NOT NULL UNIQUE,
+    evidence_json               TEXT NOT NULL DEFAULT '{}',
+    approved_at                 TEXT NOT NULL,
+    closed_at                   TEXT,
+    close_reason                TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_deep_buy_ammo_one_active
+    ON deep_buy_ammo_cycle(status) WHERE status='ACTIVE';
+CREATE INDEX IF NOT EXISTS idx_deep_buy_ammo_approved
+    ON deep_buy_ammo_cycle(approved_at DESC);
+
+CREATE TABLE IF NOT EXISTS deep_buy_ammo_event (
+    event_id                    TEXT PRIMARY KEY,
+    cycle_id                    TEXT NOT NULL,
+    event_type                  TEXT NOT NULL CHECK(event_type IN
+                                 ('SUPPLEMENTAL_AMMO','TRANCHE_RECORDED')),
+    amount_usd                  REAL NOT NULL CHECK(amount_usd >= 0),
+    tranche                     TEXT,
+    source_plan_id              TEXT,
+    source_plan_hash            TEXT,
+    evidence_json               TEXT NOT NULL DEFAULT '{}',
+    memo                        TEXT,
+    approved_at                 TEXT NOT NULL,
+    FOREIGN KEY(cycle_id) REFERENCES deep_buy_ammo_cycle(cycle_id)
+);
+CREATE INDEX IF NOT EXISTS idx_deep_buy_ammo_event_cycle
+    ON deep_buy_ammo_event(cycle_id, approved_at);
+""".strip()
+
+
+def _apply_deep_buy_ammo_cycle(con: sqlite3.Connection) -> None:
+    statement = ""
+    for line in _DEEP_BUY_AMMO_CYCLE_SQL.splitlines(keepends=True):
+        statement += line
+        if sqlite3.complete_statement(statement):
+            con.execute(statement)
+            statement = ""
+    if statement.strip():
+        raise SchemaMigrationError("incomplete deep_buy_ammo_cycle migration SQL")
+
+
+def _validate_deep_buy_ammo_cycle(con: sqlite3.Connection) -> list[str]:
+    required = {
+        "deep_buy_ammo_cycle": {
+            "cycle_id", "policy_version", "status", "as_of_date",
+            "portfolio_revision", "cash_reconciliation_date",
+            "cash_equiv_usd", "defensive_sale_net_usd", "initial_ammo_usd",
+            "source_plan_id", "source_plan_hash", "snapshot_hash",
+            "evidence_json", "approved_at", "closed_at", "close_reason",
+        },
+        "deep_buy_ammo_event": {
+            "event_id", "cycle_id", "event_type", "amount_usd", "tranche",
+            "source_plan_id", "source_plan_hash", "evidence_json", "memo",
+            "approved_at",
+        },
+    }
+    issues = []
+    for table, columns in required.items():
+        actual = {row[1] for row in con.execute(f"PRAGMA table_info({table})")}
+        if not actual:
+            issues.append(f"missing table: {table}")
+            continue
+        missing = sorted(columns - actual)
+        if missing:
+            issues.append(f"missing columns: {table}.{','.join(missing)}")
+    indexes = {
+        row[0] for row in con.execute(
+            "SELECT name FROM sqlite_master WHERE type='index'")
+    }
+    for name in (
+        "idx_deep_buy_ammo_one_active",
+        "idx_deep_buy_ammo_approved",
+        "idx_deep_buy_ammo_event_cycle",
+    ):
+        if name not in indexes:
+            issues.append(f"missing index: {name}")
+    return issues
+
+
 def _validate_current_contract(con: sqlite3.Connection) -> list[str]:
     issues = []
     objects = {
@@ -568,6 +661,13 @@ MIGRATIONS = (
         signature=_STRATEGY_TRANSITION_MODE_SQL,
         apply=_apply_strategy_transition_mode,
         validate=_validate_strategy_transition_mode,
+    ),
+    Migration(
+        version=7,
+        name="deep_buy_ammo_cycle",
+        signature=_DEEP_BUY_AMMO_CYCLE_SQL,
+        apply=_apply_deep_buy_ammo_cycle,
+        validate=_validate_deep_buy_ammo_cycle,
     ),
 )
 EXPECTED_SCHEMA_VERSION = MIGRATIONS[-1].version
