@@ -8,7 +8,8 @@
 > 어드바이저 컨텍스트 정합·완료 세션 신선도·M1 재원 정렬·거래 즉시 포트폴리오
 > 동기화·수집 저하 표시·전 시스템 연결 및 거짓 성공 감사·인수인계 완전성 감사·
 > 독립 투자 운용 헌장 통합 감사·레짐 단일 확인 관찰·딥바이 고정 탄약 v2·전략 권한
-> 경계 감사·현재 정책 포트폴리오 투영·예약 수집 실경로 감사:
+> 경계 감사·현재 정책 포트폴리오 투영·예약 수집 실경로 감사·투자 운용 헌장 운영
+> 정합 개정:
 > 2026-08-28
 >
 > 상세 정본: `chronos_handover_v2026.08.02.md`
@@ -38,6 +39,9 @@
   정책 투영을 사용한다. 저장된 v5 목표·드리프트를 현재 값처럼 재사용하지 않으며,
   QQQM은 위성과 합친 상태별 성장 버킷으로 표시한다. 위성 개별 종목에는 0% 목표를
   만들지 않고 개별 2%·동일 집중그룹 4% 한도만 적용한다.
+- 정적 위험노출의 전략 목표도 v2 Green을 사용한다. 목표 CASH_EQUIV는 10%, 나스닥
+  정책 프록시는 `2×29 + 11 = 69%`이며 legacy 구성표의 현금 0%·나스닥 40%를 현재
+  목표처럼 표시하지 않는다.
 - 낮은 VIX는 딥바이 MAIN1의 보조 증거이지 즉시 격발 조건이 아니다. QQQ가 SMA20
   위에서 3거래일 연속 안착하기 전에는 `안착 진행 중` 관찰만 표시한다.
 - 현재 보유구조 미정렬은 전환 과제이지 구전략 유지 사유가 아니다. 다만 자동 주문은
@@ -370,6 +374,7 @@ DecisionPacket은 같은 판정과 연구 목표를 읽는다.
 | Phase 76 | 인수인계 전체 본문·현재 DB·AI·동기화·새 창 재개 정보 완전성 감사 | `docs/PHASE76_HANDOVER_COMPLETENESS_AUDIT.md` |
 | Phase 77 | 투자 목표·자료·신호·전략·전술·행동·검증·과최적화 위험을 독립 방법론 한 파일로 통합 | `docs/INVESTMENT_METHODOLOGY_ADAPTIVE_GROWTH_V2.md` |
 | Phase 78 | Green 단일 확인 관찰, v2 고정 탄약 cycle/hash·보충 탄약 분리, v1/구전술 보관 권한, 위성 포함 나스닥 정책 프록시, FULLY_LIVE 수치 수용 관문 | `docs/PHASE78_STRATEGY_AUTHORITY_AMMO_AUDIT.md` |
+| Phase 79 | 독립 투자 운용 헌장의 현재 정책·Hard Cap·현금·MAIN1 의미를 재감사하고 정적 위험노출 목표를 v2 Green 현금 10%·나스닥 정책 프록시 69%로 교정 | `docs/PHASE79_INVESTMENT_METHODOLOGY_OPERATIONAL_ALIGNMENT.md` |
 
 과거 Phase 1~13의 흐름은 `docs/HISTORY_INDEX.md`에서 먼저 찾고, 정확한 구 문장이
 필요할 때만 `docs/archive/HANDOVER_LEGACY_MANIFEST_v2026.07.19.md`가 봉인한 Git

@@ -47,6 +47,19 @@ def test_risk_budget_exposes_factor_overlap_and_cash_floor():
     assert any(row["ticker"] == "QLD" for row in out["contributions"])
 
 
+def test_strategic_target_uses_current_v2_green_policy_including_cash():
+    out = build_risk_budget_snapshot(weights={"QLD": 20.0}, cash_pct=5.0)
+    target = out["strategic_target_exposure"]
+    assert target["cash_pct"] == 10.0
+    assert target["nasdaq_equivalent_pct"] == 69.0  # 2×QLD 29 + QQQM 11
+    assert "QQQM" not in target["unknown_tickers"]
+    assert out["comparisons"]["cash_pct"] == {
+        "current": 5.0,
+        "strategic_target": 10.0,
+        "difference": -5.0,
+    }
+
+
 def test_nasdaq_equivalent_includes_only_classified_satellite_policy_proxy():
     complete = build_risk_budget_snapshot(
         weights={"QLD": 20.0, "QQQM": 5.0, "NVDA": 2.0},

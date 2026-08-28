@@ -271,7 +271,7 @@ ADAPTIVE_GROWTH_POLICY = {
     "orders_enabled": False,
     # docs/INVESTMENT_METHODOLOGY_ADAPTIVE_GROWTH_V2.md의 UTF-8/LF 정규화 SHA-256.
     # 문서 확정 뒤 테스트가 실제 해시와 대조한다.
-    "source_sha256": "F016C5C16D3A898F8169A33F2F3524C4FB8BBDE919DB624259CFFE390B3BDEB8",
+    "source_sha256": "4ECBD70393A1140D115BC84386DA82E224C5AAED79C103A0AD1FB536A0AFBFD0",
     "permanent_core": {
         "RSSB": {"target": 0.10, "soft_min": 0.08, "soft_max": 0.12,
                  "hard_floor": 0.07, "hard_cap": 0.14},
@@ -1059,6 +1059,7 @@ TAX_DEDUCTION = 2_500_000   # 기본공제 250만원 (원)
 # ──────────────────────────────────────────────
 EXPOSURE_FACTORS = {
     "QLD":  {"beta": 2.0, "gross": 2.0, "dur": 0.0,  "gold": 0.0, "trend": 0.0, "cash": 0.0},
+    "QQQM": {"beta": 1.0, "gross": 1.0, "dur": 0.0,  "gold": 0.0, "trend": 0.0, "cash": 0.0},
     "RSSB": {"beta": 1.0, "gross": 2.0, "dur": 6.0,  "gold": 0.0, "trend": 0.0, "cash": 0.0},
     "RSSY": {"beta": 1.0, "gross": 2.0, "dur": 0.0,  "gold": 0.0, "trend": 0.0, "cash": 0.0},
     "GDE":  {"beta": 0.9, "gross": 1.8, "dur": 0.0,  "gold": 0.9, "trend": 0.0, "cash": 0.0},

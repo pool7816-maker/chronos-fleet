@@ -439,6 +439,12 @@
 | QLD.gold | 0 |
 | QLD.trend | 0 |
 | QLD.cash | 0 |
+| QQQM.beta | 1 |
+| QQQM.gross | 1 |
+| QQQM.dur | 0 |
+| QQQM.gold | 0 |
+| QQQM.trend | 0 |
+| QQQM.cash | 0 |
 | RSSB.beta | 1 |
 | RSSB.gross | 2 |
 | RSSB.dur | 6 |
@@ -649,7 +655,7 @@
 | mode | adaptive_transition_live |
 | migration_phase | M1_POLICY_TRANSITION_LIVE |
 | orders_enabled | False |
-| source_sha256 | F016C5C16D3A898F8169A33F2F3524C4FB8BBDE919DB624259CFFE390B3BDEB8 |
+| source_sha256 | 4ECBD70393A1140D115BC84386DA82E224C5AAED79C103A0AD1FB536A0AFBFD0 |
 | permanent_core.RSSB.target | 0.1 |
 | permanent_core.RSSB.soft_min | 0.08 |
 | permanent_core.RSSB.soft_max | 0.12 |

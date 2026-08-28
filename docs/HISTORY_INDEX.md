@@ -576,6 +576,16 @@
 - 문서: `docs/PHASE78_STRATEGY_AUTHORITY_AMMO_AUDIT.md`
 - 상태: schema v7·실행 계보·어드바이저 문맥 보강. 자동 주문 권한 변화 없음
 
+### Phase 79 — 투자 운용 헌장 운영 정합 개정
+
+- 독립 방법론을 현재 v2 정책 투영, 모든 Hard Cap 구조 위반과 즉시 축소 관문의 분리,
+  사건 기반 현금 대사, MAIN1 SMA20 3거래일 확인 계약까지 다시 감사
+- 정적 위험노출의 전략 목표가 legacy 구성표를 읽어 현금 0%·나스닥 정책 프록시
+  40%로 표시되던 누출을 제거하고 v2 Green 현금 10%·나스닥 정책 프록시 69%로 통합.
+  QQQM도 정적 팩터 사전에 명시해 기본 폴백 경고를 제거
+- 문서: `docs/PHASE79_INVESTMENT_METHODOLOGY_OPERATIONAL_ALIGNMENT.md`
+- 상태: 문서·표시 정합 수정. v2 목표·밴드·DB schema·자동 주문 권한 변화 없음
+
 ## 8. 주제별 빠른 탐색
 
 | 바꾸려는 것 | 먼저 볼 역사 | 현재 권위 |

@@ -111,6 +111,7 @@ def test_methodology_is_a_standalone_strategy_tactics_and_validation_contract():
         "## 18. 운영 주기와 체크리스트",
         "## 19. 알려진 한계와 미결 연구",
         "## 21. 전체 방법론 검증 질문",
+        "## 22. 구현·문서 정합 감사 기준",
     )
     for heading in required:
         assert heading in method
@@ -118,3 +119,7 @@ def test_methodology_is_a_standalone_strategy_tactics_and_validation_contract():
     assert "구전략 숫자가 남아 있다" in method
     assert "이 숫자는 v2 주문 목표가 아니다" in method
     assert "자동 주문 OFF" in method
+    assert "### 2.3 현재 정책 포트폴리오 투영" in method
+    assert "존재하지 않는 목표 0%" in method
+    assert "VIX≤25" in method
+    assert "기존 결제현금을 포함한 주문만" in method

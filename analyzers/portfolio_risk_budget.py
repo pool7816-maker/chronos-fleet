@@ -11,10 +11,10 @@ from datetime import date
 from typing import Mapping, Sequence
 
 from config import (
+    ADAPTIVE_GROWTH_POLICY,
     AMMO_FLOOR,
     EXPOSURE_FACTORS,
     PORTFOLIO_RISK_POLICY,
-    PORTFOLIO_TICKERS,
     RULE_REVIEW_POLICY,
 )
 from numeric_utils import finite_or_none
@@ -96,10 +96,20 @@ def evaluate_policy(
 
 
 def _target_weights() -> dict[str, float]:
+    """현재 v2 Green 전략의 현금 제외 자본비중(%)."""
+    from strategy_registry import production_weight_map_pct
+
     return {
-        row["ticker"]: row["weight"] * 100.0
-        for row in PORTFOLIO_TICKERS if row.get("weight", 0) > 0
+        str(ticker).upper(): float(weight)
+        for ticker, weight in production_weight_map_pct().items()
+        if float(weight) > 0
     }
+
+
+def _target_cash_pct() -> float:
+    """현재 v2 Green CASH_EQUIV 목표(%)."""
+    green = ADAPTIVE_GROWTH_POLICY["growth_by_state"]["Green"]
+    return float(green["CASH_EQUIV"]["target"]) * 100.0
 
 
 def build_risk_budget_snapshot(
@@ -115,7 +125,7 @@ def build_risk_budget_snapshot(
     from analyzers.exposure import compute_exposure
 
     current = compute_exposure(weights, cash_pct=cash_pct)
-    target = compute_exposure(_target_weights())
+    target = compute_exposure(_target_weights(), cash_pct=_target_cash_pct())
     satellite_set = {
         str(ticker).upper() for ticker in (satellite_tickers or ())
     }
