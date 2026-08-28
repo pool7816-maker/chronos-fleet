@@ -67,8 +67,10 @@
   거래·현금·배당·기준점·대사는 공통 동기화 경로를 사용하고, 위성 분류와 비용·
   위험헌법은 정책 전환안만 즉시 갱신한다. 파생 실패는 `partial` 또는
   `BLOCKED_POLICY_ACCOUNTING`으로 노출하며 이전 수량을 재사용하지 않는다.
-- 2026-08-28 감사 스냅샷은 Green·데이터 실행 게이트 READY다. 최신 예약 수집은
-  누락 0·fallback 0으로 정상 종료했다. 다만 2026-08-25 현금 사건이 마지막 브로커
+- 2026-08-28 감사 스냅샷은 Green·데이터 실행 게이트 READY다. 09:03 수집에서
+  adaptive 정책 행이 있을 때의 지역 import shadow를 발견해 수정했고, 11:24 복구
+  수집은 포트폴리오 12/12·레짐·정책 단계, 누락 0·fallback 0으로 정상 종료했다.
+  다만 2026-08-25 현금 사건이 마지막 브로커
   확인 뒤 생겨, 기존 결제현금을 실제 주문 재원으로 쓸 때만 브로커 잔고를 한 번
   재확인한다. 회계·방향 판단을 매일 막는 조건은 아니다.
 
@@ -374,7 +376,7 @@ DecisionPacket은 같은 판정과 연구 목표를 읽는다.
 | Phase 76 | 인수인계 전체 본문·현재 DB·AI·동기화·새 창 재개 정보 완전성 감사 | `docs/PHASE76_HANDOVER_COMPLETENESS_AUDIT.md` |
 | Phase 77 | 투자 목표·자료·신호·전략·전술·행동·검증·과최적화 위험을 독립 방법론 한 파일로 통합 | `docs/INVESTMENT_METHODOLOGY_ADAPTIVE_GROWTH_V2.md` |
 | Phase 78 | Green 단일 확인 관찰, v2 고정 탄약 cycle/hash·보충 탄약 분리, v1/구전술 보관 권한, 위성 포함 나스닥 정책 프록시, FULLY_LIVE 수치 수용 관문 | `docs/PHASE78_STRATEGY_AUTHORITY_AMMO_AUDIT.md` |
-| Phase 79 | 독립 투자 운용 헌장의 현재 정책·Hard Cap·현금·MAIN1 의미를 재감사하고 정적 위험노출 목표를 v2 Green 현금 10%·나스닥 정책 프록시 69%로 교정 | `docs/PHASE79_INVESTMENT_METHODOLOGY_OPERATIONAL_ALIGNMENT.md` |
+| Phase 79 | 독립 투자 운용 헌장의 현재 정책·Hard Cap·현금·MAIN1 의미, v2 Green 위험노출 목표, adaptive 정책 행이 있는 수집 실경로를 재감사·교정 | `docs/PHASE79_INVESTMENT_METHODOLOGY_OPERATIONAL_ALIGNMENT.md` |
 
 과거 Phase 1~13의 흐름은 `docs/HISTORY_INDEX.md`에서 먼저 찾고, 정확한 구 문장이
 필요할 때만 `docs/archive/HANDOVER_LEGACY_MANIFEST_v2026.07.19.md`가 봉인한 Git

@@ -7,6 +7,7 @@
 # ══════════════════════════════════════════════════════════════════════
 
 from datetime import date, timedelta
+import json
 
 from analyzers import portfolio_state as ps
 import database as db
@@ -27,6 +28,43 @@ def test_status_complete_on_fresh(temp_db, monkeypatch):
                   "VALUES(?,?,?,?)", (today, "QLD", 95.0, today))
     res = ps.auto_snapshot_portfolio_state(today, verbose=False)
     assert res["status"] == "complete" and res["saved"] == 1
+
+
+def test_status_complete_with_existing_adaptive_policy_snapshot(temp_db, monkeypatch):
+    """운영 DB에 정책 밴드가 있어도 전역 finite 경계를 가리지 않고 발행한다."""
+    monkeypatch.setattr(ps, "get_connection", db.get_connection)
+    today = date.today().isoformat()
+    _seed_trade(temp_db, today, "QLD", "BUY", 100, 90.0)
+    with temp_db.conn() as c:
+        c.execute(
+            "INSERT INTO portfolio_etf(date,ticker,price,price_asof) VALUES(?,?,?,?)",
+            (today, "QLD", 95.0, today),
+        )
+        c.execute(
+            """
+            INSERT INTO strategy_policy_snapshot(
+                as_of_date, policy_version, live_policy_version, mode,
+                migration_phase, market_state, data_quality_level, source_sha256,
+                policy_json, readiness_json, created_at
+            ) VALUES(?,?,?,?,?,?,?,?,?,?,?)
+            """,
+            (
+                today, "adaptive_growth_v2", "adaptive_growth_v2",
+                "adaptive_transition_live", "M1_POLICY_TRANSITION_LIVE",
+                "Green", "ok", "TEST",
+                json.dumps({"bands": {"QLD": {"target": 0.29}}}),
+                "{}", today + "T09:00:00+09:00",
+            ),
+        )
+    res = ps.auto_snapshot_portfolio_state(today, verbose=False)
+    assert res["status"] == "complete" and res["saved"] == 1
+    with temp_db.conn() as c:
+        row = c.execute(
+            "SELECT target_weight_pct FROM portfolio_daily_state "
+            "WHERE date=? AND ticker='QLD'",
+            (today,),
+        ).fetchone()
+    assert row is not None and row[0] == 29.0
 
 
 def test_status_complete_on_empty(temp_db, monkeypatch):

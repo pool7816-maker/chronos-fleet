@@ -583,6 +583,8 @@
 - 정적 위험노출의 전략 목표가 legacy 구성표를 읽어 현금 0%·나스닥 정책 프록시
   40%로 표시되던 누출을 제거하고 v2 Green 현금 10%·나스닥 정책 프록시 69%로 통합.
   QQQM도 정적 팩터 사전에 명시해 기본 폴백 경고를 제거
+- 후속 live 감사에서 adaptive 정책 스냅샷이 존재할 때 포트폴리오 수집을 중단시키던
+  지역 import shadow를 제거하고 같은 조건 회귀와 공용 DB 복구 수집으로 봉인
 - 문서: `docs/PHASE79_INVESTMENT_METHODOLOGY_OPERATIONAL_ALIGNMENT.md`
 - 상태: 문서·표시 정합 수정. v2 목표·밴드·DB schema·자동 주문 권한 변화 없음
 

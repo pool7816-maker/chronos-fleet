@@ -108,7 +108,9 @@
 - Phase 79에서 독립 투자 운용 헌장을 현재 v2 정책 투영·Hard Cap·현금·MAIN1 계약과
   다시 맞췄다. 정적 실질 위험노출의 전략 목표가 legacy 구성표를 읽던 누출을 제거해
   v2 Green 목표 현금 10%·나스닥 정책 프록시 69%를 사용하고 QQQM 팩터를 명시했다.
-  목표 비중·밴드·자동 주문 권한은 바꾸지 않았다.
+  배포 후 건강감사에서 adaptive 정책 행이 있을 때만 수집을 중단시키던 지역 import
+  shadow도 제거하고 실제 공용 DB 수집으로 복구를 확인했다. 목표 비중·밴드·자동 주문
+  권한은 바꾸지 않았다.
 - Phase 56에서 같은 QLD 매도의 CTA·QQQM 목적지를 동일 동결 입력으로 동시에
   계산하고 하나의 comparison plan/hash로 봉인한다. 대안별 수량·비용·잔여현금·
   정렬과 로컬 차이만 비교하며 한쪽이 stale이면 전부 보류한다. 모든 주문형 MCP
@@ -1004,7 +1006,7 @@ UI 변경은 핵심 페이지 실제 DB 렌더와 페이지 로드 무쓰기·�
 확인한다.
 
 현재 Phase 79 운영 정합 감사 기준 Python **288개 compile**과 비-live 회귀
-**1,215 passed / 17 deselected** 및 `git diff --check`를 통과했다. 통합 방법론의
+**1,216 passed / 17 deselected** 및 `git diff --check`를 통과했다. 통합 방법론의
 해시·정책 상수·자동 임계표·인수인계 연결도 회귀검사로 봉인했다. 과거 Phase별
 수치는 아래 이력 재현용이며 현재 검증 기준선으로 사용하지 않는다.
 
@@ -1535,7 +1537,8 @@ Claude Code 설치·구독 로그인이 준비됐을 때의 선택 adapter이며
 - Phase 79: 독립 투자 운용 헌장을 현재 정책 포트폴리오 투영·모든 Hard Cap 구조
   위반과 즉시 축소 관문의 분리·사건 기반 현금 대사·MAIN1 SMA20 3일 계약으로 다시
   감사했다. 정적 위험노출 목표의 legacy 누출을 제거해 v2 Green 현금 10%·나스닥
-  정책 프록시 69%로 통합했다. 상세는
+  정책 프록시 69%로 통합하고 QQQM 팩터를 명시했다. 후속 live 감사에서 adaptive
+  정책 행이 있을 때의 수집 지역 import shadow를 제거하고 실제 수집 복구를 확인했다. 상세는
   `docs/PHASE79_INVESTMENT_METHODOLOGY_OPERATIONAL_ALIGNMENT.md`다.
 
 ### 19.2 기반 안전 계열
