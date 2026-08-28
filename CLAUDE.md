@@ -419,7 +419,8 @@ v2가 현재 판단 권한을 가지지만 코드 등록만으로 자동 주문 
 ## DB 계약과 역사
 
 활성 테이블·migration 정본은 현재 인수인계서 §10과 `schema_migrations.py`다. 현재
-공용 DB는 위성 메타데이터와 adaptive 전환 mode를 포함한 migration 6/6이다.
+공용 DB는 위성 메타데이터, adaptive 전환 mode와 딥바이 탄약 cycle/event 계보를
+포함한 migration 7/7이다.
 `trade_journal`, `broadcast_log`, `review_settlement`, `prediction_verdict`는 제거된
 레거시이며 자동 생성하지 않는다. 앱 로드에서 DB write·DDL·수집·백필·네트워크를
 발생시키지 않는다.

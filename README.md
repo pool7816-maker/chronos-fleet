@@ -149,7 +149,8 @@ venv\Scripts\python.exe -X utf8 -m pytest -q
 Phase 47-C의 로컬 MCP 서버는 API 키 없이 사용자가 로그인한 네이티브 AI 앱에
 Chronos DecisionPacket과 가상 주문 계산을 읽기 전용으로 제공한다.
 사용자 전역에는 등록하지 않고 `D:\chronos-advisor` 전용 프로젝트에서만 노출한다.
-도구 사용은 매 메시지의 `크로노스:` 접두어가 있어야 한다.
+이 전용 프로젝트의 Chronos 투자 질문은 접두어 없이 기본 처리한다. `크로노스 제외`나
+`일반 질문`을 명시하면 도구를 사용하지 않는다.
 
 ```bat
 venv\Scripts\python.exe -X utf8 check_chronos_mcp.py
@@ -157,9 +158,10 @@ venv\Scripts\python.exe -X utf8 check_chronos_mcp.py --live
 venv\Scripts\python.exe -X utf8 check_chronos_mcp_scope.py
 ```
 
-도구는 현재 상태·전략 권위·전체 패킷·17개 전술·단일 주문·월 적립·근거 조회
-7개다. DB 연결은 서버 프로세스에서 `query_only`로 강제하며 수집·migration·실제
-주문 기능은 없다. 연결 예시와 장애 복구는 `docs/PHASE47_READONLY_MCP.md`를 본다.
+도구는 컨텍스트·현재 상태·전략 권위·전체 패킷·17개 전술·단일 주문·월 적립·
+짝매도·M1 전환·딥바이·근거 조회 11개다. DB 연결은 서버 프로세스에서
+`query_only`로 강제하며 수집·migration·실제 주문 기능은 없다. 연결 예시와 장애
+복구는 `docs/PHASE47_READONLY_MCP.md`를 본다.
 
 ### 8.2 ASK에서 ChatGPT/Codex 월정액 사용
 
@@ -224,12 +226,14 @@ venv\Scripts\python.exe -X utf8 handover_sync.py --check
 **위성(개별주·소액 ETF) 추가/교체**: 할 일 없음. `04 매매` 페이지에 매매만 기록하면
 다음날부터 성과 리포트에 자동 반영 (가격·수익률 자동 수집).
 
-**코어 자산 교체**는 현재 생산 정책과 장기 목적지를 구분한다.
+**코어 자산 교체**는 현재 생산 정책과 보관된 역사 정책을 구분한다.
 
-- `legacy_v5`가 생산인 동안 `config.py`의 `PORTFOLIO_TICKERS`가 실제 목표와
-  밴드의 정본이다.
-- `adaptive_growth_v2`의 코어 변경은 `ADAPTIVE_GROWTH_POLICY`의 새 버전,
+- `adaptive_growth_v2`가 현재 생산 판단 정책이며 M1 수동 승인형 전환만 허용되고
+  자동 주문은 꺼져 있다.
+- 현재 코어 변경은 `ADAPTIVE_GROWTH_POLICY`의 새 정책 버전,
   replay·golden tests, 그림자 관찰, 전환 계획, 사용자 승인이 필요하다.
+- `legacy_v5`와 `PORTFOLIO_TICKERS`의 목표·밴드는 역사 replay·회귀 감사 전용이며
+  현재 판단이나 fallback의 권위가 아니다.
 - 한 정책만 바꾸면 UI·ASK·전환 정렬이 어긋나므로 “한 줄 수정으로 끝”으로
   취급하지 않는다.
 

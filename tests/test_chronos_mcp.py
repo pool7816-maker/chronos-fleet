@@ -505,6 +505,9 @@ def test_server_exposes_only_allowlisted_read_only_tools():
     server, tools = asyncio.run(inspect_tools())
     assert [tool.name for tool in tools] == TOOL_NAMES
     assert "chronos_get_advisor_context를 먼저" in server.instructions
+    assert "PRODUCTION_TRANSITION" in server.instructions
+    assert "자동 주문이 잠겼다는 뜻" in server.instructions
+    assert "adaptive_live가 참이 되기 전까지 REVIEW_ONLY" not in server.instructions
     assert "RESEARCH_ONLY" in server.instructions
     assert "verification_summary.display_text" in server.instructions
     assert all(tool.annotations.read_only_hint is True for tool in tools)

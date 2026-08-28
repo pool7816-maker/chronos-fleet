@@ -753,6 +753,7 @@ adaptive는 M1에서 이미 생산 판단 권한을 가진다. 다음이 모두 
 4. adaptive 정책 스냅샷과 migration 상태
 5. 위성 자산 집중그룹·위험 노출 메타데이터와 변경 이력
 6. adaptive 생산 전환 mode와 보관 정책 권한 분리
+7. v2 딥바이 고정 탄약 cycle/hash와 보충·tranche 사건 계보
 
 앱과 수집 런타임은 schema를 자동 변경하지 않는다.
 

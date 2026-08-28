@@ -113,6 +113,20 @@ def test_handover_records_current_policy_schema_and_mutation_boundary():
     assert "현재 Phase 67 기준" not in handover
 
 
+def test_entry_documents_match_current_mcp_authority_and_schema():
+    readme = _read("README.md")
+    context = _read("CLAUDE.md")
+    handover = _read(HANDOVER_NAME)
+
+    assert "접두어 없이 기본 처리" in readme
+    assert "근거 조회 11개" in readme
+    assert "`adaptive_growth_v2`가 현재 생산 판단 정책" in readme
+    assert "`legacy_v5`가 생산인 동안" not in readme
+    assert "migration 7/7" in context
+    assert "migration 6/6" not in context
+    assert "7. v2 딥바이 고정 탄약 cycle/hash" in handover
+
+
 def test_handover_lists_the_exact_readonly_advisor_tools():
     handover = _read(HANDOVER_NAME)
     tools = (
