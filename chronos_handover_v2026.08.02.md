@@ -7,7 +7,7 @@
 >
 > 코드 기준: Phase 79 투자 운용 헌장 운영 정합 개정까지 반영
 >
-> 운영 데이터 기준: 2026-08-28 07:01 KST 공용 DB·어드바이저 live 감사
+> 운영 데이터 기준: 2026-08-28 11:48 KST 공용 DB·예약 수집·어드바이저 live 감사
 >
 > 문서 성격: 상세 투자방법론과 실제 주문 권한·데이터·DB·AI·운영 계약을 잇는 최상위 안내서
 
@@ -1107,20 +1107,23 @@ $2,195.48 감축, 현금 $4,410.15 복원을 검토하며 비용 후 부족액�
 
 ### 15.4 시스템·어드바이저 건강
 
-- 아래 건강 상태는 2026-08-28 예약 수집과 후속 운영 연결 재감사 결과다.
+- 아래 건강 상태는 2026-08-28 11:36 예약 수집과 후속 운영 연결 재감사 결과다.
 - DB `PRAGMA quick_check`: ok, schema migration **7/7**, 지정 기록자 일치, lease 없음.
-- Windows 예약 작업 `ChronosFleet_Collect`의 마지막 실행은 2026-08-28 06:06 KST,
-  종료코드 0이다. 최신 자동 수집은 `ok`, 누락 0, fallback 0으로 끝났다.
+- Windows 예약 작업 `ChronosFleet_Collect`의 마지막 실행은 2026-08-28 11:36 KST,
+  종료코드 0이다. 최신 자동 수집 런타임과 DB run `210b0c21`은 모두 `ok`, 누락 0,
+  fallback 0, 전체 단계 정상으로 끝났다.
 - FAIL 0. 전체 health는 **OK 114 / WARN 3 / FAIL 0**.
 - WARN은 RSSB·KMLM 장기 상관 관찰과 구조 준비 미충족이다.
   WARN만으로 자동 매도하거나 전략을 바꾸지 않는다.
 - 채권 방어 연구 입력 정상: 명목 beta 90일 +0.280, 완료분기 3년 +0.104.
-- MCP stdio live: `chronos-readonly` v1.11.0, 읽기 전용 도구 11개, packet/session 결속
-  정상, semantic coverage 완전, 생산 `adaptive_growth_v2`, 단계
-  `M1_POLICY_TRANSITION_LIVE`.
-- live 점검의 balanced 일지는 예산에 따라 최신 주·월·분기 각 1개가
+- MCP stdio live: `chronos-readonly` v1.11.0, 읽기 전용 도구 11개, 2026-08-28
+  packet `dp_5ecba51ec7f38786`와 동결 session `ds_06ec2993bdef450d642cbc22` 결속
+  정상, 생산 `adaptive_growth_v2`, 단계 `M1_POLICY_TRANSITION_LIVE`, 데이터 품질 `ok`,
+  `actions_usable=true`다. 같은 세션의 전략 권위 후속 조회도 정상이다.
+- live 점검의 execution 일지는 예산에 따라 최신 주·월·분기 각 1개가
   `TRUNCATED`였지만 DecisionPacket·동결 세션·계산 권위는 유지됐다. 이는 정상 축약이며
-  사용자가 계산 계속 문구를 붙일 필요가 없다.
+  계산 정책은 `CONTINUE_WITH_DECISION_PACKET`이다. 사용자가 계산 계속 문구를 붙일
+  필요가 없다.
 - 앱 provider 누적 평가 파일은 2026-08-11의 TIMEOUT 거부 5건·구조화 graded 0건이다.
   현재 native MCP live 실패는 아니지만 provider 승격·품질 통계 근거로도 쓰지 않는다.
 

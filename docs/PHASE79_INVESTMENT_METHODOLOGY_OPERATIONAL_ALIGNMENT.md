@@ -62,5 +62,11 @@ MAIN1 경계 문장이 빠지지 않는지 확인한다. 실제 시장·보유 �
 - 방법론 정규화 UTF-8/LF SHA-256과 코드·자동 임계표 일치
 - 정적 v2 Green 목표: CASH_EQUIV 10%, 나스닥 정책 프록시 69%, QQQM 미등록 경고 없음
 - `git diff --check` 통과
-- 실패했던 2026-08-28 09:03 수집 뒤 복구 수집에서 포트폴리오 12/12·레짐·정책 단계
-  정상 완료, missing 0·fallback 0
+- 실패했던 2026-08-28 09:03 수집 뒤 11:24 수동 복구와 11:36 실제 예약 수집에서
+  포트폴리오 12/12·레짐·정책 단계 정상 완료, missing 0·fallback 0, 예약 종료코드 0
+- 최종 실운용 건강상태: OK 114 / WARN 3 / FAIL 0
+- 실제 MCP live: 읽기 전용 도구 11개, 2026-08-28 packet/session 결속, 생산
+  `adaptive_growth_v2`, 단계 `M1_POLICY_TRANSITION_LIVE`, 데이터 품질 `ok`, 동일 세션
+  전략 권위 조회 정상
+- execution 일지 주·월·분기 각 1개가 `TRUNCATED`여도 계산 정책
+  `CONTINUE_WITH_DECISION_PACKET`과 DecisionPacket 권위 유지
