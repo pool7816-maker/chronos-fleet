@@ -6,6 +6,7 @@ from datetime import datetime
 
 import streamlit as st
 
+import collect_runtime
 from analyzers.operations_console import build_operations_snapshot
 from ui.console_components import (
     inject_console_css,
@@ -164,7 +165,10 @@ if st.button("🔄 지금 다시 수집", disabled=collect_disabled, type="prima
 
         with st.status("수집과 검증을 진행합니다.", expanded=True) as status:
             try:
-                collect_all(source="dashboard_manual")
+                result = collect_runtime.run_in_process_collection(
+                    source="dashboard_manual",
+                    runner=lambda: collect_all(source="dashboard_manual"),
+                )
             except CollectionAlreadyRunning as exc:
                 status.update(label="이미 수집 중입니다.", state="complete")
                 st.info(str(exc))
@@ -172,9 +176,13 @@ if st.button("🔄 지금 다시 수집", disabled=collect_disabled, type="prima
                 status.update(label="수집 실패", state="error")
                 st.error(str(exc))
             else:
-                status.update(label="수집 완료 — 상태를 다시 읽습니다.", state="complete")
-                st.cache_data.clear()
-                st.rerun()
+                if result.get("collect_ok") is False:
+                    status.update(label="핵심 원천 수집 실패", state="error")
+                    st.error("수집 원장을 확인한 뒤 네트워크·원천 상태를 점검하세요.")
+                else:
+                    status.update(label="수집 완료 — 상태를 다시 읽습니다.", state="complete")
+                    st.cache_data.clear()
+                    st.rerun()
     except Exception as exc:
         st.error(f"수집 시작 실패: {exc}")
 

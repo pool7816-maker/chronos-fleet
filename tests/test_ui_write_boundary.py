@@ -129,6 +129,13 @@ def test_dashboard_has_one_explicit_collection_path_only():
     assert "read_dashboard_data_status()" in source
 
 
+def test_system_health_recovery_updates_runtime_status_and_checks_result():
+    source = (ROOT / "pages" / "10_system_health.py").read_text(encoding="utf-8")
+    assert source.count("run_in_process_collection(") == 1
+    assert 'runner=lambda: collect_all(source="dashboard_manual")' in source
+    assert 'result.get("collect_ok") is False' in source
+
+
 def test_pages_do_not_own_runtime_ddl_or_satellite_price_network():
     all_pages = "\n".join(
         page.read_text(encoding="utf-8") for page in PAGES)
@@ -164,12 +171,18 @@ def test_dashboard_update_disabled_on_secondary_writer(temp_db, monkeypatch):
 def test_dashboard_update_calls_manual_collection_once(temp_db, monkeypatch):
     streamlit_testing = pytest.importorskip("streamlit.testing.v1")
     import collect_all
+    import collect_runtime
 
     calls = []
+    runtime_calls = []
     monkeypatch.setenv("CHRONOS_WRITER_HOST", socket.gethostname())
     monkeypatch.setattr(
         collect_all, "collect_all",
         lambda *, source: calls.append(source) or {"collect_ok": True},
+    )
+    monkeypatch.setattr(
+        collect_runtime, "run_in_process_collection",
+        lambda *, source, runner: runtime_calls.append(source) or runner(),
     )
     app = streamlit_testing.AppTest.from_file(
         str(ROOT / "pages" / "01_dashboard.py"), default_timeout=15)
@@ -182,6 +195,7 @@ def test_dashboard_update_calls_manual_collection_once(temp_db, monkeypatch):
 
     assert not app.exception
     assert calls == ["dashboard_manual"]
+    assert runtime_calls == ["dashboard_manual"]
 
 
 @pytest.mark.parametrize("page", PAGES, ids=lambda path: path.stem)

@@ -12,15 +12,19 @@ from datetime import datetime
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import uuid
-from typing import Callable, Sequence
+from typing import Any, Callable, Sequence
 
 
 ROOT = Path(__file__).resolve().parent
 DEFAULT_STATUS_PATH = ROOT / "logs" / "collect_runtime_status.json"
 SCHEMA_VERSION = "chronos.collect_runtime.v1"
+_RUNTIME_SECRET_RE = re.compile(
+    r"(?i)((?:api[_-]?key|token|secret)=)[^&\s'\"<>]+"
+)
 
 
 def _now_iso() -> str:
@@ -54,6 +58,63 @@ def read_runtime_status(path: Path = DEFAULT_STATUS_PATH) -> dict | None:
     if not isinstance(value, dict):
         raise ValueError("collection runtime status must be a JSON object")
     return value
+
+
+def _safe_error_summary(exc: BaseException) -> str:
+    text = f"{type(exc).__name__}: {exc}"
+    return _RUNTIME_SECRET_RE.sub(r"\1***", text)[-4000:]
+
+
+def run_in_process_collection(
+    *,
+    source: str,
+    runner: Callable[[], Any],
+    status_path: Path = DEFAULT_STATUS_PATH,
+) -> Any:
+    """UI 수집 결과를 런타임 원장에 반영해 복구 성공이 차단을 해제하게 한다.
+
+    예약 런처와 달리 실행 중 상태는 쓰지 않는다. UI가 호출 전에 lease를 확인하므로,
+    경쟁 실행이 거부될 때 기존 예약 런타임 상태를 덮어쓰지 않기 위함이다.
+    """
+    attempt_id = f"runtime_{uuid.uuid4().hex}"
+    started_at = _now_iso()
+    base = {
+        "schema_version": SCHEMA_VERSION,
+        "attempt_id": attempt_id,
+        "source": str(source),
+        "started_at": started_at,
+        "finished_at": None,
+        "status": "running",
+        "exit_code": None,
+        "interpreter": sys.executable,
+        "command": ["in-process", "collect_all", "--source", str(source)],
+        "error_summary": None,
+    }
+    try:
+        result = runner()
+    except BaseException as exc:
+        # 다른 실행이 lease를 선점한 경우에는 그 실행의 상태를 보존한다.
+        if type(exc).__name__ != "CollectionAlreadyRunning":
+            write_runtime_status({
+                **base,
+                "finished_at": _now_iso(),
+                "status": "failed",
+                "exit_code": 1,
+                "error_summary": _safe_error_summary(exc),
+            }, status_path)
+        raise
+
+    collect_ok = not (
+        isinstance(result, dict) and result.get("collect_ok") is False
+    )
+    write_runtime_status({
+        **base,
+        "finished_at": _now_iso(),
+        "status": "ok" if collect_ok else "failed",
+        "exit_code": 0 if collect_ok else 1,
+        "error_summary": None if collect_ok else "collection returned collect_ok=false",
+    }, status_path)
+    return result
 
 
 def run_collection(

@@ -1,8 +1,15 @@
 from datetime import datetime, timedelta, timezone
 import json
 
+import pytest
+
 from analyzers.system_health import _runtime_collection_findings
-from collect_runtime import SCHEMA_VERSION, read_runtime_status, run_collection
+from collect_runtime import (
+    SCHEMA_VERSION,
+    read_runtime_status,
+    run_collection,
+    run_in_process_collection,
+)
 
 
 class _FakeProcess:
@@ -54,6 +61,73 @@ def test_runtime_status_file_is_valid_json_after_success(tmp_path):
     assert raw["status"] == "ok"
     assert raw["error_summary"] is None
     assert not list(tmp_path.glob("*.tmp"))
+
+
+def test_in_process_success_replaces_stale_runtime_failure(tmp_path):
+    status_path = tmp_path / "runtime.json"
+    status_path.write_text('{"status":"failed"}', encoding="utf-8")
+
+    result = run_in_process_collection(
+        source="dashboard_manual",
+        runner=lambda: {"collect_ok": True, "value": 1},
+        status_path=status_path,
+    )
+
+    assert result["value"] == 1
+    status = read_runtime_status(status_path)
+    assert status["status"] == "ok"
+    assert status["source"] == "dashboard_manual"
+    assert status["exit_code"] == 0
+    assert status["command"][:2] == ["in-process", "collect_all"]
+
+
+def test_in_process_collect_ok_false_is_recorded_as_failed(tmp_path):
+    status_path = tmp_path / "runtime.json"
+
+    result = run_in_process_collection(
+        source="dashboard_manual",
+        runner=lambda: {"collect_ok": False},
+        status_path=status_path,
+    )
+
+    assert result == {"collect_ok": False}
+    status = read_runtime_status(status_path)
+    assert status["status"] == "failed"
+    assert status["exit_code"] == 1
+
+
+def test_in_process_exception_redacts_runtime_secret(tmp_path):
+    status_path = tmp_path / "runtime.json"
+
+    def _raise():
+        raise RuntimeError("request failed api_key=top-secret&series=GDP")
+
+    with pytest.raises(RuntimeError, match="top-secret"):
+        run_in_process_collection(
+            source="dashboard_manual", runner=_raise, status_path=status_path)
+
+    status = read_runtime_status(status_path)
+    assert status["status"] == "failed"
+    assert "top-secret" not in status["error_summary"]
+    assert "api_key=***" in status["error_summary"]
+
+
+def test_in_process_lease_race_preserves_existing_runtime_status(tmp_path):
+    status_path = tmp_path / "runtime.json"
+    original = {"schema_version": SCHEMA_VERSION, "status": "running"}
+    status_path.write_text(json.dumps(original), encoding="utf-8")
+
+    class CollectionAlreadyRunning(Exception):
+        pass
+
+    with pytest.raises(CollectionAlreadyRunning):
+        run_in_process_collection(
+            source="dashboard_manual",
+            runner=lambda: (_ for _ in ()).throw(CollectionAlreadyRunning()),
+            status_path=status_path,
+        )
+
+    assert read_runtime_status(status_path) == original
 
 
 def test_failed_runtime_is_blocking_even_if_previous_db_run_was_ok():

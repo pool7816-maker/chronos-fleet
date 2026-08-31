@@ -24,6 +24,7 @@ import streamlit as st
 from streamlit_autorefresh import st_autorefresh
 from datetime import date
 
+import collect_runtime
 from collect_all import collect_all, CollectionFatalError
 from collect_lease import (
     CollectionAlreadyRunning, expected_writer_host, is_primary_writer,
@@ -1108,12 +1109,18 @@ if st.button(
 ):
     with st.spinner("데이터 수집 중..."):
         try:
-            collect_all(source="dashboard_manual")
+            _collection_result = collect_runtime.run_in_process_collection(
+                source="dashboard_manual",
+                runner=lambda: collect_all(source="dashboard_manual"),
+            )
         except CollectionAlreadyRunning as _running:
             st.info(f"ℹ️ 이미 수집 중입니다: {_running}")
             st.stop()
         except CollectionFatalError as _ce:
             st.error(f"⚠️ 데이터 수집 실패: {_ce}")
+            st.stop()
+        if _collection_result.get("collect_ok") is False:
+            st.error("⚠️ 핵심 원천 수집이 실패했습니다. 시스템 상태에서 원인을 확인하세요.")
             st.stop()
     st.cache_data.clear()
     st.rerun()
