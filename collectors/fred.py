@@ -11,10 +11,16 @@
 # ══════════════════════════════════════════════════════════════════════
 
 import json
+import re
 import time
 import requests
 from config import FRED_INDICATORS
 from database import get_fred_key
+
+
+_FRED_QUERY_SECRET_RE = re.compile(
+    r"(?i)(api_key=)[^&\s'\"<>]+"
+)
 
 
 def _redact(msg: str) -> str:
@@ -22,20 +28,66 @@ def _redact(msg: str) -> str:
 
     requests 예외 str() 에 전체 URL(api_key 포함)이 들어가므로 print 전 필수.
     """
-    key = get_fred_key()
-    return msg.replace(key, "***") if key else msg
+    redacted = _FRED_QUERY_SECRET_RE.sub(r"\1***", str(msg))
+    try:
+        key = get_fred_key()
+    except Exception:
+        key = None
+    return redacted.replace(key, "***") if key else redacted
 
 
-def _get_with_retry(url: str, retries: int = 3, delay: int = 3) -> requests.Response:
-    """500 서버 오류 시 최대 retries회 재시도"""
+def _retry_delay_seconds(
+    response: requests.Response,
+    *,
+    attempt: int,
+    base_delay: float,
+) -> float:
+    """429 Retry-After와 지수 backoff 중 더 긴 값을 사용한다."""
+    retry_after = None
+    try:
+        retry_after = float(response.headers.get("Retry-After", ""))
+    except (AttributeError, TypeError, ValueError):
+        retry_after = None
+    exponential = max(0.0, float(base_delay)) * (2 ** attempt)
+    requested = retry_after if retry_after is not None and retry_after >= 0 else 0.0
+    return min(60.0, max(exponential, requested))
+
+
+def _get_with_retry(
+    url: str,
+    retries: int = 3,
+    delay: float = 3,
+) -> requests.Response:
+    """FRED의 일시적 네트워크·429·5xx 오류를 제한적으로 재시도한다."""
+    if retries < 1:
+        raise ValueError("retries must be at least 1")
     for attempt in range(retries):
-        resp = requests.get(url, timeout=10)
-        if resp.status_code < 500:
+        try:
+            resp = requests.get(url, timeout=10)
+        except (requests.exceptions.Timeout, requests.exceptions.ConnectionError):
+            if attempt >= retries - 1:
+                raise
+            wait_seconds = min(15.0, max(0.0, float(delay)) * (attempt + 1))
+            print(
+                "  [FRED] 일시적 네트워크 오류 재시도 "
+                f"{attempt + 1}/{retries - 1}회 ({wait_seconds:g}초)"
+            )
+            time.sleep(wait_seconds)
+            continue
+
+        retryable_http = resp.status_code == 429 or resp.status_code >= 500
+        if not retryable_http or attempt >= retries - 1:
             return resp
-        if attempt < retries - 1:
-            print(f"  [FRED] 서버 오류 재시도 {attempt + 1}/{retries - 1}회...")
-            time.sleep(delay)
-    return resp
+
+        wait_seconds = _retry_delay_seconds(
+            resp, attempt=attempt, base_delay=delay)
+        print(
+            f"  [FRED] HTTP {resp.status_code} 재시도 "
+            f"{attempt + 1}/{retries - 1}회 ({wait_seconds:g}초)"
+        )
+        time.sleep(wait_seconds)
+
+    raise RuntimeError("FRED retry loop exited without a response")
 
 
 def fetch_observations(series_id: str, limit: int = 14) -> list[tuple[str, float]]:
