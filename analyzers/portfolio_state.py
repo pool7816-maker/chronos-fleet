@@ -70,11 +70,33 @@ def _get_current_prices(con, target_date: str) -> tuple[dict, dict]:
     if not prices:
         rows = con.execute(
             "SELECT ticker, price, COALESCE(price_asof, date) FROM portfolio_etf "
-            "WHERE date = (SELECT MAX(date) FROM portfolio_etf)"
+            "WHERE date = (SELECT MAX(date) FROM portfolio_etf WHERE date <= ?)",
+            (target_date,),
         ).fetchall()
         prices = {r[0]: r[1] for r in rows if r[1] is not None}
         asof = {r[0]: r[2] for r in rows if r[1] is not None}
     return prices, asof
+
+
+def _cash_ledger_evidence_as_of(con, target_date: str) -> dict:
+    cash_row = con.execute("""
+        SELECT SUM(CASE WHEN action='BUY' THEN quantity ELSE -quantity END)
+        FROM trades WHERE ticker='CASH' AND date<=?
+    """, (target_date,)).fetchone()
+    last_cash = con.execute("""
+        SELECT date, created_at FROM trades
+        WHERE ticker='CASH' AND date<=?
+          AND COALESCE(leg_type, '') NOT IN
+              ('RECONCILIATION', 'RECONCILIATION_EXTERNAL')
+        ORDER BY created_at DESC, rowid DESC LIMIT 1
+    """, (target_date,)).fetchone()
+    return {
+        "ledger_cash_usd": float((cash_row or [0.0])[0] or 0.0),
+        "latest_cash_event": (
+            {"date": last_cash[0], "created_at": last_cash[1]}
+            if last_cash else None
+        ),
+    }
 
 
 def _get_yfinance_price(ticker: str) -> tuple[Optional[float], Optional[str]]:
@@ -93,7 +115,9 @@ def _bdays_between(d0: str | None, d1: str | None) -> int | None:
         b = date.fromisoformat(str(d1)[:10])
     except ValueError:
         return None
-    if b <= a:
+    if a > b:
+        return None
+    if b == a:
         return 0
     # R7 (2026-07-08): 휴장일 제외 — 공휴일 낀 주 price_asof stale 오탐 방지
     try:
@@ -149,6 +173,16 @@ def auto_snapshot_portfolio_state(
     원장을 매번 다시 계산하므로 같은 거래를 두 번 반영하지 않는다.
     """
     target_date = target_date or date.today().isoformat()
+    from database import validate_kst_iso_date
+
+    try:
+        target_date = validate_kst_iso_date(
+            target_date, field_name="portfolio snapshot date")
+    except ValueError as exc:
+        return {
+            "saved": 0, "status": "failed", "tickers": [],
+            "total_value_usd": 0, "n_satellite": 0, "error": str(exc),
+        }
 
     if verbose:
         print(f"\n[Phase10B] {target_date} portfolio_daily_state 자동 스냅샷")
@@ -188,13 +222,49 @@ def auto_snapshot_portfolio_state(
         if not held:
             # 전량 매도(보유 0)도 **정상 상태** → 빈 complete 스냅샷 발행해 dirty 해제.
             # (조기 return 시 dirty 영구 잔존 + MAX(date) 과거 보유 오인 — 권위 불변식 ①)
+            from analyzers.cash_accounting import build_cash_accounting_for_market_values
             from database import publish_portfolio_snapshot
+
+            cash_evidence = _cash_ledger_evidence_as_of(con, target_date)
+            cash_view = build_cash_accounting_for_market_values(
+                {}, portfolio_date=target_date, evidence=cash_evidence)
+            accounting = cash_view.get("accounting") or {}
+            cash_total = (
+                float(accounting["total_value_usd"])
+                if accounting.get("valid") else 0.0
+            )
+            # 증권·현금이 모두 0인 실제 빈 포트만 NON_POSITIVE_TOTAL_VALUE를
+            # 정상 complete로 허용한다. 양수 현금 증거가 있는데 FX/값 오류로
+            # 회계가 무효인 경우 빈 포트로 위장해 현금을 숨기지 않는다.
+            reconciliation = cash_view.get("reconciliation") or {}
+            cash_equiv = cash_view.get("cash_equiv") or {}
+            has_cash_evidence = bool(
+                abs(float(cash_evidence.get("ledger_cash_usd") or 0.0)) > 1e-9
+                or finite_or_none(reconciliation.get("cash_usd")) not in (None, 0.0)
+                or finite_or_none(reconciliation.get("cash_krw")) not in (None, 0.0)
+                or finite_or_none(cash_equiv.get("cash_equiv_value_usd")) not in (None, 0.0)
+            )
+            if not accounting.get("valid") and has_cash_evidence:
+                from database import record_snapshot_attempt
+
+                record_snapshot_attempt(
+                    target_date, "partial",
+                    error=(
+                        "보유 자산 없이 현금 회계 무효 — 빈 포트 발행 거부: "
+                        f"{accounting.get('issues') or ['INVALID_CASH_ACCOUNTING']}"
+                    ),
+                    source=source,
+                )
+                return {
+                    "saved": 0, "status": "partial", "tickers": [],
+                    "total_value_usd": 0, "n_satellite": 0,
+                }
             pub = publish_portfolio_snapshot(target_date, [], [], source=source,
                                              source_revision=rev0, expected_revision=rev0)
             if verbose:
                 print(f"  ⚠️ 보유 자산 없음(전량 매도/거래없음) — 빈 권위 스냅샷 발행(dirty 해제)")
             return {"saved": 0, "status": pub.get("status", "failed"), "tickers": [],
-                    "total_value_usd": 0, "n_satellite": 0}
+                    "total_value_usd": cash_total, "n_satellite": 0}
 
         # ── 2) portfolio_etf 가격 + 위성 yfinance fallback ──
         prices, price_asof_map = _get_current_prices(con, target_date)
@@ -205,10 +275,11 @@ def auto_snapshot_portfolio_state(
                 override_price = float(override_price)
             except (TypeError, ValueError):
                 continue
-            if ticker and override_price > 0:
+            override_asof = str(override_asof)[:10] if override_asof else target_date
+            if (ticker and override_price > 0
+                    and _bdays_between(override_asof, target_date) is not None):
                 prices[ticker] = override_price
-                price_asof_map[ticker] = (
-                    str(override_asof)[:10] if override_asof else target_date)
+                price_asof_map[ticker] = override_asof
         port_tickers_set = {p["ticker"] for p in PORTFOLIO_TICKERS}
         from strategy_registry import (
             destination_strategic_tickers,
@@ -225,9 +296,10 @@ def auto_snapshot_portfolio_state(
             policy_row = con.execute(
                 """
                 SELECT policy_json FROM strategy_policy_snapshot
-                WHERE policy_version=? ORDER BY as_of_date DESC LIMIT 1
+                WHERE policy_version=? AND as_of_date<=?
+                ORDER BY as_of_date DESC LIMIT 1
                 """,
-                (ADAPTIVE_GROWTH_POLICY["policy_version"],),
+                (ADAPTIVE_GROWTH_POLICY["policy_version"], target_date),
             ).fetchone()
             policy = json.loads(policy_row[0]) if policy_row and policy_row[0] else {}
             for ticker, band in (policy.get("bands") or {}).items():
@@ -246,6 +318,12 @@ def auto_snapshot_portfolio_state(
             if t not in port_tickers_set and allow_network:
                 yp, yp_asof = _get_yfinance_price(t)
                 if yp is not None:
+                    if _bdays_between(yp_asof, target_date) is None:
+                        if verbose:
+                            print(
+                                f"  ⚠️ {t} 가격 관측일 거부 "
+                                f"(asof {yp_asof}, target {target_date})")
+                        continue
                     prices[t] = yp
                     price_asof_map[t] = yp_asof    # E-2: 실제 종가일
                     try:
@@ -273,26 +351,31 @@ def auto_snapshot_portfolio_state(
                 bad_set.add(ticker)
                 continue
             a = price_asof_map.get(ticker)
-            if a is not None and (_bdays_between(a, target_date) or 0) > PRICE_STALE_MAX_BDAYS:
-                bad_set.add(ticker)
-                if verbose:
-                    print(f"  ⚠️ {ticker} 가격 stale (asof {a} > {PRICE_STALE_MAX_BDAYS}영업일) — partial")
-                continue
+            if a is not None:
+                age = _bdays_between(a, target_date)
+                if age is None or age > PRICE_STALE_MAX_BDAYS:
+                    bad_set.add(ticker)
+                    if verbose:
+                        reason = "미래/형식 오류" if age is None else f"> {PRICE_STALE_MAX_BDAYS}영업일"
+                        print(f"  ⚠️ {ticker} 가격 stale (asof {a}, {reason}) — partial")
+                    continue
             if a is not None:
                 asof_used.append(a)
         min_asof = min(asof_used) if asof_used else None
 
         # ── 3) 행별 계산 ──
         rows = []
-        total_value = 0.0
+        security_value = 0.0
+        market_values = {}
         # 1차: 평가금액 합계 산출 (bad_set = 미확보/nan/stale → 제외)
         for ticker, net_qty, avg_buy in held:
             if ticker in bad_set:
                 continue
             mv = net_qty * prices[ticker]
-            total_value += mv
+            market_values[ticker] = mv
+            security_value += mv
 
-        if total_value <= 0:
+        if security_value <= 0:
             # 보유는 있으나 가격 전량 미확보 → 청산 아님. partial 기록(기존 스냅샷 보존).
             from database import record_snapshot_attempt
             record_snapshot_attempt(target_date, "partial",
@@ -304,6 +387,35 @@ def auto_snapshot_portfolio_state(
             return {"saved": 0, "status": "partial", "tickers": [],
                     "total_value_usd": 0, "n_satellite": 0}
 
+        # 방법론 §2.3: 레짐이 소비하기 전 최초 권위 발행부터 증권+현금의 같은
+        # 총자산 분모를 쓴다. target_date 이후 CASH 행은 역사 계산에 섞지 않는다.
+        cash_evidence = _cash_ledger_evidence_as_of(con, target_date)
+        from analyzers.cash_accounting import build_cash_accounting_for_market_values
+
+        cash_view = build_cash_accounting_for_market_values(
+            market_values,
+            portfolio_date=target_date,
+            evidence=cash_evidence,
+        )
+        accounting = cash_view.get("accounting") or {}
+        if not accounting.get("valid"):
+            from database import record_snapshot_attempt
+
+            issues = accounting.get("issues") or ["INVALID_CASH_ACCOUNTING"]
+            record_snapshot_attempt(
+                target_date, "partial",
+                error=f"현금 포함 총자산 분모 오류: {issues}", source=source)
+            return {
+                "saved": 0, "status": "partial", "tickers": [],
+                "total_value_usd": 0, "n_satellite": 0,
+                "accounting_status": (cash_view.get("status") or {}).get("status"),
+            }
+        total_value = float(accounting["total_value_usd"])
+        weights_pct = {
+            str(ticker).upper(): float(value)
+            for ticker, value in (accounting.get("weights_pct") or {}).items()
+        }
+
         # 2차: 비중·MDD·일변화 등 부수 계산. bad_set(미확보/nan/stale)은 partial 대상.
         n_sat = 0
         missing = sorted(bad_set)
@@ -312,7 +424,7 @@ def auto_snapshot_portfolio_state(
                 continue
             cp = prices[ticker]
             mv = net_qty * cp
-            weight = mv / total_value * 100
+            weight = weights_pct[ticker]
 
             target = finite_or_none(target_map.get(ticker))
             is_sat = 1 if ticker not in strategic_tickers else 0

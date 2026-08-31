@@ -78,6 +78,15 @@ def test_stale_policy_snapshot_has_specific_repair():
     assert findings[0]["repair_action_id"] == "collect_now"
 
 
+def test_future_policy_snapshot_is_integrity_blocker():
+    findings = findings_from_policy(
+        {"as_of_date": "2026-08-02"}, {}, today=date(2026, 8, 1)
+    )
+    assert findings[0]["finding_id"] == "adaptive_snapshot_future_date"
+    assert findings[0]["severity"] == "INTEGRITY"
+    assert "ALL_ACTIONS" in findings[0]["impact_scope"]
+
+
 def test_highest_severity_is_not_diluted_by_warning_count():
     findings = [
         {"severity": "WARN"} for _ in range(20)

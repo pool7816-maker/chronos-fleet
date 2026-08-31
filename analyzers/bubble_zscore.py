@@ -28,7 +28,7 @@
 # ══════════════════════════════════════════════════════════════════════
 
 from typing import Optional
-from database import get_connection
+from database import get_connection, kst_today
 
 
 # ── 단계 B 설정 (GAS 코드와 정확 일치) ──────────────────────────
@@ -123,8 +123,9 @@ def _get_latest_value(keyword: str) -> Optional[float]:
     try:
         r = con.execute(
             "SELECT value FROM market_indicators WHERE keyword=? "
+            "AND date<=? "
             "ORDER BY date DESC LIMIT 1",
-            (keyword,)
+            (keyword, kst_today().isoformat())
         ).fetchone()
         return float(r[0]) if r and r[0] is not None else None
     except Exception:
@@ -145,7 +146,8 @@ def _check_5y_data_available(min_months: int = MIN_HISTORY_MONTHS) -> bool:
         r = con.execute(
             "SELECT COUNT(DISTINCT strftime('%Y-%m', date)) "
             "FROM market_indicators "
-            "WHERE keyword='BUFFETT_INDICATOR' AND value IS NOT NULL"
+            "WHERE keyword='BUFFETT_INDICATOR' AND value IS NOT NULL AND date<=?",
+            (kst_today().isoformat(),),
         ).fetchone()
         return r[0] >= min_months if r else False
     except Exception:
@@ -164,9 +166,9 @@ def _get_monthly_history(keyword: str, max_months: int = 70) -> list[float]:
         rows = con.execute("""
             SELECT date, value
             FROM market_indicators
-            WHERE keyword=? AND value IS NOT NULL
+            WHERE keyword=? AND value IS NOT NULL AND date<=?
             ORDER BY date ASC
-        """, (keyword,)).fetchall()
+        """, (keyword, kst_today().isoformat())).fetchall()
     except Exception:
         return []
     finally:

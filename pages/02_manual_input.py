@@ -14,6 +14,7 @@ import streamlit as st
 from datetime import date, datetime, timedelta
 from database import (
     get_connection,
+    kst_today,
     load_latest,
     load_latest_strategy_policy_snapshot,
     load_strategy_migration_state,
@@ -53,8 +54,9 @@ def _latest(keyword):
     try:
         con = get_connection()
         cur = con.execute(
-            "SELECT value, date FROM manual_indicators WHERE keyword=? ORDER BY date DESC LIMIT 1",
-            (keyword,)
+            "SELECT value, date FROM manual_indicators "
+            "WHERE keyword=? AND date<=? ORDER BY date DESC LIMIT 1",
+            (keyword, kst_today().isoformat())
         )
         row = cur.fetchone()
         con.close()
@@ -68,8 +70,9 @@ def _market_latest(keyword):
     try:
         con = get_connection()
         cur = con.execute(
-            "SELECT value, date FROM market_indicators WHERE keyword=? ORDER BY date DESC LIMIT 1",
-            (keyword,)
+            "SELECT value, date FROM market_indicators "
+            "WHERE keyword=? AND date<=? ORDER BY date DESC LIMIT 1",
+            (keyword, kst_today().isoformat())
         )
         row = cur.fetchone()
         con.close()
@@ -84,7 +87,7 @@ def _days_since(date_str):
         return None
     try:
         d = datetime.strptime(date_str, "%Y-%m-%d").date()
-        return (date.today() - d).days
+        return (kst_today() - d).days
     except Exception:
         return None
 
@@ -93,7 +96,7 @@ def _days_until(target_date):
     """target_date(date 객체)까지 며칠 남았는지"""
     if not target_date:
         return None
-    return (target_date - date.today()).days
+    return (target_date - kst_today()).days
 
 
 def _next_weekday(today, target_weekday):
@@ -134,14 +137,14 @@ def _nth_business_day_of_month(year, month, n):
 
 def _next_release_bull_bear(today=None):
     """AAII Bull-Bear 다음 발표일 — 매주 목요일"""
-    today = today or date.today()
+    today = today or kst_today()
     return _next_weekday(today, 3)  # 3 = 목요일
 
 
 def _next_release_ism_mfg(today=None):
     """ISM 제조업 PMI 다음 발표일 — 매월 첫째 영업일
     이번 달 첫째 영업일이 지났으면 다음 달 첫째 영업일"""
-    today = today or date.today()
+    today = today or kst_today()
     this_month_first = _nth_business_day_of_month(today.year, today.month, 1)
     if this_month_first and this_month_first >= today:
         return this_month_first
@@ -153,7 +156,7 @@ def _next_release_ism_mfg(today=None):
 
 def _next_release_ism_svc(today=None):
     """ISM 서비스업 PMI 다음 발표일 — 매월 셋째 영업일"""
-    today = today or date.today()
+    today = today or kst_today()
     this_month = _nth_business_day_of_month(today.year, today.month, 3)
     if this_month and this_month >= today:
         return this_month
@@ -165,7 +168,7 @@ def _next_release_ism_svc(today=None):
 
 def _next_release_bofa_fms(today=None):
     """BofA FMS 다음 발표일 — 매월 둘째 화요일"""
-    today = today or date.today()
+    today = today or kst_today()
     this_month = _nth_weekday_of_month(today.year, today.month, 1, 2)  # 화=1, 둘째
     if this_month and this_month >= today:
         return this_month
@@ -375,7 +378,8 @@ if prev_val is not None:
 with st.form("form_bull_bear"):
     col1, col2 = st.columns(2)
     with col1:
-        bb_date = st.date_input("발표일", value=date.today(), key="bb_date")
+        bb_date = st.date_input(
+            "발표일", value=kst_today(), max_value=kst_today(), key="bb_date")
     with col2:
         bb_val = st.number_input(
             "Bull% - Bear% (예: -15.3)",
@@ -415,7 +419,8 @@ if prev_ism_m is not None:
 with st.form("form_ism_mfg"):
     col1, col2 = st.columns(2)
     with col1:
-        ism_m_date = st.date_input("발표일", value=date.today(), key="ism_m_date")
+        ism_m_date = st.date_input(
+            "발표일", value=kst_today(), max_value=kst_today(), key="ism_m_date")
     with col2:
         ism_m_val = st.number_input(
             "PMI 수치 (기준선 50)",
@@ -460,7 +465,8 @@ if prev_ism_s is not None:
 with st.form("form_ism_svc"):
     col1, col2 = st.columns(2)
     with col1:
-        ism_s_date = st.date_input("발표일", value=date.today(), key="ism_s_date")
+        ism_s_date = st.date_input(
+            "발표일", value=kst_today(), max_value=kst_today(), key="ism_s_date")
     with col2:
         ism_s_val = st.number_input(
             "PMI 수치 (기준선 50)",
@@ -500,7 +506,8 @@ if prev_fms is not None:
 with st.form("form_fms"):
     col1, col2 = st.columns(2)
     with col1:
-        fms_date = st.date_input("발표일", value=date.today(), key="fms_date")
+        fms_date = st.date_input(
+            "발표일", value=kst_today(), max_value=kst_today(), key="fms_date")
     with col2:
         fms_val = st.number_input(
             "현금 비중 % (예: 4.8)",

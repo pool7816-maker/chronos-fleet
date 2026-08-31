@@ -12,6 +12,7 @@ from analyzers.policy_adapter import (
 )
 from analyzers.strategy_transition import build_structure_transition_plan
 from database import (
+    db_session,
     get_connection,
     load_authoritative_portfolio_snapshot,
     load_cash_ledger_evidence,
@@ -19,6 +20,7 @@ from database import (
     load_latest_strategy_policy_snapshot,
     persist_strategy_shadow,
     satellite_theme_map,
+    kst_today,
 )
 from numeric_utils import finite_or_none
 
@@ -34,30 +36,38 @@ def _latest_fx(as_of_date: str | None) -> float | None:
         else:
             row = con.execute("""
                 SELECT value FROM market_indicators
-                WHERE keyword='USD/KRW' AND value IS NOT NULL
+                WHERE keyword='USD/KRW' AND value IS NOT NULL AND date<=?
                 ORDER BY date DESC LIMIT 1
-            """).fetchone()
+            """, (kst_today().isoformat(),)).fetchone()
     fx = finite_or_none(row[0]) if row else None
     return float(fx) if fx is not None and fx > 0 else None
 
 
-def build_live_cash_accounting_view() -> dict:
-    """현재 브로커·원장·권위 보유를 한 분모로 계산한 읽기 모델."""
-    auth = load_authoritative_portfolio_snapshot()
-    reconciliation = load_latest_strategy_cash_reconciliation()
-    evidence = load_cash_ledger_evidence()
+def build_cash_accounting_for_market_values(
+    market_values: dict[str, float],
+    *,
+    portfolio_date: str | None,
+    reconciliation: dict | None = None,
+    evidence: dict | None = None,
+) -> dict:
+    """Compute one cash-inclusive denominator for supplied security values.
+
+    The snapshot publisher uses this before regime evaluation, while live
+    policy/Advisor readers use it with the already-published market values.
+    Optional evidence lets historical or in-transaction callers provide a
+    ledger balance bounded to ``portfolio_date`` and avoid look-ahead.
+    """
+    if reconciliation is None:
+        reconciliation = load_latest_strategy_cash_reconciliation()
+    if evidence is None:
+        evidence = load_cash_ledger_evidence()
     status = evaluate_cash_reconciliation(
         reconciliation,
-        portfolio_date=auth.get("date"),
+        portfolio_date=portfolio_date,
         ledger_cash_usd=evidence.get("ledger_cash_usd"),
         latest_cash_event=evidence.get("latest_cash_event"),
     )
-    market_values = {
-        str(row.get("ticker")).upper(): float(row["market_value_usd"])
-        for row in (auth.get("daily_rows") or [])
-        if row.get("ticker") and finite_or_none(row.get("market_value_usd")) is not None
-    }
-    fx = _latest_fx(auth.get("date"))
+    fx = _latest_fx(portfolio_date)
     cash_usd = (
         float(reconciliation["cash_usd"])
         if status.get("accounting_ready") else float(evidence.get("ledger_cash_usd") or 0.0)
@@ -102,7 +112,6 @@ def build_live_cash_accounting_view() -> dict:
     return {
         "reconciliation": reconciliation,
         "evidence": evidence,
-        "portfolio": auth,
         "status": status,
         "market_values_usd": market_values,
         "usd_krw": fx,
@@ -110,6 +119,20 @@ def build_live_cash_accounting_view() -> dict:
         "accounting": accounting,
         "cash_equiv_weight_pct": cash_equiv_pct,
     }
+
+
+def build_live_cash_accounting_view() -> dict:
+    """현재 브로커·원장·권위 보유를 한 분모로 계산한 읽기 모델."""
+    auth = load_authoritative_portfolio_snapshot()
+    market_values = {
+        str(row.get("ticker")).upper(): float(row["market_value_usd"])
+        for row in (auth.get("daily_rows") or [])
+        if row.get("ticker") and finite_or_none(row.get("market_value_usd")) is not None
+    }
+    view = build_cash_accounting_for_market_values(
+        market_values, portfolio_date=auth.get("date"))
+    view["portfolio"] = auth
+    return view
 
 
 def overlay_cash_on_policy_snapshot(
@@ -152,6 +175,15 @@ def overlay_cash_on_policy_snapshot(
         "cash_value_usd": cash_equiv.get("cash_value_usd"),
         "cash_equiv_value_usd": cash_equiv.get("cash_equiv_value_usd"),
         "cash_reconciliation": status,
+        "portfolio_asof": (view.get("portfolio") or {}).get("date"),
+        "portfolio_revision": (view.get("portfolio") or {}).get("source_revision"),
+    }
+    snapshot["portfolio_authority"] = {
+        "found": bool(auth.get("found")),
+        "dirty": bool(auth.get("dirty")),
+        "integrity_ok": bool(auth.get("integrity_ok")),
+        "date": auth.get("date"),
+        "source_revision": auth.get("source_revision"),
     }
     snapshot["structure_readiness"] = readiness
     if user_constraints is None:
@@ -163,17 +195,94 @@ def overlay_cash_on_policy_snapshot(
     return snapshot
 
 
+def _validate_policy_projection_authority(con, snapshot: dict, policy_date: str) -> dict:
+    """투영 write lock 안에서 읽기 시점 포트폴리오 revision을 다시 검증한다."""
+    accounting = snapshot.get("portfolio_accounting") or {}
+    authority = snapshot.get("portfolio_authority") or {}
+    expected_revision = accounting.get("portfolio_revision")
+    if (
+        not authority.get("found")
+        or authority.get("dirty")
+        or not authority.get("integrity_ok")
+    ):
+        return {
+            "updated": 0,
+            "status": "BLOCKED_PORTFOLIO_AUTHORITY",
+            "date": policy_date,
+        }
+    if isinstance(expected_revision, bool) or not isinstance(expected_revision, int):
+        return {
+            "updated": 0,
+            "status": "BLOCKED_PORTFOLIO_REVISION",
+            "date": policy_date,
+            "reason": "MISSING_EXPECTED_REVISION",
+        }
+    meta = con.execute(
+        "SELECT dirty_since, source_revision FROM portfolio_snapshot_meta "
+        "WHERE date=? AND published_at IS NOT NULL LIMIT 1",
+        (policy_date,),
+    ).fetchone()
+    revision_row = con.execute(
+        "SELECT rev FROM trades_revision WHERE id=1"
+    ).fetchone()
+    current_revision = (
+        int(revision_row[0]) if revision_row and revision_row[0] is not None else 0
+    )
+    if not meta or meta[0] is not None or meta[1] is None:
+        return {
+            "updated": 0,
+            "status": "BLOCKED_PORTFOLIO_AUTHORITY",
+            "date": policy_date,
+            "reason": "MISSING_OR_DIRTY_PUBLISHED_SNAPSHOT",
+        }
+    published_revision = int(meta[1])
+    if (
+        published_revision != expected_revision
+        or current_revision != expected_revision
+    ):
+        return {
+            "updated": 0,
+            "status": "BLOCKED_PORTFOLIO_REVISION",
+            "date": policy_date,
+            "expected_revision": expected_revision,
+            "published_revision": published_revision,
+            "current_revision": current_revision,
+        }
+    return {"updated": 0, "status": "OK", "date": policy_date}
+
+
 def refresh_latest_strategy_portfolio_policy() -> dict:
     """명시적 원장 변경 뒤 최신 정책의 현금·비중·전환안을 즉시 갱신한다."""
     snapshot = load_latest_strategy_policy_snapshot()
     if not snapshot:
         return {"updated": False, "reason": "NO_POLICY_SNAPSHOT"}
     snapshot = overlay_cash_on_policy_snapshot(snapshot)
-    persist_strategy_shadow(snapshot)
     from analyzers.portfolio_policy_view import apply_policy_fields_to_daily_state
 
-    apply_policy_fields_to_daily_state(snapshot, target_date=snapshot.get("as_of_date"))
     accounting = snapshot.get("portfolio_accounting") or {}
+    policy_date = str(snapshot.get("as_of_date") or "")[:10]
+    portfolio_date = str(accounting.get("portfolio_asof") or "")[:10]
+    if not policy_date or policy_date != portfolio_date:
+        return {
+            "updated": False,
+            "reason": "POLICY_PORTFOLIO_DATE_MISMATCH",
+            "policy_date": policy_date or None,
+            "portfolio_date": portfolio_date or None,
+        }
+    with db_session(write=True) as con:
+        projection = _validate_policy_projection_authority(
+            con, snapshot, policy_date)
+        if projection.get("status") == "OK":
+            projection = apply_policy_fields_to_daily_state(
+                snapshot, target_date=policy_date, con=con)
+            if projection.get("status") == "OK":
+                persist_strategy_shadow(snapshot, con=con)
+    if projection.get("status") != "OK":
+        return {
+            "updated": False,
+            "reason": str(projection.get("status") or "POLICY_PROJECTION_FAILED"),
+            "projection": projection,
+        }
     status = accounting.get("cash_reconciliation") or {}
     readiness = snapshot.get("structure_readiness") or {}
     return {

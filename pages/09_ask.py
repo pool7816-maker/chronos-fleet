@@ -37,11 +37,11 @@ from typing import Optional
 from analyzers.ai_context import fmt_number as _fmt   # H: None/NaN 안전 포맷
 from analyzers.ask_safety import (
     context_refresh_required as _context_refresh_required,
-    plan_for_ai as _plan_for_ai,
+    sanitize_provider_history as _sanitize_provider_history,
 )
 from analyzers.execution_planner import (
-    BLOCKED_STATES as _BLOCKED_PLAN_STATES,
     build_planning_context as _build_planning_context,
+    resolve_effective_execution_state as _resolve_effective_execution_state,
     parse_trade_intent as _parse_trade_intent,
     plan_contribution_for_policy as _plan_contribution,
     compare_paired_rebalance as _compare_paired_rebalance,
@@ -630,14 +630,16 @@ def _build_system_context() -> str:
 
     # (B) PHASE30-T2 거래량 확인 (정보성 — 격발 무연결)
     try:
-        from database import get_connection
+        from database import get_connection, kst_today
         with get_connection() as _cv:
             _vz_row = _cv.execute(
                 "SELECT value FROM market_indicators WHERE keyword='QQQ_VOL_Z' "
-                "ORDER BY date DESC LIMIT 1").fetchone()
+                "AND date<=? ORDER BY date DESC LIMIT 1",
+                (kst_today().isoformat(),)).fetchone()
             _rv_row = _cv.execute(
                 "SELECT value FROM market_indicators WHERE keyword='QQQ_RV20' "
-                "ORDER BY date DESC LIMIT 1").fetchone()
+                "AND date<=? ORDER BY date DESC LIMIT 1",
+                (kst_today().isoformat(),)).fetchone()
         if _vz_row and _vz_row[0] is not None:
             from analyzers.volume_confirm import volume_z_verdict
             _vd = volume_z_verdict(_vz_row[0])
@@ -709,15 +711,16 @@ def _build_methodology_context() -> str:
 def _build_fleet_context() -> str:
     """현행 생산 정책·현금 포함 분모 기준 최신 함대 상태."""
     try:
-        from database import get_latest_portfolio_state
+        from database import load_authoritative_portfolio_snapshot
         from analyzers.portfolio_policy_view import build_portfolio_policy_evidence
 
-        fleet = get_latest_portfolio_state()
+        portfolio_auth = load_authoritative_portfolio_snapshot()
+        fleet = list(portfolio_auth.get("daily_rows") or [])
         evidence = build_portfolio_policy_evidence(fleet)
     except Exception as e:
         return f"[함대 컨텍스트 로드 실패: {e}]"
 
-    if not fleet:
+    if not portfolio_auth.get("found"):
         return "[함대] 데이터 없음 (portfolio_daily_state 미가동)"
     if evidence.get("status") != "OK":
         return (
@@ -736,7 +739,9 @@ def _build_fleet_context() -> str:
             if r.get("mdd_from_peak") is not None
             and not r.get("is_satellite")]
     avg_mdd = (sum(mdds) / len(mdds)) if mdds else None
-    fleet_date = fleet[0].get("date", "?")
+    fleet_date = str(
+        portfolio_auth.get("date") or evidence.get("as_of_date") or "?"
+    )
 
     parts = [
         f"=== 함대 현재 상태 ({fleet_date}) · "
@@ -1656,8 +1661,6 @@ if user_q:
                 )
             if _plan:
                 _plan = _finalize_execution_plan(_plan, _planning_ctx)
-                _plan_context = _plan_for_ai(_plan)
-                api_user_msg += "\n\n" + _plan_context
     except Exception as _plan_exc:
         _plan_failure = f"[로컬 주문 계산 실패 — 실행 금지] {_plan_exc}"
         api_user_msg += "\n\n" + _plan_failure
@@ -1759,6 +1762,8 @@ if user_q:
         )
 
     _api_transport_msg = api_user_msg
+    st.session_state.ask_api_messages = _sanitize_provider_history(
+        st.session_state.ask_api_messages)
     if st.session_state.ask_decision_packet:
         _api_transport_msg += (
             "\n\n[DecisionPacket v1 — 아래 JSON이 실행 권위이며 이전 숫자보다 우선]\n"
@@ -1772,11 +1777,37 @@ if user_q:
 
     _external_research_packet = None
     _provider_notice = None
+    _packet_unavailable = not bool(st.session_state.ask_decision_packet)
+    _decision_execution = dict(
+        (st.session_state.ask_decision_packet or {}).get("execution") or {})
+    if _packet_unavailable:
+        _decision_execution = {
+            "state": "BLOCKED_CONTEXT_INCOMPLETE",
+            "intent": _intent,
+            "production_gate": {
+                "state": "BLOCKED_CONTEXT_INCOMPLETE",
+                "actions_usable": False,
+                "reason": (
+                    "DecisionPacket 생성 실패: "
+                    + str(st.session_state.ask_decision_packet_error or "unknown")
+                ),
+            },
+        }
+    _effective_execution_state, _quantity_blocked = (
+        _resolve_effective_execution_state(
+            plan_state=(_plan or {}).get("state"),
+            execution_state=_decision_execution.get("state"),
+            production_gate=_decision_execution.get("production_gate") or {},
+            intent=_intent,
+            plan_present=bool(_plan),
+        )
+    )
     with st.chat_message("assistant"):
-        if _plan and _plan.get("state") in _BLOCKED_PLAN_STATES:
+        if _quantity_blocked:
             # 강제 차단 주문 질문은 외부 모델 호출 자체를 생략한다.
             _guarded = _finalize_provider_reply(
-                "", _planning_ctx, _plan, provider_called=False)
+                "", _planning_ctx, _plan, provider_called=False,
+                execution=_decision_execution)
             st.session_state.ask_provider_meta = {
                 "provider": "local_deterministic_guard",
                 "contract_version": _CODEX_CONTRACT_VERSION,
@@ -1796,7 +1827,8 @@ if user_q:
             # 주문·적립·짝매매 계산은 로컬 엔진만으로 완결한다. 사용자가 심층
             # 해설을 명시하지 않으면 동일 내용을 Codex에 보내지 않는다.
             _guarded = _finalize_provider_reply(
-                "", _planning_ctx, _plan, provider_called=False)
+                "", _planning_ctx, _plan, provider_called=False,
+                execution=_decision_execution)
             _provider_notice = (
                 "로컬 계산과 전략 충돌 판정으로 답변을 완료했습니다. Codex 호출은 "
                 "생략했습니다. 별도의 서술형 검토가 필요할 때만 상단의 ‘Codex "
@@ -1827,7 +1859,8 @@ if user_q:
                     "다른 공급자로 자동 전환하지 않습니다."
                 )
                 _guarded = _finalize_provider_reply(
-                    _provider_reply, _planning_ctx, _plan, provider_called=False)
+                    _provider_reply, _planning_ctx, _plan, provider_called=False,
+                    execution=_decision_execution)
                 st.session_state.ask_provider_meta = {
                     "provider": sel_provider,
                     "auth_mode": _selected_status.auth_mode.value,
@@ -1845,7 +1878,8 @@ if user_q:
                     "않습니다. 오류 코드: `CONTEXT_INCOMPLETE`."
                 )
                 _guarded = _finalize_provider_reply(
-                    _provider_reply, _planning_ctx, _plan, provider_called=False)
+                    _provider_reply, _planning_ctx, _plan, provider_called=False,
+                    execution=_decision_execution)
                 st.session_state.ask_provider_meta = {
                     "provider": sel_provider,
                     "auth_mode": _selected_status.auth_mode.value,
@@ -1867,7 +1901,8 @@ if user_q:
                         "`CONTEXT_INCOMPLETE`. AI 상담을 초기화한 뒤 다시 질문하세요."
                     )
                     _guarded = _finalize_provider_reply(
-                        _provider_reply, _planning_ctx, _plan, provider_called=False)
+                        _provider_reply, _planning_ctx, _plan, provider_called=False,
+                        execution=_decision_execution)
                     st.session_state.ask_provider_meta = {
                         "provider": sel_provider,
                         "auth_mode": _selected_status.auth_mode.value,
@@ -1927,6 +1962,7 @@ if user_q:
                             _planning_ctx,
                             _plan,
                             provider_called=True,
+                            execution=_decision_execution,
                         )
                         _response_evaluation = _evaluate_structured_response(
                             st.session_state.ask_decision_packet,
@@ -1963,12 +1999,14 @@ if user_q:
                         )
                         if _plan:
                             _guarded = _finalize_provider_reply(
-                                "", _planning_ctx, _plan, provider_called=False)
+                                "", _planning_ctx, _plan, provider_called=False,
+                                execution=_decision_execution)
                             _packet_mode = "SENT_BUT_SUPPLEMENT_UNAVAILABLE"
                         else:
                             _guarded = _finalize_provider_reply(
                                 _provider_notice, _planning_ctx, _plan,
-                                provider_called=False)
+                                provider_called=False,
+                                execution=_decision_execution)
                             _provider_notice = None
                             _packet_mode = "SENT_BUT_RESPONSE_REJECTED"
                         st.session_state.ask_provider_meta = {
@@ -2026,7 +2064,8 @@ if user_q:
                             f"({type(_research_exc).__name__})"
                         )
                 _guarded = _finalize_provider_reply(
-                    _provider_reply, _planning_ctx, _plan, provider_called=True)
+                    _provider_reply, _planning_ctx, _plan, provider_called=True,
+                    execution=_decision_execution)
                 _response_evaluation = _evaluate_structured_response(
                     st.session_state.ask_decision_packet, None
                 ).as_dict()

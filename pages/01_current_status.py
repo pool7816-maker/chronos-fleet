@@ -166,7 +166,7 @@ def _load_indicator_rows() -> list[dict]:
 
 @st.cache_data(ttl=120, show_spinner=False)
 def _load_etf_rows() -> list[dict]:
-    from database import get_connection
+    from database import get_connection, kst_today
 
     con = get_connection()
     try:
@@ -174,9 +174,11 @@ def _load_etf_rows() -> list[dict]:
             """
             SELECT ticker,price,ret_1m,ret_3m,ret_6m,mdd_52w,sma20_st,sma60_st,date
             FROM portfolio_etf
-            WHERE date=(SELECT MAX(date) FROM portfolio_etf)
+            WHERE date=(SELECT MAX(date) FROM portfolio_etf WHERE date<=?)
+              AND (price_asof IS NULL OR price_asof<=?)
             ORDER BY ticker
-            """
+            """,
+            (kst_today().isoformat(), kst_today().isoformat()),
         ).fetchall()
     finally:
         con.close()

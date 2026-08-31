@@ -2,6 +2,7 @@ import pytest
 
 from analyzers.deep_buy_ammo import (
     build_ammo_snapshot,
+    snapshot_hash,
     tranche_budget,
     verify_ammo_snapshot,
 )
@@ -41,7 +42,21 @@ def test_snapshot_fixes_one_denominator_and_requires_plan_for_sale_proceeds():
         build_ammo_snapshot(
             cash_equiv_usd=100, defensive_sale_net_usd=10,
             as_of_date="2026-08-27",
+            portfolio_revision=42,
         )
+
+    with pytest.raises(ValueError, match="portfolio_revision"):
+        build_ammo_snapshot(
+            cash_equiv_usd=100,
+            as_of_date="2026-08-27",
+        )
+
+    invalid = dict(snap)
+    invalid["portfolio_revision"] = None
+    invalid["snapshot_hash"] = snapshot_hash(invalid)
+    verification = verify_ammo_snapshot(invalid)
+    assert verification["valid"] is False
+    assert "missing:portfolio_revision" in verification["reasons"]
 
 
 def test_cycle_persistence_supplement_and_close_keep_initial_hash(temp_db):
@@ -68,6 +83,7 @@ def test_cycle_persistence_supplement_and_close_keep_initial_hash(temp_db):
     try:
         another = build_ammo_snapshot(
             cash_equiv_usd=100.0, as_of_date="2026-08-27",
+            portfolio_revision=42,
             cycle_id="another", approved_at="2026-08-27T10:00:00+09:00",
         )
         with pytest.raises(ValueError, match="이미 활성"):

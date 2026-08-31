@@ -217,6 +217,14 @@ def findings_from_policy(
             impact_scope=("BAND_CALCULATION", "ALL_ACTIONS"),
             repair_action_id="controlled_policy_check",
         ))
+    elif age < 0:
+        out.append(finding(
+            "adaptive_snapshot_future_date", category="policy", severity="INTEGRITY",
+            title="새 전략 기준일이 미래", summary=f"현재보다 미래인 기준일입니다: {as_of}",
+            impact_scope=("BAND_CALCULATION", "ALL_ACTIONS"),
+            repair_action_id="controlled_policy_check",
+            observation_date=str(as_of), details={"age_days": age},
+        ))
     elif age > 4:
         out.append(finding(
             "adaptive_snapshot_stale", category="policy", severity="WARN",

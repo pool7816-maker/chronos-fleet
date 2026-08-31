@@ -26,6 +26,9 @@ def test_hypothetical_sale_preview_is_read_only_and_fifo_based():
         "CREATE TABLE trades (date TEXT, action TEXT, ticker TEXT, quantity REAL, "
         "price REAL, amount_krw REAL, trade_group_id TEXT, leg_type TEXT)")
     con.execute(
+        "CREATE TABLE position_checkpoint (ticker TEXT, as_of_date TEXT, "
+        "quantity REAL, cost_krw REAL, cost_usd REAL)")
+    con.execute(
         "INSERT INTO trades VALUES (?,?,?,?,?,?,?,?)",
         ("2026-01-05", "BUY", "QLD", 10, 100, 1_300_000, "g1", "ASSET"),
     )

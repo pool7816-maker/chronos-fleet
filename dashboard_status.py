@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 import sqlite3
 
-from database import get_connection
+from database import get_connection, kst_today
 
 
 @dataclass(frozen=True)
@@ -16,7 +16,7 @@ class DashboardDataStatus:
     portfolio_snapshot_date: str | None
 
     def expected_business_date(self, as_of: date | None = None) -> date:
-        expected = as_of or date.today()
+        expected = as_of or kst_today()
         while expected.weekday() >= 5:
             expected -= timedelta(days=1)
         return expected
@@ -54,10 +54,11 @@ def read_dashboard_data_status(
     try:
         row = con.execute("""
             SELECT
-                (SELECT MAX(date) FROM market_indicators WHERE keyword='VIX'),
-                (SELECT MAX(date) FROM period_snapshot),
-                (SELECT MAX(date) FROM portfolio_daily_state)
-        """).fetchone()
+                (SELECT MAX(date) FROM market_indicators
+                 WHERE keyword='VIX' AND date<=?),
+                (SELECT MAX(date) FROM period_snapshot WHERE date<=?),
+                (SELECT MAX(date) FROM portfolio_daily_state WHERE date<=?)
+        """, (kst_today().isoformat(),) * 3).fetchone()
         return DashboardDataStatus(
             market_date=row[0] if row else None,
             period_snapshot_date=row[1] if row else None,

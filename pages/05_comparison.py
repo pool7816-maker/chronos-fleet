@@ -7,15 +7,21 @@
 import streamlit as st
 import pandas as pd
 import plotly.graph_objects as go
-from datetime import date
 from database import (
-    get_connection, load_latest_strategy_policy_snapshot, satellite_theme_map,
+    get_connection, kst_today, load_latest_strategy_policy_snapshot,
+    reconcile_cash_ledger_balance, satellite_theme_map,
 )
 from config import PORTFOLIO_TICKERS, BENCHMARKS
 from analyzers.adaptive_engine import satellite_envelope
 from analyzers.cash_accounting import build_live_cash_accounting_view
+from analyzers.mutation_sync import synchronize_portfolio_dependents
 
 st.title("📊 포트폴리오 현황판")
+
+if "_comparison_cash_toast" in st.session_state:
+    st.toast(st.session_state.pop("_comparison_cash_toast"), icon="✅")
+if "_comparison_cash_sync_warning" in st.session_state:
+    st.warning(st.session_state.pop("_comparison_cash_sync_warning"))
 
 try:
     _accounting_view = build_live_cash_accounting_view()
@@ -71,11 +77,13 @@ def _action_label(ticker: str, current_pct: float, target_pct: float) -> str:
 def _load_holdings_and_prices():
     try:
         con = get_connection()
+        today_iso = kst_today().isoformat()
         # Phase B: FIFO 단일 진실(position_ledger) — 청산미초기화/모듈 불일치 정정.
         from analyzers.position_ledger import build_positions as _bp
         from analyzers.position_checkpoint import load_checkpoints as _lcp   # P2 보유 보정
         _tr = pd.read_sql_query(
-            "SELECT rowid AS id, date, action, ticker, quantity, price FROM trades", con)
+            "SELECT rowid AS id, date, action, ticker, quantity, price "
+            "FROM trades WHERE date<=?", con, params=(today_iso,))
         _res = _bp(_tr.to_dict("records"), checkpoints=_lcp(con))
         fifo_errors = _res.errors          # ③ over_sell 등 — 캐시 밖 caller 에서 경고
         holdings_raw = pd.DataFrame(
@@ -84,34 +92,65 @@ def _load_holdings_and_prices():
             columns=["ticker", "net_qty", "avg_buy_usd"])
         etf_data = pd.read_sql_query("""
             SELECT ticker, price, ret_1m, ret_3m, ret_6m, mdd_52w
-            FROM portfolio_etf WHERE date = (SELECT MAX(date) FROM portfolio_etf)
-        """, con)
+            FROM portfolio_etf WHERE date = (
+                SELECT MAX(date) FROM portfolio_etf WHERE date<=?)
+              AND (price_asof IS NULL OR price_asof<=?)
+        """, con, params=(today_iso, today_iso))
         # Phase E 불변식2: portfolio_holdings MAX(date) 직접 조회 폐기 → 권위 스냅샷
         from database import load_authoritative_portfolio_snapshot
+        portfolio_authority = load_authoritative_portfolio_snapshot()
+        authority_usable = bool(
+            portfolio_authority.get("found")
+            and portfolio_authority.get("integrity_ok")
+            and not portfolio_authority.get("dirty")
+            and portfolio_authority.get("latest_attempt_status") in {None, "complete"}
+        )
         holdings_pct = pd.DataFrame(
-            list((load_authoritative_portfolio_snapshot().get("holdings") or {}).items()),
+            list((portfolio_authority.get("holdings") or {}).items())
+            if authority_usable else [],
             columns=["ticker", "weight_pct"])
         cash_raw = pd.read_sql_query("""
             SELECT
                 SUM(CASE WHEN action='BUY'  THEN quantity ELSE 0 END) -
                 SUM(CASE WHEN action='SELL' THEN quantity ELSE 0 END) AS cash_usd_balance
-            FROM trades WHERE ticker = 'CASH'
-        """, con)
+            FROM trades WHERE ticker = 'CASH' AND date<=?
+        """, con, params=(today_iso,))
         # 최신 원달러 환율
         usdkrw_row = con.execute(
-            "SELECT value FROM market_indicators WHERE keyword='USD/KRW' ORDER BY date DESC LIMIT 1"
+            "SELECT value FROM market_indicators "
+            "WHERE keyword='USD/KRW' AND date<=? ORDER BY date DESC LIMIT 1",
+            (today_iso,),
         ).fetchone()
         usdkrw_default = round(float(usdkrw_row[0]), 0) if usdkrw_row and usdkrw_row[0] else 1400.0
         con.close()
 
         cash_usd_db = float(cash_raw.iloc[0]["cash_usd_balance"] or 0) if not cash_raw.empty else 0.0
 
-        return holdings_raw, etf_data, holdings_pct, cash_usd_db, usdkrw_default, fifo_errors
+        return (
+            holdings_raw, etf_data, holdings_pct, cash_usd_db,
+            usdkrw_default, fifo_errors, portfolio_authority,
+        )
     except Exception as e:
         st.error(f"데이터 로드 실패: {e}")
-        return pd.DataFrame(), pd.DataFrame(), pd.DataFrame(), 0.0, 1400.0, []
+        return (
+            pd.DataFrame(), pd.DataFrame(), pd.DataFrame(), 0.0, 1400.0, [],
+            {"found": False, "integrity_ok": False, "dirty": True},
+        )
 
-holdings_raw, etf_data, holdings_pct, cash_usd_db, usdkrw_default, _fifo_errors = _load_holdings_and_prices()
+(holdings_raw, etf_data, holdings_pct, cash_usd_db, usdkrw_default,
+ _fifo_errors, _portfolio_authority) = _load_holdings_and_prices()
+_portfolio_guidance_ready = bool(
+    _portfolio_authority.get("found")
+    and _portfolio_authority.get("integrity_ok")
+    and not _portfolio_authority.get("dirty")
+    and _portfolio_authority.get("latest_attempt_status") in {None, "complete"}
+)
+if not _portfolio_guidance_ready:
+    st.error(
+        "포트폴리오 권위 스냅샷이 없거나 갱신 대기·무결성 오류 상태입니다. "
+        "현재 평가 정보는 참고용으로만 표시하며 매수·매도 지침과 리밸런싱 금액은 "
+        "최신 complete 스냅샷이 복구될 때까지 보류합니다."
+    )
 # ②: 승인(ledger_exception)된 과거 over_sell(닫힌 종목)은 현재 보유 무관 → 경고 억제.
 from database import get_approved_oversell_trade_ids as _appr_os
 _approved_os = _appr_os()
@@ -178,8 +217,14 @@ else:
                 "티커": ticker, "역할": LABEL_MAP.get(ticker, "-"), "수량": f"{qty:.2f}주" if qty > 0 else "-",
                 "평단(USD)": f"${avg:.2f}" if avg > 0 else "-", "현재가": f"${cp:.2f}" if cp > 0 else "-",
                 "1M%": f"{ret1m:+.1f}%" if ret1m is not None else "N/A", "현재비중": current_pct, "목표비중": target,
-                "괴리율": current_pct - target, "행동지침": _action_label(ticker, current_pct, target),
-                "리밸런싱(USD)": target_val - current_val, "_market_val": current_val, "_cost_val": qty * avg if qty > 0 and avg > 0 else 0,
+                "괴리율": current_pct - target,
+                "행동지침": (
+                    _action_label(ticker, current_pct, target)
+                    if _portfolio_guidance_ready else "⛔ 권위 복구 대기"),
+                "리밸런싱(USD)": (
+                    target_val - current_val if _portfolio_guidance_ready else None),
+                "_market_val": current_val,
+                "_cost_val": qty * avg if qty > 0 and avg > 0 else 0,
             })
         return rows
 
@@ -195,7 +240,10 @@ else:
         df = pd.DataFrame([{
             "티커": r["티커"], "역할": r["역할"], "수량": r["수량"], "평단(USD)": r["평단(USD)"], "현재가": r["현재가"],
             "1M%": r["1M%"], "현재비중": f"{r['현재비중']:.1f}%", "목표비중": f"{r['목표비중']:.0f}%",
-            "괴리율": f"{r['괴리율']:+.1f}%", "행동지침": r["행동지침"], "리밸런싱(USD)": f"${r['리밸런싱(USD)']:+,.0f}",
+            "괴리율": f"{r['괴리율']:+.1f}%", "행동지침": r["행동지침"],
+            "리밸런싱(USD)": (
+                f"${r['리밸런싱(USD)']:+,.0f}"
+                if r["리밸런싱(USD)"] is not None else "—"),
         } for r in rows])
 
         def _style_row(row):
@@ -317,7 +365,8 @@ try:
         try:
             _k4_row = _k4_con.execute(
                 "SELECT qqq_mdd, gear_state FROM regime_log "
-                "ORDER BY date DESC LIMIT 1").fetchone()
+                "WHERE date<=? ORDER BY date DESC LIMIT 1",
+                (kst_today().isoformat(),)).fetchone()
         finally:
             _k4_con.close()
         if _k4_row:
@@ -337,26 +386,36 @@ if total_cash_krw != 0 or sgov_qty > 0:
     )
     st.markdown(f"<p style='font-size: 0.9rem; color: #666; margin-top:-15px;'>{detail_html}</p>", unsafe_allow_html=True)
 
-if st.button("💾 달러 현금 저장", key="cash_save_btn"):
-    diff = round(usd_cash - cash_usd_db, 4)
-    if abs(diff) < 0.001:
-        st.info("변동 없음 — 저장 생략")
-    else:
-        action = "BUY" if diff > 0 else "SELL"
-        memo_txt = f"[REPLACE] [현금] {'입금' if action == 'BUY' else '출금'} | 잔고 ${cash_usd_db:,.2f} → ${usd_cash:,.2f}"
-        try:
-            con = get_connection()
-            con.execute(
-                "INSERT INTO trades (date, ticker, action, quantity, price, amount_krw, memo) VALUES (?, 'CASH', ?, ?, 1.0, ?, ?)",
-                (date.today().isoformat(), action, abs(diff), abs(diff) * fx_rate, memo_txt)
-            )
-            con.commit()
-            con.close()
+st.caption(
+    "이 버튼은 실제 외부 입출금이 아니라 표시 잔고를 원장에 맞추는 감사 조정입니다. "
+    "실제 입금·출금은 거래·현금 기록 화면에서 구분해 입력하세요.")
+if st.button("💾 달러 현금 원장 맞추기", key="cash_save_btn"):
+    event_date = kst_today().isoformat()
+    try:
+        save_result = reconcile_cash_ledger_balance(
+            event_date,
+            target_cash_usd=usd_cash,
+            fx_rate=fx_rate,
+            memo="포트폴리오 현황판 사용자 확인",
+        )
+        if not save_result.get("changed"):
+            st.info("변동 없음 — 저장 생략")
+        else:
+            diff = float(save_result.get("ledger_adjustment_usd") or 0.0)
+            sync_result = synchronize_portfolio_dependents(event_date)
             st.cache_data.clear()
-            st.success(f"✅ {'입금' if action == 'BUY' else '출금'} ${abs(diff):,.2f} 저장 완료")
+            if sync_result.get("status") == "complete":
+                st.session_state["_comparison_cash_toast"] = (
+                    f"현금 원장 {diff:+,.2f} USD 조정·파생값 반영 완료")
+            else:
+                st.session_state["_comparison_cash_toast"] = (
+                    f"현금 원장 {diff:+,.2f} USD 조정 저장 완료 · 파생값 반영 대기")
+                st.session_state["_comparison_cash_sync_warning"] = (
+                    "현금 원장 조정은 저장됐지만 포트폴리오·정책 즉시 반영은 "
+                    f"대기 중입니다: {sync_result.get('reason') or '원인 미상'}")
             st.rerun()
-        except Exception as e:
-            st.error(f"저장 실패: {e}")
+    except Exception as e:
+        st.error(f"저장 실패: {e}")
 
 # ── R2 (2026-07-05): 배당/분배금 기록 — §2-G 금융소득 종합과세 감시 ──
 with st.expander("💵 배당/분배금 기록 (§2-G 한도 감시)"):
@@ -369,21 +428,36 @@ with st.expander("💵 배당/분배금 기록 (§2-G 한도 감시)"):
         _dv_amt = st.number_input("금액 (USD)", min_value=0.0, step=10.0,
                                   key="dv_amt")
     with _dv3:
-        _dv_date = st.date_input("입금일", value=date.today(), key="dv_date")
+        _dv_date = st.date_input(
+            "입금일", value=kst_today(), max_value=kst_today(), key="dv_date")
     with _dv4:
-        _dv_fx = st.number_input("환율 (원/달러)", min_value=0.0,
+        _dv_fx = st.number_input("환율 (원/달러)", min_value=0.01,
                                  value=usdkrw_default, key="dv_fx")
     if st.button("💾 배당 기록", key="dv_save"):
-        if _dv_amt <= 0:
+        if not _dv_tk.strip():
+            st.warning("원천 티커를 입력하세요")
+        elif _dv_amt <= 0:
             st.warning("금액을 입력하세요")
         elif save_dividend(_dv_date.isoformat(), _dv_tk.strip().upper(),
                            _dv_amt, _dv_fx):
+            sync_result = synchronize_portfolio_dependents(_dv_date.isoformat())
             st.cache_data.clear()
-            st.success(f"✅ 배당 기록: {_dv_tk.upper()} ${_dv_amt:,.2f}")
+            st.session_state["_comparison_cash_toast"] = (
+                f"배당 기록: {_dv_tk.upper()} ${_dv_amt:,.2f}"
+                + (
+                    " · 포트폴리오 즉시 반영"
+                    if sync_result.get("status") == "complete"
+                    else " · 파생값 반영 대기"
+                )
+            )
+            if sync_result.get("status") != "complete":
+                st.session_state["_comparison_cash_sync_warning"] = (
+                    "배당 원장은 저장됐지만 포트폴리오·정책 즉시 반영은 "
+                    f"대기 중입니다: {sync_result.get('reason') or '원인 미상'}")
             st.rerun()
         else:
             st.error("저장 실패 — 콘솔 확인")
-    _ds = get_dividend_summary(date.today().year)
+    _ds = get_dividend_summary(kst_today().year)
     _dv_pct = _ds["total_krw"] / DIVIDEND_TAX_LIMIT_KRW * 100
     st.metric(f"{_ds['year']}년 배당 합계 (§2-G 한도 2,000만원)",
               f"{_ds['total_krw']:,.0f}원", f"소진율 {_dv_pct:.1f}%",
@@ -527,7 +601,10 @@ def _calc_bm_curve(trades_df: pd.DataFrame, hist_df: pd.DataFrame, bm: dict) -> 
 try:
     con = get_connection()
     # 💡 수정: SELECT 명령어에 amount_krw 와 memo 를 추가로 가져오도록 변경
-    trades_all = pd.read_sql_query("SELECT date, ticker, action, quantity, price, amount_krw, memo, leg_type FROM trades ORDER BY date ASC", con)
+    trades_all = pd.read_sql_query(
+        "SELECT date, ticker, action, quantity, price, amount_krw, memo, leg_type "
+        "FROM trades WHERE date<=? ORDER BY date ASC",
+        con, params=(kst_today().isoformat(),))
     con.close()
 
     if trades_all.empty:
@@ -535,7 +612,7 @@ try:
     else:
         trades_all["date_dt"] = pd.to_datetime(trades_all["date"])
         system_start = trades_all["date_dt"].min()
-        today = pd.Timestamp.today().normalize()
+        today = pd.Timestamp(kst_today())
 
         months_held = (today - system_start).days / 30
         period_opts = {"올해 (YTD)": pd.Timestamp(today.year, 1, 1)}
@@ -553,12 +630,19 @@ try:
             with col_custom:
                 c1, c2 = st.columns(2)
                 with c1:
-                    custom_start = st.date_input("시작일", value=system_start.date(), min_value=system_start.date(), key="twr_custom_start")
+                    custom_start = st.date_input(
+                        "시작일", value=system_start.date(),
+                        min_value=system_start.date(), max_value=kst_today(),
+                        key="twr_custom_start")
                 with c2:
-                    custom_end = st.date_input("종료일", value=today.date(), key="twr_custom_end")
+                    custom_end = st.date_input(
+                        "종료일", value=today.date(), min_value=custom_start,
+                        max_value=kst_today(), key="twr_custom_end")
             period_start = pd.Timestamp(custom_start)
+            period_end = pd.Timestamp(custom_end)
         else:
             period_start = period_opts[selected_period]
+            period_end = today
 
         required_tickers = set(t for bm in BENCHMARKS for t in bm["tickers"].keys())
         required_tickers |= set(t for t in trades_all["ticker"].unique() if t not in CASH_TICKERS)
@@ -583,19 +667,23 @@ try:
             )
             st.stop()
 
-        def _rebase_curve(curve: pd.Series, start_dt: pd.Timestamp) -> pd.Series | None:
+        def _rebase_curve(
+            curve: pd.Series,
+            start_dt: pd.Timestamp,
+            end_dt: pd.Timestamp,
+        ) -> pd.Series | None:
             if curve is None or curve.empty: return None
-            c = curve[curve.index >= start_dt].copy()
+            c = curve[(curve.index >= start_dt) & (curve.index <= end_dt)].copy()
             if c.empty or c.iloc[0] <= 0: return None
             return (c / c.iloc[0]) * 100.0
 
         port_curve_all = _calc_portfolio_curve(trades_all, all_hist)
-        port_curve = _rebase_curve(port_curve_all, period_start)
+        port_curve = _rebase_curve(port_curve_all, period_start, period_end)
 
         bm_curves = {}
         for bm in BENCHMARKS:
             bc_all = _calc_bm_curve(trades_all, all_hist, bm)
-            bc_rebased = _rebase_curve(bc_all, period_start)
+            bc_rebased = _rebase_curve(bc_all, period_start, period_end)
             
             if bc_rebased is not None:
                 # ✅ 중복 찌꺼기 완벽 제거 & 통일성 확보
@@ -678,8 +766,9 @@ try:
         corr_df = pd.read_sql_query(f"""
             SELECT ticker, corr_21d, corr_63d, corr_252d
             FROM portfolio_etf
-            WHERE ticker IN ({placeholders}) AND date = (SELECT MAX(date) FROM portfolio_etf)
-        """, con, params=target_corr_tickers)
+            WHERE ticker IN ({placeholders}) AND date = (
+                SELECT MAX(date) FROM portfolio_etf WHERE date<=?)
+        """, con, params=(*target_corr_tickers, kst_today().isoformat()))
         con.close()
 
         if not corr_df.empty:

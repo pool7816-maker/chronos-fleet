@@ -22,7 +22,7 @@ import streamlit as st
 from datetime import date, datetime, timedelta
 from uuid import uuid4
 
-from database import get_connection, save_market_indicator_rows
+from database import get_connection, kst_today, save_market_indicator_rows
 from config import (
     BUFFER_INDICATORS,
     CORR_BENCHMARK_EXCLUDED,
@@ -491,8 +491,8 @@ with tab3:
             SELECT ticker, corr_21d, corr_63d, corr_252d
             FROM portfolio_etf
             WHERE ticker IN ({placeholders})
-            AND date = (SELECT MAX(date) FROM portfolio_etf)
-        """, con, params=CORR_TICKERS)
+            AND date = (SELECT MAX(date) FROM portfolio_etf WHERE date<=?)
+        """, con, params=(*CORR_TICKERS, kst_today().isoformat()))
         con.close()
 
         if not df_latest_corr.empty:
@@ -545,7 +545,9 @@ with tab4:
         with st.form("form_manual_indicator"):
             col1, col2, col3 = st.columns(3)
             with col1:
-                m_date = st.date_input("날짜", value=date.today() - timedelta(days=1))
+                m_date = st.date_input(
+                    "날짜", value=kst_today() - timedelta(days=1),
+                    max_value=kst_today())
             with col2:
                 m_keyword = st.selectbox(
                     "지표",

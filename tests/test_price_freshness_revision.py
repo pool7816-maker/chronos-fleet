@@ -104,4 +104,31 @@ def test_fresh_prices_publish_complete_with_asof(temp_db, monkeypatch):
     auth = db.load_authoritative_portfolio_snapshot()
     assert auth["found"] is True and auth["dirty"] is False
     assert auth["price_asof"] == target            # meta 에 최신 종가일 기록
+    assert auth["source_revision"] == db.get_trade_revision()
     assert auth["holdings"] == {"QLD": 100.0}
+
+
+def test_initial_snapshot_uses_cash_in_total_portfolio_denominator(temp_db, monkeypatch):
+    import database
+
+    monkeypatch.setattr(ps, "get_connection", database.get_connection)
+    target = date.today().isoformat()
+    _seed_trade(temp_db, target, "QLD", 1, 100.0)
+    with temp_db.conn() as con:
+        con.execute(
+            "INSERT INTO trades(date,action,ticker,quantity,price,leg_type) "
+            "VALUES(?,?,?,?,?,?)",
+            (target, "BUY", "CASH", 100.0, 1.0, "EXTERNAL_CASH"),
+        )
+        con.execute(
+            "INSERT INTO portfolio_etf(date,ticker,price,price_asof) "
+            "VALUES(?,?,?,?)",
+            (target, "QLD", 100.0, target),
+        )
+
+    result = ps.auto_snapshot_portfolio_state(target_date=target, verbose=False)
+    assert result["status"] == "complete"
+    assert result["total_value_usd"] == 200.0
+    auth = db.load_authoritative_portfolio_snapshot()
+    assert auth["holdings"] == {"QLD": 50.0}
+    assert auth["daily_rows"][0]["weight_pct"] == 50.0

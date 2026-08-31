@@ -1564,7 +1564,6 @@ def _collect_all_body(
         # 기존 레짐 저장이 성공한 경우에만 독립 policy adapter 결과를 기록한다.
         # 이 단계는 관찰용이며 실제 주문/현재 PORTFOLIO_TICKERS를 변경하지 않는다.
         def _do_strategy_policy_snapshot():
-            from analyzers.exposure import _load_cash_usd
             from analyzers.cash_reconciliation import evaluate_cash_reconciliation
             from numeric_utils import finite_or_none
             from analyzers.policy_adapter import (
@@ -1576,6 +1575,7 @@ def _collect_all_body(
                 load_authoritative_portfolio_snapshot,
                 load_cash_ledger_evidence,
                 load_latest_strategy_cash_reconciliation,
+                db_session,
                 persist_strategy_shadow,
                 satellite_theme_map,
             )
@@ -1586,9 +1586,9 @@ def _collect_all_body(
                 str(row.get("ticker")): row.get("market_value_usd")
                 for row in rows if row.get("ticker")
             }
-            ledger_cash_usd = float(_load_cash_usd())
             broker_cash = load_latest_strategy_cash_reconciliation()
             cash_evidence = load_cash_ledger_evidence()
+            ledger_cash_usd = float(cash_evidence.get("ledger_cash_usd") or 0.0)
             cash_status = evaluate_cash_reconciliation(
                 broker_cash,
                 portfolio_date=auth.get("date"),
@@ -1676,12 +1676,33 @@ def _collect_all_body(
                 cash_reconciliation_status=cash_status,
                 satellite_theme_by_ticker=satellite_theme_map(),
             )
-            persist_strategy_shadow(snapshot)
+            snapshot["portfolio_accounting"].update({
+                "portfolio_asof": auth.get("date"),
+                "portfolio_revision": auth.get("source_revision"),
+            })
+            snapshot["portfolio_authority"] = {
+                "found": bool(auth.get("found")),
+                "dirty": bool(auth.get("dirty")),
+                "integrity_ok": bool(auth.get("integrity_ok")),
+                "date": auth.get("date"),
+                "source_revision": auth.get("source_revision"),
+            }
             # 일별 가격·손익 원장은 그대로 두되 정책 목표·괴리와 비중 분모는 같은
             # adaptive 정책 스냅샷(현금 포함)으로 다시 투영한다. legacy_v5 목표가
             # AI·보조 화면에 재유입되는 것을 차단한다.
+            from analyzers.cash_accounting import _validate_policy_projection_authority
             from analyzers.portfolio_policy_view import apply_policy_fields_to_daily_state
-            apply_policy_fields_to_daily_state(snapshot, target_date=today)
+            with db_session(write=True) as con:
+                projection = _validate_policy_projection_authority(
+                    con, snapshot, today)
+                if projection.get("status") == "OK":
+                    projection = apply_policy_fields_to_daily_state(
+                        snapshot, target_date=today, con=con)
+                if projection.get("status") != "OK":
+                    raise RuntimeError(
+                        "portfolio policy projection failed: "
+                        f"{projection.get('status')}")
+                persist_strategy_shadow(snapshot, con=con)
             return 1
 
         if _regime_stage is not None and _regime_stage.status == "ok":

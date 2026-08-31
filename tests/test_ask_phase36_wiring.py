@@ -27,7 +27,11 @@ def test_ask_persists_real_api_history_and_refresh_context():
 
 
 def test_blocked_trade_skips_provider_call_and_prompt_is_absolute():
-    assert "_plan.get(\"state\") in _BLOCKED_PLAN_STATES" in ASK
+    assert "_resolve_effective_execution_state(" in ASK
+    assert "if _quantity_blocked:" in ASK
+    assert "execution=_decision_execution" in ASK
+    assert "_sanitize_provider_history(" in ASK
+    assert "api_user_msg += \"\\n\\n\" + _plan_context" not in ASK
     assert "외부 모델 호출 자체를 생략" in ASK
     assert "BLOCKED_DATA/BLOCKED_NEW_BUY/BLOCKED_SNAPSHOT/" in PROMPT_POLICY
     assert "반드시 보류" in PROMPT_POLICY

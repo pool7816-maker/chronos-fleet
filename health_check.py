@@ -15,9 +15,14 @@ import sys
 import sqlite3
 from datetime import datetime, date
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 # ── 상태 누적기 ───────────────────────────────────
 _counts = {"OK": 0, "WARN": 0, "FAIL": 0}
+
+
+def _kst_today() -> date:
+    return datetime.now(ZoneInfo("Asia/Seoul")).date()
 
 
 def _ok(msg: str) -> None:
@@ -130,7 +135,55 @@ def check_db_integrity(db_path: str | None):
     except Exception as e:
         _fail(f"quick_check 실행 불가(파일 손상 의심): {e}")
 
-    # ② 기록자 스탬프 — 동기화 지연 중 교차 실행 적발
+    # ② 권위·원장 테이블의 미래 기준일 — 현재 판정 오염과 입력 우회를 조기 적발.
+    dated_authority = {
+        "market_indicators": "date",
+        "manual_indicators": "date",
+        "indicator_meta": "observation_date",
+        "portfolio_etf": "date",
+        "portfolio_snapshot_meta": "date",
+        "portfolio_daily_state": "date",
+        "portfolio_holdings": "date",
+        "regime_log": "date",
+        "trades": "date",
+        "hysteresis_state": "date",
+        "action_log": "date",
+        "strategy_policy_snapshot": "as_of_date",
+        "position_checkpoint": "as_of_date",
+    }
+    future_rows = []
+    try:
+        con = sqlite3.connect(db_path)
+        try:
+            tables = {
+                row[0] for row in con.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table'")
+            }
+            today_iso = _kst_today().isoformat()
+            for table, column in dated_authority.items():
+                if table not in tables:
+                    continue
+                columns = {
+                    row[1] for row in con.execute(f'PRAGMA table_info("{table}")')
+                }
+                if column not in columns:
+                    continue
+                row = con.execute(
+                    f'SELECT MIN("{column}") FROM "{table}" WHERE "{column}">?',
+                    (today_iso,),
+                ).fetchone()
+                if row and row[0]:
+                    future_rows.append(f"{table}.{column}={row[0]}")
+        finally:
+            con.close()
+        if future_rows:
+            _fail("미래 기준일 행 감지: " + ", ".join(future_rows))
+        else:
+            _ok("권위·원장 테이블 미래 기준일 없음")
+    except Exception as e:
+        _warn(f"미래 기준일 점검 불가: {e}")
+
+    # ③ 기록자 스탬프 — 동기화 지연 중 교차 실행 적발
     try:
         import json
         import socket
@@ -147,7 +200,7 @@ def check_db_integrity(db_path: str | None):
     except Exception as e:
         _warn(f"writer 스탬프 점검 불가: {e}")
 
-    # ③ 저널 잔존물 — 쓰기 중이거나 비정상 종료 흔적
+    # ④ 저널 잔존물 — 쓰기 중이거나 비정상 종료 흔적
     residue = [os.path.basename(p)
                for p in (db_path + "-journal", db_path + "-wal",
                          db_path + "-shm")
@@ -438,14 +491,16 @@ def check_freshness(db_path: str | None):
         try:
             con = sqlite3.connect(db_path)
             row = con.execute(
-                "SELECT MAX(date) FROM market_indicators WHERE keyword='VIX'"
+                "SELECT MAX(date) FROM market_indicators "
+                "WHERE keyword='VIX' AND date<=?",
+                (_kst_today().isoformat(),),
             ).fetchone()
             con.close()
             latest = row[0] if row else None
             if latest:
                 try:
                     d = datetime.strptime(latest[:10], "%Y-%m-%d").date()
-                    age = (date.today() - d).days
+                    age = (_kst_today() - d).days
                 except ValueError:
                     age = None
                 if age is None:
@@ -590,7 +645,7 @@ def check_value_cadence(db_path: str | None):
     if not (db_path and os.path.exists(db_path)):
         _warn("DB 경로 없음 — 값 주기 점검 생략")
         return
-    today = date.today()
+    today = _kst_today()
 
     try:
         from config import FRED_INDICATORS
@@ -674,13 +729,14 @@ def check_manual_freshness(db_path: str | None):
     if not (db_path and os.path.exists(db_path)):
         _warn("DB 경로 없음 — 수동 지표 점검 생략")
         return
-    today = date.today()
+    today = _kst_today()
     try:
         con = sqlite3.connect(db_path)
         for kw, max_age in _MANUAL_CADENCE.items():
             row = con.execute(
                 "SELECT MAX(date) FROM manual_indicators WHERE keyword=? "
-                "AND value IS NOT NULL", (kw,)).fetchone()
+                "AND value IS NOT NULL AND date<=?",
+                (kw, today.isoformat())).fetchone()
             latest = row[0] if row else None
             if not latest:
                 _warn(f"{kw}: 수동 입력 없음 (manual_indicators)")
@@ -769,7 +825,7 @@ def check_fred_observation_freshness():
             continue
         obs_date = obs[0][0][:10]
         try:
-            age = (date.today() - datetime.strptime(obs_date, "%Y-%m-%d").date()).days
+            age = (_kst_today() - datetime.strptime(obs_date, "%Y-%m-%d").date()).days
         except ValueError:
             _warn(f"{label}({series_id}) 관측일 파싱 실패: {obs_date}")
             continue
@@ -953,7 +1009,8 @@ def check_correlation_health(db_path: str | None):
     from config import CORR_GROUP
     try:
         con = sqlite3.connect(db_path)
-        qes = _last_quarter_ends(date.today(), 2)
+        today_iso = _kst_today().isoformat()
+        qes = _last_quarter_ends(_kst_today(), 2)
         seen = 0
         for t, grp in CORR_GROUP.items():
             if grp == "equity_core":
@@ -961,7 +1018,8 @@ def check_correlation_health(db_path: str | None):
             row = con.execute(
                 "SELECT corr_252d, corr_63d FROM portfolio_etf "
                 "WHERE ticker=? AND corr_252d IS NOT NULL "
-                "ORDER BY date DESC LIMIT 1", (t,)).fetchone()
+                "AND date<=? AND (price_asof IS NULL OR price_asof<=?) "
+                "ORDER BY date DESC LIMIT 1", (t, today_iso, today_iso)).fetchone()
             if not row:
                 continue
             seen += 1
@@ -1000,7 +1058,9 @@ def check_bond_comovement_health(db_path: str | None):
         con = sqlite3.connect(db_path)
         row = con.execute(
             "SELECT date,value FROM market_indicators "
-            "WHERE keyword='BOND_REGIME_DATA_READY' ORDER BY date DESC LIMIT 1"
+            "WHERE keyword='BOND_REGIME_DATA_READY' AND date<=? "
+            "ORDER BY date DESC LIMIT 1",
+            (_kst_today().isoformat(),),
         ).fetchone()
         if not row:
             _warn("채권 동행성 이력 없음 — 전체 수집 뒤 연구 판정 활성")
@@ -1092,7 +1152,7 @@ def check_fomc_calendar():
     _section("FOMC 일정 (반자동 — 소진 시 알림)")
     try:
         from config import MACRO_EVENTS_FOMC
-        level, msg = _fomc_calendar_verdict(MACRO_EVENTS_FOMC, date.today())
+        level, msg = _fomc_calendar_verdict(MACRO_EVENTS_FOMC, _kst_today())
         (_ok if level == "ok" else _warn)(msg)
     except Exception as e:
         _warn(f"FOMC 일정 점검 불가: {e}")
@@ -1294,8 +1354,10 @@ def check_strategy_policy_health(db_path: str | None):
     """생산/목적지 정책 권한 분리와 현재 전환 원장 최신성을 점검한다."""
     _section("전략 정책 전환")
     from config import ADAPTIVE_GROWTH_POLICY, LIVE_STRATEGY_POLICY
+    from database import kst_today
     from strategy_registry import migration_phase_label
     policy_version = str(ADAPTIVE_GROWTH_POLICY["policy_version"])
+    today_iso = kst_today().isoformat()
     if not db_path or not os.path.exists(db_path):
         _warn("DB 경로가 없어 전략 정책 상태를 확인하지 못했습니다")
         return
@@ -1312,9 +1374,13 @@ def check_strategy_policy_health(db_path: str | None):
                 return
             snap_row = con.execute("""
                 SELECT as_of_date, policy_json FROM strategy_policy_snapshot
-                WHERE policy_version=?
+                WHERE policy_version=? AND as_of_date<=?
                 ORDER BY as_of_date DESC LIMIT 1
-            """, (policy_version,)).fetchone()
+            """, (policy_version, today_iso)).fetchone()
+            future_row = con.execute("""
+                SELECT MIN(as_of_date) FROM strategy_policy_snapshot
+                WHERE policy_version=? AND as_of_date>?
+            """, (policy_version, today_iso)).fetchone()
             state_row = con.execute("""
                 SELECT phase, structure_ready_streak, structure_ready,
                        momentum_ready, execution_ready, fully_live
@@ -1324,6 +1390,11 @@ def check_strategy_policy_health(db_path: str | None):
     except sqlite3.Error as exc:
         _warn(f"전략 정책 원장 조회 실패: {exc}")
         return
+
+    if future_row and future_row[0]:
+        _fail(
+            f"전략 정책 원장에 미래 기준일이 있습니다: {future_row[0]} "
+            f"(KST 오늘 {today_iso})")
 
     if not snap_row:
         _warn(f"{policy_version} 그림자 스냅샷이 아직 없습니다")
@@ -1335,7 +1406,10 @@ def check_strategy_policy_health(db_path: str | None):
         return
 
     try:
-        age_days = (date.today() - date.fromisoformat(snap_row[0])).days
+        parsed_as_of = date.fromisoformat(snap_row[0])
+        if str(snap_row[0]) != parsed_as_of.isoformat():
+            raise ValueError("non-canonical ISO date")
+        age_days = (kst_today() - parsed_as_of).days
     except (TypeError, ValueError):
         _fail(f"전략 정책 기준일 형식 오류: {snap_row[0]!r}")
         return

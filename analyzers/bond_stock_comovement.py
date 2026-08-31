@@ -308,13 +308,14 @@ def metrics_to_indicator_rows(collection_date: str, metrics: Mapping[str, Any]) 
 
 def load_current_bond_defense_overlay() -> dict[str, Any]:
     """최신 DB 지표만 읽어 화면·DecisionPacket 공통 연구 판정을 만든다."""
-    from database import get_connection
+    from database import get_connection, kst_today
 
+    today_iso = kst_today().isoformat()
     con = get_connection()
     try:
         row = con.execute(
-            "SELECT MAX(date) FROM market_indicators WHERE keyword=?",
-            (METRIC_KEYS["ready"],),
+            "SELECT MAX(date) FROM market_indicators WHERE keyword=? AND date<=?",
+            (METRIC_KEYS["ready"], today_iso),
         ).fetchone()
         metric_date = row[0] if row else None
         if not metric_date:
@@ -334,11 +335,14 @@ def load_current_bond_defense_overlay() -> dict[str, Any]:
         }
         move_row = con.execute(
             "SELECT value FROM market_indicators WHERE keyword='MOVE' AND value IS NOT NULL "
-            "ORDER BY date DESC LIMIT 1"
+            "AND date<=? ORDER BY date DESC LIMIT 1",
+            (today_iso,),
         ).fetchone()
         tlt_row = con.execute(
             "SELECT ret_1m FROM portfolio_etf WHERE ticker='TLT' AND ret_1m IS NOT NULL "
-            "ORDER BY date DESC LIMIT 1"
+            "AND date<=? AND (price_asof IS NULL OR price_asof<=?) "
+            "ORDER BY date DESC LIMIT 1",
+            (today_iso, today_iso),
         ).fetchone()
     finally:
         con.close()

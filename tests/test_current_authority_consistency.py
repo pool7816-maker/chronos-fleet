@@ -58,6 +58,20 @@ def test_precision_analysis_uses_decision_brief_and_local_deep_buy_plan():
     assert "모델 자체 계산으로 금액·수량을 보충하지 마세요" in analysis
 
 
+def test_precision_analysis_keeps_cash_only_authoritative_snapshot_context():
+    analysis = _read("pages/07_ai_analysis.py")
+    assert "load_authoritative_portfolio_snapshot" in analysis
+    assert 'portfolio_auth.get("found")' in analysis
+    assert "if fleet:" not in analysis
+
+
+def test_ask_keeps_cash_only_authoritative_snapshot_context():
+    ask = _read("pages/09_ask.py")
+    assert "load_authoritative_portfolio_snapshot" in ask
+    assert 'if not portfolio_auth.get("found")' in ask
+    assert "if not fleet:" not in ask
+
+
 def test_handover_matches_current_v2_source_and_completed_inputs():
     handover = _read("chronos_handover_v2026.08.02.md")
     assert ADAPTIVE_GROWTH_POLICY["source_sha256"] in handover

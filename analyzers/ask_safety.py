@@ -51,6 +51,20 @@ def plan_for_ai(plan: dict) -> str:
     )
 
 
+_LEGACY_PLAN_CONTEXT_MARKER = "=== 로컬 결정론적 주문 계산 결과 (AI가 변경 금지) ==="
+
+
+def sanitize_provider_history(messages: list[dict] | None) -> list[dict]:
+    """구버전이 패킷 검증 전에 저장한 수량 계획 이력이 있으면 세션을 비운다."""
+    history = [dict(item) for item in (messages or [])]
+    if any(
+        _LEGACY_PLAN_CONTEXT_MARKER in str(item.get("content") or "")
+        for item in history
+    ):
+        return []
+    return history
+
+
 def plan_markdown(plan: dict) -> str:
     """ASK 화면 최상단에 표시할 시스템 소유 결론."""
     state = plan.get("state", "UNKNOWN")
@@ -199,6 +213,22 @@ def blocked_trade_reply(plan: dict) -> str:
         recovery = (
             "실패한 판정이 정상화되어 action_items가 다시 발행되기 전에는 "
             "주문 수량을 만들지 않습니다.")
+    elif state == "BLOCKED_POLICY_ACCOUNTING":
+        recovery = (
+            "최신 포트폴리오·현금 회계가 현재 정책에 다시 연결되기 전에는 "
+            "이전 계획이나 주문 수량을 재사용하지 않습니다.")
+    elif state == "BLOCKED_COMPARISON_INCONSISTENT":
+        recovery = (
+            "같은 매도 조건의 대안별 수량·대금이 일치하도록 다시 계산하기 전에는 "
+            "일부 대안의 주문 수량도 사용하지 않습니다.")
+    elif state == "NEEDS_AMMO_SNAPSHOT":
+        recovery = (
+            "사용자 승인으로 고정된 딥바이 탄약 cycle/hash가 확인되기 전에는 "
+            "40/30/30 주문 수량을 만들지 않습니다.")
+    elif state == "STALE_EXECUTION_INPUTS":
+        recovery = (
+            "가격·보유·환율의 실행 신선도가 회복되기 전에는 방향만 설명하고 "
+            "수량·비용·사후비중을 만들지 않습니다.")
     else:
         recovery = (
             "신뢰도 게이트가 해제되기 전에는 주문 수량을 만들지 않습니다. "

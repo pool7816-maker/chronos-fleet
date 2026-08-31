@@ -24,6 +24,10 @@ from advisor.native_context import (
     NativeContextBundleError,
     build_native_advisor_context_bundle,
 )
+from analyzers.execution_planner import (
+    resolve_execution_block_reason,
+    resolve_effective_execution_state,
+)
 
 
 TOOL_SCHEMA_VERSION = "chronos.readonly_tools.v1"
@@ -418,7 +422,17 @@ class ChronosToolService:
 
     @staticmethod
     def _quantity_authority(session: DecisionSession, packet: Mapping) -> dict | None:
-        plan = dict((packet.get("execution") or {}).get("plan") or {})
+        execution = dict(packet.get("execution") or {})
+        plan = dict(execution.get("plan") or {})
+        _effective_state, quantity_blocked = resolve_effective_execution_state(
+            plan_state=plan.get("state"),
+            execution_state=execution.get("state"),
+            production_gate=execution.get("production_gate") or {},
+            intent=execution.get("intent") or {},
+            plan_present=bool(plan),
+        )
+        if quantity_blocked:
+            return None
         if not plan:
             return None
         from analyzers.execution_lineage import validate_execution_plan_identity
@@ -484,7 +498,29 @@ class ChronosToolService:
     def _execution_without_duplicate_plan(packet: Mapping) -> dict:
         """canonical plan은 quantity_authority 한 곳에서만 전송한다."""
         execution = dict(packet.get("execution") or {})
+        execution.pop("quantity_authority", None)
         plan = dict(execution.pop("plan", None) or {})
+        effective_state, quantity_blocked = resolve_effective_execution_state(
+            plan_state=plan.get("state"),
+            execution_state=execution.get("state"),
+            production_gate=execution.get("production_gate") or {},
+            intent=execution.get("intent") or {},
+            plan_present=bool(plan),
+        )
+        execution["state"] = effective_state
+        if quantity_blocked:
+            if plan:
+                execution["plan_diagnostic"] = {
+                    "kind": plan.get("kind"),
+                    "state": effective_state,
+                    "reason": resolve_execution_block_reason(
+                        effective_state=effective_state,
+                        production_gate=execution.get("production_gate") or {},
+                        execution=execution,
+                        plan=plan,
+                    ),
+                }
+            return execution
         if plan:
             execution["plan_reference"] = {
                 "kind": plan.get("kind"),

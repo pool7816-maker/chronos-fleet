@@ -62,6 +62,14 @@ def test_dividend_save_and_summary(temp_db):
     assert ds["by_source"]["GDE"] == pytest.approx(300 * 1450)
 
 
+def test_dividend_rejects_missing_source_or_fx_without_ledger_write(temp_db):
+    from database import save_dividend
+
+    assert save_dividend("2026-08-01", "", 100.0, 1400.0) is False
+    assert save_dividend("2026-08-01", "QLD", 100.0, 0.0) is False
+    assert temp_db.count("trades") == 0
+
+
 def test_external_intelligence_save_reports_real_commit(temp_db):
     from database import save_external_intelligence
 

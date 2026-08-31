@@ -67,12 +67,73 @@ def test_status_complete_with_existing_adaptive_policy_snapshot(temp_db, monkeyp
     assert row is not None and row[0] == 29.0
 
 
+def test_snapshot_target_lookup_ignores_future_policy_row(temp_db, monkeypatch):
+    monkeypatch.setattr(ps, "get_connection", db.get_connection)
+    today = db.kst_today().isoformat()
+    future = (db.kst_today() + timedelta(days=1)).isoformat()
+    _seed_trade(temp_db, today, "QLD", "BUY", 1, 90.0)
+    with temp_db.conn() as con:
+        con.execute(
+            "INSERT INTO portfolio_etf(date,ticker,price,price_asof) VALUES(?,?,?,?)",
+            (today, "QLD", 95.0, today),
+        )
+        for as_of, target in ((today, 0.29), (future, 0.99)):
+            con.execute(
+                """
+                INSERT INTO strategy_policy_snapshot(
+                    as_of_date, policy_version, live_policy_version, mode,
+                    migration_phase, market_state, data_quality_level, source_sha256,
+                    policy_json, readiness_json, created_at
+                ) VALUES(?,?,?,?,?,?,?,?,?,?,?)
+                """,
+                (
+                    as_of, "adaptive_growth_v2", "adaptive_growth_v2",
+                    "adaptive_transition_live", "M1_POLICY_TRANSITION_LIVE",
+                    "Green", "ok", "TEST",
+                    json.dumps({"bands": {"QLD": {"target": target}}}),
+                    "{}", today + "T09:00:00+09:00",
+                ),
+            )
+
+    result = ps.auto_snapshot_portfolio_state(today, verbose=False)
+    assert result["status"] == "complete"
+    with temp_db.conn() as con:
+        target_weight = con.execute(
+            "SELECT target_weight_pct FROM portfolio_daily_state "
+            "WHERE date=? AND ticker='QLD'", (today,),
+        ).fetchone()[0]
+    assert target_weight == 29.0
+
+
 def test_status_complete_on_empty(temp_db, monkeypatch):
     """거래 없음(빈 포트) → 정상 빈 complete(saved=0, status=complete)."""
     monkeypatch.setattr(ps, "get_connection", db.get_connection)
     today = date.today().isoformat()
     res = ps.auto_snapshot_portfolio_state(today, verbose=False)
     assert res["status"] == "complete" and res["saved"] == 0
+
+
+def test_status_complete_on_cash_only_reports_cash_total(temp_db, monkeypatch):
+    monkeypatch.setattr(ps, "get_connection", db.get_connection)
+    today = date.today().isoformat()
+    _seed_trade(temp_db, today, "CASH", "BUY", 1250.0, 1.0)
+
+    res = ps.auto_snapshot_portfolio_state(today, verbose=False)
+
+    assert res["status"] == "complete"
+    assert res["saved"] == 0
+    assert res["total_value_usd"] == 1250.0
+
+
+def test_future_snapshot_target_is_rejected_before_publish(temp_db, monkeypatch):
+    monkeypatch.setattr(ps, "get_connection", db.get_connection)
+    future = (date.today() + timedelta(days=1)).isoformat()
+    result = ps.auto_snapshot_portfolio_state(future, verbose=False)
+    assert result["status"] == "failed"
+    with temp_db.conn() as con:
+        assert con.execute(
+            "SELECT COUNT(*) FROM portfolio_snapshot_meta WHERE date=?", (future,)
+        ).fetchone()[0] == 0
 
 
 def test_status_partial_on_stale(temp_db, monkeypatch):

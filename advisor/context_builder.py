@@ -9,7 +9,12 @@ from typing import Mapping
 from zoneinfo import ZoneInfo
 
 from advisor.contracts import finalize_decision_packet
-from analyzers.execution_planner import parse_trade_intent
+from analyzers.execution_planner import (
+    execution_state_blocks_quantity,
+    parse_trade_intent,
+    resolve_execution_block_reason,
+    resolve_effective_execution_state,
+)
 from analyzers.tactic_registry import TACTIC_REGISTRY, tactic_states
 from config import (
     ADAPTIVE_GROWTH_POLICY,
@@ -84,10 +89,36 @@ def assemble_decision_packet(
     planning = dict(planning_context or {})
     intent = dict(intent or parse_trade_intent(question))
     plan = dict(execution_plan or {})
+    production_gate = dict(ops.get("execution") or {})
+    _, production_gate_blocked = resolve_effective_execution_state(
+        production_gate=production_gate,
+    )
+    if production_gate_blocked:
+        # 상위 게이트가 닫힌 패킷은 이전 계획의 identity를 검증·재봉인하지도 않는다.
+        # 차단 근거만 보존하고 수량 본문은 즉시 폐기한다.
+        plan = {}
     if plan:
+        from analyzers.execution_lineage import (
+            finalize_execution_plan,
+            normalize_json_value,
+            validate_execution_plan_identity,
+        )
+
+        has_id = bool(plan.get("plan_id"))
+        has_hash = bool(plan.get("plan_hash"))
+        if has_id != has_hash:
+            raise ValueError("execution plan identity incomplete")
+        if has_id:
+            incoming_validation = validate_execution_plan_identity(plan)
+            if not incoming_validation["valid"]:
+                raise ValueError("execution plan identity mismatch")
+            incoming_matrix = normalize_json_value(plan.get("as_of_matrix") or {})
+            current_matrix = normalize_json_value(planning.get("as_of_matrix") or {})
+            if incoming_matrix != current_matrix:
+                raise ValueError("execution plan context mismatch")
         if not plan.get("quantity_evidence"):
             plan_state = str(plan.get("state") or "")
-            blocked = plan_state.startswith("BLOCKED_") or plan_state == "STALE_EXECUTION_INPUTS"
+            blocked = execution_state_blocks_quantity(plan_state)
             plan["quantity_evidence"] = {
                 "status": "UNAVAILABLE" if blocked else "COMPLETE",
                 "holdings_source": "authoritative_portfolio_snapshot",
@@ -114,11 +145,6 @@ def assemble_decision_packet(
                 "average_cost_claim_allowed": False,
                 "reason": "가상 매도 FIFO와 브로커 전체 포지션 평단은 동일 증거가 아님",
             }
-        from analyzers.execution_lineage import (
-            finalize_execution_plan,
-            validate_execution_plan_identity,
-        )
-
         plan = finalize_execution_plan(plan, planning)
         plan_validation = validate_execution_plan_identity(plan)
         if not plan_validation["valid"]:
@@ -140,29 +166,54 @@ def assemble_decision_packet(
     migration = dict(ops.get("migration_state") or {})
     generated = built_at or datetime.now(ZoneInfo("Asia/Seoul")).isoformat(
         timespec="seconds")
-    production_gate = dict(ops.get("execution") or {})
     production_actions_usable = production_gate.get("actions_usable", True) is not False
     # 실행 원장이 이미 생성됐어도 최신 포트폴리오·현금→정책 연결이
     # 깨지면 생산 게이트가 계획 상태보다 우선한다. 이전 수량을 재사용하지 않는다.
-    execution_state = str(
-        production_gate.get("state")
-        if not production_actions_usable
-        else (plan.get("state") or production_gate.get("state") or "NOT_REQUESTED")
+    execution_state, quantity_blocked = resolve_effective_execution_state(
+        plan_state=plan.get("state"),
+        production_gate=production_gate,
+        intent=intent,
+        plan_present=bool(plan),
     )
+    blocked_plan_diagnostic = None
+    if quantity_blocked and plan:
+        blocked_plan_diagnostic = {
+            "kind": plan.get("kind"),
+            "state": execution_state,
+            "reason": resolve_execution_block_reason(
+                effective_state=execution_state,
+                production_gate=production_gate,
+                plan=plan,
+                fallback="실행 권위가 수량 계획을 차단함",
+            ),
+        }
+        # 차단 계획의 숫자는 quantity_authority 밖의 plan/question shadow 경로로도
+        # 공급자에게 전달하지 않는다. 상태·이유만 진단으로 보존한다.
+        plan = {}
     from analyzers.adaptive_engine import plan_question_shadow
 
     policy_snapshot = dict(ops.get("policy_snapshot") or {})
     qld_effective = (policy_snapshot.get("qld_effective_cap") or {}).get("cap")
     try:
-        destination_question_plan = plan_question_shadow(
-            intent=intent,
-            planning_context=planning,
-            market_state=(ops.get("market_context") or {}).get("market_state") or "Green",
-            economic_quadrant=(ops.get("market_context") or {}).get("economic_quadrant"),
-            qld_effective_cap_pct=(float(qld_effective) * 100.0
-                                   if qld_effective is not None else None),
-            execution_plan=plan,
-        )
+        if quantity_blocked:
+            destination_question_plan = {
+                "schema_version": "adaptive_question_shadow.v1",
+                "policy_version": ADAPTIVE_GROWTH_POLICY["policy_version"],
+                "state": execution_state,
+                "reason": "상위 실행 권위가 차단되어 목적지 모의 수량도 계산하지 않음",
+                "review_only": True,
+                "orders_enabled": False,
+            }
+        else:
+            destination_question_plan = plan_question_shadow(
+                intent=intent,
+                planning_context=planning,
+                market_state=(ops.get("market_context") or {}).get("market_state") or "Green",
+                economic_quadrant=(ops.get("market_context") or {}).get("economic_quadrant"),
+                qld_effective_cap_pct=(float(qld_effective) * 100.0
+                                       if qld_effective is not None else None),
+                execution_plan=plan,
+            )
         if authority_raw.get("adaptive_production"):
             # 함수명은 하위 호환을 위해 남아 있지만 M1에서는 v2 방향이 생산 권위다.
             # 자동 주문 권한과 혼동하지 않도록 두 상태를 명시적으로 분리한다.
@@ -296,6 +347,7 @@ def assemble_decision_packet(
             "state": execution_state,
             "intent": intent,
             "plan": plan or None,
+            "plan_diagnostic": blocked_plan_diagnostic,
             "production_gate": production_gate,
             "provider_may_override": False,
             "quantity_authority": (
@@ -307,7 +359,7 @@ def assemble_decision_packet(
                     "model_arithmetic_allowed": False,
                     "packet_mixing_allowed": False,
                     "canonical_execution_plan": plan,
-                } if plan else None
+                } if plan and not quantity_blocked else None
             ),
         },
         "methodology": {

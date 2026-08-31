@@ -36,7 +36,7 @@ def build_trades_context(n_trades: int = 30) -> tuple[str, list[dict]]:
     반환: (컨텍스트 텍스트, 표시용 레코드 목록) — 레코드는 UI 가시화 표에 사용.
     """
     try:
-        from database import get_connection
+        from database import get_connection, kst_today
         con = get_connection()
         try:
             rows = con.execute(
@@ -44,9 +44,10 @@ def build_trades_context(n_trades: int = 30) -> tuple[str, list[dict]]:
                           COALESCE(leg_type, ''), COALESCE(memo, '')
                    FROM trades
                    WHERE ticker != 'CASH'
+                     AND date<=?
                      AND COALESCE(leg_type, '') != 'AUTO_CASH'
                    ORDER BY date DESC, id DESC LIMIT ?""",
-                (int(n_trades),)).fetchall()
+                (kst_today().isoformat(), int(n_trades))).fetchall()
         finally:
             con.close()
     except Exception as e:

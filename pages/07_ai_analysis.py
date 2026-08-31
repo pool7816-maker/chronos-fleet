@@ -27,6 +27,7 @@ from database import (
     get_anthropic_key,
     get_gemini_key,
     get_openai_key,
+    kst_today,
     save_action_log,
     save_external_intelligence,
 )
@@ -175,8 +176,8 @@ def _get_latest_regime() -> dict:
             SELECT date, priority, label, active_rule,
                    qqq_mdd, vix, macro_light, vix_weather,
                    gear_state, action_items
-            FROM regime_log ORDER BY date DESC LIMIT 1
-        """).fetchone()
+            FROM regime_log WHERE date<=? ORDER BY date DESC LIMIT 1
+        """, (kst_today().isoformat(),)).fetchone()
         con.close()
         if not row:
             return {}
@@ -218,16 +219,16 @@ def _get_latest_indicators() -> dict:
         for kw in keywords:
             row = con.execute("""
                 SELECT value FROM market_indicators
-                WHERE keyword=? ORDER BY date DESC LIMIT 1
-            """, (kw,)).fetchone()
+                WHERE keyword=? AND date<=? ORDER BY date DESC LIMIT 1
+            """, (kw, kst_today().isoformat())).fetchone()
             result[kw] = round(float(row[0]), 4) if row else None
 
         # 수동 입력 지표
         for kw in ["Bull-Bear Spread", "ISM_MANUFACTURING", "ISM_SERVICES", "BofA_FMS_CASH"]:
             row = con.execute("""
                 SELECT value FROM manual_indicators
-                WHERE keyword=? ORDER BY date DESC LIMIT 1
-            """, (kw,)).fetchone()
+                WHERE keyword=? AND date<=? ORDER BY date DESC LIMIT 1
+            """, (kw, kst_today().isoformat())).fetchone()
             result[kw] = round(float(row[0]), 2) if row else None
         con.close()
     except Exception:
@@ -250,8 +251,9 @@ def _get_portfolio_status() -> dict:
         rows2 = con.execute("""
             SELECT ticker, ret_1m, ret_3m, mdd_52w
             FROM portfolio_etf
-            WHERE date = (SELECT MAX(date) FROM portfolio_etf)
-        """).fetchall()
+            WHERE date = (SELECT MAX(date) FROM portfolio_etf WHERE date<=?)
+              AND (price_asof IS NULL OR price_asof<=?)
+        """, (kst_today().isoformat(), kst_today().isoformat())).fetchall()
         for r in rows2:
             etf_rets[r[0]] = {"ret_1m": r[1], "ret_3m": r[2], "mdd_52w": r[3]}
         con.close()
@@ -530,11 +532,12 @@ def _build_situation_context(
     # ── 함대 현재 상태 자동 주입 ──
     # 가격·손익은 일별 원장, 비중·목표·괴리는 현재 adaptive 정책·현금 포함 분모만 사용.
     try:
-        from database import get_latest_portfolio_state
+        from database import load_authoritative_portfolio_snapshot
         from analyzers.portfolio_policy_view import build_portfolio_policy_evidence
 
-        fleet = get_latest_portfolio_state()
-        if fleet:
+        portfolio_auth = load_authoritative_portfolio_snapshot()
+        fleet = list(portfolio_auth.get("daily_rows") or [])
+        if portfolio_auth.get("found"):
             evidence = build_portfolio_policy_evidence(fleet)
             if evidence.get("status") != "OK":
                 ctx += (
@@ -553,7 +556,9 @@ def _build_situation_context(
                           if r.get("mdd_from_peak") is not None
                           and not r.get("is_satellite")]
             avg_mdd = (sum(fleet_mdds) / len(fleet_mdds)) if fleet_mdds else None
-            fleet_date = fleet[0].get("date", "?")
+            fleet_date = str(
+                portfolio_auth.get("date") or evidence.get("as_of_date") or "?"
+            )
 
             ctx += (
                 f"\n\n[함대 현재 상태 — Phase 10 ({fleet_date})]"

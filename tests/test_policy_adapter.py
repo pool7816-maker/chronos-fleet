@@ -1,6 +1,6 @@
 """adaptive_growth_v2 생산 판단·승인형 실행 계약."""
 
-from datetime import date
+from datetime import date, timedelta
 import json
 
 import pytest
@@ -431,6 +431,114 @@ def test_shadow_snapshot_and_m0_state_persist_atomically(temp_db):
     assert state["fully_live"] == 0
 
 
+def test_strategy_policy_writer_rejects_future_snapshot_atomically(temp_db):
+    future = (date.today() + timedelta(days=1)).isoformat()
+    snap = build_shadow_policy_snapshot(
+        as_of_date=future, market_state="Green")
+
+    with pytest.raises(ValueError, match="future"):
+        persist_strategy_shadow(snap)
+
+    with temp_db.conn() as con:
+        assert con.execute(
+            "SELECT COUNT(*) FROM strategy_policy_snapshot"
+        ).fetchone()[0] == 0
+        assert con.execute(
+            "SELECT COUNT(*) FROM strategy_migration_state"
+        ).fetchone()[0] == 0
+
+
+def test_strategy_policy_loader_ignores_out_of_band_future_row(temp_db):
+    today = date.today().isoformat()
+    future = (date.today() + timedelta(days=1)).isoformat()
+    current = build_shadow_policy_snapshot(
+        as_of_date=today, market_state="Green")
+    persist_strategy_shadow(current)
+    poisoned = dict(current, as_of_date=future, market_state="Red")
+    with temp_db.conn() as con:
+        con.execute(
+            """
+            INSERT INTO strategy_policy_snapshot(
+                as_of_date, policy_version, live_policy_version, mode,
+                migration_phase, market_state, data_quality_level, source_sha256,
+                policy_json, readiness_json, created_at
+            ) VALUES(?,?,?,?,?,?,?,?,?,?,?)
+            """,
+            (
+                future, poisoned["policy_version"], poisoned["live_policy_version"],
+                poisoned["mode"], poisoned["migration_phase"], "Red", "ok",
+                poisoned["source_sha256"],
+                json.dumps(poisoned, ensure_ascii=False, sort_keys=True),
+                "{}", future + "T09:00:00+09:00",
+            ),
+        )
+
+    loaded = load_latest_strategy_policy_snapshot()
+    assert loaded is not None
+    assert loaded["as_of_date"] == today
+    assert loaded["market_state"] == "Green"
+
+
+def test_strategy_policy_loader_rejects_payload_date_or_version_mismatch(temp_db):
+    today = date.today().isoformat()
+    snap = build_shadow_policy_snapshot(
+        as_of_date=today, market_state="Green")
+    persist_strategy_shadow(snap)
+    with temp_db.conn() as con:
+        poisoned = dict(snap, as_of_date="2026-08-01")
+        con.execute(
+            "UPDATE strategy_policy_snapshot SET policy_json=? "
+            "WHERE as_of_date=? AND policy_version=?",
+            (json.dumps(poisoned), today, snap["policy_version"]),
+        )
+    assert load_latest_strategy_policy_snapshot() is None
+
+
+def test_future_snapshot_cannot_gain_injected_production_authority():
+    future = (date.today() + timedelta(days=1)).isoformat()
+    snap = build_shadow_policy_snapshot(
+        as_of_date=future, market_state="Green")
+    authority = resolve_strategy_authority(
+        snap, {"phase": "M1_POLICY_TRANSITION_LIVE"})
+    assert authority["adaptive_production"] is False
+    assert authority["policy_authority"] == "BLOCKED_POLICY_AUTHORITY"
+    assert "snapshot_date_valid_and_not_future" in authority[
+        "failed_activation_checks"]
+
+
+def test_activation_does_not_select_out_of_band_future_policy(temp_db):
+    future = (date.today() + timedelta(days=1)).isoformat()
+    snap = build_shadow_policy_snapshot(
+        as_of_date=future, market_state="Green")
+    with temp_db.conn() as con:
+        con.execute(
+            """
+            INSERT INTO strategy_policy_snapshot(
+                as_of_date, policy_version, live_policy_version, mode,
+                migration_phase, market_state, data_quality_level, source_sha256,
+                policy_json, readiness_json, created_at
+            ) VALUES(?,?,?,?,?,?,?,?,?,?,?)
+            """,
+            (
+                future, snap["policy_version"], snap["live_policy_version"],
+                snap["mode"], snap["migration_phase"], snap["market_state"],
+                "ok", snap["source_sha256"], json.dumps(snap), "{}",
+                future + "T09:00:00+09:00",
+            ),
+        )
+    with pytest.raises(RuntimeError, match="스냅샷이 없어"):
+        activate_adaptive_production_transition(approved_by="TEST")
+    with temp_db.conn() as con:
+        row = con.execute(
+            "SELECT mode,migration_phase FROM strategy_policy_snapshot "
+            "WHERE as_of_date=?", (future,),
+        ).fetchone()
+        assert row == (snap["mode"], snap["migration_phase"])
+        assert con.execute(
+            "SELECT COUNT(*) FROM strategy_migration_state"
+        ).fetchone()[0] == 0
+
+
 def test_activation_promotes_direction_without_faking_readiness_or_orders(temp_db):
     snap = build_shadow_policy_snapshot(
         as_of_date="2026-08-01", market_state="Green")
@@ -592,6 +700,29 @@ def test_repeated_broker_reconciliation_is_idempotent_and_correction_is_delta(te
     assert load_cash_ledger_evidence()["ledger_cash_usd"] == pytest.approx(99.7)
 
 
+def test_cash_reconciliation_uses_its_as_of_date_not_later_cash_events(temp_db):
+    with temp_db.conn() as con:
+        con.executemany(
+            "INSERT INTO trades(date,ticker,action,quantity,price,leg_type) "
+            "VALUES(?,'CASH','BUY',?,1.0,'EXTERNAL_CASH')",
+            [("2026-08-01", 100.0), ("2026-08-02", 50.0)],
+        )
+
+    result = save_strategy_cash_reconciliation(
+        "2026-08-01", cash_usd=100.0, cash_krw=0.0,
+        settled_cash_available_usd=100.0,
+    )
+
+    assert result["ledger_before_usd"] == 100.0
+    assert result["ledger_adjustment_usd"] == 0.0
+    with temp_db.conn() as con:
+        assert con.execute(
+            "SELECT COUNT(*) FROM trades "
+            "WHERE leg_type IN ('RECONCILIATION','RECONCILIATION_EXTERNAL')"
+        ).fetchone()[0] == 0
+    assert load_cash_ledger_evidence()["ledger_cash_usd"] == 150.0
+
+
 def test_cash_reconciliation_reweights_clean_snapshot_without_collection(temp_db):
     daily = [{
         "ticker": "QLD", "shares": 9.0, "current_price": 100.0,
@@ -611,6 +742,79 @@ def test_cash_reconciliation_reweights_clean_snapshot_without_collection(temp_db
     assert auth["dirty"] is False
     assert auth["holdings"]["QLD"] == pytest.approx(90.0)
     assert auth["daily_rows"][0]["weight_pct"] == pytest.approx(90.0)
+
+
+def test_cash_reconciliation_rolls_back_on_equal_count_ticker_mismatch(temp_db):
+    daily = [{
+        "ticker": "QLD", "shares": 9.0, "current_price": 100.0,
+        "market_value_usd": 900.0, "weight_pct": 100.0,
+    }]
+    holdings = [{"ticker": "QLD", "weight_pct": 100.0}]
+    assert publish_portfolio_snapshot(
+        "2026-08-01", daily, holdings,
+        source_revision=get_trade_revision(), price_asof="2026-08-01",
+    )["status"] == "complete"
+    with temp_db.conn() as con:
+        con.execute(
+            "UPDATE portfolio_holdings SET ticker='RSSB' "
+            "WHERE date='2026-08-01' AND ticker='QLD'"
+        )
+
+    with pytest.raises(ValueError, match="ticker rowset mismatch"):
+        save_strategy_cash_reconciliation(
+            "2026-08-01", cash_usd=100.0, cash_krw=0.0,
+            settled_cash_available_usd=100.0,
+        )
+
+    assert temp_db.count("manual_indicators") == 0
+    assert temp_db.count("trades") == 0
+    with temp_db.conn() as con:
+        assert con.execute(
+            "SELECT ticker,weight_pct FROM portfolio_daily_state "
+            "WHERE date='2026-08-01'"
+        ).fetchall() == [("QLD", 100.0)]
+        assert con.execute(
+            "SELECT ticker,weight_pct FROM portfolio_holdings "
+            "WHERE date='2026-08-01'"
+        ).fetchall() == [("RSSB", 100.0)]
+
+
+def test_cash_reconciliation_rolls_back_if_reweight_update_hits_no_row(temp_db):
+    daily = [{
+        "ticker": "QLD", "shares": 9.0, "current_price": 100.0,
+        "market_value_usd": 900.0, "weight_pct": 100.0,
+    }]
+    holdings = [{"ticker": "QLD", "weight_pct": 100.0}]
+    assert publish_portfolio_snapshot(
+        "2026-08-01", daily, holdings,
+        source_revision=get_trade_revision(), price_asof="2026-08-01",
+    )["status"] == "complete"
+    with temp_db.conn() as con:
+        con.execute("""
+            CREATE TRIGGER ignore_holdings_reweight
+            BEFORE UPDATE OF weight_pct ON portfolio_holdings
+            BEGIN
+                SELECT RAISE(IGNORE);
+            END
+        """)
+
+    with pytest.raises(RuntimeError, match="did not update exactly one row"):
+        save_strategy_cash_reconciliation(
+            "2026-08-01", cash_usd=100.0, cash_krw=0.0,
+            settled_cash_available_usd=100.0,
+        )
+
+    assert temp_db.count("manual_indicators") == 0
+    assert temp_db.count("trades") == 0
+    with temp_db.conn() as con:
+        assert con.execute(
+            "SELECT weight_pct FROM portfolio_daily_state "
+            "WHERE date='2026-08-01'"
+        ).fetchone()[0] == 100.0
+        assert con.execute(
+            "SELECT weight_pct FROM portfolio_holdings "
+            "WHERE date='2026-08-01'"
+        ).fetchone()[0] == 100.0
 
 
 def test_settled_cash_above_broker_cash_is_rejected_atomically(temp_db):

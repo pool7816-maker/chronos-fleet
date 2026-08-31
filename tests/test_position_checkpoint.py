@@ -5,6 +5,11 @@
 # opening 체크포인트로 누락 매수 복원.
 # ══════════════════════════════════════════════════════════════════════
 
+import sqlite3
+
+import pytest
+
+import database
 from analyzers import position_checkpoint as pc
 from analyzers.regime import _calc_realized_gains
 
@@ -26,6 +31,63 @@ def test_set_load_delete(temp_db):
     assert len(pc.list_checkpoints()) == 2
     assert pc.delete_checkpoint("TQQQ", "2025-01-01") is True
     assert "TQQQ" not in pc.load_checkpoints()
+
+
+@pytest.mark.parametrize(
+    ("ticker", "quantity", "cost_krw", "cost_usd"),
+    [
+        ("", 1.0, None, 100.0),
+        ("CASH", 1.0, None, 100.0),
+        ("SPY", -1.0, None, 100.0),
+        ("SPY", float("nan"), None, 100.0),
+        ("SPY", float("inf"), None, 100.0),
+        ("SPY", 1.0, -1.0, 100.0),
+        ("SPY", 1.0, 130_000.0, float("inf")),
+    ],
+)
+def test_checkpoint_rejects_invalid_authority_values(
+        temp_db, ticker, quantity, cost_krw, cost_usd):
+    assert pc.set_checkpoint(
+        ticker, "2026-08-25", quantity,
+        cost_krw=cost_krw, cost_usd=cost_usd,
+    ) is False
+    assert temp_db.count("position_checkpoint") == 0
+
+
+class _BrokenCheckpointConnection:
+    def __init__(self):
+        self.closed = False
+
+    def execute(self, *_args, **_kwargs):
+        raise sqlite3.OperationalError("checkpoint read failed")
+
+    def close(self):
+        self.closed = True
+
+
+def test_checkpoint_load_read_error_is_not_misreported_as_empty():
+    with pytest.raises(sqlite3.OperationalError, match="checkpoint read failed"):
+        pc.load_checkpoints(con=_BrokenCheckpointConnection())
+
+
+def test_checkpoint_load_rejects_corrupt_persisted_authority(temp_db):
+    with temp_db.conn() as con:
+        con.execute(
+            "INSERT INTO position_checkpoint"
+            "(ticker,as_of_date,quantity,cost_krw,cost_usd,source,note) "
+            "VALUES('SPY','2026-08-25',-1.0,NULL,100.0,'broken','test')"
+        )
+    with pytest.raises(ValueError, match="quantity"):
+        pc.load_checkpoints()
+
+
+def test_checkpoint_list_read_error_is_propagated_and_connection_closed(
+        monkeypatch):
+    broken = _BrokenCheckpointConnection()
+    monkeypatch.setattr(database, "get_connection", lambda: broken)
+    with pytest.raises(sqlite3.OperationalError, match="checkpoint read failed"):
+        pc.list_checkpoints()
+    assert broken.closed is True
 
 
 def test_checkpoint_mutations_mark_portfolio_snapshot_dirty_atomically(temp_db):

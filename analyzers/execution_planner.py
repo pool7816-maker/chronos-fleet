@@ -11,7 +11,7 @@ import math
 import re
 import json
 from datetime import date, datetime
-from typing import Any
+from typing import Any, Mapping
 
 from config import (
     ADAPTIVE_GROWTH_POLICY,
@@ -26,9 +26,155 @@ from strategy_registry import destination_asset_tickers, destination_strategic_t
 BLOCKED_STATES = {
     "BLOCKED_DATA", "BLOCKED_NEW_BUY", "BLOCKED_SNAPSHOT", "BLOCKED_JUDGE",
     "BLOCKED_STRATEGY", "BLOCKED_CASH", "BLOCKED_POLICY_AUTHORITY",
-    "BLOCKED_POLICY_ENGINE",
+    "BLOCKED_POLICY_ENGINE", "BLOCKED_POLICY_ACCOUNTING",
+    "BLOCKED_COMPARISON_INCONSISTENT",
     "STALE_EXECUTION_INPUTS",
+    "NEEDS_AMMO_SNAPSHOT",
 }
+
+QUANTITY_PLAN_INTENT_KINDS = {
+    "ORDER",
+    "CONTRIBUTION",
+    "PAIRED_REBALANCE",
+    "M1_TRANSITION",
+    "FUNDING_SHORTFALL",
+    "DEEP_BUY_SCENARIO",
+}
+
+
+def execution_state_blocks_quantity(state: object) -> bool:
+    """정수 수량 권위를 발행할 수 없는 실행 상태인지 판정한다.
+
+    ``BLOCKED_STATES``는 기존 소비자 호환용 목록으로 남기되, 새 ``BLOCKED_*``
+    상태가 추가될 때 목록 누락으로 우회되지 않도록 접두어를 정본으로 사용한다.
+    stale 가격과 승인 탄약 부재도 같은 수량 차단 의미다.
+    """
+    normalized = str(state or "").strip().upper()
+    return (
+        normalized.startswith("BLOCKED_")
+        or normalized in {"STALE_EXECUTION_INPUTS", "NEEDS_AMMO_SNAPSHOT"}
+    )
+
+
+def execution_intent_requires_plan(intent: object) -> bool:
+    """수량 계산을 요청한 확정 intent인지 판정한다."""
+    body = dict(intent or {}) if isinstance(intent, Mapping) else {}
+    return (
+        str(body.get("confidence") or "").strip().lower() in {"high", "session"}
+        and str(body.get("kind") or "").strip().upper() in QUANTITY_PLAN_INTENT_KINDS
+    )
+
+
+def execution_intent_requests_new_buy(intent: object) -> bool:
+    """상위 HOLD_NEW_BUYS가 차단해야 하는 매수 포함 intent인지 판정한다."""
+    body = dict(intent or {}) if isinstance(intent, Mapping) else {}
+    kind = str(body.get("kind") or "").strip().upper()
+    if kind == "ORDER":
+        return str(body.get("action") or "BUY").strip().upper() != "SELL"
+    return kind in {
+        "CONTRIBUTION",
+        "PAIRED_REBALANCE",
+        "M1_TRANSITION",
+        "FUNDING_SHORTFALL",
+        "DEEP_BUY_SCENARIO",
+    }
+
+
+def _reason_list(value: object) -> list[str]:
+    if isinstance(value, str):
+        text = value.strip()
+        return [text] if text else []
+    if isinstance(value, (list, tuple, set, frozenset)):
+        return [
+            text for item in value
+            if (text := str(item or "").strip())
+        ]
+    return []
+
+
+def resolve_execution_block_reason(
+    *,
+    effective_state: object,
+    production_gate: Mapping | None = None,
+    execution: Mapping | None = None,
+    plan: Mapping | None = None,
+    fallback: str = "상위 실행 게이트가 수량 권위를 차단함",
+) -> str:
+    """차단 근거를 상위 게이트 우선순위로 안전하게 정규화한다.
+
+    실제 operations 계약은 복수 ``reasons``를 사용한다. 상위 차단 중 먼저 계산된
+    READY plan의 성공 사유가 노출되지 않도록, plan 사유는 plan 자체 상태가 최종
+    차단 상태와 일치할 때만 사용한다.
+    """
+    gate = dict(production_gate or {})
+    context = dict(execution or {})
+    plan_body = dict(plan or {})
+    state = str(effective_state or "").strip().upper()
+
+    for source in (gate.get("reasons"), context.get("reasons")):
+        reasons = _reason_list(source)
+        if reasons:
+            return "; ".join(reasons)
+    for value in (
+        gate.get("reason"),
+        (gate.get("policy_accounting_overlay") or {}).get("error"),
+        context.get("reason"),
+        (context.get("plan_diagnostic") or {}).get("reason"),
+    ):
+        text = str(value or "").strip()
+        if text:
+            return text
+
+    plan_state = str(plan_body.get("state") or "").strip().upper()
+    if plan_state == state and execution_state_blocks_quantity(plan_state):
+        text = str(plan_body.get("reason") or "").strip()
+        if text:
+            return text
+    return fallback
+
+
+def resolve_effective_execution_state(
+    *,
+    plan_state: object = None,
+    execution_state: object = None,
+    production_gate: dict | None = None,
+    intent: dict | None = None,
+    plan_present: bool | None = None,
+) -> tuple[str, bool]:
+    """계획보다 우선하는 생산 게이트를 반영한 상태와 수량 차단 여부를 반환한다."""
+    gate = dict(production_gate or {})
+    gate_state = str(gate.get("state") or "").strip().upper()
+    explicit_state = str(execution_state or "").strip().upper()
+    local_plan_state = str(plan_state or "").strip().upper()
+
+    if gate.get("actions_usable", True) is False:
+        # READY와 actions_usable=False가 함께 들어오는 비정상 조합도 READY로
+        # 노출하지 않는다.
+        state = (
+            gate_state
+            if execution_state_blocks_quantity(gate_state)
+            else "BLOCKED_PRODUCTION_GATE"
+        )
+        return state, True
+    if execution_state_blocks_quantity(gate_state):
+        return gate_state, True
+    if (
+        gate_state == "HOLD_NEW_BUYS"
+        and execution_intent_requests_new_buy(intent)
+        and (bool(plan_present) or execution_intent_requires_plan(intent))
+    ):
+        return "BLOCKED_NEW_BUY", True
+    if execution_state_blocks_quantity(explicit_state):
+        return explicit_state, True
+    if execution_state_blocks_quantity(local_plan_state):
+        return local_plan_state, True
+    if plan_present is False and execution_intent_requires_plan(intent):
+        return "BLOCKED_PLAN_UNAVAILABLE", True
+
+    return (
+        explicit_state or local_plan_state or gate_state or "NOT_REQUESTED",
+        False,
+    )
 
 
 def parse_krw_amount(text: str) -> int | None:
@@ -1328,6 +1474,42 @@ def plan_contribution(
     return result
 
 
+def _load_latest_tracked_price_rows(
+    con,
+    tracked: set[str],
+    *,
+    cutoff_date: str | None = None,
+) -> list[tuple]:
+    """Return latest tracked prices with their real observation dates.
+
+    ``portfolio_etf.date`` is the materialization date.  A carried-forward
+    price can therefore have an older ``price_asof`` and must not inherit the
+    materialization date for execution-freshness checks.
+    """
+    tickers = sorted({str(value).strip().upper() for value in tracked if value})
+    if not tickers:
+        return []
+    if cutoff_date is None:
+        from database import kst_today
+
+        cutoff_date = kst_today().isoformat()
+    placeholders = ",".join("?" for _ in tickers)
+    return con.execute("""
+        SELECT p.ticker, p.price,
+               COALESCE(NULLIF(p.price_asof, ''), p.date) AS price_asof
+        FROM portfolio_etf p
+        JOIN (
+            SELECT ticker, MAX(date) AS max_date
+            FROM portfolio_etf
+            WHERE ticker IN ({}) AND price IS NOT NULL
+              AND date<=?
+              AND (price_asof IS NULL OR price_asof='' OR price_asof<=?)
+            GROUP BY ticker
+        ) latest ON latest.ticker=p.ticker AND latest.max_date=p.date
+        WHERE p.price IS NOT NULL
+    """.format(placeholders), (*tickers, cutoff_date, cutoff_date)).fetchall()
+
+
 def build_planning_context(regime_result: dict) -> dict:
     """운영 DB를 읽어 순수 계산기에 전달할 권위 스냅샷을 만든다."""
     from analyzers.exposure import _load_cash_usd
@@ -1338,6 +1520,7 @@ def build_planning_context(regime_result: dict) -> dict:
         load_active_deep_buy_ammo_cycle,
         load_authoritative_portfolio_snapshot,
         load_cash_ledger_evidence,
+        kst_today,
         load_latest_strategy_policy_snapshot,
         load_latest_strategy_cash_reconciliation,
         load_strategy_migration_state,
@@ -1388,6 +1571,7 @@ def build_planning_context(regime_result: dict) -> dict:
     last_successful_collection_at = None
     collection_source_asof = {}
     momentum_rows = []
+    today_iso = kst_today().isoformat()
     with get_connection() as con:
         row = con.execute("""
             SELECT mi.value, COALESCE(im.observation_date, mi.date)
@@ -1395,18 +1579,22 @@ def build_planning_context(regime_result: dict) -> dict:
             LEFT JOIN indicator_meta im
               ON im.date=mi.date AND im.keyword=mi.keyword
             WHERE mi.keyword='USD/KRW' AND mi.value IS NOT NULL
+              AND mi.date<=?
+              AND (im.observation_date IS NULL OR im.observation_date<=?)
             ORDER BY mi.date DESC LIMIT 1
-        """).fetchone()
+        """, (today_iso, today_iso)).fetchone()
         if row:
             fx_rate, fx_asof = finite_or_none(row[0]), row[1]
         core = destination_asset_tickers()
         if core:
             momentum_rows = con.execute("""
                 SELECT ticker, ret_1m FROM portfolio_etf
-                WHERE date=(SELECT MAX(date) FROM portfolio_etf)
+                WHERE date=(SELECT MAX(date) FROM portfolio_etf WHERE date<=?)
                   AND ticker IN ({}) AND ret_1m IS NOT NULL
+                  AND (price_asof IS NULL OR price_asof<=?)
                 ORDER BY ret_1m DESC
-            """.format(",".join("?" for _ in core)), core).fetchall()
+            """.format(",".join("?" for _ in core)),
+                (today_iso, *core, today_iso)).fetchall()
         # 0주 목적지 자산(예: QQQM)도 계산에 가격이 필요하다. 보유 스냅샷의
         # 평가가격을 우선하고, 없는 종목만 종목별 최신 ETF 관측으로 보완한다.
         tracked = set(core)
@@ -1415,17 +1603,8 @@ def build_planning_context(regime_result: dict) -> dict:
             tracked.update((state_bands or {}).keys())
         tracked.update((ADAPTIVE_GROWTH_POLICY.get("legacy_sleeve") or {}).keys())
         if tracked:
-            price_rows = con.execute("""
-                SELECT p.ticker, p.price, p.date
-                FROM portfolio_etf p
-                JOIN (
-                    SELECT ticker, MAX(date) AS max_date
-                    FROM portfolio_etf
-                    WHERE ticker IN ({}) AND price IS NOT NULL
-                    GROUP BY ticker
-                ) latest ON latest.ticker=p.ticker AND latest.max_date=p.date
-                WHERE p.price IS NOT NULL
-            """.format(",".join("?" for _ in tracked)), sorted(tracked)).fetchall()
+            price_rows = _load_latest_tracked_price_rows(
+                con, tracked, cutoff_date=today_iso)
             for ticker_value, price_value, asof_value in price_rows:
                 ticker_key = str(ticker_value).upper()
                 if ticker_key not in prices and finite_or_none(price_value) is not None:
@@ -1544,6 +1723,7 @@ def build_planning_context(regime_result: dict) -> dict:
         "last_successful_collection_at": last_successful_collection_at,
         "market_observation_date": market_asof,
         "portfolio_snapshot_date": auth.get("date"),
+        "portfolio_revision": auth.get("source_revision"),
         "price_observation_dates": price_asof,
         "cash_reconciliation_date": cash_asof,
         "policy_as_of_date": policy_asof,

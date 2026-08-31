@@ -205,6 +205,68 @@ def validate_decision_packet(packet: Mapping[str, Any]) -> None:
     execution = packet.get("execution") or {}
     if not execution.get("state"):
         errors.append("execution.state is required")
+    plan_raw = execution.get("plan")
+    plan = dict(plan_raw) if isinstance(plan_raw, Mapping) else {}
+    if plan_raw is not None and not isinstance(plan_raw, Mapping):
+        errors.append("execution.plan must be an object or null")
+    gate = dict(execution.get("production_gate") or {})
+    if execution.get("actions_usable") is False:
+        gate["actions_usable"] = False
+        gate.setdefault("state", execution.get("state"))
+    try:
+        from analyzers.execution_planner import resolve_effective_execution_state
+
+        _effective_state, quantity_blocked = resolve_effective_execution_state(
+            plan_state=plan.get("state"),
+            execution_state=execution.get("state"),
+            production_gate=gate,
+            intent=execution.get("intent") or {},
+            plan_present=bool(plan),
+        )
+    except Exception as exc:
+        quantity_blocked = True
+        errors.append(
+            "execution quantity-blocking validation failed: "
+            + type(exc).__name__
+        )
+
+    quantity_raw = execution.get("quantity_authority")
+    quantity_authority = (
+        dict(quantity_raw) if isinstance(quantity_raw, Mapping) else {}
+    )
+    if quantity_raw is not None and not isinstance(quantity_raw, Mapping):
+        errors.append("execution.quantity_authority must be an object or null")
+    if quantity_blocked and quantity_authority:
+        errors.append("quantity authority forbidden for blocked execution")
+    if quantity_authority:
+        canonical_raw = quantity_authority.get("canonical_execution_plan")
+        canonical = (
+            dict(canonical_raw) if isinstance(canonical_raw, Mapping) else {}
+        )
+        if not canonical:
+            errors.append("quantity authority canonical execution plan is required")
+        else:
+            try:
+                from analyzers.execution_lineage import validate_execution_plan_identity
+
+                validation = validate_execution_plan_identity(canonical)
+                if not validation["valid"]:
+                    errors.append(
+                        "quantity authority canonical plan identity mismatch"
+                    )
+                if quantity_authority.get("hash_verified") is not True:
+                    errors.append("quantity authority hash_verified must be true")
+                if quantity_authority.get("plan_id") != validation.get("plan_id"):
+                    errors.append("quantity authority plan_id mismatch")
+                if quantity_authority.get("plan_hash") != validation.get("plan_hash"):
+                    errors.append("quantity authority plan_hash mismatch")
+                if not plan or normalize_json_value(plan) != normalize_json_value(canonical):
+                    errors.append("quantity authority canonical plan mismatch")
+            except Exception as exc:
+                errors.append(
+                    "quantity authority identity validation failed: "
+                    + type(exc).__name__
+                )
 
     tactics = packet.get("tactics") or {}
     catalog = tactics.get("catalog")

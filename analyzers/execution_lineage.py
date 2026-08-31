@@ -184,6 +184,7 @@ def assess_execution_freshness(
     reference = matrix.get("decision_generated_at") or context.get("built_at")
     completed = latest_completed_xnys_session(reference)
     reference_day = completed.get("latest_completed_session_date")
+    decision_day = _day(reference)
     portfolio_asof = matrix.get("portfolio_snapshot_date") or context.get("portfolio_asof")
     price_dates = dict(matrix.get("price_observation_dates") or context.get("price_asof") or {})
     selected_source = list(price_dates) if tickers is None else tickers
@@ -192,7 +193,14 @@ def assess_execution_freshness(
     price_ages = {ticker: _age_sessions(price_dates.get(ticker), reference_day)
                   for ticker in selected}
     stale: list[dict] = []
-    if portfolio_age is None:
+    portfolio_day = _day(portfolio_asof)
+    if (portfolio_day is not None and decision_day is not None
+            and portfolio_day > decision_day):
+        stale.append({"input": "portfolio", "reason": "미래 기준일",
+                      "observation_date": portfolio_asof,
+                      "decision_calendar_date": decision_day.isoformat(),
+                      "latest_completed_session_date": reference_day})
+    elif portfolio_age is None:
         stale.append({"input": "portfolio", "reason": "기준일 없음",
                       "observation_date": portfolio_asof,
                       "latest_completed_session_date": reference_day})
@@ -202,7 +210,17 @@ def assess_execution_freshness(
                       "observation_date": portfolio_asof,
                       "latest_completed_session_date": reference_day})
     for ticker, age in price_ages.items():
-        if age is None:
+        observed_day = _day(price_dates.get(ticker))
+        completed_day = _day(reference_day)
+        if (observed_day is not None and completed_day is not None
+                and observed_day > completed_day):
+            stale.append({
+                "input": f"price:{ticker}",
+                "reason": "미완료·미래 시장 세션 관측일",
+                "observation_date": price_dates.get(ticker),
+                "latest_completed_session_date": reference_day,
+            })
+        elif age is None:
             stale.append({"input": f"price:{ticker}", "reason": "기준일 없음",
                           "observation_date": price_dates.get(ticker),
                           "latest_completed_session_date": reference_day})

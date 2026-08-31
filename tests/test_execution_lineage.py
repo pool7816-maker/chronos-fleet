@@ -100,6 +100,26 @@ def test_execution_freshness_uses_latest_completed_new_york_session():
     assert freshness["stale_inputs"][0]["observation_date"] == "2026-08-21"
 
 
+def test_execution_freshness_blocks_future_or_unfinished_authority_dates():
+    future_portfolio = _context()
+    future_portfolio["as_of_matrix"]["portfolio_snapshot_date"] = "2026-08-12"
+    portfolio = assess_execution_freshness(future_portfolio, tickers=["QLD"])
+    assert portfolio["state"] == "STALE_EXECUTION_INPUTS"
+    assert any(
+        row["input"] == "portfolio" and row["reason"] == "미래 기준일"
+        for row in portfolio["stale_inputs"])
+
+    unfinished_price = _context()
+    unfinished_price["as_of_matrix"]["price_observation_dates"]["QLD"] = (
+        "2026-08-11")
+    price = assess_execution_freshness(unfinished_price, tickers=["QLD"])
+    assert price["state"] == "STALE_EXECUTION_INPUTS"
+    assert any(
+        row["input"] == "price:QLD" and "미완료" in row["reason"]
+        for row in price["stale_inputs"])
+    assert price["deterministic_numbers_allowed"] is False
+
+
 def test_latest_completed_session_handles_early_close():
     before = latest_completed_xnys_session("2026-11-28T02:30:00+09:00")
     after = latest_completed_xnys_session("2026-11-28T03:30:00+09:00")

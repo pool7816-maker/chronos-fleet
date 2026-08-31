@@ -44,6 +44,11 @@ def snapshot_hash(snapshot: Mapping) -> str:
     return hashlib.sha256(_canonical_json(payload).encode("utf-8")).hexdigest()
 
 
+def is_valid_portfolio_revision(value: object) -> bool:
+    """탄약 분모를 결속할 수 있는 권위 포트폴리오 revision인지 판정한다."""
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
 def build_ammo_snapshot(
     *,
     cash_equiv_usd: float,
@@ -74,6 +79,8 @@ def build_ammo_snapshot(
         raise ValueError("source_plan_id and source_plan_hash must be provided together")
     if not str(as_of_date or "").strip():
         raise ValueError("as_of_date is required")
+    if not is_valid_portfolio_revision(portfolio_revision):
+        raise ValueError("portfolio_revision must be a non-negative integer")
     approved = approved_at or datetime.now(
         ZoneInfo("Asia/Seoul")
     ).isoformat(timespec="seconds")
@@ -83,9 +90,7 @@ def build_ammo_snapshot(
         "policy_version": ADAPTIVE_GROWTH_POLICY["policy_version"],
         "status": "ACTIVE",
         "as_of_date": str(as_of_date),
-        "portfolio_revision": (
-            int(portfolio_revision) if portfolio_revision is not None else None
-        ),
+        "portfolio_revision": portfolio_revision,
         "cash_reconciliation_date": (
             str(cash_reconciliation_date) if cash_reconciliation_date else None
         ),
@@ -107,6 +112,7 @@ def verify_ammo_snapshot(snapshot: Mapping | None) -> dict:
     raw = dict(snapshot or {})
     required = (
         "cycle_id", "policy_version", "status", "as_of_date",
+        "portfolio_revision",
         "cash_equiv_usd", "defensive_sale_net_usd", "initial_ammo_usd",
         "snapshot_hash", "approved_at",
     )
@@ -118,6 +124,9 @@ def verify_ammo_snapshot(snapshot: Mapping | None) -> dict:
         reasons.append("policy_version_mismatch")
     if raw.get("status") != "ACTIVE":
         reasons.append("cycle_not_active")
+    revision = raw.get("portfolio_revision")
+    if revision is not None and not is_valid_portfolio_revision(revision):
+        reasons.append("invalid_portfolio_revision")
     cash = finite_or_none(raw.get("cash_equiv_usd"))
     sale = finite_or_none(raw.get("defensive_sale_net_usd"))
     initial = finite_or_none(raw.get("initial_ammo_usd"))

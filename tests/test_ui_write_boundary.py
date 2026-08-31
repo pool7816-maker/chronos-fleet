@@ -58,6 +58,33 @@ def test_dashboard_status_query_is_read_only(temp_db):
         assert _hash(temp_db.path) == before_hash
 
 
+def test_dashboard_status_ignores_out_of_band_future_rows(temp_db):
+    from datetime import timedelta
+
+    import database as db
+
+    today = db.kst_today().isoformat()
+    future = (db.kst_today() + timedelta(days=1)).isoformat()
+    with temp_db.conn() as con:
+        con.executemany(
+            "INSERT INTO market_indicators(date,keyword,value) VALUES(?,?,?)",
+            [(today, "VIX", 18.0), (future, "VIX", 99.0)],
+        )
+        con.executemany(
+            "INSERT INTO period_snapshot(date) VALUES(?)",
+            [(today,), (future,)],
+        )
+        con.executemany(
+            "INSERT INTO portfolio_daily_state(date,ticker) VALUES(?,?)",
+            [(today, "QLD"), (future, "QQQM")],
+        )
+        status = read_dashboard_data_status(con)
+
+    assert status.market_date == today
+    assert status.period_snapshot_date == today
+    assert status.portfolio_snapshot_date == today
+
+
 def test_dashboard_status_weekend_freshness():
     status = DashboardDataStatus("2026-07-24", None, None)
     assert status.expected_business_date(date(2026, 7, 26)) == date(2026, 7, 24)

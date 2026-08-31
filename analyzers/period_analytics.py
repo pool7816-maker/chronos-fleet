@@ -24,7 +24,7 @@
 from datetime import date, datetime, timedelta
 from typing import Optional
 from numeric_utils import finite_or_none  # N1: 읽기 경계 NaN/inf 차단
-from database import get_connection
+from database import get_connection, kst_today
 
 
 # ──────────────────────────────────────────────────────────────────────
@@ -1081,9 +1081,9 @@ def _get_latest_value(keyword: str, target_date: Optional[str] = None) -> Option
         else:
             row = con.execute("""
                 SELECT value FROM market_indicators
-                WHERE keyword=?
+                WHERE keyword=? AND date<=?
                 ORDER BY date DESC LIMIT 1
-            """, (keyword,)).fetchone()
+            """, (keyword, kst_today().isoformat())).fetchone()
         return finite_or_none(row[0]) if row else None   # N1: 비유한 강등
     except Exception:
         return None

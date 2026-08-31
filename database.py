@@ -7,7 +7,7 @@ import sqlite3
 import os
 import math
 import uuid
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Literal, Sequence
@@ -161,6 +161,30 @@ def _find_db_path() -> str | None:
 # 운영 코드는 require_database_path()/get_connection()만 사용한다.
 DB_PATH: str | None = _find_db_path()
 KST = pytz.timezone("Asia/Seoul")
+
+
+def kst_today():
+    """Return the authoritative calendar day for user-entered events."""
+    return datetime.now(KST).date()
+
+
+def validate_kst_iso_date(value, *, field_name: str = "date") -> str:
+    """Normalize a strict ISO date and reject dates after KST today.
+
+    User-authored ledger and evidence dates are authoritative inputs. Keeping
+    their validation in the backend prevents a future row from bypassing a UI
+    ``max_value`` through CSV import, a stale browser tab, or a direct caller.
+    """
+    raw = str(value or "").strip()
+    try:
+        parsed = datetime.strptime(raw, "%Y-%m-%d").date()
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{field_name} must be YYYY-MM-DD") from exc
+    if raw != parsed.isoformat():
+        raise ValueError(f"{field_name} must be YYYY-MM-DD")
+    if parsed > kst_today():
+        raise ValueError(f"{field_name} cannot be in the future (KST)")
+    return parsed.isoformat()
 
 
 def require_database_target(*, write: bool = False) -> DatabaseTarget:
@@ -381,7 +405,11 @@ def _insert_market_indicator_rows(
             status = "degraded"
         observation_date = meta.get("observation_date")
         if observation_date is not None:
-            observation_date = str(observation_date)[:10]
+            observation_date = validate_kst_iso_date(
+                observation_date, field_name="indicator observation date")
+            if observation_date > date_str:
+                raise ValueError(
+                    "indicator observation date cannot be after materialization date")
         meta_rows.append((
             date_str,
             keyword,
@@ -424,17 +452,21 @@ def save_market_indicator_rows(
     """market_indicators와 additive lineage를 한 transaction으로 UPSERT한다."""
     if not rows:
         return 0
+    normalized_rows = [
+        (validate_kst_iso_date(row[0], field_name="indicator date"), row[1], row[2])
+        for row in rows
+    ]
     conn = get_connection()
     try:
         _insert_market_indicator_rows(
             conn,
-            rows,
+            normalized_rows,
             lineage=lineage,
             run_id=run_id,
             retrieved_at=retrieved_at,
         )
         conn.commit()
-        return len(rows)
+        return len(normalized_rows)
     except Exception:
         conn.rollback()
         raise
@@ -453,6 +485,7 @@ def save_indicators(
     retrieved_at: str | None = None,
 ):
     # (v4.7 Phase3③) 트랜잭션 보호 — try/commit/except/rollback/finally close
+    date_str = validate_kst_iso_date(date_str, field_name="indicator date")
     conn = get_connection()
     try:
         c = conn.cursor()
@@ -587,6 +620,7 @@ def record_collection_run(run: dict, stages: list[dict]) -> None:
 
 def save_portfolio(date_str, portfolio_data):
     # (v4.7 Phase3③) 트랜잭션 보호 — 일부 ticker 삽입 실패 시 전체 롤백
+    date_str = validate_kst_iso_date(date_str, field_name="portfolio ETF date")
     conn = get_connection()
     try:
         c = conn.cursor()
@@ -594,6 +628,13 @@ def save_portfolio(date_str, portfolio_data):
         for ticker, d in portfolio_data.items():
             if not d:
                 continue
+            price_asof = d.get("price_asof")
+            if price_asof is not None:
+                price_asof = validate_kst_iso_date(
+                    price_asof, field_name=f"{ticker} price_asof")
+                if price_asof > date_str:
+                    raise ValueError(
+                        f"{ticker} price_asof cannot be after portfolio ETF date")
             c.execute("""
                 INSERT OR REPLACE INTO portfolio_etf
                     (date, ticker, price, ret_1m, ret_3m, ret_6m,
@@ -610,7 +651,7 @@ def save_portfolio(date_str, portfolio_data):
                 d.get("sma120"), d.get("sma120_status"),
                 d.get("sma200"), d.get("sma200_status"),
                 d.get("corr_21d"), d.get("corr_63d"), d.get("corr_252d"),
-                d.get("mdd_52w"), d.get("price_asof"),   # E-2: 실제 종가일
+                d.get("mdd_52w"), price_asof,   # E-2: 실제 종가일
             ))
 
         conn.commit()
@@ -686,6 +727,11 @@ def save_qqq_sma(date_str, sma_data):
 
 def save_manual(date_str, keyword, value, memo="") -> bool:
     """수동 입력 지표 저장 (Bull-Bear, ISM, FMS)"""
+    try:
+        date_str = validate_kst_iso_date(date_str, field_name="manual indicator date")
+    except ValueError as exc:
+        print(f"[database] 수동 입력 저장 거부: {exc}")
+        return False
     # (v4.7 Phase3③) 트랜잭션 보호
     conn = get_connection()
     try:
@@ -773,12 +819,8 @@ def save_user_investment_constraints(
     """주문 비용과 사용자 위험헌법을 한 날짜의 원자적 묶음으로 저장한다."""
     from analyzers.user_constraints import normalize_user_constraints
 
-    try:
-        parsed_as_of = datetime.strptime(str(as_of_date), "%Y-%m-%d").date()
-    except (TypeError, ValueError) as exc:
-        raise ValueError("as_of_date must be YYYY-MM-DD") from exc
-    if parsed_as_of > datetime.now(KST).date():
-        raise ValueError("user constraints date cannot be in the future")
+    as_of_date = validate_kst_iso_date(
+        as_of_date, field_name="user constraints date")
     bundle = normalize_user_constraints({
         "found": True,
         "as_of_date": str(as_of_date),
@@ -823,11 +865,11 @@ def load_latest_user_investment_constraints() -> dict:
         row = con.execute(f"""
             SELECT date
             FROM manual_indicators
-            WHERE keyword IN ({placeholders})
+            WHERE keyword IN ({placeholders}) AND date <= ?
             GROUP BY date
             HAVING COUNT(DISTINCT keyword)=?
             ORDER BY date DESC, MAX(created_at) DESC LIMIT 1
-        """, (*keywords, len(keywords))).fetchone()
+        """, (*keywords, kst_today().isoformat(), len(keywords))).fetchone()
         if not row:
             return {"found": False, "as_of_date": None}
         as_of_date = str(row[0])
@@ -883,12 +925,8 @@ def save_strategy_cash_reconciliation(
     """
     from config import CASH_RECONCILIATION_POLICY
 
-    try:
-        parsed_as_of = datetime.strptime(str(as_of_date), "%Y-%m-%d").date()
-    except (TypeError, ValueError) as exc:
-        raise ValueError("as_of_date must be YYYY-MM-DD") from exc
-    if parsed_as_of > datetime.now(KST).date():
-        raise ValueError("cash reconciliation date cannot be in the future")
+    as_of_date = validate_kst_iso_date(
+        as_of_date, field_name="cash reconciliation date")
     values = {
         "BROKER_CASH_USD": finite_or_none(cash_usd),
         "BROKER_CASH_KRW": finite_or_none(cash_krw),
@@ -930,16 +968,16 @@ def save_strategy_cash_reconciliation(
     with db_session(write=True) as con:
         latest_date_row = con.execute("""
             SELECT MAX(date) FROM manual_indicators
-            WHERE keyword IN (?, ?, ?)
-        """, _STRATEGY_CASH_KEYS).fetchone()
+            WHERE keyword IN (?, ?, ?) AND date <= ?
+        """, (*_STRATEGY_CASH_KEYS, kst_today().isoformat())).fetchone()
         latest_date = str(latest_date_row[0]) if latest_date_row and latest_date_row[0] else None
         if latest_date and str(as_of_date) < latest_date:
             raise ValueError(
                 f"cash reconciliation date cannot precede latest bundle: {latest_date}")
         balance_row = con.execute("""
             SELECT SUM(CASE WHEN action='BUY' THEN quantity ELSE -quantity END)
-            FROM trades WHERE ticker='CASH'
-        """).fetchone()
+            FROM trades WHERE ticker='CASH' AND date <= ?
+        """, (as_of_date,)).fetchone()
         ledger_before = float((balance_row or [0.0])[0] or 0.0)
         revision_before = get_trade_revision(con)
         result["ledger_before_usd"] = ledger_before
@@ -1019,8 +1057,9 @@ def _reweight_latest_snapshot_for_cash(
     meta = con.execute("""
         SELECT date, dirty_since, source_revision
         FROM portfolio_snapshot_meta
-        WHERE published_at IS NOT NULL ORDER BY date DESC LIMIT 1
-    """).fetchone()
+        WHERE published_at IS NOT NULL AND date <= ?
+        ORDER BY date DESC LIMIT 1
+    """, (kst_today().isoformat(),)).fetchone()
     if not meta:
         return {"updated": False, "reason": "NO_PUBLISHED_SNAPSHOT"}
     snapshot_date, dirty_since, source_revision = meta
@@ -1033,13 +1072,21 @@ def _reweight_latest_snapshot_for_cash(
         SELECT ticker, market_value_usd
         FROM portfolio_daily_state WHERE date=?
     """, (snapshot_date,)).fetchall()
-    holding_count = con.execute(
-        "SELECT COUNT(*) FROM portfolio_holdings WHERE date=?",
+    holding_rows = con.execute(
+        "SELECT ticker FROM portfolio_holdings WHERE date=?",
         (snapshot_date,),
-    ).fetchone()[0]
-    if len(rows) != int(holding_count or 0):
-        mark_portfolio_snapshot_dirty(con=con)
-        return {"updated": False, "reason": "SNAPSHOT_ROWSET_MISMATCH"}
+    ).fetchall()
+    daily_tickers = [str(row[0]) for row in rows if row[0]]
+    holding_tickers = [str(row[0]) for row in holding_rows if row[0]]
+    if (
+        len(daily_tickers) != len(rows)
+        or len(holding_tickers) != len(holding_rows)
+        or len(set(daily_tickers)) != len(daily_tickers)
+        or len(set(holding_tickers)) != len(holding_tickers)
+        or set(daily_tickers) != set(holding_tickers)
+    ):
+        raise ValueError(
+            "portfolio snapshot daily/holdings ticker rowset mismatch")
     market_values = {}
     for ticker, value in rows:
         parsed = finite_or_none(value)
@@ -1068,14 +1115,20 @@ def _reweight_latest_snapshot_for_cash(
 
     for ticker, value in market_values.items():
         weight = value / total * 100.0
-        con.execute(
+        daily_update = con.execute(
             "UPDATE portfolio_daily_state SET weight_pct=? WHERE date=? AND ticker=?",
             (weight, snapshot_date, ticker),
         )
-        con.execute(
+        if daily_update.rowcount != 1:
+            raise RuntimeError(
+                "portfolio daily_state cash reweight did not update exactly one row")
+        holding_update = con.execute(
             "UPDATE portfolio_holdings SET weight_pct=? WHERE date=? AND ticker=?",
             (weight, snapshot_date, ticker),
         )
+        if holding_update.rowcount != 1:
+            raise RuntimeError(
+                "portfolio holdings cash reweight did not update exactly one row")
     current_revision = get_trade_revision(con)
     if source_revision is not None:
         con.execute(
@@ -1092,11 +1145,15 @@ def load_latest_strategy_cash_reconciliation() -> dict:
         row = con.execute(f"""
             SELECT date
             FROM manual_indicators
-            WHERE keyword IN ({placeholders}) AND value IS NOT NULL
+            WHERE keyword IN ({placeholders}) AND value IS NOT NULL AND date <= ?
             GROUP BY date
             HAVING COUNT(DISTINCT keyword)=?
             ORDER BY date DESC LIMIT 1
-        """, (*_STRATEGY_CASH_KEYS, len(_STRATEGY_CASH_KEYS))).fetchone()
+        """, (
+            *_STRATEGY_CASH_KEYS,
+            kst_today().isoformat(),
+            len(_STRATEGY_CASH_KEYS),
+        )).fetchone()
         if not row:
             return {"found": False, "date": None}
         date_str = row[0]
@@ -1142,23 +1199,25 @@ def load_cash_ledger_evidence() -> dict:
     with db_session(write=False) as con:
         balance_row = con.execute("""
             SELECT SUM(CASE WHEN action='BUY' THEN quantity ELSE -quantity END)
-            FROM trades WHERE ticker='CASH'
-        """).fetchone()
+            FROM trades WHERE ticker='CASH' AND date <= ?
+        """, (kst_today().isoformat(),)).fetchone()
         last = con.execute("""
             SELECT rowid, date, action, quantity, amount_krw, memo, created_at,
                    trade_group_id, leg_type
             FROM trades WHERE ticker='CASH'
+              AND date <= ?
               AND COALESCE(leg_type, '') NOT IN
                   ('RECONCILIATION', 'RECONCILIATION_EXTERNAL')
             ORDER BY created_at DESC, rowid DESC LIMIT 1
-        """).fetchone()
+        """, (kst_today().isoformat(),)).fetchone()
         adjustment = con.execute("""
             SELECT rowid, date, action, quantity, amount_krw, memo, created_at,
                    trade_group_id, leg_type
             FROM trades WHERE ticker='CASH'
+              AND date <= ?
               AND leg_type IN ('RECONCILIATION', 'RECONCILIATION_EXTERNAL')
             ORDER BY created_at DESC, rowid DESC LIMIT 1
-        """).fetchone()
+        """, (kst_today().isoformat(),)).fetchone()
     event = None
     if last:
         keys = ("id", "date", "action", "quantity", "amount_krw", "memo",
@@ -1182,9 +1241,9 @@ def load_latest(table="market_indicators"):
     if table == "market_indicators":
         c.execute("""
             SELECT keyword, value, date FROM market_indicators
-            WHERE date = (SELECT MAX(date) FROM market_indicators)
+            WHERE date = (SELECT MAX(date) FROM market_indicators WHERE date<=?)
             ORDER BY keyword
-        """)
+        """, (kst_today().isoformat(),))
     rows = c.fetchall()
     conn.close()
     return rows
@@ -1195,9 +1254,9 @@ def load_history(keyword, days=30):
     c = conn.cursor()
     c.execute("""
         SELECT date, value FROM market_indicators
-        WHERE keyword = ?
+        WHERE keyword = ? AND date<=?
         ORDER BY date DESC LIMIT ?
-    """, (keyword, days))
+    """, (keyword, kst_today().isoformat(), days))
     rows = c.fetchall()
     conn.close()
     return rows
@@ -1587,7 +1646,7 @@ def migrate_period_document_fleet_state():
         con.close()
 
 
-def save_hysteresis(date_str: str, hysteresis: dict) -> None:
+def save_hysteresis(date_str: str, hysteresis: dict, *, con=None) -> bool:
     """
     히스테리시스 판정 결과를 hysteresis_state 테이블에 저장.
 
@@ -1595,34 +1654,30 @@ def save_hysteresis(date_str: str, hysteresis: dict) -> None:
         date_str   : 날짜 문자열 (YYYY-MM-DD)
         hysteresis : {"VIX": "ACTIVE", "MOVE": "INACTIVE", ...}
     """
-    # (v4.7 Phase3③) 트랜잭션 보호 — 히스테리시스 다중 키 삽입 중 실패 시 전체 롤백
-    con = get_connection()
-    try:
+    # 외부 연결을 받으면 regime_log와 같은 transaction에 합류한다.
+    date_str = validate_kst_iso_date(date_str, field_name="hysteresis date")
+    session = nullcontext(con) if con is not None else db_session(write=True)
+    with session as active_con:
         for indicator, state in hysteresis.items():
             # ACTIVE로 새로 전환된 경우 triggered_at 기록
-            cur = con.execute(
-                "SELECT state FROM hysteresis_state WHERE indicator=? ORDER BY date DESC LIMIT 1",
-                (indicator,)
+            cur = active_con.execute(
+                "SELECT state FROM hysteresis_state "
+                "WHERE indicator=? AND date<=? ORDER BY date DESC LIMIT 1",
+                (indicator, date_str),
             )
             prev = cur.fetchone()
             triggered_at = None
             if state == "ACTIVE" and (prev is None or prev[0] != "ACTIVE"):
                 triggered_at = date_str
 
-            con.execute("""
+            active_con.execute("""
                 INSERT INTO hysteresis_state (date, indicator, state, triggered_at)
                 VALUES (?, ?, ?, ?)
                 ON CONFLICT(date, indicator) DO UPDATE SET
                     state=excluded.state,
                     triggered_at=COALESCE(excluded.triggered_at, hysteresis_state.triggered_at)
             """, (date_str, indicator, state, triggered_at))
-        con.commit()
-    except Exception as e:
-        try: con.rollback()
-        except Exception: pass
-        print(f"[database] hysteresis 저장 실패: {e}")
-    finally:
-        con.close()
+    return True
 
 
 def save_action_log(date_str: str, suggested_action: str,
@@ -1637,6 +1692,11 @@ def save_action_log(date_str: str, suggested_action: str,
         reason           : 미실행 사유
         memo             : 메모
     """
+    try:
+        date_str = validate_kst_iso_date(date_str, field_name="action log date")
+    except ValueError as exc:
+        print(f"[database] action_log 저장 거부: {exc}")
+        return False
     # (v4.7 Phase3③) 트랜잭션 보호
     con = get_connection()
     try:
@@ -1669,6 +1729,8 @@ def save_external_intelligence(
     UI가 성공을 추측하지 않도록 commit 여부를 bool로 반환한다.
     """
     try:
+        date_str = validate_kst_iso_date(
+            date_str, field_name="external intelligence date")
         with db_session(write=True) as con:
             con.execute(
                 """
@@ -2008,7 +2070,8 @@ def get_current_factor_position() -> dict:
         con = get_connection()
         cur = con.execute(
             "SELECT position, switched_at, reason, date FROM factor_position "
-            "ORDER BY date DESC LIMIT 1"
+            "WHERE date<=? ORDER BY date DESC LIMIT 1",
+            (kst_today().isoformat(),),
         )
         row = cur.fetchone()
         con.close()
@@ -2482,10 +2545,10 @@ def get_active_tickers() -> list:
         con = get_connection()
         cur = con.execute("""
             SELECT ticker FROM trades
-            WHERE ticker != 'CASH'
+            WHERE ticker != 'CASH' AND date <= ?
             GROUP BY ticker
             HAVING SUM(CASE WHEN action='BUY' THEN quantity ELSE -quantity END) > 0.0001
-        """)
+        """, (kst_today().isoformat(),))
         tickers = [row[0] for row in cur.fetchall()]
         con.close()
         return tickers
@@ -2514,6 +2577,17 @@ def delete_trade(row_id: int) -> bool:
                 return False
 
             if group_id:
+                if leg_type == "EXTERNAL_CASH":
+                    linked_asset = con.execute(
+                        "SELECT 1 FROM trades "
+                        "WHERE trade_group_id=? AND leg_type='ASSET' LIMIT 1",
+                        (group_id,),
+                    ).fetchone()
+                    if linked_asset:
+                        print(
+                            "[database] 연결 외부입금 leg 직접 삭제 거부 — "
+                            "짝 ASSET 거래에서 그룹 전체를 정정하세요")
+                        return False
                 con.execute("DELETE FROM trades WHERE trade_group_id = ?", (group_id,))
             else:
                 if target_ticker != 'CASH':
@@ -2541,12 +2615,22 @@ def update_trade(row_id: int, date_str: str, action: str, ticker: str,
     """매매 기록 수정 (메모 포함).
 
     S4: db_session(write=True) — 예외 시 자동 rollback/close. 없는 row → False.
-    입력 검증(action·수량·가격·금액) 통과 후에만 변경. ASSET 수정 시 짝 AUTO_CASH 가
-    **정확히 1행일 때만** 재계산(아니면 생략·보고).
+    입력 검증(action·수량·가격·금액) 통과 후에만 변경. 그룹 ASSET은 정확히 한
+    AUTO_CASH와 선택적인 한 EXTERNAL_CASH가 있어야 하며, 세 leg를 한 transaction에서
+    함께 갱신한다. 모호한 그룹은 일부만 수정하지 않고 거부한다.
     """
     action = (action or "").upper()
+    ticker_key = str(ticker or "").strip().upper()
     if action not in ("BUY", "SELL"):
         print(f"[database] update_trade 거부 — 잘못된 action: {action}")
+        return False
+    if not ticker_key:
+        print("[database] update_trade 거부 — 빈 ticker")
+        return False
+    try:
+        date_str = validate_kst_iso_date(date_str, field_name="trade date")
+    except ValueError as exc:
+        print(f"[database] update_trade 거부 — {exc}")
         return False
     try:
         q = float(quantity); p = float(price); a = float(amount_krw)
@@ -2560,61 +2644,168 @@ def update_trade(row_id: int, date_str: str, action: str, ticker: str,
     try:
         with db_session(write=True) as con:
             row = con.execute(
-                "SELECT trade_group_id, leg_type, action, quantity, price "
+                "SELECT trade_group_id, leg_type, action, quantity, price, ticker "
                 "FROM trades WHERE rowid = ?",
                 (row_id,)).fetchone()
             if not row:
                 return False                       # 없는 row
-            group_id, leg_type, old_action, old_quantity, old_price = row
+            group_id, leg_type, old_action, old_quantity, old_price, old_ticker = row
             if leg_type in {"RECONCILIATION", "RECONCILIATION_EXTERNAL"}:
                 print("[database] 잔고대사 조정행 직접 수정 거부 — 새 브로커 대사로 정정")
+                return False
+            old_ticker_key = str(old_ticker or "").strip().upper()
+            if leg_type in {"AUTO_CASH", "EXTERNAL_CASH"} or (
+                old_ticker_key == "CASH" and leg_type != "ASSET"
+            ):
+                if ticker_key != "CASH" or not math.isclose(
+                    p, 1.0, rel_tol=0.0, abs_tol=1e-12
+                ):
+                    print(
+                        "[database] 현금 거래 수정 거부 — ticker=CASH, price=1.0 필요")
+                    return False
+            if leg_type == "DIVIDEND" and action != "BUY":
+                print("[database] 배당 현금 leg는 BUY로만 수정할 수 있습니다")
+                return False
+
+            group_rows = []
+            if group_id:
+                group_rows = con.execute(
+                    "SELECT rowid, leg_type, action, ticker, quantity, price, amount_krw "
+                    "FROM trades WHERE trade_group_id=? ORDER BY rowid",
+                    (group_id,),
+                ).fetchall()
+                if leg_type not in {
+                    "ASSET", "AUTO_CASH", "EXTERNAL_CASH",
+                    "RECONCILIATION", "RECONCILIATION_EXTERNAL",
+                }:
+                    print(
+                        "[database] 거래 그룹 leg_type 누락·비표준 — "
+                        "부분 수정 방지를 위해 거부")
+                    return False
+                if leg_type in {"AUTO_CASH", "EXTERNAL_CASH"}:
+                    linked_assets = [r for r in group_rows if r[1] == "ASSET"]
+                    if linked_assets or len(group_rows) != 1:
+                        print(
+                            "[database] 연결 현금 leg 직접 수정 거부 — "
+                            "짝 ASSET 거래를 수정하세요")
+                        return False
+
+            auto_cash_row = None
+            external_cash_row = None
+            if group_id and leg_type == "ASSET":
+                assets = [r for r in group_rows if r[1] == "ASSET"]
+                auto_cash = [r for r in group_rows if r[1] == "AUTO_CASH"]
+                external_cash = [r for r in group_rows if r[1] == "EXTERNAL_CASH"]
+                if (
+                    len(assets) != 1
+                    or int(assets[0][0]) != int(row_id)
+                    or len(auto_cash) != 1
+                    or len(external_cash) > 1
+                    or len(group_rows) != 2 + len(external_cash)
+                ):
+                    print(
+                        "[database] 거래 그룹 cardinality 불일치 — "
+                        "ASSET/AUTO_CASH/EXTERNAL_CASH 원자 수정 거부")
+                    return False
+                auto_cash_row = auto_cash[0]
+                external_cash_row = external_cash[0] if external_cash else None
+                expected_old_cash_action = (
+                    "SELL" if str(old_action).upper() == "BUY" else "BUY")
+                if (
+                    str(auto_cash_row[3] or "").upper() != "CASH"
+                    or str(auto_cash_row[2] or "").upper() != expected_old_cash_action
+                    or finite_or_none(auto_cash_row[4]) is None
+                    or float(auto_cash_row[4]) <= 0
+                    or not math.isclose(
+                        float(auto_cash_row[5] or 0.0),
+                        1.0, rel_tol=0.0, abs_tol=1e-12)
+                ):
+                    print("[database] AUTO_CASH 경제 방향 불일치 — 거래 수정 거부")
+                    return False
+                if external_cash_row:
+                    auto_qty = finite_or_none(auto_cash_row[4])
+                    ext_qty = finite_or_none(external_cash_row[4])
+                    if (
+                        str(old_action).upper() != "BUY"
+                        or str(external_cash_row[2] or "").upper() != "BUY"
+                        or str(external_cash_row[3] or "").upper() != "CASH"
+                        or not math.isclose(
+                            float(external_cash_row[5] or 0.0),
+                            1.0, rel_tol=0.0, abs_tol=1e-12)
+                        or auto_qty is None
+                        or ext_qty is None
+                        or not math.isclose(
+                            auto_qty, ext_qty, rel_tol=0.0, abs_tol=1e-8)
+                    ):
+                        print("[database] 신규입금 3-leg 경제 불일치 — 거래 수정 거부")
+                        return False
+                    if action != "BUY":
+                        print(
+                            "[database] 신규입금 3-leg의 BUY→SELL 수정 거부 — "
+                            "입금 사실을 보존한 채 기존 그룹을 삭제·재생성하세요")
+                        return False
+
+            if (
+                leg_type == "ASSET"
+                or (leg_type is None and str(old_ticker or "").upper() != "CASH")
+            ) and ticker_key == "CASH":
+                print("[database] ASSET 거래를 CASH 티커로 수정할 수 없습니다")
                 return False
 
             con.execute("""
                 UPDATE trades
                 SET date=?, action=?, ticker=?, quantity=?, price=?, amount_krw=?, memo=?
                 WHERE rowid = ?
-            """, (date_str, action, ticker, q, p, a, memo, row_id))
+            """, (date_str, action, ticker_key, q, p, a, memo, row_id))
 
-            # F+S4: ASSET leg 수정 → 짝 AUTO_CASH 가 정확히 1행일 때만 재계산
-            if group_id and leg_type == "ASSET" and ticker != "CASH":
-                cnt = con.execute(
-                    "SELECT COUNT(*) FROM trades WHERE trade_group_id=? AND leg_type='AUTO_CASH'",
-                    (group_id,)).fetchone()[0]
-                if cnt == 1:
-                    cash_row = con.execute(
-                        "SELECT quantity, amount_krw FROM trades "
-                        "WHERE trade_group_id=? AND leg_type='AUTO_CASH'",
-                        (group_id,),
-                    ).fetchone()
-                    old_gross = float(old_quantity or 0.0) * float(old_price or 0.0)
-                    old_cash_quantity = float(cash_row[0] or 0.0)
-                    implied_fee = max(
-                        0.0,
-                        old_cash_quantity - old_gross
-                        if str(old_action).upper() == "BUY"
-                        else old_gross - old_cash_quantity,
-                    )
-                    gross = q * p
-                    cash_action = "SELL" if action == "BUY" else "BUY"
-                    cash_quantity = (
-                        gross + implied_fee if action == "BUY"
-                        else max(0.0, gross - implied_fee)
-                    )
-                    old_cash_amount = finite_or_none(cash_row[1])
-                    implied_fx = (
-                        float(old_cash_amount) / old_cash_quantity
-                        if old_cash_amount is not None and old_cash_quantity > 0 else None
-                    )
-                    cash_amount_krw = (
-                        cash_quantity * implied_fx if implied_fx is not None else a
-                    )
+            # ASSET + AUTO_CASH [+ EXTERNAL_CASH]를 같은 경제 사건으로 갱신한다.
+            if auto_cash_row is not None:
+                old_gross = float(old_quantity or 0.0) * float(old_price or 0.0)
+                old_cash_quantity = float(auto_cash_row[4] or 0.0)
+                implied_fee = max(
+                    0.0,
+                    old_cash_quantity - old_gross
+                    if str(old_action).upper() == "BUY"
+                    else old_gross - old_cash_quantity,
+                )
+                gross = q * p
+                cash_action = "SELL" if action == "BUY" else "BUY"
+                cash_quantity = (
+                    gross + implied_fee if action == "BUY"
+                    else max(0.0, gross - implied_fee)
+                )
+                if cash_quantity <= 0:
+                    # ASSET UPDATE가 이미 실행된 뒤이므로 정상 return하면
+                    # db_session이 부분 변경을 commit한다. 예외로 transaction 전체를
+                    # rollback해 ASSET/AUTO_CASH 경제 사건의 원자성을 보존한다.
+                    raise ValueError(
+                        "거래 수정 거부 — 수수료 차감 후 현금 leg가 양수가 아님")
+                old_cash_amount = finite_or_none(auto_cash_row[6])
+                implied_fx = (
+                    float(old_cash_amount) / old_cash_quantity
+                    if old_cash_amount is not None and old_cash_quantity > 0 else None
+                )
+                cash_amount_krw = (
+                    cash_quantity * implied_fx if implied_fx is not None else a
+                )
+                con.execute("""
+                    UPDATE trades SET date=?, action=?, quantity=?, amount_krw=?
+                    WHERE rowid=?
+                """, (
+                    date_str, cash_action, cash_quantity, cash_amount_krw,
+                    int(auto_cash_row[0]),
+                ))
+                if external_cash_row is not None:
                     con.execute("""
-                        UPDATE trades SET date=?, action=?, quantity=?, amount_krw=?
-                        WHERE trade_group_id=? AND leg_type='AUTO_CASH'
-                    """, (date_str, cash_action, cash_quantity, cash_amount_krw, group_id))
-                elif cnt > 1:
-                    print(f"[database] AUTO_CASH leg {cnt}행(≠1) — 현금 재계산 생략(수동 확인)")
+                        UPDATE trades
+                        SET date=?, action='BUY', ticker='CASH', quantity=?, price=1.0,
+                            amount_krw=?, memo=?
+                        WHERE rowid=?
+                    """, (
+                        date_str, cash_quantity, cash_amount_krw,
+                        f"[현금]입금 | 신규투자 자동생성 ({ticker_key} {q:g}주)",
+                        int(external_cash_row[0]),
+                    ))
 
             mark_portfolio_snapshot_dirty(con=con)
         return True
@@ -2876,8 +3067,98 @@ def create_trade_group(con, legs: list[dict]) -> str:
              leg_type ∈ {ASSET, AUTO_CASH, EXTERNAL_CASH, RECONCILIATION,
                          RECONCILIATION_EXTERNAL}.
     """
+    if not legs:
+        raise ValueError("trade group must contain at least one leg")
+    allowed = {
+        "ASSET", "AUTO_CASH", "EXTERNAL_CASH",
+        "RECONCILIATION", "RECONCILIATION_EXTERNAL",
+    }
+    normalized: list[dict] = []
+    for leg in legs:
+        lg = dict(leg)
+        lg["date"] = validate_kst_iso_date(
+            lg.get("date"), field_name="trade date")
+        lg["leg_type"] = str(lg.get("leg_type") or "").strip().upper()
+        lg["action"] = str(lg.get("action") or "").strip().upper()
+        lg["ticker"] = str(lg.get("ticker") or "").strip().upper()
+        if lg["leg_type"] not in allowed:
+            raise ValueError(f"unsupported trade leg type: {lg['leg_type']}")
+        if lg["action"] not in {"BUY", "SELL"}:
+            raise ValueError(f"unsupported trade action: {lg['action']}")
+        if not lg["ticker"]:
+            raise ValueError("trade ticker must not be empty")
+        quantity = finite_or_none(lg.get("quantity"))
+        price = finite_or_none(lg.get("price"))
+        if quantity is None or quantity <= 0:
+            raise ValueError("trade quantity must be finite and positive")
+        if price is None or price <= 0:
+            raise ValueError("trade price must be finite and positive")
+        amount_raw = lg.get("amount_krw")
+        amount_krw = (
+            None if amount_raw is None else finite_or_none(amount_raw)
+        )
+        if amount_raw is not None and (amount_krw is None or amount_krw < 0):
+            raise ValueError(
+                "trade amount_krw must be finite and non-negative")
+        lg["quantity"] = float(quantity)
+        lg["price"] = float(price)
+        lg["amount_krw"] = (
+            None if amount_krw is None else float(amount_krw)
+        )
+        if lg["leg_type"] != "ASSET" and (
+            lg["ticker"] != "CASH"
+            or not math.isclose(
+                lg["price"], 1.0, rel_tol=0.0, abs_tol=1e-12)
+        ):
+            raise ValueError(
+                "cash event leg requires ticker=CASH and price=1.0")
+        normalized.append(lg)
+
+    if len({lg["date"] for lg in normalized}) != 1:
+        raise ValueError("all trade group legs must share one date")
+    by_type = {
+        kind: [lg for lg in normalized if lg["leg_type"] == kind]
+        for kind in allowed
+    }
+    if by_type["ASSET"]:
+        ext_count = len(by_type["EXTERNAL_CASH"])
+        if (
+            len(by_type["ASSET"]) != 1
+            or len(by_type["AUTO_CASH"]) != 1
+            or ext_count > 1
+            or len(normalized) != 2 + ext_count
+        ):
+            raise ValueError(
+                "asset trade group requires exactly one ASSET, one AUTO_CASH, "
+                "and at most one EXTERNAL_CASH leg")
+        asset = by_type["ASSET"][0]
+        auto_cash = by_type["AUTO_CASH"][0]
+        expected_cash_action = "SELL" if asset["action"] == "BUY" else "BUY"
+        if str(asset.get("ticker") or "").upper() == "CASH":
+            raise ValueError("ASSET leg cannot use CASH ticker")
+        if (str(auto_cash.get("ticker") or "").upper() != "CASH"
+                or auto_cash["action"] != expected_cash_action):
+            raise ValueError("AUTO_CASH leg does not offset the ASSET leg")
+        if ext_count:
+            external = by_type["EXTERNAL_CASH"][0]
+            if asset["action"] != "BUY":
+                raise ValueError("EXTERNAL_CASH can fund only an ASSET BUY")
+            if (str(external.get("ticker") or "").upper() != "CASH"
+                    or external["action"] != "BUY"):
+                raise ValueError("new-deposit EXTERNAL_CASH must be a CASH BUY")
+            auto_qty = finite_or_none(auto_cash.get("quantity"))
+            ext_qty = finite_or_none(external.get("quantity"))
+            if (auto_qty is None or ext_qty is None
+                    or not math.isclose(auto_qty, ext_qty, rel_tol=0.0, abs_tol=1e-8)):
+                raise ValueError(
+                    "new-deposit EXTERNAL_CASH must equal the AUTO_CASH funding leg")
+    elif len(normalized) != 1 or normalized[0]["leg_type"] not in {
+        "EXTERNAL_CASH", "RECONCILIATION", "RECONCILIATION_EXTERNAL",
+    }:
+        raise ValueError("standalone trade group must contain one cash event leg")
+
     group_id = uuid.uuid4().hex
-    for lg in legs:
+    for lg in normalized:
         con.execute(
             "INSERT INTO trades (date, ticker, action, quantity, price, amount_krw, "
             "memo, trade_group_id, leg_type) VALUES (?,?,?,?,?,?,?,?,?)",
@@ -2885,6 +3166,79 @@ def create_trade_group(con, legs: list[dict]) -> str:
              lg.get("price"), lg.get("amount_krw"), lg.get("memo", ""),
              group_id, lg.get("leg_type")))
     return group_id
+
+
+def reconcile_cash_ledger_balance(
+    as_of_date: str,
+    *,
+    target_cash_usd: float,
+    fx_rate: float,
+    memo: str = "",
+) -> dict:
+    """CASH 원장을 목표 잔고에 원자적으로 맞추는 감사 조정.
+
+    쓰기 잠금을 얻은 뒤 현재 잔고를 다시 읽고 차액을 계산한다. 화면 캐시나 다른
+    탭이 먼저 읽은 잔고를 기준으로 델타를 만들지 않으므로 동시 입력에도 목표값을
+    초과·미달시키지 않는다. 실제 외부 입출금은 이 함수가 아니라 EXTERNAL_CASH로
+    별도 기록해야 한다.
+    """
+    from config import CASH_RECONCILIATION_POLICY
+
+    as_of_date = validate_kst_iso_date(
+        as_of_date, field_name="cash ledger reconciliation date")
+    target = finite_or_none(target_cash_usd)
+    fx = finite_or_none(fx_rate)
+    if target is None:
+        raise ValueError("target_cash_usd must be finite")
+    if fx is None or fx <= 0:
+        raise ValueError("fx_rate must be finite and positive")
+    epsilon = float(CASH_RECONCILIATION_POLICY[
+        "ledger_adjustment_epsilon_usd"])
+    result = {
+        "saved": False,
+        "changed": False,
+        "ledger_before_usd": None,
+        "ledger_after_usd": None,
+        "ledger_adjustment_usd": 0.0,
+        "trade_group_id": None,
+    }
+    with db_session(write=True) as con:
+        balance_row = con.execute(
+            "SELECT SUM(CASE WHEN action='BUY' THEN quantity ELSE -quantity END) "
+            "FROM trades WHERE ticker='CASH' AND date<=?",
+            (as_of_date,),
+        ).fetchone()
+        ledger_before = float((balance_row or [0.0])[0] or 0.0)
+        delta = round(float(target) - ledger_before, 8)
+        result["ledger_before_usd"] = ledger_before
+        result["ledger_after_usd"] = ledger_before
+        if abs(delta) >= epsilon:
+            action = "BUY" if delta > 0 else "SELL"
+            note = (
+                f"[잔고대사] 화면 현금 원장 조정 | "
+                f"잔고 ${ledger_before:,.2f} → ${float(target):,.2f}"
+            )
+            if memo:
+                note += f" | {str(memo).strip()}"
+            group_id = create_trade_group(con, [{
+                "date": as_of_date,
+                "ticker": "CASH",
+                "action": action,
+                "quantity": abs(delta),
+                "price": 1.0,
+                "amount_krw": abs(delta) * float(fx),
+                "memo": note,
+                "leg_type": "RECONCILIATION",
+            }])
+            mark_portfolio_snapshot_dirty(con=con)
+            result.update({
+                "changed": True,
+                "ledger_after_usd": float(target),
+                "ledger_adjustment_usd": delta,
+                "trade_group_id": group_id,
+            })
+        result["saved"] = True
+    return result
 
 
 def load_satellite_asset_metadata(con=None) -> list[dict]:
@@ -2964,6 +3318,29 @@ def upsert_satellite_asset_metadata(
         " ".join(str(tag).split()) for tag in (risk_exposure_tags or [])
         if str(tag).strip()
     })
+    external_asof = str(external_evaluation_asof or "").strip() or None
+    if external_asof:
+        try:
+            parsed_external_asof = datetime.strptime(
+                external_asof, "%Y-%m-%d").date()
+        except ValueError:
+            parsed_external_asof = None
+        if (
+            parsed_external_asof is not None
+            and external_asof == parsed_external_asof.isoformat()
+        ):
+            external_asof = validate_kst_iso_date(
+                external_asof, field_name="external evaluation date")
+        else:
+            existing = con.execute(
+                "SELECT external_evaluation_asof "
+                "FROM satellite_asset_metadata WHERE ticker=?",
+                (ticker_key,),
+            ).fetchone()
+            if not existing or existing[0] != external_asof:
+                raise ValueError(
+                    "비표준 외부 평가 기준일은 기존 DB 값을 그대로 "
+                    "보존할 때만 허용됩니다.")
     tags_json = json.dumps(tags, ensure_ascii=False)
     now = _now_kst()
     con.execute("""
@@ -2982,7 +3359,7 @@ def upsert_satellite_asset_metadata(
     """, (
         ticker_key, group, tags_json,
         str(external_evaluation_ref or "").strip() or None,
-        str(external_evaluation_asof or "").strip() or None,
+        external_asof,
         status, now, now,
     ))
     con.execute("""
@@ -2994,7 +3371,7 @@ def upsert_satellite_asset_metadata(
     """, (
         ticker_key, group, tags_json,
         str(external_evaluation_ref or "").strip() or None,
-        str(external_evaluation_asof or "").strip() or None,
+        external_asof,
         status, now, str(change_note or "").strip() or None,
     ))
     return {
@@ -3002,7 +3379,7 @@ def upsert_satellite_asset_metadata(
         "concentration_group": group,
         "risk_exposure_tags": tags,
         "external_evaluation_ref": str(external_evaluation_ref or "").strip() or None,
-        "external_evaluation_asof": str(external_evaluation_asof or "").strip() or None,
+        "external_evaluation_asof": external_asof,
         "classification_status": status,
         "updated_at": now,
     }
@@ -3088,6 +3465,20 @@ def publish_portfolio_snapshot(date_str: str, daily_rows: list[dict],
     ⚠️ revision 불일치 partial 기록은 **발행 트랜잭션 종료 후** 새 연결로 —
        BEGIN IMMEDIATE 자기 데드락(busy_timeout) 회피.
     """
+    try:
+        date_str = validate_kst_iso_date(
+            date_str, field_name="portfolio snapshot date")
+        if price_asof is not None:
+            price_asof = validate_kst_iso_date(
+                price_asof, field_name="portfolio snapshot price_asof")
+            if price_asof > date_str:
+                raise ValueError(
+                    "portfolio snapshot price_asof cannot be after snapshot date")
+    except ValueError as exc:
+        return {
+            "status": "failed", "date": str(date_str), "row_count": 0,
+            "error": str(exc),
+        }
     now = _now_kst()
     # S2: 발행 전 행 정합 검증 — 불량 complete 는 쓰지 않고 기존 complete 보존(failed 기록).
     _ok, _reason = validate_snapshot_rows(daily_rows, holding_rows)
@@ -3145,6 +3536,12 @@ def record_snapshot_attempt(date_str: str, status: str,
                              source: str = "collect_all") -> bool:
     """partial/failed 시도 기록 — **기존 스냅샷 행·published_at 은 보존**하고 meta 만 갱신."""
     import json as _json
+    try:
+        date_str = validate_kst_iso_date(
+            date_str, field_name="portfolio snapshot attempt date")
+    except ValueError as exc:
+        print(f"[database] 스냅샷 시도 기록 거부: {exc}")
+        return False
     now = _now_kst()
     mt = _json.dumps(missing_tickers or [], ensure_ascii=False)
     try:
@@ -3172,7 +3569,8 @@ def load_authoritative_portfolio_snapshot() -> dict:
     found=False + 빈 holdings). price_asof 는 E-2(meta 컬럼) 후 채움 — 현재 None.
 
     Returns dict: found / date / status / dirty / row_count / holdings / daily_rows /
-        price_asof / integrity_ok / published_status / latest_attempt_status
+        source_revision / price_asof / integrity_ok / published_status /
+        latest_attempt_status
     """
     con = get_connection()
     try:
@@ -3182,18 +3580,24 @@ def load_authoritative_portfolio_snapshot() -> dict:
             "SELECT date, published_at, dirty_since, published_row_count, status, "
             "       source_revision, price_asof "
             "FROM portfolio_snapshot_meta "
-            "WHERE published_at IS NOT NULL ORDER BY date DESC LIMIT 1").fetchone()
+            "WHERE published_at IS NOT NULL AND date <= ? "
+            "ORDER BY date DESC LIMIT 1",
+            (kst_today().isoformat(),),
+        ).fetchone()
         # 최신 시도(발행 여부 무관) — D+1 partial 노출용.
         att = con.execute(
             "SELECT status FROM portfolio_snapshot_meta "
-            "WHERE last_attempt_at IS NOT NULL "
-            "ORDER BY last_attempt_at DESC, date DESC LIMIT 1").fetchone()
+            "WHERE last_attempt_at IS NOT NULL AND date <= ? "
+            "ORDER BY last_attempt_at DESC, date DESC LIMIT 1",
+            (kst_today().isoformat(),),
+        ).fetchone()
         latest_attempt_status = att[0] if att else None
 
         if not pub:
             return {"found": False, "date": None, "status": None, "dirty": False,
                     "row_count": 0, "holdings": {}, "daily_rows": [],
-                    "price_asof": None, "integrity_ok": True,
+                    "source_revision": None, "price_asof": None,
+                    "integrity_ok": True,
                     "published_status": None,
                     "latest_attempt_status": latest_attempt_status}
 
@@ -3216,7 +3620,8 @@ def load_authoritative_portfolio_snapshot() -> dict:
         return {"found": True, "date": date_str, "status": "complete",
                 "dirty": dirty, "published_at": pub_at,
                 "row_count": len(daily_rows), "holdings": holdings,
-                "daily_rows": daily_rows, "price_asof": price_asof,
+                "daily_rows": daily_rows, "source_revision": src_rev,
+                "price_asof": price_asof,
                 "integrity_ok": integrity_ok,
                 "published_status": pub_status,
                 "latest_attempt_status": latest_attempt_status}
@@ -3233,13 +3638,15 @@ def mark_portfolio_snapshot_dirty(changed_at: str | None = None, con=None) -> No
     now = changed_at or _now_kst()
     _sql = ("UPDATE portfolio_snapshot_meta SET dirty_since=? "
             "WHERE date=(SELECT MAX(date) FROM portfolio_snapshot_meta "
-            "            WHERE published_at IS NOT NULL) AND dirty_since IS NULL")
+            "            WHERE published_at IS NOT NULL AND date <= ?) "
+            "AND dirty_since IS NULL")
+    params = (now, kst_today().isoformat())
     if con is not None:
-        con.execute(_sql, (now,))
+        con.execute(_sql, params)
         return
     c = get_connection()
     try:
-        c.execute(_sql, (now,))
+        c.execute(_sql, params)
         c.commit()
     finally:
         c.close()
@@ -3253,6 +3660,7 @@ def save_trade(con, date_str: str, ticker: str, action: str, quantity: float,
     mark_portfolio_snapshot_dirty(con=con) 까지 원자 처리하게 한다.
     F: group_id/leg_type 선택 — 보통 create_trade_group 경유(직접 호출은 단일 leg).
     """
+    date_str = validate_kst_iso_date(date_str, field_name="trade date")
     con.execute(
         "INSERT INTO trades (date, ticker, action, quantity, price, amount_krw, memo, "
         "trade_group_id, leg_type) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -3418,17 +3826,20 @@ def save_smart_split_log(date_str: str, base: dict, preview: dict) -> None:
 # Phase 57 — adaptive_growth_v2 그림자 정책 원장
 # ──────────────────────────────────────────────
 
-def persist_strategy_shadow(snapshot: dict) -> bool:
+def persist_strategy_shadow(snapshot: dict, *, con=None) -> bool:
     """정책 스냅샷과 마이그레이션 운영 증거를 한 트랜잭션으로 기록한다.
 
     이 함수는 단계 승격이나 주문을 수행하지 않는다. 이미 별도 승인으로 설정된
     단계·연속월·승격 플래그도 일일 M0 스냅샷이 되돌리지 않는다.
     """
+    as_of_date = validate_kst_iso_date(
+        snapshot.get("as_of_date"), field_name="strategy policy as_of_date")
     readiness = snapshot.get("structure_readiness") or {}
     now = _now_kst()
     readiness_json = json.dumps(readiness, ensure_ascii=False, sort_keys=True)
-    with db_session(write=True) as con:
-        existing = con.execute(
+    session = nullcontext(con) if con is not None else db_session(write=True)
+    with session as active_con:
+        existing = active_con.execute(
             "SELECT phase, evidence_json FROM strategy_migration_state WHERE policy_version=?",
             (snapshot["policy_version"],),
         ).fetchone()
@@ -3460,10 +3871,11 @@ def persist_strategy_shadow(snapshot: dict) -> bool:
         evidence_json = json.dumps(
             state_evidence, ensure_ascii=False, sort_keys=True)
         stored_snapshot = dict(snapshot)
+        stored_snapshot["as_of_date"] = as_of_date
         stored_snapshot["migration_phase"] = effective_phase
         policy_json = json.dumps(
             stored_snapshot, ensure_ascii=False, sort_keys=True)
-        con.execute("""
+        active_con.execute("""
             INSERT INTO strategy_policy_snapshot
                 (as_of_date, policy_version, live_policy_version, mode,
                  migration_phase, market_state, data_quality_level,
@@ -3480,13 +3892,13 @@ def persist_strategy_shadow(snapshot: dict) -> bool:
                 readiness_json=excluded.readiness_json,
                 created_at=excluded.created_at
         """, (
-            snapshot["as_of_date"], snapshot["policy_version"],
+            as_of_date, snapshot["policy_version"],
             snapshot["live_policy_version"], snapshot["mode"],
             effective_phase, snapshot["market_state"],
             snapshot.get("data_quality_level", "unknown"),
             snapshot["source_sha256"], policy_json, readiness_json, now,
         ))
-        con.execute("""
+        active_con.execute("""
             INSERT INTO strategy_migration_state
                 (policy_version, phase, structure_ready_streak, structure_ready,
                  momentum_ready, execution_ready, fully_live, evidence_json,
@@ -3532,10 +3944,10 @@ def activate_adaptive_production_transition(
             """
             SELECT as_of_date, policy_json
             FROM strategy_policy_snapshot
-            WHERE policy_version=?
+            WHERE policy_version=? AND as_of_date<=?
             ORDER BY as_of_date DESC LIMIT 1
             """,
-            (policy_version,),
+            (policy_version, kst_today().isoformat()),
         ).fetchone()
         if not policy_row:
             raise RuntimeError("adaptive 정책 스냅샷이 없어 생산 전환을 중단합니다.")
@@ -3545,6 +3957,10 @@ def activate_adaptive_production_transition(
             raise RuntimeError("최신 adaptive 정책 스냅샷 JSON이 손상되었습니다.") from exc
         if snapshot.get("policy_version") != policy_version:
             raise RuntimeError("최신 정책 스냅샷 버전이 adaptive 정본과 다릅니다.")
+        validate_kst_iso_date(
+            policy_row[0], field_name="strategy activation as_of_date")
+        if str(snapshot.get("as_of_date") or "") != str(policy_row[0]):
+            raise RuntimeError("최신 정책 스냅샷 기준일과 저장 키가 다릅니다.")
 
         state_row = con.execute(
             """
@@ -3636,20 +4052,30 @@ def activate_adaptive_production_transition(
 def load_latest_strategy_policy_snapshot(
     policy_version: str | None = None,
 ) -> dict | None:
-    """가장 최근 그림자 정책 스냅샷을 읽는다."""
+    """KST 오늘 이하의 가장 최근 그림자 정책 스냅샷을 읽는다."""
     if policy_version is None:
         from config import ADAPTIVE_GROWTH_POLICY
         policy_version = str(ADAPTIVE_GROWTH_POLICY["policy_version"])
     with db_session(write=False) as con:
         row = con.execute("""
-            SELECT policy_json FROM strategy_policy_snapshot
-            WHERE policy_version=? ORDER BY as_of_date DESC LIMIT 1
-        """, (policy_version,)).fetchone()
+            SELECT as_of_date, policy_json FROM strategy_policy_snapshot
+            WHERE policy_version=? AND as_of_date<=?
+            ORDER BY as_of_date DESC LIMIT 1
+        """, (policy_version, kst_today().isoformat())).fetchone()
     if not row:
         return None
     try:
-        return json.loads(row[0])
-    except (TypeError, json.JSONDecodeError):
+        as_of_date = validate_kst_iso_date(
+            row[0], field_name="stored strategy policy as_of_date")
+        snapshot = json.loads(row[1])
+        if not isinstance(snapshot, dict):
+            return None
+        if str(snapshot.get("as_of_date") or "") != as_of_date:
+            return None
+        if str(snapshot.get("policy_version") or "") != str(policy_version):
+            return None
+        return snapshot
+    except (TypeError, ValueError, json.JSONDecodeError):
         return None
 
 
@@ -3814,7 +4240,9 @@ def get_latest_early_warning() -> dict | None:
     try:
         cols = ",".join(_EARLY_COLS)
         row = con.execute(
-            f"SELECT {cols} FROM early_warning_log ORDER BY date DESC LIMIT 1"
+            f"SELECT {cols} FROM early_warning_log WHERE date<=? "
+            "ORDER BY date DESC LIMIT 1",
+            (kst_today().isoformat(),),
         ).fetchone()
         return dict(zip(_EARLY_COLS, row)) if row else None
     except Exception:
@@ -4237,16 +4665,23 @@ def save_dividend(date_str: str, source_ticker: str, amount_usd: float,
     memo 규약 '[배당] {ticker}' — get_dividend_summary 가 파싱.
     """
     try:
+        date_str = validate_kst_iso_date(date_str, field_name="dividend date")
+        source = str(source_ticker or "").strip().upper()
+        if not source:
+            return False
         amount = float(amount_usd)
         if not math.isfinite(amount) or amount <= 0:
+            return False
+        fx = float(fx_rate)
+        if not math.isfinite(fx) or fx <= 0:
             return False
         with db_session(write=True) as con:
             con.execute(
                 "INSERT INTO trades (date, ticker, action, quantity, price, "
                 "amount_krw, memo, leg_type) VALUES (?,?,?,?,?,?,?,?)",
                 (date_str, "CASH", "BUY", amount, 1.0,
-                 amount * float(fx_rate) if fx_rate else None,
-                 f"[배당] {str(source_ticker).strip().upper()} {memo}".strip(),
+                 amount * fx,
+                 f"[배당] {source} {memo}".strip(),
                  "DIVIDEND"))
             mark_portfolio_snapshot_dirty(con=con)
         return True
@@ -4261,8 +4696,8 @@ def get_dividend_summary(year: int) -> dict:
     try:
         rows = con.execute(
             "SELECT amount_krw, memo FROM trades "
-            "WHERE leg_type = 'DIVIDEND' AND date LIKE ?",
-            (f"{year}-%",)).fetchall()
+            "WHERE leg_type = 'DIVIDEND' AND date LIKE ? AND date<=?",
+            (f"{year}-%", kst_today().isoformat())).fetchall()
     finally:
         con.close()
     total = 0.0

@@ -29,7 +29,7 @@ import pandas as pd
 import json
 from datetime import date, timedelta
 from database import (
-    get_connection, save_portfolio_holdings, save_action_log,
+    get_connection, kst_today, save_portfolio_holdings, save_action_log,
     save_trade, create_trade_group, mark_portfolio_snapshot_dirty,
     load_satellite_asset_metadata, upsert_satellite_asset_metadata,
     load_latest_strategy_policy_snapshot, save_dividend,
@@ -40,7 +40,11 @@ from config import (
     ADAPTIVE_GROWTH_POLICY, PORTFOLIO_TICKERS, TAX_RATE, TAX_DEDUCTION,
 )
 from analyzers.cash_accounting import build_live_cash_accounting_view
-from analyzers.deep_buy_ammo import build_ammo_snapshot, verify_ammo_snapshot
+from analyzers.deep_buy_ammo import (
+    build_ammo_snapshot,
+    is_valid_portfolio_revision,
+    verify_ammo_snapshot,
+)
 from analyzers.mutation_sync import (
     synchronize_policy_dependents,
     synchronize_portfolio_dependents,
@@ -125,6 +129,14 @@ def _notify(msg: str, icon: str = "✅") -> None:
     st.session_state["_pending_toast"] = {"msg": msg, "icon": icon}
 
 
+def _bounded_date_default(value):
+    """기존 미래값도 복구 화면을 열 수 있도록 KST 오늘로 임시 고정한다."""
+    today = kst_today()
+    if isinstance(value, date) and value > today:
+        return today, True
+    return value, False
+
+
 def _sync_portfolio_after_ledger_change(
     changed_date,
     *,
@@ -173,7 +185,9 @@ if is_tab1:
     try:
         _fx_con = get_connection()
         _fx_row = _fx_con.execute(
-            "SELECT value FROM market_indicators WHERE keyword='USD/KRW' ORDER BY date DESC LIMIT 1"
+            "SELECT value FROM market_indicators "
+            "WHERE keyword='USD/KRW' AND date<=? ORDER BY date DESC LIMIT 1",
+            (kst_today().isoformat(),),
         ).fetchone()
         if _fx_row and _fx_row[0]:
             _default_fx = round(float(_fx_row[0]), 0)
@@ -240,7 +254,9 @@ if is_tab1:
         )
 
     # T4: 매매일은 폼 밖 — 날짜 바꾸면 환율 기본값이 거래일 기준으로 자동 갱신
-    trade_date = st.date_input("매매일", value=date.today(), key="trade_date_main")
+    trade_date = st.date_input(
+        "매매일", value=kst_today(), max_value=kst_today(),
+        key="trade_date_main")
     _fx_main = _fx_for_date(trade_date)
     with st.form("form_trade"):
         col1, col2, col3 = st.columns(3)
@@ -400,7 +416,9 @@ if is_tab1:
     st.caption("🥇 편입 전 체크: ① 그 테마의 **대장(1등)**인가 — 아니라면 왜 차선인가? "
                "② 유동성·수수료·추적 구조는 확인했는가? → 답을 매수 메모에 한 줄 기록")
 
-    sat_date = st.date_input("날짜", value=date.today(), key="sat_date")    # T4: 폼 밖
+    sat_date = st.date_input(
+        "날짜", value=kst_today(), max_value=kst_today(),
+        key="sat_date")    # T4: 폼 밖
     sat_ticker = st.text_input(
         "위성 티커 (예: CRWD, ISRG, BTC)", key="sat_ticker").strip().upper()
     _existing_sat_meta = _satellite_metadata.get(sat_ticker) or {}
@@ -419,6 +437,8 @@ if is_tab1:
         list(_existing_sat_meta.get("risk_exposure_tags") or []) + _sat_tag_default)
     _sat_asof_default, _sat_asof_legacy = parse_optional_iso_date(
         _existing_sat_meta.get("external_evaluation_asof"))
+    _sat_asof_default, _sat_asof_was_future = _bounded_date_default(
+        _sat_asof_default)
     _fx_sat = _fx_for_date(sat_date)
     with st.form("form_satellite"):
         col1, col2, col3 = st.columns(3)
@@ -450,7 +470,12 @@ if is_tab1:
             sat_eval_asof_date = st.date_input(
                 "외부 평가 기준일 (선택)",
                 value=_sat_asof_default,
+                max_value=kst_today(),
                 key=f"sat_eval_asof_{sat_ticker or 'new'}")
+            if _sat_asof_was_future:
+                st.warning(
+                    "기존 외부 평가 기준일이 미래여서 KST 오늘로 임시 표시했습니다. "
+                    "저장하면 선택한 정상 날짜로 교정됩니다.")
             if _sat_asof_legacy:
                 st.caption(
                     f"기존 비표준 값 `{_sat_asof_legacy}`을 보존 중입니다. "
@@ -578,6 +603,8 @@ if is_tab1:
                 list(_edit_meta.get("risk_exposure_tags") or []) + _edit_tag_default)
             _edit_asof_default, _edit_asof_legacy = parse_optional_iso_date(
                 _edit_meta.get("external_evaluation_asof"))
+            _edit_asof_default, _edit_asof_was_future = _bounded_date_default(
+                _edit_asof_default)
             with st.form("form_satellite_metadata"):
                 _mc1, _mc2 = st.columns(2)
                 with _mc1:
@@ -600,7 +627,12 @@ if is_tab1:
                         "외부 기업평가 문서·ID", value=str(
                             _edit_meta.get("external_evaluation_ref") or ""))
                     _edit_asof_date = st.date_input(
-                        "외부 평가 기준일 (선택)", value=_edit_asof_default)
+                        "외부 평가 기준일 (선택)", value=_edit_asof_default,
+                        max_value=kst_today())
+                    if _edit_asof_was_future:
+                        st.warning(
+                            "기존 외부 평가 기준일이 미래여서 KST 오늘로 임시 표시했습니다. "
+                            "저장하면 선택한 정상 날짜로 교정됩니다.")
                     if _edit_asof_legacy:
                         st.caption(
                             f"기존 비표준 값 `{_edit_asof_legacy}`을 보존 중입니다. "
@@ -649,7 +681,9 @@ if is_tab1:
     )
     _cash_reconciliation_view = render_cash_balance_summary()
 
-    cash_date = st.date_input("날짜", value=date.today(), key="cash_date")  # T4: 폼 밖
+    cash_date = st.date_input(
+        "날짜", value=kst_today(), max_value=kst_today(),
+        key="cash_date")  # T4: 폼 밖
     _fx_cash = _fx_for_date(cash_date)
     with st.form("form_cash"):
         col1, col2, col3 = st.columns(3)
@@ -723,7 +757,9 @@ if is_tab1:
         )
         with st.form("form_dividend"):
             dv1, dv2, dv3 = st.columns(3)
-            dv_date = dv1.date_input("입금일", value=date.today(), key="dividend_date")
+            dv_date = dv1.date_input(
+                "입금일", value=kst_today(), max_value=kst_today(),
+                key="dividend_date")
             dv_ticker = dv2.text_input("배당 원천 티커", key="dividend_ticker")
             dv_amount = dv3.number_input(
                 "실수령 금액 (USD)", min_value=0.0, step=0.01,
@@ -771,6 +807,8 @@ if is_tab1:
         _active_ammo = load_active_deep_buy_ammo_cycle()
         if _active_ammo:
             _ammo_verified = verify_ammo_snapshot(_active_ammo)
+            _active_revision_valid = is_valid_portfolio_revision(
+                _active_ammo.get("portfolio_revision"))
             _am = st.columns(4)
             _am[0].metric("최초 고정 탄약", f"${float(_active_ammo['initial_ammo_usd']):,.2f}")
             _am[1].metric("CASH_EQUIV", f"${float(_active_ammo['cash_equiv_usd']):,.2f}")
@@ -785,6 +823,17 @@ if is_tab1:
                 "SCOUT 40%·MAIN1 30%·MAIN2 30%는 이 최초 분모를 계속 씁니다. "
                 "보충 탄약은 최초 분모를 키우지 않으며 별도 승인 근거로만 남습니다."
             )
+            if not _active_revision_valid:
+                st.error(
+                    "기존 탄약 사이클의 포트폴리오 revision 근거가 없어 현재 수량 "
+                    "권위로 사용할 수 없습니다. 이 사이클을 종료한 뒤 최신 권위 "
+                    "포트폴리오로 탄약 사이클을 다시 승인하세요."
+                )
+            elif not _ammo_verified["valid"]:
+                st.error(
+                    "기존 탄약 사이클의 무결성 검증에 실패했습니다. 이 사이클을 "
+                    "종료한 뒤 최신 근거로 다시 승인하세요."
+                )
             with st.form("form_deep_buy_supplement"):
                 _sup1, _sup2, _sup3 = st.columns(3)
                 _sup_amount = _sup1.number_input(
@@ -798,7 +847,9 @@ if is_tab1:
                     "보충 탄약을 최초 40·30·30 분모와 분리해 기록함을 승인")
                 _sup_submit = st.form_submit_button("➕ 보충 탄약 기록")
             if _sup_submit:
-                if _sup_amount <= 0:
+                if not _ammo_verified["valid"]:
+                    st.error("무효한 기존 사이클에는 보충 탄약을 추가할 수 없습니다.")
+                elif _sup_amount <= 0:
                     st.error("보충 탄약 금액을 입력하세요.")
                 elif bool(_sup_plan_id.strip()) != bool(_sup_plan_hash.strip()):
                     st.error("plan_id와 plan_hash는 함께 입력해야 합니다.")
@@ -855,17 +906,25 @@ if is_tab1:
             _cash_status = (_live_accounting_view.get("status") or {})
             _portfolio_evidence = (_live_accounting_view.get("portfolio") or {})
             _cash_equiv_usd = _cash_equiv.get("cash_equiv_value_usd")
+            _portfolio_revision_ready = is_valid_portfolio_revision(
+                _portfolio_evidence.get("source_revision"))
             _snapshot_ready = bool(
                 _cash_equiv.get("valid")
                 and _cash_status.get("accounting_ready")
                 and _portfolio_evidence.get("found")
                 and not _portfolio_evidence.get("dirty")
                 and _portfolio_evidence.get("integrity_ok")
+                and _portfolio_revision_ready
                 and _cash_equiv_usd is not None
             )
             st.metric("승인 후 고정할 현재 CASH_EQUIV",
                       f"${float(_cash_equiv_usd or 0):,.2f}")
-            if not _snapshot_ready:
+            if not _portfolio_revision_ready:
+                st.error(
+                    "권위 포트폴리오 revision 근거가 없어 탄약 사이클을 만들 수 "
+                    "없습니다. 포트폴리오 재발행을 완료한 뒤 다시 승인하세요."
+                )
+            elif not _snapshot_ready:
                 st.error(
                     "현재 CASH_EQUIV·보유·현금 회계 근거가 완전하지 않아 "
                     "탄약 스냅샷을 만들 수 없습니다."
@@ -884,7 +943,9 @@ if is_tab1:
                     "불변 40·30·30 분모로 고정")
                 _ammo_submit = st.form_submit_button("🎯 탄약 사이클 승인·생성")
             if _ammo_submit:
-                if not _snapshot_ready:
+                if not _portfolio_revision_ready:
+                    st.error("권위 포트폴리오를 재발행한 뒤 탄약 사이클을 승인하세요.")
+                elif not _snapshot_ready:
                     st.error("회계·보유 근거를 먼저 복구하세요.")
                 elif _defense_net > 0 and (
                     not _ammo_plan_id.strip() or not _ammo_plan_hash.strip()
@@ -954,7 +1015,9 @@ if is_tab1:
         cpc1, cpc2, cpc3 = st.columns(3)
         with cpc1:
             cp_ticker = st.text_input("티커", key="cp_ticker_in", placeholder="예: TQQQ")
-            cp_date   = st.date_input("기준일", value=date.today(), key="cp_date_in")
+            cp_date = st.date_input(
+                "기준일", value=kst_today(), max_value=kst_today(),
+                key="cp_date_in")
         with cpc2:
             cp_kind   = st.radio("유형", ["보유 0 (오염 종료)", "N주 보유 (평단 입력)"],
                                  key="cp_kind_in")
@@ -1185,7 +1248,12 @@ if is_tab1:
 
             con = get_connection()
             df_for_edit = pd.read_sql(
-                f"SELECT rowid AS trade_id, date, action, ticker, quantity, price, amount_krw, leg_type FROM trades {cp_where_sql} ORDER BY date DESC LIMIT 200",
+                f"SELECT t.rowid AS trade_id, t.date, t.action, t.ticker, "
+                f"t.quantity, t.price, t.amount_krw, t.trade_group_id, t.leg_type, "
+                "EXISTS(SELECT 1 FROM trades linked "
+                "       WHERE linked.trade_group_id=t.trade_group_id "
+                "         AND linked.leg_type='ASSET') AS has_linked_asset "
+                f"FROM trades t {cp_where_sql} ORDER BY t.date DESC LIMIT 200",
                 con, params=cp_params if cp_params else None
             )
             con.close()
@@ -1211,28 +1279,58 @@ if is_tab1:
                 # ✅ CASH(현금) 여부 판별
                 is_cash = (str(target_data['ticker']).upper() == "CASH")
                 # F: 자동현금 leg 직접 편집 잠금 — 짝 주식 거래에서만 수정/삭제
-                is_auto_cash = str(target_data.get('leg_type') or "") == "AUTO_CASH"
-                is_reconciliation = str(target_data.get('leg_type') or "") in {
+                _raw_leg_type = target_data.get('leg_type')
+                _raw_group_id = target_data.get('trade_group_id')
+                _selected_leg_type = (
+                    str(_raw_leg_type) if pd.notna(_raw_leg_type) else "")
+                _selected_group_id = (
+                    str(_raw_group_id).strip() if pd.notna(_raw_group_id) else "")
+                is_auto_cash = _selected_leg_type == "AUTO_CASH"
+                is_linked_external_cash = bool(
+                    _selected_group_id
+                    and _selected_leg_type == "EXTERNAL_CASH"
+                    and int(target_data.get('has_linked_asset') or 0) == 1)
+                is_grouped_asset = bool(
+                    _selected_group_id and _selected_leg_type == "ASSET")
+                is_reconciliation = _selected_leg_type in {
                     "RECONCILIATION", "RECONCILIATION_EXTERNAL"}
-                is_locked_cash = is_auto_cash or is_reconciliation
+                is_locked_cash = (
+                    is_auto_cash or is_linked_external_cash or is_reconciliation)
                 if is_auto_cash:
                     st.warning("⚠️ 이 행은 **[자동현금동기화] leg** 입니다. 짝 주식 거래를 "
                                "수정/삭제하면 자동으로 함께 처리됩니다. (직접 편집·삭제 잠금)")
+                elif is_linked_external_cash:
+                    st.warning(
+                        "⚠️ 이 행은 자산 매수와 연결된 **외부입금 leg**라 직접 수정·삭제할 수 "
+                        "없습니다. 구조를 바꾸려면 같은 그룹의 자산 행을 삭제해 전체 그룹을 "
+                        "함께 제거한 뒤, 올바른 자산 거래·입금을 새로 등록하세요.")
                 elif is_reconciliation:
                     st.info("이 행은 브로커 잔고 저장으로 생성된 **잔고대사 감사 행**입니다. "
                             "수정·삭제하지 않고 브로커 잔고를 다시 저장하면 반대 조정이 자동 기록됩니다.")
+                elif is_grouped_asset:
+                    st.warning(
+                        "이 자산 행은 현금 leg와 한 그룹입니다. 수정 시 연결 현금이 함께 "
+                        "재계산되고, 삭제 시 그룹 전체가 함께 삭제됩니다. 매수·매도 구조를 "
+                        "바꾸려면 전체 삭제 후 올바른 거래 묶음으로 다시 등록하세요.")
 
                 col1, col2, col3 = st.columns(3)
                 
                 with col1:
                     _edit_trade_date, _edit_trade_date_legacy = parse_optional_iso_date(
                         target_data['date'])
+                    _edit_trade_date, _edit_trade_date_was_future = _bounded_date_default(
+                        _edit_trade_date)
                     if _edit_trade_date is None:
                         st.error(
                             f"기존 거래일 `{_edit_trade_date_legacy or target_data['date']}`이 "
                             "표준 날짜가 아닙니다. 저장 전 날짜를 선택하세요.")
+                    elif _edit_trade_date_was_future:
+                        st.warning(
+                            "기존 거래일이 미래여서 KST 오늘로 임시 표시했습니다. "
+                            "저장하면 선택한 정상 날짜로 교정됩니다.")
                     edit_date = st.date_input(
-                        "날짜", value=_edit_trade_date or date.today(),
+                        "날짜", value=_edit_trade_date or kst_today(),
+                        max_value=kst_today(),
                         key=f"edit_trade_date_{target_rowid}")
                     if is_cash:
                         action_list_cash = ["입금 (BUY)", "출금 (SELL)"]
@@ -1377,7 +1475,10 @@ if is_tab5:
         from analyzers.position_ledger import build_positions as _bp
         from analyzers.position_checkpoint import load_checkpoints as _lcp   # P2 보유 보정
         _tr = con.execute(
-            "SELECT rowid, date, action, ticker, quantity, price FROM trades").fetchall()
+            "SELECT rowid, date, action, ticker, quantity, price "
+            "FROM trades WHERE date<=?",
+            (kst_today().isoformat(),),
+        ).fetchall()
         _res = _bp([{"id": r[0], "date": r[1], "action": r[2], "ticker": r[3],
                      "quantity": r[4], "price": r[5]} for r in _tr], checkpoints=_lcp(con))
         # ②: 승인(ledger_exception)된 과거 over_sell 은 닫힌 종목 → 현재 보유 무관 → 경고 억제.
@@ -1398,8 +1499,8 @@ if is_tab5:
 
         cur2 = con.execute("""
             SELECT ticker, price FROM portfolio_etf
-            WHERE date = (SELECT MAX(date) FROM portfolio_etf)
-        """)
+            WHERE date = (SELECT MAX(date) FROM portfolio_etf WHERE date<=?)
+        """, (kst_today().isoformat(),))
         prices = {r[0]: r[1] for r in cur2.fetchall()}
         con.close()
 
@@ -1599,7 +1700,7 @@ if is_tab5:
 
         # 최근 90일 데이터 조회
         from datetime import timedelta as _td
-        end_d = date.today()
+        end_d = kst_today()
         start_d = end_d - _td(days=90)
         all_state = load_portfolio_daily_state(
             start_date=start_d.isoformat(),
@@ -1783,7 +1884,7 @@ if is_tab5:
 
     st.subheader("💰 세금 계산 + TLH 게이지")
 
-    current_year  = date.today().year
+    current_year  = kst_today().year
     selected_year = st.selectbox(
         "조회 연도",
         options=list(range(current_year, 2023, -1)),

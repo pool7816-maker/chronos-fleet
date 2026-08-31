@@ -5,7 +5,10 @@
 
 from datetime import date, timedelta
 
+import pytest
+
 from analyzers import regime
+import database as db
 
 
 def _bd_ago(n: int) -> str:
@@ -66,6 +69,88 @@ def test_dq_uses_lineage_observation_date_over_materialization_date(temp_db):
     out = regime._assess_data_quality()
     assert out["level"] == "blocked", out
     assert any("MOVE" in s and "4일" in s for s in out["stale_critical"]), out
+
+
+def test_dq_fails_closed_when_latest_action_input_loses_lineage(temp_db):
+    """Phase 32 DB에서 out-of-band rewrite로 meta가 지워지면 오늘 행도 stale다."""
+    today = date.today().isoformat()
+    keywords = (
+        "VIX", "MOVE", "VIX3M", "SKEW", "HY_SPREAD", "PC_EQUITY",
+        "SAHM_RULE", "ICSA",
+    )
+    db.save_market_indicator_rows(
+        [(today, keyword, 1.0) for keyword in keywords],
+        lineage={
+            keyword: {
+                "source": "test",
+                "observation_date": today,
+                "fetch_status": "ok",
+            }
+            for keyword in keywords
+        },
+        run_id="lineage-active",
+    )
+    with temp_db.conn() as con:
+        con.execute(
+            "INSERT OR REPLACE INTO portfolio_etf(date,ticker,price) VALUES(?,?,?)",
+            (today, "QQQ", 100.0),
+        )
+        con.execute(
+            "INSERT OR REPLACE INTO market_indicators(date,keyword,value) "
+            "VALUES(?,?,?)",
+            (today, "VIX", 19.0),
+        )
+        assert con.execute(
+            "SELECT COUNT(*) FROM indicator_meta WHERE date=? AND keyword='VIX'",
+            (today,),
+        ).fetchone()[0] == 0
+
+    out = regime._assess_data_quality()
+    assert out["level"] == "blocked", out
+    assert any("VIX(없음)" in item for item in out["stale_critical"]), out
+
+
+@pytest.mark.parametrize(
+    ("meta_update",),
+    [
+        (("observation_date", lambda: (db.kst_today() + timedelta(days=1)).isoformat()),),
+        (("fetch_status", lambda: "failed"),),
+        (("source", lambda: "unknown"),),
+    ],
+)
+def test_dq_fails_closed_on_untrusted_latest_lineage(temp_db, meta_update):
+    today = db.kst_today().isoformat()
+    keywords = (
+        "VIX", "MOVE", "VIX3M", "SKEW", "HY_SPREAD", "PC_EQUITY",
+        "SAHM_RULE", "ICSA",
+    )
+    db.save_market_indicator_rows(
+        [(today, keyword, 1.0) for keyword in keywords],
+        lineage={
+            keyword: {
+                "source": "test",
+                "observation_date": today,
+                "fetch_status": "ok",
+            }
+            for keyword in keywords
+        },
+        run_id="lineage-trust",
+    )
+    with temp_db.conn() as con:
+        con.execute(
+            "INSERT OR REPLACE INTO portfolio_etf(date,ticker,price,price_asof) "
+            "VALUES(?,?,?,?)", (today, "QQQ", 100.0, today),
+        )
+        column, value_factory = meta_update
+        con.execute(
+            f"UPDATE indicator_meta SET {column}=? "
+            "WHERE date=? AND keyword='VIX'",
+            (value_factory(), today),
+        )
+
+    out = regime._assess_data_quality()
+    assert out["level"] == "blocked", out
+    assert any("VIX(없음)" in item for item in out["stale_critical"]), out
 
 
 def test_dq_degraded_one_core_stale(temp_db):

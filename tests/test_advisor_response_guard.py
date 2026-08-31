@@ -1,3 +1,5 @@
+import pytest
+
 from advisor.response_guard import finalize_provider_reply
 
 
@@ -25,6 +27,53 @@ def test_policy_engine_block_never_uses_provider_reply():
     assert result.rejected is True
     assert result.reason == "BLOCKED_POLICY_ENGINE"
     assert "바로 매수" not in result.text
+
+
+@pytest.mark.parametrize(
+    "state",
+    [
+        "BLOCKED_POLICY_ACCOUNTING",
+        "BLOCKED_COMPARISON_INCONSISTENT",
+        "NEEDS_AMMO_SNAPSHOT",
+    ],
+)
+def test_all_quantity_blocking_states_reject_provider_numbers(state):
+    result = finalize_provider_reply(
+        "QQQM 8주를 바로 주문하세요.",
+        {"data_quality": {"level": "ok"}},
+        {"kind": "ORDER", "state": state, "reason": "차단 회귀"},
+        provider_called=False,
+    )
+
+    assert result.rejected is True
+    assert result.reason == state
+    assert "8주" not in result.text
+
+
+def test_top_level_policy_accounting_block_overrides_ready_plan():
+    result = finalize_provider_reply(
+        "QQQM 8주를 바로 주문하세요.",
+        {"data_quality": {"level": "ok"}},
+        {
+            "kind": "ORDER",
+            "state": "READY",
+            "orders": [{"ticker": "QQQM", "quantity": 8}],
+        },
+        provider_called=False,
+        execution={
+            "state": "BLOCKED_POLICY_ACCOUNTING",
+            "production_gate": {
+                "state": "BLOCKED_POLICY_ACCOUNTING",
+                "actions_usable": False,
+                "reason": "정책 회계 연결 실패",
+            },
+        },
+    )
+
+    assert result.rejected is True
+    assert result.reason == "BLOCKED_POLICY_ACCOUNTING"
+    assert "8주" not in result.text
+    assert "정책 회계 연결 실패" in result.text
 
 
 def test_nonblocked_plan_is_prepended_and_global_guard_remains_dominant():

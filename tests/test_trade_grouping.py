@@ -4,9 +4,11 @@
 # 주식 거래 + 자동현금은 한 그룹으로 생성·수정·삭제.
 #   · create_trade_group: 같은 group_id 원자 저장(3-leg 지원)
 #   · delete_trade: 그룹 전체 삭제(같은 날 같은 금액 2건도 정확히 1그룹만)
-#   · update_trade(ASSET): 짝 AUTO_CASH 재계산
+#   · update_trade(ASSET): 짝 AUTO_CASH/EXTERNAL_CASH 원자 재계산
 #   · 레거시(group 없음) 삭제: 짝 자동현금 1건만(중복 다중삭제 방지)
 # ══════════════════════════════════════════════════════════════════════
+
+import pytest
 
 import database as db
 
@@ -65,6 +67,54 @@ def test_create_group_three_legs(temp_db):
     assert _count(temp_db, "WHERE trade_group_id=?", (gid,)) == 3
 
 
+@pytest.mark.parametrize(
+    ("leg_index", "field", "bad"),
+    [
+        (0, "quantity", 0.0),
+        (0, "quantity", -1.0),
+        (0, "quantity", float("nan")),
+        (0, "price", 0.0),
+        (0, "price", float("inf")),
+        (0, "amount_krw", -1.0),
+        (0, "amount_krw", float("nan")),
+    ],
+)
+def test_create_group_rejects_invalid_numeric_legs(
+        temp_db, leg_index, field, bad):
+    legs = _legs("2026-06-19", "QLD", 10, 90.0, 1_170_000)
+    legs[leg_index][field] = bad
+    with temp_db.conn() as con:
+        with pytest.raises(ValueError, match="finite|positive|non-negative"):
+            db.create_trade_group(con, legs)
+    assert _count(temp_db) == 0
+
+
+@pytest.mark.parametrize(("field", "bad"), [
+    ("ticker", "USD"),
+    ("price", 2.0),
+])
+def test_create_group_enforces_cash_leg_ticker_and_unit_price(
+        temp_db, field, bad):
+    legs = _legs("2026-06-19", "QLD", 10, 90.0, 1_170_000)
+    legs[1][field] = bad
+    with temp_db.conn() as con:
+        with pytest.raises(ValueError, match="ticker=CASH and price=1.0"):
+            db.create_trade_group(con, legs)
+    assert _count(temp_db) == 0
+
+
+def test_create_standalone_external_cash_enforces_cash_invariants(temp_db):
+    leg = {
+        "date": "2026-06-19", "ticker": "QLD", "action": "BUY",
+        "quantity": 100.0, "price": 1.0, "amount_krw": 130_000,
+        "memo": "invalid", "leg_type": "EXTERNAL_CASH",
+    }
+    with temp_db.conn() as con:
+        with pytest.raises(ValueError, match="ticker=CASH and price=1.0"):
+            db.create_trade_group(con, [leg])
+    assert _count(temp_db) == 0
+
+
 # ── delete_trade: 그룹 전체 + 같은날/금액 2건 격리 ───────────────
 def test_delete_group_removes_whole_group_only(temp_db):
     with temp_db.conn() as c:
@@ -80,6 +130,48 @@ def test_delete_group_removes_whole_group_only(temp_db):
     assert _count(temp_db) == 2                       # RSSB 그룹은 보존
     assert _count(temp_db, "WHERE ticker='RSSB'") == 1
     assert _count(temp_db, "WHERE ticker='QLD'") == 0
+
+
+def test_linked_external_cash_cannot_delete_the_asset_group(temp_db):
+    legs = _legs("2026-06-19", "QLD", 10, 90.0, 1_170_000)
+    legs.append({
+        "date": "2026-06-19", "ticker": "CASH", "action": "BUY",
+        "quantity": 900.0, "price": 1.0, "amount_krw": 1_170_000,
+        "memo": "[현금]입금", "leg_type": "EXTERNAL_CASH",
+    })
+    with temp_db.conn() as con:
+        gid = db.create_trade_group(con, legs)
+        con.commit()
+        external_id = con.execute(
+            "SELECT rowid FROM trades "
+            "WHERE trade_group_id=? AND leg_type='EXTERNAL_CASH'",
+            (gid,),
+        ).fetchone()[0]
+        asset_id = con.execute(
+            "SELECT rowid FROM trades "
+            "WHERE trade_group_id=? AND leg_type='ASSET'",
+            (gid,),
+        ).fetchone()[0]
+
+    assert db.delete_trade(external_id) is False
+    assert _count(temp_db, "WHERE trade_group_id=?", (gid,)) == 3
+    assert db.delete_trade(asset_id) is True
+    assert _count(temp_db, "WHERE trade_group_id=?", (gid,)) == 0
+
+
+def test_standalone_external_cash_remains_deletable(temp_db):
+    with temp_db.conn() as con:
+        gid = db.create_trade_group(con, [{
+            "date": "2026-06-19", "ticker": "CASH", "action": "BUY",
+            "quantity": 100.0, "price": 1.0, "amount_krw": 130_000,
+            "memo": "[현금]입금", "leg_type": "EXTERNAL_CASH",
+        }])
+        con.commit()
+        row_id = con.execute(
+            "SELECT rowid FROM trades WHERE trade_group_id=?", (gid,)
+        ).fetchone()[0]
+    assert db.delete_trade(row_id) is True
+    assert _count(temp_db) == 0
 
 
 # ── update_trade(ASSET) → 짝 AUTO_CASH 재계산 ────────────────────
@@ -126,6 +218,103 @@ def test_update_asset_preserves_original_fee_and_fx_in_autocash(temp_db):
         ).fetchone()
     assert abs(cash[0] - 2000.07) < 1e-8
     assert abs(cash[1] - 2_600_091) < 1e-6
+
+
+def test_update_sell_below_implied_fee_rolls_back_entire_group(temp_db):
+    with temp_db.conn() as con:
+        gid = db.create_trade_group(con, [
+            {"date": "2026-06-19", "ticker": "QLD", "action": "SELL",
+             "quantity": 10.0, "price": 100.0, "amount_krw": 1_300_000.0,
+             "memo": "sale", "leg_type": "ASSET"},
+            {"date": "2026-06-19", "ticker": "CASH", "action": "BUY",
+             "quantity": 990.0, "price": 1.0, "amount_krw": 1_287_000.0,
+             "memo": "cash after fee", "leg_type": "AUTO_CASH"},
+        ])
+        asset_id = con.execute(
+            "SELECT rowid FROM trades WHERE trade_group_id=? AND leg_type='ASSET'",
+            (gid,),
+        ).fetchone()[0]
+        before = con.execute(
+            "SELECT leg_type,date,action,ticker,quantity,price,amount_krw,memo "
+            "FROM trades WHERE trade_group_id=? ORDER BY rowid", (gid,),
+        ).fetchall()
+
+    # 기존 내재 수수료 10 USD보다 작은 총매도액(5 USD)은 현금 leg를
+    # 양수로 만들 수 없으므로 자산 행까지 포함해 전체 수정이 취소되어야 한다.
+    assert db.update_trade(
+        asset_id, "2026-06-20", "SELL", "QLD", 0.05, 100.0,
+        6_500.0, "too small",
+    ) is False
+    with temp_db.conn() as con:
+        after = con.execute(
+            "SELECT leg_type,date,action,ticker,quantity,price,amount_krw,memo "
+            "FROM trades WHERE trade_group_id=? ORDER BY rowid", (gid,),
+        ).fetchall()
+    assert after == before
+
+
+def test_update_three_leg_buy_keeps_deposit_and_autocash_coherent(temp_db):
+    legs = _legs("2026-06-19", "QLD", 10, 90.0, 1_170_000)
+    legs.append({
+        "date": "2026-06-19", "ticker": "CASH", "action": "BUY",
+        "quantity": 900.0, "price": 1.0, "amount_krw": 1_170_000,
+        "memo": "[현금]입금", "leg_type": "EXTERNAL_CASH",
+    })
+    with temp_db.conn() as con:
+        gid = db.create_trade_group(con, legs)
+        con.commit()
+        asset_id = con.execute(
+            "SELECT rowid FROM trades WHERE trade_group_id=? AND leg_type='ASSET'",
+            (gid,),
+        ).fetchone()[0]
+
+    assert db.update_trade(
+        asset_id, "2026-06-20", "BUY", "QQQM", 20, 100.0,
+        2_600_000, "[INVEST] 증액",
+    ) is True
+    with temp_db.conn() as con:
+        rows = con.execute(
+            "SELECT leg_type,date,action,quantity,amount_krw FROM trades "
+            "WHERE trade_group_id=? ORDER BY leg_type",
+            (gid,),
+        ).fetchall()
+    by_type = {row[0]: row[1:] for row in rows}
+    assert by_type["ASSET"][:2] == ("2026-06-20", "BUY")
+    assert by_type["AUTO_CASH"][:2] == ("2026-06-20", "SELL")
+    assert by_type["EXTERNAL_CASH"][:2] == ("2026-06-20", "BUY")
+    assert by_type["AUTO_CASH"][2:] == by_type["EXTERNAL_CASH"][2:]
+
+
+def test_update_three_leg_buy_to_sell_is_rejected_without_partial_change(temp_db):
+    legs = _legs("2026-06-19", "QLD", 10, 90.0, 1_170_000)
+    legs.append({
+        "date": "2026-06-19", "ticker": "CASH", "action": "BUY",
+        "quantity": 900.0, "price": 1.0, "amount_krw": 1_170_000,
+        "memo": "[현금]입금", "leg_type": "EXTERNAL_CASH",
+    })
+    with temp_db.conn() as con:
+        gid = db.create_trade_group(con, legs)
+        con.commit()
+        asset_id = con.execute(
+            "SELECT rowid FROM trades WHERE trade_group_id=? AND leg_type='ASSET'",
+            (gid,),
+        ).fetchone()[0]
+
+    assert db.update_trade(
+        asset_id, "2026-06-20", "SELL", "QLD", 10, 95.0,
+        1_235_000, "[INVEST] 잘못된 방향 수정",
+    ) is False
+    with temp_db.conn() as con:
+        rows = con.execute(
+            "SELECT leg_type,date,action,quantity FROM trades "
+            "WHERE trade_group_id=? ORDER BY leg_type",
+            (gid,),
+        ).fetchall()
+    assert rows == [
+        ("ASSET", "2026-06-19", "BUY", 10.0),
+        ("AUTO_CASH", "2026-06-19", "SELL", 900.0),
+        ("EXTERNAL_CASH", "2026-06-19", "BUY", 900.0),
+    ]
 
 
 # ── S4 레거시 삭제: 유일 후보만 삭제 / 모호(다수)면 자동현금 미삭제 ──────
@@ -213,7 +402,7 @@ def test_update_rejects_invalid_input(temp_db):
 
 
 def test_update_asset_recompute_requires_single_autocash(temp_db):
-    """AUTO_CASH leg 가 2행이면(비정상) 현금 재계산 생략 — 임의 다중수정 금지."""
+    """AUTO_CASH leg가 2행이면 수정 전체를 거부해 부분 변경을 남기지 않는다."""
     with temp_db.conn() as c:
         gid = db.create_trade_group(c, _legs("2026-06-19", "QLD", 10, 90.0, 1_170_000))
         # 같은 그룹에 AUTO_CASH 한 행 더 강제 삽입(비정상 상태 모사)
@@ -222,9 +411,148 @@ def test_update_asset_recompute_requires_single_autocash(temp_db):
                   "1170000,'[자동현금동기화]',?, 'AUTO_CASH')", (gid,))
         c.commit()
         rid = c.execute("SELECT rowid FROM trades WHERE ticker='QLD'").fetchone()[0]
-    assert db.update_trade(rid, "2026-06-19", "BUY", "QLD", 20, 100.0, 2_600_000, "x") is True
-    # AUTO_CASH 2행 모두 원래 수량(900) 유지 — 재계산 생략됨
+    assert db.update_trade(
+        rid, "2026-06-19", "BUY", "QLD", 20, 100.0, 2_600_000, "x") is False
+    # 자산과 AUTO_CASH 모두 원래 값 유지.
     with temp_db.conn() as c:
+        asset_qty = c.execute(
+            "SELECT quantity FROM trades WHERE rowid=?", (rid,)).fetchone()[0]
         qtys = [r[0] for r in c.execute(
             "SELECT quantity FROM trades WHERE trade_group_id=? AND leg_type='AUTO_CASH'", (gid,)).fetchall()]
+    assert asset_qty == 10
     assert all(abs(q - 900) < 1e-6 for q in qtys)
+
+
+@pytest.mark.parametrize("bad_leg_type", [None, "LEGACY_ASSET"])
+def test_grouped_unknown_leg_type_cannot_be_partially_updated(
+        temp_db, bad_leg_type):
+    gid = "legacy-partial-group"
+    with temp_db.conn() as con:
+        cur = con.execute(
+            "INSERT INTO trades(date,ticker,action,quantity,price,amount_krw,memo,"
+            "trade_group_id,leg_type) VALUES(?,?,?,?,?,?,?,?,?)",
+            ("2026-06-19", "QLD", "BUY", 10.0, 90.0, 1_170_000,
+             "legacy", gid, bad_leg_type),
+        )
+        asset_id = cur.lastrowid
+        con.execute(
+            "INSERT INTO trades(date,ticker,action,quantity,price,amount_krw,memo,"
+            "trade_group_id,leg_type) VALUES(?,?,?,?,?,?,?,?,?)",
+            ("2026-06-19", "CASH", "SELL", 900.0, 1.0, 1_170_000,
+             "cash", gid, "AUTO_CASH"),
+        )
+
+    assert db.update_trade(
+        asset_id, "2026-06-20", "BUY", "QLD", 20, 100.0,
+        2_600_000, "changed",
+    ) is False
+    with temp_db.conn() as con:
+        rows = con.execute(
+            "SELECT ticker,date,quantity FROM trades "
+            "WHERE trade_group_id=? ORDER BY rowid", (gid,)
+        ).fetchall()
+    assert rows == [
+        ("QLD", "2026-06-19", 10.0),
+        ("CASH", "2026-06-19", 900.0),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("ticker", "price"), [("QLD", 1.0), ("CASH", 2.0)],
+)
+def test_standalone_cash_event_cannot_be_edited_into_non_cash_leg(
+    temp_db, ticker, price,
+):
+    with temp_db.conn() as con:
+        gid = db.create_trade_group(con, [{
+            "date": "2026-06-19", "ticker": "CASH", "action": "BUY",
+            "quantity": 100.0, "price": 1.0, "amount_krw": 130_000.0,
+            "memo": "deposit", "leg_type": "EXTERNAL_CASH",
+        }])
+        trade_id = con.execute(
+            "SELECT rowid FROM trades WHERE trade_group_id=?", (gid,)
+        ).fetchone()[0]
+
+    assert db.update_trade(
+        trade_id, "2026-06-19", "BUY", ticker, 100.0, price,
+        130_000.0, "tampered",
+    ) is False
+    with temp_db.conn() as con:
+        row = con.execute(
+            "SELECT ticker,price,quantity FROM trades WHERE rowid=?", (trade_id,)
+        ).fetchone()
+    assert row == ("CASH", 1.0, 100.0)
+
+
+def test_legacy_security_trade_cannot_be_retyped_as_cash(temp_db):
+    with temp_db.conn() as con:
+        cur = con.execute(
+            "INSERT INTO trades(date,ticker,action,quantity,price,amount_krw) "
+            "VALUES('2026-06-19','QLD','BUY',1.0,90.0,117000.0)"
+        )
+        trade_id = cur.lastrowid
+    assert db.update_trade(
+        trade_id, "2026-06-19", "BUY", "CASH", 1.0, 1.0,
+        117000.0, "tampered",
+    ) is False
+
+
+@pytest.mark.parametrize(
+    ("action", "ticker", "price"),
+    [("SELL", "CASH", 1.0), ("BUY", "QLD", 1.0), ("BUY", "CASH", 2.0)],
+)
+def test_dividend_cash_leg_preserves_cash_and_income_direction(
+    temp_db, action, ticker, price,
+):
+    with temp_db.conn() as con:
+        cur = con.execute(
+            "INSERT INTO trades(date,ticker,action,quantity,price,amount_krw,memo,leg_type) "
+            "VALUES('2026-06-19','CASH','BUY',100.0,1.0,130000.0,'[배당] QLD','DIVIDEND')"
+        )
+        trade_id = cur.lastrowid
+
+    assert db.update_trade(
+        trade_id, "2026-06-19", action, ticker, 100.0, price,
+        130000.0, "tampered",
+    ) is False
+    with temp_db.conn() as con:
+        row = con.execute(
+            "SELECT action,ticker,price,quantity FROM trades WHERE rowid=?",
+            (trade_id,),
+        ).fetchone()
+    assert row == ("BUY", "CASH", 1.0, 100.0)
+
+
+def test_cash_ledger_reconciliation_uses_locked_current_balance(temp_db):
+    today = db.kst_today().isoformat()
+    with temp_db.conn() as con:
+        db.create_trade_group(con, [{
+            "date": today, "ticker": "CASH", "action": "BUY",
+            "quantity": 100.0, "price": 1.0, "amount_krw": 130_000.0,
+            "memo": "initial", "leg_type": "EXTERNAL_CASH",
+        }])
+    # 화면이 100을 읽은 직후 다른 탭이 25를 더 기록한 상황을 모사한다.
+    with temp_db.conn() as con:
+        db.create_trade_group(con, [{
+            "date": today, "ticker": "CASH", "action": "BUY",
+            "quantity": 25.0, "price": 1.0, "amount_krw": 32_500.0,
+            "memo": "concurrent", "leg_type": "EXTERNAL_CASH",
+        }])
+
+    result = db.reconcile_cash_ledger_balance(
+        today, target_cash_usd=110.0, fx_rate=1300.0, memo="test")
+
+    assert result["ledger_before_usd"] == 125.0
+    assert result["ledger_adjustment_usd"] == -15.0
+    assert result["ledger_after_usd"] == 110.0
+    with temp_db.conn() as con:
+        balance = con.execute(
+            "SELECT SUM(CASE WHEN action='BUY' THEN quantity ELSE -quantity END) "
+            "FROM trades WHERE ticker='CASH' AND date<=?", (today,),
+        ).fetchone()[0]
+        adjustment = con.execute(
+            "SELECT action,quantity,leg_type FROM trades "
+            "WHERE trade_group_id=?", (result["trade_group_id"],),
+        ).fetchone()
+    assert balance == 110.0
+    assert adjustment == ("SELL", 15.0, "RECONCILIATION")

@@ -51,6 +51,19 @@ def build_portfolio_policy_evidence(
         }
 
     accounting = snapshot.get("portfolio_accounting") or {}
+    authority = snapshot.get("portfolio_authority") or {}
+    if authority and (
+        not authority.get("found")
+        or authority.get("dirty")
+        or not authority.get("integrity_ok")
+    ):
+        return {
+            "status": "BLOCKED_PORTFOLIO_AUTHORITY",
+            "reason": (
+                "권위 포트폴리오가 없거나 거래 변경 후 dirty/행 정합 오류 상태"
+            ),
+            "portfolio_authority": authority,
+        }
     if not accounting.get("valid"):
         return {
             "status": "BLOCKED_POLICY_ACCOUNTING",
@@ -124,6 +137,7 @@ def apply_policy_fields_to_daily_state(
     snapshot: Mapping,
     *,
     target_date: str | None = None,
+    con=None,
 ) -> dict:
     """현재 정책·현금 포함 분모를 그날 일별 상태의 정책 필드에 투영한다.
 
@@ -136,7 +150,7 @@ def apply_policy_fields_to_daily_state(
         for ticker, value in (accounting.get("weights_pct") or {}).items()
         if finite_or_none(value) is not None
     }
-    if not accounting.get("valid") or not weights:
+    if not accounting.get("valid"):
         return {"updated": 0, "status": "BLOCKED_POLICY_ACCOUNTING"}
     policy_date = str(target_date or snapshot.get("as_of_date") or "")[:10]
     if not policy_date:
@@ -155,15 +169,47 @@ def apply_policy_fields_to_daily_state(
     if qqqm_row and finite_or_none(qqqm_row.get("target_pct")) is not None:
         targets["QQQM"] = max(0.0, float(qqqm_row["target_pct"]) - satellite_pct)
 
-    from database import get_connection
+    from contextlib import nullcontext
+    from database import db_session
 
     updated = 0
-    with get_connection() as con:
+    session = nullcontext(con) if con is not None else db_session(write=True)
+    with session as active_con:
         tickers = [
-            str(row[0]).upper() for row in con.execute(
+            str(row[0]).upper() for row in active_con.execute(
                 "SELECT ticker FROM portfolio_daily_state WHERE date=?", (policy_date,)
             ).fetchall()
         ]
+        holding_tickers = [
+            str(row[0]).upper() for row in active_con.execute(
+                "SELECT ticker FROM portfolio_holdings WHERE date=?", (policy_date,)
+            ).fetchall()
+        ]
+        if set(tickers) != set(holding_tickers):
+            return {
+                "updated": 0,
+                "status": "BLOCKED_SNAPSHOT_INTEGRITY",
+                "date": policy_date,
+            }
+        if set(tickers) != set(weights):
+            return {
+                "updated": 0,
+                "status": "BLOCKED_POLICY_ACCOUNTING",
+                "date": policy_date,
+                "missing_weights": sorted(set(tickers) - set(weights)),
+                "unexpected_weights": sorted(set(weights) - set(tickers)),
+            }
+        missing_weights = sorted(
+            ticker for ticker in tickers
+            if finite_or_none(weights.get(ticker)) is None
+        )
+        if missing_weights:
+            return {
+                "updated": 0,
+                "status": "BLOCKED_POLICY_ACCOUNTING",
+                "date": policy_date,
+                "missing_weights": missing_weights,
+            }
         for ticker in tickers:
             current = finite_or_none(weights.get(ticker))
             target = finite_or_none(targets.get(ticker))
@@ -173,7 +219,7 @@ def apply_policy_fields_to_daily_state(
                 round(float(current) - float(target), 4)
                 if current is not None and target is not None else None
             )
-            con.execute(
+            active_con.execute(
                 """
                 UPDATE portfolio_daily_state
                 SET weight_pct=?, target_weight_pct=?, drift_pct=?
@@ -181,6 +227,12 @@ def apply_policy_fields_to_daily_state(
                 """,
                 (current, target, drift, policy_date, ticker),
             )
+            active_con.execute(
+                """
+                UPDATE portfolio_holdings SET weight_pct=?
+                WHERE date=? AND ticker=?
+                """,
+                (current, policy_date, ticker),
+            )
             updated += 1
-        con.commit()
     return {"updated": updated, "status": "OK", "date": policy_date}

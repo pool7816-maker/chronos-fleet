@@ -40,6 +40,7 @@ from analyzers.period_analytics import (
 )
 from database import (
     get_connection,
+    kst_today,
     load_latest,
     load_latest_strategy_policy_snapshot,
     load_strategy_migration_state,
@@ -63,7 +64,8 @@ def _get_skew_from_pc():
     try:
         con = get_connection()
         cur = con.execute(
-            "SELECT skew FROM put_call_history ORDER BY date DESC LIMIT 1"
+            "SELECT skew FROM put_call_history WHERE date<=? ORDER BY date DESC LIMIT 1",
+            (kst_today().isoformat(),),
         )
         row = cur.fetchone()
         con.close()
@@ -1473,7 +1475,8 @@ with tab_now:
             with get_connection() as _c:
                 _row = _c.execute(
                     "SELECT value FROM market_indicators WHERE keyword='USD/KRW' "
-                    "ORDER BY date DESC LIMIT 1").fetchone()
+                    "AND date<=? ORDER BY date DESC LIMIT 1",
+                    (kst_today().isoformat(),)).fetchone()
             _usdkrw = f"{_row[0]:,.0f}" if _row else "N/A"
         except Exception:
             _usdkrw = "N/A"
@@ -1656,7 +1659,8 @@ with tab_now:
             with get_connection() as _c3:
                 _r3 = _c3.execute(
                     "SELECT value FROM market_indicators WHERE keyword='QQQ_MDD_3Y' "
-                    "ORDER BY date DESC LIMIT 1").fetchone()
+                    "AND date<=? ORDER BY date DESC LIMIT 1",
+                    (kst_today().isoformat(),)).fetchone()
             if _r3 and qqq_mdd is not None:
                 _mdd3y = _r3[0]
                 _gap3y = abs(_mdd3y - mdd_pct)
@@ -1696,7 +1700,8 @@ with tab_now:
             with get_connection() as _cv:
                 _rz = _cv.execute(
                     "SELECT value, date FROM market_indicators "
-                    "WHERE keyword='QQQ_VOL_Z' ORDER BY date DESC LIMIT 1"
+                    "WHERE keyword='QQQ_VOL_Z' AND date<=? ORDER BY date DESC LIMIT 1",
+                    (kst_today().isoformat(),),
                 ).fetchone()
             if _rz and _rz[0] is not None:
                 from analyzers.volume_confirm import volume_z_verdict
@@ -1801,8 +1806,9 @@ with tab_now:
             SELECT ticker, ret_1m, ret_3m, mdd_52w
             FROM portfolio_etf
             WHERE ticker IN ({','.join('?'*len(DEFENSE_ASSETS))})
-            AND date = (SELECT MAX(date) FROM portfolio_etf)
-        """, DEFENSE_ASSETS)
+            AND date = (SELECT MAX(date) FROM portfolio_etf WHERE date<=?)
+            AND (price_asof IS NULL OR price_asof<=?)
+        """, (*DEFENSE_ASSETS, kst_today().isoformat(), kst_today().isoformat()))
         alpha_rows = {r[0]: r for r in cur.fetchall()}
         con.close()
 
@@ -1858,8 +1864,9 @@ with tab_now:
             price_row = con.execute("""
                 SELECT price FROM portfolio_etf
                 WHERE ticker='SGOV' AND price IS NOT NULL
+                  AND date<=? AND (price_asof IS NULL OR price_asof<=?)
                 ORDER BY date DESC LIMIT 1
-            """).fetchone()
+            """, (kst_today().isoformat(), kst_today().isoformat())).fetchone()
             con.close()
 
             sgov_qty  = cash_rows.get("SGOV", 0)
@@ -3127,8 +3134,9 @@ with tab_now:
                 SELECT ticker, price, ret_1m, ret_3m, ret_6m,
                        sma20_st, sma60_st, mdd_52w, corr_63d
                 FROM portfolio_etf
-                WHERE date = (SELECT MAX(date) FROM portfolio_etf)
-            """)
+                WHERE date = (SELECT MAX(date) FROM portfolio_etf WHERE date<=?)
+                  AND (price_asof IS NULL OR price_asof<=?)
+            """, (kst_today().isoformat(), kst_today().isoformat()))
             rows = cur.fetchall()
             con.close()
 

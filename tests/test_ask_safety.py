@@ -6,6 +6,7 @@ from analyzers.ask_safety import (
     context_refresh_required,
     plan_for_ai,
     plan_markdown,
+    sanitize_provider_history,
 )
 from analyzers.execution_lineage import finalize_execution_plan
 
@@ -23,6 +24,19 @@ def test_context_refreshes_on_source_change_or_ttl():
     assert context_refresh_required(
         "a", now - timedelta(minutes=14), "a", ttl_minutes=15, now=now
     ) == (False, "fresh")
+
+
+def test_legacy_pre_packet_quantity_history_is_purged():
+    unsafe = [{
+        "role": "user",
+        "content": (
+            "질문\n\n=== 로컬 결정론적 주문 계산 결과 (AI가 변경 금지) ===\n"
+            '{"quantity": 8}'
+        ),
+    }]
+    assert sanitize_provider_history(unsafe) == []
+    safe = [{"role": "user", "content": "DecisionPacket 검증 완료"}]
+    assert sanitize_provider_history(safe) == safe
 
 
 def test_blocked_trade_reply_never_contains_order_quantity():

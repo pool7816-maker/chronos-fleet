@@ -135,7 +135,73 @@ def test_service_preserves_two_strategy_horizons_cash_and_blocked_state():
     assert status["portfolio"]["cash"]["settled_available_usd"] == 224.17
     assert order["execution"]["state"] == "BLOCKED_DATA"
     assert order["execution"]["provider_may_override"] is False
+    assert order["quantity_authority"] is None
+    assert "plan_reference" not in order["execution"]
+    assert order["execution"]["plan_diagnostic"]["state"] == "BLOCKED_DATA"
     assert loader.calls[-1][1]["funding_source"] == "EXISTING_CASH"
+
+
+@pytest.mark.parametrize(
+    "state",
+    ["BLOCKED_COMPARISON_INCONSISTENT", "NEEDS_AMMO_SNAPSHOT"],
+)
+def test_mcp_never_publishes_quantity_authority_for_blocking_states(state):
+    service = ChronosToolService(FakeLoader(execution_state=state))
+    session = _session(service)
+
+    result = service.plan_order(
+        "크로노스: QLD 100만원 매수안을 계산해줘",
+        session,
+        "QLD",
+        1_000_000,
+    )
+
+    assert result["execution"]["state"] == state
+    assert result["quantity_authority"] is None
+    assert result["verification_summary"]["hash_verified"] is False
+    assert "plan_reference" not in result["execution"]
+    assert result["execution"]["plan_diagnostic"]["state"] == state
+
+
+def test_mcp_top_level_block_overrides_ready_plan_and_hides_canonical_reference():
+    ready_plan = finalize_execution_plan(
+        {
+            "kind": "ORDER",
+            "state": "READY",
+            "orders": [{"ticker": "QQQM", "quantity": 8}],
+        },
+        {"as_of_matrix": {"portfolio_snapshot_date": "2026-08-10"}},
+    )
+    loader = FakeLoader(extra={
+        "execution": {
+            "state": "BLOCKED_POLICY_ACCOUNTING",
+            "plan": ready_plan,
+            "production_gate": {
+                "state": "BLOCKED_POLICY_ACCOUNTING",
+                "actions_usable": False,
+                "reason": "정책 회계 연결 실패",
+            },
+            "provider_may_override": False,
+        },
+    })
+    service = ChronosToolService(loader)
+    session = _session(service)
+
+    result = service.plan_order(
+        "크로노스: QQQM 8주 매수안을 계산해줘",
+        session,
+        "QQQM",
+        1_000_000,
+    )
+
+    assert result["execution"]["state"] == "BLOCKED_POLICY_ACCOUNTING"
+    assert result["quantity_authority"] is None
+    assert "plan_reference" not in result["execution"]
+    assert result["execution"]["plan_diagnostic"] == {
+        "kind": "ORDER",
+        "state": "BLOCKED_POLICY_ACCOUNTING",
+        "reason": "정책 회계 연결 실패",
+    }
 
 
 def test_transition_calculators_share_loader_and_remain_read_only():

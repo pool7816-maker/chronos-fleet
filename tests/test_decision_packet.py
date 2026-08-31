@@ -1,4 +1,7 @@
+import pytest
+
 from advisor.context_builder import assemble_decision_packet, build_live_decision_packet
+from analyzers.execution_lineage import finalize_execution_plan
 from analyzers.tactic_registry import TACTIC_REGISTRY
 
 
@@ -182,9 +185,129 @@ def test_broken_production_overlay_overrides_prebuilt_plan_state():
     )
 
     assert packet["execution"]["state"] == "BLOCKED_POLICY_ACCOUNTING"
+    assert packet["execution"]["plan"] is None
+    assert packet["execution"]["quantity_authority"] is None
     assert packet["data_quality"]["actions_usable"] is False
     assert packet["execution"]["production_gate"][
         "policy_accounting_overlay"]["status"] == "failed"
+
+
+@pytest.mark.parametrize(
+    "state",
+    ["BLOCKED_COMPARISON_INCONSISTENT", "NEEDS_AMMO_SNAPSHOT"],
+)
+def test_quantity_blocking_plan_never_receives_packet_quantity_authority(state):
+    packet = assemble_decision_packet(
+        "차단 계획을 설명해줘",
+        regime=_regime(),
+        operations_snapshot=_operations(),
+        planning_context=_planning(),
+        execution_plan={
+            "kind": "TEST_PLAN",
+            "state": state,
+            "reason": "수량 권위 차단 회귀",
+            "orders": [],
+        },
+        built_at="2026-08-10T12:00:00+09:00",
+    )
+
+    assert packet["execution"]["state"] == state
+    assert packet["execution"]["plan"] is None
+    assert packet["execution"]["plan_diagnostic"]["state"] == state
+    assert packet["execution"]["quantity_authority"] is None
+
+
+def test_unusable_ready_production_gate_is_normalized_to_blocked_and_drops_plan():
+    operations = _operations()
+    operations["execution"] = {"state": "READY", "actions_usable": False}
+    packet = assemble_decision_packet(
+        "QQQM 8주 매수해도 돼?",
+        regime=_regime(),
+        operations_snapshot=operations,
+        planning_context=_planning(),
+        execution_plan={
+            "kind": "ORDER",
+            "state": "READY",
+            "orders": [{"ticker": "QQQM", "quantity": 8}],
+        },
+        built_at="2026-08-10T12:00:00+09:00",
+    )
+
+    assert packet["execution"]["state"] == "BLOCKED_PRODUCTION_GATE"
+    assert packet["execution"]["plan"] is None
+    assert packet["execution"]["quantity_authority"] is None
+
+
+def test_finalized_plan_cannot_be_rebound_to_a_new_portfolio_revision():
+    old_planning = _planning()
+    old_planning["as_of_matrix"] = {
+        "portfolio_snapshot_date": "2026-08-09",
+        "portfolio_revision": 1,
+    }
+    old_plan = finalize_execution_plan(
+        {
+            "kind": "ORDER",
+            "state": "READY",
+            "orders": [{"ticker": "QQQM", "quantity": 8}],
+        },
+        old_planning,
+    )
+    new_planning = {
+        **old_planning,
+        "portfolio_revision": 2,
+        "as_of_matrix": {
+            **old_planning["as_of_matrix"],
+            "portfolio_revision": 2,
+        },
+    }
+
+    with pytest.raises(ValueError, match="execution plan context mismatch"):
+        assemble_decision_packet(
+            "QQQM 8주 매수해도 돼?",
+            regime=_regime(),
+            operations_snapshot=_operations(),
+            planning_context=new_planning,
+            execution_plan=old_plan,
+            built_at="2026-08-10T12:00:00+09:00",
+        )
+
+
+def test_tampered_finalized_plan_is_rejected_before_rehash():
+    planning = _planning()
+    planning["as_of_matrix"] = {"portfolio_revision": 1}
+    plan = finalize_execution_plan(
+        {"kind": "ORDER", "state": "READY", "quantity": 8}, planning)
+    plan["quantity"] = 80
+
+    with pytest.raises(ValueError, match="execution plan identity mismatch"):
+        assemble_decision_packet(
+            "수량 검증",
+            regime=_regime(),
+            operations_snapshot=_operations(),
+            planning_context=planning,
+            execution_plan=plan,
+            built_at="2026-08-10T12:00:00+09:00",
+        )
+
+
+def test_actionable_intent_without_plan_is_fail_closed():
+    packet = assemble_decision_packet(
+        "QQQM 100만원 매수해줘",
+        regime=_regime(),
+        operations_snapshot=_operations(),
+        planning_context=_planning(),
+        intent={
+            "kind": "ORDER",
+            "confidence": "high",
+            "ticker": "QQQM",
+            "amount_krw": 1_000_000,
+        },
+        execution_plan=None,
+        built_at="2026-08-10T12:00:00+09:00",
+    )
+
+    assert packet["execution"]["state"] == "BLOCKED_PLAN_UNAVAILABLE"
+    assert packet["execution"]["quantity_authority"] is None
 
 
 def test_live_builder_passes_current_quadrant_to_operations(monkeypatch):

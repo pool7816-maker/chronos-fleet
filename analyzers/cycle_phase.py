@@ -15,7 +15,7 @@
 
 from __future__ import annotations
 
-from database import get_connection
+from database import get_connection, kst_today
 from analyzers.bubble_zscore import _get_monthly_history
 
 # 축 구성 (keyword, invert) — invert=True 면 상승이 경기 하강 의미 (실업률 등)
@@ -117,7 +117,8 @@ def _latest_layer0_score() -> int | None:
         con = get_connection()
         row = con.execute(
             "SELECT layer0_score FROM regime_log "
-            "WHERE layer0_score IS NOT NULL ORDER BY date DESC LIMIT 1"
+            "WHERE layer0_score IS NOT NULL AND date<=? ORDER BY date DESC LIMIT 1",
+            (kst_today().isoformat(),),
         ).fetchone()
         con.close()
         return int(row[0]) if row and row[0] is not None else None
@@ -195,7 +196,8 @@ def classify_cycle_phase() -> dict:
             con = get_connection()
             row = con.execute(
                 "SELECT value FROM market_indicators WHERE keyword='WAGE_YOY' "
-                "ORDER BY date DESC LIMIT 1").fetchone()
+                "AND date<=? ORDER BY date DESC LIMIT 1",
+                (kst_today().isoformat(),)).fetchone()
             con.close()
             stag = bool(row and row[0] is not None and row[0] >= STAG_WAGE)
         except Exception:
@@ -224,7 +226,8 @@ def check_quadrant_mismatch(phase_en: str) -> str | None:
         con = get_connection()
         row = con.execute(
             "SELECT quadrant, growth_score FROM period_snapshot "
-            "WHERE growth_score IS NOT NULL ORDER BY date DESC LIMIT 1"
+            "WHERE growth_score IS NOT NULL AND date<=? ORDER BY date DESC LIMIT 1",
+            (kst_today().isoformat(),),
         ).fetchone()
         con.close()
     except Exception:

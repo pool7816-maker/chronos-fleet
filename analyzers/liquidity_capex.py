@@ -15,6 +15,8 @@
 
 from __future__ import annotations
 
+from datetime import timedelta
+
 from numeric_utils import finite_or_none
 
 # ── 잠정 임계 (Phase 3 백테에서 보정) ──────────────────────────
@@ -31,16 +33,14 @@ def _latest(con, keyword, min_age_days=0):
     min_age_days>0: 최근 수집일 duplicate 를 제외하고 그만큼 오래된 행만 — 분기 FRED
     (capex)는 수집일에도 중복 저장돼 최신날짜가 '수집일'이 되는 것 차단 → 실제 관측일 표시.
     """
-    if min_age_days:
-        row = con.execute(
-            "SELECT value, date FROM market_indicators WHERE keyword=? AND value IS NOT NULL "
-            "AND date <= date('now', ?) ORDER BY date DESC LIMIT 1",
-            (keyword, f"-{min_age_days} days")).fetchone()
-    else:
-        row = con.execute(
-            "SELECT value, date FROM market_indicators "
-            "WHERE keyword=? AND value IS NOT NULL ORDER BY date DESC LIMIT 1",
-            (keyword,)).fetchone()
+    from database import kst_today
+
+    cutoff = kst_today() - timedelta(days=max(0, int(min_age_days or 0)))
+    row = con.execute(
+        "SELECT value, date FROM market_indicators "
+        "WHERE keyword=? AND value IS NOT NULL AND date<=? "
+        "ORDER BY date DESC LIMIT 1",
+        (keyword, cutoff.isoformat())).fetchone()
     if not row:
         return None, None
     return finite_or_none(row[0]), row[1]

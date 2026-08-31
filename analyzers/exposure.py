@@ -14,7 +14,7 @@
 
 from __future__ import annotations
 
-from database import get_connection
+from database import get_connection, kst_today
 from config import EXPOSURE_FACTORS
 
 
@@ -43,8 +43,8 @@ def _load_cash_usd() -> float:
     try:
         row = con.execute("""
             SELECT SUM(CASE WHEN action='BUY' THEN quantity ELSE -quantity END)
-            FROM trades WHERE ticker='CASH'
-        """).fetchone()
+            FROM trades WHERE ticker='CASH' AND date <= ?
+        """, (kst_today().isoformat(),)).fetchone()
         # R1b(2026-07-05): max(…,0) 클램프 제거 — 미수(음수 현금)를 0으로
         # 올리면 실질 탄약이 과대 표시(공격 여력 과대평가 방향 왜곡).
         return float(row[0] or 0.0)

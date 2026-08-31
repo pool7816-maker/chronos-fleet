@@ -10,6 +10,7 @@ def _source(relative: str) -> str:
 
 def test_active_ledger_mutations_refresh_portfolio_and_policy_dependents():
     trades = _source("pages/04_trades.py")
+    comparison = _source("pages/05_comparison.py")
     cash_panel = _source("ui/cash_reconciliation_panel.py")
     constraints = _source("ui/user_constraints_panel.py")
 
@@ -18,6 +19,10 @@ def test_active_ledger_mutations_refresh_portfolio_and_policy_dependents():
     assert "synchronize_portfolio_dependents(" in cash_panel
     assert "synchronize_policy_dependents()" in trades
     assert "synchronize_policy_dependents()" in constraints
+    assert "INSERT INTO trades" not in comparison
+    assert "reconcile_cash_ledger_balance(" in comparison
+    assert "synchronize_portfolio_dependents(" in comparison
+    assert "save_dividend(" in comparison
 
 
 def test_active_manual_writes_do_not_claim_success_without_commit_result():

@@ -28,6 +28,7 @@ from database import (
     get_connection, db_session, save_hysteresis,
     get_current_factor_position, save_factor_position,
     get_active_ammo_snapshot, save_ammo_snapshot, release_ammo_snapshot,
+    kst_today,
 )
 from config import (
     MDD_LEVELS,                # ← DB_PATH 제거
@@ -68,9 +69,10 @@ def _get_latest(keyword: str, limit: int = 1, business_days_only: bool = False) 
     try:
         with get_connection() as con:
             cur = con.execute(
-                f"SELECT value FROM market_indicators WHERE keyword=? {bd}"
+                f"SELECT value FROM market_indicators "
+                f"WHERE keyword=? AND date <= ? {bd}"
                 f"ORDER BY date DESC LIMIT ?",
-                (keyword, limit)
+                (keyword, kst_today().isoformat(), limit)
             )
             # 결과가 (value,) 형태의 튜플 리스트이므로 float만 추출.
             # N1: NaN/inf 는 None 처럼 강등(드롭) — `nan>=threshold→False` 위장 차단.
@@ -111,7 +113,9 @@ def _get_qqq_sma() -> dict:
     try:
         con = get_connection()
         cur = con.execute(
-            "SELECT status, consec_days, diff_pct FROM qqq_sma ORDER BY date DESC LIMIT 1"
+            "SELECT status, consec_days, diff_pct FROM qqq_sma "
+            "WHERE date <= ? ORDER BY date DESC LIMIT 1",
+            (kst_today().isoformat(),),
         )
         row = cur.fetchone()
         con.close()
@@ -135,8 +139,9 @@ def _get_hysteresis(indicator: str) -> str:
     try:
         con = get_connection()
         cur = con.execute(
-            "SELECT state FROM hysteresis_state WHERE indicator=? ORDER BY date DESC LIMIT 1",
-            (indicator,)
+            "SELECT state FROM hysteresis_state "
+            "WHERE indicator=? AND date <= ? ORDER BY date DESC LIMIT 1",
+            (indicator, kst_today().isoformat())
         )
         row = cur.fetchone()
         con.close()
@@ -157,9 +162,9 @@ def _get_hysteresis_triggered_at(indicator: str) -> str | None:
         con = get_connection()
         cur = con.execute(
             "SELECT triggered_at FROM hysteresis_state "
-            "WHERE indicator=? AND triggered_at IS NOT NULL "
+            "WHERE indicator=? AND triggered_at IS NOT NULL AND date <= ? "
             "ORDER BY date DESC LIMIT 1",
-            (indicator,)
+            (indicator, kst_today().isoformat())
         )
         row = cur.fetchone()
         con.close()
@@ -249,8 +254,9 @@ def _get_manual(keyword: str) -> float | None:
     try:
         con = get_connection()
         cur = con.execute(
-            "SELECT value FROM manual_indicators WHERE keyword=? ORDER BY date DESC LIMIT 1",
-            (keyword,)
+            "SELECT value FROM manual_indicators "
+            "WHERE keyword=? AND date <= ? ORDER BY date DESC LIMIT 1",
+            (keyword, kst_today().isoformat())
         )
         row = cur.fetchone()
         con.close()
@@ -332,9 +338,10 @@ def _adaptive_tiers(keyword: str, direction: str, base_tiers: list) -> list:
             rows = con.execute(
                 "SELECT value FROM market_indicators "
                 "WHERE keyword=? AND date >= date('now', ?) "
+                "  AND date <= ? "
                 "  AND strftime('%w', date) NOT IN ('0','6') "
                 "ORDER BY value",
-                (keyword, f"-{_ADAPTIVE_LOOKBACK_DAYS} days"),
+                (keyword, f"-{_ADAPTIVE_LOOKBACK_DAYS} days", kst_today().isoformat()),
             ).fetchall()
         finally:
             con.close()
@@ -509,8 +516,10 @@ def _get_tlt_1m() -> float | None:
         con = get_connection()
         cur = con.execute(
             "SELECT value FROM market_indicators WHERE keyword='TLT' "
+            "AND date <= ? "
             "AND strftime('%w', date) NOT IN ('0','6') "
-            "ORDER BY date DESC LIMIT 22"
+            "ORDER BY date DESC LIMIT 22",
+            (kst_today().isoformat(),),
         )
         rows = [float(r[0]) for r in cur.fetchall() if r[0] is not None]
         con.close()
@@ -753,8 +762,9 @@ def _judge_qld_cutloss(holdings: dict, cutloss_mode: str = "peacetime") -> dict:
         cur = con.execute("""
             SELECT sma60_st, sma120_st FROM portfolio_etf
             WHERE ticker='QQQ'
-            AND date = (SELECT MAX(date) FROM portfolio_etf WHERE ticker='QQQ')
-        """)
+            AND date = (SELECT MAX(date) FROM portfolio_etf
+                        WHERE ticker='QQQ' AND date <= ?)
+        """, (kst_today().isoformat(),))
         row = cur.fetchone()
         con.close()
         sma60_st  = row[0] if row else ""
@@ -938,8 +948,8 @@ def _get_etf_returns(ticker: str) -> dict:
         con = get_connection()
         cur = con.execute("""
             SELECT date, ret_3m, ret_6m FROM portfolio_etf
-            WHERE ticker=? ORDER BY date DESC LIMIT 1
-        """, (ticker,))
+            WHERE ticker=? AND date <= ? ORDER BY date DESC LIMIT 1
+        """, (ticker, kst_today().isoformat()))
         row = cur.fetchone()
         con.close()
         if row:
@@ -1168,10 +1178,11 @@ def _qqq_sma200_consec_below_days() -> int:
         cur = con.execute("""
             SELECT date, sma200_st FROM portfolio_etf
             WHERE ticker='QQQ'
+              AND date <= ?
               AND strftime('%w', date) NOT IN ('0','6')
             ORDER BY date DESC
             LIMIT 260
-        """)
+        """, (kst_today().isoformat(),))
         rows = cur.fetchall()
         con.close()
         count = 0
@@ -1663,7 +1674,10 @@ def _judge_tlh_opportunity(qqq_mdd: float | None) -> dict:
             from analyzers.position_ledger import build_positions
             from analyzers.position_checkpoint import load_checkpoints   # P2 보유 보정
             _tr = con.execute(
-                "SELECT rowid, date, action, ticker, quantity, price FROM trades").fetchall()
+                "SELECT rowid, date, action, ticker, quantity, price FROM trades "
+                "WHERE date <= ?",
+                (kst_today().isoformat(),),
+            ).fetchall()
             _res = build_positions([{"id": r[0], "date": r[1], "action": r[2],
                                      "ticker": r[3], "quantity": r[4], "price": r[5]}
                                     for r in _tr], checkpoints=load_checkpoints(con))
@@ -1685,14 +1699,15 @@ def _judge_tlh_opportunity(qqq_mdd: float | None) -> dict:
             # 최신 portfolio_etf 가격
             cur = con.execute("""
                 SELECT ticker, price FROM portfolio_etf
-                 WHERE date = (SELECT MAX(date) FROM portfolio_etf)
-            """)
+                 WHERE date = (SELECT MAX(date) FROM portfolio_etf WHERE date <= ?)
+            """, (kst_today().isoformat(),))
             prices = {r[0]: float(r[1]) for r in cur.fetchall() if r[1] is not None}
 
             # 최신 USD/KRW
             cur = con.execute(
                 "SELECT value FROM market_indicators "
-                "WHERE keyword='USD/KRW' ORDER BY date DESC LIMIT 1"
+                "WHERE keyword='USD/KRW' AND date <= ? ORDER BY date DESC LIMIT 1",
+                (kst_today().isoformat(),),
             )
             row = cur.fetchone()
             usdkrw = float(row[0]) if row and row[0] else 1400.0
@@ -2044,8 +2059,8 @@ def _judge_crisis_alpha(qqq_mdd: float | None) -> dict:
                 SELECT ticker, ret_1m, ret_3m FROM portfolio_etf
                  WHERE ticker IN ({qmark})
                    AND date = (SELECT MAX(date) FROM portfolio_etf
-                                WHERE ticker = portfolio_etf.ticker)
-            """, tickers)
+                                WHERE ticker = portfolio_etf.ticker AND date <= ?)
+            """, (*tickers, kst_today().isoformat()))
             rows = {r[0]: (r[1], r[2]) for r in cur.fetchall()}
     except Exception as e:
         print(f"[Warning] crisis_alpha 조회 실패: {e}")
@@ -2138,8 +2153,9 @@ def _calc_qqq_mdd(*, allow_network_fallback: bool = True) -> float | None:
             cur = con.execute("""
                 SELECT date, mdd_52w FROM portfolio_etf
                  WHERE ticker = 'QQQ' AND mdd_52w IS NOT NULL
+                   AND date <= ?
                  ORDER BY date DESC LIMIT 1
-            """)
+            """, (kst_today().isoformat(),))
             row = cur.fetchone()
         if row is not None:
             db_date = row[0]
@@ -3093,9 +3109,9 @@ def _get_market_history(keyword: str, limit: int = 60) -> list[tuple]:
     try:
         rows = con.execute("""
             SELECT date, value FROM market_indicators
-            WHERE keyword = ? AND value IS NOT NULL
+            WHERE keyword = ? AND value IS NOT NULL AND date <= ?
             ORDER BY date DESC LIMIT ?
-        """, (keyword, limit)).fetchall()
+        """, (keyword, kst_today().isoformat(), limit)).fetchall()
         return list(reversed(rows))
     except Exception:
         return []
@@ -3119,8 +3135,9 @@ def _get_weekly_history(keyword: str, weeks: int = 60) -> list[tuple]:
             SELECT date, value FROM market_indicators
             WHERE keyword=? AND value IS NOT NULL
               AND date >= date('now', ?)
+              AND date <= ?
             ORDER BY date ASC
-        """, (keyword, f"-{weeks * 7 + 21} days")).fetchall()
+        """, (keyword, f"-{weeks * 7 + 21} days", kst_today().isoformat())).fetchall()
     except Exception:
         return []
     finally:
@@ -3144,8 +3161,11 @@ def _business_age(date_str: str | None) -> int | None:
         d = date.fromisoformat(str(date_str)[:10])
     except ValueError:
         return None
+    today = kst_today()
+    if d > today:
+        return None
     age, cur = 0, d
-    while cur < date.today():
+    while cur < today:
         cur = cur.fromordinal(cur.toordinal() + 1)
         if cur.weekday() < 5:
             age += 1
@@ -3169,30 +3189,56 @@ def _assess_data_quality() -> dict:
                         row = con.execute(
                             "SELECT COALESCE(price_asof, date) "
                             "FROM portfolio_etf "
-                            "WHERE ticker='QQQ' AND price IS NOT NULL "
-                            "ORDER BY date DESC LIMIT 1").fetchone()
+                            "WHERE ticker='QQQ' AND price IS NOT NULL AND date <= ? "
+                            "ORDER BY date DESC LIMIT 1",
+                            (kst_today().isoformat(),),
+                        ).fetchone()
                     except Exception:
                         # migration 전 격리 테스트/구 DB 호환.
                         row = con.execute(
                             "SELECT MAX(date) FROM portfolio_etf "
-                            "WHERE ticker='QQQ' AND price IS NOT NULL").fetchone()
+                            "WHERE ticker='QQQ' AND price IS NOT NULL AND date <= ?",
+                            (kst_today().isoformat(),),
+                        ).fetchone()
                 else:
-                    try:
-                        # Phase 32 lineage 정본: materialization 날짜가 아니라 실제
-                        # 원천 관측일로 신선도를 판정한다. meta 없는 레거시는 date 폴백.
-                        row = con.execute("""
-                            SELECT COALESCE(im.observation_date, mi.date)
+                    # Phase 32 lineage 정본: materialization 날짜가 아니라 실제
+                    # 원천 관측일로 신선도를 판정한다. 테이블이 아예 없는 구 DB만
+                    # 명시적인 레거시 폴백을 허용하고, 존재하는 lineage 테이블의
+                    # 조회 실패·누락·failed/unknown source는 전부 fail-closed 한다.
+                    lineage_table = con.execute(
+                        "SELECT 1 FROM sqlite_master "
+                        "WHERE type='table' AND name='indicator_meta'"
+                    ).fetchone()
+                    lineage_active = bool(
+                        lineage_table and con.execute(
+                            "SELECT 1 FROM indicator_meta LIMIT 1"
+                        ).fetchone()
+                    )
+                    if lineage_active:
+                        meta_row = con.execute("""
+                            SELECT im.observation_date, im.fetch_status, im.source
                             FROM market_indicators mi
                             LEFT JOIN indicator_meta im
                               ON im.date=mi.date AND im.keyword=mi.keyword
                             WHERE mi.keyword=? AND mi.value IS NOT NULL
+                              AND mi.date <= ?
                             ORDER BY mi.date DESC LIMIT 1
-                        """, (keyword,)).fetchone()
-                    except Exception:
+                        """, (keyword, kst_today().isoformat())).fetchone()
+                        source = str((meta_row or [None, None, None])[2] or "").strip()
+                        status = str((meta_row or [None, None, None])[1] or "").strip()
+                        if (
+                            not meta_row
+                            or status not in {"ok", "degraded"}
+                            or not source
+                            or source.lower() == "unknown"
+                        ):
+                            return None
+                        row = (meta_row[0],)
+                    else:
                         row = con.execute(
                             "SELECT MAX(date) FROM market_indicators "
-                            "WHERE keyword=? AND value IS NOT NULL",
-                            (keyword,)).fetchone()
+                            "WHERE keyword=? AND value IS NOT NULL AND date <= ?",
+                            (keyword, kst_today().isoformat())).fetchone()
             return row[0] if row else None
         except Exception:
             return None
@@ -3205,13 +3251,17 @@ def _assess_data_quality() -> dict:
                 if keyword == "QQQ_PRICE":
                     row = con.execute(
                         "SELECT price FROM portfolio_etf "
-                        "WHERE ticker='QQQ' AND price IS NOT NULL "
-                        "ORDER BY date DESC LIMIT 1").fetchone()
+                        "WHERE ticker='QQQ' AND price IS NOT NULL AND date <= ? "
+                        "ORDER BY date DESC LIMIT 1",
+                        (kst_today().isoformat(),),
+                    ).fetchone()
                 else:
                     row = con.execute(
                         "SELECT value FROM market_indicators "
-                        "WHERE keyword=? AND value IS NOT NULL "
-                        "ORDER BY date DESC LIMIT 1", (keyword,)).fetchone()
+                        "WHERE keyword=? AND value IS NOT NULL AND date <= ? "
+                        "ORDER BY date DESC LIMIT 1",
+                        (keyword, kst_today().isoformat()),
+                    ).fetchone()
             return row is not None and finite_or_none(row[0]) is None
         except Exception:
             return False
@@ -3541,9 +3591,10 @@ def _calc_mdd_52w(ticker: str) -> float | None:
         rows = con.execute("""
             SELECT price FROM portfolio_etf
             WHERE ticker=? AND date >= date('now', '-365 days')
+            AND date <= ?
             AND price IS NOT NULL
             ORDER BY date ASC
-        """, (ticker,)).fetchall()
+        """, (ticker, kst_today().isoformat())).fetchall()
         if len(rows) < 2:
             # 폴백: market_indicators (keyword = 티커, 주말 복제 행 제외)
             rows = con.execute("""
@@ -3551,8 +3602,9 @@ def _calc_mdd_52w(ticker: str) -> float | None:
                 WHERE keyword=? AND value IS NOT NULL
                   AND strftime('%w', date) NOT IN ('0','6')
                   AND date >= date('now', '-365 days')
+                  AND date <= ?
                 ORDER BY date ASC
-            """, (ticker,)).fetchall()
+            """, (ticker, kst_today().isoformat())).fetchall()
     except Exception:
         return None
     finally:
@@ -3583,9 +3635,10 @@ def _count_settled_days(keyword: str, condition_fn, max_days: int = 10) -> int:
         rows = con.execute("""
             SELECT date, value FROM market_indicators
             WHERE keyword=? AND value IS NOT NULL
+              AND date <= ?
               AND strftime('%w', date) NOT IN ('0','6')
             ORDER BY date DESC LIMIT ?
-        """, (keyword, max_days)).fetchall()
+        """, (keyword, kst_today().isoformat(), max_days)).fetchall()
     except Exception:
         return 0
     finally:
@@ -3751,10 +3804,11 @@ def _compute_accumulation_split(holdings: dict) -> dict:
     try:
         rows = con.execute("""
             SELECT ticker, ret_1m FROM portfolio_etf
-            WHERE date=(SELECT MAX(date) FROM portfolio_etf)
+            WHERE date=(SELECT MAX(date) FROM portfolio_etf WHERE date <= ?)
             AND ticker IN ({})
             AND ret_1m IS NOT NULL
-        """.format(",".join(["?"] * len(base_tickers))), base_tickers).fetchall()
+        """.format(",".join(["?"] * len(base_tickers))),
+            (kst_today().isoformat(), *base_tickers)).fetchall()
     except Exception:
         rows = []
     finally:
@@ -3800,8 +3854,9 @@ def _get_price_series(ticker: str, days: int = 90) -> dict[str, float]:
                 WHERE ticker=? AND price IS NOT NULL
                   AND strftime('%w', date) NOT IN ('0','6')
                   AND date >= date('now', ?)
+                  AND date <= ?
                 ORDER BY date ASC
-            """, (ticker, f"-{days + 40} days")).fetchall()
+            """, (ticker, f"-{days + 40} days", kst_today().isoformat())).fetchall()
         return {d: float(p) for d, p in rows}
     except Exception:
         return {}
@@ -3868,9 +3923,10 @@ def _compute_smart_split_preview(holdings: dict) -> dict:
     try:
         rows = con.execute("""
             SELECT ticker, ret_1m FROM portfolio_etf
-            WHERE date=(SELECT MAX(date) FROM portfolio_etf)
+            WHERE date=(SELECT MAX(date) FROM portfolio_etf WHERE date <= ?)
             AND ticker IN ({}) AND ret_1m IS NOT NULL
-        """.format(",".join(["?"] * len(core))), core).fetchall()
+        """.format(",".join(["?"] * len(core))),
+            (kst_today().isoformat(), *core)).fetchall()
     except Exception:
         rows = []
     finally:
@@ -4238,7 +4294,7 @@ def run_regime(
             "action_items", "hysteresis", ...
         }
     """
-    today = date.today().isoformat()
+    today = kst_today().isoformat()
     if allow_network_fallback is None:
         allow_network_fallback = save
 
@@ -4272,8 +4328,9 @@ def run_regime(
         cur = con.execute("""
             SELECT sma20_st, sma60_st FROM portfolio_etf
             WHERE ticker='QQQ'
-            AND date = (SELECT MAX(date) FROM portfolio_etf WHERE ticker='QQQ')
-        """)
+            AND date = (SELECT MAX(date) FROM portfolio_etf
+                        WHERE ticker='QQQ' AND date <= ?)
+        """, (today,))
         row = cur.fetchone()
         con.close()
         sma60_st       = row[1] if row else ""
@@ -4321,8 +4378,9 @@ def run_regime(
         _row = _con.execute("""
             SELECT sma120_st FROM portfolio_etf
             WHERE ticker='QQQ'
-            AND date = (SELECT MAX(date) FROM portfolio_etf WHERE ticker='QQQ')
-        """).fetchone()
+            AND date = (SELECT MAX(date) FROM portfolio_etf
+                        WHERE ticker='QQQ' AND date <= ?)
+        """, (today,)).fetchone()
         _con.close()
         sma120_status = _row[0] if _row else None
     except Exception:
@@ -4526,8 +4584,9 @@ def run_regime(
         try:
             con = get_connection()
             r = con.execute(
-                "SELECT value FROM market_indicators WHERE keyword=? "
-                "ORDER BY date DESC LIMIT 1", (keyword,)
+                "SELECT value FROM market_indicators WHERE keyword=? AND date <= ? "
+                "ORDER BY date DESC LIMIT 1",
+                (keyword, today),
             ).fetchone()
             con.close()
             return float(r[0]) if r and r[0] is not None else None
@@ -4540,8 +4599,8 @@ def run_regime(
             con = get_connection()
             r = con.execute(
                 "SELECT ret_1m FROM portfolio_etf WHERE ticker=? "
-                "AND ret_1m IS NOT NULL ORDER BY date DESC LIMIT 1",
-                (ticker,),
+                "AND ret_1m IS NOT NULL AND date <= ? ORDER BY date DESC LIMIT 1",
+                (ticker, today),
             ).fetchone()
             con.close()
             if r and r[0] is not None:
@@ -4823,20 +4882,23 @@ def run_regime(
                 f"action_affecting 판정 실패({', '.join(_aa_degraded)}) — 권위 저장 거부")
             print(f"⚠️ regime: 권위 저장 거부(fail-closed) — {_aa_degraded}")
         else:
-            save_hysteresis(today, hysteresis)
-            result["save_ok"] = _save_regime_log(result)
-            # Phase 20-② — 스마트 적립 관찰 로그 (현행 vs 미리보기 괴리 축적)
-            try:
-                from database import save_smart_split_log
-                save_smart_split_log(today, accumulation_split, smart_split_preview)
-            except Exception as _ssl_e:
-                print(f"  ⚠️ smart_split_log 저장 실패: {_ssl_e}")
-            # P23 — 룰 격발 귀속 원장 (에피소드 단위, 관찰 전용 — 격발 미연결)
-            try:
-                from analyzers.shadow_portfolio import record_attributions
-                record_attributions(today, action_items)
-            except Exception as _ra_e:
-                print(f"  ⚠️ rule_attribution 기록 실패: {_ra_e}")
+            result["save_ok"] = _persist_regime_authority(result, hysteresis)
+            if result["save_ok"]:
+                # Phase 20-② — 스마트 적립 관찰 로그 (현행 vs 미리보기 괴리 축적)
+                try:
+                    from database import save_smart_split_log
+                    save_smart_split_log(today, accumulation_split, smart_split_preview)
+                except Exception as _ssl_e:
+                    print(f"  ⚠️ smart_split_log 저장 실패: {_ssl_e}")
+                # P23 — 룰 격발 귀속 원장 (에피소드 단위, 관찰 전용 — 격발 미연결)
+                try:
+                    from analyzers.shadow_portfolio import record_attributions
+                    record_attributions(today, action_items)
+                except Exception as _ra_e:
+                    print(f"  ⚠️ rule_attribution 기록 실패: {_ra_e}")
+            else:
+                result["save_refused"] = (
+                    "hysteresis/regime_log 원자 저장 실패 — 후속 관찰 로그 저장 보류")
 
     return result
 
@@ -4913,8 +4975,8 @@ def _gear_cycle_window() -> tuple[str | None, str | None]:
     try:
         with get_connection() as con:
             row = con.execute(
-                "SELECT MAX(date) FROM regime_log WHERE qqq_mdd <= ?",
-                (MDD_LEVELS["level1"],)).fetchone()
+                "SELECT MAX(date) FROM regime_log WHERE qqq_mdd <= ? AND date <= ?",
+                (MDD_LEVELS["level1"], kst_today().isoformat())).fetchone()
             last_crisis = row[0] if row and row[0] else None
             pre_peace = None
             if last_crisis:
@@ -4971,8 +5033,9 @@ def _get_gear_state(*, allow_network_fallback: bool = True) -> str:
                 cur = con.execute("""
                     SELECT sma20_st, sma60_st FROM portfolio_etf
                     WHERE ticker='QQQ'
-                    AND date = (SELECT MAX(date) FROM portfolio_etf WHERE ticker='QQQ')
-                """)
+                    AND date = (SELECT MAX(date) FROM portfolio_etf
+                                WHERE ticker='QQQ' AND date <= ?)
+                """, (kst_today().isoformat(),))
                 row = cur.fetchone()
                 con.close()
                 above20 = "추세 유지" in (row[0] or "") if row else False
@@ -5007,15 +5070,15 @@ def _get_gear_state(*, allow_network_fallback: bool = True) -> str:
         if cutoff:
             cur = con.execute("""
                 SELECT suggested_action, memo FROM action_log
-                WHERE executed = 1 AND date > ?
+                WHERE executed = 1 AND date > ? AND date <= ?
                 ORDER BY date DESC LIMIT 10
-            """, (cutoff,))
+            """, (cutoff, kst_today().isoformat()))
         else:
             cur = con.execute("""
                 SELECT suggested_action, memo FROM action_log
-                WHERE executed = 1
+                WHERE executed = 1 AND date <= ?
                 ORDER BY date DESC LIMIT 10
-            """)
+            """, (kst_today().isoformat(),))
         rows = cur.fetchall()
         con.close()
 
@@ -5045,15 +5108,17 @@ def _get_gear_state(*, allow_network_fallback: bool = True) -> str:
 # regime_log 저장 (v4.0 확장)
 # ──────────────────────────────────────────────
 
-def _save_regime_log(r: dict) -> bool:
+def _save_regime_log(r: dict, *, con=None) -> bool:
     """
     regime_log 테이블에 오늘 판정 결과를 저장(UPSERT). **성공 여부 반환**.
     SQL에 없는 v4.0 신규 키는 별도 추출해서 바인딩.
     v2026.06.17 Phase A: 예외를 삼키지 않고 False 반환 → collect_all 이 저장 실패를
     'success' 로 오보하지 못하게 한다(busy_timeout 은 get_connection 으로 이미 적용).
     """
+    owns_connection = con is None
     try:
-        con = get_connection()
+        if owns_connection:
+            con = get_connection()
         # v2026.05.22 Phase 12 + v2026.05.27 Phase 13: 시나리오 + Layer 0/1
         l0  = r.get("layer0") or {}
         l1  = r.get("layer1") or {}
@@ -5084,12 +5149,27 @@ def _save_regime_log(r: dict) -> bool:
                 :skew_divergence, :vix_move_joint
             )
             ON CONFLICT(date) DO UPDATE SET
+                created_at=datetime('now','localtime'),
                 priority=excluded.priority,
                 label=excluded.label,
                 active_rule=excluded.active_rule,
                 qqq_mdd=excluded.qqq_mdd,
                 vix=excluded.vix,
+                vix_ma5=excluded.vix_ma5,
                 vix_weather=excluded.vix_weather,
+                move=excluded.move,
+                hy_spread=excluded.hy_spread,
+                ig_spread=excluded.ig_spread,
+                sahm=excluded.sahm,
+                real_rate=excluded.real_rate,
+                t10y2y=excluded.t10y2y,
+                tnx=excluded.tnx,
+                skew=excluded.skew,
+                pc_equity=excluded.pc_equity,
+                fear_greed=excluded.fear_greed,
+                usdkrw_zscore=excluded.usdkrw_zscore,
+                qqq_sma20_status=excluded.qqq_sma20_status,
+                qqq_sma60_status=excluded.qqq_sma60_status,
                 macro_light=excluded.macro_light,
                 gear_state=excluded.gear_state,
                 action_items=excluded.action_items,
@@ -5138,11 +5218,32 @@ def _save_regime_log(r: dict) -> bool:
             "skew_divergence":  1 if (r.get("skew_divergence") or {}).get("active") else 0,
             "vix_move_joint":   1 if (r.get("vix_move_joint") or {}).get("active") else 0,
         })
-        con.commit()
-        con.close()
+        if owns_connection:
+            con.commit()
         return True
     except Exception as e:
+        if not owns_connection:
+            raise
+        try:
+            con.rollback()
+        except Exception:
+            pass
         print(f"[regime] regime_log 저장 실패: {e}")
+        return False
+    finally:
+        if owns_connection and con is not None:
+            con.close()
+
+
+def _persist_regime_authority(r: dict, hysteresis: dict) -> bool:
+    """히스테리시스와 당일 regime 권위를 한 transaction으로 발행한다."""
+    try:
+        with db_session(write=True) as con:
+            save_hysteresis(r["date"], hysteresis, con=con)
+            _save_regime_log(r, con=con)
+        return True
+    except Exception as exc:
+        print(f"[regime] 권위 묶음 저장 실패(전체 rollback): {exc}")
         return False
 
 

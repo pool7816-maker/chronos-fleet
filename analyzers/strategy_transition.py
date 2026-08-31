@@ -6,8 +6,9 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime
 from typing import Mapping
+from zoneinfo import ZoneInfo
 
 from config import (
     ADAPTIVE_GROWTH_POLICY,
@@ -24,6 +25,18 @@ from strategy_registry import canonical_migration_phase, destination_strategic_t
 PHASE_SEQUENCE = tuple(
     str(item["code"]) for item in STRATEGY_MIGRATION_POLICY["phases"]
 )
+
+
+def _snapshot_date_valid_and_not_future(snapshot: Mapping) -> bool:
+    raw = str(snapshot.get("as_of_date") or "").strip()
+    try:
+        parsed = date.fromisoformat(raw)
+    except (TypeError, ValueError):
+        return False
+    return (
+        raw == parsed.isoformat()
+        and parsed <= datetime.now(ZoneInfo("Asia/Seoul")).date()
+    )
 
 _REVIEW_OPERATIONAL_CHECKS = (
     "holdings_reconciled",
@@ -341,6 +354,8 @@ def resolve_strategy_authority(
     except ValueError:
         transition_activated = False
     production_checks = {
+        "snapshot_date_valid_and_not_future": (
+            _snapshot_date_valid_and_not_future(snap)),
         "configured_production_policy_match": (
             LIVE_STRATEGY_POLICY["policy_version"]
             == ADAPTIVE_GROWTH_POLICY["policy_version"]
