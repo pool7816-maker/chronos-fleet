@@ -51,7 +51,7 @@ Chronos MCP가 노출되지 않는다.
 표시되어야 한다.
 
 M1 질문은 전용 `M1_TRANSITION` 계산기만 사용한다. 답변에서 실제 `plan.kind`, 전체
-Hard Cap 우선순위, 결제현금 실제 사용액·사후 잔액, QQQM+위성 사후 통합 비중을
+Hard Cap 우선순위, 사용 가능 원장 현금의 실제 사용액·사후 잔액, QQQM+위성 사후 통합 비중을
 확인한다. 즉시 Hard Cap 축소 검토가 있으면 계산기가 그 재원을 CTA보다 먼저
 선택하며, 재원 비교 질문은 같은 M1 호출의 `bridge_source_tickers`와
 `bridge_alternatives`로 비교한다. 같은 전환의 후속 질문은 직전 동결 판단 세션을
@@ -60,8 +60,8 @@ Hard Cap 우선순위, 결제현금 실제 사용액·사후 잔액, QQQM+위성
 
 Hard Cap 답변은 모든 구조 위반, 즉시 축소 검토, 자연 희석 관찰을 구분해야 한다.
 일지가 길면 최신 주·월·분기 참조를 축약할 수 있지만, 그 때문에 DecisionPacket이나
-canonical plan이 사라지면 정상 동작이 아니다. `BLOCKED_CASH`는 날짜 문제와 증거
-문제를 구분하고, 기존 현금을 실제 재원으로 쓸 때만 브로커 잔고 재확인을 요구한다.
+canonical plan이 사라지면 정상 동작이 아니다. `BLOCKED_CASH`는 유효하지 않은 CASH
+원장 또는 선택액 부족을 뜻하며, 실제 잔액이 다를 때 `실제 사용 가능 USD` 한 값만 정정한다.
 사용자가 “일지가 길어도 계산을 계속하라”는 문장을 질문마다 반복할 필요는 없다.
 현재 호출의 일지 프로필·결과 패킷·축약 상태는 `journal_delivery`에 함께 기록되며,
 일지가 `REDUCED`, `TRUNCATED` 또는 `METADATA_ONLY`여도 DecisionPacket 계산은 계속된다.

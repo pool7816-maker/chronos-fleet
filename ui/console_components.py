@@ -29,7 +29,7 @@ EXECUTION_LABELS = {
     "HOLD_NEW_BUYS": "신규 매수 보류",
     "BLOCKED_PORTFOLIO": "보유 데이터 차단",
     "BLOCKED_STRATEGY": "전략 차단",
-    "BLOCKED_CASH": "현금 대사 차단",
+    "BLOCKED_CASH": "현금 원장 차단",
     "BLOCKED_POLICY_ENGINE": "정책 엔진 차단",
     "REVIEW_ONLY": "검토 전용",
 }
@@ -47,7 +47,7 @@ FUNDING_OPTION_LABELS = {
     "PAIRED_SELL": "승인된 짝매도",
     "NEXT_CONTRIBUTION_WAIT": "다음 적립까지 대기",
     "NEW_CASH": "신규 자금",
-    "USE_SETTLED_CASH": "기존 결제현금 사용",
+    "USE_SETTLED_CASH": "현재 사용 가능 USD 사용",
     "ADDITIONAL_APPROVED_SELL": "추가 승인 매도",
     "DEFER_TRANSITION": "전환 보류",
 }

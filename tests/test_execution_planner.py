@@ -325,10 +325,11 @@ def test_negative_cash_blocks_new_order_and_contribution():
     assert plan_contribution(ctx, amount_krw=200_000)["state"] == "BLOCKED_CASH"
 
 
-def test_stale_broker_cash_blocks_only_orders_using_existing_settled_cash():
+def test_invalid_cash_ledger_blocks_only_orders_using_existing_cash():
     ctx = _context(cash_reconciliation={
         "settlement_ready": False,
-        "reason": "마지막 확인 후 6영업일이 지났습니다.",
+        "status": "INVALID_LEDGER",
+        "reason": "CASH 원장 금액이 유효하지 않습니다.",
     })
     new_money = plan_order(
         ctx, ticker="QLD", amount_krw=200_000,

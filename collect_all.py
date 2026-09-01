@@ -1564,17 +1564,13 @@ def _collect_all_body(
         # 기존 레짐 저장이 성공한 경우에만 독립 policy adapter 결과를 기록한다.
         # 이 단계는 관찰용이며 실제 주문/현재 PORTFOLIO_TICKERS를 변경하지 않는다.
         def _do_strategy_policy_snapshot():
-            from analyzers.cash_reconciliation import evaluate_cash_reconciliation
-            from numeric_utils import finite_or_none
+            from analyzers.cash_accounting import build_cash_accounting_for_market_values
             from analyzers.policy_adapter import (
-                build_shadow_policy_snapshot, cash_equiv_values,
-                legacy_qld_caps, market_state_from_regime,
-                portfolio_weights_on_total,
+                build_shadow_policy_snapshot, legacy_qld_caps,
+                market_state_from_regime,
             )
             from database import (
                 load_authoritative_portfolio_snapshot,
-                load_cash_ledger_evidence,
-                load_latest_strategy_cash_reconciliation,
                 db_session,
                 persist_strategy_shadow,
                 satellite_theme_map,
@@ -1586,63 +1582,13 @@ def _collect_all_body(
                 str(row.get("ticker")): row.get("market_value_usd")
                 for row in rows if row.get("ticker")
             }
-            broker_cash = load_latest_strategy_cash_reconciliation()
-            cash_evidence = load_cash_ledger_evidence()
-            ledger_cash_usd = float(cash_evidence.get("ledger_cash_usd") or 0.0)
-            cash_status = evaluate_cash_reconciliation(
-                broker_cash,
-                portfolio_date=auth.get("date"),
-                ledger_cash_usd=ledger_cash_usd,
-                latest_cash_event=cash_evidence.get("latest_cash_event"),
-            )
+            cash_view = build_cash_accounting_for_market_values(
+                market_values, portfolio_date=auth.get("date"))
+            cash_status = cash_view["status"]
             cash_reconciled = bool(cash_status.get("accounting_ready"))
-            cash_usd = (
-                float(broker_cash["cash_usd"])
-                if cash_reconciled else ledger_cash_usd
-            )
-            cash_krw = float(broker_cash["cash_krw"]) if cash_reconciled else 0.0
-            settled_cash = (
-                float(broker_cash["settled_cash_available_usd"])
-                if cash_status.get("settlement_ready") else None
-            )
-            con = get_connection()
-            try:
-                fx_row = con.execute("""
-                    SELECT value FROM market_indicators
-                    WHERE keyword='USD/KRW' AND value IS NOT NULL AND date<=?
-                    ORDER BY date DESC LIMIT 1
-                """, (auth.get("date") or today,)).fetchone()
-            finally:
-                con.close()
-            usd_krw = finite_or_none(fx_row[0]) if fx_row else None
-            if (cash_reconciled and float(broker_cash["cash_krw"]) > 0
-                    and (usd_krw is None or usd_krw <= 0)):
-                cash_reconciled = False
-                cash_usd = ledger_cash_usd
-                cash_krw = 0.0
-                settled_cash = None
-                cash_status = {
-                    **cash_status,
-                    "ready": False,
-                    "accounting_ready": False,
-                    "settlement_ready": False,
-                    "status": "BLOCKED_FX",
-                    "label": "원화 환산 차단",
-                    "reason": "KRW 현금이 있지만 같은 기준일 이하의 유효한 환율이 없습니다.",
-                }
-            cash_equiv = cash_equiv_values(
-                market_values,
-                cash_usd=cash_usd,
-                cash_krw=cash_krw,
-                usd_krw=usd_krw,
-                settled_cash_available_usd=settled_cash,
-            )
-            accounting = portfolio_weights_on_total(
-                market_values,
-                cash_usd=cash_usd,
-                cash_krw=cash_krw,
-                usd_krw=usd_krw,
-            )
+            cash_equiv = cash_view["cash_equiv"]
+            accounting = cash_view["accounting"]
+            settled_cash = cash_equiv.get("settled_cash_available_usd")
             total = accounting.get("total_value_usd")
             cash_equiv_weight = (
                 cash_equiv["cash_equiv_value_usd"] / total * 100.0

@@ -190,7 +190,7 @@ try:
     if _visible_authority.get("adaptive_production"):
         st.success(
             f"AI 답변 권위: `{_ADAPTIVE_POLICY_VERSION}`이 유일한 생산 판단 정책입니다. "
-            "정수 주문은 로컬 canonical plan·최신 데이터·결제현금·사용자 승인을 별도로 확인합니다."
+            "정수 주문은 로컬 canonical plan·최신 데이터·사용 가능 CASH 원장·사용자 승인을 별도로 확인합니다."
         )
     else:
         _visible_plan = _visible_strategy.get("plan") or {}
@@ -239,7 +239,7 @@ def _context_fingerprint() -> str:
             get_connection,
             get_trade_revision,
             load_authoritative_portfolio_snapshot,
-            load_latest_strategy_cash_reconciliation,
+            load_cash_ledger_evidence,
         )
         with get_connection() as con:
             row = con.execute(
@@ -254,12 +254,13 @@ def _context_fingerprint() -> str:
             "dirty": auth.get("dirty"),
             "latest_attempt_status": auth.get("latest_attempt_status"),
         }
-        cash = load_latest_strategy_cash_reconciliation()
-        payload["cash_reconciliation"] = {
-            key: cash.get(key) for key in (
-                "date", "cash_usd", "cash_krw",
-                "settled_cash_available_usd", "observed_at", "valid",
-            )
+        cash = load_cash_ledger_evidence()
+        event = dict(cash.get("latest_cash_event") or {})
+        payload["cash_ledger"] = {
+            "available_cash_usd": cash.get("ledger_cash_usd"),
+            "latest_event": {
+                key: event.get(key) for key in ("rowid", "date", "created_at")
+            },
         }
     except Exception as exc:
         payload["db_error"] = type(exc).__name__
@@ -312,9 +313,9 @@ def _build_system_context() -> str:
         )
         _cash_status = _pc.get("cash_reconciliation") or {}
         parts.append(
-            f"[현금 집행 게이트] {_cash_status.get('status', 'MISSING')} | "
-            f"{_cash_status.get('reason', '브로커 현금 대사 없음')} | "
-            f"결제가능=${_pc.get('cash_usd')}"
+            f"[현금 원장 권위] {_cash_status.get('status', 'MISSING')} | "
+            f"{_cash_status.get('reason', 'CASH 원장 없음')} | "
+            f"사용가능=${_pc.get('cash_usd')}"
         )
     except Exception as _stamp_exc:
         parts.append(f"[컨텍스트 기준] 계산 실패: {_stamp_exc}")

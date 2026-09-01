@@ -54,10 +54,7 @@ from analyzers.user_constraints import (
     load_effective_user_constraints,
 )
 from strategy_registry import destination_strategic_tickers
-from ui.cash_reconciliation_panel import (
-    render_cash_balance_summary,
-    render_cash_reconciliation_panel,
-)
+from ui.cash_reconciliation_panel import render_cash_reconciliation_panel
 from ui.console_components import render_page_link
 from ui.input_governance import (
     parse_optional_iso_date,
@@ -679,7 +676,8 @@ if is_tab1:
         "달러 매매만 있었다면 자산 매매의 자동현금에 이미 반영되므로 "
         "여기에 다시 입력하지 않습니다."
     )
-    _cash_reconciliation_view = render_cash_balance_summary()
+    _cash_reconciliation_view = render_cash_reconciliation_panel(
+        key_prefix="trades", heading=False, show_summary=True)
 
     cash_date = st.date_input(
         "날짜", value=kst_today(), max_value=kst_today(),
@@ -791,18 +789,11 @@ if is_tab1:
                 )
                 st.rerun()
 
-    render_cash_reconciliation_panel(
-        key_prefix="trades",
-        heading=False,
-        show_summary=False,
-        force_collapsed=True,
-    )
-
     with st.expander("🎯 딥바이 고정 탄약 사이클 · v2", expanded=False):
         st.caption(
             "교전 승인 시점의 검증된 CASH_EQUIV와 같은 canonical plan에서 "
             "승인된 방어자산 매도 순대금만 최초 탄약으로 고정합니다. "
-            "결제현금은 CASH_EQUIV에 이미 포함되므로 두 번 더하지 않습니다."
+            "사용 가능 USD는 CASH_EQUIV에 이미 포함되므로 두 번 더하지 않습니다."
         )
         _active_ammo = load_active_deep_buy_ammo_cycle()
         if _active_ammo:
@@ -962,8 +953,8 @@ if is_tab1:
                             as_of_date=_portfolio_date,
                             portfolio_revision=_portfolio_evidence.get("source_revision"),
                             cash_reconciliation_date=(
-                                (_live_accounting_view.get("reconciliation") or {}).get(
-                                    "as_of_date")
+                                _cash_status.get("latest_cash_event_date")
+                                or _portfolio_date
                             ),
                             source_plan_id=_ammo_plan_id,
                             source_plan_hash=_ammo_plan_hash,
@@ -1305,8 +1296,8 @@ if is_tab1:
                         "없습니다. 구조를 바꾸려면 같은 그룹의 자산 행을 삭제해 전체 그룹을 "
                         "함께 제거한 뒤, 올바른 자산 거래·입금을 새로 등록하세요.")
                 elif is_reconciliation:
-                    st.info("이 행은 브로커 잔고 저장으로 생성된 **잔고대사 감사 행**입니다. "
-                            "수정·삭제하지 않고 브로커 잔고를 다시 저장하면 반대 조정이 자동 기록됩니다.")
+                    st.info("이 행은 사용 가능 현금 확정으로 생성된 **잔액 조정 감사 행**입니다. "
+                            "직접 수정·삭제하지 않고 실제 사용 가능 USD를 다시 저장하면 반대 조정이 자동 기록됩니다.")
                 elif is_grouped_asset:
                     st.warning(
                         "이 자산 행은 현금 leg와 한 그룹입니다. 수정 시 연결 현금이 함께 "

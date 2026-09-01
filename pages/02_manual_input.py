@@ -26,7 +26,8 @@ from analyzers.strategy_transition import (
     resolve_strategy_authority,
 )
 from analyzers.user_constraints import load_effective_user_constraints
-from ui.cash_reconciliation_panel import render_cash_reconciliation_panel
+from ui.cash_reconciliation_panel import render_cash_balance_summary
+from ui.console_components import render_page_link
 from ui.user_constraints_panel import render_user_constraints_panel
 
 
@@ -219,10 +220,16 @@ st.markdown("---")
 
 
 # ══════════════════════════════════════════════════════════════════════
-# 현금·결제가능액 대사
+# CASH 원장 단일 권위 요약
 # ══════════════════════════════════════════════════════════════════════
 
-render_cash_reconciliation_panel(key_prefix="manual")
+st.subheader("💵 현재 사용 가능 현금")
+render_cash_balance_summary()
+render_page_link(
+    "pages/04_trades.py",
+    label="거래·현금 기록에서 사용 가능 현금 확인·수정",
+    icon="💵",
+)
 render_user_constraints_panel(key_prefix="manual")
 
 try:

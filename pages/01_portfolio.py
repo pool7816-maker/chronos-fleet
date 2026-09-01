@@ -117,7 +117,7 @@ else:
         "구조 합계",
         f"{sum(float(item.get('current_pct') or 0) for item in blocks):.2f}%",
     )
-    detail_metrics[2].caption("코어·성장·현금 대사")
+    detail_metrics[2].caption("코어·성장·현금 원장")
 
 render_structure_bar(blocks)
 structure_sum = sum(float(item.get("current_pct") or 0) for item in blocks)
@@ -277,7 +277,7 @@ with tab_structure:
     with st.expander(f"조치 확인이 필요한 현재 밴드 · {len(departures)}개", expanded=bool(departures)):
         st.info(
             "새 전략 v2의 현재 생산 밴드입니다. Hard와 Soft 이탈은 운용 방향을 정하지만, "
-            "정수 주문은 canonical 계산기·결제현금·사용자 승인을 별도로 통과해야 합니다."
+            "정수 주문은 canonical 계산기·사용 가능 CASH 원장·사용자 승인을 별도로 통과해야 합니다."
         )
         for row in departures:
             render_band_card(row)
@@ -324,34 +324,30 @@ with tab_cash:
 
     live_cash = load_cash_reconciliation_view()
     live_cash_status = live_cash.get("status") or {}
-    live_reconciliation = live_cash.get("reconciliation") or {}
     live_cash_equiv = live_cash.get("cash_equiv") or {}
     cash_pct = live_cash.get("cash_equiv_weight_pct")
-    settled = (
-        live_reconciliation.get("settled_cash_available_usd")
-        if live_cash_status.get("settlement_ready")
-        else accounting.get("settled_cash_available_usd")
-    )
+    available_cash = live_cash_status.get("available_cash_usd")
     cash_value = live_cash_equiv.get("cash_equiv_value_usd")
     cc = st.columns(4)
     cc[0].metric("현금성 비중", f"{float(cash_pct):.2f}%" if cash_pct is not None else "—")
     cc[1].metric("CASH_EQUIV 총액", f"${float(cash_value):,.2f}" if cash_value is not None else "—")
-    cc[2].metric("결제 가능 USD", f"${float(settled):,.2f}" if settled is not None else "—")
+    cc[2].metric(
+        "사용 가능·포트폴리오 USD",
+        f"${float(available_cash):,.2f}" if available_cash is not None else "—",
+    )
     cc[3].metric("현재 상태 목표", f"{next((r['target_pct'] for r in band_rows if r['ticker']=='CASH_EQUIV'), 0):.1f}%")
     cash_status = live_cash_status or accounting.get("cash_reconciliation") or {}
     if cash_status:
         st.caption(
-            f"현금 대사: {cash_status.get('label', '—')} · "
-            f"확인 {cash_status.get('reconciliation_date') or '—'} · "
+            f"현금 권위: {cash_status.get('label', '—')} · "
             f"{cash_status.get('reason') or ''}"
         )
     st.caption(
         f"구성: SGOV ${float(live_cash_equiv.get('sgov_value_usd') or 0):,.2f} + "
         f"USD/KRW 현금 ${float(live_cash_equiv.get('cash_value_usd') or 0):,.2f} · "
-        "브로커 잔고 저장 즉시 반영"
+        "CASH 거래원장을 단일 권위로 즉시 반영"
     )
-    render_page_link("pages/02_manual_input.py", label="현금·대사 입력", icon="🔧")
-    render_page_link("pages/04_trades.py", label="거래·배당 기록", icon="🧾")
+    render_page_link("pages/04_trades.py", label="사용 가능 현금·거래·배당 기록", icon="🧾")
 
 with tab_transition:
     transition = portfolio.get("transition") or {}

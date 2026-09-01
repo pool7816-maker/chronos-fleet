@@ -242,13 +242,14 @@ LEGACY_STRATEGY_POLICY = {
     "mode": "archived_reference",
 }
 
-# 브로커 잔고 확인은 CASH 원장의 일상 회계와 실제 주문에 쓸 결제가능액 증명을
-# 분리한다. 가격 스냅샷이나 단순 시간 경과는 원장 회계를 무효화하지 않는다.
-# 다만 기존 현금을 실제 주문 재원으로 선택할 때는 최근 브로커 확인만 허용한다.
+# CASH 거래원장은 포트폴리오 USD 현금과 실제 사용 가능 USD의 단일 권위다.
+# 과거 브로커 묶음은 원장 보정 이력과 참고 신선도에만 쓰며 현재 현금을 차단하지
+# 않는다. 정확한 주문은 이 원장 재원을 명시 선택한 canonical plan과 사용자 승인을
+# 계속 요구한다.
 CASH_RECONCILIATION_POLICY = {
-    # 결제가능액을 실제 주문 재원으로 쓸 수 있는 확인 유효기간.
+    # 과거 브로커 참조를 오래된 참고값으로 표시하는 기준. 실행 차단값이 아니다.
     "carry_forward_max_business_days": 5,
-    # 원장과 일치해도 장기간 확인하지 않았음을 알려 주는 비차단 감사 알림.
+    # 장기간 참조값을 갱신하지 않았음을 알려 주는 비차단 감사 알림.
     "audit_reminder_business_days": 20,
     # 소수주·환율 역산에서 생기는 센트 미만 누적 오차만 허용한다.
     "ledger_tolerance_usd": 0.05,
@@ -271,7 +272,7 @@ ADAPTIVE_GROWTH_POLICY = {
     "orders_enabled": False,
     # docs/INVESTMENT_METHODOLOGY_ADAPTIVE_GROWTH_V2.md의 UTF-8/LF 정규화 SHA-256.
     # 문서 확정 뒤 테스트가 실제 해시와 대조한다.
-    "source_sha256": "4ECBD70393A1140D115BC84386DA82E224C5AAED79C103A0AD1FB536A0AFBFD0",
+    "source_sha256": "61EF7361F050FB2E84BB88ED691C518E93101516A6A15B3988C8C1ED8B4CD462",
     "permanent_core": {
         "RSSB": {"target": 0.10, "soft_min": 0.08, "soft_max": 0.12,
                  "hard_floor": 0.07, "hard_cap": 0.14},
@@ -414,7 +415,7 @@ ADAPTIVE_GROWTH_POLICY = {
 
 # 현재 생산 판단 정책. adaptive_growth_v2의 목표·밴드·전술이 화면과 ASK의 유일한
 # 운용 권위다. 다만 orders_enabled=False이므로 정수 수량은 canonical 계산기,
-# 최신 데이터·결제현금·세금/비용 게이트와 사용자 승인을 별도로 통과해야 한다.
+# 최신 데이터·사용 가능 CASH 원장·세금/비용 게이트와 사용자 승인을 별도로 통과해야 한다.
 LIVE_STRATEGY_POLICY = {
     "policy_version": ADAPTIVE_GROWTH_POLICY["policy_version"],
     "display_name_kr": ADAPTIVE_GROWTH_POLICY["display_name_kr"],

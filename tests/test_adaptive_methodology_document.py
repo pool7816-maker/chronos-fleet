@@ -122,4 +122,4 @@ def test_methodology_is_a_standalone_strategy_tactics_and_validation_contract():
     assert "### 2.3 현재 정책 포트폴리오 투영" in method
     assert "존재하지 않는 목표 0%" in method
     assert "VIX≤25" in method
-    assert "기존 결제현금을 포함한 주문만" in method
+    assert "유효한 0 이상 원장이 사용 가능" in method

@@ -153,8 +153,8 @@ def _render_transition_review(console: dict) -> None:
     settled_reference = float(funding.get("settled_cash_reference_usd") or 0)
     if settled_reference > 0:
         st.caption(
-            f"확인된 결제가능 현금 ${settled_reference:,.2f}은 아직 초안 재원에 넣지 않았습니다. "
-            "M1 계산기에서 ‘기존 결제현금 사용’을 선택한 경우에만 반영됩니다."
+            f"사용 가능 원장 현금 ${settled_reference:,.2f}은 아직 초안 재원에 넣지 않았습니다. "
+            "M1 계산기에서 ‘기존 원장 현금 사용’을 선택한 경우에만 반영됩니다."
         )
 
     checks = readiness.get("failed_checks") or []
@@ -245,7 +245,7 @@ def _render_legacy_reference(actual: dict, execution: dict, conflict_count: int)
                 if item.get("required_usd") is not None:
                     money = st.columns(3)
                     money[0].metric("필요액", f"${item['required_usd']:,.2f}")
-                    money[1].metric("결제 가능 현금", f"${float(item.get('cash_available_usd') or 0):,.2f}")
+                    money[1].metric("사용 가능 원장 현금", f"${float(item.get('cash_available_usd') or 0):,.2f}")
                     money[2].metric("부족액", f"${float(item.get('cash_shortfall_usd') or 0):,.2f}")
                     options = [funding_option_label(value) for value in item.get("funding_options") or []]
                     st.caption("자금 선택지: " + " · ".join(options or ["없음"]))

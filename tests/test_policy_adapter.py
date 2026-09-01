@@ -33,6 +33,7 @@ from database import (
     load_strategy_migration_state,
     persist_strategy_shadow,
     publish_portfolio_snapshot,
+    save_available_cash_balance,
     save_strategy_cash_reconciliation,
 )
 
@@ -667,6 +668,27 @@ def test_broker_cash_reconciliation_is_atomic_and_complete(temp_db):
     assert evidence["ledger_cash_usd"] == 100.0
     assert evidence["latest_cash_event"] is None
     assert evidence["latest_reconciliation_adjustment"]["quantity"] == 100.0
+
+
+def test_available_cash_single_input_writes_same_portfolio_and_usable_usd(temp_db):
+    save_strategy_cash_reconciliation(
+        "2026-08-01", cash_usd=75.0, cash_krw=0.0,
+        settled_cash_available_usd=50.0,
+    )
+
+    result = save_available_cash_balance(
+        available_cash_usd=125.25,
+        adjustment_type="RECONCILIATION_EXTERNAL",
+    )
+
+    assert result["saved"] is True
+    assert result["ledger_after_usd"] == 125.25
+    stored = load_latest_strategy_cash_reconciliation()
+    assert stored["cash_usd"] == 125.25
+    assert stored["settled_cash_available_usd"] == 125.25
+    assert stored["cash_krw"] == 0.0
+    assert stored["human_confirmed"] is True
+    assert load_cash_ledger_evidence()["ledger_cash_usd"] == pytest.approx(125.25)
 
 
 def test_migration_memo_without_explicit_source_is_not_human_confirmation(temp_db):

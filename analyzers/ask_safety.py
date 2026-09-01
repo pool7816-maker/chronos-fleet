@@ -205,7 +205,7 @@ def blocked_trade_reply(plan: dict) -> str:
             "매도 지시만 별도로 검토합니다.")
     elif state == "BLOCKED_CASH":
         recovery = (
-            "음수 현금·미수·증거금 또는 브로커 대사 차이를 해소하기 전에는 "
+            "음수·비수치 CASH 원장 또는 선택 재원 부족을 해소하기 전에는 "
             "신규 주문 수량을 만들지 않습니다.")
     elif state == "BLOCKED_SNAPSHOT":
         recovery = "권위 보유 스냅샷을 다시 발행하기 전에는 주문 수량을 만들지 않습니다."

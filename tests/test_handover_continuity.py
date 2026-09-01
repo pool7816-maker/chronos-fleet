@@ -103,10 +103,11 @@ def test_handover_records_current_policy_schema_and_mutation_boundary():
         "adaptive_growth_v2 / M1_POLICY_TRANSITION_LIVE / MANUAL_GATED",
         "migration 7/7",
         "BLOCKED_POLICY_ACCOUNTING",
-        "CASH_EVENT_AFTER_RECONCILIATION",
+        "LEDGER_AUTHORITY",
         "APP_NAVIGATION",
         "Phase 75",
         "Phase 76",
+        "Phase 80",
     ):
         assert token in handover
     assert "## 15. 2026-08-02 실제 스냅샷" not in handover

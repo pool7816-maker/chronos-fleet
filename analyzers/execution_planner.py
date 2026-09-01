@@ -398,7 +398,7 @@ def _gate(
             and not cash_status.get("settlement_ready", False)):
         return {
             "state": "BLOCKED_CASH",
-            "reason": cash_status.get("reason") or "브로커 현금·결제가능액 재확인 필요",
+            "reason": cash_status.get("reason") or "CASH 원장 금액 확인 필요",
         }
     cash = finite_or_none(context.get("cash_usd"))
     if action == "BUY" and cash is not None and cash < -0.01:
@@ -1512,17 +1512,14 @@ def _load_latest_tracked_price_rows(
 
 def build_planning_context(regime_result: dict) -> dict:
     """운영 DB를 읽어 순수 계산기에 전달할 권위 스냅샷을 만든다."""
-    from analyzers.exposure import _load_cash_usd
-    from analyzers.cash_reconciliation import evaluate_cash_reconciliation
+    from analyzers.cash_accounting import build_cash_accounting_for_market_values
     from database import (
         get_connection,
         load_adaptive_hard_cap_streaks,
         load_active_deep_buy_ammo_cycle,
         load_authoritative_portfolio_snapshot,
-        load_cash_ledger_evidence,
         kst_today,
         load_latest_strategy_policy_snapshot,
-        load_latest_strategy_cash_reconciliation,
         load_strategy_migration_state,
         satellite_theme_map,
     )
@@ -1548,22 +1545,19 @@ def build_planning_context(regime_result: dict) -> dict:
         str(r["ticker"]): auth.get("price_asof") or auth.get("date")
         for r in rows if r.get("ticker")
     }
-    ledger_cash = float(_load_cash_usd())
-    broker_cash = load_latest_strategy_cash_reconciliation()
-    cash_evidence = load_cash_ledger_evidence()
-    cash_status = evaluate_cash_reconciliation(
-        broker_cash,
-        portfolio_date=auth.get("date"),
-        ledger_cash_usd=ledger_cash,
-        latest_cash_event=cash_evidence.get("latest_cash_event"),
-    )
+    cash_view = build_cash_accounting_for_market_values(
+        mvs, portfolio_date=auth.get("date"))
+    cash_status = cash_view["status"]
+    cash_evidence = cash_view["evidence"]
+    broker_cash = cash_view["reconciliation"]
+    available_cash = finite_or_none(cash_status.get("available_cash_usd"))
     accounting_cash = (
-        float(broker_cash["cash_usd"])
-        if cash_status.get("accounting_ready") else ledger_cash
+        float(available_cash)
+        if cash_status.get("accounting_ready") and available_cash is not None else 0.0
     )
     cash = (
-        float(broker_cash["settled_cash_available_usd"])
-        if cash_status.get("settlement_ready") else accounting_cash
+        float(available_cash)
+        if cash_status.get("settlement_ready") and available_cash is not None else 0.0
     )
     total = sum(mvs.values()) + accounting_cash
 
@@ -1712,7 +1706,11 @@ def build_planning_context(regime_result: dict) -> dict:
         or (load_latest_strategy_policy_snapshot() or {}).get("as_of_date")
         or auth.get("date")
     )
-    cash_asof = (broker_cash or {}).get("as_of_date") or (broker_cash or {}).get("date")
+    cash_asof = (
+        cash_status.get("latest_cash_event_date")
+        or (broker_cash or {}).get("date")
+        or auth.get("date")
+    )
     market_asof = (
         collection_source_asof.get("market")
         or regime_result.get("date")
@@ -2164,7 +2162,7 @@ def plan_m1_transition(
         cash_evidence = {
             "status": str(cash_reconciliation.get("status") or "MISSING"),
             "label": str(cash_reconciliation.get("label") or "현금 증거 확인 필요"),
-            "reason": str(cash_reconciliation.get("reason") or "결제가능 현금 증거가 유효하지 않음"),
+            "reason": str(cash_reconciliation.get("reason") or "CASH 원장 금액이 유효하지 않음"),
             "reconciliation_date": cash_reconciliation.get("reconciliation_date"),
             "observed_at": cash_reconciliation.get("observed_at"),
             "confirmation_source": cash_reconciliation.get("confirmation_source"),
@@ -2175,17 +2173,17 @@ def plan_m1_transition(
             "known_broker_cash_usd": cash_reconciliation.get("broker_cash_usd"),
             "recovery": {
                 "required_only_when_using_existing_cash": True,
-                "primary_action": "CONFIRM_BROKER_SETTLED_CASH_ONCE",
-                "primary_action_label": "기존 현금을 쓸 때 브로커 잔고 맞추기에서 한 번 재확인",
+                "primary_action": "CORRECT_AVAILABLE_CASH_LEDGER",
+                "primary_action_label": "거래·현금 기록에서 실제 사용 가능 USD 확인·수정",
                 "alternative_action": "RECALCULATE_WITHOUT_SETTLED_CASH",
-                "alternative_action_label": "기존 현금을 쓰지 않으면 결제현금 제외로 다시 계산",
-                "repeat_rule": "현금 사건이 없으면 정책상 허용 기간 동안 자동 이월",
+                "alternative_action_label": "기존 현금을 쓰지 않으면 원장 현금 제외로 다시 계산",
+                "repeat_rule": "유효한 CASH 원장은 시간 경과만으로 만료되지 않음",
             },
         }
         return finalize_execution_plan({
             **base,
             "state": "BLOCKED_CASH",
-            "reason": "결제완료 현금 대사가 유효하지 않아 M1 재원으로 사용할 수 없음",
+            "reason": "CASH 원장 금액이 유효하지 않아 M1 재원으로 사용할 수 없음",
             "include_settled_cash": True,
             "settled_cash_requested_for_funding": True,
             "settled_cash_selected_for_funding": False,
@@ -2197,7 +2195,7 @@ def plan_m1_transition(
             "execution_freshness": execution_freshness,
             "quantity_evidence": {
                 "status": "UNAVAILABLE",
-                "reason": "결제가능 현금 증거가 유효하지 않음",
+                "reason": "CASH 원장 금액이 유효하지 않음",
             },
             "tax_basis_evidence": {
                 "status": "UNAVAILABLE",
@@ -2599,7 +2597,7 @@ def plan_deep_buy_scenario(
     base["state"] = "REVIEW_ONLY"
     base["reason"] = (
         "동일 cycle_id/hash의 고정 탄약 분모로 계산한 승인 전 검토값이며 "
-        "실제 결제가능액과 사용자 주문 승인을 별도로 확인해야 함"
+        "사용 가능 CASH 원장과 사용자 주문 승인을 별도로 확인해야 함"
     )
     base["initial_ammo_usd"] = round(float(ammo_snapshot["initial_ammo_usd"]), 2)
     base["tranche_budget_usd"] = round(budget, 2)

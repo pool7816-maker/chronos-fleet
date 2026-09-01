@@ -655,7 +655,7 @@
 | mode | adaptive_transition_live |
 | migration_phase | M1_POLICY_TRANSITION_LIVE |
 | orders_enabled | False |
-| source_sha256 | 4ECBD70393A1140D115BC84386DA82E224C5AAED79C103A0AD1FB536A0AFBFD0 |
+| source_sha256 | 61EF7361F050FB2E84BB88ED691C518E93101516A6A15B3988C8C1ED8B4CD462 |
 | permanent_core.RSSB.target | 0.1 |
 | permanent_core.RSSB.soft_min | 0.08 |
 | permanent_core.RSSB.soft_max | 0.12 |
@@ -864,8 +864,8 @@
 | requires_out_of_sample_evidence | True |
 | requires_commander_approval | True |
 
-## 브로커 현금 대사 (Phase 45) — `CASH_RECONCILIATION_POLICY`
-*가격 스냅샷과 현금 사건을 분리하는 사건 기반 유효성*
+## CASH 원장 단일 현금 권위 (Phase 80) — `CASH_RECONCILIATION_POLICY`
+*과거 브로커 참조는 감사용, 유효한 원장 USD가 사용 가능·포트폴리오 현금 권위*
 
 | 키 | 값 |
 |---|---|

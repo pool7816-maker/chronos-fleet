@@ -148,6 +148,34 @@ def test_pages_do_not_own_runtime_ddl_or_satellite_price_network():
     assert 'st.button("📥 성과·벤치마크 데이터 불러오기"' in comparison
 
 
+def test_cash_input_has_one_amount_and_one_edit_route():
+    panel = (ROOT / "ui" / "cash_reconciliation_panel.py").read_text(
+        encoding="utf-8")
+    trades = (ROOT / "pages" / "04_trades.py").read_text(encoding="utf-8")
+    manual = (ROOT / "pages" / "02_manual_input.py").read_text(encoding="utf-8")
+    portfolio = (ROOT / "pages" / "01_portfolio.py").read_text(encoding="utf-8")
+
+    assert '"실제 사용 가능 USD"' in panel
+    assert '"USD 현금"' not in panel
+    assert '"결제완료·주문가능 USD"' not in panel
+    assert "date_input(" not in panel
+    assert "save_available_cash_balance(" in panel
+    assert trades.count("render_cash_reconciliation_panel(") == 1
+    assert "render_cash_reconciliation_panel(" not in manual
+    assert "사용 가능·포트폴리오 USD" in portfolio
+
+
+def test_collection_uses_shared_cash_accounting_authority():
+    source = (ROOT / "collect_all.py").read_text(encoding="utf-8")
+    planner = (ROOT / "analyzers" / "execution_planner.py").read_text(
+        encoding="utf-8")
+    assert "build_cash_accounting_for_market_values(" in source
+    assert "from analyzers.cash_reconciliation import evaluate_cash_reconciliation" not in source
+    assert "build_cash_accounting_for_market_values(" in planner
+    assert 'float(broker_cash["cash_usd"])' not in planner
+    assert 'float(broker_cash["settled_cash_available_usd"])' not in planner
+
+
 def test_collect_pipeline_owns_backfill_and_snapshots():
     source = (ROOT / "collect_all.py").read_text(encoding="utf-8")
     assert "_backfill_missing_days(" in source

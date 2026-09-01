@@ -912,13 +912,14 @@ def save_strategy_cash_reconciliation(
     adjustment_type: str = "RECONCILIATION",
     confirmation_source: str | None = None,
 ) -> dict:
-    """브로커 현금 3개 값과 USD CASH 원장을 한 번에 원자 대사한다.
+    """레거시 3필드 현금 참조와 USD CASH 원장을 한 번에 원자 저장한다.
 
     일부 값만 저장되면 전략 분모와 주문 가능액이 서로 다른 시점을 가리키므로,
     일반 ``save_manual`` 세 번 호출 대신 하나의 트랜잭션으로 묶는다. 브로커 USD와
     거래원장 차이는 ``RECONCILIATION`` 또는 ``RECONCILIATION_EXTERNAL`` leg로
-    기록한다. 둘 다 장부를 권위 브로커 잔고에 맞춘 감사용 조정이며, 후자만 외부
-    입출금 성과 현금흐름으로 분류한다.
+    기록한다. Phase 80 이후 현재 금액 권위는 조정 뒤 CASH 원장이며, 후자만 외부
+    입출금 성과 현금흐름으로 분류한다. 새 UI는 ``save_available_cash_balance``로
+    USD 한 값을 두 USD 호환 필드에 동일하게 전달한다.
 
     현금 외 보유수량·가격은 바뀌지 않으므로 최신 complete 스냅샷이 깨끗하면 같은
     트랜잭션에서 기존 시장가로 비중만 다시 계산하고 revision을 전진시킨다.
@@ -1139,7 +1140,7 @@ def _reweight_latest_snapshot_for_cash(
 
 
 def load_latest_strategy_cash_reconciliation() -> dict:
-    """세 값이 모두 존재하는 가장 최근 브로커 현금 대사 묶음을 읽는다."""
+    """세 값이 모두 존재하는 가장 최근 과거 현금 참조 묶음을 읽는다."""
     placeholders = ",".join("?" for _ in _STRATEGY_CASH_KEYS)
     with db_session(write=False) as con:
         row = con.execute(f"""
@@ -1192,6 +1193,31 @@ def load_latest_strategy_cash_reconciliation() -> dict:
         "confirmation_source": confirmation_source,
         "human_confirmed": confirmation_source.startswith("USER_CONFIRMED"),
     }
+
+
+def save_available_cash_balance(
+    *,
+    available_cash_usd: float,
+    adjustment_type: str = "RECONCILIATION",
+    memo: str = "사용 가능 현금 직접 확인",
+) -> dict:
+    """한 USD 금액을 CASH 원장·포트폴리오·사용 가능 현금에 함께 저장한다.
+
+    기존 3필드 묶음은 스키마 호환과 감사 이력을 위해 유지한다. 활성 입력은 오늘의
+    USD 한 값만 받아 두 USD 호환 필드에 똑같이 기록하고 KRW 참조는 0으로 고정한다.
+    날짜를 받지 않으므로 과거 날짜에 현재 잔액 delta를 삽입해 이후 사건을 중복
+    가산하는 경로가 없다.
+    """
+    as_of_date = kst_today().isoformat()
+    return save_strategy_cash_reconciliation(
+        as_of_date,
+        cash_usd=available_cash_usd,
+        cash_krw=0.0,
+        settled_cash_available_usd=available_cash_usd,
+        memo=memo,
+        adjustment_type=adjustment_type,
+        confirmation_source="USER_CONFIRMED",
+    )
 
 
 def load_cash_ledger_evidence() -> dict:

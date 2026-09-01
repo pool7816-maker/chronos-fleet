@@ -74,14 +74,14 @@ worktree, Google Drive 전체를 프로젝트 소스로 추가하지 않는다. 
   `immediate_hard_cap_actions`는 지속성·2%p 초과·위기 관문을 통과한 즉시 축소 검토,
   `watched_hard_cap_breaches`는 신규매수 중지·자연 희석 관찰이다. 세 범주를 섞거나
   관찰 자산을 정상 밴드라고 표현하지 않는다.
-- M1의 결제현금은 `settled_cash_used`, `settled_cash_used_usd`,
-  `post_trade_cash_usd`를 그대로 사용한다. 결제현금을 선택했다는 사실과 실제로
+- M1의 사용 가능 원장 현금은 `settled_cash_used`, `settled_cash_used_usd`,
+  `post_trade_cash_usd`를 그대로 사용한다. 원장 현금을 선택했다는 사실과 실제로
   사용됐다는 사실을 혼동하지 않는다. QQQM은 `integrated_growth_bucket`의
   `QQQM+위성` 사후 통합 비중으로 설명한다.
-- `BLOCKED_CASH`이면 `cash_evidence`의 증거 출처와 `recovery`를 그대로 설명한다.
-  기존 현금을 재원으로 쓸 때만 브로커 잔고를 한 번 재확인하고, 쓰지 않을 때는
-  `include_settled_cash=false`로 다시 계산할 수 있음을 함께 안내한다. 날짜가 최신이라는
-  사실만으로 `MIGRATED_REFERENCE`를 사용자 확인값으로 승격하지 않는다.
+- `BLOCKED_CASH`이면 `cash_evidence`와 `recovery`를 그대로 설명한다. 유효하지 않은
+  CASH 원장은 거래·현금 기록의 `실제 사용 가능 USD` 한 값으로 정정하고, 기존 현금을
+  쓰지 않을 때는 `include_settled_cash=false`로 다시 계산할 수 있음을 함께 안내한다.
+  과거 브로커 참조는 현재 원장 현금의 권위나 차단 근거로 승격하지 않는다.
 - 대안 목적지가 CTA 등 영구 코어이면 `destination_limits`와
   `destination_leg`의 Hard Cap 판정을 반드시 표시한다. 영구 코어라는 이유로
   `UNASSESSED` 처리하지 않는다.

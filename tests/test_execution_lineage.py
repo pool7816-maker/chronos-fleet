@@ -495,10 +495,10 @@ def test_paired_destination_alignment_covers_permanent_core_and_growth_bucket():
     assert qqqm["policy_assessment"]["destination"]["destination_leg"] != "UNASSESSED"
 
 
-def test_m1_rejects_unreconciled_settled_cash():
+def test_m1_rejects_invalid_cash_ledger():
     ctx = _context(cash_reconciliation={
         "settlement_ready": False,
-        "status": "MIGRATED_REFERENCE",
+        "status": "INVALID_LEDGER",
         "confirmation_source": "MIGRATED_REFERENCE",
         "human_confirmed": False,
         "accounting_ready": True,
@@ -511,7 +511,26 @@ def test_m1_rejects_unreconciled_settled_cash():
     assert out["settled_cash_requested_for_funding"] is True
     assert out["settled_cash_selected_for_funding"] is False
     assert out["settled_cash_usable_usd"] == 0
-    assert out["cash_evidence"]["status"] == "MIGRATED_REFERENCE"
+    assert out["cash_evidence"]["status"] == "INVALID_LEDGER"
     assert out["cash_evidence"]["recovery"]["required_only_when_using_existing_cash"] is True
     assert out["cash_evidence"]["recovery"]["alternative_action"] == (
         "RECALCULATE_WITHOUT_SETTLED_CASH")
+
+
+def test_m1_uses_valid_ledger_even_when_reference_was_migrated():
+    ctx = _context(
+        cash_usd=1940.41,
+        cash_reconciliation={
+            "status": "LEDGER_AUTHORITY",
+            "settlement_ready": True,
+            "accounting_ready": True,
+            "available_cash_usd": 1940.41,
+            "reference_status": "REFERENCE_MIGRATED",
+            "confirmation_source": "MIGRATED_REFERENCE",
+            "human_confirmed": False,
+        },
+    )
+    out = plan_m1_transition(ctx, include_settled_cash=True)
+    assert out["state"] != "BLOCKED_CASH"
+    assert out["settled_cash_selected_for_funding"] is True
+    assert out["settled_cash_available_usd"] == 1940.41

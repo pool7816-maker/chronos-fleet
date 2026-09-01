@@ -148,7 +148,7 @@ def build_server(service: ChronosToolService | None = None) -> MCPServer:
             "immediate_hard_cap_actions는 지속성·초과폭·위기 관문을 통과한 즉시 검토, "
             "watched_hard_cap_breaches는 신규매수 중지·자연 희석 관찰이다. 세 범주를 "
             "서로 바꾸거나 일부 구조 위반을 숨기지 않는다. BLOCKED_CASH이면 "
-            "cash_evidence.recovery의 한 번 재확인과 결제현금 제외 재계산 경로를 그대로 "
+            "cash_evidence.recovery의 CASH 원장 정정 또는 원장 현금 제외 재계산 경로를 그대로 "
             "안내한다. 일지 source_health가 TRUNCATED 또는 METADATA_ONLY여도 일지는 "
             "보조자료이며 이미 생성된 DecisionPacket·canonical plan을 폐기하지 않는다. "
             "사용자가 계산 계속 문구를 반복할 필요는 없고 journal_delivery의 현재 호출 "
@@ -327,7 +327,7 @@ def build_server(service: ChronosToolService | None = None) -> MCPServer:
         name="chronos_plan_m1_transition",
         description=(
             "M1 질문의 유일한 계산기다. 고정 판단 세션에서 전체 Hard Cap 우선순위, "
-            "정책 우선 재원 브리지, QQQM+위성 통합 비중, 결제현금 실제 사용액과 "
+            "정책 우선 재원 브리지, QQQM+위성 통합 비중, 사용 가능 원장 현금의 실제 사용액과 "
             "사후 현금을 계산한다. 재원 대안 비교 시 bridge_source_tickers를 함께 넣는다."
         ),
         annotations=READ_ONLY,

@@ -31,55 +31,78 @@ def _evaluate(**kwargs):
 
 def test_daily_price_snapshot_carries_cash_without_reentry():
     out = _evaluate(portfolio_date="2026-08-07")
-    assert out["status"] == "CARRIED_FORWARD"
+    assert out["status"] == "LEDGER_AUTHORITY"
     assert out["ready"] is True
+    assert out["settlement_ready"] is True
     assert out["age_business_days"] == 4
+    assert out["reference_status"] == "REFERENCE_MATCHED"
 
 
 def test_same_day_reconciliation_is_exact():
     out = _evaluate(portfolio_date="2026-08-03")
-    assert out["status"] == "EXACT"
+    assert out["status"] == "LEDGER_AUTHORITY"
+    assert out["available_cash_usd"] == 224.13
     assert out["settlement_ready"] is True
 
 
-def test_cash_event_after_observation_invalidates_even_on_same_date():
+def test_cash_event_after_reference_keeps_ledger_authority():
     out = _evaluate(latest_cash_event={
         "date": "2026-08-03", "created_at": "2026-08-03 10:00:01"})
-    assert out["status"] == "CASH_EVENT_AFTER_RECONCILIATION"
-    assert out["ready"] is False
+    assert out["status"] == "LEDGER_AUTHORITY"
+    assert out["ready"] is True
+    assert out["reference_status"] == "REFERENCE_BEFORE_LEDGER_EVENT"
 
 
-def test_ledger_mismatch_invalidates_carry_forward():
+def test_ledger_mismatch_demotes_only_the_old_reference():
     out = _evaluate(ledger_cash_usd=200.0)
-    assert out["status"] == "LEDGER_MISMATCH"
-    assert "+24.13" in out["reason"]
+    assert out["status"] == "LEDGER_AUTHORITY"
+    assert out["available_cash_usd"] == 200.0
+    assert out["reference_status"] == "REFERENCE_MISMATCH"
+    assert "+24.13" in out["reference_reason"]
 
 
 def test_fractional_share_rounding_within_five_cents_is_safe():
     out = _evaluate(ledger_cash_usd=224.09996071)
-    assert out["status"] == "CARRIED_FORWARD"
+    assert out["status"] == "LEDGER_AUTHORITY"
     assert out["ready"] is True
+    assert out["reference_status"] == "REFERENCE_MATCHED"
 
 
-def test_old_confirmation_keeps_accounting_but_not_execution_cash():
+def test_old_reference_does_not_expire_ledger_cash():
     out = _evaluate(portfolio_date="2026-08-11")
     assert out["age_business_days"] == 6
-    assert out["status"] == "SETTLEMENT_CONFIRMATION_STALE"
+    assert out["status"] == "LEDGER_AUTHORITY"
     assert out["accounting_ready"] is True
-    assert out["settlement_ready"] is False
-    assert out["ready"] is False
+    assert out["settlement_ready"] is True
+    assert out["ready"] is True
+    assert out["reference_status"] == "REFERENCE_OLD"
 
 
-def test_migrated_reference_never_proves_orderable_cash():
+def test_migrated_reference_is_audit_only_but_ledger_remains_usable():
     recon = _recon(date="2026-08-03")
     recon.update({
         "confirmation_source": "MIGRATED_REFERENCE",
         "human_confirmed": False,
     })
     out = _evaluate(reconciliation=recon, portfolio_date="2026-08-03")
-    assert out["status"] == "MIGRATED_REFERENCE"
+    assert out["status"] == "LEDGER_AUTHORITY"
     assert out["accounting_ready"] is True
+    assert out["settlement_ready"] is True
+    assert out["reference_status"] == "REFERENCE_MIGRATED"
+
+
+def test_invalid_ledger_fails_closed_even_with_valid_reference():
+    out = _evaluate(ledger_cash_usd=-1.0)
+    assert out["status"] == "INVALID_LEDGER"
+    assert out["ready"] is False
     assert out["settlement_ready"] is False
+
+
+def test_missing_reference_does_not_block_valid_ledger():
+    out = _evaluate(reconciliation={"found": False}, ledger_cash_usd=125.5)
+    assert out["status"] == "LEDGER_AUTHORITY"
+    assert out["available_cash_usd"] == 125.5
+    assert out["reference_status"] == "REFERENCE_MISSING"
 
 
 def test_weekend_does_not_age_cash_confirmation():

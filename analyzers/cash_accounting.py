@@ -1,4 +1,4 @@
-"""브로커 현금 대사 뒤 하류 정책 회계를 네트워크 없이 즉시 맞춘다."""
+"""CASH 원장 단일 권위로 하류 정책 회계를 네트워크 없이 즉시 맞춘다."""
 
 from __future__ import annotations
 
@@ -13,34 +13,14 @@ from analyzers.policy_adapter import (
 from analyzers.strategy_transition import build_structure_transition_plan
 from database import (
     db_session,
-    get_connection,
     load_authoritative_portfolio_snapshot,
     load_cash_ledger_evidence,
     load_latest_strategy_cash_reconciliation,
     load_latest_strategy_policy_snapshot,
     persist_strategy_shadow,
     satellite_theme_map,
-    kst_today,
 )
 from numeric_utils import finite_or_none
-
-
-def _latest_fx(as_of_date: str | None) -> float | None:
-    with get_connection() as con:
-        if as_of_date:
-            row = con.execute("""
-                SELECT value FROM market_indicators
-                WHERE keyword='USD/KRW' AND value IS NOT NULL AND date<=?
-                ORDER BY date DESC LIMIT 1
-            """, (as_of_date,)).fetchone()
-        else:
-            row = con.execute("""
-                SELECT value FROM market_indicators
-                WHERE keyword='USD/KRW' AND value IS NOT NULL AND date<=?
-                ORDER BY date DESC LIMIT 1
-            """, (kst_today().isoformat(),)).fetchone()
-    fx = finite_or_none(row[0]) if row else None
-    return float(fx) if fx is not None and fx > 0 else None
 
 
 def build_cash_accounting_for_market_values(
@@ -67,41 +47,30 @@ def build_cash_accounting_for_market_values(
         ledger_cash_usd=evidence.get("ledger_cash_usd"),
         latest_cash_event=evidence.get("latest_cash_event"),
     )
-    fx = _latest_fx(portfolio_date)
+    ledger_cash = finite_or_none(evidence.get("ledger_cash_usd"))
     cash_usd = (
-        float(reconciliation["cash_usd"])
-        if status.get("accounting_ready") else float(evidence.get("ledger_cash_usd") or 0.0)
+        float(ledger_cash)
+        if status.get("accounting_ready") and ledger_cash is not None else 0.0
     )
-    cash_krw = (
-        float(reconciliation.get("cash_krw") or 0.0)
-        if status.get("accounting_ready") else 0.0
-    )
+    # Phase 80: 과거 브로커 KRW 필드는 감사 참조다. 활성 회계는 사용자가 직접
+    # 확인한 USD CASH 원장 하나만 사용하므로 숨은 KRW 잔액을 분모에 더하지 않는다.
+    cash_krw = 0.0
     settled = (
-        float(reconciliation["settled_cash_available_usd"])
+        float(status["available_cash_usd"])
         if status.get("settlement_ready") else None
     )
-    if cash_krw > 0 and fx is None:
-        status = {
-            **status,
-            "ready": False,
-            "accounting_ready": False,
-            "settlement_ready": False,
-            "status": "BLOCKED_FX",
-            "label": "원화 환산 차단",
-            "reason": "KRW 현금이 있지만 같은 기준일 이하의 유효한 환율이 없습니다.",
-        }
     cash_equiv = cash_equiv_values(
         market_values,
         cash_usd=cash_usd,
         cash_krw=cash_krw,
-        usd_krw=fx,
+        usd_krw=None,
         settled_cash_available_usd=settled,
     )
     accounting = portfolio_weights_on_total(
         market_values,
         cash_usd=cash_usd,
         cash_krw=cash_krw,
-        usd_krw=fx,
+        usd_krw=None,
     )
     total = finite_or_none(accounting.get("total_value_usd"))
     cash_equiv_value = finite_or_none(cash_equiv.get("cash_equiv_value_usd"))
@@ -114,7 +83,6 @@ def build_cash_accounting_for_market_values(
         "evidence": evidence,
         "status": status,
         "market_values_usd": market_values,
-        "usd_krw": fx,
         "cash_equiv": cash_equiv,
         "accounting": accounting,
         "cash_equiv_weight_pct": cash_equiv_pct,
@@ -122,7 +90,7 @@ def build_cash_accounting_for_market_values(
 
 
 def build_live_cash_accounting_view() -> dict:
-    """현재 브로커·원장·권위 보유를 한 분모로 계산한 읽기 모델."""
+    """현재 CASH 원장과 권위 보유를 한 분모로 계산한 읽기 모델."""
     auth = load_authoritative_portfolio_snapshot()
     market_values = {
         str(row.get("ticker")).upper(): float(row["market_value_usd"])

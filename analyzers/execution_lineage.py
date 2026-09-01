@@ -301,4 +301,4 @@ def format_as_of_line(matrix: Mapping[str, Any] | None) -> str:
     cash = value.get("cash_reconciliation_date") or "—"
     policy = value.get("policy_as_of_date") or "—"
     return (f"판정 생성 {generated} · 시장가격 {market} · 포트폴리오 {portfolio} · "
-            f"현금 대사 {cash} · 정책 {policy}")
+            f"현금 원장 {cash} · 정책 {policy}")
