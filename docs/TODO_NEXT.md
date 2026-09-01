@@ -9,8 +9,8 @@
 > 동기화·수집 저하 표시·전 시스템 연결 및 거짓 성공 감사·인수인계 완전성 감사·
 > 독립 투자 운용 헌장 통합 감사·레짐 단일 확인 관찰·딥바이 고정 탄약 v2·전략 권한
 > 경계 감사·현재 정책 포트폴리오 투영·예약 수집 실경로 감사·투자 운용 헌장 운영
-> 정합 개정:
-> 2026-08-28
+> 정합 개정·CASH 원장 단일 권위:
+> 2026-09-01
 >
 > 상세 정본: `chronos_handover_v2026.08.02.md`
 > 신전략 방법론 정본: `docs/INVESTMENT_METHODOLOGY_ADAPTIVE_GROWTH_V2.md`
@@ -24,8 +24,8 @@
   동일 집중그룹 4%, QQQM+위성 통합 상태 밴드 사용
 - 전환 단계: `M1_POLICY_TRANSITION_LIVE`
 - 자동 주문: OFF — canonical 계산과 사용자 승인형 수동 전환만 허용
-- Layer 0 비활성·Layer 1 1점·Layer 2 비활성은 Green을 유지하되
-  `SINGLE_CONFIRMATION_WATCH`를 표시한다. 이는 거래나 밴드 변경 권한이 없다.
+- 현재 Layer 0은 1/4점이지만 비활성, Layer 1은 0/4점으로 비활성이라 Green을
+  유지하고 `SINGLE_CONFIRMATION_WATCH`도 비활성이다.
 - 딥바이 40/30/30은 승인된 `deep_buy_ammo_cycle`의 고정 분모·cycle/hash만 사용한다.
   스냅샷이 없으면 수량은 `NEEDS_AMMO_SNAPSHOT`으로 차단한다.
 - 전략 수치 수용 기준은 `UNSET`이다. M1은 계속하지만 `FULLY_LIVE`와 자동 주문은
@@ -67,16 +67,14 @@
   거래·현금·배당·기준점·대사는 공통 동기화 경로를 사용하고, 위성 분류와 비용·
   위험헌법은 정책 전환안만 즉시 갱신한다. 파생 실패는 `partial` 또는
   `BLOCKED_POLICY_ACCOUNTING`으로 노출하며 이전 수량을 재사용하지 않는다.
-- 2026-08-28 감사 스냅샷은 Green·데이터 실행 게이트 READY다. 09:03 수집에서
-  adaptive 정책 행이 있을 때의 지역 import shadow를 발견해 수정했고, 11:24 복구
-  수집과 11:36 실제 예약 수집은 포트폴리오 12/12·레짐·정책 단계, 누락 0·fallback
-  0으로 정상 종료했다. 예약 종료코드는 0, 최종 health는 OK 114 / WARN 3 / FAIL 0이다.
-  같은 날 실제 어드바이저 MCP도 도구 11개, 2026-08-28 동결 packet/session, 생산
-  `adaptive_growth_v2`, 데이터 품질 `ok`로 재검증했다. execution 일지가 축약되어도
-  `CONTINUE_WITH_DECISION_PACKET`으로 계산을 계속하므로 별도 사용자 문구는 필요 없다.
-  2026-09-01 Phase 80에서 CASH 원장 USD를 실제 사용 가능 USD와 포트폴리오 USD
-  현금의 단일 권위로 통합했다. 과거 브로커 묶음은 감사 참조일 뿐 현재 자금이나
-  주문가능액을 차단하지 않는다.
+- 2026-09-01 감사 스냅샷은 Green·데이터 실행 게이트 READY다. 15:00 예약 수집은
+  반환코드 0으로 완료됐고 새 Operational 로그가 시작·완료·반환코드를 기록했다.
+  16:25 수동 재수집도 run `324d5a35`, 누락 0·fallback 0·전체 단계 `ok`로 끝났으며
+  새 FRED 키로 전 원천을 실제 수집했다. 최종 health는 OK 107 / WARN 4 / FAIL 0이다.
+- Phase 80에서 CASH 원장 USD `$1,940.4113807`을 실제 사용 가능 USD와 포트폴리오
+  USD 현금의 단일 권위로 통합했다. 화면·정책·M1은 센트 표시 `$1,940.41`로 일치하고,
+  과거 브로커 USD·KRW 묶음은 감사 참조일 뿐 현재 자금이나 주문가능액을 차단하거나
+  활성 분모에 더하지 않는다.
 
 ## P0 — 다음 실제 입력
 
