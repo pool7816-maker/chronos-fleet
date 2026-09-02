@@ -921,8 +921,9 @@ def save_strategy_cash_reconciliation(
     입출금 성과 현금흐름으로 분류한다. 새 UI는 ``save_available_cash_balance``로
     USD 한 값을 두 USD 호환 필드에 동일하게 전달한다.
 
-    현금 외 보유수량·가격은 바뀌지 않으므로 최신 complete 스냅샷이 깨끗하면 같은
-    트랜잭션에서 기존 시장가로 비중만 다시 계산하고 revision을 전진시킨다.
+    현금 외 보유수량·가격은 바뀌지 않으므로 같은 날짜의 complete 스냅샷이 깨끗하면
+    원본 CASH·수동 묶음 커밋 뒤 별도 트랜잭션에서 기존 시장가로 비중만 다시 계산하고
+    revision을 전진시킨다. 재가중 실패는 원본 현금을 되돌리지 않고 결과에 구조화한다.
     """
     from config import CASH_RECONCILIATION_POLICY
 
@@ -959,12 +960,14 @@ def save_strategy_cash_reconciliation(
 
     result = {
         "saved": False,
+        "as_of_date": str(as_of_date),
         "ledger_before_usd": None,
         "ledger_after_usd": None,
         "ledger_adjustment_usd": 0.0,
         "adjustment_trade_id": None,
         "portfolio_reweighted": False,
         "portfolio_refresh_reason": None,
+        "portfolio_refresh_error": None,
     }
     with db_session(write=True) as con:
         latest_date_row = con.execute("""
@@ -985,6 +988,7 @@ def save_strategy_cash_reconciliation(
 
         delta = round(float(values["BROKER_CASH_USD"]) - ledger_before, 8)
         epsilon = float(CASH_RECONCILIATION_POLICY["ledger_adjustment_epsilon_usd"])
+        committed_cash_usd = ledger_before
         if abs(delta) >= epsilon:
             action = "BUY" if delta > 0 else "SELL"
             group_id = uuid.uuid4().hex
@@ -1011,6 +1015,7 @@ def save_strategy_cash_reconciliation(
             ))
             result["ledger_adjustment_usd"] = delta
             result["adjustment_trade_id"] = int(cur.lastrowid)
+            committed_cash_usd = round(ledger_before + delta, 8)
 
         con.executemany("""
             INSERT INTO manual_indicators(date, keyword, value, memo)
@@ -1034,39 +1039,67 @@ def save_strategy_cash_reconciliation(
             str(memo or ""),
         ))
 
-        reweight = _reweight_latest_snapshot_for_cash(
-            con,
-            cash_usd=float(values["BROKER_CASH_USD"]),
-            cash_krw=float(values["BROKER_CASH_KRW"]),
-            revision_before=revision_before,
-        )
+        result["ledger_after_usd"] = committed_cash_usd
+        result["saved"] = True
+        revision_after = get_trade_revision(con)
+
+    try:
+        with db_session(write=True) as con:
+            reweight = _reweight_latest_snapshot_for_cash(
+                con,
+                as_of_date=str(as_of_date),
+                cash_usd=committed_cash_usd,
+                cash_krw=float(values["BROKER_CASH_KRW"]),
+                revision_before=revision_before,
+                expected_revision_after=revision_after,
+            )
+    except Exception as exc:
+        try:
+            mark_portfolio_snapshot_dirty()
+        except Exception:
+            pass
+        result["portfolio_reweighted"] = False
+        result["portfolio_refresh_reason"] = "CASH_DENOMINATOR_REWEIGHT_FAILED"
+        result["portfolio_refresh_error"] = str(exc)
+    else:
         result["portfolio_reweighted"] = bool(reweight["updated"])
         result["portfolio_refresh_reason"] = reweight["reason"]
-        result["ledger_after_usd"] = float(values["BROKER_CASH_USD"])
-        result["saved"] = True
     return result
 
 
 def _reweight_latest_snapshot_for_cash(
     con,
     *,
+    as_of_date: str,
     cash_usd: float,
     cash_krw: float,
     revision_before: int,
+    expected_revision_after: int,
 ) -> dict:
-    """네트워크 없이 최신 complete 보유 비중의 현금 분모만 다시 계산한다."""
+    """네트워크 없이 같은 날짜 complete 보유 비중의 현금 분모만 다시 계산한다."""
     meta = con.execute("""
         SELECT date, dirty_since, source_revision
         FROM portfolio_snapshot_meta
-        WHERE published_at IS NOT NULL AND date <= ?
-        ORDER BY date DESC LIMIT 1
-    """, (kst_today().isoformat(),)).fetchone()
+        WHERE published_at IS NOT NULL AND date = ?
+        LIMIT 1
+    """, (str(as_of_date),)).fetchone()
     if not meta:
-        return {"updated": False, "reason": "NO_PUBLISHED_SNAPSHOT"}
+        mark_portfolio_snapshot_dirty(con=con)
+        return {"updated": False, "reason": "NO_SAME_DAY_PUBLISHED_SNAPSHOT"}
     snapshot_date, dirty_since, source_revision = meta
     if dirty_since is not None:
         return {"updated": False, "reason": "SNAPSHOT_ALREADY_DIRTY"}
-    if source_revision is not None and int(source_revision) != int(revision_before):
+    if source_revision is None:
+        mark_portfolio_snapshot_dirty(con=con)
+        return {"updated": False, "reason": "SNAPSHOT_REVISION_UNVERIFIED"}
+    current_revision = get_trade_revision(con)
+    if int(source_revision) == int(current_revision):
+        return {"updated": True, "reason": "PORTFOLIO_ALREADY_CURRENT"}
+    if int(current_revision) != int(expected_revision_after):
+        mark_portfolio_snapshot_dirty(con=con)
+        return {"updated": False, "reason": "TRADE_REVISION_CHANGED"}
+    if int(source_revision) != int(revision_before):
+        mark_portfolio_snapshot_dirty(con=con)
         return {"updated": False, "reason": "SNAPSHOT_REVISION_ALREADY_STALE"}
 
     rows = con.execute("""
@@ -1130,12 +1163,10 @@ def _reweight_latest_snapshot_for_cash(
         if holding_update.rowcount != 1:
             raise RuntimeError(
                 "portfolio holdings cash reweight did not update exactly one row")
-    current_revision = get_trade_revision(con)
-    if source_revision is not None:
-        con.execute(
-            "UPDATE portfolio_snapshot_meta SET source_revision=? WHERE date=?",
-            (current_revision, snapshot_date),
-        )
+    con.execute(
+        "UPDATE portfolio_snapshot_meta SET source_revision=? WHERE date=?",
+        (current_revision, snapshot_date),
+    )
     return {"updated": True, "reason": "CASH_DENOMINATOR_REWEIGHTED"}
 
 

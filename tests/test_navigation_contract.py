@@ -10,7 +10,7 @@ def test_navigation_has_required_order_and_titles():
     labels = [
         "현재 전황", "전략·전술", "포트폴리오", "AI 상담",
         "거래·현금 기록", "입력·대사 센터", "투자 일지·리뷰",
-        "시장·전략 이력", "AI 정밀 분석", "백테스트 연구실", "성과·벤치마크",
+        "시장·전략 이력", "AI 정밀 분석", "성과·벤치마크",
         "시스템 상태·복구",
     ]
     actual = [
@@ -31,8 +31,10 @@ def test_navigation_registry_excludes_archived_pages_and_app_uses_registry():
     }
     assert "pages/01_dashboard.py" not in files
     assert "pages/05_comparison.py" not in files
+    assert "pages/06_backtest.py" not in files
     app_text = (ROOT / "app.py").read_text(encoding="utf-8")
     assert "from config import APP_NAVIGATION" in app_text
+    assert "pages/06_backtest.py" not in app_text
 
 
 def test_subpages_do_not_call_set_page_config():

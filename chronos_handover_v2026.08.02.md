@@ -3,9 +3,9 @@
 > 고정 배포 파일명: `chronos_handover_v2026.08.02.md` — 코드·동기화 경로의 호환성을
 > 위해 이름은 유지하고 제목과 본문을 현재 정본으로 갱신한다.
 >
-> 전면 재작성일: 2026-08-02 KST · 전체 정합 감사: 2026-09-01 KST
+> 전면 재작성일: 2026-08-02 KST · 전체 정합 감사: 2026-09-02 KST
 >
-> 코드 기준: Phase 80 CASH 원장 단일 현금 권위 개정까지 반영
+> 코드 기준: Phase 81 현금 런타임 안전·백테스트 격리까지 반영
 >
 > 운영 데이터 기준: 2026-09-01 공용 DB·FRED·예약 작업·현금 권위 감사
 >
@@ -13,7 +13,7 @@
 
 이 문서는 이전 인수인계서에 새 기록을 덧붙인 개정판이 아니다. 2026-07-19판
 5,689줄 전체의 제목·본문·코드 덤프·완료 기록을 다시 분류하고, 현재 코드와
-공용 DB 및 Phase 31~80 설계·감사를 대조해 새 전략 중심으로 다시 쓴 문서다.
+공용 DB 및 Phase 31~81 설계·감사를 대조해 새 전략 중심으로 다시 쓴 문서다.
 
 과거 세부 이력은 Git과 `docs/PHASE*.md`에 보존한다. 이 문서에는 지금도 유효한
 계약, 현재와 목적지의 차이, 안전하게 목적지로 이동하는 방법만 남긴다.
@@ -116,6 +116,12 @@
   사용 가능·포트폴리오 USD의 단일 권위로 통합하고, 활성 편집을 한 금액·한 화면으로
   줄였다. 자동 주문은 계속 OFF이며 실제 주문은 재원 선택·canonical plan·사용자
   승인을 그대로 요구한다.
+- Phase 81에서 현금 커밋 뒤 삭제된 `as_of` 변수를 참조해 UI만 실패하던 경로를
+  수정했다. CASH 원본 커밋과 같은 날짜 스냅샷 재가중을 분리하고 DB가 반환한 실제
+  저장일을 공통 mutation 서비스가 사용한다. 날짜·revision 불일치나 파생 실패는
+  원장을 보존한 채 전체 재발행 또는 `partial`로 표시한다. 자본 이중계상·시가평가 누락·고정 탄약
+  위반과 현금 제거가 확인된 백테스트 연구실은 활성 메뉴에서 격리했다. 생산 딥바이
+  40/30/30과 canonical plan, 전략·밴드·자동 주문 OFF는 변경하지 않았다.
 - Phase 56에서 같은 QLD 매도의 CTA·QQQM 목적지를 동일 동결 입력으로 동시에
   계산하고 하나의 comparison plan/hash로 봉인한다. 대안별 수량·비용·잔여현금·
   정렬과 로컬 차이만 비교하며 한쪽이 stale이면 전부 보류한다. 모든 주문형 MCP
@@ -834,9 +840,11 @@ venv\Scripts\python.exe -X utf8 health_check.py
 7. 투자 일지·리뷰
 8. 시장·전략 이력
 9. AI 정밀 분석
-10. 백테스트 연구실
-11. 성과·벤치마크
-12. 시스템 상태·복구
+10. 성과·벤치마크
+11. 시스템 상태·복구
+
+백테스트 연구실은 Phase 81에서 회계·시가평가 위반과 체결 불변조건 미검증이 확인돼
+`APP_NAVIGATION`에서 격리했다. `/backtest` 직접 주소도 활성 화면을 열지 않는다.
 
 ### 11.2 화면별 책임
 
@@ -1010,8 +1018,8 @@ git diff --check
 UI 변경은 핵심 페이지 실제 DB 렌더와 페이지 로드 무쓰기·무네트워크 계약도
 확인한다.
 
-현재 Phase 80 현금 단일 권위 감사 기준 Python **292개 compile**과 비-live 회귀
-**1,333 passed / 17 deselected** 및 `git diff --check`를 통과했다. 통합 방법론의
+현재 Phase 81 런타임 안전 감사 기준 Python **294개 compile**과 비-live 회귀
+**1,350 passed / 17 deselected** 및 `git diff --check`를 통과했다. 통합 방법론의
 해시·정책 상수·자동 임계표·인수인계 연결도 회귀검사로 봉인했다. 과거 Phase별
 수치는 아래 이력 재현용이며 현재 검증 기준선으로 사용하지 않는다.
 
@@ -1336,6 +1344,7 @@ Claude Code 설치·구독 로그인이 준비됐을 때의 선택 adapter이며
 | 입력은 저장됐지만 파생 화면이 예전 상태 | 공통 mutation sync와 즉시 원장 재생, 원본/파생 성공 분리 | `partial` 또는 `BLOCKED_POLICY_ACCOUNTING`이면 이전 수량 재사용 금지 |
 | 긴 첫 문맥을 DB 장애로 오해 | `TRANSPORT_COMPACT`·`SESSION_BOOTSTRAP`·`CHRONOS_OUTPUT_LIMIT` 분리 | 같은 session ID로 목적별 계산을 계속하고 질문 반복 금지 |
 | 격리 터미널에서 Drive DB 자동 탐색 실패 | 정확한 `CHRONOS_DB_PATH` 명시 후 재검사 | 명시 경로도 없으면 로컬 폴백 없이 Drive 연결 복구 |
+| 검증되지 않은 백테스트가 거짓 수익·전략 비교 표시 | 활성 메뉴 격리, 잘못된 딥바이 계산 제거, 행동 회귀 | 자본 보존·현금·no-lookahead·cycle 검증 전 재등록 금지 |
 
 ---
 
@@ -1557,6 +1566,12 @@ Claude Code 설치·구독 로그인이 준비됐을 때의 선택 adapter이며
   권위로 통합했다. 과거 브로커 묶음은 감사 참조로 내리고, 활성 편집을 한 금액·
   한 화면으로 줄였으며 수집과 실시간 화면의 현금 계산을 공통 빌더로 통합했다.
   상세는 `docs/PHASE80_CASH_LEDGER_SINGLE_AUTHORITY.md`다.
+- Phase 81: 현금 저장 결과에 실제 `as_of_date`를 봉인하고 공통 서비스가 같은 날짜로
+  포트폴리오·정책 파생값을 갱신하게 해 커밋 후 UI `NameError`와 미보고 부분 성공을
+  제거했다. 완전 성공·파생 부분 실패를 실제 버튼 클릭 회귀로 검증한다. 자본
+  이중계상·시가평가 누락·남은 현금 기준 40/30/30·현금 제거가 확인된 백테스트는
+  잘못된 딥바이 인라인 계산을 삭제하고 `APP_NAVIGATION`에서 제외했다. 상세는
+  `docs/PHASE81_RUNTIME_SAFETY_AND_BACKTEST_QUARANTINE.md`다.
 
 ### 19.2 기반 안전 계열
 
@@ -1584,6 +1599,7 @@ Claude Code 설치·구독 로그인이 준비됐을 때의 선택 adapter이며
 - `docs/PHASE66_DYNAMIC_POLICY_WIRING_AUDIT.md`
 - `docs/PHASE67_CASH_RECONCILIATION_EXECUTION_BOUNDARY.md`
 - `docs/PHASE80_CASH_LEDGER_SINGLE_AUTHORITY.md`
+- `docs/PHASE81_RUNTIME_SAFETY_AND_BACKTEST_QUARANTINE.md`
 - `docs/PHASE38_ADAPTIVE_GROWTH_MIGRATION.md`
 - `docs/PHASE39_PRODUCTION_SAFETY_M0_HARDENING.md`
 - `docs/PHASE40_ADAPTIVE_TRANSITION_CONTROL.md`
@@ -1614,7 +1630,7 @@ Claude Code 설치·구독 로그인이 준비됐을 때의 선택 adapter이며
 - `docs/PHASE74_TRADE_PORTFOLIO_IMMEDIATE_SYNC.md`
 - `docs/PHASE75_SYSTEM_CONNECTION_AUDIT.md`
 - `docs/PHASE76_HANDOVER_COMPLETENESS_AUDIT.md`
-- `docs/HISTORY_INDEX.md` — 초기 기반부터 Phase 76까지 채택·기각·철회 색인
+- `docs/HISTORY_INDEX.md` — 초기 기반부터 Phase 81까지 채택·기각·철회 색인
 - `docs/archive/HANDOVER_LEGACY_MANIFEST_v2026.07.19.md` — 구 전문 Git 복구 봉인
 
 ### 19.4 재개 체크리스트

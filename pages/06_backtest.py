@@ -4,14 +4,12 @@
 # 크로노스 함대 — 백테스트
 #
 # Tab 1: 전략 백테스트    — 비중 슬라이더 + 성과지표
-# Tab 2: 딥바이 룰 시뮬   — MDD 트리거·트랜치 비교
-# Tab 3: 백테스트 결론    — 2026.04 결론 읽기 전용
+# Tab 2: 백테스트 결론    — 2026.04 결론 읽기 전용
 #
-# 사용법:
-#   streamlit run app.py 후 사이드바에서 접근
+# 검증 대기 격리:
+#   APP_NAVIGATION에 등록하지 않는다. 순수 엔진 불변조건 검증 뒤에만 재등록한다.
 # ══════════════════════════════════════════════════════════════════════
 
-import sqlite3
 import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
@@ -19,15 +17,13 @@ import streamlit as st
 import yfinance as yf
 from datetime import date, timedelta
 
-from database import get_connection
 from strategy_registry import benchmark_specs, production_weight_map_pct
 from config import ADAPTIVE_GROWTH_POLICY, LEGACY_STRATEGY_POLICY, PORTFOLIO_TICKERS
 
 st.title("🧪 백테스트 연구실")
 
-tab1, tab2, tab3 = st.tabs([
+tab_strategy, tab_conclusion = st.tabs([
     "📊 전략 백테스트",
-    "🎯 딥바이 룰 시뮬",
     "📋 백테스트 결론",
 ])
 
@@ -200,7 +196,7 @@ def _run_backtest(weights: dict, prices: pd.DataFrame,
 # Tab 1: 전략 백테스트
 # ══════════════════════════════════════════════
 
-with tab1:
+with tab_strategy:
     st.subheader("📊 전략 백테스트")
     st.caption("비중을 조정하며 포트폴리오 성과를 시뮬레이션합니다.")
 
@@ -459,201 +455,10 @@ with tab1:
 
 
 # ══════════════════════════════════════════════
-# Tab 2: 딥바이 룰 시뮬레이션
+# Tab 2: 백테스트 결론 (읽기 전용)
 # ══════════════════════════════════════════════
 
-with tab2:
-    st.subheader("🎯 딥바이 룰 시뮬레이션")
-    st.caption("QQQ MDD 트리거 레벨과 트랜치 구성을 바꿔가며 최적 딥바이 룰을 비교합니다.")
-
-    col_sim, col_sim_res = st.columns([1, 2])
-
-    with col_sim:
-        st.markdown("**⚙️ 시뮬레이션 설정**")
-
-        sim_start = st.date_input(
-            "시작일",
-            value=date(2014, 1, 1),
-            key="bt2_start"
-        )
-
-        st.markdown("**MDD 트리거 레벨**")
-        trig1 = st.slider("1단계 트리거 (%)", -30, -5, -10, step=1, key="bt2_t1")
-        trig2 = st.slider("2단계 트리거 (%)", -50, -15, -20, step=1, key="bt2_t2")
-        trig3 = st.slider("3단계 트리거 (%)", -70, -25, -30, step=1, key="bt2_t3")
-
-        st.markdown("**투입 비율 (각 단계)**")
-        alloc1 = st.slider("1단계 투입 %", 10, 60, 40, step=10, key="bt2_a1")
-        alloc2 = st.slider("2단계 투입 %", 10, 60, 30, step=10, key="bt2_a2")
-        alloc3 = st.slider("3단계 투입 %", 10, 60, 30, step=10, key="bt2_a3")
-
-        st.caption(f"합계: {alloc1+alloc2+alloc3}% (100%가 이상적)")
-
-        st.markdown("**SMA 안착 확인 방식**")
-        sma_confirm = st.selectbox(
-            "격발 조건",
-            ["sma20_3d", "sma20_1d", "sma60_1d", "즉시"],
-            format_func=lambda x: {
-                "sma20_3d": "20일선 3일 안착",
-                "sma20_1d": "20일선 1일 돌파",
-                "sma60_1d": "60일선 1일 돌파",
-                "즉시":     "즉시 투입",
-            }.get(x, x),
-            key="bt2_sma"
-        )
-
-        run_sim = st.button("▶️ 시뮬레이션 실행", key="bt2_run")
-
-    with col_sim_res:
-        if run_sim:
-            with st.spinner("QQQ 데이터 다운로드 중..."):
-                qqq_prices = _load_price_data(
-                    ["QQQ"], sim_start.isoformat(), date.today().isoformat()
-                )
-
-            if qqq_prices.empty:
-                st.error("QQQ 데이터 로드 실패")
-            else:
-                qqq = qqq_prices["QQQ"].dropna()
-
-                # ── 이벤트 드리븐 딥바이 시뮬 ──────
-                cash    = 10_000_000   # 초기 현금 1천만
-                qqq_val = 0.0          # QQQ 보유 가치
-                cash_reserve = cash * 0.3   # 딥바이 실탄 30% 예약
-
-                tranche_pcts = [alloc1/100, alloc2/100, alloc3/100]
-                triggers     = [trig1/100, trig2/100, trig3/100]
-
-                portfolio_values = []
-                buy_points       = []
-                fired_stages     = set()
-                sma_confirm_days = 0
-
-                for i, (dt, price) in enumerate(qqq.items()):
-                    if i < 252:
-                        portfolio_values.append(cash + qqq_val)
-                        continue
-
-                    # 52주 고점 대비 MDD
-                    peak = float(qqq.iloc[i-252:i].max())
-                    mdd  = (price - peak) / peak if peak > 0 else 0
-
-                    # SMA 계산
-                    sma20 = float(qqq.iloc[i-20:i].mean())
-                    sma60 = float(qqq.iloc[i-60:i].mean()) if i >= 60 else sma20
-                    above_sma20 = price > sma20
-                    above_sma60 = price > sma60
-
-                    # 격발 조건 확인
-                    if above_sma20:
-                        sma_confirm_days += 1
-                    else:
-                        sma_confirm_days = 0
-
-                    # 단계별 매수 조건
-                    for stage_idx, (trig, alloc) in enumerate(zip(triggers, tranche_pcts)):
-                        if stage_idx in fired_stages:
-                            continue
-                        if mdd <= trig:
-                            # 격발 조건 체크
-                            fire = False
-                            if sma_confirm == "즉시":
-                                fire = True
-                            elif sma_confirm == "sma20_1d":
-                                fire = above_sma20
-                            elif sma_confirm == "sma20_3d":
-                                fire = sma_confirm_days >= 3
-                            elif sma_confirm == "sma60_1d":
-                                fire = above_sma60
-
-                            if fire and cash_reserve > 0:
-                                invest = cash_reserve * alloc
-                                shares = invest / price
-                                qqq_val += shares * price
-                                cash_reserve -= invest
-                                fired_stages.add(stage_idx)
-                                buy_points.append((dt, price))
-
-                    # MDD 회복 시 fired_stages 리셋 (10% 이상 회복)
-                    if mdd > triggers[0] * 0.5 and fired_stages:
-                        fired_stages = set()
-
-                    # 포트폴리오 가치 (QQQ 현재가로 평가)
-                    total = cash + cash_reserve + qqq_val
-                    portfolio_values.append(total)
-
-                # ── 결과 시각화 ──────────────────────
-                port_series = pd.Series(
-                    portfolio_values,
-                    index=qqq.index[:len(portfolio_values)]
-                )
-
-                # 단순 홀드 비교
-                hold_val = 10_000_000 * (qqq / float(qqq.iloc[252]))
-                hold_series = hold_val.iloc[252:]
-
-                fig_sim = go.Figure()
-                fig_sim.add_trace(go.Scatter(
-                    x=port_series.index,
-                    y=port_series.values / 10_000_000,
-                    name="딥바이 전략",
-                    line=dict(color="#e74c3c", width=2),
-                ))
-                fig_sim.add_trace(go.Scatter(
-                    x=hold_series.index,
-                    y=hold_series.values / 10_000_000,
-                    name="QQQ 단순 홀드",
-                    line=dict(color="#3498db", width=1.5, dash="dash"),
-                ))
-
-                # 매수 포인트 표시
-                if buy_points:
-                    buy_dates = [b[0] for b in buy_points]
-                    buy_prices = [b[1] for b in buy_points]
-                    fig_sim.add_trace(go.Scatter(
-                        x=buy_dates, y=[p/float(qqq.iloc[252]) for p in buy_prices],
-                        mode="markers",
-                        name="딥바이 매수",
-                        marker=dict(color="#27ae60", size=10, symbol="triangle-up"),
-                    ))
-
-                fig_sim.update_layout(
-                    title=f"딥바이 룰 시뮬 — 트리거: {trig1}%/{trig2}%/{trig3}%",
-                    height=350,
-                    margin=dict(l=40, r=20, t=40, b=20),
-                    plot_bgcolor="rgba(0,0,0,0)",
-                    paper_bgcolor="rgba(0,0,0,0)",
-                    yaxis=dict(gridcolor="#f0f0f0", tickformat=".2f"),
-                    xaxis=dict(gridcolor="#f0f0f0"),
-                    hovermode="x unified",
-                )
-                st.plotly_chart(fig_sim, width='stretch')
-
-                # 성과 요약
-                final_port = port_series.iloc[-1]
-                final_hold = hold_series.iloc[-1]
-                st.markdown(f"""
-                | 항목 | 딥바이 전략 | QQQ 홀드 |
-                |------|------------|---------|
-                | 최종 가치 | {final_port/10000:,.0f}만원 | {final_hold/10000:,.0f}만원 |
-                | 총 수익률 | {(final_port/10_000_000-1)*100:.1f}% | {(final_hold/10_000_000-1)*100:.1f}% |
-                | 매수 횟수 | {len(buy_points)}회 | — |
-                """)
-        else:
-            st.info("👈 왼쪽에서 파라미터를 설정하고 **시뮬레이션 실행** 버튼을 눌러주세요.")
-            st.markdown("""
-            **시뮬레이션 방식:**
-            - 초기 자본 1천만원 중 70%는 포트폴리오, 30%는 딥바이 실탄
-            - MDD 트리거 도달 + 격발 조건 충족 시 실탄의 N% 투입
-            - QQQ 단순 홀드 대비 성과 비교
-            """)
-
-
-# ══════════════════════════════════════════════
-# Tab 3: 백테스트 결론 (읽기 전용)
-# ══════════════════════════════════════════════
-
-with tab3:
+with tab_conclusion:
     st.subheader("📋 2026년 4월 백테스트 결론")
     st.caption("627개 조합, QQQ 20년 데이터 기반 — 읽기 전용 참고 문서")
 

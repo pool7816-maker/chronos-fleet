@@ -11,6 +11,7 @@ from typing import Mapping
 
 from analyzers.cash_accounting import refresh_latest_strategy_portfolio_policy
 from analyzers.portfolio_state import refresh_portfolio_after_ledger_change
+from database import save_available_cash_balance
 
 
 def synchronize_policy_dependents() -> dict:
@@ -83,4 +84,69 @@ def synchronize_portfolio_dependents(
         "portfolio": portfolio,
         "policy": policy,
         "reason": "PORTFOLIO_AND_POLICY_REFRESHED",
+    }
+
+
+def save_available_cash_balance_and_sync(
+    *,
+    available_cash_usd: float,
+    adjustment_type: str = "RECONCILIATION",
+    memo: str = "사용 가능 현금 직접 확인",
+) -> dict:
+    """사용 가능 현금을 저장하고 같은 저장일의 파생값을 즉시 갱신한다.
+
+    CASH 원장은 원본 권위이므로 파생 갱신 실패 때 되돌리지 않는다. 대신 저장
+    성공과 파생 ``partial``을 한 결과로 반환해 UI가 미보고 부분 성공을 만들지
+    않게 한다.
+    """
+    save_result = save_available_cash_balance(
+        available_cash_usd=available_cash_usd,
+        adjustment_type=adjustment_type,
+        memo=memo,
+    )
+    if not save_result.get("saved"):
+        raise RuntimeError("available cash save did not confirm commit")
+
+    as_of_date = str(save_result.get("as_of_date") or "").strip() or None
+    if as_of_date is None:
+        sync_result = {
+            "status": "partial",
+            "portfolio": {"status": "unknown", "network_used": False},
+            "policy": {
+                "updated": False,
+                "reason": "DEPENDENT_SYNC_BLOCKED_MISSING_AS_OF_DATE",
+            },
+            "reason": "DEPENDENT_SYNC_BLOCKED_MISSING_AS_OF_DATE",
+        }
+    else:
+        try:
+            sync_result = synchronize_portfolio_dependents(
+                as_of_date,
+                portfolio_already_current=bool(
+                    save_result.get("portfolio_reweighted")),
+                portfolio_source=str(
+                    save_result.get("portfolio_refresh_reason")
+                    or "available_cash_balance"),
+            )
+        except Exception as exc:
+            sync_result = {
+                "status": "partial",
+                "portfolio": {"status": "unknown", "network_used": False},
+                "policy": {"updated": False, "reason": "DEPENDENT_SYNC_EXCEPTION"},
+                "reason": "DEPENDENT_SYNC_EXCEPTION",
+                "error": str(exc),
+            }
+
+    status = "complete" if sync_result.get("status") == "complete" else "partial"
+    return {
+        "status": status,
+        "saved": True,
+        "as_of_date": as_of_date,
+        "save_result": save_result,
+        "sync_result": sync_result,
+        "reason": str(
+            sync_result.get("reason")
+            or ("PORTFOLIO_AND_POLICY_REFRESHED" if status == "complete"
+                else "DEPENDENT_SYNC_INCOMPLETE")
+        ),
     }

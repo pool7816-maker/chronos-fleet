@@ -35,6 +35,7 @@ def test_history_index_preserves_foundation_withdrawal_and_current_endpoint():
     assert "철회" in history
     assert "Phase 44" in history
     assert "Phase 76" in history
+    assert "Phase 81" in history
     assert "HANDOVER_LEGACY_MANIFEST_v2026.07.19.md" in history
 
 
@@ -52,7 +53,7 @@ def test_legacy_manifest_seals_exact_git_identity():
     assert "비정본" in manifest
 
 
-def test_developer_context_tracks_the_current_twelve_page_navigation():
+def test_developer_context_tracks_the_current_eleven_page_navigation():
     context = _read("CLAUDE.md")
     titles = [
         page["title"]
@@ -60,9 +61,16 @@ def test_developer_context_tracks_the_current_twelve_page_navigation():
         for page in group["pages"]
     ]
 
-    assert len(titles) == 12
-    for title in titles:
-        assert title in context
+    assert len(titles) == 11
+    page_section = context.split("## 페이지 구조 (사이드바 순서)", 1)[1].split(
+        "\n## ", 1)[0]
+    listed_titles = [
+        line.split(". ", 1)[1]
+        for line in page_section.splitlines()
+        if line and line[0].isdigit() and ". " in line
+    ]
+    assert listed_titles == titles
+    assert "백테스트 연구실" not in page_section
     assert "한 줄 등록이 전부" not in context
     assert "M1_POLICY_TRANSITION_LIVE / adaptive_transition_live / orders OFF" in context
 
@@ -108,6 +116,7 @@ def test_handover_records_current_policy_schema_and_mutation_boundary():
         "Phase 75",
         "Phase 76",
         "Phase 80",
+        "Phase 81",
     ):
         assert token in handover
     assert "## 15. 2026-08-02 실제 스냅샷" not in handover

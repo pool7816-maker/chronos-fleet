@@ -5,9 +5,9 @@ from __future__ import annotations
 import streamlit as st
 
 from analyzers.cash_accounting import build_live_cash_accounting_view
-from analyzers.mutation_sync import synchronize_portfolio_dependents
+from analyzers.mutation_sync import save_available_cash_balance_and_sync
 from config import CASH_RECONCILIATION_POLICY
-from database import kst_today, save_available_cash_balance
+from database import kst_today
 
 
 def load_cash_reconciliation_view() -> dict:
@@ -144,21 +144,15 @@ def render_cash_reconciliation_panel(
             "💾 사용 가능 현금 확정", key=f"{key_prefix}_save_available_cash")
         if submitted:
             try:
-                save_result = save_available_cash_balance(
+                mutation = save_available_cash_balance_and_sync(
                     available_cash_usd=available_cash,
                     adjustment_type=adjustment_type,
                 )
             except Exception as exc:
                 st.error(f"사용 가능 현금 저장 실패 — 기존 원장은 보존됩니다: {exc}")
             else:
-                sync = synchronize_portfolio_dependents(
-                    as_of.isoformat(),
-                    portfolio_already_current=bool(
-                        save_result.get("portfolio_reweighted")),
-                    portfolio_source=str(
-                        save_result.get("portfolio_refresh_reason")
-                        or "available_cash_balance"),
-                )
+                save_result = mutation["save_result"]
+                sync = mutation["sync_result"]
                 st.cache_data.clear()
                 saved_delta = float(save_result.get("ledger_adjustment_usd") or 0.0)
                 if abs(saved_delta) >= float(

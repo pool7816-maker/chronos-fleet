@@ -9,8 +9,8 @@
 > 동기화·수집 저하 표시·전 시스템 연결 및 거짓 성공 감사·인수인계 완전성 감사·
 > 독립 투자 운용 헌장 통합 감사·레짐 단일 확인 관찰·딥바이 고정 탄약 v2·전략 권한
 > 경계 감사·현재 정책 포트폴리오 투영·예약 수집 실경로 감사·투자 운용 헌장 운영
-> 정합 개정·CASH 원장 단일 권위:
-> 2026-09-01
+> 정합 개정·CASH 원장 단일 권위·현금 저장 런타임 안전·백테스트 격리:
+> 2026-09-02
 >
 > 상세 정본: `chronos_handover_v2026.08.02.md`
 > 신전략 방법론 정본: `docs/INVESTMENT_METHODOLOGY_ADAPTIVE_GROWTH_V2.md`
@@ -75,6 +75,13 @@
   USD 현금의 단일 권위로 통합했다. 화면·정책·M1은 센트 표시 `$1,940.41`로 일치하고,
   과거 브로커 USD·KRW 묶음은 감사 참조일 뿐 현재 자금이나 주문가능액을 차단하거나
   활성 분모에 더하지 않는다.
+- Phase 81에서 현금 저장 뒤 삭제된 `as_of` 변수를 참조하던 커밋 후 UI 오류를
+  제거했다. CASH 원본 커밋과 같은 날짜 스냅샷 재가중을 분리하고 DB가 반환한 실제
+  저장일로 공통 서비스가 파생값을 갱신한다. 날짜·revision 불일치나 파생 실패는
+  원장을 보존한 채 전체 재발행 또는 `partial`로 처리한다.
+- 백테스트 연구실은 현금 이중계상·시가평가 누락·고정 탄약 위반과 기본 비중 90%·
+  현금 제거가 확인돼 활성 11개 화면에서 제외했다. 생산 딥바이와 canonical plan은
+  정상이며, 순수 백테스트 엔진의 자본 보존·no-lookahead 회귀 전에는 복구하지 않는다.
 
 ## P0 — 다음 실제 입력
 
@@ -381,6 +388,7 @@ DecisionPacket은 같은 판정과 연구 목표를 읽는다.
 | Phase 78 | Green 단일 확인 관찰, v2 고정 탄약 cycle/hash·보충 탄약 분리, v1/구전술 보관 권한, 위성 포함 나스닥 정책 프록시, FULLY_LIVE 수치 수용 관문 | `docs/PHASE78_STRATEGY_AUTHORITY_AMMO_AUDIT.md` |
 | Phase 79 | 독립 투자 운용 헌장의 현재 정책·Hard Cap·현금·MAIN1 의미, v2 Green 위험노출 목표, adaptive 정책 행이 있는 수집 실경로를 재감사·교정 | `docs/PHASE79_INVESTMENT_METHODOLOGY_OPERATIONAL_ALIGNMENT.md` |
 | Phase 80 | CASH 원장 USD를 실제 사용 가능·포트폴리오 현금의 단일 권위로 통합하고 한 금액·한 편집 경로로 단순화 | `docs/PHASE80_CASH_LEDGER_SINGLE_AUTHORITY.md` |
+| Phase 81 | 현금 커밋 후 UI 실패를 저장·동기화 서비스와 버튼 회귀로 수정하고 검증되지 않은 백테스트를 활성 메뉴에서 격리 | `docs/PHASE81_RUNTIME_SAFETY_AND_BACKTEST_QUARANTINE.md` |
 
 과거 Phase 1~13의 흐름은 `docs/HISTORY_INDEX.md`에서 먼저 찾고, 정확한 구 문장이
 필요할 때만 `docs/archive/HANDOVER_LEGACY_MANIFEST_v2026.07.19.md`가 봉인한 Git

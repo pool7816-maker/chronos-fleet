@@ -1164,8 +1164,9 @@ CRISIS_ALPHA = {
 # ──────────────────────────────────────────────
 
 # 현재 앱 메뉴의 단일 진실. ``app.py``는 이 레지스트리만 렌더링한다.
-# 예전 ``01_dashboard.py``·``05_comparison.py``는 회귀 감사용 보관 코드이며
-# 현재 운용 메뉴나 제3의 네비게이션 설정에 다시 연결하지 않는다.
+# 예전 ``01_dashboard.py``·``05_comparison.py``와 검증 대기 중인
+# ``06_backtest.py``는 회귀 감사용 보관 코드이며 현재 운용 메뉴나 제3의
+# 네비게이션 설정에 다시 연결하지 않는다.
 APP_NAVIGATION = (
     {
         "section": "오늘의 운용",
@@ -1197,8 +1198,6 @@ APP_NAVIGATION = (
              "file": "pages/03_history.py"},
             {"id": "ai_analysis", "title": "AI 정밀 분석", "icon": "🔬",
              "file": "pages/07_ai_analysis.py"},
-            {"id": "backtest", "title": "백테스트 연구실", "icon": "🧪",
-             "file": "pages/06_backtest.py"},
             {"id": "performance", "title": "성과·벤치마크", "icon": "📊",
              "file": "pages/05_performance.py"},
         ),

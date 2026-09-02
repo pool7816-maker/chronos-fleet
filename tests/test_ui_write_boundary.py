@@ -159,7 +159,9 @@ def test_cash_input_has_one_amount_and_one_edit_route():
     assert '"USD 현금"' not in panel
     assert '"결제완료·주문가능 USD"' not in panel
     assert "date_input(" not in panel
-    assert "save_available_cash_balance(" in panel
+    assert "save_available_cash_balance_and_sync(" in panel
+    assert "save_available_cash_balance(" not in panel
+    assert "synchronize_portfolio_dependents(" not in panel
     assert trades.count("render_cash_reconciliation_panel(") == 1
     assert "render_cash_reconciliation_panel(" not in manual
     assert "사용 가능·포트폴리오 USD" in portfolio

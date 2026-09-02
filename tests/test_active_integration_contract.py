@@ -16,7 +16,8 @@ def test_active_ledger_mutations_refresh_portfolio_and_policy_dependents():
 
     assert "synchronize_portfolio_dependents(" in trades
     assert "save_dividend(" in trades
-    assert "synchronize_portfolio_dependents(" in cash_panel
+    assert "save_available_cash_balance_and_sync(" in cash_panel
+    assert "synchronize_portfolio_dependents(" not in cash_panel
     assert "synchronize_policy_dependents()" in trades
     assert "synchronize_policy_dependents()" in constraints
     assert "INSERT INTO trades" not in comparison

@@ -682,6 +682,7 @@ def test_available_cash_single_input_writes_same_portfolio_and_usable_usd(temp_d
     )
 
     assert result["saved"] is True
+    assert result["as_of_date"] == load_latest_strategy_cash_reconciliation()["date"]
     assert result["ledger_after_usd"] == 125.25
     stored = load_latest_strategy_cash_reconciliation()
     assert stored["cash_usd"] == 125.25
@@ -689,6 +690,11 @@ def test_available_cash_single_input_writes_same_portfolio_and_usable_usd(temp_d
     assert stored["cash_krw"] == 0.0
     assert stored["human_confirmed"] is True
     assert load_cash_ledger_evidence()["ledger_cash_usd"] == pytest.approx(125.25)
+    with temp_db.conn() as con:
+        latest_cash_date = con.execute(
+            "SELECT date FROM trades WHERE ticker='CASH' ORDER BY rowid DESC LIMIT 1"
+        ).fetchone()[0]
+    assert latest_cash_date == result["as_of_date"]
 
 
 def test_migration_memo_without_explicit_source_is_not_human_confirmation(temp_db):
@@ -761,12 +767,198 @@ def test_cash_reconciliation_reweights_clean_snapshot_without_collection(temp_db
         settled_cash_available_usd=100.0)
     auth = load_authoritative_portfolio_snapshot()
     assert result["portfolio_reweighted"] is True
+    assert result["portfolio_refresh_reason"] == "CASH_DENOMINATOR_REWEIGHTED"
     assert auth["dirty"] is False
+    assert auth["source_revision"] == get_trade_revision()
     assert auth["holdings"]["QLD"] == pytest.approx(90.0)
     assert auth["daily_rows"][0]["weight_pct"] == pytest.approx(90.0)
 
 
-def test_cash_reconciliation_rolls_back_on_equal_count_ticker_mismatch(temp_db):
+def test_cash_reconciliation_does_not_reweight_prior_day_snapshot(temp_db):
+    daily = [{
+        "ticker": "QLD", "shares": 9.0, "current_price": 100.0,
+        "market_value_usd": 900.0, "weight_pct": 100.0,
+    }]
+    holdings = [{"ticker": "QLD", "weight_pct": 100.0}]
+    assert publish_portfolio_snapshot(
+        "2026-08-01", daily, holdings,
+        source_revision=get_trade_revision(), price_asof="2026-08-01",
+    )["status"] == "complete"
+
+    result = save_strategy_cash_reconciliation(
+        "2026-08-02", cash_usd=100.0, cash_krw=0.0,
+        settled_cash_available_usd=100.0,
+    )
+
+    assert result["saved"] is True
+    assert result["portfolio_reweighted"] is False
+    assert result["portfolio_refresh_reason"] == "NO_SAME_DAY_PUBLISHED_SNAPSHOT"
+    auth = load_authoritative_portfolio_snapshot()
+    assert auth["dirty"] is True
+    assert auth["holdings"]["QLD"] == pytest.approx(100.0)
+    assert auth["daily_rows"][0]["weight_pct"] == pytest.approx(100.0)
+
+
+def test_cash_reweight_rejects_revision_race_between_transactions(temp_db):
+    from database import _reweight_latest_snapshot_for_cash
+
+    daily = [{
+        "ticker": "QLD", "shares": 9.0, "current_price": 100.0,
+        "market_value_usd": 900.0, "weight_pct": 100.0,
+    }]
+    holdings = [{"ticker": "QLD", "weight_pct": 100.0}]
+    revision_before = get_trade_revision()
+    assert publish_portfolio_snapshot(
+        "2026-08-01", daily, holdings,
+        source_revision=revision_before, price_asof="2026-08-01",
+    )["status"] == "complete"
+    with temp_db.conn() as con:
+        con.executemany(
+            "INSERT INTO trades(date,ticker,action,quantity,price) "
+            "VALUES('2026-08-01','CASH','BUY',?,1.0)",
+            [(50.0,), (25.0,)],
+        )
+
+    with temp_db.conn() as con:
+        result = _reweight_latest_snapshot_for_cash(
+            con,
+            as_of_date="2026-08-01",
+            cash_usd=75.0,
+            cash_krw=0.0,
+            revision_before=revision_before,
+            expected_revision_after=revision_before + 1,
+        )
+
+    assert result == {"updated": False, "reason": "TRADE_REVISION_CHANGED"}
+    auth = load_authoritative_portfolio_snapshot()
+    assert auth["dirty"] is True
+    assert auth["holdings"]["QLD"] == pytest.approx(100.0)
+
+
+def test_cash_reweight_accepts_snapshot_already_published_at_current_revision(temp_db):
+    from database import _reweight_latest_snapshot_for_cash
+
+    with temp_db.conn() as con:
+        con.execute(
+            "INSERT INTO trades(date,ticker,action,quantity,price) "
+            "VALUES('2026-08-01','CASH','BUY',100.0,1.0)"
+        )
+    current_revision = get_trade_revision()
+    daily = [{
+        "ticker": "QLD", "shares": 9.0, "current_price": 100.0,
+        "market_value_usd": 900.0, "weight_pct": 90.0,
+    }]
+    holdings = [{"ticker": "QLD", "weight_pct": 90.0}]
+    assert publish_portfolio_snapshot(
+        "2026-08-01", daily, holdings,
+        source_revision=current_revision, price_asof="2026-08-01",
+    )["status"] == "complete"
+
+    with temp_db.conn() as con:
+        result = _reweight_latest_snapshot_for_cash(
+            con,
+            as_of_date="2026-08-01",
+            cash_usd=100.0,
+            cash_krw=0.0,
+            revision_before=current_revision - 1,
+            expected_revision_after=current_revision,
+        )
+
+    assert result == {"updated": True, "reason": "PORTFOLIO_ALREADY_CURRENT"}
+    auth = load_authoritative_portfolio_snapshot()
+    assert auth["dirty"] is False
+    assert auth["holdings"]["QLD"] == pytest.approx(90.0)
+
+
+def test_cash_reweight_rejects_unverified_snapshot_revision(temp_db):
+    from database import _reweight_latest_snapshot_for_cash
+
+    daily = [{
+        "ticker": "QLD", "shares": 9.0, "current_price": 100.0,
+        "market_value_usd": 900.0, "weight_pct": 100.0,
+    }]
+    holdings = [{"ticker": "QLD", "weight_pct": 100.0}]
+    current_revision = get_trade_revision()
+    assert publish_portfolio_snapshot(
+        "2026-08-01", daily, holdings,
+        source_revision=current_revision, price_asof="2026-08-01",
+    )["status"] == "complete"
+    with temp_db.conn() as con:
+        con.execute(
+            "UPDATE portfolio_snapshot_meta SET source_revision=NULL "
+            "WHERE date='2026-08-01'"
+        )
+
+    with temp_db.conn() as con:
+        result = _reweight_latest_snapshot_for_cash(
+            con,
+            as_of_date="2026-08-01",
+            cash_usd=100.0,
+            cash_krw=0.0,
+            revision_before=current_revision,
+            expected_revision_after=current_revision,
+        )
+
+    assert result == {"updated": False, "reason": "SNAPSHOT_REVISION_UNVERIFIED"}
+    auth = load_authoritative_portfolio_snapshot()
+    assert auth["dirty"] is True
+    assert auth["holdings"]["QLD"] == pytest.approx(100.0)
+
+
+def test_cash_reconciliation_uses_committed_ledger_for_subcent_noise(
+    temp_db,
+    monkeypatch,
+):
+    import database
+
+    with temp_db.conn() as con:
+        con.execute(
+            "INSERT INTO trades(date,ticker,action,quantity,price) "
+            "VALUES('2026-08-01','CASH','BUY',100.0,1.0)"
+        )
+    captured = {}
+
+    def _capture_reweight(_con, **kwargs):
+        captured.update(kwargs)
+        return {"updated": False, "reason": "NO_SAME_DAY_PUBLISHED_SNAPSHOT"}
+
+    monkeypatch.setattr(database, "_reweight_latest_snapshot_for_cash", _capture_reweight)
+
+    result = save_strategy_cash_reconciliation(
+        "2026-08-01", cash_usd=100.004, cash_krw=0.0,
+        settled_cash_available_usd=100.004,
+    )
+
+    assert result["saved"] is True
+    assert result["ledger_adjustment_usd"] == 0.0
+    assert result["ledger_after_usd"] == 100.0
+    assert captured["cash_usd"] == 100.0
+    assert temp_db.count("trades") == 1
+
+
+def test_cash_reconciliation_rolls_back_source_bundle_on_manual_write_failure(temp_db):
+    import sqlite3
+
+    with temp_db.conn() as con:
+        con.execute("""
+            CREATE TRIGGER abort_cash_manual_write
+            BEFORE INSERT ON manual_indicators
+            BEGIN
+                SELECT RAISE(ABORT, 'manual blocked');
+            END
+        """)
+
+    with pytest.raises(sqlite3.IntegrityError, match="manual blocked"):
+        save_strategy_cash_reconciliation(
+            "2026-08-01", cash_usd=100.0, cash_krw=0.0,
+            settled_cash_available_usd=100.0,
+        )
+
+    assert temp_db.count("manual_indicators") == 0
+    assert temp_db.count("trades") == 0
+
+
+def test_cash_reconciliation_preserves_source_on_equal_count_ticker_mismatch(temp_db):
     daily = [{
         "ticker": "QLD", "shares": 9.0, "current_price": 100.0,
         "market_value_usd": 900.0, "weight_pct": 100.0,
@@ -782,14 +974,17 @@ def test_cash_reconciliation_rolls_back_on_equal_count_ticker_mismatch(temp_db):
             "WHERE date='2026-08-01' AND ticker='QLD'"
         )
 
-    with pytest.raises(ValueError, match="ticker rowset mismatch"):
-        save_strategy_cash_reconciliation(
-            "2026-08-01", cash_usd=100.0, cash_krw=0.0,
-            settled_cash_available_usd=100.0,
-        )
+    result = save_strategy_cash_reconciliation(
+        "2026-08-01", cash_usd=100.0, cash_krw=0.0,
+        settled_cash_available_usd=100.0,
+    )
 
-    assert temp_db.count("manual_indicators") == 0
-    assert temp_db.count("trades") == 0
+    assert result["saved"] is True
+    assert result["portfolio_reweighted"] is False
+    assert result["portfolio_refresh_reason"] == "CASH_DENOMINATOR_REWEIGHT_FAILED"
+    assert "ticker rowset mismatch" in result["portfolio_refresh_error"]
+    assert temp_db.count("manual_indicators") == 4
+    assert temp_db.count("trades") == 1
     with temp_db.conn() as con:
         assert con.execute(
             "SELECT ticker,weight_pct FROM portfolio_daily_state "
@@ -801,7 +996,7 @@ def test_cash_reconciliation_rolls_back_on_equal_count_ticker_mismatch(temp_db):
         ).fetchall() == [("RSSB", 100.0)]
 
 
-def test_cash_reconciliation_rolls_back_if_reweight_update_hits_no_row(temp_db):
+def test_cash_reconciliation_preserves_source_if_reweight_update_hits_no_row(temp_db):
     daily = [{
         "ticker": "QLD", "shares": 9.0, "current_price": 100.0,
         "market_value_usd": 900.0, "weight_pct": 100.0,
@@ -820,14 +1015,17 @@ def test_cash_reconciliation_rolls_back_if_reweight_update_hits_no_row(temp_db):
             END
         """)
 
-    with pytest.raises(RuntimeError, match="did not update exactly one row"):
-        save_strategy_cash_reconciliation(
-            "2026-08-01", cash_usd=100.0, cash_krw=0.0,
-            settled_cash_available_usd=100.0,
-        )
+    result = save_strategy_cash_reconciliation(
+        "2026-08-01", cash_usd=100.0, cash_krw=0.0,
+        settled_cash_available_usd=100.0,
+    )
 
-    assert temp_db.count("manual_indicators") == 0
-    assert temp_db.count("trades") == 0
+    assert result["saved"] is True
+    assert result["portfolio_reweighted"] is False
+    assert result["portfolio_refresh_reason"] == "CASH_DENOMINATOR_REWEIGHT_FAILED"
+    assert "did not update exactly one row" in result["portfolio_refresh_error"]
+    assert temp_db.count("manual_indicators") == 4
+    assert temp_db.count("trades") == 1
     with temp_db.conn() as con:
         assert con.execute(
             "SELECT weight_pct FROM portfolio_daily_state "
