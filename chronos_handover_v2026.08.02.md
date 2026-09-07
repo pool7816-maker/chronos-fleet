@@ -3,17 +3,17 @@
 > 고정 배포 파일명: `chronos_handover_v2026.08.02.md` — 코드·동기화 경로의 호환성을
 > 위해 이름은 유지하고 제목과 본문을 현재 정본으로 갱신한다.
 >
-> 전면 재작성일: 2026-08-02 KST · 전체 정합 감사: 2026-09-02 KST
+> 전면 재작성일: 2026-08-02 KST · 전체 정합 감사: 2026-09-07 KST
 >
-> 코드 기준: Phase 81 현금 런타임 안전·백테스트 격리까지 반영
+> 코드 기준: Phase 82 위성 산업군 확장·WMT 분류·추천 명시 확인까지 반영
 >
-> 운영 데이터 기준: 2026-09-01 공용 DB·FRED·예약 작업·현금 권위 감사
+> 운영 데이터 기준: 2026-09-07 공용 DB·위성 분류·건강상태 읽기 전용 감사
 >
 > 문서 성격: 상세 투자방법론과 실제 주문 권한·데이터·DB·AI·운영 계약을 잇는 최상위 안내서
 
 이 문서는 이전 인수인계서에 새 기록을 덧붙인 개정판이 아니다. 2026-07-19판
 5,689줄 전체의 제목·본문·코드 덤프·완료 기록을 다시 분류하고, 현재 코드와
-공용 DB 및 Phase 31~81 설계·감사를 대조해 새 전략 중심으로 다시 쓴 문서다.
+공용 DB 및 Phase 31~82 설계·감사를 대조해 새 전략 중심으로 다시 쓴 문서다.
 
 과거 세부 이력은 Git과 `docs/PHASE*.md`에 보존한다. 이 문서에는 지금도 유효한
 계약, 현재와 목적지의 차이, 안전하게 목적지로 이동하는 방법만 남긴다.
@@ -56,6 +56,10 @@
 - 위성 `CRWD`, `GOOGL`, `ISRG`, `NVDA`의 집중그룹·위험 노출은 2026-08-24
   운영 DB에서 모두 `CONFIRMED`다. 외부 기업평가 문서 연결은 선택 사항이며 현재
   거래·집중그룹 판정을 막지 않는다.
+- 2026-09-01 매수된 WMT 2주는 운영 DB에 `OTHER_REVIEW`로 저장돼 있다. Phase 82부터
+  이 임시값은 실제 집중그룹 증거가 아니므로 유효 상태를 `UNCLASSIFIED`로 표시한다.
+  화면 권고는 `종합·식료품 소매`와 옴니채널·소비 경기·공급망·환율 태그이며,
+  사용자가 명시적으로 불러오고 저장하기 전에는 DB를 바꾸지 않는다.
 - CASH 거래원장 USD가 실제 사용 가능 USD와 포트폴리오 USD 현금의 단일 권위다.
   과거 브로커 묶음은 감사 참조일 뿐 현재값이 아니다. 잔액을 직접 맞출 때는
   거래·현금 기록 화면의 `실제 사용 가능 USD` 한 값만 입력하며 차이는 원장 감사
@@ -122,6 +126,11 @@
   원장을 보존한 채 전체 재발행 또는 `partial`로 표시한다. 자본 이중계상·시가평가 누락·고정 탄약
   위반과 현금 제거가 확인된 백테스트 연구실은 활성 메뉴에서 격리했다. 생산 딥바이
   40/30/30과 canonical plan, 전략·밴드·자동 주문 OFF는 변경하지 않았다.
+- Phase 82에서 위성 주 집중그룹을 7개 분야의 27개 실제 산업과 재검토 임시값,
+  총 28개 선택지로 확장하고 보조 위험 태그를 34개로 정리했다. 저장값과 추천값을
+  분리하고 명시적인 추천 불러오기 뒤 최종 저장을 요구한다. `OTHER_REVIEW`는 4% 검사
+  완료 증거가 아니며 전략·밴드·DB schema·자동 주문 권한은 바꾸지 않았다. Python
+  294개 compile, 비-live 1,357 passed·17 deselected로 검증했다.
 - Phase 56에서 같은 QLD 매도의 CTA·QQQM 목적지를 동일 동결 입력으로 동시에
   계산하고 하나의 comparison plan/hash로 봉인한다. 대안별 수량·비용·잔여현금·
   정렬과 로컬 차이만 비교하며 한쪽이 stale이면 전부 보류한다. 모든 주문형 MCP
@@ -158,8 +167,8 @@ PowerShell에서는 `set` 대신
 DB 자동 탐색이 실패해도 이 정확한 파일이 실제로 존재하면 경로를 명시해 다시 검사한다.
 경로를 명시해도 파일이 없으면 Google Drive 연결 문제이므로 로컬 DB로 폴백하지 않는다.
 
-2026-08-28 Phase 78 종결 시 로컬 `master`·실제 `origin/master`·Drive 미러는
-`af78516`에서 일치했다. 이후 변경도 `handover_sync.py --check`로 다시 확인하며,
+2026-09-07 Phase 82 작업 시작 전 로컬 `master`·실제 `origin/master`·Drive 미러는
+`46a5356`에서 일치했다. 이후 변경도 `handover_sync.py --check`로 다시 확인하며,
 GitHub push 성공 전 Drive 미러를 먼저 덮어쓰거나 Drive 문서를 저장소로 역복사하지
 않는다.
 
@@ -1125,6 +1134,10 @@ $2,220.63 감축, 현금 $4,359.49 복원을 검토한다. 비용 전 필요액 
 
 ### 15.4 시스템·어드바이저 건강
 
+- 2026-09-07 13:53 KST 후속 읽기 전용 health는 **OK 103 / WARN 8 / FAIL 0**다.
+  최신 수집의 FRED `T10Y2Y` 누락, Bull-Bear Spread 18일 경과, RSSB·KMLM 장기
+  상관, 월간 비히클 캐시 부재와 구조 준비 미충족이 경고다. FAIL은 없으며 다음 예약
+  수집과 각 증거 축적 과제로 추적한다.
 - 아래 건강 상태는 2026-09-01 15:00 예약 수집과 16:25 수동 재수집의 후속 연결 감사 결과다.
 - DB `PRAGMA quick_check`: ok, schema migration **7/7**, 지정 기록자 일치, lease 없음.
 - Windows 예약 작업 `ChronosFleet_Collect`의 마지막 실행은 2026-09-01 15:00:01 KST,
@@ -1153,11 +1166,13 @@ $2,220.63 감축, 현금 $4,359.49 복원을 검토한다. 비용 전 필요액 
 
 ### 16.1 우선순위
 
-1. 최신 M1 구조 갭을 보고 RSSY 우선 축소 검토, 성장 버킷·현금 복원, 자금 출처와
+1. WMT의 `종합·식료품 소매` 권고와 옴니채널·소비 경기·공급망·환율 태그를 화면에서
+   확인해 저장. 저장 전에는 4% 집중도 검사가 미완료
+2. 최신 M1 구조 갭을 보고 RSSY 우선 축소 검토, 성장 버킷·현금 복원, 자금 출처와
    사용자 승인 여부 결정
-2. 스마트 적립 v2의 252영업일·12가상월 증거 축적
-3. 그림자 90관측·룰별 5에피소드 축적
-4. 월말 구조 준비 2회 연속과 최종 승격 검토
+3. 스마트 적립 v2의 252영업일·12가상월 증거 축적
+4. 그림자 90관측·룰별 5에피소드 축적
+5. 월말 구조 준비 2회 연속과 최종 승격 검토
 
 ### 16.2 사용자 위험헌법 의미 확정·저장 완료
 
@@ -1572,6 +1587,12 @@ Claude Code 설치·구독 로그인이 준비됐을 때의 선택 adapter이며
   이중계상·시가평가 누락·남은 현금 기준 40/30/30·현금 제거가 확인된 백테스트는
   잘못된 딥바이 인라인 계산을 삭제하고 `APP_NAVIGATION`에서 제외했다. 상세는
   `docs/PHASE81_RUNTIME_SAFETY_AND_BACKTEST_QUARANTINE.md`다.
+- Phase 82: 위성 산업군을 기술 편중 목록에서 7개 분야·27개 실제 산업과 재검토
+  임시값으로 넓히고 태그를 34개로 확장했다. 추천이 거래 저장만으로 자동 확정되던
+  경로를 제거하고, DB의 공식 한글 라벨과 표준 코드가 M1·구조 준비에서 같은 4%
+  버킷으로 합쳐지게 했다. `OTHER_REVIEW`는 미분류 증거로 처리한다. WMT는 최신
+  공시를 근거로 `종합·식료품 소매`를 권고하지만 운영 DB는 사용자 확인 전 자동
+  수정하지 않는다. 상세는 `docs/PHASE82_SATELLITE_TAXONOMY_EXPANSION.md`다.
 
 ### 19.2 기반 안전 계열
 
@@ -1600,6 +1621,7 @@ Claude Code 설치·구독 로그인이 준비됐을 때의 선택 adapter이며
 - `docs/PHASE67_CASH_RECONCILIATION_EXECUTION_BOUNDARY.md`
 - `docs/PHASE80_CASH_LEDGER_SINGLE_AUTHORITY.md`
 - `docs/PHASE81_RUNTIME_SAFETY_AND_BACKTEST_QUARANTINE.md`
+- `docs/PHASE82_SATELLITE_TAXONOMY_EXPANSION.md`
 - `docs/PHASE38_ADAPTIVE_GROWTH_MIGRATION.md`
 - `docs/PHASE39_PRODUCTION_SAFETY_M0_HARDENING.md`
 - `docs/PHASE40_ADAPTIVE_TRANSITION_CONTROL.md`
@@ -1630,7 +1652,7 @@ Claude Code 설치·구독 로그인이 준비됐을 때의 선택 adapter이며
 - `docs/PHASE74_TRADE_PORTFOLIO_IMMEDIATE_SYNC.md`
 - `docs/PHASE75_SYSTEM_CONNECTION_AUDIT.md`
 - `docs/PHASE76_HANDOVER_COMPLETENESS_AUDIT.md`
-- `docs/HISTORY_INDEX.md` — 초기 기반부터 Phase 81까지 채택·기각·철회 색인
+- `docs/HISTORY_INDEX.md` — 초기 기반부터 Phase 82까지 채택·기각·철회 색인
 - `docs/archive/HANDOVER_LEGACY_MANIFEST_v2026.07.19.md` — 구 전문 Git 복구 봉인
 
 ### 19.4 재개 체크리스트

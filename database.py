@@ -3300,6 +3300,8 @@ def reconcile_cash_ledger_balance(
 
 def load_satellite_asset_metadata(con=None) -> list[dict]:
     """위성 분류 정본을 읽는다. 앱 로드에서 DDL이나 자동 보정은 하지 않는다."""
+    from satellite_taxonomy import is_concentration_group_evidence
+
     own = con is None
     if own:
         con = get_connection()
@@ -3317,13 +3319,21 @@ def load_satellite_asset_metadata(con=None) -> list[dict]:
                 tags = json.loads(row[2] or "[]")
             except (TypeError, json.JSONDecodeError):
                 tags = []
+            stored_status = row[5] or "UNCLASSIFIED"
+            effective_status = (
+                "UNCLASSIFIED"
+                if stored_status == "CONFIRMED"
+                and not is_concentration_group_evidence(row[1])
+                else stored_status
+            )
             result.append({
                 "ticker": str(row[0]).upper(),
                 "concentration_group": row[1] or "",
                 "risk_exposure_tags": tags if isinstance(tags, list) else [],
                 "external_evaluation_ref": row[3],
                 "external_evaluation_asof": row[4],
-                "classification_status": row[5] or "UNCLASSIFIED",
+                "classification_status": effective_status,
+                "stored_classification_status": stored_status,
                 "created_at": row[6],
                 "updated_at": row[7],
             })
@@ -3337,8 +3347,10 @@ def load_satellite_asset_metadata(con=None) -> list[dict]:
 
 def satellite_theme_map(con=None) -> dict[str, str]:
     """4% 집중한도 계산에 사용할 확인 완료 주 집중그룹만 반환한다."""
+    from satellite_taxonomy import canonical_group_code
+
     return {
-        row["ticker"]: row["concentration_group"]
+        row["ticker"]: canonical_group_code(row["concentration_group"])
         for row in load_satellite_asset_metadata(con=con)
         if row["classification_status"] == "CONFIRMED"
         and str(row["concentration_group"]).strip()
@@ -3359,22 +3371,26 @@ def upsert_satellite_asset_metadata(
     """위성 분류를 같은 거래 트랜잭션에서 저장하고 변경 이력을 남긴다.
 
     commit은 호출부가 담당한다. 실제 체결 기록은 분류 미완료여도 저장할 수 있어야
-    하므로 빈 집중그룹은 ``UNCLASSIFIED``로 명시한다.
+    하므로 빈 집중그룹과 재검토 임시값은 ``UNCLASSIFIED``로 명시한다.
     """
+    from satellite_taxonomy import (
+        canonical_group_code,
+        canonical_risk_tags,
+        is_concentration_group_evidence,
+    )
+
     ticker_key = str(ticker or "").strip().upper()
     if not ticker_key or ticker_key in {"CASH", "CASH_EQUIV"}:
         raise ValueError("유효한 위성 티커가 필요합니다.")
-    group = " ".join(str(concentration_group or "").split())
+    group = canonical_group_code(concentration_group)
+    group_is_evidence = is_concentration_group_evidence(group)
     status = str(classification_status or (
-        "CONFIRMED" if group else "UNCLASSIFIED")).upper()
+        "CONFIRMED" if group_is_evidence else "UNCLASSIFIED")).upper()
     if status not in {"CONFIRMED", "UNCLASSIFIED", "RETIRED"}:
         raise ValueError("지원하지 않는 위성 분류 상태입니다.")
-    if status == "CONFIRMED" and not group:
-        raise ValueError("확인 완료 위성에는 주 집중그룹이 필요합니다.")
-    tags = sorted({
-        " ".join(str(tag).split()) for tag in (risk_exposure_tags or [])
-        if str(tag).strip()
-    })
+    if status == "CONFIRMED" and not group_is_evidence:
+        raise ValueError("확인 완료 위성에는 실제 주 집중그룹이 필요합니다.")
+    tags = canonical_risk_tags(risk_exposure_tags)
     external_asof = str(external_evaluation_asof or "").strip() or None
     if external_asof:
         try:

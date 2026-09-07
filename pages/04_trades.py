@@ -63,11 +63,14 @@ from ui.input_governance import (
 from satellite_taxonomy import (
     canonical_group_code,
     canonical_risk_tags,
+    concentration_group_description,
     concentration_group_label,
     concentration_group_option_label,
     concentration_group_options,
+    is_concentration_group_evidence,
     recommended_classification,
     risk_tag_label,
+    risk_tag_option_label,
     risk_tag_options,
 )
 from strategy_registry import destination_strategic_tickers
@@ -132,6 +135,65 @@ def _bounded_date_default(value):
     if isinstance(value, date) and value > today:
         return today, True
     return value, False
+
+
+def _render_satellite_recommendation(
+    *,
+    ticker: str,
+    current_group: object,
+    current_tags: list[object],
+    recommendation: dict[str, object],
+    group_widget_key: str,
+    tag_widget_key: str,
+    button_key: str,
+) -> None:
+    """추천을 저장값과 분리해 명시적으로 선택란에 불러온다."""
+    recommended_group = canonical_group_code(recommendation.get("group"))
+    if not recommended_group or is_concentration_group_evidence(current_group):
+        return
+    recommended_tags = canonical_risk_tags(
+        recommendation.get("risk_tags") or [])
+    tag_text = " · ".join(risk_tag_label(tag) for tag in recommended_tags) or "없음"
+    st.info(
+        f"{ticker} 분류 추천 · "
+        f"{concentration_group_label(recommended_group)} / {tag_text}"
+    )
+    rationale = str(recommendation.get("rationale") or "").strip()
+    if rationale:
+        st.caption(f"추천 근거: {rationale}")
+    source_label = str(recommendation.get("source_label") or "").strip()
+    source_url = str(recommendation.get("source_url") or "").strip()
+    if source_label and source_url:
+        st.caption(f"공식 근거: [{source_label}]({source_url})")
+    st.caption(
+        "추천은 아직 확정값이 아닙니다. 아래 버튼으로 선택란에 불러온 뒤 "
+        "내용을 확인하고 저장해야 반영됩니다."
+    )
+    if st.button("추천안을 선택란에 넣기", key=button_key):
+        st.session_state[group_widget_key] = recommended_group
+        st.session_state[tag_widget_key] = canonical_risk_tags(
+            list(current_tags) + recommended_tags)
+        st.rerun()
+
+
+def _group_option_label(value: object, recommended_group: object) -> str:
+    label = concentration_group_option_label(value)
+    if (
+        canonical_group_code(value)
+        and canonical_group_code(value) == canonical_group_code(recommended_group)
+    ):
+        return f"⭐ 추천 · {label}"
+    return label
+
+
+def _risk_option_label(value: object, recommended_tags: list[object]) -> str:
+    label = risk_tag_option_label(value)
+    canonical_value = canonical_risk_tags([value])
+    if canonical_value and canonical_value[0] in set(
+        canonical_risk_tags(recommended_tags)
+    ):
+        return f"⭐ 추천 · {label}"
+    return label
 
 
 def _sync_portfolio_after_ledger_change(
@@ -409,6 +471,9 @@ if is_tab1:
         "위성은 QQQM과 상태별 통합 성장 버킷을 1:1로 공유합니다. "
         "별도 총량 상한은 없고 개별 2%·동일 집중그룹 4%를 적용합니다. "
         "기업 적합성은 별도 평가 시스템에서 확인합니다.")
+    st.caption(
+        "분류 방법: 매출·이익을 가장 크게 움직이는 산업 하나를 주 집중그룹으로 "
+        "고르고, 여러 사업·지역·시장 위험은 보조 태그로 남깁니다.")
     # PHASE30-T1 — 위성 1등 원칙 체크 (정성 2줄, 입력 강제 아님 — 메모 기록 권장)
     st.caption("🥇 편입 전 체크: ① 그 테마의 **대장(1등)**인가 — 아니라면 왜 차선인가? "
                "② 유동성·수수료·추적 구조는 확인했는가? → 답을 매수 메모에 한 줄 기록")
@@ -420,18 +485,30 @@ if is_tab1:
         "위성 티커 (예: CRWD, ISRG, BTC)", key="sat_ticker").strip().upper()
     _existing_sat_meta = _satellite_metadata.get(sat_ticker) or {}
     _sat_recommended = recommended_classification(sat_ticker)
-    _sat_group_default = (
-        canonical_group_code(_existing_sat_meta.get("concentration_group"))
-        or str(_sat_recommended.get("group") or "")
-    )
-    _sat_tag_default = (
-        canonical_risk_tags(_existing_sat_meta.get("risk_exposure_tags") or [])
-        or list(_sat_recommended.get("risk_tags") or [])
-    )
+    _sat_group_default = canonical_group_code(
+        _existing_sat_meta.get("concentration_group"))
+    _sat_tag_default = canonical_risk_tags(
+        _existing_sat_meta.get("risk_exposure_tags") or [])
+    _sat_group_widget_key = f"sat_group_{sat_ticker or 'new'}"
+    _sat_tag_widget_key = f"sat_tags_{sat_ticker or 'new'}"
+    if sat_ticker:
+        _render_satellite_recommendation(
+            ticker=sat_ticker,
+            current_group=_sat_group_default,
+            current_tags=_sat_tag_default,
+            recommendation=_sat_recommended,
+            group_widget_key=_sat_group_widget_key,
+            tag_widget_key=_sat_tag_widget_key,
+            button_key=f"sat_apply_recommendation_{sat_ticker}",
+        )
     _sat_group_options = concentration_group_options(
-        _existing_sat_meta.get("concentration_group") or _sat_group_default)
+        _existing_sat_meta.get("concentration_group"),
+        _sat_recommended.get("group"),
+    )
     _sat_tag_options = risk_tag_options(
-        list(_existing_sat_meta.get("risk_exposure_tags") or []) + _sat_tag_default)
+        _existing_sat_meta.get("risk_exposure_tags") or [],
+        _sat_recommended.get("risk_tags") or [],
+    )
     _sat_asof_default, _sat_asof_legacy = parse_optional_iso_date(
         _existing_sat_meta.get("external_evaluation_asof"))
     _sat_asof_default, _sat_asof_was_future = _bounded_date_default(
@@ -442,21 +519,34 @@ if is_tab1:
         with col1:
             st.caption(f"📅 {sat_date} · 환율 기본값 {_fx_sat:,.0f}원/$ (거래일 기준)")
             sat_group = st.selectbox(
-                "주 집중그룹 (신규 BUY 필수)",
+                "1) 주 집중그룹 · 하나 선택 · 4% 판정",
                 options=_sat_group_options,
                 index=_sat_group_options.index(_sat_group_default),
-                format_func=concentration_group_option_label,
-                key=f"sat_group_{sat_ticker or 'new'}",
-                help="동일 테마 4% 계산에 사용하는 하나의 표준 그룹입니다.")
+                format_func=lambda value: _group_option_label(
+                    value, _sat_recommended.get("group")),
+                key=_sat_group_widget_key,
+                help=(
+                    "동일 집중그룹 4% 계산에 사용하는 하나의 표준 산업군입니다. "
+                    "여러 사업이 있어도 주 수익원 하나를 고릅니다."
+                ))
+            st.caption(f"선택 설명: {concentration_group_description(sat_group)}")
+            if not is_concentration_group_evidence(sat_group):
+                st.warning(
+                    "집중그룹 확인 전 상태입니다. 실제 체결은 저장되지만 4% 한도 "
+                    "검사와 신규 매수 판정은 완료되지 않습니다."
+                )
             sat_risk_tags = st.multiselect(
-                "위험 노출 태그 (복수 선택)",
+                "2) 겹치는 위험 노출 · 복수 선택 · 설명용",
                 options=_sat_tag_options,
                 default=_sat_tag_default,
-                format_func=risk_tag_label,
-                key=f"sat_tags_{sat_ticker or 'new'}",
-                help="주 집중그룹과 별개로 겹치는 위험 요인을 여러 개 선택할 수 있습니다.")
-            if _sat_recommended.get("group") and not _existing_sat_meta.get("concentration_group"):
-                st.caption("추천 초깃값입니다. 실제 기업 평가 결과와 맞는지 저장 전에 확인하세요.")
+                format_func=lambda value: _risk_option_label(
+                    value, list(_sat_recommended.get("risk_tags") or [])),
+                key=_sat_tag_widget_key,
+                help=(
+                    "주 집중그룹과 별개인 보조 노출입니다. 사업·수요·지역·시장 위험 "
+                    "중 실제로 중요한 것만 여러 개 고릅니다."
+                ))
+            st.caption("위험 태그는 4% 집중그룹을 대신하거나 별도 한도를 만들지 않습니다.")
         with col2:
             sat_action   = st.selectbox("매수/매도", ["BUY", "SELL"], key="sat_action")
             sat_quantity = st.number_input("수량", min_value=0.0, step=0.01, value=0.0, key="sat_qty")
@@ -493,8 +583,12 @@ if is_tab1:
         )
         st.markdown(
             f"**체결금액: {sat_amount_krw:,.0f}원 · 반영 수수료 ${sat_fee_usd:,.2f}**")
+        st.caption(
+            "체결과 현재 선택한 분류를 함께 저장합니다. 추천안을 불러오기만 한 "
+            "상태에서는 DB가 바뀌지 않습니다."
+        )
 
-        submitted_sat = st.form_submit_button("💾 위성 매매 저장")
+        submitted_sat = st.form_submit_button("💾 위성 매매·선택한 분류 저장")
         if submitted_sat:
             if not sat_ticker:
                 st.error("티커를 입력해주세요.")
@@ -553,7 +647,10 @@ if is_tab1:
                     if _portfolio_sync.get("status") == "complete"
                     else " · 포트폴리오 반영 대기"
                 )
-                suffix = "" if sat_group.strip() else " · 테마 미분류 확인 필요"
+                suffix = (
+                    "" if is_concentration_group_evidence(sat_group)
+                    else " · 집중그룹 확인 필요"
+                )
                 _notify(
                     f"✅ 위성 매매 저장: {sat_action} {sat_ticker} {sat_quantity}주 "
                     f"@ ${sat_price}{suffix}{_sync_suffix}", icon="✅")
@@ -586,18 +683,29 @@ if is_tab1:
                 "분류할 위성", _metadata_tickers, key="sat_meta_edit_ticker")
             _edit_meta = _satellite_metadata.get(_edit_ticker) or {}
             _edit_recommended = recommended_classification(_edit_ticker)
-            _edit_group_default = (
-                canonical_group_code(_edit_meta.get("concentration_group"))
-                or str(_edit_recommended.get("group") or "")
-            )
-            _edit_tag_default = (
-                canonical_risk_tags(_edit_meta.get("risk_exposure_tags") or [])
-                or list(_edit_recommended.get("risk_tags") or [])
+            _edit_group_default = canonical_group_code(
+                _edit_meta.get("concentration_group"))
+            _edit_tag_default = canonical_risk_tags(
+                _edit_meta.get("risk_exposure_tags") or [])
+            _edit_group_widget_key = f"sat_meta_group_{_edit_ticker}"
+            _edit_tag_widget_key = f"sat_meta_tags_{_edit_ticker}"
+            _render_satellite_recommendation(
+                ticker=_edit_ticker,
+                current_group=_edit_group_default,
+                current_tags=_edit_tag_default,
+                recommendation=_edit_recommended,
+                group_widget_key=_edit_group_widget_key,
+                tag_widget_key=_edit_tag_widget_key,
+                button_key=f"sat_meta_apply_recommendation_{_edit_ticker}",
             )
             _edit_group_options = concentration_group_options(
-                _edit_meta.get("concentration_group") or _edit_group_default)
+                _edit_meta.get("concentration_group"),
+                _edit_recommended.get("group"),
+            )
             _edit_tag_options = risk_tag_options(
-                list(_edit_meta.get("risk_exposure_tags") or []) + _edit_tag_default)
+                _edit_meta.get("risk_exposure_tags") or [],
+                _edit_recommended.get("risk_tags") or [],
+            )
             _edit_asof_default, _edit_asof_legacy = parse_optional_iso_date(
                 _edit_meta.get("external_evaluation_asof"))
             _edit_asof_default, _edit_asof_was_future = _bounded_date_default(
@@ -606,19 +714,30 @@ if is_tab1:
                 _mc1, _mc2 = st.columns(2)
                 with _mc1:
                     _edit_group = st.selectbox(
-                        "주 집중그룹",
+                        "1) 주 집중그룹 · 하나 선택 · 4% 판정",
                         options=_edit_group_options,
                         index=_edit_group_options.index(_edit_group_default),
-                        format_func=concentration_group_option_label,
+                        format_func=lambda value: _group_option_label(
+                            value, _edit_recommended.get("group")),
+                        key=_edit_group_widget_key,
                     )
+                    st.caption(
+                        f"선택 설명: {concentration_group_description(_edit_group)}")
+                    if not is_concentration_group_evidence(_edit_group):
+                        st.warning(
+                            "실제 산업군을 선택해야 동일 집중그룹 4% 검사가 완료됩니다."
+                        )
                     _edit_tags = st.multiselect(
-                        "위험 노출 태그",
+                        "2) 겹치는 위험 노출 · 복수 선택 · 설명용",
                         options=_edit_tag_options,
                         default=_edit_tag_default,
-                        format_func=risk_tag_label,
+                        format_func=lambda value: _risk_option_label(
+                            value, list(_edit_recommended.get("risk_tags") or [])),
+                        key=_edit_tag_widget_key,
                     )
-                    if _edit_recommended.get("group") and not _edit_meta.get("concentration_group"):
-                        st.caption("현재 종목의 추천 초깃값을 표시했습니다. 확인 후 저장하세요.")
+                    st.caption(
+                        "태그는 보조 노출이며 주 집중그룹과 4% 한도를 대신하지 않습니다."
+                    )
                 with _mc2:
                     _edit_ref = st.text_input(
                         "외부 기업평가 문서·ID", value=str(

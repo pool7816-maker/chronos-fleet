@@ -186,6 +186,10 @@ with tab_structure:
         )
 
     satellite_groups = satellite_group_view["groups"]
+    confirmed_satellite_groups = [
+        group for group in satellite_groups
+        if group.get("group_cap_pct") is not None
+    ]
     satellite_needs_attention = bool(
         satellite_group_view["unclassified_tickers"]
         or satellite_group_view["individual_breaches"]
@@ -193,7 +197,7 @@ with tab_structure:
         or satellite_metadata_error
     )
     with st.expander(
-        f"🛸 위성 집중그룹 · {len(satellite_groups)}개 · 합계 "
+        f"🛸 위성 집중그룹 · {len(confirmed_satellite_groups)}개 확정 · 합계 "
         f"{float(satellite_group_view['total_pct']):.2f}%",
         expanded=satellite_needs_attention,
     ):
@@ -208,7 +212,8 @@ with tab_structure:
         else:
             sat_metrics = st.columns(4)
             sat_metrics[0].metric("위성 합계", f"{float(satellite_group_view['total_pct']):.2f}%")
-            sat_metrics[1].metric("집중그룹", f"{len(satellite_groups)}개")
+            sat_metrics[1].metric(
+                "확정 집중그룹", f"{len(confirmed_satellite_groups)}개")
             sat_metrics[2].metric(
                 "미분류",
                 f"{len(satellite_group_view['unclassified_tickers'])}종목",
@@ -218,18 +223,34 @@ with tab_structure:
                 f"{len(satellite_group_view['individual_breaches']) + len(satellite_group_view['group_breaches'])}건",
             )
 
-            if satellite_group_view["unclassified_tickers"]:
+            review_tickers = satellite_group_view.get("review_tickers") or []
+            missing_tickers = [
+                ticker for ticker in satellite_group_view["unclassified_tickers"]
+                if ticker not in review_tickers
+            ]
+            if review_tickers:
+                st.warning(
+                    "기타·분류 재검토는 실제 산업군이 아니어서 4% 검사를 "
+                    "완료하지 않습니다: " + ", ".join(review_tickers)
+                )
+            if missing_tickers:
                 st.warning(
                     "집중그룹 미분류 — 4% 검사를 확정할 수 없습니다: "
-                    + ", ".join(satellite_group_view["unclassified_tickers"])
+                    + ", ".join(missing_tickers)
                 )
             group_rows = []
             for group in satellite_groups:
                 headroom = group.get("group_headroom_pct")
+                if headroom is None:
+                    headroom_display = "—"
+                elif float(headroom) < 0:
+                    headroom_display = f"초과 {abs(float(headroom)):.2f}%p"
+                else:
+                    headroom_display = f"{float(headroom):.2f}%p"
                 group_rows.append({
                     "집중그룹": group["group_label"],
                     "그룹 비중": f"{float(group['weight_pct']):.2f}%",
-                    "4%까지 잔여": "—" if headroom is None else f"{float(headroom):+.2f}%p",
+                    "4%까지 잔여": headroom_display,
                     "상태": group["status"],
                     "구성 종목": " · ".join(group["tickers"]),
                 })
@@ -253,10 +274,15 @@ with tab_structure:
             for position in selected_group["positions"]:
                 ticker = str(position["ticker"])
                 daily = daily_by_ticker.get(ticker) or {}
+                individual_headroom = float(position["individual_headroom_pct"])
                 detail_rows.append({
                     "종목": ticker,
                     "현재 비중": f"{float(position['weight_pct']):.2f}%",
-                    "2%까지 잔여": f"{float(position['individual_headroom_pct']):+.2f}%p",
+                    "2%까지 잔여": (
+                        f"초과 {abs(individual_headroom):.2f}%p"
+                        if individual_headroom < 0
+                        else f"{individual_headroom:.2f}%p"
+                    ),
                     "개별 상태": position["individual_status"],
                     "평가액 USD": (
                         f"${float(daily.get('market_value_usd')):,.2f}"
