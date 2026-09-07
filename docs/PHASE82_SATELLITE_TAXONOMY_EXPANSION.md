@@ -98,6 +98,8 @@ Sam's Club U.S.다. 미국 두 부문의 식료품 비중과 연결 매출 기�
 - `git diff --check`: 통과
 - 운영 DB 읽기 전용 검증: WMT 원본 상태 `CONFIRMED / OTHER_REVIEW`, 유효 상태
   `UNCLASSIFIED`, 4% 권위 map에서 제외
+- 로컬 `master` 반영 후 운영 health: OK 106 / WARN 5 / FAIL 0. 2026-09-07 15:03
+  자동 수집은 누락 0·fallback 0이고 FRED 전 시리즈 관측 정상
 
 회귀는 코드·한글 라벨·상위 분야·설명 중복, WMT 권고의 정본 포함, 추천 비자동확정,
 `OTHER_REVIEW` 비권위, 기존 비표준 값 보존, 공식 한글 라벨과 안정 코드의 동일 4%
