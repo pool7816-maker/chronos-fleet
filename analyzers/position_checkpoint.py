@@ -98,6 +98,10 @@ def set_checkpoint(ticker: str, as_of_date: str, quantity: float,
                   parsed_cost_krw, parsed_cost_usd,
                   source, note, _now_kst()))
             mark_portfolio_snapshot_dirty(con=con)
+            # Same input revision as trades: an in-flight older snapshot must
+            # not clear dirty after a holdings/cost-basis checkpoint mutation.
+            if con.execute("UPDATE trades_revision SET rev=rev+1 WHERE id=1").rowcount != 1:
+                raise RuntimeError("portfolio input revision unavailable")
         return True
     except Exception as e:
         print(f"[position_checkpoint] set 실패: {e}")
@@ -122,6 +126,8 @@ def delete_checkpoint(ticker: str, as_of_date: str) -> bool:
             if cur.rowcount == 0:
                 return False
             mark_portfolio_snapshot_dirty(con=con)
+            if con.execute("UPDATE trades_revision SET rev=rev+1 WHERE id=1").rowcount != 1:
+                raise RuntimeError("portfolio input revision unavailable")
         return True
     except Exception as e:
         print(f"[position_checkpoint] delete 실패: {e}")

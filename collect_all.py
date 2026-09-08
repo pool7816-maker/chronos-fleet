@@ -1502,7 +1502,9 @@ def _collect_all_body(
             from analyzers.period_analytics import (
                 generate_daily_snapshot, ensure_first_of_month_snapshot,
             )
-            generate_daily_snapshot(today, verbose=True)
+            result = generate_daily_snapshot(today, verbose=True, run_id=identity.run_id)
+            if not result.get("saved"):
+                raise RuntimeError("period_snapshot 저장 실패 또는 좌표 데이터 부족")
             # (v2026.05.01) 매월 1일 누락 보강 — PC 1일 비가동 시 회고 생성
             ensure_first_of_month_snapshot(verbose=True)
             return 1

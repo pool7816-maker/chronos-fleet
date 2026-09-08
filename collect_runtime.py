@@ -8,23 +8,64 @@ failures cannot be hidden behind the previous successful DB ledger row.
 from __future__ import annotations
 
 from collections import deque
+from contextlib import contextmanager
 from datetime import datetime
 import json
 import os
 from pathlib import Path
-import re
 import subprocess
 import sys
 import uuid
 from typing import Any, Callable, Sequence
+from secret_redaction import redact_secrets
 
 
 ROOT = Path(__file__).resolve().parent
 DEFAULT_STATUS_PATH = ROOT / "logs" / "collect_runtime_status.json"
 SCHEMA_VERSION = "chronos.collect_runtime.v1"
-_RUNTIME_SECRET_RE = re.compile(
-    r"(?i)((?:api[_-]?key|token|secret)=)[^&\s'\"<>]+"
-)
+
+
+class _RuntimeBusy(RuntimeError):
+    pass
+
+
+@contextmanager
+def _file_lock(path: Path, *, wait: bool = True):
+    """OS releases the advisory lock on exit/crash; never unlink a lock file."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a+b") as handle:
+        if os.name == "nt":
+            import msvcrt
+            handle.seek(0, os.SEEK_END)
+            if handle.tell() == 0:
+                handle.write(b"0")
+                handle.flush()
+            handle.seek(0)
+            try:
+                msvcrt.locking(handle.fileno(), msvcrt.LK_LOCK if wait else msvcrt.LK_NBLCK, 1)
+            except OSError as exc:
+                if not wait and exc.errno in {13, 11, 36}:
+                    raise _RuntimeBusy("collection launcher already running") from exc
+                raise
+            try:
+                yield
+            finally:
+                handle.seek(0)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+            try:
+                fcntl.flock(handle, fcntl.LOCK_EX | (0 if wait else fcntl.LOCK_NB))
+            except BlockingIOError as exc:
+                raise _RuntimeBusy("collection launcher already running") from exc
+            try:
+                yield
+            finally:
+                fcntl.flock(handle, fcntl.LOCK_UN)
+
+
+def _status_lock(path: Path):
+    return _file_lock(path.with_name(path.name + ".write.lock"))
 
 
 def _now_iso() -> str:
@@ -40,14 +81,31 @@ def _source_from_args(args: Sequence[str]) -> str:
 
 def write_runtime_status(payload: dict, path: Path = DEFAULT_STATUS_PATH) -> None:
     """Atomically replace the single latest-attempt status document."""
+    with _status_lock(path):
+        _write_runtime_status(payload, path)
+
+
+def _write_runtime_status(payload: dict, path: Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    temp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    temp = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
     with temp.open("w", encoding="utf-8", newline="\n") as handle:
         json.dump(payload, handle, ensure_ascii=False, indent=2, sort_keys=True)
         handle.write("\n")
         handle.flush()
         os.fsync(handle.fileno())
     os.replace(temp, path)
+
+
+def _replace_owned_status(attempt_id: str, payload: dict | None, path: Path) -> None:
+    """Compare and replace under the same short lock used by UI writers."""
+    with _status_lock(path):
+        current = read_runtime_status(path) or {}
+        if current.get("attempt_id") != attempt_id:
+            return
+        if payload is None:
+            path.unlink(missing_ok=True)
+        else:
+            _write_runtime_status(payload, path)
 
 
 def read_runtime_status(path: Path = DEFAULT_STATUS_PATH) -> dict | None:
@@ -62,7 +120,7 @@ def read_runtime_status(path: Path = DEFAULT_STATUS_PATH) -> dict | None:
 
 def _safe_error_summary(exc: BaseException) -> str:
     text = f"{type(exc).__name__}: {exc}"
-    return _RUNTIME_SECRET_RE.sub(r"\1***", text)[-4000:]
+    return redact_secrets(text)[-4000:]
 
 
 def run_in_process_collection(
@@ -123,6 +181,15 @@ def run_collection(
     status_path: Path = DEFAULT_STATUS_PATH,
     popen_factory: Callable[..., subprocess.Popen] = subprocess.Popen,
 ) -> int:
+    try:
+        with _file_lock(status_path.with_name(status_path.name + ".launcher.lock"), wait=False):
+            return _run_collection(args, status_path=status_path, popen_factory=popen_factory)
+    except _RuntimeBusy:
+        print("이미 수집 중인 런처가 있어 중복 실행을 건너뜁니다.")
+        return 3
+
+
+def _run_collection(args, *, status_path, popen_factory) -> int:
     attempt_id = f"runtime_{uuid.uuid4().hex}"
     started_at = _now_iso()
     source = _source_from_args(args)
@@ -145,7 +212,9 @@ def run_collection(
         "command": command[1:],
         "error_summary": None,
     }
-    write_runtime_status(base, status_path)
+    with _status_lock(status_path):
+        previous = read_runtime_status(status_path)
+        _write_runtime_status(base, status_path)
 
     tail: deque[str] = deque(maxlen=40)
     try:
@@ -162,11 +231,17 @@ def run_collection(
         if process.stdout is None:
             raise RuntimeError("collection child stdout pipe was not created")
         for line in process.stdout:
+            line = redact_secrets(line)
             print(line, end="", flush=True)
             stripped = line.rstrip()
             if stripped:
                 tail.append(stripped)
         return_code = int(process.wait())
+        if return_code == 3:
+            # A direct/UI collector owns the DB lease. Restore only our own status;
+            # a newer UI completion must never be overwritten by this rejected run.
+            _replace_owned_status(attempt_id, previous, status_path)
+            return return_code
         final = {
             **base,
             "finished_at": _now_iso(),
@@ -176,7 +251,7 @@ def run_collection(
                 None if return_code == 0 else "\n".join(list(tail)[-12:])[-4000:]
             ),
         }
-        write_runtime_status(final, status_path)
+        _replace_owned_status(attempt_id, final, status_path)
         return return_code
     except BaseException as exc:
         final = {
@@ -184,10 +259,10 @@ def run_collection(
             "finished_at": _now_iso(),
             "status": "failed",
             "exit_code": 1,
-            "error_summary": f"{type(exc).__name__}: {exc}"[-4000:],
+            "error_summary": _safe_error_summary(exc),
         }
         try:
-            write_runtime_status(final, status_path)
+            _replace_owned_status(attempt_id, final, status_path)
         finally:
             if isinstance(exc, KeyboardInterrupt):
                 raise

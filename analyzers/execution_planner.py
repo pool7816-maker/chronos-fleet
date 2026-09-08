@@ -195,6 +195,8 @@ def parse_krw_amount(text: str) -> int | None:
 
 def parse_trade_intent(text: str, known_tickers: list[str] | None = None) -> dict:
     """ASK의 대표적인 한국어 주문·적립 문장을 보수적으로 구조화한다."""
+    from analyzers.intent_conditions import confirmed_condition
+
     raw = str(text or "")
     upper = raw.upper()
     if known_tickers is None:
@@ -252,24 +254,15 @@ def parse_trade_intent(text: str, known_tickers: list[str] | None = None) -> dic
         [item for item in ticker_mentions if item != "QQQM"]
         if m1_bridge_comparison else []
     )
-    include_settled_cash = bool(re.search(
-        r"(?:결제(?:완료|가능)?\s*현금|보유\s*현금).{0,12}(?:포함|사용|써|투입)|"
-        r"(?:포함|사용|써|투입).{0,12}(?:결제(?:완료|가능)?\s*현금|보유\s*현금)",
-        raw, re.IGNORECASE))
+    include_settled_cash = confirmed_condition(raw, "cash", r"포함|사용|써|투입")
     deep_buy = bool(re.search(r"딥\s*바이|급락\s*매수|MDD\s*-?\d|하락\s*시나리오", raw, re.IGNORECASE))
     mdd_match = re.search(
         r"(?:QQQ\s*)?(?:MDD|낙폭|하락)\s*(?:이|가|률)?\s*(-?\d+(?:\.\d+)?)\s*(?:%|퍼센트|프로|퍼)",
         raw, re.IGNORECASE)
     qqq_mdd_pct = float(mdd_match.group(1)) if mdd_match else None
-    scout_executed = bool(re.search(
-        r"(?:QQQM\s*)?(?:선발대|스카우트).{0,16}(?:이미\s*)?(?:집행|체결|매수|완료)",
-        raw, re.IGNORECASE))
-    sma20_confirmed = bool(re.search(
-        r"(?:20\s*(?:일|day)|SMA\s*20).{0,16}(?:3\s*(?:거래일|일))?.{0,12}(?:안착|확인|돌파)",
-        raw, re.IGNORECASE))
-    sma60_confirmed = bool(re.search(
-        r"(?:60\s*(?:일|day)|SMA\s*60).{0,16}(?:3\s*(?:거래일|일))?.{0,12}(?:안착|확인|돌파)",
-        raw, re.IGNORECASE))
+    scout_executed = confirmed_condition(raw, "scout", r"집행|체결|매수|완료")
+    sma20_confirmed = confirmed_condition(raw, "sma20", r"안착|확인|돌파")
+    sma60_confirmed = confirmed_condition(raw, "sma60", r"안착|확인|돌파")
     shortfall = bool(re.search(r"부족액|얼마나\s*(?:더\s*)?필요|자금\s*부족", raw))
     if deep_buy:
         kind, action = "DEEP_BUY_SCENARIO", "REVIEW"

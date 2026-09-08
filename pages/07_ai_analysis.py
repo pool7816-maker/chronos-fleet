@@ -18,6 +18,8 @@
 
 import json
 import requests
+from secret_redaction import redact_secrets
+from advisor.tax_review import render_tax_review
 import pandas as pd
 import streamlit as st
 from datetime import date, timedelta
@@ -97,7 +99,7 @@ def _call_ai(system_prompt: str, user_prompt: str,
                 timeout=60,
             )
             try:
-                return _parse_openai(resp.json())   # 4xx 도 error.message 노출
+                return redact_secrets(_parse_openai(resp.json()), (OPENAI_API_KEY,))
             except ValueError:
                 resp.raise_for_status()
                 return "⚠️ OpenAI 응답 파싱 실패"
@@ -108,16 +110,18 @@ def _call_ai(system_prompt: str, user_prompt: str,
             gmodel = _GEMINI_ID_MAP[model]
             url = (
                 f"https://generativelanguage.googleapis.com/v1beta/models/"
-                f"{gmodel}:generateContent?key={GEMINI_API_KEY}"
+                f"{gmodel}:generateContent"
             )
             payload = {
                 "system_instruction": {"parts": [{"text": system_prompt}]},
                 "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
                 "generationConfig": _gemini_gen_cfg(max_tokens),
             }
-            resp = requests.post(url, json=payload, timeout=60)
+            resp = requests.post(
+                url, headers={"x-goog-api-key": GEMINI_API_KEY},
+                json=payload, timeout=60)
             resp.raise_for_status()
-            return _parse_gemini(resp.json())
+            return redact_secrets(_parse_gemini(resp.json()), (GEMINI_API_KEY,))
         else:
             # ── Claude ──────────────────────────────
             if not ANTHROPIC_API_KEY:
@@ -140,11 +144,12 @@ def _call_ai(system_prompt: str, user_prompt: str,
                 timeout=60,
             )
             resp.raise_for_status()
-            return resp.json()["content"][0]["text"]
+            return redact_secrets(resp.json()["content"][0]["text"], (ANTHROPIC_API_KEY,))
     except requests.exceptions.Timeout:
         return "⚠️ API 타임아웃. 잠시 후 다시 시도해주세요."
     except Exception as e:
-        return f"⚠️ API 오류: {e}"
+        return "⚠️ API 오류: " + redact_secrets(
+            e, (GEMINI_API_KEY, OPENAI_API_KEY, ANTHROPIC_API_KEY))
 
 
 # 하위 호환
@@ -801,55 +806,20 @@ with tab1:
             st.markdown(response)
 
     # ── ⑤ 세금 최적화 ─────────────────────────
-    with st.expander("⑤ 세금 최적화 분석"):
-        st.caption("현재 포지션에서 세금 추수(TLH) 기회를 분석합니다. "
-                   "⚠️ 실현손익은 **추정치**(세무 신고용 아님 — 증권사 자료로 대조).")
-        if st.button("💰 세금 최적화 실행", key="btn_tax"):
-            with st.spinner("세금 분석 중..."):
-                portfolio    = _get_portfolio_status()
-                current_year = date.today().year
-                # T2: 구조화된 세금 추정(확실분/상한형/coverage) — AI 가 확정 손익으로
-                #     오인하지 않도록 status 와 경고를 함께 전달.
+    with st.expander("⑤ 세금 자료 확인"):
+        st.caption("실현손익 추정과 TLH 자료 준비 상태를 로컬에서 확인합니다. "
+                   "원가 증거 없는 절세 후보·금액은 산출하지 않습니다.")
+        if st.button("💰 세금 자료 확인", key="btn_tax"):
+            with st.spinner("실현손익 자료 확인 중..."):
+                current_year = kst_today().year
+                # 원가 증거 없는 후보/절세액은 보류하고 계산 가능한 실현분만 표시한다.
                 try:
                     from analyzers.regime import _calc_realized_gains
                     _rgt = _calc_realized_gains(current_year)
                 except Exception:
                     _rgt = {"tax_status": "UNAVAILABLE", "known_gain_krw": 0,
                             "upper_gain_krw": 0, "coverage_ratio": None, "affected_tickers": ()}
-                _tax_status = _rgt.get("tax_status", "COMPLETE_INTERNAL_ESTIMATE")
-                _known = _rgt.get("known_gain_krw", 0)
-                _upper = _rgt.get("upper_gain_krw", 0)
-                _cov = _rgt.get("coverage_ratio")
-
-                etf_rets    = portfolio.get("etf_rets", {})
-                loss_assets = {t: r for t, r in etf_rets.items()
-                               if r.get("mdd_52w") and r["mdd_52w"] < -5}
-
-                user_msg = f"""{current_year}년 세금 최적화 분석:
-[TAX ESTIMATE — 내부 추정치, 세무신고용 아님]
-- status: {_tax_status}
-- known_gain_krw(확실분): {_known:,.0f}
-- zero_basis_upper_gain_krw(원가0 가정 상한형): {_upper:,.0f}
-- coverage_ratio: {(_cov if _cov is not None else 'N/A')}
-- affected_tickers(취득원가 미확인): {', '.join(_rgt.get('affected_tickers', ())) or '없음'}
-- 250만원 공제 여유(확실분 기준): {max(0, (2_500_000-_known))/10000:.0f}만원
-- 세율: 22%
-- 규칙: status 가 COMPLETE 가 아니면 상한형을 확정 손익·확정 세액으로 표현하지 말 것.
-        affected_tickers 는 증권사 양도소득 자료 확인 안내. known_gain 만 계산 가능분으로 표현.
-
-손실 포지션 (TLH 후보):
-{json.dumps({t: f"MDD {r.get('mdd_52w',0):.1f}%" for t, r in loss_assets.items()}, ensure_ascii=False)}
-
-포트폴리오:
-{json.dumps(portfolio.get('holdings', {}), ensure_ascii=False)}
-
-분석:
-1. 올해 세금 납부 예상액
-2. TLH 실행 가능한 자산 목록
-3. TLH 절세 효과 (구체적 금액)
-4. TLH 주의사항 (전시 여부, 재매수 타이밍)
-5. 12월 연말 전략"""
-                response = _call_claude(SYSTEM_PROMPT, user_msg, model_choice, max_tokens=4000)
+                response = render_tax_review(_rgt, current_year)
             st.markdown(response)
 
 

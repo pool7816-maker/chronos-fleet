@@ -23,6 +23,7 @@
 
 from datetime import date, datetime, timedelta
 from typing import Optional
+from uuid import uuid4
 from numeric_utils import finite_or_none  # N1: 읽기 경계 NaN/inf 차단
 from database import get_connection, kst_today
 
@@ -1718,7 +1719,7 @@ def ensure_first_of_month_snapshot(verbose: bool = True) -> dict:
     """
     from database import get_connection, save_period_snapshot
 
-    today = date.today()
+    today = kst_today()
     if today.day == 1:
         return {"created": False, "reason": "today is 1st — generate_daily_snapshot이 처리"}
 
@@ -1745,12 +1746,8 @@ def ensure_first_of_month_snapshot(verbose: bool = True) -> dict:
     if snap.get("growth") is None or snap.get("inflation") is None:
         return {"created": False, "reason": "데이터 부족 — 회고 좌표 미산출"}
 
-    # bubble Layer 1 회고 (현재 시점 결과 그대로 — 1일 시점 가용 시계열로 재계산)
-    try:
-        from analyzers.bubble_zscore import judge_bubble_layer1
-        snap["bubble_layer1"] = judge_bubble_layer1()
-    except Exception:
-        snap["bubble_layer1"] = None
+    # 현재 시점 계산기를 과거 1일 관측처럼 저장하지 않는다.
+    snap["bubble_layer1"] = None
 
     if save_period_snapshot(first_of_month, snap):
         if verbose:
@@ -1774,22 +1771,32 @@ def sync_bubble_z_to_market_indicators(verbose: bool = True) -> int:
     Returns:
         동기화된 행 수
     """
-    from database import get_connection as _gc
+    from database import get_connection as _gc, save_market_indicator_rows
     con = _gc()
     try:
         rows = con.execute("""
-            SELECT date, bubble_z FROM period_snapshot
-            WHERE bubble_z IS NOT NULL ORDER BY date ASC
+            SELECT p.date, p.bubble_z FROM period_snapshot p
+            WHERE p.bubble_z IS NOT NULL AND NOT EXISTS (
+                SELECT 1 FROM market_indicators m
+                WHERE m.date=p.date AND m.keyword='BUBBLE_Z'
+            ) ORDER BY p.date ASC
         """).fetchall()
         n = 0
-        for d, bz in rows:
-            con.execute(
-                "INSERT OR REPLACE INTO market_indicators (date, keyword, value) "
-                "VALUES (?, 'BUBBLE_Z', ?)",
-                (d, bz),
-            )
-            n += 1
-        con.commit()
+        # 누락 값만 수입한다. 과거 행/출처를 재작성하거나 원천 관측일을 추정하지 않는다.
+        valid_rows = [(d, "BUBBLE_Z", finite_or_none(bz)) for d, bz in rows
+                      if finite_or_none(bz) is not None]
+        n = save_market_indicator_rows(
+            valid_rows,
+            run_id=f"period_legacy_import_{uuid4().hex}",
+            lineage={"BUBBLE_Z": {
+                "source": "legacy_period_snapshot",
+                "source_series": "period_snapshot.bubble_z",
+                "observation_date": None,
+                "fetch_status": "degraded",
+                "derivation_version": "legacy_cache_import_v1",
+                "inputs_json": {"limitation": "original input lineage unavailable"},
+            }},
+        )
         if verbose:
             print(f"[Phase10A] BUBBLE_Z market_indicators 동기화: {n}건")
         return n
@@ -1804,7 +1811,7 @@ def sync_bubble_z_to_market_indicators(verbose: bool = True) -> int:
 
 
 def generate_daily_snapshot(target_date: Optional[str] = None,
-                             verbose: bool = True) -> dict:
+                             verbose: bool = True, *, run_id: str | None = None) -> dict:
     """
     target_date(없으면 오늘) 시점의 4분면 좌표를 계산하여
     period_snapshot 테이블에 UPSERT 저장.
@@ -1822,7 +1829,7 @@ def generate_daily_snapshot(target_date: Optional[str] = None,
     """
     from database import save_period_snapshot
 
-    today = target_date or date.today().isoformat()
+    today = target_date or kst_today().isoformat()
 
     if verbose:
         print(f"\n[period_snapshot] {today} 4분면 좌표 자동 스냅샷")
@@ -1839,7 +1846,8 @@ def generate_daily_snapshot(target_date: Optional[str] = None,
     # (v2026.05.01) 거품 Layer 1 결과 함께 캐시 저장
     try:
         from analyzers.bubble_zscore import judge_bubble_layer1
-        snap["bubble_layer1"] = judge_bubble_layer1()
+        snap["bubble_layer1"] = (
+            judge_bubble_layer1() if today == kst_today().isoformat() else None)
     except Exception as _be:
         snap["bubble_layer1"] = None
         if verbose:
@@ -1853,20 +1861,29 @@ def generate_daily_snapshot(target_date: Optional[str] = None,
         # 못 막는 상류 누수. 비유한 bz 는 동기 저장 생략(market_indicators 오염 차단).
         bz = finite_or_none(bub.get("composite")) if isinstance(bub, dict) else None
         if bz is not None:
-            from database import get_connection as _gc
-            _con = _gc()
-            try:
-                _con.execute(
-                    "INSERT OR REPLACE INTO market_indicators (date, keyword, value) "
-                    "VALUES (?, 'BUBBLE_Z', ?)",
-                    (today, bz),
-                )
-                _con.commit()
-            finally:
-                _con.close()
+            from database import save_market_indicator_rows
+            save_market_indicator_rows(
+                [(today, "BUBBLE_Z", bz)],
+                run_id=run_id or f"period_snapshot_{uuid4().hex}",
+                lineage={"BUBBLE_Z": {
+                    "source": "derived_bubble_layer1",
+                    "source_series": "analyzers.bubble_zscore.judge_bubble_layer1",
+                    # The legacy calculator returns components but no input dates.
+                    # Materialization today is not evidence of observation today.
+                    "observation_date": None,
+                    "fetch_status": "degraded",
+                    "derivation_version": f"bubble_layer1_stage_{bub.get('stage', 'unknown')}_v1",
+                    "inputs_json": {
+                        "components": bub.get("components") or [],
+                        "n_used": bub.get("n_used"),
+                        "limitation": "input observation dates not emitted by calculator",
+                    },
+                }},
+            )
     except Exception as _bzs:
         if verbose:
             print(f"  ⚠️ BUBBLE_Z market_indicators 동기화 실패: {_bzs}")
+        raise
 
     ok = save_period_snapshot(today, snap)
     if verbose and ok:

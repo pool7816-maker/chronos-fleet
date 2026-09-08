@@ -10,7 +10,8 @@
 > 독립 투자 운용 헌장 통합 감사·레짐 단일 확인 관찰·딥바이 고정 탄약 v2·전략 권한
 > 경계 감사·현재 정책 포트폴리오 투영·예약 수집 실경로 감사·투자 운용 헌장 운영
 > 정합 개정·CASH 원장 단일 권위·현금 저장 런타임 안전·백테스트 격리:
-> 2026-09-02 · 위성 산업군 확장·WMT 분류·추천 명시 확인: 2026-09-07
+> 2026-09-02 · 위성 산업군 확장·WMT 분류·추천 명시 확인: 2026-09-07 ·
+> 실사용 감사 오류 수정·AI/회계/입력/수집/출처 경계: 2026-09-08
 >
 > 상세 정본: `chronos_handover_v2026.08.02.md`
 > 신전략 방법론 정본: `docs/INVESTMENT_METHODOLOGY_ADAPTIVE_GROWTH_V2.md`
@@ -93,6 +94,17 @@
   총 28개 선택지로 확장하고 위험 태그를 34개로 정리했다. 목록은 한글 분야·설명을
   표시하며 추천은 별도 버튼으로 선택란에만 불러온다. `OTHER_REVIEW`는 더 이상 4%
   검사 완료 증거가 아니다.
+
+### Phase 83 후속 — 오류 재발 방지 이후의 범위
+
+- 회계·기준점 동시성·ASK 현금 전달·위성 폼 상태·키 노출·중복 수집 오류를 수정했다.
+  검증과 보류 범위는 `docs/PHASE83_AUDIT_ERROR_FIXES.md`에 정리했다.
+- BUBBLE_Z는 새 값/출처 기록 누락을 막았지만 실제 입력 관측일 추적은 남아 있다.
+  출처 상태를 `NULL/degraded`에서 임의로 정상 승격하지 않는다.
+- TLH 후보·절세액은 검증된 보유 원가 계산기 전까지 보류한다. 자연어 조건을
+  구조화 확인 UI로 옮기는 작업과 비활성 코드 삭제는 별도 범위로 검토한다.
+- 실제 공급자 답변 품질 검증에는 별도 호출·과금 동의가 필요하다.
+- Phase 82~83 변경의 GitHub push·Drive 미러 갱신은 사용자 승인 대기다.
 
 ## P0 — 다음 실제 입력
 
@@ -412,6 +424,7 @@ DecisionPacket은 같은 판정과 연구 목표를 읽는다.
 | Phase 80 | CASH 원장 USD를 실제 사용 가능·포트폴리오 현금의 단일 권위로 통합하고 한 금액·한 편집 경로로 단순화 | `docs/PHASE80_CASH_LEDGER_SINGLE_AUTHORITY.md` |
 | Phase 81 | 현금 커밋 후 UI 실패를 저장·동기화 서비스와 버튼 회귀로 수정하고 검증되지 않은 백테스트를 활성 메뉴에서 격리 | `docs/PHASE81_RUNTIME_SAFETY_AND_BACKTEST_QUARANTINE.md` |
 | Phase 82 | 위성 산업군·위험 태그 확장, WMT 종합·식료품 소매 권고, 추천 자동확정과 재검토 임시값의 거짓 확인 차단 | `docs/PHASE82_SATELLITE_TAXONOMY_EXPANSION.md` |
+| Phase 83 | 실사용 감사 오류의 회계·입력·AI·수집·출처 경계 수정과 보수적 보류 | `docs/PHASE83_AUDIT_ERROR_FIXES.md` |
 
 과거 Phase 1~13의 흐름은 `docs/HISTORY_INDEX.md`에서 먼저 찾고, 정확한 구 문장이
 필요할 때만 `docs/archive/HANDOVER_LEGACY_MANIFEST_v2026.07.19.md`가 봉인한 Git

@@ -60,6 +60,7 @@ from ui.input_governance import (
     parse_optional_iso_date,
     serialize_optional_iso_date,
 )
+from ui.satellite_metadata_state import metadata_widget_key
 from satellite_taxonomy import (
     canonical_group_code,
     canonical_risk_tags,
@@ -489,8 +490,8 @@ if is_tab1:
         _existing_sat_meta.get("concentration_group"))
     _sat_tag_default = canonical_risk_tags(
         _existing_sat_meta.get("risk_exposure_tags") or [])
-    _sat_group_widget_key = f"sat_group_{sat_ticker or 'new'}"
-    _sat_tag_widget_key = f"sat_tags_{sat_ticker or 'new'}"
+    _sat_group_widget_key = metadata_widget_key("sat_group", sat_ticker, _existing_sat_meta)
+    _sat_tag_widget_key = metadata_widget_key("sat_tags", sat_ticker, _existing_sat_meta)
     if sat_ticker:
         _render_satellite_recommendation(
             ticker=sat_ticker,
@@ -553,12 +554,12 @@ if is_tab1:
             sat_eval_ref = st.text_input(
                 "외부 기업평가 문서·ID (선택)",
                 value=str(_existing_sat_meta.get("external_evaluation_ref") or ""),
-                key=f"sat_eval_ref_{sat_ticker or 'new'}")
+                key=metadata_widget_key("sat_eval_ref", sat_ticker, _existing_sat_meta))
             sat_eval_asof_date = st.date_input(
                 "외부 평가 기준일 (선택)",
                 value=_sat_asof_default,
                 max_value=kst_today(),
-                key=f"sat_eval_asof_{sat_ticker or 'new'}")
+                key=metadata_widget_key("sat_eval_asof", sat_ticker, _existing_sat_meta))
             if _sat_asof_was_future:
                 st.warning(
                     "기존 외부 평가 기준일이 미래여서 KST 오늘로 임시 표시했습니다. "
@@ -687,8 +688,8 @@ if is_tab1:
                 _edit_meta.get("concentration_group"))
             _edit_tag_default = canonical_risk_tags(
                 _edit_meta.get("risk_exposure_tags") or [])
-            _edit_group_widget_key = f"sat_meta_group_{_edit_ticker}"
-            _edit_tag_widget_key = f"sat_meta_tags_{_edit_ticker}"
+            _edit_group_widget_key = metadata_widget_key("sat_meta_group", _edit_ticker, _edit_meta)
+            _edit_tag_widget_key = metadata_widget_key("sat_meta_tags", _edit_ticker, _edit_meta)
             _render_satellite_recommendation(
                 ticker=_edit_ticker,
                 current_group=_edit_group_default,
@@ -741,10 +742,12 @@ if is_tab1:
                 with _mc2:
                     _edit_ref = st.text_input(
                         "외부 기업평가 문서·ID", value=str(
-                            _edit_meta.get("external_evaluation_ref") or ""))
+                            _edit_meta.get("external_evaluation_ref") or ""),
+                        key=metadata_widget_key("sat_meta_ref", _edit_ticker, _edit_meta))
                     _edit_asof_date = st.date_input(
                         "외부 평가 기준일 (선택)", value=_edit_asof_default,
-                        max_value=kst_today())
+                        max_value=kst_today(),
+                        key=metadata_widget_key("sat_meta_asof", _edit_ticker, _edit_meta))
                     if _edit_asof_was_future:
                         st.warning(
                             "기존 외부 평가 기준일이 미래여서 KST 오늘로 임시 표시했습니다. "

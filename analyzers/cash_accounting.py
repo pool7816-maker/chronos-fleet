@@ -50,7 +50,7 @@ def build_cash_accounting_for_market_values(
     ledger_cash = finite_or_none(evidence.get("ledger_cash_usd"))
     cash_usd = (
         float(ledger_cash)
-        if status.get("accounting_ready") and ledger_cash is not None else 0.0
+        if status.get("accounting_ready") and ledger_cash is not None else None
     )
     # Phase 80: 과거 브로커 KRW 필드는 감사 참조다. 활성 회계는 사용자가 직접
     # 확인한 USD CASH 원장 하나만 사용하므로 숨은 KRW 잔액을 분모에 더하지 않는다.
@@ -72,6 +72,10 @@ def build_cash_accounting_for_market_values(
         cash_krw=cash_krw,
         usd_krw=None,
     )
+    if not status.get("accounting_ready"):
+        # Unknown/invalid cash is not a zero balance. Preserve fail-closed
+        # validity for snapshot publication and every policy/UI consumer.
+        cash_equiv["cash_value_usd"] = None
     total = finite_or_none(accounting.get("total_value_usd"))
     cash_equiv_value = finite_or_none(cash_equiv.get("cash_equiv_value_usd"))
     cash_equiv_pct = (

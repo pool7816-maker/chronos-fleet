@@ -9,6 +9,7 @@ from collect_runtime import (
     read_runtime_status,
     run_collection,
     run_in_process_collection,
+    write_runtime_status,
 )
 
 
@@ -163,3 +164,57 @@ def test_running_or_old_ok_attempt_never_reports_healthy():
 
     assert _runtime_collection_findings(stuck, now=now)[0]["severity"] == "BLOCKED"
     assert _runtime_collection_findings(stale, now=now)[0]["severity"] == "BLOCKED"
+
+
+def test_duplicate_launcher_does_not_replace_running_owner(tmp_path):
+    path = tmp_path / "runtime.json"
+    def first_child(*args, **kwargs):
+        original = read_runtime_status(path)
+        assert original["status"] == "running"
+        assert run_collection([], status_path=path, popen_factory=lambda *a, **k:
+            pytest.fail("duplicate child must not start")) == 3
+        assert read_runtime_status(path) == original
+        return _FakeProcess(["done\n"], 0)
+    assert run_collection([], status_path=path, popen_factory=first_child) == 0
+    assert read_runtime_status(path)["status"] == "ok"
+
+
+@pytest.mark.parametrize("previous", [None, {"attempt_id": "active", "status": "running"}])
+def test_child_lease_rejection_restores_prior_status(tmp_path, previous):
+    path = tmp_path / "runtime.json"
+    if previous is not None:
+        write_runtime_status(previous, path)
+    assert run_collection([], status_path=path, popen_factory=lambda *a, **k:
+        _FakeProcess(["already running\n"], 3)) == 3
+    assert read_runtime_status(path) == previous
+    # The OS lock is released, including after a rejected lease.
+    assert run_collection([], status_path=path, popen_factory=lambda *a, **k:
+        _FakeProcess([], 0)) == 0
+
+
+@pytest.mark.parametrize("child_exit", [0, 1, 3])
+def test_late_child_does_not_overwrite_newer_ui_result(tmp_path, child_exit):
+    path = tmp_path / "runtime.json"
+    newer = {"attempt_id": "ui_completed", "status": "ok"}
+    def child(*args, **kwargs):
+        write_runtime_status(newer, path)
+        return _FakeProcess([], child_exit)
+    assert run_collection([], status_path=path, popen_factory=child) == child_exit
+    assert read_runtime_status(path) == newer
+
+
+def test_launcher_redacts_failure_log_and_console(tmp_path, capsys):
+    path = tmp_path / "runtime.json"
+    assert run_collection([], status_path=path, popen_factory=lambda *a, **k:
+        _FakeProcess(["request failed ?key=private-value&x=1\n"], 1)) == 1
+    assert "private-value" not in path.read_text(encoding="utf-8")
+    assert "private-value" not in capsys.readouterr().out
+
+
+def test_launcher_redacts_spawn_exception(tmp_path, capsys):
+    path = tmp_path / "runtime.json"
+    def spawn(*args, **kwargs):
+        raise RuntimeError("Authorization: Bearer private-value")
+    assert run_collection([], status_path=path, popen_factory=spawn) == 1
+    assert "private-value" not in path.read_text(encoding="utf-8")
+    assert "private-value" not in capsys.readouterr().err

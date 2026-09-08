@@ -3,9 +3,9 @@
 > 고정 배포 파일명: `chronos_handover_v2026.08.02.md` — 코드·동기화 경로의 호환성을
 > 위해 이름은 유지하고 제목과 본문을 현재 정본으로 갱신한다.
 >
-> 전면 재작성일: 2026-08-02 KST · 전체 정합 감사: 2026-09-07 KST
+> 전면 재작성일: 2026-08-02 KST · 전체 정합 감사·오류 수정: 2026-09-08 KST
 >
-> 코드 기준: Phase 82 위성 산업군 확장·WMT 분류·추천 명시 확인까지 반영
+> 코드 기준: Phase 83 실사용 감사 오류·회계/입력/AI/수집/출처 경계 수정까지 반영
 >
 > 운영 데이터 기준: 2026-09-07 공용 DB·위성 분류·건강상태 읽기 전용 감사
 >
@@ -13,7 +13,7 @@
 
 이 문서는 이전 인수인계서에 새 기록을 덧붙인 개정판이 아니다. 2026-07-19판
 5,689줄 전체의 제목·본문·코드 덤프·완료 기록을 다시 분류하고, 현재 코드와
-공용 DB 및 Phase 31~82 설계·감사를 대조해 새 전략 중심으로 다시 쓴 문서다.
+공용 DB 및 Phase 31~83 설계·감사를 대조해 새 전략 중심으로 다시 쓴 문서다.
 
 과거 세부 이력은 Git과 `docs/PHASE*.md`에 보존한다. 이 문서에는 지금도 유효한
 계약, 현재와 목적지의 차이, 안전하게 목적지로 이동하는 방법만 남긴다.
@@ -135,6 +135,13 @@
   계산하고 하나의 comparison plan/hash로 봉인한다. 대안별 수량·비용·잔여현금·
   정렬과 로컬 차이만 비교하며 한쪽이 stale이면 전부 보류한다. 모든 주문형 MCP
   답변에는 `hash_verified=true`를 포함한 검증 전문을 표시한다.
+
+- Phase 83에서 잘못된 현금의 정상 0원 처리, 기준점 동시 변경 뒤 이전 수량 발행,
+  자연어 부정·미확인 오인, ASK M1 현금 선택 누락, 위성 두 폼의 예전 분류 재저장,
+  AI 오류의 키 노출과 중복 수집의 거짓 실패를 수정했다. 원가 없는 TLH는 로컬
+  세금 자료 확인으로 바꾸고 후보·절세액·수량은 보류한다. BUBBLE_Z 새 값에는
+  출처를 원자 기록하되 입력 관측일 미확인은 `NULL/degraded`로 유지한다.
+  상세 검증과 남은 범위는 `docs/PHASE83_AUDIT_ERROR_FIXES.md`를 따른다.
 
 ### 0.4 새 창 재개 카드
 
@@ -1594,6 +1601,11 @@ Claude Code 설치·구독 로그인이 준비됐을 때의 선택 adapter이며
   공시를 근거로 `종합·식료품 소매`를 권고하지만 운영 DB는 사용자 확인 전 자동
   수정하지 않는다. 상세는 `docs/PHASE82_SATELLITE_TAXONOMY_EXPANSION.md`다.
 
+- Phase 83: 회계·기준점 revision·자연어 조건·ASK M1 재원·위성 폼 상태·AI 오류
+  비밀값·원가 없는 TLH·중복 수집 상태·BUBBLE_Z 출처를 회귀로 보강했다. 실제
+  데이터 수정·기능 정리·전략 수치 변경과 원격 배포는 포함하지 않았다. 상세는
+  `docs/PHASE83_AUDIT_ERROR_FIXES.md`다.
+
 ### 19.2 기반 안전 계열
 
 - Phase 31: 공용 DB fail-closed, 지정 기록자, 수집 lease, 명시 migration,
@@ -1652,7 +1664,7 @@ Claude Code 설치·구독 로그인이 준비됐을 때의 선택 adapter이며
 - `docs/PHASE74_TRADE_PORTFOLIO_IMMEDIATE_SYNC.md`
 - `docs/PHASE75_SYSTEM_CONNECTION_AUDIT.md`
 - `docs/PHASE76_HANDOVER_COMPLETENESS_AUDIT.md`
-- `docs/HISTORY_INDEX.md` — 초기 기반부터 Phase 82까지 채택·기각·철회 색인
+- `docs/HISTORY_INDEX.md` — 초기 기반부터 Phase 83까지 채택·기각·철회 색인
 - `docs/archive/HANDOVER_LEGACY_MANIFEST_v2026.07.19.md` — 구 전문 Git 복구 봉인
 
 ### 19.4 재개 체크리스트
