@@ -17,7 +17,7 @@ def bubble_snapshot(monkeypatch):
     monkeypatch.setattr(database, "save_period_snapshot", lambda *a, **k: True)
     result = {"stage": "A", "composite": 0.5, "tier": "test", "n_used": 1,
               "components": [{"keyword": "ERP", "value": -0.1, "score": 0.3, "weight": 0.25}]}
-    monkeypatch.setattr(bubble_zscore, "judge_bubble_layer1", lambda: result)
+    monkeypatch.setattr(bubble_zscore, "judge_bubble_layer1", lambda **kw: result)
     return result
 
 
@@ -47,7 +47,7 @@ def test_meta_failure_rolls_back_value_and_propagates(temp_db, bubble_snapshot):
 
 def test_historical_snapshot_does_not_call_current_bubble_calculator(
         temp_db, bubble_snapshot, monkeypatch):
-    monkeypatch.setattr(bubble_zscore, "judge_bubble_layer1", lambda:
+    monkeypatch.setattr(bubble_zscore, "judge_bubble_layer1", lambda **kw:
         pytest.fail("current calculation cannot masquerade as historical observation"))
     captured = {}
     monkeypatch.setattr(database, "save_period_snapshot", lambda day, snap:

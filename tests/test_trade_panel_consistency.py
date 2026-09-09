@@ -1,8 +1,8 @@
 # ══════════════════════════════════════════════════════════════════════
 # tests/test_trade_panel_consistency.py — 04_trades 세금/경고 일관성 (①②) + ③b
 #
-# ① 04_trades 세금 패널이 대시보드와 같은 tax_estimator 단일 엔진 사용.
-# ② 현재비중 over_sell 경고가 ledger_exception 승인을 존중(승인분 억제).
+# ① 거래 화면은 원장 전용; 세금 자료는 활성 분석 화면의 로컬 엔진 사용.
+# ② 권위 포트폴리오 발행기의 over_sell 검사가 명시 승인을 존중.
 # ③b 히스테리시스 소액 표시 적응 자릿수.
 # (Streamlit 페이지는 import 시 UI 실행 → 소스 텍스트 스캔)
 # ══════════════════════════════════════════════════════════════════════
@@ -17,25 +17,23 @@ def _read(rel):
         return f.read()
 
 
-# ── ① 04_trades 세금 패널 = 새 엔진(확실분/상한형) ──────────────
-def test_04_tax_panel_uses_new_engine():
+# ── ① 죽은 탭 대신 활성 소비처 연결을 검사 ────────────────────
+def test_04_uses_canonical_portfolio_page_without_dead_tax_tab():
     src = _read("pages/04_trades.py")
-    # 기준점·기업행동을 반영하는 canonical estimator를 상세와 헤드라인이 함께 사용.
-    assert "from analyzers.tax_estimator import load_tax_estimate" in src
-    assert '_estimate.known_gain_krw' in src and '_estimate.upper_gain_krw' in src
-    assert '_estimate.sale_details' in src
-    assert '확실분 실현 손익' in src
-    # 구 인라인 FIFO/헤드라인(realized 합계) 제거.
-    assert 'buy_queue' not in src
-    assert 'st.metric("실현 손익 합계"' not in src
+    assert 'render_page_link("pages/01_portfolio.py"' in src
+    assert "is_tab5" not in src
+    assert "평단으로 임시 평가" not in src
+    assert "TAX_DEDUCTION" not in src
+    analysis = _read("pages/07_ai_analysis.py")
+    assert "render_tax_review(_rgt, current_year)" in analysis
 
 
 # ── ② over_sell 경고가 승인 존중 ────────────────────────────────
-def test_04_oversell_warning_respects_approval():
-    src = _read("pages/04_trades.py")
+def test_authoritative_portfolio_oversell_check_respects_approval():
+    src = _read("analyzers/portfolio_state.py")
     assert "get_approved_oversell_trade_ids" in src, "승인 필터 미배선"
-    # 미승인만 경고 + 승인분은 정보성 캡션
-    assert "_unresolved" in src and "과거 승인 over_sell" in src
+    assert 'e.get("trade_id") not in _approved' in src
+    assert 'if fatal_errors:' in src
 
 
 # ── ② 05_comparison 도 over_sell 경고 승인 존중 ─────────────────

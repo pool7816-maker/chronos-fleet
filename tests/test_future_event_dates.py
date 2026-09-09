@@ -230,8 +230,12 @@ def test_current_portfolio_pages_bound_operational_reads_to_kst_today():
     comparison = Path("pages/05_comparison.py").read_text(encoding="utf-8")
     history = Path("pages/03_history.py").read_text(encoding="utf-8")
 
-    assert "FROM trades WHERE date<=?" in trades
-    assert "MAX(date) FROM portfolio_etf WHERE date<=?" in trades
+    # The duplicate current-holdings tab was unreachable and is now removed.
+    # Current holdings still come from the canonical, date-bounded publisher.
+    assert "is_tab5" not in trades
+    publisher = Path("analyzers/portfolio_state.py").read_text(encoding="utf-8")
+    assert "build_positions(trades, as_of_date=as_of_date" in publisher
+    assert "MAX(date) FROM portfolio_etf WHERE date <= ?" in publisher
     assert comparison.count("MAX(date) FROM portfolio_etf WHERE date<=?") >= 2
     assert "price_asof IS NULL OR price_asof<=?" in comparison
     assert "MAX(date) FROM portfolio_etf WHERE date<=?" in history

@@ -265,8 +265,6 @@ def test_page_load_smoke_has_no_network_or_db_write(
 
     app = streamlit_testing.AppTest.from_file(
         str(page), default_timeout=15)
-    if page.name == "04_trades.py":
-        app.session_state["active_tab"] = "⚖️ 포트폴리오 현황"
     app.run()
 
     assert not app.exception, [exception.value for exception in app.exception]

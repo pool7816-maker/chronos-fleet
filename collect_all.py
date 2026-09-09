@@ -1505,6 +1505,10 @@ def _collect_all_body(
             result = generate_daily_snapshot(today, verbose=True, run_id=identity.run_id)
             if not result.get("saved"):
                 raise RuntimeError("period_snapshot 저장 실패 또는 좌표 데이터 부족")
+            if result.get("bubble_lineage_status") != "ok":
+                _cr.record("bubble_lineage", "degraded", critical=False,
+                           error="거품 지표 원천 증거 일부 미확인: " +
+                           ", ".join(result.get("bubble_lineage_issues") or []))
             # (v2026.05.01) 매월 1일 누락 보강 — PC 1일 비가동 시 회고 생성
             ensure_first_of_month_snapshot(verbose=True)
             return 1

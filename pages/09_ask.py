@@ -42,7 +42,6 @@ from analyzers.ask_safety import (
 from analyzers.execution_planner import (
     build_planning_context as _build_planning_context,
     resolve_effective_execution_state as _resolve_effective_execution_state,
-    parse_trade_intent as _parse_trade_intent,
     plan_contribution_for_policy as _plan_contribution,
     compare_paired_rebalance as _compare_paired_rebalance,
     plan_order_for_policy as _plan_order,
@@ -53,7 +52,8 @@ from analyzers.execution_planner import (
     attach_paired_comparison_tax_preview as _attach_paired_comparison_tax_preview,
 )
 from analyzers.execution_lineage import finalize_execution_plan as _finalize_execution_plan
-from analyzers.trade_session import resolve_trade_session as _resolve_trade_session
+from ui.ask_inputs import render_ask_turn_input as _render_ask_turn_input
+from advisor.ask_inputs import confirmation_summary as _confirmation_summary
 from analyzers.user_constraints import load_effective_user_constraints as _load_user_constraints
 from config import (
     ADAPTIVE_GROWTH_POLICY as _ADAPTIVE_GROWTH_POLICY,
@@ -1284,6 +1284,7 @@ with ctrl_col2:
 with ctrl_col3:
     if st.button("🗑️ 초기화", use_container_width=True,
                   help="대화 + 컨텍스트 캐시 모두 초기화"):
+        st.session_state.pop("ask_pending_calculator_input", None)
         st.session_state.ask_messages = []
         st.session_state.ask_api_messages = []
         st.session_state.ask_ctx_cached = None
@@ -1529,6 +1530,8 @@ for msg in st.session_state.ask_messages:
         if role == "assistant" and msg.get("external_research"):
             st.markdown("#### 🧭 시스템 판단·AI 설명")
         st.markdown(msg["content"])
+        if msg.get("input_confirmation"):
+            st.caption(msg["input_confirmation"])
         if role == "assistant" and msg.get("provider_notice"):
             st.info(msg["provider_notice"])
         if role == "assistant":
@@ -1536,6 +1539,8 @@ for msg in st.session_state.ask_messages:
 
 # ── 질문 입력 ──
 user_q = st.chat_input("질문을 입력하세요... (예: 100만원 월적립 어디 사면 되냐?)")
+user_q, _intent, _trade_session = _render_ask_turn_input(
+    user_q, previous=st.session_state.get("ask_trade_session"))
 if user_q:
     # 매 턴 저비용 fingerprint를 확인하고, 원천 변경 또는 TTL 만료 시 갱신한다.
     _now = datetime.now().astimezone()
@@ -1585,8 +1590,6 @@ if user_q:
         api_user_msg = user_q
 
     # 주문/적립 질문은 로컬 결정론적 계산을 먼저 수행해 AI가 결과를 바꾸지 못하게 한다.
-    _intent, _trade_session = _resolve_trade_session(
-        user_q, previous=st.session_state.get("ask_trade_session"))
     st.session_state.ask_trade_session = _trade_session
     _native_turn_prompt = user_q
     _plan = None
@@ -1651,10 +1654,9 @@ if user_q:
                     cost_overrides=_planner_cost_overrides,
                 )
             elif _intent.get("kind") == "DEEP_BUY_SCENARIO":
-                _mdd_match = re.search(r"(?:MDD|하락)\s*-?(\d+(?:\.\d+)?)", user_q, re.I)
                 _plan = _plan_deep_buy_scenario(
                     _planning_ctx,
-                    qqq_mdd_pct=(float(_mdd_match.group(1)) if _mdd_match else None),
+                    qqq_mdd_pct=_intent.get("qqq_mdd_pct"),
                     available_capital_krw=int(_intent.get("amount_krw") or 0),
                     scout_executed=bool(_intent.get("scout_executed")),
                     sma20_confirmed=bool(_intent.get("sma20_confirmed")),
@@ -1771,11 +1773,15 @@ if user_q:
             "\n\n[DecisionPacket v1 — 아래 JSON이 실행 권위이며 이전 숫자보다 우선]\n"
             + _canonical_json(st.session_state.ask_decision_packet)
         )
-    st.session_state.ask_messages.append({"role": "user", "content": user_q})
+    _input_confirmation_text = _confirmation_summary(_intent)
+    st.session_state.ask_messages.append({"role": "user", "content": user_q,
+                                         "input_confirmation": _input_confirmation_text})
     st.session_state.ask_api_messages.append(
         {"role": "user", "content": _api_transport_msg})
     with st.chat_message("user"):
         st.markdown(user_q)
+        if _input_confirmation_text:
+            st.caption(_input_confirmation_text)
 
     _external_research_packet = None
     _provider_notice = None

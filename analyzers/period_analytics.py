@@ -1847,7 +1847,8 @@ def generate_daily_snapshot(target_date: Optional[str] = None,
     try:
         from analyzers.bubble_zscore import judge_bubble_layer1
         snap["bubble_layer1"] = (
-            judge_bubble_layer1() if today == kst_today().isoformat() else None)
+            judge_bubble_layer1(include_lineage=True)
+            if today == kst_today().isoformat() else None)
     except Exception as _be:
         snap["bubble_layer1"] = None
         if verbose:
@@ -1865,11 +1866,10 @@ def generate_daily_snapshot(target_date: Optional[str] = None,
             save_market_indicator_rows(
                 [(today, "BUBBLE_Z", bz)],
                 run_id=run_id or f"period_snapshot_{uuid4().hex}",
-                lineage={"BUBBLE_Z": {
+                lineage={"BUBBLE_Z": bub.get("lineage") or {
                     "source": "derived_bubble_layer1",
                     "source_series": "analyzers.bubble_zscore.judge_bubble_layer1",
-                    # The legacy calculator returns components but no input dates.
-                    # Materialization today is not evidence of observation today.
+                    # Conservative compatibility for a result without a trace.
                     "observation_date": None,
                     "fetch_status": "degraded",
                     "derivation_version": f"bubble_layer1_stage_{bub.get('stage', 'unknown')}_v1",
@@ -1904,6 +1904,8 @@ def generate_daily_snapshot(target_date: Optional[str] = None,
         "inflation":     snap["inflation"],
         "quadrant":      snap["quadrant"],
         "phase_primary": snap["phase_primary"],
+        "bubble_lineage_status": (bub.get("lineage") or {}).get("fetch_status", "degraded"),
+        "bubble_lineage_issues": (bub.get("lineage_summary") or {}).get("issues") or [],
     }
 
 

@@ -125,7 +125,7 @@ if accounting.get("valid") and abs(structure_sum - 100.0) > 0.15:
     st.error(f"구조 합계가 100%와 대사되지 않습니다: {structure_sum:.3f}%")
 
 tab_structure, tab_perf, tab_risk, tab_cash, tab_transition = st.tabs([
-    "구조·밴드", "성과·보유", "분산·위험노출", "현금·배당·세금", "v2 구조 전환"
+    "구조·밴드", "성과·보유", "분산·위험노출", "현금", "v2 구조 전환"
 ])
 
 with tab_structure:

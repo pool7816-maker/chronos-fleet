@@ -134,28 +134,6 @@ def _get_latest_value(keyword: str) -> Optional[float]:
         con.close()
 
 
-def _check_5y_data_available(min_months: int = MIN_HISTORY_MONTHS) -> bool:
-    """단계 B 가동 가능 여부 — GAS와 동일 임계 24개월.
-
-    24개월 미만이면 단계 A 폴백 유지.
-    24~60개월: 가용 윈도우만큼 (window = min(60, 가용))
-    60+개월: 5Y 롤링.
-    """
-    con = get_connection()
-    try:
-        r = con.execute(
-            "SELECT COUNT(DISTINCT strftime('%Y-%m', date)) "
-            "FROM market_indicators "
-            "WHERE keyword='BUFFETT_INDICATOR' AND value IS NOT NULL AND date<=?",
-            (kst_today().isoformat(),),
-        ).fetchone()
-        return r[0] >= min_months if r else False
-    except Exception:
-        return False
-    finally:
-        con.close()
-
-
 def _get_monthly_history(keyword: str, max_months: int = 70) -> list[float]:
     """월말(또는 최신) 기준 월간 시계열 반환 (오래된 → 최신 순서).
 
@@ -224,14 +202,20 @@ def _rolling_zscore(values: list[float], window: int = ROLLING_WINDOW_MONTHS) ->
     return (values[-1] - mean) / std
 
 
-def _compute_indicator_z(keyword: str, sign: int) -> tuple[Optional[float], Optional[float]]:
+def _compute_indicator_z(keyword: str, sign: int, *, inputs: dict | None = None
+                         ) -> tuple[Optional[float], Optional[float]]:
     """
     keyword 시계열 → 디트렌드 → 5Y 롤링 z → sign 적용.
 
     Returns:
         (z_signed, latest_value) — 둘 다 None 가능
     """
-    history = _get_monthly_history(keyword, max_months=ROLLING_WINDOW_MONTHS + 10)
+    if inputs is None:
+        history = _get_monthly_history(keyword, max_months=ROLLING_WINDOW_MONTHS + 10)
+    else:
+        from analyzers.bubble_inputs import monthly_input_rows
+        history = [row["value"] for row in monthly_input_rows(
+            inputs[keyword], ROLLING_WINDOW_MONTHS + 10)]
     if len(history) < MIN_HISTORY_MONTHS:
         return None, (history[-1] if history else None)
     detrended = _linear_detrend(history)
@@ -241,7 +225,7 @@ def _compute_indicator_z(keyword: str, sign: int) -> tuple[Optional[float], Opti
     return z_raw * sign, history[-1]
 
 
-def compute_bubble_score_stage_a() -> dict:
+def compute_bubble_score_stage_a(*, inputs: dict | None = None) -> dict:
     """
     단계 A — 절대값 임계 분기 + 가중 평균 (composite_proxy).
 
@@ -263,7 +247,8 @@ def compute_bubble_score_stage_a() -> dict:
     total_weight = 0.0
 
     for kw, rule in ABSOLUTE_THRESHOLDS.items():
-        value = _get_latest_value(kw)
+        value = (_get_latest_value(kw) if inputs is None
+                 else inputs[kw][-1]["value"] if inputs[kw] else None)
         if value is None:
             continue
         score = _score_value(value, rule["thresholds"], rule["scores"])
@@ -315,7 +300,7 @@ def compute_bubble_score_stage_a() -> dict:
     }
 
 
-def compute_bubble_score_stage_b() -> dict:
+def compute_bubble_score_stage_b(*, inputs: dict | None = None) -> dict:
     """
     단계 B — 디트렌드 + 5Y(60개월) 롤링 Z-score Composite.
 
@@ -344,7 +329,7 @@ def compute_bubble_score_stage_b() -> dict:
     for name, keyword in indicator_map:
         sign = BUBBLE_SIGN_B[name]
         weight = BUBBLE_WEIGHTS_B[name]
-        z_signed, latest = _compute_indicator_z(keyword, sign)
+        z_signed, latest = _compute_indicator_z(keyword, sign, inputs=inputs)
         if z_signed is None:
             continue
         weighted_sum += z_signed * weight
@@ -402,7 +387,7 @@ def compute_bubble_score_stage_b() -> dict:
     }
 
 
-def judge_bubble_layer1() -> dict:
+def judge_bubble_layer1(*, include_lineage: bool = False) -> dict:
     """
     §2-E Layer 1 거품 상한 자동 판정.
 
@@ -412,9 +397,37 @@ def judge_bubble_layer1() -> dict:
                                   · 60+개월 — 5Y 윈도우 사용
         - 24개월 미만: 단계 A (절대값 임계 분기 폴백)
     """
-    if _check_5y_data_available(min_months=MIN_HISTORY_MONTHS):
-        return compute_bubble_score_stage_b()
-    return compute_bubble_score_stage_a()
+    from analyzers.bubble_inputs import read_bubble_inputs, build_bubble_lineage
+
+    as_of_date = kst_today().isoformat()
+    con = get_connection()
+    try:
+        inputs = read_bubble_inputs(as_of_date, con)
+    finally:
+        con.close()
+    months = sorted({row["materialization_date"][:7]
+                     for row in inputs["BUFFETT_INDICATOR"] if row["value"] is not None})
+    stage_b = len(months) >= MIN_HISTORY_MONTHS
+    result = (compute_bubble_score_stage_b(inputs=inputs) if stage_b
+              else compute_bubble_score_stage_a(inputs=inputs))
+    parameters = ({"weights": BUBBLE_WEIGHTS_B, "signs": BUBBLE_SIGN_B,
+                   "minimum_months": MIN_HISTORY_MONTHS,
+                   "rolling_months": ROLLING_WINDOW_MONTHS,
+                   "history_months": ROLLING_WINDOW_MONTHS + 10}
+                  if stage_b else {"absolute_thresholds": ABSOLUTE_THRESHOLDS})
+    lineage = build_bubble_lineage(result, inputs, as_of_date=as_of_date,
+        stage_selection={"keyword": "BUFFETT_INDICATOR", "available_months": months,
+                         "minimum_months": MIN_HISTORY_MONTHS}, parameters=parameters)
+    # Ordinary rule/Advisor consumers receive only a compact evidence summary.
+    result["lineage_summary"] = {
+        "observation_date": lineage["observation_date"],
+        "fetch_status": lineage["fetch_status"],
+        "input_hash": lineage["inputs_json"]["input_hash"],
+        "issues": lineage["inputs_json"]["issues"],
+    }
+    if include_lineage:
+        result["lineage"] = lineage
+    return result
 
 
 # ── 단독 실행 테스트 ──────────────────────────
