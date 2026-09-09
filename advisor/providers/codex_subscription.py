@@ -66,6 +66,20 @@ _PROFIT_ASSERTION_PATTERN = re.compile(r"(?:현재|지금).{0,12}(?:수익\s*중
 _AVERAGE_COST_ASSERTION_PATTERN = re.compile(
     r"(?:평단|평균\s*단가).{0,20}(?:올라|내려|낮아|높아|개선|악화)|"
     r"(?:추가\s*매수|물타기).{0,20}(?:평단|평균\s*단가)")
+_CLAIM_CLAUSE_BOUNDARY = re.compile(
+    r"[.!?;\n,]|하지만|그러나|다만|반면|그래도|지만|으나|는데|"
+    r"(?<![다라])고\s+")
+_EXPLICIT_CLAIM_UNCERTAINTY = re.compile(
+    r"(?:다고|라고|다는|라는|인지(?:는)?|는지(?:는)?|"
+    r"(?:여부|영향|방향|변화)(?:은|는|을|를)?)\s*"
+    r"(?:아직\s*|현재\s*|명확히\s*|정확히\s*)*"
+    r"(?:(?:(?:단정|확인|판단|주장|보장|말)할|알|볼)\s*수\s*"
+    r"없(?:습니다|다|음)|(?:주장|판단)(?:은|을)\s*보류(?:합니다|한다|함))\s*$")
+_CLAIM_UNCERTAINTY_LINK = re.compile(
+    r"\s*(?:[이가은는을를도의]\s*)?"
+    r"(?:(?:낮아|높아|올라|내려)(?:지|진|질|졌|가|간|갈|갔)|"
+    r"낮춘|높인|오른|내린|(?:개선|악화)(?:된|되는|될)|"
+    r"지|진|질|졌|가|간|갈|갔)?\s*")
 ADVISOR_INSTRUCTION = """You are the optional explanation layer for the Chronos investment system.
 Use only the supplied DecisionBrief, ContextEnvelope, and current question. Do not call tools,
 run commands, read files, browse the web, or infer missing market data. The packet's
@@ -182,24 +196,71 @@ def _validate_structured(value: object) -> dict:
     return value
 
 
+def _has_unverified_assertion(text: str, pattern: re.Pattern) -> bool:
+    """명시적인 판단 유보만 허용한다. 다른 절의 부정은 단정을 면제하지 않는다.
+
+    일반적인 부정어/이중부정은 허용 목록이 아니다. 이 검사는 자연어 의미 전체의
+    증명이 아니며, 인식하지 못하는 표현은 기존처럼 보수적으로 차단한다.
+    """
+    for clause in _CLAIM_CLAUSE_BOUNDARY.split(text):
+        uncertainty = _EXPLICIT_CLAIM_UNCERTAINTY.search(clause)
+        for claim in pattern.finditer(clause):
+            # 허용 어미로 주장과 유보를 직접 연결한다. '세금이 정확하다고'처럼
+            # 다른 주어/서술어의 유보를 문장 끝에서 발견해도 현재 주장을 면제하지 않는다.
+            if (not uncertainty or uncertainty.start() < claim.end()
+                    or not _CLAIM_UNCERTAINTY_LINK.fullmatch(
+                        clause, claim.end(), uncertainty.start())
+            ):
+                return True
+    return False
+
+
 def _validate_tax_basis_language(value: Mapping[str, object], packet: Mapping) -> None:
     plan = dict((packet.get("execution") or {}).get("plan") or {})
     basis = dict(plan.get("tax_basis_evidence") or {})
-    text = str(value.get("explanation") or "")
-    if not basis.get("current_profit_claim_allowed") and _PROFIT_ASSERTION_PATTERN.search(text):
+    # 불확실성 항목도 화면에 표시되는 모델 문장이다. 그쪽으로 옮긴 단정 역시 검사한다.
+    texts = [str(value.get("explanation") or ""), *(
+        str(item) for item in value.get("uncertainties") or []
+    )]
+    if not basis.get("current_profit_claim_allowed") and any(
+        _has_unverified_assertion(text, _PROFIT_ASSERTION_PATTERN) for text in texts
+    ):
         raise CodexSubscriptionError(
             AdvisorErrorCode.FACT_MISMATCH,
             technical_detail="profit assertion prohibited by incomplete FIFO/broker evidence",
         )
-    if not basis.get("average_cost_claim_allowed") and _AVERAGE_COST_ASSERTION_PATTERN.search(text):
+    if not basis.get("average_cost_claim_allowed") and any(
+        _has_unverified_assertion(text, _AVERAGE_COST_ASSERTION_PATTERN) for text in texts
+    ):
         raise CodexSubscriptionError(
             AdvisorErrorCode.FACT_MISMATCH,
             technical_detail="average-cost assertion prohibited by incomplete broker evidence",
         )
 
 
-def render_structured_response(value: Mapping[str, object]) -> str:
-    parts: list[str] = [str(value["explanation"])]
+def render_structured_response(
+    value: Mapping[str, object], packet: Mapping | None = None,
+) -> str:
+    from analyzers.execution_planner import (
+        resolve_effective_execution_state, resolve_execution_block_reason,
+    )
+
+    execution = dict((packet or {}).get("execution") or {})
+    gate = dict(execution.get("production_gate") or {})
+    plan = dict(execution.get("plan") or {})
+    state, blocked = resolve_effective_execution_state(
+        execution_state=execution.get("state"), production_gate=gate,
+        plan_state=plan.get("state"), intent=execution.get("intent") or {},
+        plan_present=bool(plan),
+    )
+    parts: list[str] = []
+    if blocked:
+        reason = resolve_execution_block_reason(
+            effective_state=state, production_gate=gate, execution=execution, plan=plan)
+        parts.append(
+            "현재 주문 수량 계산은 보류 중입니다. 아래 설명은 실행 승인이 아닙니다."
+            f"\n\n사유: {reason}")
+    parts.append(str(value["explanation"]))
     refs = list(value.get("evidence_refs") or [])
     if refs:
         parts.append("**근거 식별자:** " + ", ".join(f"`{item}`" for item in refs))
@@ -529,7 +590,7 @@ class CodexSubscriptionProvider:
             provider=self.provider_id,
             model=model,
             auth_mode=AuthMode.SUBSCRIPTION_NATIVE,
-            text=render_structured_response(structured),
+            text=render_structured_response(structured, request.packet),
             structured=structured,
             usage=usage,
             finish_reason="completed",

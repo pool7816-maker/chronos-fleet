@@ -98,3 +98,14 @@ def test_provider_payload_is_bound_to_envelope_and_smaller_than_full_packet():
         "context_envelope": envelope,
         "current_question": "질문",
     }))
+
+
+def test_provider_brief_preserves_price_source_date_and_session_age():
+    packet = _packet()
+    freshness = {"QQQ_PRICE": {
+        "observation_date": "2026-09-04", "age_sessions": 1,
+        "latest_completed_session_date": "2026-09-08",
+        "calendar": "XNYS_COMPLETED_SESSIONS",
+    }}
+    packet["data_quality"]["detail"] = {"price_freshness": freshness}
+    assert build_provider_decision_brief(packet)["data_quality"]["price_freshness"] == freshness

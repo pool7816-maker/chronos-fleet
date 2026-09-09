@@ -501,7 +501,7 @@
 | _DEFAULT.cash | 0 |
 
 ## 데이터 신뢰도 게이트 (19-①) — `DATA_QUALITY`
-*ok/degraded/hold_new_buys/blocked*
+*ok/degraded/hold_new_buys/blocked · QQQ 가격은 완료 XNYS 세션, 나머지는 평일 경과*
 
 | 키 | 값 |
 |---|---|
@@ -655,7 +655,7 @@
 | mode | adaptive_transition_live |
 | migration_phase | M1_POLICY_TRANSITION_LIVE |
 | orders_enabled | False |
-| source_sha256 | 61EF7361F050FB2E84BB88ED691C518E93101516A6A15B3988C8C1ED8B4CD462 |
+| source_sha256 | B5279796F3C80AF489ACBD3AA0B1FB3321ABDB1D502172D09215237C2A00C51A |
 | permanent_core.RSSB.target | 0.1 |
 | permanent_core.RSSB.soft_min | 0.08 |
 | permanent_core.RSSB.soft_max | 0.12 |

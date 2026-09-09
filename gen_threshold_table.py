@@ -87,7 +87,7 @@ REGISTRY = [
     ("실질 위험노출 계수 (19-②)",        "EXPOSURE_FACTORS",
      "실질β/듀레이션 — 정보성 카드"),
     ("데이터 신뢰도 게이트 (19-①)",      "DATA_QUALITY",
-     "ok/degraded/hold_new_buys/blocked"),
+     "ok/degraded/hold_new_buys/blocked · QQQ 가격은 완료 XNYS 세션, 나머지는 평일 경과"),
     ("상관 판정 기준",                    "CORR_RULES", ""),
     ("비히클 건전성 (P25-Q3)",           "VEHICLE_MONITOR",
      "AUM/거래대금 월 1회 감시"),

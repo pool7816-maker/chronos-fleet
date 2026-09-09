@@ -272,7 +272,7 @@ ADAPTIVE_GROWTH_POLICY = {
     "orders_enabled": False,
     # docs/INVESTMENT_METHODOLOGY_ADAPTIVE_GROWTH_V2.md의 UTF-8/LF 정규화 SHA-256.
     # 문서 확정 뒤 테스트가 실제 해시와 대조한다.
-    "source_sha256": "61EF7361F050FB2E84BB88ED691C518E93101516A6A15B3988C8C1ED8B4CD462",
+    "source_sha256": "B5279796F3C80AF489ACBD3AA0B1FB3321ABDB1D502172D09215237C2A00C51A",
     "permanent_core": {
         "RSSB": {"target": 0.10, "soft_min": 0.08, "soft_max": 0.12,
                  "hard_floor": 0.07, "hard_cap": 0.14},
@@ -1077,13 +1077,13 @@ EXPOSURE_FACTORS = {
 # Phase 19-① 데이터 신뢰도 게이트 (v2026.06.12)
 # "신호 발동" 전에 "이 신호를 믿어도 되는가" — 자동 차단이 아니라
 # 수동 확인 강제 (컷로스 SELL 침묵 위험 회피, §5 최종 결정은 캡틴).
-# 값 = 최신 행 기준 최대 허용 영업일 경과 (주말 제외)
+# 값 = 원천 기준 최대 허용 경과. QQQ 가격은 완료 XNYS 세션, 나머지는 평일(주말 제외).
 # ──────────────────────────────────────────────
 DATA_QUALITY = {
     # CRITICAL — 가격·변동성 (격발 룰 직접 입력). 1개라도 초과 → 'blocked'
     "critical": {
         "VIX": 2, "MOVE": 2,            # market_indicators 수집행 기준
-        "QQQ_PRICE": 2,                 # portfolio_etf QQQ 최신 행 기준
+        "QQQ_PRICE": 2,                 # QQQ 원천 관측일 → 마지막 완료 XNYS 세션
         "VIX3M": 2,                     # v2026.06.25 — ^VIX3M(MOVE 동일 독점지수
                                         # stale 클래스). Layer 0 vix_term 입력.
     },

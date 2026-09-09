@@ -189,6 +189,48 @@ def test_business_age():
     assert regime._business_age(_bd_ago(3)) in (2, 3)
 
 
+@pytest.mark.parametrize("decision_at,observed,completed,age,blocked", [
+    ("2026-09-08T00:30:00+09:00", "2026-09-04", "2026-09-04", 0, False),
+    ("2026-09-09T14:00:00+09:00", "2026-09-04", "2026-09-08", 1, False),
+    ("2026-09-10T04:59:00+09:00", "2026-09-04", "2026-09-08", 1, False),
+    ("2026-09-10T05:01:00+09:00", "2026-09-04", "2026-09-09", 2, False),
+    ("2026-09-12T06:00:00+09:00", "2026-09-04", "2026-09-11", 4, True),
+    ("2026-11-27T03:00:00+09:00", "2026-11-25", "2026-11-25", 0, False),
+    ("2026-11-28T02:59:00+09:00", "2026-11-25", "2026-11-25", 0, False),
+    ("2026-11-28T03:01:00+09:00", "2026-11-25", "2026-11-27", 1, False),
+    ("2026-09-09T14:00:00+09:00", "2026-09-10", "2026-09-08", None, True),
+    ("2026-09-09T14:00:00+09:00", "invalid", "2026-09-08", None, True),
+])
+def test_qqq_quality_uses_completed_market_sessions(
+    temp_db, monkeypatch, decision_at, observed, completed, age, blocked,
+):
+    today = date.fromisoformat(decision_at[:10])
+    monkeypatch.setattr(regime, "kst_today", lambda: today)
+    for kw in ("VIX", "MOVE", "VIX3M", "SKEW", "HY_SPREAD", "PC_EQUITY",
+               "SAHM_RULE", "ICSA"):
+        temp_db.add_indicator(kw, 1.0, today.isoformat())
+    with temp_db.conn() as conn:
+        conn.execute(
+            "INSERT INTO portfolio_etf(date,ticker,price,price_asof) VALUES(?,?,?,?)",
+            (today.isoformat(), "QQQ", 100.0, observed),
+        )
+    out = regime._assess_data_quality(decision_at=decision_at)
+    assert out["detail"]["QQQ_PRICE"] == age
+    assert (out["level"] == "blocked") is blocked
+    assert out["price_freshness"]["QQQ_PRICE"] == {
+        "observation_date": observed,
+        "age_sessions": age,
+        "max_age_sessions": 2,
+        "decision_generated_at": decision_at,
+        "latest_completed_session_date": completed,
+        "calendar": "XNYS_COMPLETED_SESSIONS",
+    }
+    with temp_db.conn() as conn:
+        assert conn.execute("SELECT price_asof FROM portfolio_etf WHERE ticker='QQQ'").fetchone()[0] == observed
+    if age and blocked:
+        assert f"QQQ_PRICE({age}완료 거래세션)" in out["stale_critical"]
+
+
 # ── v2026.06.13 값 정체(flatline) 감지 — MOVE 사건 ─────────────────────
 
 def _seed_flat(temp_db, keyword, value, n_bdays):

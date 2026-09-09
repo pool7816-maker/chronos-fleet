@@ -13,6 +13,7 @@ from advisor.providers.codex_subscription import (
     CodexSubscriptionProvider,
     _subscription_env,
     _validate_tax_basis_language,
+    render_structured_response,
 )
 
 
@@ -318,3 +319,101 @@ def test_incomplete_basis_blocks_profit_and_average_cost_assertions():
     with pytest.raises(CodexSubscriptionError) as average:
         _validate_tax_basis_language({"explanation": "추가 매수하면 평단이 낮아집니다."}, packet)
     assert average.value.code is AdvisorErrorCode.FACT_MISMATCH
+
+
+@pytest.mark.parametrize("text", [
+    "취득원가가 불완전하므로 추가 매수가 평단을 낮춘다고 단정할 수 없습니다.",
+    "추가 매수하면 평균 단가가 올라간다고 확인할 수 없습니다.",
+    "평단이 낮아지는지는 아직 판단할 수 없습니다.",
+    "현재 수익 중인지는 확인할 수 없습니다.",
+    "지금 수익권이라고 볼 수 없습니다.",
+    "현재 이익 중이라는 주장은 보류합니다.",
+    "추가 매수의 평균단가 영향을 주장할 수 없습니다.",
+    "취득원가 자료가 없어 평단 변화는 확인할 수 없습니다.",
+])
+@pytest.mark.parametrize("field", ["explanation", "uncertainties"])
+def test_basis_guard_allows_explicit_uncertainty(text, field):
+    value = {"explanation": text if field == "explanation" else "근거 부족입니다.",
+             "uncertainties": [text] if field == "uncertainties" else []}
+    _validate_tax_basis_language(value, {"execution": {"plan": None}})
+
+
+@pytest.mark.parametrize("text", [
+    "추가 매수로 평단이 낮아집니다.",
+    "평단은 올라가지 않습니다.",
+    "현재 수익 중입니다.",
+    "현재 수익 중이지만 세금은 확인할 수 없습니다.",
+    "현재 수익 중이고 평단이 낮아지는지는 확인할 수 없습니다.",
+    "현재 수익 중인 것은 맞으며 평단이 낮아지는지는 확인할 수 없습니다.",
+    "현재 수익 중이며 세금이 정확하다고 단정할 수 없습니다.",
+    "평단이 낮아졌으며 세금이 정확하다고 단정할 수 없습니다.",
+    "현재 수익 중인 자료가 있다는 사실은 확인할 수 없습니다.",
+    "평단이 낮아진 사실과 현재 수익 중인지는 확인할 수 없습니다.",
+    "현재 수익 중인지는 알 수 없습니다. 추가 매수로 평단이 낮아집니다.",
+    "평단이 낮아진다고 단정할 수 없습니다. 지금 수익권입니다.",
+    "평단이 낮아진다고 단정할 수 없습니다, 하지만 현재 수익 중입니다.",
+    "평단이 낮아진다고 단정할 수 없는 것은 아닙니다.",
+    "평단이 낮아지지 않는 것은 아닙니다.",
+    "현재 수익 중이라고 단정할 수 없지만 평단은 개선됩니다.",
+])
+@pytest.mark.parametrize("field", ["explanation", "uncertainties"])
+def test_basis_guard_still_rejects_assertions_and_mixed_clauses(text, field):
+    value = {"explanation": text if field == "explanation" else "근거 부족입니다.",
+             "uncertainties": [text] if field == "uncertainties" else []}
+    with pytest.raises(CodexSubscriptionError) as caught:
+        _validate_tax_basis_language(value, {"execution": {"plan": None}})
+    assert caught.value.code is AdvisorErrorCode.FACT_MISMATCH
+
+
+def test_basis_guard_honors_independent_explicit_claim_permissions():
+    packet = {"execution": {"plan": {"tax_basis_evidence": {
+        "current_profit_claim_allowed": True, "average_cost_claim_allowed": False,
+    }}}}
+    _validate_tax_basis_language({"explanation": "현재 수익 중입니다."}, packet)
+    with pytest.raises(CodexSubscriptionError):
+        _validate_tax_basis_language({"explanation": "평단은 낮아집니다."}, packet)
+
+
+def test_invoke_accepts_cautious_average_cost_disclaimer_once(tmp_path):
+    class CautiousRunner(FakeRunner):
+        def __call__(self, command, **kwargs):
+            completed = super().__call__(command, **kwargs)
+            if "exec" not in command:
+                return completed
+            events = [json.loads(line) for line in completed.stdout.splitlines()]
+            for event in events:
+                item = event.get("item") or {}
+                if item.get("type") == "agent_message":
+                    value = json.loads(item["text"])
+                    value["explanation"] = (
+                        "취득원가가 불완전하므로 추가 매수가 평단을 낮춘다고 단정할 수 없습니다.")
+                    item["text"] = json.dumps(value, ensure_ascii=False)
+            return subprocess.CompletedProcess(command, 0,
+                "\n".join(json.dumps(event) for event in events), "")
+
+    runner = CautiousRunner()
+    response = _provider(tmp_path, runner).invoke(_request())
+    assert "단정할 수 없습니다" in response.text
+    assert sum("exec" in command for command, _ in runner.calls) == 1
+
+
+@pytest.mark.parametrize("state", ["BLOCKED_DATA", "BLOCKED_POLICY_ACCOUNTING",
+                                  "STALE_EXECUTION_INPUTS"])
+def test_rendered_block_notice_precedes_model_explanation(state):
+    value = _response()
+    value["explanation"] = "시장 상태는 Green입니다."
+    packet = {"execution": {
+        "state": "READY", "plan": None,
+        "production_gate": {"state": state, "actions_usable": True,
+                            "reasons": ["가격 기준일 확인 필요"]},
+    }}
+    rendered = render_structured_response(value, packet)
+    assert rendered.startswith("현재 주문 수량 계산은 보류 중입니다.")
+    assert rendered.index("가격 기준일 확인 필요") < rendered.index("시장 상태는 Green")
+    assert value["explanation"] == "시장 상태는 Green입니다."
+
+
+def test_rendered_ready_explanation_does_not_invent_a_block_or_approval():
+    rendered = render_structured_response(_response(), _packet())
+    assert rendered.startswith(_response()["explanation"])
+    assert "주문 수량 계산은 보류" not in rendered

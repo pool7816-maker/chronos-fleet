@@ -22,7 +22,8 @@
 
 import sqlite3
 import json
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
+from zoneinfo import ZoneInfo
 from numeric_utils import finite_or_none  # N1: 읽기 경계 NaN/inf 차단
 from database import (
     get_connection, db_session, save_hysteresis,
@@ -3172,7 +3173,7 @@ def _business_age(date_str: str | None) -> int | None:
     return age
 
 
-def _assess_data_quality() -> dict:
+def _assess_data_quality(*, decision_at: str | None = None) -> dict:
     """Phase 19-① 데이터 신뢰도 게이트 — 룰 입력의 신선도 판정.
 
     레벨: ok → degraded(core 1개 stale) → hold_new_buys(core 2개+)
@@ -3180,6 +3181,15 @@ def _assess_data_quality() -> dict:
     ⚠️ 자동 차단 아님 — 지시서는 생성·표시 유지, 배너로 수동 확인 강제.
     """
     from config import DATA_QUALITY as DQ
+    from analyzers.execution_lineage import (
+        latest_completed_xnys_session, trading_sessions_after,
+    )
+
+    # QQQ 가격은 주문 계산기와 동일한 완료 미국 세션을 센다. 다른 지표의
+    # 주간·월간 발표 주기와 기존 평일 허용 범위는 변경하지 않는다.
+    decision_at = decision_at or datetime.now(ZoneInfo("Asia/Seoul")).isoformat(
+        timespec="seconds")
+    completed = latest_completed_xnys_session(decision_at)
 
     def _latest_date(keyword: str) -> str | None:
         try:
@@ -3267,13 +3277,31 @@ def _assess_data_quality() -> dict:
             return False
 
     detail = {}
+    price_freshness = {}
     stale_critical, stale_core = [], []
     for tier, bucket in (("critical", stale_critical), ("core", stale_core)):
         for kw, max_age in DQ[tier].items():
-            age = _business_age(_latest_date(kw))
+            observed = _latest_date(kw)
+            age = _business_age(observed)
+            if kw == "QQQ_PRICE":
+                reference = completed.get("latest_completed_session_date")
+                # 미래/누락 날짜의 기존 fail-closed를 유지한다. 오늘 날짜를 쓰던
+                # 구 스냅샷은 0으로 호환하며, 주문의 미완료 가격 검사는 별도 유지한다.
+                age = (None if age is None or not reference else
+                       0 if str(observed)[:10] >= reference else
+                       trading_sessions_after(observed, reference))
+                price_freshness[kw] = {
+                    "observation_date": observed,
+                    "age_sessions": age,
+                    "max_age_sessions": max_age,
+                    "decision_generated_at": decision_at,
+                    "latest_completed_session_date": reference,
+                    "calendar": "XNYS_COMPLETED_SESSIONS",
+                }
             detail[kw] = age
             if age is None or age > max_age:
-                bucket.append(f"{kw}({'없음' if age is None else f'{age}일'})")
+                unit = "완료 거래세션" if kw == "QQQ_PRICE" else "일"
+                bucket.append(f"{kw}({'없음' if age is None else f'{age}{unit}'})")
             elif _latest_nonfinite(kw):
                 # 날짜는 신선하나 최신 값이 NaN/inf — 격발 무력화 위험(정체와 동급)
                 bucket.append(f"{kw}(비유한 값)")
@@ -3310,7 +3338,8 @@ def _assess_data_quality() -> dict:
 
     return {"level": level, "label": label,
             "stale_critical": stale_critical, "stale_core": stale_core,
-            "flatlined": flatlined, "detail": detail}
+            "flatlined": flatlined, "detail": detail,
+            "price_freshness": price_freshness}
 
 
 def _judge_layer0_icsa() -> dict:
