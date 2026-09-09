@@ -592,6 +592,62 @@ def _monthly_change_pct(con, keyword: str, current_val: float, months: int,
     return round((current_val / row[0] - 1) * 100, 2)
 
 
+def _valid_observation_date(value, materialization_date: str) -> str | None:
+    from datetime import date
+    try:
+        parsed = date.fromisoformat(value)
+        return value if parsed.isoformat() == value and value <= materialization_date else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _monthly_change_observation(con, keyword: str, current_value: float,
+                                current_meta: dict, months: int, today: str) -> dict | None:
+    """Exact calendar-month anchor and the actual two inputs, without DB writes.
+
+    Unlike appending a value-only history, a repeated collection in the current
+    month cannot move the anchor forward or collapse equal-valued months.
+    """
+    from datetime import date
+    from numeric_utils import finite_or_none
+    current_value = finite_or_none(current_value)
+    if current_value is None or current_value <= 0 or months < 1:
+        return None
+    day = date.fromisoformat(today)
+    year, month_zero = divmod(day.year * 12 + day.month - 1 - months, 12)
+    anchor = f"{year:04d}-{month_zero + 1:02d}"
+    row = con.execute("""
+        SELECT m.date,m.value,i.source,i.observation_date,i.fetch_status,
+               i.run_id,i.retrieved_at,i.inputs_json
+        FROM market_indicators m LEFT JOIN indicator_meta i USING(date,keyword)
+        WHERE m.keyword=? AND substr(m.date,1,7)=? AND m.value IS NOT NULL
+        ORDER BY m.date DESC LIMIT 1
+    """, (keyword, anchor)).fetchone()
+    base = finite_or_none(row[1]) if row else None
+    if base is None or base <= 0:
+        return None
+    current_date = _valid_observation_date(current_meta.get("observation_date"), today)
+    base_date = _valid_observation_date(row[3], row[0])
+    verified = (current_date is not None and base_date is not None
+                and base_date <= current_date
+                and current_meta.get("fetch_status") == "ok" and row[4] == "ok"
+                and bool(current_meta.get("run_id") and current_meta.get("retrieved_at"))
+                and bool(row[2] and row[2] != "unknown" and row[5] and row[6]))
+    return {"price": round((current_value / base - 1) * 100, 2), "daily": None,
+        "_lineage": {
+            "source": "derived", "source_series": keyword,
+            "observation_date": current_date if current_date and base_date else None,
+            "fetch_status": "ok" if verified else "degraded",
+            "derivation_version": f"{keyword.lower()}_{months}m_calendar_anchor_v2",
+            "inputs_json": {"anchor_month": anchor, "months": months,
+                "current": {"materialization_date": today, "value": current_value,
+                            **current_meta},
+                "base": dict(zip(("materialization_date", "value", "source",
+                    "observation_date", "fetch_status", "run_id", "retrieved_at",
+                    "upstream_inputs_json"), row))},
+        }}
+
+
 def _build_indicator_lineage(
     today: str,
     fred_meta: dict,
@@ -609,13 +665,16 @@ def _build_indicator_lineage(
 
     # portfolio 가격에서 계산한 시장 비율의 입력 관측일.
     for ticker, value in portfolio_data.items():
-        if not isinstance(value, dict) or value.get("price") is None:
+        if (not isinstance(value, dict) or value.get("price") is None
+                or "price_asof" not in value):
+            # portfolio_data also contains computed ratios, not raw ticker prices.
+            # Do not register those as Yahoo observations and shadow derivation below.
             continue
         lineage.setdefault(ticker, {
             "source": "yahoo",
             "source_series": ticker,
             "observation_date": value.get("price_asof"),
-            "fetch_status": "ok",
+            "fetch_status": "ok" if _valid_observation_date(value.get("price_asof"), today) else "degraded",
         })
 
     if fg_data.get("GRID") is not None:
@@ -626,14 +685,14 @@ def _build_indicator_lineage(
             "fetch_status": "ok",
         }
     if "SP500_EARNINGS_YIELD" in saved_keywords:
-        # multpl 페이지는 값은 주지만 관측 기준일을 제공하지 않는다. 수집일을
-        # 관측일로 위장하지 않고 degraded/NULL로 남긴다.
-        lineage["SP500_EARNINGS_YIELD"] = {
+        # The collector binds the current value and chart date from one response.
+        # Legacy scalar-only responses remain degraded; never manufacture today's date.
+        lineage.setdefault("SP500_EARNINGS_YIELD", {
             "source": "multpl",
             "source_series": "sp-500-earnings-yield",
             "observation_date": None,
             "fetch_status": "degraded",
-        }
+        })
 
     derived_inputs = {
         "REAL_RATE": ("real_rate_v1", ["TNX", "T10YIE"]),
@@ -679,11 +738,8 @@ def _build_indicator_lineage(
     for keyword, (version, inputs) in derived_inputs.items():
         if keyword not in saved_keywords or keyword in lineage:
             continue
-        dates = [
-            lineage.get(source, {}).get("observation_date")
-            for source in inputs
-            if lineage.get(source, {}).get("observation_date")
-        ]
+        dates = [_valid_observation_date(
+            lineage.get(source, {}).get("observation_date"), today) for source in inputs]
         input_degraded = any(
             lineage.get(source, {}).get("fetch_status") != "ok"
             for source in inputs
@@ -691,9 +747,9 @@ def _build_indicator_lineage(
         lineage[keyword] = {
             "source": "derived",
             "source_series": "+".join(inputs),
-            "observation_date": min(dates) if dates else None,
+            "observation_date": min(dates) if dates and all(dates) else None,
             "fetch_status": (
-                "degraded" if input_degraded or not dates else "ok"),
+                "degraded" if input_degraded or not dates or not all(dates) else "ok"),
             "derivation_version": version,
             "inputs_json": inputs,
         }
@@ -929,8 +985,11 @@ def _collect_all_body(
         from collectors.multpl import fetch_all as multpl_fetch_all
         multpl_data = multpl_fetch_all()
         ey = multpl_data.get("SP500_EARNINGS_YIELD")
+        _cr.assess_fetch("fetch_multpl", {"SP500_EARNINGS_YIELD"},
+                         {"SP500_EARNINGS_YIELD"} if ey is not None else set(), critical=False)
         if ey is not None:
-            yahoo_data["SP500_EARNINGS_YIELD"] = {"price": ey, "daily": None}
+            yahoo_data["SP500_EARNINGS_YIELD"] = {"price": ey, "daily": None,
+                "_lineage": (multpl_data.get("_lineage") or {}).get("SP500_EARNINGS_YIELD")}
             # ERP = Earnings Yield(%) - TNX(%)
             if tnx is not None:
                 erp = round(ey - tnx, 4)
@@ -938,6 +997,7 @@ def _collect_all_body(
                 print(f"  ERP (= EY {ey}% - TNX {tnx}%): {erp}%")
     except Exception as _e:
         print(f"  [multpl] 수집 중 예외: {_e}")
+        _cr.record("fetch_multpl", "degraded", critical=False, error="earnings yield fetch failed")
 
     # ── 5-C. (v2026.05.01 옵션 C) Buffett Indicator + 시장 비율 derived ──
     # Buffett Indicator = NCBEILQ027S(million $) / 1000 / GDP(billion $) * 100 (%)
@@ -961,29 +1021,22 @@ def _collect_all_body(
         rsp_spy = round(rsp_p / spy_p, 4)
         yahoo_data["RSP_SPY_RATIO"] = {"price": rsp_spy, "daily": None}
 
-        # RSP_SPY_3M_CHANGE — 정확한 3개월 전 월말 vs 현재 월 RSP/SPY 비율 변화율 (%)
-        # (v2026.05.01 결재) _get_monthly_history() 활용 — SQL 임의 날짜 검색 X
-        # 월간 시계열에서 3개월 전 행과 비교 → 시점 정합 보장
+        # RSP_SPY_3M_CHANGE — calendar month anchor, including both inputs' provenance.
         try:
-            from analyzers.bubble_zscore import _get_monthly_history
-            history = _get_monthly_history("RSP_SPY_RATIO", max_months=6)
-            # history는 시간 오름차순. 마지막은 _get_monthly_history()가 같은 월 가장 최신값으로 처리
-            # 현재 월 갱신 전이면 마지막 = 직전 월. 갱신 후엔 현재 월.
-            # rsp_spy 신규값을 마지막에 추가해 월간 시계열 구성
-            extended = list(history)
-            if not extended or extended[-1] != rsp_spy:
-                extended.append(rsp_spy)
-            if len(extended) >= 4:
-                cur_v = extended[-1]
-                ago_v = extended[-4]
-                if ago_v > 0:
-                    rsp_spy_3m_change = round((cur_v / ago_v - 1) * 100, 2)
-                    yahoo_data["RSP_SPY_3M_CHANGE"] = {"price": rsp_spy_3m_change, "daily": None}
-                    print(f"  RSP/SPY 3M 변화율 (월간 시계열): "
-                          f"{rsp_spy_3m_change:+.2f}% "
-                          f"(3M ago {ago_v:.4f} → 현재 {cur_v:.4f})")
+            current_meta = _build_indicator_lineage(today, {}, yahoo_data, portfolio_data,
+                {}, {"RSP_SPY_RATIO"})["RSP_SPY_RATIO"]
+            current_meta.update(run_id=identity.run_id, retrieved_at=_retrieved_at)
+            _con = get_connection()
+            try:
+                change = _monthly_change_observation(
+                    _con, "RSP_SPY_RATIO", rsp_spy, current_meta, 3, today)
+            finally:
+                _con.close()
+            if change is not None:
+                yahoo_data["RSP_SPY_3M_CHANGE"] = change
+                print(f"  RSP/SPY 3M 변화율 (월-앵커): {change['price']:+.2f}%")
             else:
-                print(f"  RSP/SPY 3M 변화율: 월간 시계열 부족 ({len(extended)}/4)")
+                print("  RSP/SPY 3M 변화율: 3개월 전 기준 월 자료 없음")
         except Exception as _e3m:
             print(f"  [RSP_SPY_3M_CHANGE] 계산 실패: {_e3m}")
 

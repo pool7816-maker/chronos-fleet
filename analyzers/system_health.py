@@ -29,6 +29,7 @@ _COLLECTION_STAGE_LABELS = {
     "fetch_fred": "FRED 거시지표",
     "fetch_portfolio": "포트폴리오 가격",
     "fetch_yahoo_market": "시장 가격",
+    "fetch_multpl": "이익수익률 원천",
 }
 
 _COLLECTION_SOURCE_LABELS = {
@@ -37,6 +38,7 @@ _COLLECTION_SOURCE_LABELS = {
     "ICSA": "주간 신규 실업수당 청구",
     "M2SL": "M2 통화량",
     "UMCSENT": "미시간대 소비심리",
+    "SP500_EARNINGS_YIELD": "S&P 500 이익수익률",
 }
 
 

@@ -12,7 +12,8 @@
 > 정합 개정·CASH 원장 단일 권위·현금 저장 런타임 안전·백테스트 격리:
 > 2026-09-02 · 위성 산업군 확장·WMT 분류·추천 명시 확인: 2026-09-07 ·
 > 실사용 감사 오류 수정·AI/회계/입력/수집/출처 경계: 2026-09-08 ·
-> 실제 출처 추적·ASK 확인 폼·구독 점검기·도달 불가 코드 정리: 2026-09-09
+> 실제 출처 추적·ASK 확인 폼·구독 점검기·도달 불가 코드 정리: 2026-09-09 ·
+> 새 수집의 출처 연결·3개월 기준월 정합·정리 후보 검증: 2026-09-10
 >
 > 상세 정본: `chronos_handover_v2026.08.02.md`
 > 신전략 방법론 정본: `docs/INVESTMENT_METHODOLOGY_ADAPTIVE_GROWTH_V2.md`
@@ -108,13 +109,18 @@
 - 후속 사용자 승인으로 실제 공급자 질문 3건 중 2건을 받았고 1건은 평단 검사로
   차단됐다. Phase 85에서 부정문 오탐·불확실성 필드 단정·차단 표시를 수정했다.
   자동 `PASS_IDENTITY_ONLY`와 내용 품질 검토는 다르며 수정 후 추가 실호출은 미실행이다.
-- QQQ 원천 가격은 9월 4일 그대로지만, 9월 9일 오후 기준 지연은 3평일이 아니라
-  1개 완료 거래세션이다. 상위 신선도도 같은 완료 세션을 쓰도록 교정했다. 실제 원천
-  갱신은 다음 예약 수집 결과를 확인하며 운영 재수집·백필은 하지 않았다.
+- Phase 85에서 QQQ 상위 신선도를 완료 미국 거래세션으로 교정했다. 9월 9일 밤
+  읽기 조회에서 실제 가격 기준일도 9월 8일로 갱신돼 가격 갱신 확인은 완료했다.
+- Phase 86에서 이익수익률의 표시값·차트 날짜 결속, RSP/SPY 합성 행의 출처 가로채기,
+  파생 입력 일부 날짜만으로 관측일을 만드는 오류, 같은 달 반복 수집의 3개월 기준월
+  이동을 수정했다. 다음 예약 수집의 새 출처 확인은 남고 과거 출처를 소급 보충하지 않는다.
+- 거품 계산의 선택 월별 관측일 결손은 Buffett·NDX/SPY·ERP 각 64/67, RSP/SPY 변화율
+  64/64였다. 단순 재수집으로 역사 결손이 사라지거나 전체 출처가 정상화되지는 않는다.
 - 추가 실응답 검증은 별도 전송 승인 범위에서 진행한다. 기존 최대 3건은 소진했으며
   원시 일지·전체 거래내역·키 전송과 유료 API는 허용하지 않는다.
-- 상세: `docs/PHASE85_ADVISOR_GUARD_AND_PRICE_FRESHNESS.md`.
-- Phase 82~85 변경의 GitHub push·Drive 미러 갱신은 사용자 승인 대기다.
+- 상세: `docs/PHASE85_ADVISOR_GUARD_AND_PRICE_FRESHNESS.md`,
+  `docs/PHASE86_SOURCE_LINEAGE_MAINTENANCE.md`.
+- Phase 82~86 변경의 GitHub push·Drive 미러 갱신은 사용자 승인 대기다.
 
 ## P0 — 다음 실제 입력
 
@@ -396,14 +402,15 @@ DecisionPacket은 같은 판정과 연구 목표를 읽는다.
 
 ### 12. 로컬 정리
 
-- `logs/quarantine/check_move.py`: 정식 도구로 승격하거나 보존 이유를 기록한 뒤 정리
+- `logs/quarantine/check_move.py`는 Phase 86 조회에서 이미 없었다. 실제 남은 계약
+  백업·비활성 스크립트와 역사 회귀 화면은 보존한다. 이번 작업의 파일 삭제는 없다.
 - Claude/Gemini 웹검색: 각 1회 실제 호출과 출처 각주 확인
 - CRWD 2026-07-16 매도는 2026-07-08 분할 기준점으로 USD 손익 +$99.24까지
   복구했다. 정확한 원화 손익·세금이 필요하면 증권사 기준 분할 후 4주 전체의
   원화 총취득원가를 기준점에 입력한다. 입력 전에는 원화 손익을 보류한다.
-- Python 3.14 새 `venv` 안정 관찰 뒤 584MB 구환경
-  `venv-py313-broken-20260809`를 정리한다. pytest가 100% 결과 출력 뒤 종료를
-  지연하는 현상은 별도 러너 호환성 점검 대상으로 남긴다.
+- 구환경 `venv-py313-broken-20260809`는 약 584.4 MiB이며 조회한 예약 수집·실행
+  프로세스에서 사용하지 않았다. 복구 필요성·외부 수동 참조 확인 후 삭제 범위를 승인한다.
+  최근 전체 pytest는 정상 종료했으므로 과거 종료 지연은 재발할 때만 별도 진단한다.
 
 ## 완료·보존 위치
 
@@ -435,6 +442,9 @@ DecisionPacket은 같은 판정과 연구 목표를 읽는다.
 | Phase 81 | 현금 커밋 후 UI 실패를 저장·동기화 서비스와 버튼 회귀로 수정하고 검증되지 않은 백테스트를 활성 메뉴에서 격리 | `docs/PHASE81_RUNTIME_SAFETY_AND_BACKTEST_QUARANTINE.md` |
 | Phase 82 | 위성 산업군·위험 태그 확장, WMT 종합·식료품 소매 권고, 추천 자동확정과 재검토 임시값의 거짓 확인 차단 | `docs/PHASE82_SATELLITE_TAXONOMY_EXPANSION.md` |
 | Phase 83 | 실사용 감사 오류의 회계·입력·AI·수집·출처 경계 수정과 보수적 보류 | `docs/PHASE83_AUDIT_ERROR_FIXES.md` |
+| Phase 84 | 실제 출처 추적·ASK 확인 입력·구독 점검기·도달 불가 코드 정리 | `docs/PHASE84_LINEAGE_INPUT_QA_CLEANUP.md` |
+| Phase 85 | 평단 부정문 오탐·QQQ 완료 세션·차단 표시 교정 | `docs/PHASE85_ADVISOR_GUARD_AND_PRICE_FRESHNESS.md` |
+| Phase 86 | 이익수익률·RSP/SPY 출처 연결·고정 기준월·정리 후보 확인 | `docs/PHASE86_SOURCE_LINEAGE_MAINTENANCE.md` |
 
 과거 Phase 1~13의 흐름은 `docs/HISTORY_INDEX.md`에서 먼저 찾고, 정확한 구 문장이
 필요할 때만 `docs/archive/HANDOVER_LEGACY_MANIFEST_v2026.07.19.md`가 봉인한 Git
