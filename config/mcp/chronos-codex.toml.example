@@ -17,8 +17,15 @@ enabled_tools = [
   "chronos_get_tactics",
   "chronos_plan_order",
   "chronos_plan_contribution",
+  "chronos_plan_paired_rebalance",
+  "chronos_plan_m1_transition",
+  "chronos_plan_deep_buy_scenario",
   "chronos_explain_evidence",
+  "chronos_query_records",
+  "chronos_read_record",
 ]
 
 [mcp_servers.chronos.env]
 CHRONOS_DB_PATH = "G:\\내 드라이브\\chronos-fleet-db\\chronos.db"
+CHRONOS_SCOPE_MODE = "dedicated_project"
+CHRONOS_RESEARCH_ROOT = "G:\\내 드라이브\\시장 상황 분석"

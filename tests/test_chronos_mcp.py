@@ -28,6 +28,8 @@ TOOL_NAMES = [
     "chronos_plan_m1_transition",
     "chronos_plan_deep_buy_scenario",
     "chronos_explain_evidence",
+    "chronos_query_records",
+    "chronos_read_record",
 ]
 SCOPE = "크로노스: 현재 투자 시스템 상태를 확인해줘"
 
@@ -595,7 +597,7 @@ def test_server_exposes_only_allowlisted_read_only_tools():
     paired_schema = tools[7].input_schema
     assert "comparison_destination_ticker" in paired_schema["properties"]
     assert "comparison_destination_ticker" not in paired_schema["required"]
-    evidence_schema = tools[-1].input_schema
+    evidence_schema = next(tool for tool in tools if tool.name == "chronos_explain_evidence").input_schema
     assert set(evidence_schema["properties"]["ref"]["enum"]) == {
         "methodology", "thresholds", "data_quality", "strategy_authority",
         "tactics", "cash", "transition",

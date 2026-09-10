@@ -6,6 +6,7 @@ import argparse
 import json
 from pathlib import Path
 import tomllib
+from chronos_mcp.catalog import TOOL_NAMES
 
 from advisor.model_policy import (
     CODEX_REASONING_DEFAULT,
@@ -13,19 +14,7 @@ from advisor.model_policy import (
 )
 
 
-EXPECTED_TOOLS = {
-    "chronos_get_advisor_context",
-    "chronos_get_current_status",
-    "chronos_get_strategy_authority",
-    "chronos_get_decision_packet",
-    "chronos_get_tactics",
-    "chronos_plan_order",
-    "chronos_plan_contribution",
-    "chronos_plan_paired_rebalance",
-    "chronos_plan_m1_transition",
-    "chronos_plan_deep_buy_scenario",
-    "chronos_explain_evidence",
-}
+EXPECTED_TOOLS = set(TOOL_NAMES)
 
 
 def _toml(path: Path) -> dict:
@@ -58,6 +47,10 @@ def check_scope(project_dir: Path, user_config: Path) -> dict:
         "project_chronos_enabled": chronos.get("enabled") is True,
         "project_chronos_required": chronos.get("required") is True,
         "tools_exact": enabled_tools == EXPECTED_TOOLS,
+        "research_root_explicit": bool(environment.get("CHRONOS_RESEARCH_ROOT")),
+        "instructions_match_source": instructions.replace("\r\n", "\n") == (
+            Path(__file__).resolve().parent / "config" / "chronos-advisor" / "AGENTS.md"
+        ).read_text(encoding="utf-8").replace("\r\n", "\n"),
         "dedicated_scope_mode": (
             environment.get("CHRONOS_SCOPE_MODE") == "dedicated_project"
         ),

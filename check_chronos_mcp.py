@@ -12,22 +12,11 @@ from pathlib import Path
 from mcp import ClientSession, StdioServerParameters, stdio_client
 
 from chronos_mcp.server import build_server
+from chronos_mcp.catalog import TOOL_NAMES
 
 
 ROOT = Path(__file__).resolve().parent
-EXPECTED_TOOLS = [
-    "chronos_get_advisor_context",
-    "chronos_get_current_status",
-    "chronos_get_strategy_authority",
-    "chronos_get_decision_packet",
-    "chronos_get_tactics",
-    "chronos_plan_order",
-    "chronos_plan_contribution",
-    "chronos_plan_paired_rebalance",
-    "chronos_plan_m1_transition",
-    "chronos_plan_deep_buy_scenario",
-    "chronos_explain_evidence",
-]
+EXPECTED_TOOLS = list(TOOL_NAMES)
 SCOPE_REQUEST = "크로노스: MCP 읽기 전용 라이브 점검"
 
 
@@ -41,7 +30,41 @@ async def _schema_check() -> dict:
     return {"mode": "schema", "ok": True, "tools": names}
 
 
-async def _stdio_check() -> dict:
+async def _research_probes(session, common: dict) -> list[dict]:
+    """Opt-in file reads; print coverage and hashes only, never source bodies."""
+    summaries = []
+    for filters in (
+        {"kind": "MARKET_ANALYSIS", "count": 3},
+        {"kind": "COMPANY_ANALYSIS", "ticker": "WMT", "count": 1},
+        {"kind": "COMPANY_ANALYSIS", "ticker": "CRWD", "count": 1},
+    ):
+        result = await session.call_tool("chronos_query_records", {**common, **filters})
+        body = dict(result.structured_content or {})
+        if result.is_error or not body.get("ok"):
+            raise RuntimeError(f"research query failed: {body.get('error')}")
+        summaries.append({"filters": filters, "coverage": body["coverage"],
+                          "total_records": body["total_records"], "read_parts": []})
+        for record in body["records"]:
+            if not record.get("readable"):
+                continue
+            read = await session.call_tool("chronos_read_record", {
+                **common, "selection_id": body["selection_id"],
+                "record_id": record["record_id"], "part": 0,
+            })
+            detail = dict(read.structured_content or {})
+            if read.is_error or not detail.get("ok"):
+                raise RuntimeError(f"research read failed: {detail.get('error')}")
+            data = detail["record"]
+            if data["sha256"] != record["sha256"] or data["authority"] != "RESEARCH_ONLY":
+                raise RuntimeError("research identity/authority mismatch")
+            summaries[-1]["read_parts"].append({
+                "title": data["title"], "sha256": data["sha256"],
+                "chars": len(data["content"]), "remaining_parts": data["part_count"] - 1,
+            })
+    return summaries
+
+
+async def _stdio_check(*, research: bool = False) -> dict:
     params = StdioServerParameters(
         command=sys.executable,
         args=["-X", "utf8", str(ROOT / "chronos_mcp_server.py")],
@@ -207,8 +230,10 @@ async def _stdio_check() -> dict:
                 raise RuntimeError(
                     "advisor context packet/envelope parity contract failed"
                 )
+            research_results = await _research_probes(session, common) if research else None
             return {
                 "mode": "stdio-live",
+                "research_probes": research_results,
                 "ok": True,
                 "server": initialized.server_info.name,
                 "version": initialized.server_info.version,
@@ -270,8 +295,12 @@ def main() -> None:
         action="store_true",
         help="stdio subprocess로 실제 운영 DB 읽기까지 점검",
     )
+    parser.add_argument("--research", action="store_true",
+                        help="--live에서 지정 연구 폴더의 시장/WMT/CRWD 목록과 첫 본문 부분을 읽기 점검")
     args = parser.parse_args()
-    result = asyncio.run(_stdio_check() if args.live else _schema_check())
+    if args.research and not args.live:
+        parser.error("--research requires --live")
+    result = asyncio.run(_stdio_check(research=args.research) if args.live else _schema_check())
     print(json.dumps(result, ensure_ascii=False, indent=2))
 
 

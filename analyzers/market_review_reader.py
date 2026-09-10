@@ -300,6 +300,8 @@ def find_daily_review(d: date) -> Optional[dict]:
         cand_dir = os.path.join(month_folder, subdir)
         for base in (base_name, base_alt):
             files = _candidate_files(cand_dir, base)
+            # 같은 날짜의 방송 요약은 시장 분석 원문을 대체하지 않는다.
+            files = [p for p in files if "방송" not in os.path.basename(p)]
             if files:
                 found_path = files[0]
                 break
@@ -310,6 +312,7 @@ def find_daily_review(d: date) -> Optional[dict]:
     if not found_path:
         for base in (base_name, base_alt):
             files = _candidate_files(month_folder, base)
+            files = [p for p in files if "방송" not in os.path.basename(p)]
             if files:
                 found_path = files[0]
                 break

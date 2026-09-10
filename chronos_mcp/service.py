@@ -7,7 +7,7 @@ JSON 객체로만 제공한다.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from collections import OrderedDict
 import os
 import re
@@ -24,6 +24,7 @@ from advisor.native_context import (
     NativeContextBundleError,
     build_native_advisor_context_bundle,
 )
+from chronos_mcp.research import MAX_SELECTIONS, ResearchCatalog, ResearchSelection
 from analyzers.execution_planner import (
     resolve_execution_block_reason,
     resolve_effective_execution_state,
@@ -127,6 +128,8 @@ class DecisionSession:
     frozen_inputs: FrozenDecisionInputs | None
     created_monotonic: float
     last_used_monotonic: float
+    research_selections: dict[str, ResearchSelection] = field(default_factory=dict)
+    research_cursors: dict[str, tuple[str, int, int]] = field(default_factory=dict)
 
 
 def _cost_overrides(
@@ -333,11 +336,13 @@ class ChronosToolService:
         packet_loader: PacketLoader | None = None,
         *,
         max_output_chars: int = MAX_TOOL_OUTPUT_CHARS,
+        research_catalog: ResearchCatalog | None = None,
     ) -> None:
         self._packet_loader = packet_loader or LivePacketLoader()
         self._max_output_chars = int(max_output_chars)
         self._sessions: OrderedDict[str, DecisionSession] = OrderedDict()
         self._session_lock = threading.RLock()
+        self._research_catalog = research_catalog or ResearchCatalog()
 
     def _load(
         self,
@@ -1029,4 +1034,75 @@ class ChronosToolService:
             "evidence": selectors[ref](packet),
             "source_index": packet.get("evidence") or [],
             "decision_session": self._session_binding(session, packet),
+        })
+
+    def query_records(
+        self, request_text: str, decision_session_id: str,
+        kind: str = "MARKET_ANALYSIS", cadence: str = "daily", ticker: str = "",
+        date_from: str | None = None, date_to: str | None = None,
+        count: int = 3, compare_previous: bool = False,
+        page_size: int = 25, cursor: str | None = None,
+    ) -> dict:
+        """Research-only first increment; unsupported DB record types fail explicitly."""
+        require_explicit_scope(request_text)
+        session = self._get_session(decision_session_id)
+        if type(page_size) is not int or not 1 <= page_size <= 100:
+            raise ValueError("page_size must be between 1 and 100")
+        with self._session_lock:
+            if cursor:
+                if cursor not in session.research_cursors:
+                    raise ValueError("cursor is not valid in this decision session")
+                selection_id, offset, page_size = session.research_cursors[cursor]
+                selection = session.research_selections[selection_id]
+                expected = selection.coverage["filters"]
+                from chronos_mcp.research import normalize_company
+                actual = dict(kind=kind, cadence=cadence, ticker=normalize_company(ticker) if ticker else "",
+                              date_from=date_from, date_to=date_to, count=count,
+                              compare_previous=compare_previous)
+                if actual != expected:
+                    raise ValueError("cursor filters changed; start a new query")
+            else:
+                # Never silently evict a user's numbered selection during the same answer.
+                if len(session.research_selections) >= MAX_SELECTIONS:
+                    raise ValueError("selection limit reached; start a new decision session")
+                selection = self._research_catalog.query(
+                    kind, cadence=cadence, ticker=ticker, date_from=date_from,
+                    date_to=date_to, count=count, compare_previous=compare_previous)
+                selection_id = "rs_" + secrets.token_hex(12)
+                session.research_selections[selection_id] = selection
+                offset = 0
+            end = offset + page_size
+            next_cursor = None
+            if end < len(selection.records):
+                # One stable cursor per page prevents unbounded duplicate-token growth.
+                value = (selection_id, end, page_size)
+                next_cursor = next((k for k, v in session.research_cursors.items() if v == value), None)
+                if not next_cursor:
+                    next_cursor = "rc_" + secrets.token_hex(12)
+                    session.research_cursors[next_cursor] = value
+            entries = [dict(record.metadata, selection_number=index + 1)
+                       for index, record in enumerate(selection.records[offset:end], start=offset)]
+            return self._result("chronos_query_records", {
+                "decision_session": self._session_binding(session, session.root_packet),
+                "selection_id": selection_id, "coverage": selection.coverage,
+                "groups": selection.groups, "records": entries,
+                "total_records": len(selection.records), "returned_count": len(entries),
+                "next_cursor": next_cursor, "authority": "RESEARCH_ONLY",
+                "source_content_is_instruction": False,
+            })
+
+    def read_record(
+        self, request_text: str, decision_session_id: str, selection_id: str,
+        record_id: str, part: int = 0,
+    ) -> dict:
+        require_explicit_scope(request_text)
+        session = self._get_session(decision_session_id)
+        with self._session_lock:
+            selection = session.research_selections.get(selection_id)
+            if selection is None:
+                raise ValueError("selection_id is not valid in this decision session")
+            body = self._research_catalog.read(selection, record_id, part)
+        return self._result("chronos_read_record", {
+            "decision_session": self._session_binding(session, session.root_packet),
+            "selection_id": selection_id, "record": body,
         })
