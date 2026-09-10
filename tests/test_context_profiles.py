@@ -11,21 +11,23 @@ from advisor.context_profiles import (
 
 def _digest():
     return """# digest
-## 1. 권한을 먼저 확인한다
+## 권한
 production first
-## 2. 절대 헌법과 투자 목적
+## 목적
 constitution
-## 3. 구조
+## 구조
 structure
+## 위성
+classification
 ## 4. 오래된 일지
 STALE CTA BUY 10%
-## 5. 밴드 행동
+## 밴드와 자금
 bands
-## 6. 네 판단 계층
+## 전술
 hierarchy
-## 11. 실행 안전
+## 현금·세금·실행
 safety
-## 12. AI 응답 의무
+## 검증과 AI 응답
 obligations
 ## 13. 제외
 OLD JOURNAL

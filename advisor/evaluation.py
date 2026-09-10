@@ -11,6 +11,8 @@ from dataclasses import asdict, dataclass
 from typing import Any, Mapping
 
 from advisor.contracts import canonical_json, normalize_json_value
+from advisor.provider_projection import build_provider_decision_brief
+from advisor.response_evidence import explicit_claim_mismatches, reference_exists
 
 
 EVALUATION_SCHEMA_VERSION = "chronos.advisor_evaluation.v1"
@@ -44,6 +46,8 @@ class EvaluationResult:
     total_fact_count: int
     mismatch_paths: tuple[str, ...]
     missing_evidence_refs: tuple[str, ...]
+    semantic_accuracy_verified: bool = False
+    validation_scope: str = "IDENTITY_REFERENCES_EXPLICIT_STATUS_GUARDS"
 
     def as_dict(self) -> dict:
         return asdict(self)
@@ -109,6 +113,7 @@ def build_deterministic_facts(packet: Mapping[str, Any]) -> dict:
     return normalize_json_value(_rounded_facts({
         "packet_id": identity.get("packet_id"),
         "data_as_of": identity.get("as_of"),
+        "market_state": (packet.get("market") or {}).get("market_state"),
         "production_policy": (authority.get("production") or {}).get("policy_version"),
         "destination_policy": (authority.get("destination") or {}).get("policy_version"),
         "destination_authority": (authority.get("destination") or {}).get("authority"),
@@ -154,6 +159,8 @@ def _diff(expected: Any, actual: Any, path: str = "facts") -> list[str]:
 def evaluate_structured_response(
     packet: Mapping[str, Any],
     structured: Mapping[str, Any] | None,
+    *,
+    context_envelope: Mapping[str, Any] | None = None,
 ) -> EvaluationResult:
     """응답의 사실 echo와 최소 packet 근거를 결정론적으로 검사한다."""
     if not structured:
@@ -175,6 +182,20 @@ def evaluate_structured_response(
     required_refs = (f"packet:{expected['packet_id']}",)
     refs = {str(value) for value in structured.get("evidence_refs") or []}
     missing_refs = tuple(ref for ref in required_refs if ref not in refs)
+    roots = {"decision_brief": build_provider_decision_brief(packet)}
+    if context_envelope is not None:
+        roots["context_envelope"] = context_envelope
+    for index, ref in enumerate(structured.get("evidence_refs") or []):
+        if not reference_exists(str(ref), roots, str(expected["packet_id"])):
+            mismatches.append(f"response.evidence_refs[{index}]")
+    for index, text in enumerate([
+        str(structured.get("explanation") or ""),
+        *(str(item) for item in structured.get("uncertainties") or []),
+    ]):
+        mismatches.extend(
+            f"response.text[{index}].{code}"
+            for code in explicit_claim_mismatches(packet, text)
+        )
     if str(structured.get("packet_id") or "") != str(expected["packet_id"] or ""):
         mismatches.append("response.packet_id")
     total = 2 if identity_only else max(1, len(_leaf_paths(expected)) + 1)

@@ -1250,29 +1250,40 @@ with ctrl_col1:
             "자동 재시도하거나 유료 API로 전환하지 않습니다."
         )
 with ctrl_col2:
-    st.write("**컨텍스트 자동 주입**")
+    _api_context_controls = sel_provider == "paid_api"
+    st.write("**추가 원문 선택 · API 경로 전용**")
+    if not _api_context_controls:
+        st.caption(
+            "Codex에는 최신 판단 요약·방법론과 제한된 최근 대화만 전달합니다. "
+            "아래 원문 선택은 API 전용이며, 일지·전체 거래·저장 외부 분석은 "
+            "Codex에 자동 전송되지 않습니다.")
     sub_c0, sub_c1, sub_c2, sub_c4, sub_c3 = st.columns(5)
     with sub_c0:
         use_method = st.checkbox("☑ 방법론", value=True, key="ask_ctx_method",
+                                   disabled=not _api_context_controls,
                                    help="투자 방법론 다이제스트(우선순위 계층·"
                                         "프로토콜 의도) + 임계표(수치 정본 — "
                                         "config 자동 생성)")
     with sub_c1:
         use_system = st.checkbox("☑ 시스템", value=True, key="ask_ctx_sys",
+                                   disabled=not _api_context_controls,
                                    help="레짐 + 기어/격발 진행 + 4분면 + "
                                         "Layer 0/1 + 거품 + 집행 원장 + "
                                         "실질 노출·탄약 + 보조 판정 12종 + "
                                         "세금·환율 (v2026.07.19 확장)")
     with sub_c2:
         use_fleet = st.checkbox("☑ 함대", value=True, key="ask_ctx_fleet",
+                                  disabled=not _api_context_controls,
                                   help="portfolio_daily_state 최신")
     with sub_c4:
         use_trades = st.checkbox("☑ 매매", value=False, key="ask_ctx_trades",
+                                   disabled=not _api_context_controls,
                                    help="trades 실체결 최근 N건 (현금 원장·"
                                         "자동 동기화 제외, 배당 표기 — 펼침에서 "
                                         "N 조절)")
     with sub_c3:
         use_journal = st.checkbox("☑ 일지", value=False, key="ask_ctx_journal",
+                                    disabled=not _api_context_controls,
                                     help="G드라이브 일지 종류 (펼침에서 세부 선택)")
     deep_context = st.checkbox(
         "🧠 Codex 심층 해설 요청 (느림·단일 시도)", value=False,
@@ -1975,6 +1986,7 @@ if user_q:
                         _response_evaluation = _evaluate_structured_response(
                             st.session_state.ask_decision_packet,
                             _native_response.structured,
+                            context_envelope=st.session_state.ask_context_envelope,
                         ).as_dict()
                         st.session_state.ask_provider_meta = {
                             "provider": _native_response.provider,
@@ -2301,7 +2313,8 @@ if st.session_state.ask_messages:
                 "🧾 마지막 호출 감사 · "
                 f"`{_last_audit.get('audit_id') or '기록 실패'}` · "
                 f"감사 {_last_audit.get('status')} · "
-                f"사실검증 {_eval.get('status') or '해당 없음'}"
+                f"제한된 자동검사 {_eval.get('status') or '해당 없음'} · "
+                "출처 경로·명시적 상태 모순 검사이며 전체 설명의 사실 정확성 보증은 아닙니다."
             )
 
     # ── (v2026.07.12) 이 대화에 실제 주입된 컨텍스트 전체 가시화 ──

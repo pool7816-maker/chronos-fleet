@@ -62,7 +62,8 @@ def _live(provider: CodexSubscriptionProvider, *, case: str = "authority",
         timeout_seconds=CODEX_GENERAL_TIMEOUT_SECONDS,
         context_envelope=envelope,
     ))
-    evaluation = evaluate_structured_response(packet, response.structured)
+    evaluation = evaluate_structured_response(
+        packet, response.structured, context_envelope=envelope)
     result = {
         "mode": "live",
         "case": case,

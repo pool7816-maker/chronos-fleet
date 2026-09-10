@@ -1503,6 +1503,18 @@ def _load_latest_tracked_price_rows(
     """.format(placeholders), (*tickers, cutoff_date, cutoff_date)).fetchall()
 
 
+def market_time_basis(source_dates: dict, materialization_date: str | None) -> dict:
+    """A mixed-frequency data set has no invented single observation date."""
+    dates = {key: value for key, value in source_dates.items() if key != "market"}
+    values = set(dates.values())
+    common = next(iter(values)) if len(values) == 1 and None not in values else None
+    return {
+        "market_observation_date": source_dates.get("market") or common,
+        "market_materialization_date": materialization_date,
+        "market_indicator_observation_dates": dates,
+    }
+
+
 def build_planning_context(regime_result: dict) -> dict:
     """운영 DB를 읽어 순수 계산기에 전달할 권위 스냅샷을 만든다."""
     from analyzers.cash_accounting import build_cash_accounting_for_market_values
@@ -1511,6 +1523,7 @@ def build_planning_context(regime_result: dict) -> dict:
         load_adaptive_hard_cap_streaks,
         load_active_deep_buy_ammo_cycle,
         load_authoritative_portfolio_snapshot,
+        load_satellite_asset_metadata,
         kst_today,
         load_latest_strategy_policy_snapshot,
         load_strategy_migration_state,
@@ -1533,6 +1546,19 @@ def build_planning_context(regime_result: dict) -> dict:
         str(r["ticker"]): float(r["shares"])
         for r in rows
         if r.get("ticker") and finite_or_none(r.get("shares")) is not None
+    }
+    # Recorded weighted-average cost is not proof of complete FIFO or broker tax basis.
+    average_costs = {
+        str(r["ticker"]): finite_or_none(r.get("avg_cost_usd"))
+        for r in rows if r.get("ticker")
+    }
+    classifications = {
+        row["ticker"]: {
+            key: row.get(key) for key in (
+                "concentration_group", "risk_exposure_tags", "classification_status")
+        }
+        for row in load_satellite_asset_metadata()
+        if row["ticker"] in quantities
     }
     price_asof = {
         str(r["ticker"]): auth.get("price_asof") or auth.get("date")
@@ -1704,15 +1730,10 @@ def build_planning_context(regime_result: dict) -> dict:
         or (broker_cash or {}).get("date")
         or auth.get("date")
     )
-    market_asof = (
-        collection_source_asof.get("market")
-        or regime_result.get("date")
-        or auth.get("price_asof")
-    )
     as_of_matrix = {
         "decision_generated_at": built_at,
         "last_successful_collection_at": last_successful_collection_at,
-        "market_observation_date": market_asof,
+        **market_time_basis(collection_source_asof, regime_result.get("date")),
         "portfolio_snapshot_date": auth.get("date"),
         "portfolio_revision": auth.get("source_revision"),
         "price_observation_dates": price_asof,
@@ -1768,6 +1789,8 @@ def build_planning_context(regime_result: dict) -> dict:
         "total_value_usd": round(total, 2),
         "market_values": mvs,
         "quantities": quantities,
+        "average_costs": average_costs,
+        "holding_classifications": classifications,
         "prices": prices,
         "price_asof": price_asof,
         "fx_rate": fx_rate,

@@ -59,7 +59,8 @@ FORBIDDEN_ITEM_TYPES = {
 }
 RESPONSE_FIELDS = ("explanation", "packet_id", "evidence_refs", "uncertainties")
 _DETERMINISTIC_NUMBER_PATTERN = re.compile(
-    r"(?:[$₩]\s*\d|\d[\d,.]*\s*(?:%|퍼센트|달러|원|주|USD|KRW))",
+    r"(?:[$₩]\s*\d|\d[\d,.]*\s*(?:%|퍼센트|달러|원|"
+    r"주(?!간|일|차|\s+(?:동안|간격))|USD|KRW))",
     re.IGNORECASE,
 )
 _PROFIT_ASSERTION_PATTERN = re.compile(r"(?:현재|지금).{0,12}(?:수익\s*중|수익권|이익\s*중)")
@@ -85,7 +86,10 @@ Use only the supplied DecisionBrief, ContextEnvelope, and current question. Do n
 run commands, read files, browse the web, or infer missing market data. The packet's
 production authority, data gates, cash, deterministic execution plan, transition phase,
 and active tactics are immutable. Copy packet_id exactly and include packet:<packet_id>
-in evidence_refs. Do not restate order quantities, fees, weights, tax values, or other
+in evidence_refs. Other references must be existing decision_brief.<field.path> or
+context_envelope.<field.path> paths in this payload, never invented paths or URLs.
+Current market state, production policy and automatic-order authority must agree with
+the supplied brief, including in uncertainties. Do not restate order quantities, fees, weights, tax values, or other
 deterministic numbers; the local renderer owns those facts. Explain the meaning and tradeoffs
 qualitatively. If tax_basis_evidence does not explicitly allow a claim, never assert that a
 position is currently profitable or that an additional purchase raises/lowers average cost.
@@ -575,7 +579,8 @@ class CodexSubscriptionProvider:
             )
         structured, usage, thread_id = _parse_jsonl(stdout)
         _validate_tax_basis_language(structured, request.packet)
-        evaluation = evaluate_structured_response(request.packet, structured)
+        evaluation = evaluate_structured_response(
+            request.packet, structured, context_envelope=request.context_envelope)
         if evaluation.status not in {"PASS", "PASS_IDENTITY_ONLY"}:
             detail = ", ".join(
                 (*evaluation.mismatch_paths, *evaluation.missing_evidence_refs)

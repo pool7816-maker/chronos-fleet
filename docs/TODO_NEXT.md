@@ -13,7 +13,7 @@
 > 2026-09-02 · 위성 산업군 확장·WMT 분류·추천 명시 확인: 2026-09-07 ·
 > 실사용 감사 오류 수정·AI/회계/입력/수집/출처 경계: 2026-09-08 ·
 > 실제 출처 추적·ASK 확인 폼·구독 점검기·도달 불가 코드 정리: 2026-09-09 ·
-> 새 수집의 출처 연결·3개월 기준월 정합·정리 후보 검증: 2026-09-10
+> 새 수집의 출처 연결·3개월 기준월 정합·정리 후보 검증·어드바이저 근거 연결 수정: 2026-09-10
 >
 > 상세 정본: `chronos_handover_v2026.08.02.md`
 > 신전략 방법론 정본: `docs/INVESTMENT_METHODOLOGY_ADAPTIVE_GROWTH_V2.md`
@@ -138,6 +138,18 @@
   이관 경로 확인과 관측일 검증을 분리한 읽기 전용 기록을 보존하고 운영 값을 덮어쓰지 않는다.
 
 ## P0 — 다음 실제 입력
+
+### Phase 88 이후 — 수정 검증·확인 대기
+
+- 완료: 주문 방법론·운영 경고 전달, 허구 근거 경로/명시 상태 모순 차단,
+  보유 수량·기록 원가·분류 연결, 지표 관측일 분리, 일지 절단·거래 건수·SHA 정합.
+  UI는 제한된 자동검사를 전체 답변 사실 검증으로 표시하지 않는다.
+- 다음: 수정 후 실제 어드바이저 답변의 내용 QA. 실전송은 범위 고지와 승인 후에만
+  실행하며 이번에는 로컬 모의 응답과 실제 DB/Drive 읽기 조립만 검증했다.
+- 입력 확인: TMF는 현재 남은 총취득원가 의미를 보존하되 현재 보유 수량이 필요하다.
+  CRWD의 사용자 원금도 총액/단가 의미를 확인한 뒤 기록과 대사한다. 임의 원장 수정 없음.
+- 배포: Phase 87까지의 승인과 분리해 Phase 88 push/Drive 반영은 새 명시 승인을 받는다.
+- 상세 수정·검증·한계: `docs/PHASE88_ADVISOR_EVIDENCE_INTEGRITY.md`.
 
 ### WMT 위성 분류 — 확인·저장 완료
 
@@ -466,6 +478,7 @@ DecisionPacket은 같은 판정과 연구 목표를 읽는다.
 | Phase 85 | 평단 부정문 오탐·QQQ 완료 세션·차단 표시 교정 | `docs/PHASE85_ADVISOR_GUARD_AND_PRICE_FRESHNESS.md` |
 | Phase 86 | 이익수익률·RSP/SPY 출처 연결·고정 기준월·정리 후보 확인 | `docs/PHASE86_SOURCE_LINEAGE_MAINTENANCE.md` |
 | Phase 87 | 새 수집 검증·승인 WMT 확정·원가 대사·실전송 승인 경계·배포 인계 | `docs/PHASE87_APPROVED_OPERATIONS_VERIFICATION.md` |
+| Phase 88 | 방법론·운영 경고·보유 근거 연결, 제한된 상태/출처 검사, 일지·거래·날짜·SHA 정합 | `docs/PHASE88_ADVISOR_EVIDENCE_INTEGRITY.md` |
 
 과거 Phase 1~13의 흐름은 `docs/HISTORY_INDEX.md`에서 먼저 찾고, 정확한 구 문장이
 필요할 때만 `docs/archive/HANDOVER_LEGACY_MANIFEST_v2026.07.19.md`가 봉인한 Git

@@ -28,6 +28,25 @@ def fmt_number(v, spec: str = "", suffix: str = "", default: str = "N/A") -> str
         return f"{f}{suffix}"
 
 
+def format_trade_records(records: list[dict]) -> str:
+    """Render exactly the selected rows; text and display counts have one authority."""
+    if not records:
+        return "[매매 기록] 체결 이력 없음 (trades 비어 있음)"
+    parts = [
+        f"=== 최근 매매 기록 (실체결 최신 {len(records)}건, 최신순) ===",
+        "(현금 원장·자동 동기화 제외 / [배당]=분배금 입금 / 수량·단가는 체결 기준)",
+    ]
+    for row in records:
+        line = (
+            f"- {row.get('날짜', '?')} | {row.get('티커', '?')} | "
+            f"{row.get('방향', '?')} | {row.get('수량', '?')} @ {row.get('단가', '?')}"
+        )
+        if row.get("메모"):
+            line += f" | {row['메모']}"
+        parts.append(line)
+    return "\n".join(parts)
+
+
 def build_trades_context(n_trades: int = 30) -> tuple[str, list[dict]]:
     """최근 매매 기록 AI 컨텍스트 (v2026.07.12 — 09_ask '매매' 주입).
 
@@ -55,23 +74,15 @@ def build_trades_context(n_trades: int = 30) -> tuple[str, list[dict]]:
     if not rows:
         return "[매매 기록] 체결 이력 없음 (trades 비어 있음)", []
 
-    parts = [
-        f"=== 최근 매매 기록 (실체결 최신 {len(rows)}건, 최신순) ===",
-        "(현금 원장·자동 동기화 제외 / [배당]=분배금 입금 / 수량·단가는 체결 기준)",
-    ]
     records: list[dict] = []
     for d, t, a, q, p, leg, memo in rows:
         tag = " [배당]" if leg == "DIVIDEND" else ""
         q_s = fmt_number(q, "g", default="?")
         p_s = ("$" + fmt_number(p, ",.2f", default="?")) \
             if finite_or_none(p) is not None else "?"
-        line = f"- {str(d)[:10]} | {t} | {a}{tag} | {q_s} @ {p_s}"
-        if memo:
-            line += f" | {memo[:60]}"
-        parts.append(line)
         records.append({"날짜": str(d)[:10], "티커": t, "방향": a + tag,
                         "수량": q_s, "단가": p_s, "메모": (memo or "")[:40]})
-    return "\n".join(parts), records
+    return format_trade_records(records), records
 
 
 def apply_context_budget(blocks: list[dict], fixed_chars: int,

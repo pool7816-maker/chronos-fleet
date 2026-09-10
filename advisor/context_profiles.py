@@ -12,13 +12,8 @@ MAX_TRADE_CONTEXT_CHARS = 16_000
 MAX_GENERAL_CONTEXT_CHARS = 12_000
 
 _DIGEST_SECTIONS = (
-    "1. 권한을 먼저 확인한다",
-    "2. 절대 헌법과 투자 목적",
-    "3. 구조",
-    "5. 밴드 행동",
-    "6. 네 판단 계층",
-    "11. 실행 안전",
-    "12. AI 응답 의무",
+    "권한", "목적", "구조", "위성", "밴드와 자금", "전술",
+    "현금·세금·실행", "검증과 AI 응답",
 )
 
 
@@ -67,17 +62,23 @@ def _selected_digest_sections(text: str) -> str:
     chunks: list[str] = []
     current: list[str] = []
     keep = False
+    found: set[str] = set()
     for line in str(text or "").splitlines():
         if line.startswith("## "):
-            if keep and current:
+            if keep and any(line.strip() for line in current[1:]):
                 chunks.append("\n".join(current).strip())
+                found.add(current[0][3:].strip())
             title = line[3:].strip()
-            keep = any(title.startswith(prefix) for prefix in _DIGEST_SECTIONS)
+            keep = title in _DIGEST_SECTIONS
             current = [line] if keep else []
         elif keep:
             current.append(line)
-    if keep and current:
+    if keep and any(line.strip() for line in current[1:]):
         chunks.append("\n".join(current).strip())
+        found.add(current[0][3:].strip())
+    missing = set(_DIGEST_SECTIONS) - found
+    if missing:
+        raise ValueError("required methodology sections missing: " + ", ".join(sorted(missing)))
     return "\n\n".join(chunk for chunk in chunks if chunk)
 
 
@@ -110,7 +111,7 @@ def build_trade_decision_context(
         "로컬 계산값은 별도 검증된 DecisionBrief에 한 번만 포함된다."
     )
     if len(text) > MAX_TRADE_CONTEXT_CHARS:
-        text = text[:MAX_TRADE_CONTEXT_CHARS]
+        raise ValueError("required methodology exceeds trade context budget")
     meta = {
         "sections": [{"섹션": "매매 판단 축약", "분량(자)": f"{len(text):,}"}],
         "journal_sources": [],
@@ -124,5 +125,6 @@ def build_trade_decision_context(
         "fingerprint": fingerprint,
         "refresh_reason": refresh_reason,
         "context_profile": TRADE_CONTEXT_PROFILE,
+        "methodology_selected_characters": len(digest),
     }
     return text, meta

@@ -55,7 +55,7 @@ def build_context_envelope(
     built_at: str,
     surface: str = "ask_ephemeral",
     context_profile: str = "ask_selected",
-    conversation_transport: str = "embedded_last_6",
+    conversation_transport: str = "embedded_recent_messages",
 ) -> dict:
     """선택 문맥 전문과 최근 대화를 매 질문에 재전송할 봉투로 고정한다."""
     context_text = str(selected_context or "")
@@ -86,7 +86,8 @@ def build_context_envelope(
             "journal_sources": meta.get("journal_sources") or [],
             "journal_profile": meta.get("journal_profile"),
             "journal_policy": meta.get("journal_policy") or {},
-            "profile_excluded": meta.get("profile_excluded") or [],
+            "profile_excluded": (
+                meta.get("profile_excluded") or meta.get("profile_exclusions") or []),
             "trade_records": meta.get("trade_records") or [],
             "source_health": meta.get("source_health") or {},
             "journal_delivery": meta.get("journal_delivery") or {},
@@ -145,7 +146,7 @@ def validate_context_envelope(
         errors.append("selected_context.text is required")
     conversation = envelope.get("conversation") or {}
     if conversation.get("transport") not in {
-        "embedded_last_6", "native_client_session",
+        "embedded_recent_messages", "embedded_last_6", "native_client_session",
     }:
         errors.append("unsupported conversation transport")
     actual_hash = str(identity.get("envelope_hash") or "")

@@ -76,6 +76,61 @@ def test_methodology_context_includes_core_replacement_contract():
     )
 
 
+def test_methodology_hashes_match_packet_file_bytes_even_with_crlf(monkeypatch):
+    from pathlib import Path
+    from advisor.context_builder import _document_evidence
+    original = Path.read_bytes
+
+    def windows_bytes(path):
+        raw = original(path)
+        return raw.replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
+
+    monkeypatch.setattr(Path, "read_bytes", windows_bytes)
+    hashes = {row["ref"]: row["sha256"] for row in _document_evidence()}
+    _, sources = _methodology_context()
+    assert all(row["sha256"] == hashes[row["ref"]] for row in sources)
+    assert all(row["hash_basis"] == "FILE_BYTES" for row in sources)
+
+
+def test_profile_clipping_is_not_reported_as_full(monkeypatch):
+    import analyzers.market_review_reader as reader
+    from advisor.native_context import _journal_context, _apply_journal_budget
+    monkeypatch.setattr(reader, "is_available", lambda: True)
+    monkeypatch.setattr(reader, "list_recent_weeklies", lambda *_a, **_k: [
+        {"year": 2026, "month": 9, "week": 1}])
+    monkeypatch.setattr(reader, "find_weekly_review_by_month",
+                        lambda *_a, **_k: {"path": "weekly.md", "content": "본문" * 8000})
+    monkeypatch.setattr(reader, "list_recent_monthlies", lambda *_a, **_k: [])
+    monkeypatch.setattr(reader, "list_recent_quarterlies", lambda *_a, **_k: [])
+    _, _, blocks, _ = _journal_context()
+    assert blocks, "fixture must exercise a real journal source"
+    kept, dropped = _apply_journal_budget(blocks, 0, 90000)
+    assert not dropped
+    assert kept[0]["src"]["representation"] == "TRUNCATED"
+    assert kept[0]["src"]["reduction_reason"] == "PROFILE_CHARACTER_LIMIT"
+
+
+@pytest.mark.parametrize("budget", [18000, 1500])
+def test_compact_trade_text_and_metadata_use_same_complete_rows(monkeypatch, budget):
+    from analyzers.ai_context import format_trade_records
+    _stub_sources(monkeypatch)
+    records = [{"날짜": "2026-09-01", "티커": f"T{i}", "방향": "BUY",
+                "수량": "1", "단가": "$10.00", "메모": "메모" * 20}
+               for i in range(30)]
+    monkeypatch.setattr("advisor.native_context.build_trades_context",
+                        lambda _n: (format_trade_records(records), records))
+    bundle = build_native_advisor_context_bundle(
+        question="현재 상태", decision_packet=_packet(), built_at="now",
+        transport_profile="compact", max_selected_context_chars=budget)
+    selected = bundle["context_envelope"]["selected_context"]
+    count = len(selected["trade_records"])
+    assert count <= 10
+    assert selected["source_health"]["trade_history"]["included_count"] == count
+    assert sum(line.startswith("- ") and " @ " in line
+               for line in selected["text"].splitlines()) == count
+    assert "T29 |" not in selected["text"]
+
+
 def test_native_bundle_has_one_packet_identity_and_ask_semantic_coverage(monkeypatch):
     _stub_sources(monkeypatch)
     bundle = build_native_advisor_context_bundle(

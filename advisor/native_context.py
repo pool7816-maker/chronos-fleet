@@ -2,7 +2,7 @@
 
 DecisionPacket은 실행 권위로 그대로 보존하고, 방법론·최근 체결·사용자 일지는
 설명용 하위 근거로 ContextEnvelope v2에 넣는다. 네이티브 클라이언트가 대화 이력을
-이미 보유하므로 ASK의 최근 6개 재전송 대신 transport 차이를 명시한다.
+이미 보유하므로 ASK의 제한된 최근 대화 재전송 대신 transport 차이를 명시한다.
 """
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ from advisor.context_envelope import (
 )
 from advisor.contracts import canonical_json, normalize_json_value
 from advisor.model_policy import CODEX_SUBSCRIPTION_MODEL
-from analyzers.ai_context import build_trades_context
+from analyzers.ai_context import build_trades_context, format_trade_records
 
 
 NATIVE_CONTEXT_BUNDLE_SCHEMA_VERSION = "chronos.native_context_bundle.v1"
@@ -68,7 +68,8 @@ def _methodology_context() -> tuple[str, list[dict]]:
         path = repo / "docs" / name
         if not path.is_file():
             raise NativeContextBundleError(f"required methodology document missing: {name}")
-        raw = path.read_text(encoding="utf-8")
+        raw_bytes = path.read_bytes()
+        raw = raw_bytes.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
         try:
             from analyzers.market_review_reader import clip_text_preserve_tail
             text = clip_text_preserve_tail(raw, cap)
@@ -78,7 +79,10 @@ def _methodology_context() -> tuple[str, list[dict]]:
         rows.append({
             "ref": f"docs/{name}",
             "characters": len(text),
-            "sha256": hashlib.sha256(raw.encode("utf-8")).hexdigest(),
+            "sha256": hashlib.sha256(raw_bytes).hexdigest(),
+            "hash_basis": "FILE_BYTES",
+            "original_characters": len(raw),
+            "representation": "FULL" if text == raw else "TRUNCATED",
         })
     return "\n".join(parts), rows
 
@@ -137,6 +141,8 @@ def _commander_note_blocks(counts: Mapping[str, int]) -> list[dict]:
                     "file": "period_document",
                     "original_characters": len(note),
                     "sent_characters": len(text),
+                    "representation": "FULL" if text == note else "TRUNCATED",
+                    "reduction_reason": "PROFILE_CHARACTER_LIMIT" if text != note else None,
                     "authority": "LOWER_PRIORITY_REFERENCE",
                     "optional": True,
                 },
@@ -187,6 +193,9 @@ def _journal_context(
         source = _journal_source(kind, label, review)
         clipped = clip_text_preserve_tail(content, int(caps[cap_key]))
         source["sent_characters"] = len(clipped)
+        source["representation"] = "FULL" if clipped == content else "TRUNCATED"
+        source["reduction_reason"] = (
+            "PROFILE_CHARACTER_LIMIT" if clipped != content else None)
         source["selection_rank"] = index + 1
         blocks.append({
             "drop_rank": (0 if index else 2, kind_rank, -index),
@@ -337,6 +346,7 @@ def _apply_journal_budget(
             block["text"] = replacement
             source["sent_characters"] = len(replacement)
             source["representation"] = representation
+            source["reduction_reason"] = "CONTEXT_BUDGET_REPRESENTATION_REDUCED"
     for block in kept:
         block["src"].setdefault("representation", "FULL")
     return kept, dropped
@@ -435,8 +445,17 @@ def build_native_advisor_context_bundle(
         trades_budget = max(150, fixed_evidence_budget - methodology_budget)
         methodology_text = _clip_text_to_budget(
             methodology_text, methodology_budget)
-        trades_text = _clip_text_to_budget(trades_text, trades_budget)
-        trade_records = list(trade_records[:10])
+        if trade_records:
+            trade_records = list(trade_records[:10])
+            trades_text = format_trade_records(trade_records)
+            # Drop complete oldest rows, not text fragments with stale row metadata.
+            while trade_records and len(trades_text) > trades_budget:
+                trade_records.pop()
+                trades_text = format_trade_records(trade_records)
+            if not trade_records:
+                trades_text = "[매매 기록] 전송 예산으로 체결 원문 제외"
+        else:
+            trades_text = _clip_text_to_budget(trades_text, trades_budget)
         for source in methodology_sources:
             source["transport_representation"] = (
                 "TRUNCATED"
@@ -479,7 +498,8 @@ def build_native_advisor_context_bundle(
         {**item["src"], "reason": "CONTEXT_BUDGET"} for item in dropped
     ]
     reduced_sources = [
-        {**item, "reason": "CONTEXT_BUDGET_REPRESENTATION_REDUCED"}
+        {**item, "reason": item.get("reduction_reason")
+         or "CONTEXT_BUDGET_REPRESENTATION_REDUCED"}
         for item in kept_sources
         if str(item.get("representation") or "FULL") != "FULL"
     ]
@@ -508,13 +528,12 @@ def build_native_advisor_context_bundle(
         "trade_history": {
             "state": (
                 "ERROR" if trades_text.startswith("[매매 기록 로드 실패:")
-                else "EMPTY" if not trade_records
                 else "TRUNCATED"
                 if (
                     len(trades_text) < trades_original_characters
                     or len(trade_records) < trade_records_available_count
                 )
-                else "OK"),
+                else "EMPTY" if not trade_records else "OK"),
             "included_count": len(trade_records),
             "available_count": trade_records_available_count,
             "original_characters": trades_original_characters,

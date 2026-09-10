@@ -246,6 +246,22 @@ def test_subscription_environment_never_passes_provider_keys():
     assert "CHRONOS_DB_PATH" not in clean
 
 
+@pytest.mark.parametrize("bad_field", ["reference", "explanation", "uncertainties"])
+def test_invoke_rejects_missing_sources_and_status_contradictions(tmp_path, monkeypatch, bad_field):
+    value = _response()
+    if bad_field == "reference":
+        value["evidence_refs"].append("decision_brief.strategy_acceptance")
+    elif bad_field == "explanation":
+        value["explanation"] = "현재 시장은 Red입니다."
+    else:
+        value["uncertainties"] = ["현재 시장은 Red입니다."]
+    monkeypatch.setattr(__name__ + "._response", lambda: value)
+    with pytest.raises(CodexSubscriptionError) as exc_info:
+        _provider(tmp_path, FakeRunner()).invoke(_request())
+    assert exc_info.value.code is AdvisorErrorCode.FACT_MISMATCH
+    assert "response." in exc_info.value.technical_detail
+
+
 def test_invoke_rejects_schema_drift_before_exec(tmp_path):
     runner = FakeRunner()
     provider = _provider(tmp_path, runner)

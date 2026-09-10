@@ -60,6 +60,9 @@ def _holdings(planning: Mapping) -> list[dict]:
     values = planning.get("market_values") or {}
     prices = planning.get("prices") or {}
     asof = planning.get("price_asof") or {}
+    quantities = planning.get("quantities") or {}
+    costs = planning.get("average_costs") or {}
+    classifications = planning.get("holding_classifications") or {}
     total = float(planning.get("total_value_usd") or 0.0)
     return [
         {
@@ -68,6 +71,10 @@ def _holdings(planning: Mapping) -> list[dict]:
             "weight_pct": (float(value) / total * 100.0) if total > 0 else None,
             "price_usd": prices.get(ticker),
             "price_asof": asof.get(ticker),
+            "shares": quantities.get(ticker),
+            "avg_cost_usd": costs.get(ticker),
+            "cost_basis_source": "RECORDED_POSITION_AVERAGE_NOT_FIFO_TAX_BASIS",
+            "classification": classifications.get(ticker),
         }
         for ticker, value in sorted(values.items())
     ]
@@ -285,7 +292,12 @@ def assemble_decision_packet(
             "detail": planning.get("data_quality") or {},
             "actions_usable": bool(
                 planning.get("actions_usable", False) and production_actions_usable),
-            "source_as_of": source_as_of,
+            "source_as_of": {
+                **source_as_of,
+                "market": (planning.get("as_of_matrix") or {}).get("market_observation_date"),
+                "market_materialization": (planning.get("as_of_matrix") or {}).get(
+                    "market_materialization_date"),
+            },
             "portfolio_revision": planning.get("portfolio_revision"),
             "health": ops.get("health") or {},
         },

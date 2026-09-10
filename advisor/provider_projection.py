@@ -74,7 +74,7 @@ def build_provider_decision_brief(packet: Mapping[str, Any]) -> dict:
                 "portfolio_revision"),
             "label": (data_quality.get("detail") or {}).get("label"),
             "price_freshness": (data_quality.get("detail") or {}).get("price_freshness") or {},
-            "health": _pick(health, "level", "status", "finding_count"),
+            "health": _pick(health, "counts", "highest_severity", "total", "findings"),
         },
         "market": _pick(
             market, "market_state", "economic_quadrant", "label",
