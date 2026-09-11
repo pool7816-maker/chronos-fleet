@@ -1,8 +1,7 @@
 """Bounded explicit company-document checks, not financial/content QA certification."""
 from __future__ import annotations
 
-from datetime import date
-import json
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 import re
 
@@ -35,7 +34,13 @@ def inspect_identity(record, obj: dict, company: str, issue) -> None:
         try:
             if not isinstance(value, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}(?:T.*)?", value):
                 raise ValueError("unsupported date representation")
-            parsed = date.fromisoformat(value[:10]).isoformat()
+            if "T" in value:
+                stamp = datetime.fromisoformat(value)
+                if stamp.tzinfo is None:
+                    raise ValueError("explicit timezone required")
+                parsed = stamp.astimezone(timezone(timedelta(hours=9))).date().isoformat()
+            else:
+                parsed = date.fromisoformat(value).isoformat()
         except ValueError:
             meta["date_conflict"] = True
             issue("INVALID_CONTENT_DATE", record.path)
@@ -52,7 +57,7 @@ def inspect_identity(record, obj: dict, company: str, issue) -> None:
             issue("SOURCE_QA_NOT_PASS_OR_UNSET", record.path)
 
 
-def check_dependencies(current, candidates, objects, load_object, issue):
+def check_dependencies(current, candidates, objects, load_object, issue, load_bytes):
     """Resolve only explicit known references against already-discovered candidates.
 
     At most one historical hop, no arbitrary paths/URLs, fuzzy names, inferred hash
@@ -66,7 +71,7 @@ def check_dependencies(current, candidates, objects, load_object, issue):
         entry = {"source_record_id": source.metadata["record_id"], "field": field,
                  "state": state, "target_record_ids": [t.metadata["record_id"] for t in targets], **details}
         links.append(entry)
-        if state not in ("RESOLVED_REFERENCE", "MATCH", "RAW_SHA256_MATCH"):
+        if state not in ("RESOLVED_REFERENCE", "MATCH", "RAW_SHA256_MATCH", "DECLARED_LINK_VERIFIED"):
             issue(state, source.path)
 
     def retain(target):
@@ -106,7 +111,32 @@ def check_dependencies(current, candidates, objects, load_object, issue):
                      scope="ONE_HOP_EXISTENCE_IDENTITY_DATE_ONLY_NOT_SEMANTIC_QA")
         if role == "CARD_C":
             expected = obj.get("input_cardB_hash")
-            if expected is None:
+            if "input_cardB_ref" in obj:
+                from company_research_integrity import verify_link
+                ref = obj["input_cardB_ref"]
+                name = ref.get("filename") if isinstance(ref, dict) else None
+                matches = [r for r in candidates if r.metadata["role"] == "CARD_B"
+                           and r.metadata.get("ticker") == source.metadata.get("ticker")
+                           and r.path.name == name]
+                if len(matches) != 1:
+                    link(source, "input_cardB_ref", matches, "DECLARED_LINK_TARGET_MISSING_OR_AMBIGUOUS")
+                else:
+                    target = matches[0]
+                    load_object(target)
+                    try:
+                        if target.metadata.get("date_conflict") or source.metadata.get("date_conflict"):
+                            raise ValueError("document identity/date conflict")
+                        verification = verify_link(load_bytes(target), obj, target.path.name)
+                        if verification["sha256"] != target.sha256:
+                            raise ValueError("dependency changed during validation")
+                    except (ValueError, OSError, RuntimeError, RecursionError):
+                        link(source, "input_cardB_ref", [target], "DECLARED_LINK_INVALID")
+                    else:
+                        retain(target)
+                        link(source, "input_cardB_ref", [target], "DECLARED_LINK_VERIFIED",
+                             hash_basis="FILE_BYTES_SHA256", semantic_qa_verified=False,
+                             producer_authenticity_verified=False)
+            elif expected is None:
                 link(source, "input_cardB_hash", [], "CARD_B_HASH_NOT_PROVIDED")
             else:
                 day = obj.get("cardB_last_analyzed_at") or source.metadata.get("analysis_date")
@@ -129,6 +159,6 @@ def check_dependencies(current, candidates, objects, load_object, issue):
         if field and obj.get(field) is not None:
             matches = [r for r in current_cards if objects.get(r.metadata["record_id"], {}).get("forecast_id") == obj[field]]
             link(source, field, matches, "MATCH" if len(matches) == 1 else "FORECAST_ID_CONFLICT")
-    return {"state": "PARTIAL", "checks": links,
+    return {"state": "PARTIAL", "reference_usable": any(r.metadata.get("readable") for r in current), "checks": links,
             "scope": "EXPLICIT_JSON_REFERENCES_ONE_HOP_AND_RAW_SHA256",
             "unverified": ["BRIEF_AND_MANIFEST_SEMANTICS", "PRODUCER_QA_CLAIMS", "TRANSITIVE_DEPENDENCIES", "CLOUD_LATEST"]}, additional

@@ -211,6 +211,10 @@
 - ❌ worktree 삭제 전 머지 확인 누락
 
 ### 최근 히스토리 참고
+- Phase 91 — 새 기업 분석의 최종 파일 bytes 연결 검증 도구·ChatGPT 프로젝트 보조
+  지침과 읽기 자동 검증 추가. 구 WMT/CRWD 원본 보존, WMT 정확한 불일치 원인은 미확인.
+  실제 생산 프로젝트 설정·설치·원격 배포는 미완료. 전체 의미 QA/주문 권한이 아니다.
+  상세: `docs/PHASE91_RESEARCH_EXPORT_INTEGRITY.md`.
 - Phase 90 — 분리 2차. 저장 투자환경·거래·사령관 메모·기간 회고를 읽기 전용으로
   연결해 MCP 14개. DB revision·행 SHA·부분 조회, 기업의 명시 참조·기초 hash·예측 ID
   검사 추가. WMT 기초 hash 미검증과 CRWD hash 미제공을 보존하며 전체 분리/AI 메뉴

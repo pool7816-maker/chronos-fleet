@@ -495,7 +495,9 @@ class ResearchCatalog:
             missing = sorted({"BRIEF", "CARD_B", "CARD_C", "SOURCES", "QA"} - role_set) if kind == "COMPANY_ANALYSIS" else []
             lineage = None
             if kind == "COMPANY_ANALYSIS":
-                lineage, dependencies = check_dependencies(current, records, objects, load_object, issue)
+                lineage, dependencies = check_dependencies(
+                    current, records, objects, load_object, issue,
+                    lambda record: _read_bytes(root, record.path))
                 current.extend(dependencies)
             groups.append({"analysis_date": members[0].metadata["analysis_date"], "cadence": key[1],
                            "period_month": members[0].metadata["period_month"],
@@ -543,7 +545,7 @@ class ResearchCatalog:
         for group in selection.groups:
             for check in (group.get("lineage") or {}).get("checks", []):
                 endpoints = {check["source_record_id"], *check["target_record_ids"]}
-                if record_id in endpoints and check["state"] in ("MATCH", "RAW_SHA256_MATCH", "RESOLVED_REFERENCE"):
+                if record_id in endpoints and check["state"] in ("MATCH", "RAW_SHA256_MATCH", "RESOLVED_REFERENCE", "DECLARED_LINK_VERIFIED"):
                     linked_ids.update(endpoints - {record_id})
         for linked in selection.records:
             if linked.metadata["record_id"] not in linked_ids:

@@ -152,6 +152,15 @@
   WMT 기초 hash는 현재 원본과 미일치(생산 hash 형식 미확인), CRWD는 hash 미제공이다.
 - 2차 최종 검증: Python 317개 compile, 비-live 1,637 passed / 17 deselected,
   배포 정본 scope·14개 schema·실제 stdio 재검증 통과. 원본·금융 계산·주문 권한 불변.
+- Phase 91: 새 기업 분석의 bytes SHA·파일명·크기·티커·날짜 명시 연결을 생성/자동 검사한다.
+  기존 파일은 그대로 참고하며 원본 hash를 소급 수정하지 않는다. Python 319개 compile,
+  비-live 1,666 passed / 17 deselected, 실제 읽기 stdio 14개 검증 통과.
+- 사용자 1회 설정 대기: 실제 기업 분석 ChatGPT 프로젝트에 `company_research_integrity.py`와
+  `config/company-research/PROJECT_INTEGRITY_ADDENDUM.md` 추가 및 보조 지침 적용.
+  다음 실제 새 산출물 검증은 대기다. 기존 프로젝트·Drive 원본은 이번에 변경하지 않았다.
+- WMT 추가 조사: Drive에 조회 가능한 이전 버전은 없고 현재 폼의 실제 hash 계산 규칙도
+  찾지 못했다. 정확한 원인은 미확인이다. 당시 ChatGPT 원본 묶음/계산 코드가 있으면 대조한다.
+  상세: `docs/PHASE91_RESEARCH_EXPORT_INTEGRITY.md`.
 - 다음: 방법론/외부 저장 분석/Drive 개인 일지 상세 조회·세금·성과 → 프로필의 패킷 시점
   정합·기업 출처 추가 검증 → 비AI 기능 이전 → 설치 지침/모델 중립화 → 승인된 실응답 검증.
 - 위 조건 전에는 AI 메뉴/생성 경로를 제거하지 않는다. 현재 본체 11개 메뉴 유지.

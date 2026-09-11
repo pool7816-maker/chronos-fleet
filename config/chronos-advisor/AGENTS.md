@@ -166,6 +166,10 @@ worktree, Google Drive 전체를 프로젝트 소스로 추가하지 않는다. 
   `REFERENCED_HISTORY_NOT_LATEST`는 연결된 이전 분석이지 최신 후보가 아니다.
   `CARD_B_HASH_NOT_VERIFIED`는 생산 측 해시 형식 미확인일 수도 있으므로 원본 손상으로
   단정하거나 자동으로 덮어쓰지 않는다. 원문 QA PASS는 작성 측 주장이다.
+- 새 `DECLARED_LINK_VERIFIED`는 명시된 기초파일의 bytes SHA·파일명·크기·티커·날짜
+  연결만 확인한 상태다. 실제 추론 입력·작성자 진위·재무 내용·전체 QA 검증이 아니다.
+  `DECLARED_LINK_INVALID`나 구 자료 hash 경고를 숨기거나 원본을 재봉인하지 않는다.
+  참고 가능 자료는 한계를 밝혀 사용하고 기업 묶음 PARTIAL을 완전 판정으로 바꾸지 않는다.
 - `LOCAL_MIRROR/cloud_latest_verified=false`이면 조회한 로컬 범위의 최신일 뿐이다.
   클라우드 확인이나 별도 Google 문서 읽기 성공을 꾸며내지 않는다. 미지원 형식·접근
   실패와 정상 0건 `EMPTY`를 구분한다.

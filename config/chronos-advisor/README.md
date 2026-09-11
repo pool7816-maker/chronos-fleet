@@ -96,6 +96,12 @@ canonical plan이 사라지면 정상 동작이 아니다. `BLOCKED_CASH`는 유
 명시된 기업 JSON 참조·예측 ID·원본 해시를 확인하며 연결된 과거 분석을 별도로 표시한다.
 해시 형식 미확인이나 QA 자기보고를 완전 검증으로 승격하지 않는다.
 
+Phase 91은 별도 기업 분석 생산 프로젝트용 `company_research_integrity.py`와
+`config/company-research/PROJECT_INTEGRITY_ADDENDUM.md`를 제공한다. 사용자가 실제 ChatGPT
+기업 분석 프로젝트에 한 번 적용해야 하며 이 어드바이저 설치와는 별개다. 새 명시 계약의
+파일 연결은 읽을 때 자동 검사하지만 전체 의미 QA나 실제 추론 과정의 증명이 아니다.
+기존 WMT·CRWD 파일과 과거 hash는 변경하지 않는다.
+
 전체 Drive 개인 일지/연간 세금/장기 성과 도구와
 실응답 동등성 검증은 후속 단계이며, 이를 마치기 전 본체 AI 메뉴를 제거하지 않는다.
 서버는 네이티브 앱의 최종 자연어 답변을 자동 가로채 검증하지 않는다.
