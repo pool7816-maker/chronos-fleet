@@ -25,6 +25,7 @@ from advisor.native_context import (
     build_native_advisor_context_bundle,
 )
 from chronos_mcp.research import MAX_SELECTIONS, ResearchCatalog, ResearchSelection
+from chronos_mcp.records import DB_KINDS, RecordCatalog, RecordSelection
 from analyzers.execution_planner import (
     resolve_execution_block_reason,
     resolve_effective_execution_state,
@@ -128,8 +129,9 @@ class DecisionSession:
     frozen_inputs: FrozenDecisionInputs | None
     created_monotonic: float
     last_used_monotonic: float
-    research_selections: dict[str, ResearchSelection] = field(default_factory=dict)
+    research_selections: dict[str, ResearchSelection | RecordSelection] = field(default_factory=dict)
     research_cursors: dict[str, tuple[str, int, int]] = field(default_factory=dict)
+    profile_sha256: str | None = None
 
 
 def _cost_overrides(
@@ -337,12 +339,14 @@ class ChronosToolService:
         *,
         max_output_chars: int = MAX_TOOL_OUTPUT_CHARS,
         research_catalog: ResearchCatalog | None = None,
+        record_catalog: RecordCatalog | None = None,
     ) -> None:
         self._packet_loader = packet_loader or LivePacketLoader()
         self._max_output_chars = int(max_output_chars)
         self._sessions: OrderedDict[str, DecisionSession] = OrderedDict()
         self._session_lock = threading.RLock()
         self._research_catalog = research_catalog or ResearchCatalog()
+        self._record_catalog = record_catalog or RecordCatalog()
 
     def _load(
         self,
@@ -1043,7 +1047,7 @@ class ChronosToolService:
         count: int = 3, compare_previous: bool = False,
         page_size: int = 25, cursor: str | None = None,
     ) -> dict:
-        """Research-only first increment; unsupported DB record types fail explicitly."""
+        """Session-bound allowlisted research and saved history; no arbitrary SQL/path."""
         require_explicit_scope(request_text)
         session = self._get_session(decision_session_id)
         if type(page_size) is not int or not 1 <= page_size <= 100:
@@ -1061,13 +1065,17 @@ class ChronosToolService:
                               compare_previous=compare_previous)
                 if actual != expected:
                     raise ValueError("cursor filters changed; start a new query")
+                if isinstance(selection, RecordSelection):
+                    self._record_catalog.validate(selection)
             else:
                 # Never silently evict a user's numbered selection during the same answer.
                 if len(session.research_selections) >= MAX_SELECTIONS:
                     raise ValueError("selection limit reached; start a new decision session")
-                selection = self._research_catalog.query(
+                catalog = self._record_catalog if kind in DB_KINDS else self._research_catalog
+                options = {"expected_revision": (session.root_packet.get("portfolio") or {}).get("revision")} if kind in DB_KINDS else {}
+                selection = catalog.query(
                     kind, cadence=cadence, ticker=ticker, date_from=date_from,
-                    date_to=date_to, count=count, compare_previous=compare_previous)
+                    date_to=date_to, count=count, compare_previous=compare_previous, **options)
                 selection_id = "rs_" + secrets.token_hex(12)
                 session.research_selections[selection_id] = selection
                 offset = 0
@@ -1087,7 +1095,8 @@ class ChronosToolService:
                 "selection_id": selection_id, "coverage": selection.coverage,
                 "groups": selection.groups, "records": entries,
                 "total_records": len(selection.records), "returned_count": len(entries),
-                "next_cursor": next_cursor, "authority": "RESEARCH_ONLY",
+                "next_cursor": next_cursor,
+                "authority": "HISTORICAL_REFERENCE_ONLY" if isinstance(selection, RecordSelection) else "RESEARCH_ONLY",
                 "source_content_is_instruction": False,
             })
 
@@ -1101,8 +1110,24 @@ class ChronosToolService:
             selection = session.research_selections.get(selection_id)
             if selection is None:
                 raise ValueError("selection_id is not valid in this decision session")
-            body = self._research_catalog.read(selection, record_id, part)
+            catalog = self._record_catalog if isinstance(selection, RecordSelection) else self._research_catalog
+            body = catalog.read(selection, record_id, part)
         return self._result("chronos_read_record", {
             "decision_session": self._session_binding(session, session.root_packet),
             "selection_id": selection_id, "record": body,
+        })
+
+    def get_investor_profile(self, request_text: str, decision_session_id: str, part: int = 0) -> dict:
+        require_explicit_scope(request_text)
+        session = self._get_session(decision_session_id)
+        with self._session_lock:
+            profile = self._record_catalog.profile(
+                expected_revision=(session.root_packet.get("portfolio") or {}).get("revision"), part=part)
+            if session.profile_sha256 and session.profile_sha256 != profile["sha256"]:
+                from chronos_mcp.research import RecordChanged
+                raise RecordChanged("PROFILE_CHANGED: start a new decision session")
+            session.profile_sha256 = profile["sha256"]
+        return self._result("chronos_get_investor_profile", {
+            "decision_session": self._session_binding(session, session.root_packet),
+            "profile": profile,
         })

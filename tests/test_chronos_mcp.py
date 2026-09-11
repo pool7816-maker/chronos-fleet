@@ -30,6 +30,7 @@ TOOL_NAMES = [
     "chronos_explain_evidence",
     "chronos_query_records",
     "chronos_read_record",
+    "chronos_get_investor_profile",
 ]
 SCOPE = "크로노스: 현재 투자 시스템 상태를 확인해줘"
 

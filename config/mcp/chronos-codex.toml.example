@@ -23,6 +23,7 @@ enabled_tools = [
   "chronos_explain_evidence",
   "chronos_query_records",
   "chronos_read_record",
+  "chronos_get_investor_profile",
 ]
 
 [mcp_servers.chronos.env]

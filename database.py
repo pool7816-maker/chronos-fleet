@@ -856,12 +856,13 @@ def save_user_investment_constraints(
     }
 
 
-def load_latest_user_investment_constraints() -> dict:
+def load_latest_user_investment_constraints(connection=None) -> dict:
     """비용·위험헌법 전 필드가 함께 저장된 최신 묶음을 읽는다."""
+    from contextlib import nullcontext
     keywords = tuple(_USER_CONSTRAINT_KEYS)
     all_keywords = keywords + tuple(_USER_CONSTRAINT_MODE_KEYS)
     placeholders = ",".join("?" for _ in keywords)
-    with db_session(write=False) as con:
+    with (nullcontext(connection) if connection is not None else db_session(write=False)) as con:
         row = con.execute(f"""
             SELECT date
             FROM manual_indicators

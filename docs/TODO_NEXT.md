@@ -143,15 +143,21 @@
 
 - 1차 구현: Drive 연구 자료 목록/원문 읽기 2개 추가, MCP 13개. 시장/방송 구분,
   월을 넘는 기업/구 개정 탐색, SHA·세션·번호 고정, DOCX/구 기업 배치 호환.
-- 검증: Python 313개 compile, 비-live 1,599 passed / 17 deselected. 운영 health
+- 1차 검증: Python 313개 compile, 비-live 1,599 passed / 17 deselected. 운영 health
   FAIL 0; 직전 FRED 선택 원천 누락과 테스트 임시 파일 경고 등은 분리해서 추적한다.
 - 실제 worktree 연결: 일별 9/10·9/9·9/8, WMT 8/28 REV1, CRWD 9/4 확인.
   LOCAL_MIRROR이며 클라우드 최신 보증이나 실응답 내용 QA가 아니다.
-- 다음: 기업 묶음 의존성/내부 날짜·기간 검증 → 투자환경·DB 상세 기록·세금·성과
-  조회 → 비AI 기능 이전 → 설치 지침/모델 중립화 → 승인된 실응답 동등성 검증.
+- 2차 구현: 저장 투자환경·거래/메모/기간 회고, 기업의 명시 JSON 참조·기초 hash·예측 ID
+  검사. MCP 14개, 실제 원장 426행·저장 메모 3건·기간 회고 32건 목록/부분 조회 정상.
+  WMT 기초 hash는 현재 원본과 미일치(생산 hash 형식 미확인), CRWD는 hash 미제공이다.
+- 2차 최종 검증: Python 317개 compile, 비-live 1,637 passed / 17 deselected,
+  배포 정본 scope·14개 schema·실제 stdio 재검증 통과. 원본·금융 계산·주문 권한 불변.
+- 다음: 방법론/외부 저장 분석/Drive 개인 일지 상세 조회·세금·성과 → 프로필의 패킷 시점
+  정합·기업 출처 추가 검증 → 비AI 기능 이전 → 설치 지침/모델 중립화 → 승인된 실응답 검증.
 - 위 조건 전에는 AI 메뉴/생성 경로를 제거하지 않는다. 현재 본체 11개 메뉴 유지.
 - 외부 `D:\chronos-advisor` 설치본·GitHub·Drive 배포는 아직 하지 않았다.
 - 상세 보존 지도·한계·안전 계약: `docs/PHASE89_ADVISOR_SEPARATION_FOUNDATION.md`.
+- 2차 검증·원본 확인 필요사항: `docs/PHASE90_ADVISOR_HISTORY_AND_LINEAGE.md`.
 
 ### Phase 88 이후 — 수정 검증·확인 대기
 

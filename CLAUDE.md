@@ -211,6 +211,10 @@
 - ❌ worktree 삭제 전 머지 확인 누락
 
 ### 최근 히스토리 참고
+- Phase 90 — 분리 2차. 저장 투자환경·거래·사령관 메모·기간 회고를 읽기 전용으로
+  연결해 MCP 14개. DB revision·행 SHA·부분 조회, 기업의 명시 참조·기초 hash·예측 ID
+  검사 추가. WMT 기초 hash 미검증과 CRWD hash 미제공을 보존하며 전체 분리/AI 메뉴
+  제거·외부 배포는 미완료. 상세: `docs/PHASE90_ADVISOR_HISTORY_AND_LINEAGE.md`.
 - Phase 89 — 본체·어드바이저 분리 1차. 지정 Drive 미러의 연구 목록/원문 읽기 도구를
   추가해 MCP 13개, SHA·세션·번호 고정·시장/방송 구분·구 배치/DOCX 호환을 구현.
   기업 의존성/DB 상세 조회/비AI UI 이전/실응답 QA는 남아 있으며 본체 메뉴 11개 유지.

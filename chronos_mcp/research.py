@@ -18,6 +18,7 @@ import stat
 import zipfile
 import xml.etree.ElementTree as ET
 from typing import Literal
+from chronos_mcp.research_lineage import inspect_identity, check_dependencies
 
 
 ResearchKind = Literal["MARKET_ANALYSIS", "COMPANY_ANALYSIS"]
@@ -412,6 +413,37 @@ class ResearchCatalog:
             grouped.setdefault(group_key(record), []).append(record)
         chosen: list[ResearchRecord] = []
         groups: list[dict] = []
+        objects: dict[str, dict] = {}
+        parsed_chars = 0
+
+        def parse_object(record, decoded):
+            nonlocal parsed_chars
+            if record.metadata["record_id"] not in objects:
+                parsed_chars += len(decoded)
+                if parsed_chars > 16_000_000:
+                    raise ResearchUnavailable("JSON_LINEAGE_PARSE_LIMIT")
+            obj = json.loads(decoded)
+            if not isinstance(obj, dict):
+                raise ValueError("company JSON must be an object")
+            return obj
+
+        def load_object(record):
+            identifier = record.metadata["record_id"]
+            if identifier in objects:
+                return objects[identifier]
+            try:
+                raw = _read_bytes(root, record.path)
+                obj = parse_object(record, _text(raw, record.path.suffix.lower()))
+                record.sha256 = hashlib.sha256(raw).hexdigest()
+                record.metadata.update(sha256=record.sha256, readable=True)
+                inspect_identity(record, obj, company, issue)
+                objects[identifier] = obj
+                return obj
+            except (OSError, ValueError, RecursionError, ResearchUnavailable):
+                record.metadata["readable"] = False
+                issue("DEPENDENCY_READ_FAILED", record.path)
+                return {}
+
         for key in sorted(grouped, reverse=True)[:count]:
             members = grouped[key]
             for record in members:
@@ -422,15 +454,10 @@ class ResearchCatalog:
                     record.metadata["sha256"] = record.sha256
                     record.metadata["readable"] = True
                     if record.path.suffix.lower() == ".json":
-                        obj = json.loads(decoded)
+                        obj = parse_object(record, decoded)
                         if isinstance(obj, dict):
-                            # Only explicit known date keys, not arbitrary dates inside financial tables.
-                            for field_name in ("state_as_of", "analysis_date", "as_of_date"):
-                                value = obj.get(field_name)
-                                if isinstance(value, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
-                                    if value != record.metadata["analysis_date"]:
-                                        issue("CONTENT_DATE_CONFLICT", record.path)
-                                        record.metadata["date_conflict"] = True
+                            objects[record.metadata["record_id"]] = obj
+                            inspect_identity(record, obj, company, issue)
                             if obj.get("status") == "superseded_pointer":
                                 record.metadata["role"] = "VERSION_POINTER"
                                 target = obj.get("current_rev1_frozen")
@@ -466,13 +493,19 @@ class ResearchCatalog:
                     current.extend(m for m in candidates if m not in current)
             role_set = {m.metadata["role"] for m in current if m.metadata.get("readable")}
             missing = sorted({"BRIEF", "CARD_B", "CARD_C", "SOURCES", "QA"} - role_set) if kind == "COMPANY_ANALYSIS" else []
+            lineage = None
+            if kind == "COMPANY_ANALYSIS":
+                lineage, dependencies = check_dependencies(current, records, objects, load_object, issue)
+                current.extend(dependencies)
             groups.append({"analysis_date": members[0].metadata["analysis_date"], "cadence": key[1],
                            "period_month": members[0].metadata["period_month"],
                            "state": "PARTIAL" if kind == "COMPANY_ANALYSIS" or missing or any(m.metadata.get("selection_state") == "REVIEW_REQUIRED" for m in current) else "AVAILABLE",
                            "missing_roles": missing,
                            "record_ids": [m.metadata["record_id"] for m in current],
+                           "lineage": lineage,
                            "revision_policy": "ROLE_WISE_CANDIDATES_NOT_VERIFIED_DEPENDENCIES"})
             chosen.extend(current)
+        chosen = list({r.metadata["record_id"]: r for r in chosen}.values())
         for record in chosen:
             if record.metadata["cadence"] == "weekly":
                 record.metadata["period_month"] = record.metadata["analysis_date"][:7]
@@ -504,6 +537,23 @@ class ResearchCatalog:
         record = found[0]
         if not record.sha256 or not record.metadata.get("readable"):
             raise ResearchUnavailable("SELECTED_RECORD_UNREADABLE")
+        # A previously verified link must not outlive either endpoint's bytes.
+        # Unverified links remain inspectable as partial evidence, not certification.
+        linked_ids = set()
+        for group in selection.groups:
+            for check in (group.get("lineage") or {}).get("checks", []):
+                endpoints = {check["source_record_id"], *check["target_record_ids"]}
+                if record_id in endpoints and check["state"] in ("MATCH", "RAW_SHA256_MATCH", "RESOLVED_REFERENCE"):
+                    linked_ids.update(endpoints - {record_id})
+        for linked in selection.records:
+            if linked.metadata["record_id"] not in linked_ids:
+                continue
+            try:
+                linked_raw = _read_bytes(selection.root, linked.path)
+                if hashlib.sha256(linked_raw).hexdigest() != linked.sha256:
+                    raise RecordChanged("DEPENDENCY_CHANGED: query records again")
+            except (OSError, ResearchUnavailable) as exc:
+                raise RecordChanged("DEPENDENCY_UNAVAILABLE: query records again") from exc
         try:
             raw = _read_bytes(selection.root, record.path)
         except (OSError, ResearchUnavailable) as exc:

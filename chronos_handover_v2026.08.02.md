@@ -5,7 +5,7 @@
 >
 > 전면 재작성일: 2026-08-02 KST · 출처·입력·점검기·코드 정리: 2026-09-09 KST
 >
-> 코드 기준: Phase 89 분리 1차 — 연구 자료 읽기 연결 추가 (전체 분리·설치 미완료)
+> 코드 기준: Phase 90 분리 2차 — 저장 기록·투자환경·기업 참조 연결 (전체 분리·설치 미완료)
 > 실응답 검증: Phase 87 응답 2·차단 1 이후 Phase 88 로컬 수정, 수정 후 실호출은 대기
 >
 > 운영 데이터 기준: 2026-09-10 새 수집·원가 대사 및 승인 WMT 분류 저장
@@ -960,7 +960,7 @@ Claude 정밀 모델은 공식 API ID `claude-opus-5`다. 크로노스 어드바
 
 외부 웹 자료는 시스템 정본과 분리해 출처를 달고, 룰을 자동 덮어쓰지 않는다.
 
-### 12.3 크로노스 어드바이저의 읽기 전용 도구 13개
+### 12.3 크로노스 어드바이저의 읽기 전용 도구 14개
 
 1. `chronos_get_advisor_context`
 2. `chronos_get_current_status`
@@ -973,14 +973,18 @@ Claude 정밀 모델은 공식 API ID `claude-opus-5`다. 크로노스 어드바
 9. `chronos_plan_m1_transition`
 10. `chronos_plan_deep_buy_scenario`
 11. `chronos_explain_evidence`
-12. `chronos_query_records` — 현재는 Drive 시장/기업 분석 목록만 지원
+12. `chronos_query_records` — Drive 시장/기업 분석·거래·저장 메모·기간 회고 목록
 13. `chronos_read_record` — 같은 세션/선택 ID의 SHA 고정 원문 부분 조회
+14. `chronos_get_investor_profile` — 저장 비용·위험헌법·메모와 확정/기본/미입력 구분
 
-Phase 89에서 12~13번과 배포 설정 정본을 추가했다. 외부 설치본은 별도 배포 전까지
+Phase 89~90에서 12~14번과 배포 설정 정본을 추가했다. 외부 설치본은 별도 배포 전까지
 기존 11개이며 본체 AI 메뉴도 유지한다. 로컬 연구 미러는 클라우드 최신성 증명이
-아니다. 기업 역할별 후보는 의존성 검증 전 PARTIAL이고, 투자환경/DB 상세 기록·세금·
-성과 도구와 실응답 동등성 QA가 남아 있다. 상세는
-`docs/PHASE89_ADVISOR_SEPARATION_FOUNDATION.md`를 따른다.
+아니다. 기업의 명시 JSON 참조·기초 hash·예측 ID는 제한 검증하지만 전체 묶음은 PARTIAL이다.
+WMT 기초 hash는 현재 원본과 다르며 생산 해시 형식 미확인, CRWD 기초 hash는 미제공이다.
+프로필은 최초 조회 때 별도 고정하며 거래 revision만 패킷과 대조한다. 전체 개인 일지·외부
+저장 분석·방법론 절 원문·세금·성과와 실응답 동등성 QA가 남아 있다. 상세는
+`docs/PHASE89_ADVISOR_SEPARATION_FOUNDATION.md`,
+`docs/PHASE90_ADVISOR_HISTORY_AND_LINEAGE.md`를 따른다.
 
 임의 SQL·파일 경로·수집·migration·DB 쓰기·실주문 도구는 없다. M1 질문은 9번,
 짝매도 대안 비교는 8번의 단일 comparison plan, 딥바이는 10번만 수량 권위로 쓴다.

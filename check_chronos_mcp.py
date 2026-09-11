@@ -64,7 +64,35 @@ async def _research_probes(session, common: dict) -> list[dict]:
     return summaries
 
 
-async def _stdio_check(*, research: bool = False) -> dict:
+async def _record_probes(session, common: dict) -> dict:
+    """Opt-in DB reads. Emit coverage/identity only, never notes or financial rows."""
+    call = await session.call_tool("chronos_get_investor_profile", common)
+    body = dict(call.structured_content or {})
+    if call.is_error or not body.get("ok"):
+        raise RuntimeError(f"profile probe failed: {body.get('error')}")
+    profile = body["profile"]
+    output = {"profile": {key: profile[key] for key in ("state", "as_of_date", "sha256", "trade_revision", "issues")}, "records": []}
+    for kind in ("TRADE", "JOURNAL", "PERIOD_REVIEW"):
+        call = await session.call_tool("chronos_query_records", {**common, "kind": kind, "cadence": "all", "page_size": 3})
+        body = dict(call.structured_content or {})
+        if call.is_error or not body.get("ok"):
+            raise RuntimeError(f"record probe failed: {body.get('error')}")
+        summary = {"kind": kind, "coverage": body["coverage"], "read_parts": []}
+        for record in body["records"]:
+            call = await session.call_tool("chronos_read_record", {**common, "selection_id": body["selection_id"], "record_id": record["record_id"]})
+            detail = dict(call.structured_content or {})
+            if call.is_error or not detail.get("ok"):
+                raise RuntimeError(f"record body probe failed: {detail.get('error')}")
+            content = detail["record"]
+            if content["sha256"] != record["sha256"]:
+                raise RuntimeError("record hash changed")
+            summary["read_parts"].append({"record_id": record["record_id"], "sha256": content["sha256"],
+                                          "chars": len(content["content"]), "remaining_parts": content["part_count"] - 1})
+        output["records"].append(summary)
+    return output
+
+
+async def _stdio_check(*, research: bool = False, records: bool = False) -> dict:
     params = StdioServerParameters(
         command=sys.executable,
         args=["-X", "utf8", str(ROOT / "chronos_mcp_server.py")],
@@ -231,9 +259,11 @@ async def _stdio_check(*, research: bool = False) -> dict:
                     "advisor context packet/envelope parity contract failed"
                 )
             research_results = await _research_probes(session, common) if research else None
+            record_results = await _record_probes(session, common) if records else None
             return {
                 "mode": "stdio-live",
                 "research_probes": research_results,
+                "record_probes": record_results,
                 "ok": True,
                 "server": initialized.server_info.name,
                 "version": initialized.server_info.version,
@@ -297,10 +327,12 @@ def main() -> None:
     )
     parser.add_argument("--research", action="store_true",
                         help="--live에서 지정 연구 폴더의 시장/WMT/CRWD 목록과 첫 본문 부분을 읽기 점검")
+    parser.add_argument("--records", action="store_true",
+                        help="--live에서 투자환경·거래·저장 메모·기간 회고를 읽기 점검 (본문 미출력)")
     args = parser.parse_args()
-    if args.research and not args.live:
-        parser.error("--research requires --live")
-    result = asyncio.run(_stdio_check(research=args.research) if args.live else _schema_check())
+    if (args.research or args.records) and not args.live:
+        parser.error("--research/--records requires --live")
+    result = asyncio.run(_stdio_check(research=args.research, records=args.records) if args.live else _schema_check())
     print(json.dumps(result, ensure_ascii=False, indent=2))
 
 

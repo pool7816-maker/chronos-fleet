@@ -147,8 +147,8 @@ worktree, Google Drive 전체를 프로젝트 소스로 추가하지 않는다. 
 ## Drive 참고자료 조회 계약 — 분리 작업 1차
 
 - 시장/기업 분석을 요청하면 같은 판단 세션으로 `chronos_query_records`를 호출한다.
-  현재 지원 종류는 `MARKET_ANALYSIS`와 `COMPANY_ANALYSIS`뿐이다. DB 거래·전체 일지·
-  세금·성과 조회까지 구현됐다고 말하지 않는다.
+  Drive 지원 종류는 `MARKET_ANALYSIS`와 `COMPANY_ANALYSIS`다. 전체 개인 일지·
+  연간 세금·장기 성과 조회까지 구현됐다고 말하지 않는다.
 - 최신 시장 3개는 `cadence=daily,count=3`이다. 방송 요약은 `cadence=broadcast`로
   별도 요청하고 일별 시장 분석을 대체하지 않는다. 주·월·분기는 cadence를 구분한다.
 - 기업 분석은 ticker/기업명으로 조회한다. 빈 최신 월 때문에 자료가 없다고 단정하지
@@ -162,6 +162,10 @@ worktree, Google Drive 전체를 프로젝트 소스로 추가하지 않는다. 
   추정하지 않는다. `REVIEW_REQUIRED` 후보는 자동 확정하지 말고 충돌을 설명한다.
 - 기업 묶음은 역할별 후보이며 의존성 전체 검증은 아직 아니다. `PARTIAL`, 누락 역할,
   원문 내부 날짜 충돌을 숨기거나 자동으로 완전 판정하지 않는다.
+- `lineage.checks`는 명시 JSON 참조·예측 ID·기초 분석 원본 SHA의 제한된 검사다.
+  `REFERENCED_HISTORY_NOT_LATEST`는 연결된 이전 분석이지 최신 후보가 아니다.
+  `CARD_B_HASH_NOT_VERIFIED`는 생산 측 해시 형식 미확인일 수도 있으므로 원본 손상으로
+  단정하거나 자동으로 덮어쓰지 않는다. 원문 QA PASS는 작성 측 주장이다.
 - `LOCAL_MIRROR/cloud_latest_verified=false`이면 조회한 로컬 범위의 최신일 뿐이다.
   클라우드 확인이나 별도 Google 문서 읽기 성공을 꾸며내지 않는다. 미지원 형식·접근
   실패와 정상 0건 `EMPTY`를 구분한다.
@@ -171,6 +175,26 @@ worktree, Google Drive 전체를 프로젝트 소스로 추가하지 않는다. 
 - 실제 사용한 제목·기준일/기간·개정·SHA·원본 상대 경로를 인용한다. 파일별 Drive ID가
   확인되지 않았으면 Drive 파일 링크를 만들어내지 않는다.
 - 네이티브 자유문 최종 답변이 본체 응답 검사를 자동 통과했다고 말하지 않는다.
+
+## 투자환경·저장 기록 조회 — 분리 작업 2차
+
+- 투자환경은 `chronos_get_investor_profile`로 저장된 비용·위험헌법·사용자 메모를 읽는다.
+  USER_CONFIRMED/CONFIG_DEFAULT/STORED_UNCONFIRMED/UNSET을 구분하고 미입력을 추측하지 않는다.
+  새 미완성 저장 묶음이 있으면 PARTIAL과 이전 완성 묶음의 날짜를 함께 설명한다.
+- 프로필은 최초 조회 시점에 별도 고정되며 거래 revision만 패킷과 대조한다. 패킷 생성
+  당시 비용·위험 입력 전체와 동일하다고 보장하지 않는다. 현재 계산 입력을 프로필로
+  덮어쓰지 말고 값 변경·불일치가 있으면 새 판단 세션에서 canonical 계산을 다시 한다.
+- 과거 거래는 `chronos_query_records(kind=TRADE,ticker=...,date_from=...,date_to=...)`,
+  저장 사령관 메모는 JOURNAL, 기간 자동 회고는 PERIOD_REVIEW로 조회한다. 메모/회고는
+  cadence=daily/weekly/monthly/quarterly/yearly/all을 지정한다. DB에는 count와
+  compare_previous를 사용하지 않는다. JOURNAL은 DB 사령관 메모만이며 Drive 일지 전체가 아니다.
+- DB 목록은 기본 25/최대 100행씩, 최대 1000행을 고정한다. 초과하면 PARTIAL과 총 건수를
+  공개하고 날짜 범위를 좁힌다. 기간 문서는 요청 구간과 겹치는 문서라는 점을 알린다.
+- 같은 선택의 페이지/본문마다 거래 revision과 선택 행 SHA를 다시 확인한다. 변경이면
+  이전/새 기록을 섞지 말고 새 판단 세션을 만든다. 접근/스키마 실패는 RECORDS_UNAVAILABLE이며
+  기록 없음 EMPTY와 다르다. 긴 메모/회고는 next_part가 없어질 때까지 필요한 부분을 읽는다.
+- 거래 한 행·과거 자동 요약·사용자 메모는 현재 잔액·전략·실행 권한을 대체하지 않는다.
+  현재 현금·보유·전략은 DecisionPacket, 정확한 수량은 canonical 계산기만 사용한다.
 
 ## 일반 질문
 
