@@ -155,13 +155,19 @@
 - Phase 91: 새 기업 분석의 bytes SHA·파일명·크기·티커·날짜 명시 연결을 생성/자동 검사한다.
   기존 파일은 그대로 참고하며 원본 hash를 소급 수정하지 않는다. Python 319개 compile,
   비-live 1,666 passed / 17 deselected, 실제 읽기 stdio 14개 검증 통과.
-- 사용자 1회 설정 대기: 실제 기업 분석 ChatGPT 프로젝트에 `company_research_integrity.py`와
-  `config/company-research/PROJECT_INTEGRITY_ADDENDUM.md` 추가 및 보조 지침 적용.
-  다음 실제 새 산출물 검증은 대기다. 기존 프로젝트·Drive 원본은 이번에 변경하지 않았다.
+- 사용자 1회 설정은 적용했다고 확인받았다. 9/12 실제 GOOGL 새 ZIP의 연결 검증과
+  Drive 로컬 미러 7파일 bytes 일치를 확인했다. 클라우드 목록/크기도 일치하지만
+  클라우드 원본 bytes 재검증·분석 내용 정확성 보증은 아니다. 보고된 수치 근거 불일치는
+  별도 참고 사항으로 보존하며 사용자 요청에 따라 추가 분석 보완을 멈추고 분리를 재개한다.
 - WMT 추가 조사: Drive에 조회 가능한 이전 버전은 없고 현재 폼의 실제 hash 계산 규칙도
   찾지 못했다. 정확한 원인은 미확인이다. 당시 ChatGPT 원본 묶음/계산 코드가 있으면 대조한다.
   상세: `docs/PHASE91_RESEARCH_EXPORT_INTEGRITY.md`.
-- 다음: 방법론/외부 저장 분석/Drive 개인 일지 상세 조회·세금·성과 → 프로필의 패킷 시점
+- Phase 92: 방법론 4문서의 절 목록/원문을 기존 도구에 연결했다. 6,000자 부분 조회,
+  파일/묶음 SHA·세션 고정·변경 차단을 적용한다. 현재 패킷/주문 계산 권위는 바꾸지 않는다.
+  Python 321개 compile, 비-live 1,686 passed / 17 deselected, 실제 stdio 159절 목록과
+  4문서 첫 절 읽기 통과. 전체 분리 완료나 AI 실응답 품질 보증은 아니다.
+  상세: `docs/PHASE92_ADVISOR_METHODOLOGY_RECORDS.md`.
+- 다음: 외부 저장 분석/Drive 개인 일지 상세 조회·세금·성과 → 프로필의 패킷 시점
   정합·기업 출처 추가 검증 → 비AI 기능 이전 → 설치 지침/모델 중립화 → 승인된 실응답 검증.
 - 위 조건 전에는 AI 메뉴/생성 경로를 제거하지 않는다. 현재 본체 11개 메뉴 유지.
 - 외부 `D:\chronos-advisor` 설치본·GitHub·Drive 배포는 아직 하지 않았다.
