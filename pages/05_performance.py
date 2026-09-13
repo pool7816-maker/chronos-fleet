@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import date, timedelta, datetime, timezone
 
 import pandas as pd
 import plotly.graph_objects as go
@@ -70,7 +70,10 @@ def _download_prices(start_date: str, tickers: tuple[str, ...]) -> pd.DataFrame:
     if isinstance(close, pd.Series):
         close = close.to_frame(name=tickers[0])
     close.columns = [str(col).upper() for col in close.columns]
-    return close.sort_index()
+    close = close.sort_index()
+    close.attrs.update(provider="YAHOO_FINANCE_YFINANCE", auto_adjust=True,
+                       requested_start=start_date, fetched_at=datetime.now(timezone.utc).isoformat())
+    return close
 
 
 def _summary(series: pd.Series) -> dict:
@@ -218,10 +221,11 @@ with tab_long:
         st.warning(
             "개인정보 안내: 아래 버튼을 누르면 선택 기간의 보유·거래에 필요한 티커 목록과 "
             "시작일이 Yahoo Finance로 전송됩니다. 동의하지 않으면 누르지 않아도 최근 로컬 "
-            "스냅샷 성과는 그대로 사용할 수 있습니다."
+            "스냅샷 성과는 그대로 사용할 수 있습니다. 조회한 가격은 어드바이저 참고용으로 "
+            "이 PC에 보관하며 다음 저장 시 교체합니다. 거래·원가 원장은 변경하지 않습니다."
         )
         if st.button(
-            "📥 장기 성과 가격 불러오기",
+            "📥 장기 성과 가격 불러오기·보관",
             key="long_perf_download",
             type="primary",
             help="사용자 클릭 시에만 필요한 티커와 시작일로 Yahoo Finance 조정가격을 조회합니다.",
@@ -229,6 +233,12 @@ with tab_long:
             with st.spinner("거래 종목과 벤치마크의 조정가격을 불러오는 중입니다..."):
                 st.session_state["_long_perf_key"] = history_key
                 st.session_state["_long_perf_prices"] = _download_prices(*history_key)
+                from analyzers.adjusted_price_snapshot import save_snapshot
+                try:
+                    save_snapshot(st.session_state["_long_perf_prices"], str(long_start))
+                    st.success("조정가격을 이 PC의 어드바이저 참고용으로 보관했습니다.")
+                except Exception:
+                    st.warning("가격 보관에 실패했습니다. 화면 조회와 어드바이저 자료 갱신은 별개이며 이전 보관본은 최신으로 취급하지 마세요.")
 
         prices = (
             st.session_state.get("_long_perf_prices", pd.DataFrame())

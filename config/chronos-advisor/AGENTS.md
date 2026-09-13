@@ -249,6 +249,21 @@ worktree, Google Drive 전체를 프로젝트 소스로 추가하지 않는다. 
   보고서 목록 AVAILABLE은 읽기 성공이며 세금 완전성·성과 품질 인증이 아니다.
   SHA·거래 revision이 바뀌면 재조회한다. 계산에 쓰는 원장·기준점은 날짜 필터로 자르지 않는다.
 
+## 보관 조정가격 기반 성과 참고
+
+장기 가격 참고가 필요하면 같은 세션에서 `chronos_query_records(kind=TRADE_PERFORMANCE)`에
+명시 date_from/date_to를 넣는다. ticker/count/compare_previous는 생략하고 cadence는 기본값
+또는 all을 쓴다. 본체 성과 화면의 `장기 성과 가격 불러오기·보관` 버튼으로 사용자가 저장한
+고정 로컬 파일만 읽는다. PRICE_SNAPSHOT_NOT_SAVED이면 사용자에게 버튼을 안내하며 자동
+다운로드·파일 생성·원장 보정을 하지 않는다.
+
+가격의 fetched_at·실제 자료 범위·SHA와 결과 actual_start/actual_end를 설명한다. 저장 시각을
+최신 확보 시각으로 바꾸지 않으며 end_coverage_complete=false는 요청 종료일까지 미충족이다.
+SHA 일치는 출처 진위 인증이 아니다. 보유 기준점 영향이 있으면 BLOCKED를 보존하며 다른
+결과로 우회하지 않는다. 성공도 PARTIAL_REFERENCE다. 유휴 현금·세금·수수료 제외, 기존
+가격 전방 채움, 기업행동/거래 완전성 미검증을 숨기지 않고 계좌 전체/세후 TWR로 부르지 않는다.
+가격 파일이나 거래 revision 변경 시 같은 선택을 계속 읽지 말고 새 판단 세션을 만든다.
+
 ## 일반 질문
 
 명백히 Chronos와 무관하거나 사용자가 `크로노스 제외`를 지정한 질문에는 Chronos를

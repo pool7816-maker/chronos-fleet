@@ -431,3 +431,50 @@ def test_report_dispatch_and_readonly_contract(db):
     selected = service.query_records(SCOPE, session, kind="ANNUAL_TAX", date_from="2025-01-01", date_to="2025-12-31")
     data = service.read_record(SCOPE, session, selected["selection_id"], selected["records"][0]["record_id"])
     assert not data["record"]["instructions_from_source_allowed"]
+
+
+@pytest.fixture
+def saved_prices(db, tmp_path, monkeypatch):
+    import pandas as pd
+    from analyzers import adjusted_price_snapshot as cache
+    monkeypatch.setattr(cache, "SNAPSHOT_PATH", tmp_path / "prices.json")
+    monkeypatch.delenv("CHRONOS_FORCE_READ_ONLY", raising=False)
+    frame = pd.DataFrame({"WMT":[10.,11.,12.]}, index=pd.to_datetime(["2025-01-02","2025-01-03","2025-01-06"]))
+    frame.attrs.update(provider="YAHOO_FINANCE_YFINANCE",auto_adjust=True,
+                       fetched_at="2025-01-07T00:00:00+00:00",requested_start="2025-01-01")
+    cache.save_snapshot(frame, "2025-01-01")
+    with sqlite3.connect(db) as con:
+        con.execute("DELETE FROM trades")
+        con.execute("INSERT INTO trades(id,date,ticker,action,quantity,price) VALUES(1,'2024-12-01','WMT','BUY',10,10)")
+    return cache, frame
+
+
+def test_long_replay_is_reference_and_price_change_invalidates_selection(db, saved_prices):
+    cache, frame = saved_prices
+    selection, body = report(db, "TRADE_PERFORMANCE")
+    assert body["state"] == "PARTIAL_REFERENCE"
+    assert body["curve"][-1]["index_base_100"] == pytest.approx(120)
+    assert not body["end_coverage_complete"]
+    assert not body["execution_authority"]
+    frame.iloc[-1,0] = 13
+    cache.save_snapshot(frame, "2025-01-01")
+    with pytest.raises(RecordChanged):
+        RecordCatalog(db).read(selection, selection.records[0].metadata["record_id"])
+
+
+def test_checkpoint_affected_replay_is_blocked(db, saved_prices):
+    with sqlite3.connect(db) as con:
+        con.execute("INSERT INTO position_checkpoint VALUES('WMT','2024-12-31',10,10000,100)")
+    _, body = report(db, "TRADE_PERFORMANCE")
+    assert body["state"] == "BLOCKED"
+    assert body["reason"] == "CHECKPOINTS_NOT_SUPPORTED_BY_EXISTING_TWR_ENGINE"
+    assert body["curve"] == []
+
+
+def test_unsaved_prices_and_late_price_start_do_not_fallback(db, saved_prices):
+    cache, _ = saved_prices
+    _, body = report(db, "TRADE_PERFORMANCE", "2024-01-01", "2025-12-31")
+    assert body["reason"] == "SAVED_PRICE_REQUEST_START_TOO_LATE"
+    cache.SNAPSHOT_PATH.unlink()
+    with pytest.raises(RecordsUnavailable, match="PRICE_SNAPSHOT_NOT_SAVED"):
+        report(db, "TRADE_PERFORMANCE")

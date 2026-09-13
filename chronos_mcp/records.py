@@ -12,7 +12,7 @@ import sqlite3
 
 from chronos_mcp.research import PART_CHARS, RecordChanged, _date, normalize_company
 
-DB_KINDS = ("TRADE", "JOURNAL", "PERIOD_REVIEW", "EXTERNAL_ANALYSIS", "MARKET_HISTORY", "ACTION_HISTORY", "ANNUAL_TAX", "SNAPSHOT_PERFORMANCE")
+DB_KINDS = ("TRADE", "JOURNAL", "PERIOD_REVIEW", "EXTERNAL_ANALYSIS", "MARKET_HISTORY", "ACTION_HISTORY", "ANNUAL_TAX", "SNAPSHOT_PERFORMANCE", "TRADE_PERFORMANCE")
 MAX_ROWS = 1_000
 MAX_ROW_CHARS = 2_000_000
 MAX_SCAN_CHARS = 16_000_000
@@ -55,6 +55,59 @@ def _performance_record(con, filters):
             "title": "저장 스냅샷 성과", "source_table": "portfolio_daily_state", "status": payload["state"],
             "authority": "INTERNAL_SNAPSHOT_PERFORMANCE_NOT_ACCOUNT_RETURN_OR_ORDER_AUTHORITY",
             "sha256": _hash(payload), "hash_basis": "ENGINE_RESULT_AND_ALL_INPUT_ROWS",
+            "body_read": False, "total_chars": len(content)}
+    return [StoredRecord(meta)], 1, content
+
+
+def _trade_performance_record(con, filters):
+    import pandas as pd
+    from analyzers.adjusted_price_snapshot import load_snapshot, PriceSnapshotError
+    from analyzers.performance import calculate_trade_twr, required_price_tickers
+    from analyzers.position_checkpoint import load_checkpoints
+
+    _bounded_report_input(con, "trades", TRADE_COLUMNS)
+    _bounded_report_input(con, "position_checkpoint", "ticker,as_of_date,quantity,cost_krw,cost_usd")
+    rows = [dict(r) for r in con.execute(
+        "SELECT rowid AS trade_id,date,ticker,action,quantity,price,amount_krw,memo,leg_type FROM trades ORDER BY date,rowid")]
+    trades = pd.DataFrame(rows, columns=["trade_id","date","ticker","action","quantity","price","amount_krw","memo","leg_type"])
+    trades = trades[trades["date"] <= filters["date_to"]]
+    checkpoints = load_checkpoints(con=con)
+    try:
+        prices, source, price_sha = load_snapshot()
+    except PriceSnapshotError as exc:
+        raise RecordsUnavailable(str(exc)) from None
+    start, end = filters["date_from"], filters["date_to"]
+    needed = required_price_tickers(trades, start)
+    affected = sorted(t for t in needed if any(c["as_of_date"] <= end for c in checkpoints.get(t, [])))
+    payload = {"scope": "TRADE_REPLAY_INVESTED_ASSETS_NOT_BROKER_ACCOUNT_TWR",
+               "engine": "analyzers.performance.calculate_trade_twr", "state": "BLOCKED",
+               "price_source": source, "price_file_sha256": price_sha,
+               "input_sha256": _hash([rows, checkpoints, price_sha]), "required_tickers": needed,
+               "requested_start": start, "requested_end": end,
+               "source_authenticity_verified": False, "execution_authority": False,
+               "curve": [], "limitations": ["EXCLUDES_IDLE_CASH_TAX_AND_FEES",
+                   "EXISTING_ENGINE_FORWARD_FILLS_PRICES", "CORPORATE_ACTION_AND_LEDGER_COMPLETENESS_NOT_CERTIFIED",
+                   "NOT_BROKER_ACCOUNT_RETURN", "LOCAL_SNAPSHOT_NOT_CURRENT_MARKET", "NO_NETWORK_REQUEST"]}
+    if affected:
+        payload.update(reason="CHECKPOINTS_NOT_SUPPORTED_BY_EXISTING_TWR_ENGINE", affected_tickers=affected)
+    elif start < source["requested_start"]:
+        payload["reason"] = "SAVED_PRICE_REQUEST_START_TOO_LATE"
+    else:
+        result = calculate_trade_twr(trades, prices.loc[:end], start)
+        curve = result.pop("curve")
+        payload["engine_diagnostics"] = result
+        if result["available"]:
+            payload.update(state="PARTIAL_REFERENCE", reason="INVESTED_ASSET_REPLAY_ONLY",
+                           actual_start=str(curve.index.min().date()), actual_end=str(curve.index.max().date()),
+                           end_coverage_complete=str(curve.index.max().date()) >= end,
+                           curve=[{"date": str(day.date()), "index_base_100": float(value)} for day, value in curve.items()])
+        else:
+            payload["reason"] = result["reason"]
+    content = _json(payload)
+    meta = {"record_id": "trade_performance", "kind": "TRADE_PERFORMANCE", "title": "조정가격 기반 투자자산 원장 재생",
+            "source_table": "trades+position_checkpoint+local_adjusted_price_file",
+            "status": payload["state"], "authority": "RESEARCH_ONLY_NOT_ACCOUNT_RETURN_OR_ORDER_AUTHORITY",
+            "sha256": _hash(payload), "hash_basis": "ENGINE_RESULT_ALL_INPUT_ROWS_AND_PRICE_FILE",
             "body_read": False, "total_chars": len(content)}
     return [StoredRecord(meta)], 1, content
 
@@ -190,6 +243,8 @@ class RecordCatalog:
             return _tax_record(con, filters)
         if kind == "SNAPSHOT_PERFORMANCE":
             return _performance_record(con, filters)
+        if kind == "TRADE_PERFORMANCE":
+            return _trade_performance_record(con, filters)
         clauses, args = [], []
         if kind == "TRADE":
             table, columns, start, end = "trades", TRADE_COLUMNS, "date", "date"
@@ -281,7 +336,7 @@ class RecordCatalog:
             raise ValueError("unsupported stored record kind")
         if cadence not in ("daily", "weekly", "monthly", "quarterly", "yearly", "all"):
             raise ValueError("unsupported stored record cadence")
-        if kind in ("EXTERNAL_ANALYSIS", "MARKET_HISTORY", "ACTION_HISTORY", "ANNUAL_TAX", "SNAPSHOT_PERFORMANCE") and cadence not in ("daily", "all"):
+        if kind in ("EXTERNAL_ANALYSIS", "MARKET_HISTORY", "ACTION_HISTORY", "ANNUAL_TAX", "SNAPSHOT_PERFORMANCE", "TRADE_PERFORMANCE") and cadence not in ("daily", "all"):
             raise ValueError("this record kind accepts default cadence or all; use date filters")
         if count != 3 or compare_previous:
             raise ValueError("count/compare_previous are research-only; omit for DB records")
@@ -296,8 +351,8 @@ class RecordCatalog:
             if (not begin or not finish or begin.month != 1 or begin.day != 1 or
                     finish.isoformat() != f"{begin.year}-12-31" or not 1900 <= begin.year <= kst_today().year):
                 raise ValueError("ANNUAL_TAX requires Jan 1 to Dec 31 of one nonfuture year")
-        if kind == "SNAPSHOT_PERFORMANCE" and (not begin or not finish):
-            raise ValueError("SNAPSHOT_PERFORMANCE requires explicit date_from/date_to")
+        if kind in ("SNAPSHOT_PERFORMANCE", "TRADE_PERFORMANCE") and (not begin or not finish):
+            raise ValueError("performance reports require explicit date_from/date_to")
         filters = dict(kind=kind, cadence=cadence, ticker=company, date_from=date_from,
                        date_to=date_to, count=count, compare_previous=compare_previous)
         with self._open() as (con, source_key):
@@ -311,7 +366,7 @@ class RecordCatalog:
             "queried_at": datetime.now(timezone.utc).isoformat(),
             "filters": filters, "matched_count": total, "selected_count": len(records),
             "limit": MAX_ROWS, "truncated": total > MAX_ROWS,
-            "date_filter_semantics": "ANNUAL_ESTIMATE_USING_ALL_YEARS_INPUTS" if kind == "ANNUAL_TAX" else "INCLUSIVE_SNAPSHOT_DATE" if kind == "SNAPSHOT_PERFORMANCE" else "INCLUSIVE_TRADE_DATE" if kind == "TRADE" else "INCLUSIVE_STORED_RECORD_DATE" if kind in POINT_KINDS else "OVERLAPPING_PERIOD",
+            "date_filter_semantics": "REQUESTED_REPLAY_PERIOD_ALL_PRIOR_TRADES" if kind == "TRADE_PERFORMANCE" else "ANNUAL_ESTIMATE_USING_ALL_YEARS_INPUTS" if kind == "ANNUAL_TAX" else "INCLUSIVE_SNAPSHOT_DATE" if kind == "SNAPSHOT_PERFORMANCE" else "INCLUSIVE_TRADE_DATE" if kind == "TRADE" else "INCLUSIVE_STORED_RECORD_DATE" if kind in POINT_KINDS else "OVERLAPPING_PERIOD",
             "scope": "SAVED_COMMANDER_NOTES_ONLY" if kind == "JOURNAL" else kind,
             "issues": (["RESULT_LIMIT_NARROW_DATE_RANGE"] if total > MAX_ROWS else []) +
                       (["SAVED_EXCERPTS_ONLY_SOURCE_COMPLETENESS_NOT_VERIFIED"] if kind == "EXTERNAL_ANALYSIS" and records else []),

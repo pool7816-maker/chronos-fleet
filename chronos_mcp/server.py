@@ -413,14 +413,16 @@ def build_server(service: ChronosToolService | None = None) -> MCPServer:
             "METHODOLOGY는 고정 방법론 4문서의 절 목록이며 날짜/종목/개수 필터는 생략한다. "
             "MARKET_HISTORY/ACTION_HISTORY는 과거 판단/행동 메모이며 체결 증거가 아니다. "
             "ANNUAL_TAX는 date_from=연도-01-01/date_to=동년-12-31의 양도손익 내부 추정, "
-            "SNAPSHOT_PERFORMANCE는 명시 날짜 범위의 저장 스냅샷 성과로 장기 계좌 수익률이 아니다."
+            "SNAPSHOT_PERFORMANCE는 명시 날짜 범위의 저장 스냅샷 성과로 장기 계좌 수익률이 아니다. "
+            "TRADE_PERFORMANCE는 본체에서 승인·보관한 조정가격으로 기존 투자자산 원장 재생을 조회한다. "
+            "날짜 범위 필수, 가격 파일 없으면 실패하며 자동 다운로드하지 않는다. 보유 기준점 영향 구간은 차단한다."
         ),
         annotations=READ_ONLY,
         structured_output=True,
     )
     def query_records(
         request_text: str, decision_session_id: str,
-        kind: Literal["MARKET_ANALYSIS", "COMPANY_ANALYSIS", "TRADE", "JOURNAL", "PERIOD_REVIEW", "METHODOLOGY", "EXTERNAL_ANALYSIS", "MARKET_HISTORY", "ACTION_HISTORY", "ANNUAL_TAX", "SNAPSHOT_PERFORMANCE"] = "MARKET_ANALYSIS",
+        kind: Literal["MARKET_ANALYSIS", "COMPANY_ANALYSIS", "TRADE", "JOURNAL", "PERIOD_REVIEW", "METHODOLOGY", "EXTERNAL_ANALYSIS", "MARKET_HISTORY", "ACTION_HISTORY", "ANNUAL_TAX", "SNAPSHOT_PERFORMANCE", "TRADE_PERFORMANCE"] = "MARKET_ANALYSIS",
         cadence: Literal["daily", "weekly", "monthly", "quarterly", "yearly", "broadcast", "all"] = "daily",
         ticker: str = "", date_from: str | None = None, date_to: str | None = None,
         count: int = 3, compare_previous: bool = False,
