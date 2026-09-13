@@ -71,6 +71,7 @@ def long_period_start(label: str, coverage_start: date, coverage_end: date) -> d
 def load_fleet_returns(
     scope: str = "all",
     normalize: bool = True,
+    con=None,
 ) -> pd.Series:
     """포트폴리오 전체 일별 수익률 시계열 (decimal, 예: 0.012 = +1.2%).
 
@@ -89,16 +90,21 @@ def load_fleet_returns(
     elif scope == "satellite":
         where += " AND is_satellite=1"
 
-    con = get_connection()
+    own = con is None
+    if own:
+        con = get_connection()
     try:
         rows = con.execute(
             f"SELECT date, weight_pct, daily_ret_pct FROM portfolio_daily_state "
             f"WHERE {where} ORDER BY date ASC"
         ).fetchall()
     except Exception:
+        if not own:
+            raise
         return pd.Series(dtype=float, name="fleet")
     finally:
-        con.close()
+        if own:
+            con.close()
 
     if not rows:
         return pd.Series(dtype=float, name="fleet")

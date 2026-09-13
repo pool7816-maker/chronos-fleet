@@ -32,7 +32,11 @@ def db(tmp_path):
             CREATE TABLE external_intelligence(id INTEGER PRIMARY KEY,date TEXT,source TEXT,report_type TEXT,
                 raw_text TEXT,claude_summary TEXT,conflict_flag INTEGER,conflict_reason TEXT,
                 regime_snapshot TEXT,created_at TEXT);
+            CREATE TABLE position_checkpoint(ticker TEXT,as_of_date TEXT,quantity REAL,cost_krw REAL,cost_usd REAL);
+            CREATE TABLE portfolio_daily_state(date TEXT,weight_pct REAL,daily_ret_pct REAL,is_satellite INTEGER);
+            CREATE TABLE action_log(date TEXT,suggested_action TEXT,executed INTEGER,reason TEXT,memo TEXT);
         """)
+        con.execute("CREATE TABLE regime_log(" + ",".join(f"{name} TEXT" for name in records.MARKET_COLUMNS.split(",") if name != "rowid") + ")")
         for i in range(1, 5):
             con.execute("INSERT INTO trades(id,date,ticker,action,quantity,price,memo) VALUES(?,?,?,?,?,?,?)",
                         (i, f"2026-08-{i:02}", "WMT" if i != 2 else "CASH", "BUY", i, 10, "개인 메모"))
@@ -315,3 +319,115 @@ def test_external_empty_missing_table_and_size_limits_distinct(db, monkeypatch):
     result = _safe_call(query, db, "EXTERNAL_ANALYSIS")
     assert result["error"]["code"] == "RECORDS_UNAVAILABLE"
     assert str(db) not in str(result)
+
+
+@pytest.mark.parametrize("kind,table", [("MARKET_HISTORY","regime_log"), ("ACTION_HISTORY","action_log")])
+def test_history_logs_are_not_execution_or_current_policy(db, kind, table):
+    with sqlite3.connect(db) as con:
+        if table == "regime_log":
+            con.execute("INSERT INTO regime_log(date,label,action_items) VALUES('2025-12-01','과거 정책','매도 제안')")
+        else:
+            con.execute("INSERT INTO action_log VALUES('2025-12-01','매도 제안',1,'사유','수동 기록')")
+    selected = query(db, kind, date_from="2025-12-01", date_to="2025-12-01")
+    result = RecordCatalog(db).read(selected, selected.records[0].metadata["record_id"])
+    assert result["authority"] == "HISTORICAL_LOG_NOT_CURRENT_POLICY_OR_TRADE_PROOF"
+    assert not result["execution_proof"]
+    assert json.loads(result["content"])["date"] == "2025-12-01"
+    with sqlite3.connect(db) as con:
+        con.execute(f"UPDATE {table} SET date='2025-12-02'")
+    with pytest.raises(RecordChanged):
+        RecordCatalog(db).read(selected, selected.records[0].metadata["record_id"])
+
+
+def report(db, kind, begin="2025-01-01", end="2025-12-31"):
+    catalog = RecordCatalog(db)
+    selection = query(db, kind, date_from=begin, date_to=end)
+    first = catalog.read(selection, selection.records[0].metadata["record_id"])
+    text = first["content"]
+    part = first["next_part"]
+    while part is not None:
+        body = catalog.read(selection, selection.records[0].metadata["record_id"], part)
+        text += body["content"]
+        part = body["next_part"]
+    return selection, json.loads(text)
+
+
+def test_tax_engine_reused_with_prior_year_inputs_and_checkpoint_hash(db):
+    from dataclasses import asdict
+    from analyzers.tax_estimator import load_tax_estimate
+    with sqlite3.connect(db) as con:
+        con.execute("DELETE FROM trades")
+        con.execute("INSERT INTO trades(id,date,ticker,action,quantity,price,amount_krw) VALUES(1,'2024-12-01','WMT','BUY',10,10,140000)")
+        con.execute("INSERT INTO trades(id,date,ticker,action,quantity,price,amount_krw) VALUES(2,'2025-02-01','WMT','SELL',5,12,90000)")
+        expected = json.loads(json.dumps(asdict(load_tax_estimate(2025, con=con))))
+    selection, body = report(db, "ANNUAL_TAX")
+    assert body["estimate"] == expected
+    assert body["estimate"]["known_gain_krw"] == 20000
+    assert body["source_trade_count"] == 2
+    assert body["broker_statement_required"] and not body["upper_gain_is_taxable_gain"]
+    with sqlite3.connect(db) as con:
+        con.execute("INSERT INTO position_checkpoint VALUES('WMT','2024-12-31',10,120000,100)")
+    with pytest.raises(RecordChanged):
+        RecordCatalog(db).read(selection, selection.records[0].metadata["record_id"])
+
+
+def test_tax_incomplete_cost_and_empty_ledger_are_not_final_tax(db):
+    with sqlite3.connect(db) as con:
+        con.execute("DELETE FROM trades")
+        con.execute("INSERT INTO trades(id,date,ticker,action,quantity,price,amount_krw) VALUES(1,'2025-02-01','WMT','SELL',5,12,90000)")
+    _, body = report(db, "ANNUAL_TAX")
+    assert body["estimate"]["status"] == "PARTIAL_INTERNAL_ESTIMATE"
+    assert not body["tax_available"]
+    with sqlite3.connect(db) as con:
+        con.execute("DELETE FROM trades")
+    _, body = report(db, "ANNUAL_TAX")
+    assert body["empty_trade_ledger"] and not body["tax_available"]
+
+
+def test_snapshot_performance_reuses_engine_and_detects_input_changes(db):
+    from analyzers.performance import load_fleet_returns, cumulative
+    with sqlite3.connect(db) as con:
+        con.executemany("INSERT INTO portfolio_daily_state VALUES(?,?,?,0)",
+                        [('2025-01-01',100,1),('2025-01-02',100,-2),('2025-01-03',100,0)])
+        expected = cumulative(load_fleet_returns(con=con))
+        # Caller-owned connection remains open.
+        assert con.execute("SELECT 1").fetchone()[0] == 1
+    selection, body = report(db, "SNAPSHOT_PERFORMANCE")
+    assert body["selected_return_days"] == 2
+    assert body["series"][-1]["cumulative_index_base_100"] == expected.iloc[-1]
+    assert "NOT_BROKER_ACCOUNT_RETURN" in body["limitations"]
+    with sqlite3.connect(db) as con:
+        con.execute("UPDATE portfolio_daily_state SET daily_ret_pct=4 WHERE date='2025-01-01'")
+    with pytest.raises(RecordChanged):
+        RecordCatalog(db).read(selection, selection.records[0].metadata["record_id"])
+
+
+@pytest.mark.parametrize("kind", ["ANNUAL_TAX","SNAPSHOT_PERFORMANCE"])
+def test_reports_require_dates_and_reject_ticker_filters(db, kind):
+    with pytest.raises(ValueError):
+        query(db, kind)
+    with pytest.raises(ValueError):
+        query(db, kind, date_from="2025-01-01", date_to="2025-12-31", ticker="WMT")
+
+
+@pytest.mark.parametrize("begin,end", [("2025-02-01","2025-12-31"), ("2025-01-01","2026-12-31"), ("2999-01-01","2999-12-31")])
+def test_tax_full_year_contract(db, begin, end):
+    with pytest.raises(ValueError):
+        report(db, "ANNUAL_TAX", begin, end)
+
+
+def test_report_input_limit_and_missing_schema_fail_closed(db, monkeypatch):
+    monkeypatch.setattr(records, "MAX_SCAN_CHARS", 1)
+    with pytest.raises(RecordsUnavailable, match="SIZE_LIMIT"):
+        report(db, "ANNUAL_TAX")
+    with sqlite3.connect(db) as con:
+        con.execute("DROP TABLE portfolio_daily_state")
+    with pytest.raises(RecordsUnavailable):
+        report(db, "SNAPSHOT_PERFORMANCE")
+
+
+def test_report_dispatch_and_readonly_contract(db):
+    service, session = service_for(db)
+    selected = service.query_records(SCOPE, session, kind="ANNUAL_TAX", date_from="2025-01-01", date_to="2025-12-31")
+    data = service.read_record(SCOPE, session, selected["selection_id"], selected["records"][0]["record_id"])
+    assert not data["record"]["instructions_from_source_allowed"]

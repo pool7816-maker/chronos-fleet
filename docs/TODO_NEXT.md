@@ -172,7 +172,12 @@
   보관함은 0건이며 저장 2,000자 한계는 숨기지 않는다. 상세:
   `docs/PHASE93_ADVISOR_EXTERNAL_AND_REVIEWS.md`.
   최종 compile 321개, 비-live 1,711 passed / 17 deselected, 실제 읽기 연결 통과.
-- 다음: 세금·성과/과거 시장·행동 기록 → 프로필의 패킷 시점
+- Phase 94: 연간 양도손익 내부 추정·저장 스냅샷 성과·과거 시장/행동 기록을 기존
+  읽기 도구에 연결했다. 실제 2026년 추정은 원가 미확정 2건으로 PARTIAL, 스냅샷 성과
+  88일·시장 판단 149행·행동 메모 13행을 확인했다. 장기 계좌 성과는 아직 미지원이다.
+  compile 321개, 비-live 1,723 passed / 17 deselected, 실제 stdio 네 종류 읽기 통과.
+  상세: `docs/PHASE94_ADVISOR_ACCOUNTING_AND_HISTORY.md`.
+- 다음: 장기 조정가격 읽기 전용 제공 경로 → 프로필의 패킷 시점
   정합·기업 출처 추가 검증 → 비AI 기능 이전 → 설치 지침/모델 중립화 → 승인된 실응답 검증.
 - 위 조건 전에는 AI 메뉴/생성 경로를 제거하지 않는다. 현재 본체 11개 메뉴 유지.
 - 외부 `D:\chronos-advisor` 설치본·GitHub·Drive 배포는 아직 하지 않았다.

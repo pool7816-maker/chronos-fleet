@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -12,13 +12,86 @@ import sqlite3
 
 from chronos_mcp.research import PART_CHARS, RecordChanged, _date, normalize_company
 
-DB_KINDS = ("TRADE", "JOURNAL", "PERIOD_REVIEW", "EXTERNAL_ANALYSIS")
+DB_KINDS = ("TRADE", "JOURNAL", "PERIOD_REVIEW", "EXTERNAL_ANALYSIS", "MARKET_HISTORY", "ACTION_HISTORY", "ANNUAL_TAX", "SNAPSHOT_PERFORMANCE")
 MAX_ROWS = 1_000
 MAX_ROW_CHARS = 2_000_000
 MAX_SCAN_CHARS = 16_000_000
 TRADE_COLUMNS = "id,date,ticker,action,quantity,price,amount_krw,memo,created_at,trade_group_id,leg_type"
 PERIOD_COLUMNS = "id,period_type,period_key,start_date,end_date,commander_note,summary,self_evaluation,key_events,fleet_state,snapshot_count,generated_at,updated_at"
 EXTERNAL_COLUMNS = "id,date,source,report_type,raw_text,claude_summary,conflict_flag,conflict_reason,regime_snapshot,created_at"
+MARKET_COLUMNS = "rowid,date,priority,label,active_rule,qqq_mdd,vix,vix_ma5,move,hy_spread,ig_spread,sahm,real_rate,t10y2y,tnx,skew,pc_equity,fear_greed,usdkrw_zscore,qqq_sma20_status,qqq_sma60_status,macro_light,action_items,created_at"
+ACTION_COLUMNS = "rowid,date,suggested_action,executed,reason,memo"
+POINT_KINDS = ("TRADE", "EXTERNAL_ANALYSIS", "MARKET_HISTORY", "ACTION_HISTORY")
+
+
+def _bounded_report_input(con, table, columns):
+    lengths = "+".join(f"COALESCE(length({name}),0)" for name in columns.split(","))
+    size, count = con.execute(f"SELECT COALESCE(SUM({lengths}),0),COUNT(*) FROM {table}").fetchone()
+    if count > 50_000 or size > MAX_SCAN_CHARS:
+        raise RecordsUnavailable("REPORT_INPUT_SIZE_LIMIT")
+
+
+def _performance_record(con, filters):
+    from analyzers.performance import load_fleet_returns, cumulative
+    _bounded_report_input(con, "portfolio_daily_state", "date,weight_pct,daily_ret_pct")
+    inputs = [list(row) for row in con.execute(
+        "SELECT date,weight_pct,daily_ret_pct FROM portfolio_daily_state ORDER BY date,rowid")]
+    series = load_fleet_returns(con=con)
+    series = series.loc[filters["date_from"]:filters["date_to"]]
+    curve = cumulative(series)
+    payload = {"scope": "LOCAL_WEIGHTED_DAILY_SNAPSHOTS_NOT_LONG_TERM_ACCOUNT_TWR",
+               "engine": "analyzers.performance.load_fleet_returns+cumulative",
+               "state": "AVAILABLE" if not series.empty else "EMPTY",
+               "input_sha256": _hash(inputs), "source_row_count": len(inputs),
+               "selected_return_days": len(series), "start": str(series.index.min().date()) if len(series) else None,
+               "end": str(series.index.max().date()) if len(series) else None,
+               "series": [{"date": str(day.date()), "daily_return_decimal": float(value),
+                           "cumulative_index_base_100": float(curve.loc[day])} for day, value in series.items()],
+               "limitations": ["WEIGHT_NORMALIZED", "ZERO_RETURN_DAYS_REMOVED_BY_EXISTING_ENGINE",
+                               "MISSING_COMPONENTS_NOT_FULLY_CERTIFIED", "NOT_BROKER_ACCOUNT_RETURN",
+                               "LONG_TERM_ADJUSTED_PRICES_NOT_LOADED", "NO_NETWORK_REQUEST"]}
+    content = _json(payload)
+    meta = {"record_id": "snapshot_performance", "kind": "SNAPSHOT_PERFORMANCE",
+            "title": "저장 스냅샷 성과", "source_table": "portfolio_daily_state", "status": payload["state"],
+            "authority": "INTERNAL_SNAPSHOT_PERFORMANCE_NOT_ACCOUNT_RETURN_OR_ORDER_AUTHORITY",
+            "sha256": _hash(payload), "hash_basis": "ENGINE_RESULT_AND_ALL_INPUT_ROWS",
+            "body_read": False, "total_chars": len(content)}
+    return [StoredRecord(meta)], 1, content
+
+
+def _tax_record(con, filters):
+    from database import kst_today
+    from analyzers.tax_estimator import load_trades_for_tax, build_tax_estimate
+    from analyzers.position_checkpoint import load_checkpoints
+
+    # Never run the engine on a truncated prefix of its all-years input history.
+    _bounded_report_input(con, "trades", "date,action,ticker,quantity,price,amount_krw,trade_group_id,leg_type")
+    _bounded_report_input(con, "position_checkpoint", "ticker,as_of_date,quantity,cost_krw,cost_usd")
+    trades = load_trades_for_tax(con=con)
+    checkpoints = load_checkpoints(con=con)
+    inputs = _json([trades, checkpoints])
+    if len(inputs) > MAX_SCAN_CHARS:
+        raise RecordsUnavailable("TAX_INPUT_SIZE_LIMIT")
+    year = int(filters["date_from"][:4])
+    estimate = build_tax_estimate(year, trades, checkpoints=checkpoints)
+    payload = {"estimate": asdict(estimate), "tax_available": estimate.tax_available and bool(trades),
+               "scope": "ANNUAL_CAPITAL_GAINS_INTERNAL_ESTIMATE_NOT_TAX_RETURN_OR_FINAL_TAX_DUE",
+               "engine": "analyzers.tax_estimator.build_tax_estimate",
+               "input_sha256": _hash([trades, checkpoints]), "as_of_date": kst_today().isoformat(),
+               "year_in_progress": year == kst_today().year,
+               "source_trade_count": len(trades),
+               "source_checkpoint_count": sum(len(v) for v in checkpoints.values()),
+               "empty_trade_ledger": not trades,
+               "broker_statement_required": True,
+               "upper_gain_is_taxable_gain": False}
+    content = _json(payload)
+    meta = {"record_id": f"tax_{year}", "kind": "ANNUAL_TAX", "title": f"{year}년 양도손익 내부 추정",
+            "source_table": "trades+position_checkpoint", "year": year, "status": estimate.status if trades else "EMPTY_INPUT",
+            "authority": "INTERNAL_ESTIMATE_NOT_FILING_OR_ORDER_AUTHORITY",
+            "sha256": _hash(payload), "hash_basis": "ENGINE_RESULT_AND_ALL_INPUT_ROWS",
+            "body_read": False, "total_chars": len(content),
+            "may_override_canonical_calculator_inputs": False}
+    return [StoredRecord(meta)], 1, content
 
 
 def _external_representation(item):
@@ -113,6 +186,10 @@ class RecordCatalog:
 
     def _scan(self, con, filters: dict, *, read_id: str | None = None):
         kind, cadence = filters["kind"], filters["cadence"]
+        if kind == "ANNUAL_TAX":
+            return _tax_record(con, filters)
+        if kind == "SNAPSHOT_PERFORMANCE":
+            return _performance_record(con, filters)
         clauses, args = [], []
         if kind == "TRADE":
             table, columns, start, end = "trades", TRADE_COLUMNS, "date", "date"
@@ -121,6 +198,9 @@ class RecordCatalog:
                 args.append(filters["ticker"])
         elif kind == "EXTERNAL_ANALYSIS":
             table, columns, start, end = "external_intelligence", EXTERNAL_COLUMNS, "date", "date"
+        elif kind in ("MARKET_HISTORY", "ACTION_HISTORY"):
+            table, columns = ("regime_log", MARKET_COLUMNS) if kind == "MARKET_HISTORY" else ("action_log", ACTION_COLUMNS)
+            start = end = "date"
         else:
             table, columns, start, end = "period_document", PERIOD_COLUMNS, "start_date", "end_date"
             if cadence != "all":
@@ -142,7 +222,7 @@ class RecordCatalog:
             f"SELECT CASE WHEN ({lengths})<=? THEN json_object(" +
             ",".join(f"'{name}',{name}" for name in columns.split(",")) +
             f") ELSE NULL END AS payload FROM {table}{where} "
-            f"ORDER BY {end} DESC,id DESC LIMIT ?", [MAX_ROW_CHARS, *args, MAX_ROWS])
+            f"ORDER BY {end} DESC,rowid DESC LIMIT ?", [MAX_ROW_CHARS, *args, MAX_ROWS])
         records, body, consumed = [], None, 0
         for row in rows:
             if row[0] is None:
@@ -151,7 +231,7 @@ class RecordCatalog:
             if consumed > MAX_SCAN_CHARS:
                 raise RecordsUnavailable("RECORD_SCAN_SIZE_LIMIT: narrow the date range")
             item = json.loads(row[0])
-            record_id = f"db_{kind.lower()}_{item['id']}"
+            record_id = f"db_{kind.lower()}_{item.get('id', item.get('rowid'))}"
             if kind == "TRADE":
                 content = _json(item)
                 meta = {"title": f"{item['date']} {item['ticker']} {item['action']}",
@@ -172,6 +252,14 @@ class RecordCatalog:
                                         "conflict_reason": "STORED_ASSESSMENT_NOT_NEW_VALIDATION"},
                         "source_representation": _external_representation(item),
                         "may_override_canonical_calculator_inputs": False}
+            elif kind in ("MARKET_HISTORY", "ACTION_HISTORY"):
+                content = _json(item)
+                meta = {"title": f"{item['date']} {'시장 판단' if kind == 'MARKET_HISTORY' else '행동 메모'}",
+                        "date": item["date"], "authority": "HISTORICAL_LOG_NOT_CURRENT_POLICY_OR_TRADE_PROOF",
+                        "date_basis": "STORED_LOG_DATE_NOT_EACH_INDICATOR_OBSERVATION_DATE",
+                        "execution_proof": False, "may_override_canonical_calculator_inputs": False,
+                        "interpretation": "RECORDED_JUDGMENT_MAY_USE_LEGACY_POLICY" if kind == "MARKET_HISTORY"
+                        else "EXECUTED_FLAG_IS_USER_LOG_NOT_BROKER_FILL_OR_TRADE_LEDGER"}
             else:
                 content = item["commander_note"] if kind == "JOURNAL" else _json(item)
                 meta = {"title": f"{item['period_type']} {item['period_key']}",
@@ -193,8 +281,8 @@ class RecordCatalog:
             raise ValueError("unsupported stored record kind")
         if cadence not in ("daily", "weekly", "monthly", "quarterly", "yearly", "all"):
             raise ValueError("unsupported stored record cadence")
-        if kind == "EXTERNAL_ANALYSIS" and cadence not in ("daily", "all"):
-            raise ValueError("EXTERNAL_ANALYSIS accepts default cadence or all; use date filters")
+        if kind in ("EXTERNAL_ANALYSIS", "MARKET_HISTORY", "ACTION_HISTORY", "ANNUAL_TAX", "SNAPSHOT_PERFORMANCE") and cadence not in ("daily", "all"):
+            raise ValueError("this record kind accepts default cadence or all; use date filters")
         if count != 3 or compare_previous:
             raise ValueError("count/compare_previous are research-only; omit for DB records")
         company = normalize_company(ticker) if ticker else ""
@@ -203,6 +291,13 @@ class RecordCatalog:
         begin, finish = _date(date_from), _date(date_to)
         if begin and finish and begin > finish:
             raise ValueError("date_from must not exceed date_to")
+        if kind == "ANNUAL_TAX":
+            from database import kst_today
+            if (not begin or not finish or begin.month != 1 or begin.day != 1 or
+                    finish.isoformat() != f"{begin.year}-12-31" or not 1900 <= begin.year <= kst_today().year):
+                raise ValueError("ANNUAL_TAX requires Jan 1 to Dec 31 of one nonfuture year")
+        if kind == "SNAPSHOT_PERFORMANCE" and (not begin or not finish):
+            raise ValueError("SNAPSHOT_PERFORMANCE requires explicit date_from/date_to")
         filters = dict(kind=kind, cadence=cadence, ticker=company, date_from=date_from,
                        date_to=date_to, count=count, compare_previous=compare_previous)
         with self._open() as (con, source_key):
@@ -216,7 +311,7 @@ class RecordCatalog:
             "queried_at": datetime.now(timezone.utc).isoformat(),
             "filters": filters, "matched_count": total, "selected_count": len(records),
             "limit": MAX_ROWS, "truncated": total > MAX_ROWS,
-            "date_filter_semantics": "INCLUSIVE_STORED_RECORD_DATE" if kind == "EXTERNAL_ANALYSIS" else "OVERLAPPING_PERIOD" if kind != "TRADE" else "INCLUSIVE_TRADE_DATE",
+            "date_filter_semantics": "ANNUAL_ESTIMATE_USING_ALL_YEARS_INPUTS" if kind == "ANNUAL_TAX" else "INCLUSIVE_SNAPSHOT_DATE" if kind == "SNAPSHOT_PERFORMANCE" else "INCLUSIVE_TRADE_DATE" if kind == "TRADE" else "INCLUSIVE_STORED_RECORD_DATE" if kind in POINT_KINDS else "OVERLAPPING_PERIOD",
             "scope": "SAVED_COMMANDER_NOTES_ONLY" if kind == "JOURNAL" else kind,
             "issues": (["RESULT_LIMIT_NARROW_DATE_RANGE"] if total > MAX_ROWS else []) +
                       (["SAVED_EXCERPTS_ONLY_SOURCE_COMPLETENESS_NOT_VERIFIED"] if kind == "EXTERNAL_ANALYSIS" and records else []),
