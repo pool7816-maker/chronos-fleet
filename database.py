@@ -1787,6 +1787,14 @@ def save_external_intelligence(
     UI가 성공을 추측하지 않도록 commit 여부를 bool로 반환한다.
     """
     try:
+        from external_intelligence import MAX_REPORT_CHARS, MAX_CONTEXT_CHARS
+        raw_text, summary = str(raw_text or ""), str(summary or "")
+        source, report_type = str(source or ""), str(report_type or "")
+        regime_snapshot = str(regime_snapshot or "")
+        if (not raw_text.strip() or len(raw_text) > MAX_REPORT_CHARS or
+                len(summary) > MAX_REPORT_CHARS or len(regime_snapshot) > MAX_CONTEXT_CHARS or
+                len(source) > 200 or len(report_type) > 80):
+            return False
         date_str = validate_kst_iso_date(
             date_str, field_name="external intelligence date")
         with db_session(write=True) as con:
@@ -1798,9 +1806,8 @@ def save_external_intelligence(
                 VALUES (?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
-                    str(date_str), str(source or ""), str(report_type or ""),
-                    str(raw_text or "")[:2000], str(summary or "")[:2000],
-                    1 if conflict_flag else 0, str(regime_snapshot or "")[:500],
+                    str(date_str), source, report_type, raw_text, summary,
+                    1 if conflict_flag else 0, regime_snapshot,
                 ),
             )
         return True

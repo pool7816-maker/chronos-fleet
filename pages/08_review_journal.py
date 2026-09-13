@@ -577,10 +577,15 @@ else:
         refresh_root()
         st.rerun()
 
-tab_journal, tab_review = st.tabs([
+tab_journal, tab_review, tab_external = st.tabs([
     "📓 투자 일지 (사령관 작성)",
     "📊 리뷰 결산 (시스템 + AI)",
+    "📚 외부 자료 보관",
 ])
+
+with tab_external:
+    from ui.external_intelligence_panel import render_external_intelligence_panel
+    render_external_intelligence_panel()
 
 # ── 탭 ① 📓 투자 일지 ─────────────────────────────────────
 with tab_journal:

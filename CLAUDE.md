@@ -211,6 +211,9 @@
 - ❌ worktree 삭제 전 머지 확인 누락
 
 ### 최근 히스토리 참고
+- Phase 98 — 외부 원문 저장/보관함을 일지 화면으로 이전. AI 없이 원문만 저장하고
+  2,000/500자 무음 절단을 명시 크기 한도·전체 저장/조회로 교체했다. 과거 자료 보존,
+  제공자/분석 진위 인증 아님. 상세: `docs/PHASE98_EXTERNAL_SOURCE_ARCHIVE_UI.md`.
 - Phase 97 — Phase 96까지 사용자 승인 GitHub/Drive·외부 어드바이저 설치 배포 완료.
   비AI 이전 1차로 세금 자료 확인을 거래 화면에 옮겼다. API 키 불필요, 명시 클릭만
   기존 엔진 조회, 미확정 원가/실패 표시 보존. 상세: `docs/PHASE97_DEPLOYMENT_AND_TAX_UI.md`.

@@ -20,6 +20,7 @@ import json
 import requests
 from secret_redaction import redact_secrets
 from ui.console_components import render_page_link
+from external_intelligence import REPORT_SOURCES, REPORT_TYPES, MAX_REPORT_CHARS, source_label, report_type_label
 import pandas as pd
 import streamlit as st
 from datetime import date, timedelta
@@ -46,6 +47,7 @@ from strategy_registry import decision_context_tickers
 
 st.title("🔬 AI 정밀 분석")
 render_page_link("pages/04_trades.py", label="세금 자료 확인은 거래·현금 기록에서", icon="💰")
+render_page_link("pages/08_review_journal.py", label="외부 원문 저장·보관함은 투자 일지·리뷰에서", icon="📚")
 
 # ── API 키 확인 ───────────────────────────────
 ANTHROPIC_API_KEY = get_anthropic_key()
@@ -829,15 +831,13 @@ with tab2:
         with col_r1:
             report_source = st.selectbox(
                 "출처",
-                ["Bloomberg", "MacroCompass", "Chartstorm", "WSJ", "FT", "기타"],
+                list(REPORT_SOURCES), format_func=source_label,
                 key="intel_source"
             )
         with col_r2:
             report_type = st.selectbox(
                 "유형",
-                ["daily", "weekly", "monthly"],
-                format_func=lambda x: {"daily": "일간", "weekly": "주간",
-                                       "monthly": "월간"}.get(x, x),
+                list(REPORT_TYPES), format_func=report_type_label,
                 key="intel_type"
             )
 
@@ -856,7 +856,8 @@ with tab2:
             key="intel_focus"
         )
 
-        if st.button("🔍 대조 분석 실행", key="btn_intel") and raw_text:
+        st.caption(f"원문 최대 {MAX_REPORT_CHARS:,}자. 원문만 보관하려면 투자 일지·리뷰를 이용하세요.")
+        if st.button("🔍 대조 분석 실행", key="btn_intel", disabled=len(raw_text) > MAX_REPORT_CHARS) and raw_text:
             with st.spinner("분석 중..."):
                 ctx       = _build_situation_context()
                 focus_str = " / ".join(analysis_focus)
@@ -939,68 +940,7 @@ with tab2:
                 )
             st.markdown(response)
 
-    # ── Sub 3: 아카이브 ───────────────────────
+    # ── Sub 3: 아카이브 — 비AI 화면으로 이전
     elif intel_mode == "📚 아카이브":
-        st.markdown("**외부 지성 아카이브**")
-
-        try:
-            con      = get_connection()
-            df_intel = pd.read_sql_query("""
-                SELECT id, date, source, report_type,
-                       conflict_flag, claude_summary, created_at
-                FROM external_intelligence
-                ORDER BY date DESC LIMIT 50
-            """, con)
-            con.close()
-
-            if df_intel.empty:
-                st.info("저장된 리포트가 없습니다. '새 리포트 입력'에서 시작하세요.")
-            else:
-                c1, c2, c3 = st.columns(3)
-                with c1:
-                    st.metric("총 리포트", f"{len(df_intel)}건")
-                with c2:
-                    conflict_cnt = int(df_intel["conflict_flag"].sum())
-                    st.metric("충돌 감지", f"{conflict_cnt}건",
-                              delta=f"{conflict_cnt}건 주의" if conflict_cnt else None,
-                              delta_color="inverse")
-                with c3:
-                    st.metric("최근 입력", df_intel["date"].iloc[0])
-
-                st.markdown("---")
-
-                src_filter = st.selectbox(
-                    "출처 필터",
-                    ["전체"] + df_intel["source"].dropna().unique().tolist(),
-                    key="archive_src"
-                )
-                df_show = df_intel if src_filter == "전체" else \
-                          df_intel[df_intel["source"] == src_filter]
-
-                df_disp = df_show[["id", "date", "source",
-                                   "report_type", "conflict_flag"]].copy()
-                df_disp.columns = ["ID", "날짜", "출처", "유형", "충돌"]
-                df_disp["충돌"] = df_disp["충돌"].map({0: "✅", 1: "⚠️ 충돌"})
-                st.dataframe(df_disp, width='stretch', hide_index=True)
-
-                st.markdown("**상세 보기**")
-                sel_id = st.number_input("ID", min_value=1, step=1, key="intel_sel_id")
-                if st.button("📖 보기", key="intel_view_btn"):
-                    con  = get_connection()
-                    row  = con.execute(
-                        "SELECT * FROM external_intelligence WHERE id=?",
-                        (sel_id,)
-                    ).fetchone()
-                    con.close()
-                    if row:
-                        st.markdown(f"**{row[1]}** | {row[2]} | "
-                                    f"{'⚠️ 충돌' if row[6] else '✅ 일치'}")
-                        st.markdown("**원문 (일부):**")
-                        st.text((row[4] or "")[:500])
-                        st.markdown("**AI 분석:**")
-                        st.markdown(row[5] or "")
-                    else:
-                        st.warning(f"ID {sel_id}를 찾을 수 없습니다.")
-
-        except Exception as e:
-            st.error(f"아카이브 로드 실패: {e}")
+        st.info("외부 자료 보관함을 투자 일지·리뷰 화면으로 옮겼습니다. API 키 없이 원문 저장과 전체 본문 조회가 가능합니다.")
+        render_page_link("pages/08_review_journal.py", label="외부 자료 보관함 열기", icon="📚")
