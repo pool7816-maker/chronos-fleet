@@ -211,6 +211,9 @@
 - ❌ worktree 삭제 전 머지 확인 누락
 
 ### 최근 히스토리 참고
+- Phase 97 — Phase 96까지 사용자 승인 GitHub/Drive·외부 어드바이저 설치 배포 완료.
+  비AI 이전 1차로 세금 자료 확인을 거래 화면에 옮겼다. API 키 불필요, 명시 클릭만
+  기존 엔진 조회, 미확정 원가/실패 표시 보존. 상세: `docs/PHASE97_DEPLOYMENT_AND_TAX_UI.md`.
 - Phase 96 — 운영 판단 생성 전후에 투자환경 원본·거래 revision을 결속하고 후속 도구와
   계산에서 변경을 차단한다. 불완전 새 묶음·개별 메모·중복 입력도 검사한다. DB 전체
   단일 시점/모든 계산 입력 인증과 구분한다. 상세: `docs/PHASE96_ADVISOR_PROFILE_SOURCE_BINDING.md`.

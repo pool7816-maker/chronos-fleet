@@ -5,7 +5,7 @@
 #
 # Tab 1: 시스템 분석 (Claude API 연동)
 #   ① 현재 전황 분석  ② 매매 타이밍 점검  ③ 월간 매매 리뷰
-#   ④ 딥바이 시뮬     ⑤ 세금 최적화
+#   ④ 딥바이 시뮬 (세금 자료 확인은 거래·현금 화면으로 이전)
 #
 # Tab 2: 통합 정보 장교실
 #   Sub 1: 새 리포트 입력 (Bloomberg 등 외부 리포트 대조 분석)
@@ -19,7 +19,7 @@
 import json
 import requests
 from secret_redaction import redact_secrets
-from advisor.tax_review import render_tax_review
+from ui.console_components import render_page_link
 import pandas as pd
 import streamlit as st
 from datetime import date, timedelta
@@ -45,6 +45,7 @@ from analyzers.user_constraints import load_effective_user_constraints
 from strategy_registry import decision_context_tickers
 
 st.title("🔬 AI 정밀 분석")
+render_page_link("pages/04_trades.py", label="세금 자료 확인은 거래·현금 기록에서", icon="💰")
 
 # ── API 키 확인 ───────────────────────────────
 ANTHROPIC_API_KEY = get_anthropic_key()
@@ -804,24 +805,6 @@ with tab1:
 모델 자체 계산으로 금액·수량을 보충하지 마세요."""
                 response = _call_claude(SYSTEM_PROMPT, user_msg, model_choice)
             st.markdown(response)
-
-    # ── ⑤ 세금 최적화 ─────────────────────────
-    with st.expander("⑤ 세금 자료 확인"):
-        st.caption("실현손익 추정과 TLH 자료 준비 상태를 로컬에서 확인합니다. "
-                   "원가 증거 없는 절세 후보·금액은 산출하지 않습니다.")
-        if st.button("💰 세금 자료 확인", key="btn_tax"):
-            with st.spinner("실현손익 자료 확인 중..."):
-                current_year = kst_today().year
-                # 원가 증거 없는 후보/절세액은 보류하고 계산 가능한 실현분만 표시한다.
-                try:
-                    from analyzers.regime import _calc_realized_gains
-                    _rgt = _calc_realized_gains(current_year)
-                except Exception:
-                    _rgt = {"tax_status": "UNAVAILABLE", "known_gain_krw": 0,
-                            "upper_gain_krw": 0, "coverage_ratio": None, "affected_tickers": ()}
-                response = render_tax_review(_rgt, current_year)
-            st.markdown(response)
-
 
 # ══════════════════════════════════════════════
 # Tab 2: 정보 장교실

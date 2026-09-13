@@ -7,7 +7,7 @@
 #   - 매매 입력 폼 (01_dashboard 연동 자동 완성)
 #   - 포트폴리오 매매 → 위성 매매 → 현금 입출금 순서
 #   - 매매 기록 테이블 (날짜 범위 검색 포함)
-#   - 현재 비중은 정본 포트폴리오 화면에서, 세금 자료는 AI 정밀 분석에서 확인
+#   - 현재 비중은 정본 포트폴리오 화면에서, 세금 자료는 이 화면의 로컬 조회로 확인
 #
 # Tab 2: 📓 투자 일지
 #   - 유형별 동적 PART 폼 (daily 8 PART, 나머지 6 PART)
@@ -52,6 +52,7 @@ from analyzers.user_constraints import (
 )
 from strategy_registry import destination_strategic_tickers
 from ui.cash_reconciliation_panel import render_cash_reconciliation_panel
+from ui.tax_review_panel import render_tax_review_panel
 from ui.console_components import render_page_link
 from ui.input_governance import (
     parse_optional_iso_date,
@@ -89,6 +90,8 @@ if not _schema.compatible:
         "`python -X utf8 migrate_db.py --plan` 후 `--apply`를 실행하세요."
     )
     st.stop()
+
+render_tax_review_panel()
 
 try:
     _live_accounting_view = build_live_cash_accounting_view()

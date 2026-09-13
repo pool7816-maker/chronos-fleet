@@ -1,7 +1,7 @@
 # ══════════════════════════════════════════════════════════════════════
 # tests/test_trade_panel_consistency.py — 04_trades 세금/경고 일관성 (①②) + ③b
 #
-# ① 거래 화면은 원장 전용; 세금 자료는 활성 분석 화면의 로컬 엔진 사용.
+# ① 거래 화면에서 세금 자료의 로컬 엔진을 조회하며 AI 키가 필요하지 않음.
 # ② 권위 포트폴리오 발행기의 over_sell 검사가 명시 승인을 존중.
 # ③b 히스테리시스 소액 표시 적응 자릿수.
 # (Streamlit 페이지는 import 시 UI 실행 → 소스 텍스트 스캔)
@@ -25,7 +25,9 @@ def test_04_uses_canonical_portfolio_page_without_dead_tax_tab():
     assert "평단으로 임시 평가" not in src
     assert "TAX_DEDUCTION" not in src
     analysis = _read("pages/07_ai_analysis.py")
-    assert "render_tax_review(_rgt, current_year)" in analysis
+    assert "render_tax_review_panel()" in src
+    assert "render_tax_review(" not in analysis
+    assert 'render_page_link("pages/04_trades.py"' in analysis
 
 
 # ── ② over_sell 경고가 승인 존중 ────────────────────────────────

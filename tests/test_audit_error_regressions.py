@@ -108,7 +108,7 @@ def test_precision_api_error_never_returns_key(status):
 
 
 def test_tax_button_does_not_generate_unverified_tlh_with_ai():
-    tree = ast.parse((ROOT / "pages/07_ai_analysis.py").read_text(encoding="utf-8-sig"))
+    tree = ast.parse((ROOT / "ui/tax_review_panel.py").read_text(encoding="utf-8-sig"))
     branch = next(n for n in ast.walk(tree) if isinstance(n, ast.If)
                   and isinstance(n.test, ast.Call)
                   and any(k.arg == "key" and isinstance(k.value, ast.Constant)
