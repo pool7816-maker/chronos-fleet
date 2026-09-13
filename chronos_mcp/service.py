@@ -133,6 +133,7 @@ class DecisionSession:
     research_selections: dict[str, ResearchSelection | RecordSelection] = field(default_factory=dict)
     research_cursors: dict[str, tuple[str, int, int]] = field(default_factory=dict)
     profile_sha256: str | None = None
+    profile_bound_at_packet_build: bool = False
     methodology_sha256: str | None = None
 
 
@@ -371,11 +372,21 @@ class ChronosToolService:
     def _start_session(self, question: str) -> DecisionSession:
         with self._session_lock:
             self._prune_sessions()
+            # Only the production loader reads this catalog's operational DB.
+            # Custom loaders must not receive a false same-source certification.
+            profile_before = (self._record_catalog.profile(check_packet_revision=False)
+                              if isinstance(self._packet_loader, LivePacketLoader) else None)
             starter = getattr(self._packet_loader, "start_session", None)
             if callable(starter):
                 packet, frozen = starter(question)
             else:
                 packet, frozen = self._load(question), None
+            if profile_before is not None:
+                profile_after = self._record_catalog.profile(
+                    expected_revision=(packet.get("portfolio") or {}).get("revision"))
+                if profile_before["sha256"] != profile_after["sha256"]:
+                    from chronos_mcp.research import RecordChanged
+                    raise RecordChanged("PROFILE_CHANGED_DURING_PACKET_BUILD: start a new decision session")
             now = time.monotonic()
             session = DecisionSession(
                 session_id=f"ds_{secrets.token_hex(12)}",
@@ -383,6 +394,8 @@ class ChronosToolService:
                 frozen_inputs=frozen,
                 created_monotonic=now,
                 last_used_monotonic=now,
+                profile_sha256=profile_before["sha256"] if profile_before is not None else None,
+                profile_bound_at_packet_build=profile_before is not None,
             )
             self._sessions[session.session_id] = session
             return session
@@ -402,7 +415,17 @@ class ChronosToolService:
                 )
             session.last_used_monotonic = time.monotonic()
             self._sessions.move_to_end(key)
+            if session.profile_bound_at_packet_build:
+                self._check_session_profile(session)
             return session
+
+    def _check_session_profile(self, session: DecisionSession, part: int = 0) -> dict:
+        profile = self._record_catalog.profile(
+            expected_revision=(session.root_packet.get("portfolio") or {}).get("revision"), part=part)
+        if session.profile_sha256 and session.profile_sha256 != profile["sha256"]:
+            from chronos_mcp.research import RecordChanged
+            raise RecordChanged("PROFILE_CHANGED: start a new decision session")
+        return profile
 
     def _load_in_session(
         self,
@@ -417,6 +440,8 @@ class ChronosToolService:
                 session.frozen_inputs, question, execution_request))
         else:
             packet = self._load(question, execution_request)
+        if session.profile_bound_at_packet_build:
+            self._check_session_profile(session)
         return packet, session
 
     @staticmethod
@@ -430,6 +455,8 @@ class ChronosToolService:
             "result_packet_id": result.get("packet_id"),
             "result_packet_hash": result.get("packet_hash"),
             "frozen_inputs": session.frozen_inputs is not None,
+            "profile_binding": ("SOURCE_STABLE_AROUND_PACKET_BUILD_AND_RECHECKED"
+                                if session.profile_bound_at_packet_build else "NOT_BOUND_AT_PACKET_BUILD"),
             "expires_after_seconds": SESSION_TTL_SECONDS,
         }
 
@@ -1132,12 +1159,14 @@ class ChronosToolService:
         require_explicit_scope(request_text)
         session = self._get_session(decision_session_id)
         with self._session_lock:
-            profile = self._record_catalog.profile(
-                expected_revision=(session.root_packet.get("portfolio") or {}).get("revision"), part=part)
-            if session.profile_sha256 and session.profile_sha256 != profile["sha256"]:
-                from chronos_mcp.research import RecordChanged
-                raise RecordChanged("PROFILE_CHANGED: start a new decision session")
+            profile = self._check_session_profile(session, part)
             session.profile_sha256 = profile["sha256"]
+            if session.profile_bound_at_packet_build:
+                profile = {**profile,
+                    "snapshot_scope": "PROFILE_SOURCE_BOUND_BEFORE_PACKET_BUILD",
+                    "packet_alignment": "SOURCE_STABLE_AROUND_PACKET_BUILD_AND_RECHECKED",
+                    "atomic_database_snapshot": False,
+                    "all_calculator_inputs_alignment_certified": False}
         return self._result("chronos_get_investor_profile", {
             "decision_session": self._session_binding(session, session.root_packet),
             "profile": profile,

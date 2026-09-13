@@ -227,6 +227,142 @@ def test_newer_incomplete_profile_bundle_is_not_hidden(db):
     assert "NEWER_INCOMPLETE_CONSTRAINT_BUNDLE" in profile["issues"]
 
 
+def bound_service(db, *, during_start=None, during_followup=None):
+    from chronos_mcp.service import LivePacketLoader, FrozenDecisionInputs
+
+    class IsolatedLiveLoader(LivePacketLoader):
+        def start_session(self, question):
+            if during_start:
+                during_start()
+            return {"identity": {"packet_id": "test"}, "portfolio": {"revision": 7}}, FrozenDecisionInputs({}, {})
+
+        def from_session(self, frozen, question, execution_request=None):
+            if during_followup:
+                during_followup()
+            return {"identity": {"packet_id": "next"}, "portfolio": {"revision": 7}}
+
+    return ChronosToolService(IsolatedLiveLoader(), record_catalog=RecordCatalog(db))
+
+
+def mutate_profile(db):
+    with sqlite3.connect(db) as con:
+        con.execute("UPDATE manual_indicators SET memo='changed-without-revision'")
+
+
+def test_profile_bound_before_first_read_and_new_session_recovers(db):
+    seed_profile(db)
+    service = bound_service(db)
+    session = service._start_session(SCOPE)
+    profile = service.get_investor_profile(SCOPE, session.session_id)["profile"]
+    assert profile["packet_alignment"] == "SOURCE_STABLE_AROUND_PACKET_BUILD_AND_RECHECKED"
+    assert not profile["atomic_database_snapshot"]
+    assert not profile["all_calculator_inputs_alignment_certified"]
+    mutate_profile(db)
+    with pytest.raises(RecordChanged, match="PROFILE_CHANGED"):
+        service.get_investor_profile(SCOPE, session.session_id)
+    fresh = service._start_session(SCOPE)
+    assert service.get_investor_profile(SCOPE, fresh.session_id)["profile"]["memo"]["content"] == "changed-without-revision"
+
+
+def test_profile_change_between_packet_and_first_profile_read_is_blocked(db):
+    seed_profile(db)
+    service = bound_service(db)
+    session = service._start_session(SCOPE)
+    mutate_profile(db)
+    with pytest.raises(RecordChanged):
+        service.get_investor_profile(SCOPE, session.session_id)
+    with pytest.raises(RecordChanged):
+        service.get_decision_packet(SCOPE, session.session_id)
+
+
+def test_profile_change_during_packet_build_does_not_register_session(db):
+    seed_profile(db)
+    service = bound_service(db, during_start=lambda: mutate_profile(db))
+    with pytest.raises(RecordChanged, match="DURING_PACKET_BUILD"):
+        service._start_session(SCOPE)
+    assert not service._sessions
+
+
+def test_profile_change_during_followup_discards_result(db):
+    seed_profile(db)
+    service = bound_service(db, during_followup=lambda: mutate_profile(db))
+    session = service._start_session(SCOPE)
+    with pytest.raises(RecordChanged):
+        service._load_in_session(session.session_id, SCOPE)
+
+
+def test_missing_profile_bound_as_empty_then_insert_requires_new_session(db):
+    service = bound_service(db)
+    session = service._start_session(SCOPE)
+    assert service.get_investor_profile(SCOPE, session.session_id)["profile"]["state"] == "EMPTY"
+    seed_profile(db)
+    with pytest.raises(RecordChanged):
+        service.get_investor_profile(SCOPE, session.session_id)
+
+
+def test_incomplete_bundle_same_date_edit_changes_source_hash(db):
+    seed_profile(db)
+    with sqlite3.connect(db) as con:
+        key = con.execute("SELECT keyword FROM manual_indicators LIMIT 1").fetchone()[0]
+        con.execute("INSERT INTO manual_indicators VALUES('2026-08-02',?,1,'incomplete','same-time')", (key,))
+    before = RecordCatalog(db).profile(expected_revision=7)
+    with sqlite3.connect(db) as con:
+        con.execute("UPDATE manual_indicators SET value=2 WHERE date='2026-08-02'")
+    after = RecordCatalog(db).profile(expected_revision=7)
+    assert before["as_of_date"] == after["as_of_date"] == "2026-08-01"
+    assert before["sha256"] != after["sha256"]
+
+
+def test_duplicate_profile_rows_fail_closed(db):
+    seed_profile(db)
+    with sqlite3.connect(db) as con:
+        con.execute("INSERT INTO manual_indicators SELECT * FROM manual_indicators LIMIT 1")
+    with pytest.raises(RecordsUnavailable, match="DUPLICATE"):
+        RecordCatalog(db).profile(expected_revision=7)
+
+
+def test_custom_loader_does_not_claim_packet_source_binding(db):
+    service, session = service_for(db)
+    profile = service.get_investor_profile(SCOPE, session)["profile"]
+    assert profile["snapshot_scope"] == "PROFILE_FROZEN_ON_FIRST_READ_NOT_PACKET_BUILD"
+
+
+def test_profile_source_failure_prevents_live_session(db):
+    with sqlite3.connect(db) as con:
+        con.execute("DROP TABLE manual_indicators")
+    service = bound_service(db)
+    with pytest.raises(RecordsUnavailable):
+        service._start_session(SCOPE)
+    assert not service._sessions
+
+
+@pytest.mark.parametrize("change", ["cost", "risk_mode", "secondary_memo", "trade_revision"])
+def test_each_source_change_invalidates_bound_session(db, change):
+    from database import _USER_CONSTRAINT_KEYS, _USER_CONSTRAINT_MODE_KEYS
+    seed_profile(db)
+    service = bound_service(db)
+    session = service._start_session(SCOPE)
+    with sqlite3.connect(db) as con:
+        if change == "cost":
+            key = next(k for k, v in _USER_CONSTRAINT_KEYS.items() if v[1] == "commission_bps")
+            con.execute("UPDATE manual_indicators SET value=12 WHERE keyword=?", (key,))
+        elif change == "risk_mode":
+            con.execute("UPDATE manual_indicators SET value=2 WHERE keyword=?", (next(iter(_USER_CONSTRAINT_MODE_KEYS)),))
+        elif change == "secondary_memo":
+            con.execute("UPDATE manual_indicators SET memo='secondary changed' WHERE rowid=(SELECT MAX(rowid) FROM manual_indicators)")
+        else:
+            con.execute("UPDATE trades_revision SET rev=8")
+    with pytest.raises(RecordChanged):
+        service._get_session(session.session_id)
+
+
+def test_profile_aggregate_source_limit(db, monkeypatch):
+    seed_profile(db)
+    monkeypatch.setattr(records, "MAX_SCAN_CHARS", 1)
+    with pytest.raises(RecordsUnavailable, match="PROFILE_SOURCE_SIZE_LIMIT"):
+        RecordCatalog(db).profile(expected_revision=7)
+
+
 def test_public_schema_exposes_only_structured_record_filters():
     schemas = asyncio.run(build_server().list_tools())
     query_tool = next(t for t in schemas if t.name == "chronos_query_records")

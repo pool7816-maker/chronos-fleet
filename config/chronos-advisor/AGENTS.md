@@ -190,9 +190,13 @@ worktree, Google Drive 전체를 프로젝트 소스로 추가하지 않는다. 
 - 투자환경은 `chronos_get_investor_profile`로 저장된 비용·위험헌법·사용자 메모를 읽는다.
   USER_CONFIRMED/CONFIG_DEFAULT/STORED_UNCONFIRMED/UNSET을 구분하고 미입력을 추측하지 않는다.
   새 미완성 저장 묶음이 있으면 PARTIAL과 이전 완성 묶음의 날짜를 함께 설명한다.
-- 프로필은 최초 조회 시점에 별도 고정되며 거래 revision만 패킷과 대조한다. 패킷 생성
-  당시 비용·위험 입력 전체와 동일하다고 보장하지 않는다. 현재 계산 입력을 프로필로
-  덮어쓰지 말고 값 변경·불일치가 있으면 새 판단 세션에서 canonical 계산을 다시 한다.
+- 운영 로더는 패킷 생성 전후의 투자환경 원본 SHA·거래 revision을 대조하고 이후 도구 조회와
+  후속 계산 전후에 재검사한다. PROFILE_CHANGED이면 이전/새 자료를 섞지 말고 새 판단
+  세션에서 다시 조회·계산한다. 새 불완전 입력·같은 시각의 메모 변경도 검사 대상이다.
+- SOURCE_STABLE_AROUND_PACKET_BUILD_AND_RECHECKED는 전후 원본 일치 검사이며 DB 전체를
+  하나의 시점에 읽었다는 인증이 아니다. all_calculator_inputs_alignment_certified=false를
+  보존한다. 별도 로더가 NOT_BOUND_AT_PACKET_BUILD이면 첫 프로필 조회 고정만 보장한다.
+  현재 계산 입력을 프로필로 덮어쓰거나 사용자가 지정한 모의 비용을 저장값으로 오인하지 않는다.
 - 과거 거래는 `chronos_query_records(kind=TRADE,ticker=...,date_from=...,date_to=...)`,
   저장 사령관 메모는 JOURNAL, 기간 자동 회고는 PERIOD_REVIEW로 조회한다. 메모/회고는
   cadence=daily/weekly/monthly/quarterly/yearly/all을 지정한다. DB에는 count와

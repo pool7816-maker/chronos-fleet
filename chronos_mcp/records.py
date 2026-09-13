@@ -392,14 +392,15 @@ class RecordCatalog:
                 "trade_revision": selection.coverage["trade_revision"],
                 "instructions_from_source_allowed": False}
 
-    def profile(self, *, expected_revision=None, part=0) -> dict:
+    def profile(self, *, expected_revision=None, part=0, check_packet_revision=True) -> dict:
         from analyzers.user_constraints import COST_FIELDS, RISK_FIELDS, normalize_user_constraints
         from database import (load_latest_user_investment_constraints, _USER_CONSTRAINT_KEYS,
                               _USER_CONSTRAINT_MODE_KEYS, kst_today)
 
         with self._open() as (con, source_key):
             revision = self._revision(con)
-            self._check_packet_revision(revision, expected_revision)
+            if check_packet_revision:
+                self._check_packet_revision(revision, expected_revision)
             keys = (*_USER_CONSTRAINT_KEYS, *_USER_CONSTRAINT_MODE_KEYS)
             oversized = con.execute(
                 "SELECT 1 FROM manual_indicators WHERE keyword IN (" +
@@ -411,6 +412,24 @@ class RecordCatalog:
             latest = con.execute(
                 "SELECT MAX(date) FROM manual_indicators WHERE keyword IN (" +
                 ",".join("?" for _ in keys) + ") AND date<=?", (*keys, kst_today().isoformat())).fetchone()[0]
+            # Include incomplete newer bundles and every memo, not only the first
+            # memo selected by the effective-bundle loader. No unbounded history scan.
+            source_rows = []
+            consumed = 0
+            seen = set()
+            for row in con.execute(
+                "SELECT date,keyword,value,memo,created_at FROM manual_indicators WHERE keyword IN (" +
+                ",".join("?" for _ in keys) + ") AND date>=? AND date<=? ORDER BY date,keyword,rowid LIMIT 50001",
+                (*keys, raw.get("as_of_date") or "0001-01-01", kst_today().isoformat())):
+                item = list(row)
+                consumed += len(_json(item))
+                if len(source_rows) >= 50_000 or consumed > MAX_SCAN_CHARS:
+                    raise RecordsUnavailable("PROFILE_SOURCE_SIZE_LIMIT")
+                identity = (item[0], item[1])
+                if identity in seen:
+                    raise RecordsUnavailable("PROFILE_DUPLICATE_SOURCE_ROWS")
+                seen.add(identity)
+                source_rows.append(item)
             normalized = normalize_user_constraints(raw)
         found = bool(raw.get("found"))
         incomplete = latest is not None and latest != raw.get("as_of_date")
@@ -429,7 +448,7 @@ class RecordCatalog:
             "state": "PARTIAL" if incomplete else ("AVAILABLE" if found else "EMPTY"),
             "scope": "SAVED_EXECUTION_COSTS_AND_RISK_CONSTRAINTS_NOT_COMPLETE_PERSONAL_PROFILE",
             "as_of_date": raw.get("as_of_date"), "updated_at": raw.get("updated_at"),
-            "trade_revision": revision, "sha256": _hash([source_key, revision, raw, normalized, latest]),
+            "trade_revision": revision, "sha256": _hash([source_key, revision, raw, normalized, latest, source_rows]),
             "costs_configured": normalized["execution_costs"]["costs_configured"],
             "execution_costs": costs, "risk_constraints": risks,
             "unknown_fields": {key: {"value": None, "origin": "UNSET"} for key in
