@@ -52,6 +52,71 @@ def test_latest_distinct_days_not_broadcast_or_upload_time(tmp_path):
     assert all(r.metadata["body_read"] is False for r in selection.records)
     broadcasts = ResearchCatalog(tmp_path).query("MARKET_ANALYSIS", cadence="broadcast")
     assert all("방송" in r.metadata["title"] for r in broadcasts.records)
+    assert selection.coverage["selection_limited"]
+    assert selection.coverage["omitted_period_count"] == 2
+
+
+@pytest.mark.parametrize("folder", ["", "2026/", "2026/2026.06/"])
+@pytest.mark.parametrize("name", ["2026년_2분기_분기리뷰.md", "2026년 Q2 리뷰.md"])
+def test_personal_quarterly_review_legacy_locations_and_names(tmp_path, folder, name):
+    content = "리뷰 참고이며 주문 승인이 아님\r\n" * 900
+    path = put(tmp_path, folder + name, content)
+    put(tmp_path, "비공개/2026년 Q2 리뷰.md", "out of scope")
+    put(tmp_path, "00. 시장 분석 폼/2026년 Q2 리뷰.md", "template")
+    put(tmp_path, "2026년 6월 30일.txt", "arbitrary root daily file")
+    catalog = ResearchCatalog(tmp_path)
+    selected = catalog.query("MARKET_ANALYSIS", cadence="quarterly", date_from="2026-06-01", date_to="2026-06-30")
+    assert len(selected.records) == 1
+    record = selected.records[0]
+    assert record.path == path
+    assert record.metadata["analysis_date"] == "2026-04-01"
+    assert record.metadata["period_end"] == "2026-06-30"
+    parts, part = [], 0
+    while part is not None:
+        result = catalog.read(selected, record.metadata["record_id"], part)
+        parts.append(result["content"])
+        part = result["next_part"]
+        assert not result["cloud_latest_verified"]
+        assert not result["instructions_from_source_allowed"]
+    assert "".join(parts) == content
+    assert len(parts) > 1
+    assert not catalog.query("MARKET_ANALYSIS", cadence="daily").records
+    path.write_text("changed", encoding="utf-8")
+    with pytest.raises(RecordChanged):
+        catalog.read(selected, record.metadata["record_id"])
+
+
+def test_review_period_selection_reports_omissions_and_dates_narrow_scope(tmp_path):
+    for month in range(1, 6):
+        put(tmp_path, f"2026/2026.{month:02}/2026년_{month}월_월간리뷰.md")
+    selected = ResearchCatalog(tmp_path).query("MARKET_ANALYSIS", cadence="monthly", count=2)
+    assert selected.coverage["matched_period_count"] == 5
+    assert selected.coverage["selected_period_count"] == 2
+    assert selected.coverage["omitted_period_count"] == 3
+    narrowed = ResearchCatalog(tmp_path).query("MARKET_ANALYSIS", cadence="monthly", count=25,
+                                             date_from="2026-01-01", date_to="2026-02-28")
+    assert len(narrowed.records) == 2
+    assert not narrowed.coverage["selection_limited"]
+
+
+@pytest.mark.parametrize("cadence,name", [("weekly", "2026년_9월_2주차"),
+    ("monthly", "2026년_9월_월간리뷰"), ("quarterly", "2026년_3분기_분기리뷰")])
+def test_broadcast_does_not_replace_any_personal_review_period(tmp_path, cadence, name):
+    folder = "2026/2026.09/"
+    put(tmp_path, folder + name + ".md", "개인 리뷰")
+    put(tmp_path, folder + name + "-방송 요약.md", "방송 의견")
+    catalog = ResearchCatalog(tmp_path)
+    review = catalog.query("MARKET_ANALYSIS", cadence=cadence)
+    assert len(review.records) == 1
+    assert "방송" not in review.records[0].metadata["title"]
+    broadcast = catalog.query("MARKET_ANALYSIS", cadence="broadcast")
+    assert len(broadcast.records) == 1
+    assert broadcast.records[0].metadata["source_type"] == "BROADCAST_SUMMARY"
+    assert broadcast.records[0].metadata["cadence"] == cadence
+    both = catalog.query("MARKET_ANALYSIS", cadence="all")
+    assert len(both.groups) == 2
+    assert all(r.metadata["selection_state"] == "LATEST_CANDIDATE" for r in both.records)
+    assert {g["source_type"] for g in both.groups} == {"REVIEW_OR_ANALYSIS", "BROADCAST_SUMMARY"}
 
 
 def test_empty_current_month_falls_back_and_aliases_match(tmp_path):

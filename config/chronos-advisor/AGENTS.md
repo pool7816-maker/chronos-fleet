@@ -147,10 +147,15 @@ worktree, Google Drive 전체를 프로젝트 소스로 추가하지 않는다. 
 ## Drive 참고자료 조회 계약 — 분리 작업 1차
 
 - 시장/기업 분석을 요청하면 같은 판단 세션으로 `chronos_query_records`를 호출한다.
-  Drive 지원 종류는 `MARKET_ANALYSIS`와 `COMPANY_ANALYSIS`다. 전체 개인 일지·
+  Drive 지원 종류는 `MARKET_ANALYSIS`와 `COMPANY_ANALYSIS`다. 지정 폴더 밖 개인 자료·
   연간 세금·장기 성과 조회까지 구현됐다고 말하지 않는다.
 - 최신 시장 3개는 `cadence=daily,count=3`이다. 방송 요약은 `cadence=broadcast`로
   별도 요청하고 일별 시장 분석을 대체하지 않는다. 주·월·분기는 cadence를 구분한다.
+- 개인 Drive 리뷰도 같은 MARKET_ANALYSIS의 daily/weekly/monthly/quarterly를 사용한다.
+  방송은 모든 기간에서 분리하며 source_type=BROADCAST_SUMMARY는 개인 리뷰가 아니다.
+  cadence=all은 방송도 포함한다. 방송의 cadence는 원래 기간을 보존할 수 있다.
+  count는 기본 3/최대 25기간이다. selection_limited/omitted_period_count가 있으면
+  전체 이력을 읽었다고 말하지 말고 필요한 날짜 범위로 나누어 조회한다.
 - 기업 분석은 ticker/기업명으로 조회한다. 빈 최신 월 때문에 자료가 없다고 단정하지
   않는다. `compare_previous=true`는 같은 기준기간의 구개정을 추가하며 과거 분석일과
   비교하려면 count도 늘린다.
@@ -199,6 +204,19 @@ worktree, Google Drive 전체를 프로젝트 소스로 추가하지 않는다. 
   기록 없음 EMPTY와 다르다. 긴 메모/회고는 next_part가 없어질 때까지 필요한 부분을 읽는다.
 - 거래 한 행·과거 자동 요약·사용자 메모는 현재 잔액·전략·실행 권한을 대체하지 않는다.
   현재 현금·보유·전략은 DecisionPacket, 정확한 수량은 canonical 계산기만 사용한다.
+
+## 저장 외부 분석 조회
+
+- `chronos_query_records(kind=EXTERNAL_ANALYSIS,cadence=all,date_from=...,date_to=...)`
+  와 기존 원문 도구를 사용한다. ticker/count/compare_previous는 생략한다.
+- raw_text는 저장 외부 자료, claude_summary는 과거 AI 요약 필드다. 필드명만으로
+  실제 작성 모델을 확정하지 않는다. conflict_flag/reason과 regime_snapshot은 당시
+  기록이지 현재 충돌 검사·시장 상태가 아니다. 저장 날짜는 원출처 발표일이 아니다.
+- 과거 저장기가 원문/요약 2,000자·시장 상태 500자로 제한했다. source_representation의
+  누락/절단 가능성/완전성 미확인을 전달하고, next_part가 없어도 원출처 전문을 다 읽었다고
+  하지 않는다. 현재 0건이면 EMPTY로 설명하며 실제 저장되지 않은 자료를 만들지 않는다.
+- 실제 저장된 긴 기록은 자르지 않고 부분 조회한다. SHA·거래 revision·세션 고정과
+  쓰기 금지 규칙은 기존 DB 기록과 같으며 현재 DecisionPacket/계산 권위를 대체하지 않는다.
 
 ## 방법론 원문 조회
 

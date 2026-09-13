@@ -408,7 +408,9 @@ def build_server(service: ChronosToolService | None = None) -> MCPServer:
             "cursor를 전달한다. DB 거래는 TRADE(선택 ticker), 저장 사령관 메모는 JOURNAL, "
             "기간 자동 회고는 PERIOD_REVIEW로 조회하며 cadence/날짜 범위를 선택한다. "
             "DB 조회에서는 count/compare_previous를 생략한다. 목록 최대 1000행 초과 시 "
-            "날짜 범위를 좁힌다. METHODOLOGY는 고정 방법론 4문서의 절 목록이며 날짜/종목/개수 필터는 생략한다. "
+            "날짜 범위를 좁힌다. EXTERNAL_ANALYSIS는 저장 외부 원문/과거 AI 요약이며 저장 당시 절단 가능성을 보존한다. "
+            "개인 Drive 일/주/월/분기 리뷰는 MARKET_ANALYSIS의 cadence로 조회한다. "
+            "METHODOLOGY는 고정 방법론 4문서의 절 목록이며 날짜/종목/개수 필터는 생략한다. "
             "세금/성과 계산이나 Drive 개인 일지 전체 조회는 아니다."
         ),
         annotations=READ_ONLY,
@@ -416,7 +418,7 @@ def build_server(service: ChronosToolService | None = None) -> MCPServer:
     )
     def query_records(
         request_text: str, decision_session_id: str,
-        kind: Literal["MARKET_ANALYSIS", "COMPANY_ANALYSIS", "TRADE", "JOURNAL", "PERIOD_REVIEW", "METHODOLOGY"] = "MARKET_ANALYSIS",
+        kind: Literal["MARKET_ANALYSIS", "COMPANY_ANALYSIS", "TRADE", "JOURNAL", "PERIOD_REVIEW", "METHODOLOGY", "EXTERNAL_ANALYSIS"] = "MARKET_ANALYSIS",
         cadence: Literal["daily", "weekly", "monthly", "quarterly", "yearly", "broadcast", "all"] = "daily",
         ticker: str = "", date_from: str | None = None, date_to: str | None = None,
         count: int = 3, compare_previous: bool = False,

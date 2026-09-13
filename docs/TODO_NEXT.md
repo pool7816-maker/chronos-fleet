@@ -167,10 +167,17 @@
   Python 321개 compile, 비-live 1,686 passed / 17 deselected, 실제 stdio 159절 목록과
   4문서 첫 절 읽기 통과. 전체 분리 완료나 AI 실응답 품질 보증은 아니다.
   상세: `docs/PHASE92_ADVISOR_METHODOLOGY_RECORDS.md`.
-- 다음: 외부 저장 분석/Drive 개인 일지 상세 조회·세금·성과 → 프로필의 패킷 시점
+- Phase 93: 저장 외부 분석 조회를 연결하고, Drive 개인 리뷰는 기존 시장 자료 도구를
+  재사용한다. 전 기간 방송 분리·루트 직속 분기/Q분기명 누락을 보완했다. 실제 외부
+  보관함은 0건이며 저장 2,000자 한계는 숨기지 않는다. 상세:
+  `docs/PHASE93_ADVISOR_EXTERNAL_AND_REVIEWS.md`.
+  최종 compile 321개, 비-live 1,711 passed / 17 deselected, 실제 읽기 연결 통과.
+- 다음: 세금·성과/과거 시장·행동 기록 → 프로필의 패킷 시점
   정합·기업 출처 추가 검증 → 비AI 기능 이전 → 설치 지침/모델 중립화 → 승인된 실응답 검증.
 - 위 조건 전에는 AI 메뉴/생성 경로를 제거하지 않는다. 현재 본체 11개 메뉴 유지.
 - 외부 `D:\chronos-advisor` 설치본·GitHub·Drive 배포는 아직 하지 않았다.
+- 외부 분석 비AI 입력 이전 때 새 저장의 2,000자 무음 절단을 제거/명시 제한으로 바꾸고
+  기존 잘린 원문은 복구됐다고 표시하지 않는다. 지정 폴더 밖 개인 자료는 별도 경로 확인이 필요하다.
 - 상세 보존 지도·한계·안전 계약: `docs/PHASE89_ADVISOR_SEPARATION_FOUNDATION.md`.
 - 2차 검증·원본 확인 필요사항: `docs/PHASE90_ADVISOR_HISTORY_AND_LINEAGE.md`.
 

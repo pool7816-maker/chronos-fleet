@@ -12,12 +12,24 @@ import sqlite3
 
 from chronos_mcp.research import PART_CHARS, RecordChanged, _date, normalize_company
 
-DB_KINDS = ("TRADE", "JOURNAL", "PERIOD_REVIEW")
+DB_KINDS = ("TRADE", "JOURNAL", "PERIOD_REVIEW", "EXTERNAL_ANALYSIS")
 MAX_ROWS = 1_000
 MAX_ROW_CHARS = 2_000_000
 MAX_SCAN_CHARS = 16_000_000
 TRADE_COLUMNS = "id,date,ticker,action,quantity,price,amount_krw,memo,created_at,trade_group_id,leg_type"
 PERIOD_COLUMNS = "id,period_type,period_key,start_date,end_date,commander_note,summary,self_evaluation,key_events,fleet_state,snapshot_count,generated_at,updated_at"
+EXTERNAL_COLUMNS = "id,date,source,report_type,raw_text,claude_summary,conflict_flag,conflict_reason,regime_snapshot,created_at"
+
+
+def _external_representation(item):
+    # Historical saver caps, not authority to truncate or restore stored contents.
+    result = {}
+    for field, cap in (("raw_text", 2000), ("claude_summary", 2000), ("regime_snapshot", 500)):
+        text = item[field] or ""
+        result[field] = {"stored_chars": len(text), "source_full_text_verified": False,
+                         "state": "MISSING" if not text else "POSSIBLY_TRUNCATED_AT_SAVE_LIMIT"
+                         if len(text) == cap else "STORED_TEXT_COMPLETENESS_UNKNOWN"}
+    return result
 
 
 class RecordsUnavailable(RuntimeError):
@@ -107,6 +119,8 @@ class RecordCatalog:
             if filters["ticker"]:
                 clauses.append("UPPER(ticker)=?")
                 args.append(filters["ticker"])
+        elif kind == "EXTERNAL_ANALYSIS":
+            table, columns, start, end = "external_intelligence", EXTERNAL_COLUMNS, "date", "date"
         else:
             table, columns, start, end = "period_document", PERIOD_COLUMNS, "start_date", "end_date"
             if cadence != "all":
@@ -143,6 +157,21 @@ class RecordCatalog:
                 meta = {"title": f"{item['date']} {item['ticker']} {item['action']}",
                         "date": item["date"], "ticker": item["ticker"], "action": item["action"],
                         "authority": "RECORDED_TRANSACTION_NOT_CURRENT_BALANCE"}
+            elif kind == "EXTERNAL_ANALYSIS":
+                content = _json(item)
+                meta = {"title": f"{item['date']} {str(item['source'] or '')[:100]} {str(item['report_type'] or '')[:100]}",
+                        "date": item["date"], "created_at": item["created_at"],
+                        "source_label": str(item["source"] or "")[:100],
+                        "report_type": str(item["report_type"] or "")[:100],
+                        "authority": "SAVED_EXTERNAL_ANALYSIS_NOT_CURRENT_POLICY",
+                        "date_basis": "SAVED_RECORD_DATE_NOT_SOURCE_PUBLICATION_DATE",
+                        "field_roles": {"raw_text": "SAVED_EXTERNAL_TEXT",
+                                        "claude_summary": "SAVED_AI_SUMMARY_PROVIDER_NOT_CERTIFIED",
+                                        "regime_snapshot": "HISTORICAL_SNAPSHOT_NOT_CURRENT_STATE",
+                                        "conflict_flag": "STORED_ASSESSMENT_NOT_NEW_VALIDATION",
+                                        "conflict_reason": "STORED_ASSESSMENT_NOT_NEW_VALIDATION"},
+                        "source_representation": _external_representation(item),
+                        "may_override_canonical_calculator_inputs": False}
             else:
                 content = item["commander_note"] if kind == "JOURNAL" else _json(item)
                 meta = {"title": f"{item['period_type']} {item['period_key']}",
@@ -164,6 +193,8 @@ class RecordCatalog:
             raise ValueError("unsupported stored record kind")
         if cadence not in ("daily", "weekly", "monthly", "quarterly", "yearly", "all"):
             raise ValueError("unsupported stored record cadence")
+        if kind == "EXTERNAL_ANALYSIS" and cadence not in ("daily", "all"):
+            raise ValueError("EXTERNAL_ANALYSIS accepts default cadence or all; use date filters")
         if count != 3 or compare_previous:
             raise ValueError("count/compare_previous are research-only; omit for DB records")
         company = normalize_company(ticker) if ticker else ""
@@ -185,9 +216,10 @@ class RecordCatalog:
             "queried_at": datetime.now(timezone.utc).isoformat(),
             "filters": filters, "matched_count": total, "selected_count": len(records),
             "limit": MAX_ROWS, "truncated": total > MAX_ROWS,
-            "date_filter_semantics": "OVERLAPPING_PERIOD" if kind != "TRADE" else "INCLUSIVE_TRADE_DATE",
+            "date_filter_semantics": "INCLUSIVE_STORED_RECORD_DATE" if kind == "EXTERNAL_ANALYSIS" else "OVERLAPPING_PERIOD" if kind != "TRADE" else "INCLUSIVE_TRADE_DATE",
             "scope": "SAVED_COMMANDER_NOTES_ONLY" if kind == "JOURNAL" else kind,
-            "issues": ["RESULT_LIMIT_NARROW_DATE_RANGE"] if total > MAX_ROWS else [],
+            "issues": (["RESULT_LIMIT_NARROW_DATE_RANGE"] if total > MAX_ROWS else []) +
+                      (["SAVED_EXCERPTS_ONLY_SOURCE_COMPLETENESS_NOT_VERIFIED"] if kind == "EXTERNAL_ANALYSIS" and records else []),
         }, source_key, fingerprint)
 
     def validate(self, selection: RecordSelection, *, read_id=None):

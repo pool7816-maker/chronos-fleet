@@ -109,9 +109,9 @@ def _period(name: str) -> tuple[str | None, str | None, str | None]:
             return (f"{year:04}-{month:02}-01",
                     date(year, month, calendar.monthrange(year, month)[1]).isoformat(),
                     "monthly")
-    match = re.search(r"(20\d{2})년(\d)분기", compact)
+    match = re.search(r"(20\d{2})년(?:([1-4])분기|Q([1-4])리뷰)", compact, re.I)
     if match:
-        year, quarter = map(int, match.groups())
+        year, quarter = int(match[1]), int(match[2] or match[3])
         if 1 <= quarter <= 4:
             month = quarter * 3
             return (f"{year:04}-{month - 2:02}-01",
@@ -313,7 +313,11 @@ class ResearchCatalog:
                             walk(child, "company", company)
                         continue
                     legacy_company = level == "month" and company and _filename_company(child.stem, company)
-                    if level not in (("company", "month") if kind == "COMPANY_ANALYSIS" else ("year", "month", "week")):
+                    if level not in (("company", "month") if kind == "COMPANY_ANALYSIS" else ("root", "year", "month", "week")):
+                        continue
+                    # Legacy personal quarterly reviews were supported by the UI at root.
+                    # Do not widen this to arbitrary root files, templates or private folders.
+                    if level == "root" and (_period(child.stem)[2] != "quarterly" or "리뷰" not in child.stem):
                         continue
                     if kind == "COMPANY_ANALYSIS" and level == "month" and not legacy_company:
                         continue
@@ -325,6 +329,7 @@ class ResearchCatalog:
                         issue("UNSUPPORTED_FORMAT", child)
                         continue
                     day, period_end, detected_cadence = _period(child.stem)
+                    is_broadcast = "방송" in child.stem
                     record_company = folder_company or (company if legacy_company else "")
                     month_match = re.search(r"(20\d{2})\.(0[1-9]|1[0-2])", child.parent.as_posix())
                     month_label = month_match.group(0).replace(".", "-") if month_match else None
@@ -336,15 +341,19 @@ class ResearchCatalog:
                                 period_end = day
                             except ValueError:
                                 pass
-                    role = _role(child.name) if record_company else (detected_cadence or "UNKNOWN").upper()
+                    role = _role(child.name) if record_company else "BROADCAST" if is_broadcast else (detected_cadence or "UNKNOWN").upper()
                     if record_company and role == "DOCUMENT" and (child.suffix.lower() == ".json" or (not day and not legacy_company)):
                         issue("UNRECOGNIZED_DOCUMENT_ROLE", child)
                         continue
                     if kind == "MARKET_ANALYSIS" and not day:
                         issue("UNRESOLVED_ANALYSIS_DATE", child)
                         continue
-                    if kind == "MARKET_ANALYSIS" and cadence != "all" and cadence != detected_cadence:
-                        continue
+                    if kind == "MARKET_ANALYSIS" and cadence != "all":
+                        if cadence == "broadcast":
+                            if not is_broadcast:
+                                continue
+                        elif is_broadcast or cadence != detected_cadence:
+                            continue
                     relative = child.relative_to(root).as_posix()
                     info = child.stat()
                     metadata = {
@@ -353,6 +362,7 @@ class ResearchCatalog:
                         "period_end": period_end, "date_basis": "FILENAME" if day else "UNRESOLVED",
                         "period_month": month_label,
                         "cadence": "company" if record_company else detected_cadence,
+                        "source_type": "COMPANY_RESEARCH" if record_company else "BROADCAST_SUMMARY" if is_broadcast else "REVIEW_OR_ANALYSIS",
                         "period_label": child.stem,
                         "role": role,
                         "revision": _revision(child.name), "size_bytes": info.st_size,
@@ -406,7 +416,7 @@ class ResearchCatalog:
         def group_key(r: ResearchRecord) -> tuple:
             m = r.metadata
             label = re.sub(r"REV\d+", "", _norm(r.path.stem), flags=re.I) if m["cadence"] == "weekly" else ""
-            return sort_date(r), m["cadence"], label
+            return sort_date(r), m["cadence"], label, m["source_type"]
 
         grouped: dict[tuple, list[ResearchRecord]] = {}
         for record in filtered:
@@ -500,6 +510,7 @@ class ResearchCatalog:
                     lambda record: _read_bytes(root, record.path))
                 current.extend(dependencies)
             groups.append({"analysis_date": members[0].metadata["analysis_date"], "cadence": key[1],
+                           "source_type": key[3],
                            "period_month": members[0].metadata["period_month"],
                            "state": "PARTIAL" if kind == "COMPANY_ANALYSIS" or missing or any(m.metadata.get("selection_state") == "REVIEW_REQUIRED" for m in current) else "AVAILABLE",
                            "missing_roles": missing,
@@ -523,6 +534,8 @@ class ResearchCatalog:
             "checked_at": datetime.now(timezone.utc).isoformat(),
             "scanned_entries": scanned, "candidate_count": len(filtered),
             "matched_period_count": len(grouped), "selected_period_count": len(groups),
+            "omitted_period_count": max(0, len(grouped) - len(groups)),
+            "selection_limited": len(grouped) > len(groups),
             "issues": issues, "latest_claim": "LATEST_IN_SCANNED_LOCAL_SCOPE",
             "filters": {"kind": kind, "cadence": cadence, "ticker": company,
                         "date_from": date_from, "date_to": date_to, "count": count,
