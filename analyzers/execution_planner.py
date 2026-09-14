@@ -2509,7 +2509,9 @@ def plan_deep_buy_scenario(
     mdd = finite_or_none(qqq_mdd_pct)
     if mdd is not None and mdd > 0:
         mdd = -mdd
-    if mdd is not None and abs(mdd) > 1.0:
+    # Explicit *_pct inputs are percentage points even below 1%; the observed
+    # context fallback below is already a fractional drawdown.
+    if mdd is not None:
         mdd /= 100.0
     actual_gear = (context.get("crisis_scenario") or {}).get("gear_state")
     scenario_gear = actual_gear

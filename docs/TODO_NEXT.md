@@ -206,8 +206,13 @@
   조회로 바꾸고 50건 목록을 전체 건수·페이지로 분리했다. 관련 연결 검사 100 passed.
   compile 328개, 비-live 1,773 passed / 17 deselected, API 키 없는 전체 일지 페이지 시험 통과.
   상세: `docs/PHASE98_EXTERNAL_SOURCE_ARCHIVE_UI.md`.
-- 비AI 이전의 다음 순서: M1·딥바이 구조화 계산 → AI 메뉴 제거
-  전 실제 답변 동등성 확인. 기존 기록/공통 계산기는 보존한다.
+- Phase 99: 전략·전술에 AI 없는 M1·딥바이 구조화 계산을 연결했다. 공통 입력·DB-only
+  로더·저장 비용·계산 엔진·패킷/차단기를 사용하고 입력 변경 시 이전 결과를 숨긴다.
+  명시 낙폭 -0.5%/-1%를 -50%/-100%로 오해하던 기존 단위 오류도 수정했다.
+  상세: `docs/PHASE99_STRATEGY_CALCULATOR_UI.md`. Phase 97~99는 아직 로컬 변경이다.
+  compile 331개, 비-live 1,793 passed / 17 deselected, 실제 운영 DB 강제 읽기 전용 계산 2종 통과.
+- 다음 순서: 모델 중립화·승인된 실제 답변 동등성 확인 → AI 메뉴/회고 생성 호출 제거.
+  기존 기록/공통 계산기는 보존한다. 원격 반영은 별도 배포 승인 후 진행한다.
 - 기존 잘린 원문은 복구됐다고 표시하지 않는다. 지정 폴더 밖 개인 자료는 별도 경로 확인이 필요하다.
 - 상세 보존 지도·한계·안전 계약: `docs/PHASE89_ADVISOR_SEPARATION_FOUNDATION.md`.
 - 2차 검증·원본 확인 필요사항: `docs/PHASE90_ADVISOR_HISTORY_AND_LINEAGE.md`.

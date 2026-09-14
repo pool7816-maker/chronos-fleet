@@ -6,6 +6,10 @@ import math
 
 
 CONFIRMATION_KINDS = {"M1_TRANSITION", "FUNDING_SHORTFALL", "DEEP_BUY_SCENARIO"}
+CALCULATOR_CHOICES = {
+    "M1_TRANSITION": "전략 전환·필요 자금 (M1)",
+    "DEEP_BUY_SCENARIO": "하락 시나리오 (딥바이)",
+}
 CASH_CHOICES = {"EXCLUDE": "사용하지 않음", "INCLUDE": "사용 가능 원장 현금 포함"}
 SCENARIO_CHOICES = {"UNCONFIRMED": "미확인 · 가정하지 않음", "ASSUMED": "이번 모의계산에서만 가정"}
 SCENARIO_FIELDS = {

@@ -9,6 +9,7 @@ from analyzers.operations_console import build_operations_snapshot
 from analyzers.deep_buy_ammo import verify_ammo_snapshot
 from config import ADAPTIVE_GROWTH_POLICY
 from database import load_active_deep_buy_ammo_cycle
+from ui.strategy_calculator_panel import render_strategy_calculator_panel
 from ui.console_components import (
     action_label,
     execution_label,
@@ -256,6 +257,9 @@ def _render_legacy_reference(actual: dict, execution: dict, conflict_count: int)
 inject_console_css()
 st.title("🧭 전략·전술")
 st.caption("새 전략 v2의 현재 생산 판단, 구조 전환 방향, 활성 전술을 한 화면에서 확인합니다.")
+
+# Explicit calculation remains available even when the overview cannot load.
+render_strategy_calculator_panel()
 
 try:
     console = _load_console()

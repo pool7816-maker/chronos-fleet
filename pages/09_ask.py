@@ -180,6 +180,8 @@ def _load_visible_strategy_authority() -> dict:
 
 
 st.title("💬 AI 상담")
+from ui.console_components import render_page_link
+render_page_link("pages/01_strategy_tactics.py", label="M1·딥바이 계산은 전략·전술에서 AI 없이", icon="🧮")
 st.caption(
     "시스템 데이터 + 사령관 작성 일지를 모두 알고 있는 AI 에게 자유롭게 질문하세요. "
     "Multi-turn 대화 지원 (이전 맥락 유지)."
