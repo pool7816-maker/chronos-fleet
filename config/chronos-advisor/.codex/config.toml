@@ -1,5 +1,4 @@
-model = "gpt-5.6-sol"
-model_reasoning_effort = "high"
+# Model and reasoning effort are selected by the Codex client, not Chronos.
 
 [mcp_servers.chronos]
 command = "D:\\chronos-fleet\\venv\\Scripts\\python.exe"

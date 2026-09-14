@@ -33,6 +33,9 @@ def test_bundled_advisor_project_config_is_exact_and_explicit(tmp_path):
 
     assert result["ok"] is True
     assert all(result["checks"].values())
+    assert result["checks"]["model_client_managed"]
+    config = tomllib.loads((project / ".codex/config.toml").read_text("utf-8"))
+    assert "model" not in config and "model_reasoning_effort" not in config
     assert set(EXPECTED_TOOLS) == set(
         tomllib.loads(
             (project / ".codex" / "config.toml").read_text(encoding="utf-8")
@@ -41,6 +44,12 @@ def test_bundled_advisor_project_config_is_exact_and_explicit(tmp_path):
     assert "chronos_get_advisor_context" in (
         project / "AGENTS.md"
     ).read_text(encoding="utf-8")
+
+    # A stale installed pin is migration drift, never an access/capability claim.
+    config_path = project / ".codex/config.toml"
+    config_path.write_text('model = "old-model"\n' + config_path.read_text("utf-8"), encoding="utf-8")
+    stale = check_scope(project, user_config)
+    assert not stale["ok"] and not stale["checks"]["model_client_managed"]
 
 
 def test_scope_check_rejects_global_chronos(tmp_path):

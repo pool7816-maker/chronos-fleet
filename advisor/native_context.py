@@ -16,11 +16,24 @@ from advisor.context_envelope import (
     validate_context_envelope,
 )
 from advisor.contracts import canonical_json, normalize_json_value
-from advisor.model_policy import CODEX_SUBSCRIPTION_MODEL
 from analyzers.ai_context import build_trades_context, format_trade_records
 
 
 NATIVE_CONTEXT_BUNDLE_SCHEMA_VERSION = "chronos.native_context_bundle.v1"
+
+
+def native_advisor_identity() -> dict:
+    """MCP cannot observe the hosting client's selected model or reasoning effort."""
+    return {
+        "display_name": "크로노스 어드바이저",
+        "model_selection_authority": "CLIENT_MANAGED",
+        "project_default_model": None,
+        "project_default_reasoning_effort": None,
+        "effective_client_selection_available_to_mcp": False,
+        "display_rule": "클라이언트가 실제 적용값을 명시한 경우에만 표시; 미확인 값은 추정 금지",
+    }
+
+
 NATIVE_CONTEXT_PROFILE = "full_advisor_semantic_v2"
 NATIVE_TRANSPORT_PROFILES = ("full", "compact")
 MAX_NATIVE_SELECTED_CONTEXT_CHARS = 90_000
@@ -622,13 +635,7 @@ def build_native_advisor_context_bundle(
     )
     bundle = normalize_json_value({
         "schema_version": NATIVE_CONTEXT_BUNDLE_SCHEMA_VERSION,
-        "advisor_identity": {
-            "display_name": "크로노스 어드바이저",
-            "project_default_model": CODEX_SUBSCRIPTION_MODEL,
-            "project_default_reasoning_effort": "high",
-            "effective_client_selection_available_to_mcp": False,
-            "display_rule": "클라이언트 실제 선택값이 있으면 기본값과 구분해 우선 표시",
-        },
+        "advisor_identity": native_advisor_identity(),
         "authority": {
             "execution_authority": "decision_packet",
             "context_authority": "explanation_evidence_only",

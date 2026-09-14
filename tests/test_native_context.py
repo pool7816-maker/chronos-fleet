@@ -141,7 +141,9 @@ def test_native_bundle_has_one_packet_identity_and_ask_semantic_coverage(monkeyp
 
     assert bundle["schema_version"] == NATIVE_CONTEXT_BUNDLE_SCHEMA_VERSION
     assert bundle["advisor_identity"]["display_name"] == "크로노스 어드바이저"
-    assert bundle["advisor_identity"]["project_default_model"] == "gpt-5.6-sol"
+    assert bundle["advisor_identity"]["project_default_model"] is None
+    assert bundle["advisor_identity"]["project_default_reasoning_effort"] is None
+    assert bundle["advisor_identity"]["model_selection_authority"] == "CLIENT_MANAGED"
     assert bundle["parity"]["profile"] == NATIVE_CONTEXT_PROFILE
     assert all(bundle["parity"]["semantic_coverage"].values())
     assert bundle["authority"]["provider_may_override"] is False

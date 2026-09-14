@@ -314,6 +314,11 @@ def test_advisor_context_returns_session_bootstrap_instead_of_losing_plan(monkey
 
     assert result["advisor_context"]["context_delivery"]["state"] == (
         "SESSION_BOOTSTRAP")
+    identity = result["advisor_context"]["advisor_identity"]
+    assert identity["model_selection_authority"] == "CLIENT_MANAGED"
+    assert identity["project_default_model"] is None
+    assert identity["project_default_reasoning_effort"] is None
+    assert identity["effective_client_selection_available_to_mcp"] is False
     assert result["advisor_context"]["context_delivery"][
         "calculation_authority_preserved"] is True
     assert result["advisor_context"]["journal_delivery"][

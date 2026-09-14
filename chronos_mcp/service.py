@@ -18,8 +18,8 @@ from typing import Any, Callable, Literal, Mapping, Protocol
 
 from advisor.contracts import canonical_json, normalize_json_value
 from advisor.context_envelope import build_context_envelope
-from advisor.model_policy import CODEX_SUBSCRIPTION_MODEL
 from advisor.native_context import (
+    native_advisor_identity,
     MAX_NATIVE_SELECTED_CONTEXT_CHARS,
     NativeContextBundleError,
     build_native_advisor_context_bundle,
@@ -629,11 +629,7 @@ class ChronosToolService:
             "continued_frozen_session": bool(continued),
             "advisor_context": {
                 "schema_version": "chronos.native_context_bootstrap.v1",
-                "advisor_identity": {
-                    "display_name": "크로노스 어드바이저",
-                    "project_default_model": CODEX_SUBSCRIPTION_MODEL,
-                    "project_default_reasoning_effort": "high",
-                },
+                "advisor_identity": native_advisor_identity(),
                 "authority": {
                     "execution_authority": "frozen_decision_session",
                     "provider_may_override": False,

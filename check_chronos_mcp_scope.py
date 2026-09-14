@@ -8,12 +8,6 @@ from pathlib import Path
 import tomllib
 from chronos_mcp.catalog import TOOL_NAMES
 
-from advisor.model_policy import (
-    CODEX_REASONING_DEFAULT,
-    CODEX_SUBSCRIPTION_MODEL,
-)
-
-
 EXPECTED_TOOLS = set(TOOL_NAMES)
 
 
@@ -54,10 +48,8 @@ def check_scope(project_dir: Path, user_config: Path) -> dict:
         "dedicated_scope_mode": (
             environment.get("CHRONOS_SCOPE_MODE") == "dedicated_project"
         ),
-        "model_pinned": (
-            _toml(project_config).get("model") == CODEX_SUBSCRIPTION_MODEL
-            and _toml(project_config).get("model_reasoning_effort")
-            == CODEX_REASONING_DEFAULT
+        "model_client_managed": not any(
+            key in _toml(project_config) for key in ("model", "model_reasoning_effort")
         ),
         "activation_contract": (
             "접두어 없이" in instructions and "크로노스 제외" in instructions
