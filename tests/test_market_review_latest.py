@@ -54,13 +54,18 @@ def test_quarterly_found_in_month_folder(tmp_path, monkeypatch):
     assert mr.list_recent_quarterlies(n=1) == [(2026, 2)]
 
 
-def test_quarterly_root_takes_priority(tmp_path, monkeypatch):
-    """root 직속과 월 폴더에 모두 있으면 root 우선 (기존 규약 유지)."""
+def test_quarterly_latest_revision_overrides_folder_priority(tmp_path, monkeypatch):
+    """Phase 102: 폴더 우선순위보다 동일 기간의 최신 수정본을 우선한다."""
     monkeypatch.setattr(mr, "MARKET_REVIEW_ROOT", str(tmp_path))
     (tmp_path / "2026년 2분기리뷰.txt").write_text("root본", encoding="utf-8")
     mdir = tmp_path / "2026.06"
     mdir.mkdir()
     (mdir / "2026년 2분기리뷰.txt").write_text("월폴더본", encoding="utf-8")
+    os.utime(tmp_path / "2026년 2분기리뷰.txt", (100, 100))
+    os.utime(mdir / "2026년 2분기리뷰.txt", (200, 200))
+    rv = mr.find_quarterly_review(2026, 2)
+    assert rv is not None and rv["content"] == "월폴더본"
+    os.utime(tmp_path / "2026년 2분기리뷰.txt", (300, 300))
     rv = mr.find_quarterly_review(2026, 2)
     assert rv is not None and rv["content"] == "root본"
 

@@ -145,3 +145,68 @@ def test_schema_stays_fourteen_readonly_tools_no_path():
     assert "METHODOLOGY" in props["kind"]["enum"]
     assert not {"path", "sql", "url", "root"} & props.keys()
     assert query.annotations.read_only_hint
+
+
+def test_change_before_first_explicit_methodology_query_is_detected(root):
+    service, session = service_for(root)
+    (root / DOCUMENTS[0][1]).write_text("# Updated", encoding="utf-8")
+    result = _safe_call(service._get_session, session)
+    assert result["error"]["code"] == "RECORD_CHANGED"
+    assert "새 판단 세션" in result["error"]["recovery"]
+    fresh = service._start_session(SCOPE)
+    assert fresh.methodology_sha256 == MethodologyCatalog(root).fingerprint()
+
+
+def test_change_during_packet_build_is_rejected(root):
+    def loader(*_):
+        (root / DOCUMENTS[1][1]).write_text("# During build", encoding="utf-8")
+        return {"identity": {"packet_id": "test"}}
+    service = ChronosToolService(loader, methodology_catalog=MethodologyCatalog(root))
+    with pytest.raises(RecordChanged, match="DURING_PACKET_BUILD"):
+        service._start_session(SCOPE)
+    assert not service._sessions
+
+
+def test_change_during_context_render_is_rejected(root, monkeypatch):
+    service, session = service_for(root)
+    def render(**_):
+        (root / DOCUMENTS[1][1]).write_text("# During render", encoding="utf-8")
+        return {}
+    monkeypatch.setattr("chronos_mcp.service.build_native_advisor_context_bundle", render)
+    with pytest.raises(RecordChanged, match="METHODOLOGY_CHANGED"):
+        service.get_advisor_context(SCOPE, decision_session_id=session)
+
+
+def test_change_during_followup_calculation_is_rejected(root):
+    service, session = service_for(root)
+    def loader(*_):
+        (root / DOCUMENTS[1][1]).write_text("# During calculation", encoding="utf-8")
+        return {"identity": {"packet_id": "test2"}}
+    service._packet_loader = loader
+    with pytest.raises(RecordChanged, match="METHODOLOGY_CHANGED"):
+        service._load_in_session(session, SCOPE)
+
+
+@pytest.mark.parametrize("action", ["edit", "add", "delete"])
+def test_runtime_changes_require_restart_not_hot_reload(tmp_path, action):
+    from chronos_mcp.runtime_guard import RuntimeSourceGuard
+    path = tmp_path / "config.py"
+    path.write_text("VALUE = 1", encoding="utf-8")
+    guard = RuntimeSourceGuard(tmp_path)
+    guard.check()
+    if action == "edit":
+        path.write_text("VALUE = 2", encoding="utf-8")
+    elif action == "add":
+        (tmp_path / "new.py").write_text("", encoding="utf-8")
+    else:
+        path.unlink()
+    result = _safe_call(guard.check)
+    assert result["error"]["code"] == "RUNTIME_RESTART_REQUIRED"
+
+
+def test_runtime_guard_does_not_block_document_only_updates(tmp_path):
+    from chronos_mcp.runtime_guard import RuntimeSourceGuard
+    guard = RuntimeSourceGuard(tmp_path)
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "METHODOLOGY_DIGEST.md").write_text("new document", encoding="utf-8")
+    guard.check()

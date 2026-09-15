@@ -45,11 +45,11 @@ JOURNAL_PROFILES = {
         "caps": {"weekly": 2_500, "monthly": 3_500, "quarterly": 4_000},
     },
     "balanced": {
-        "counts": {"weekly": 3, "monthly": 2, "quarterly": 1},
-        "caps": {"weekly": 3_000, "monthly": 5_000, "quarterly": 7_000},
+        "counts": {"weekly": 1, "monthly": 1, "quarterly": 1},
+        "caps": {"weekly": 2_000, "monthly": 3_000, "quarterly": 4_000},
     },
     "deep": {
-        "counts": {"weekly": 4, "monthly": 3, "quarterly": 2},
+        "counts": {"weekly": 1, "monthly": 1, "quarterly": 1},
         "caps": {"weekly": 4_000, "monthly": 6_000, "quarterly": 8_000},
     },
 }
@@ -192,7 +192,9 @@ def _journal_context(
     fixed = [
         "=== 사용자 작성 일지 (독립 시스템 · 낮은 권위) ===\n"
         "일지의 비중·한도·조언은 Chronos 정본이 아니다. DecisionPacket·임계표와 "
-        "충돌하면 시스템을 우선하고 관점 차이로 병기한다."
+        "충돌하면 시스템을 우선하고 관점 차이로 병기한다. "
+        "기본 범위는 최신 주간·월간·분기 각 1개다. 데일리·방송·이전 기간 원문은 "
+        "사용자가 명시적으로 요청하지 않으면 추가 조회하지 않는다."
     ]
     blocks: list[dict] = []
 
@@ -220,39 +222,25 @@ def _journal_context(
             "src": source,
         })
 
-    def exclude(kind: str, label: str, review: Mapping[str, Any]) -> None:
-        source = _journal_source(kind, label, review)
-        source["reason"] = "PROFILE_LIMIT"
-        excluded.append(source)
-
     try:
-        weekly = list_recent_weeklies(n=24)
+        weekly = list_recent_weeklies(n=int(counts["weekly"]))
         for index, (year, month, week) in enumerate(weekly):
             review = find_weekly_review_by_month(year, month, week)
             if review:
                 label = f"{year}년 {month}월 {week}주차"
-                if index < int(counts["weekly"]):
-                    add(1, index, "주간", label, review, "weekly")
-                else:
-                    exclude("주간", label, review)
-        monthly = list_recent_monthlies(n=24)
+                add(1, index, "주간", label, review, "weekly")
+        monthly = list_recent_monthlies(n=int(counts["monthly"]))
         for index, (year, month) in enumerate(monthly):
             review = find_monthly_review(year, month)
             if review:
                 label = f"{year}.{month:02d}"
-                if index < int(counts["monthly"]):
-                    add(2, index, "월간", label, review, "monthly")
-                else:
-                    exclude("월간", label, review)
-        quarterly = list_recent_quarterlies(n=12)
+                add(2, index, "월간", label, review, "monthly")
+        quarterly = list_recent_quarterlies(n=int(counts["quarterly"]))
         for index, (year, quarter) in enumerate(quarterly):
             review = find_quarterly_review(year, quarter)
             if review:
                 label = f"{year}년 Q{quarter}"
-                if index < int(counts["quarterly"]):
-                    add(3, index, "분기", label, review, "quarterly")
-                else:
-                    exclude("분기", label, review)
+                add(3, index, "분기", label, review, "quarterly")
     except Exception as exc:
         return f"[일지 컨텍스트 탐색 실패: {exc}]", [], [], []
 
@@ -607,6 +595,9 @@ def build_native_advisor_context_bundle(
         "methodology_original_characters": methodology_original_characters,
         "methodology_sent_characters": len(methodology_text),
         "journal_policy": {
+            "default_scope": "LATEST_WEEK_MONTH_QUARTER_ONLY",
+            "daily_broadcast_history_requires_explicit_request": True,
+            "excluded_bodies_read": False,
             "minimum_horizon_reserve": {"weekly": 1, "monthly": 1, "quarterly": 1},
             "selected_counts": JOURNAL_PROFILES[journal_profile]["counts"],
             "include_commander_notes": bool(include_commander_notes),

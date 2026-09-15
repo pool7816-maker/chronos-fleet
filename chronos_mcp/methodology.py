@@ -52,6 +52,10 @@ class MethodologyCatalog:
         # Deployment root is code-owned; MCP accepts no file or directory input.
         self.root = root if root is not None else Path(__file__).resolve().parents[1]
 
+    def fingerprint(self) -> str:
+        """Source revision, not a certification of policy implementation correctness."""
+        return self._scan()[3]
+
     def _scan(self):
         records, bodies, sources = [], {}, []
         try:
@@ -100,7 +104,7 @@ class MethodologyCatalog:
             "queried_at": datetime.now(timezone.utc).isoformat(),
             "matched_count": len(records), "selected_count": len(records), "truncated": False,
             "scope": "FOUR_METHODOLOGY_DOCUMENTS_BY_SECTION",
-            "snapshot_scope": "FROZEN_ON_FIRST_METHODOLOGY_QUERY_NOT_PACKET_BUILD",
+            "snapshot_scope": "QUERY_SOURCE_REVISION_SESSION_BINDING_REPORTED_SEPARATELY",
             "packet_alignment": "NOT_CERTIFIED",
             "issues": ["CURRENT_STATE_AND_QUANTITIES_REQUIRE_PACKET_AND_CANONICAL_PLAN"],
         }, "LOCAL_REPOSITORY_ALLOWLIST", fingerprint)

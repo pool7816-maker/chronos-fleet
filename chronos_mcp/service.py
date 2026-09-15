@@ -352,6 +352,9 @@ class ChronosToolService:
         self._research_catalog = research_catalog or ResearchCatalog()
         self._record_catalog = record_catalog or RecordCatalog()
         self._methodology_catalog = methodology_catalog or MethodologyCatalog()
+        from chronos_mcp.runtime_guard import RuntimeSourceGuard
+        self._runtime_guard = (RuntimeSourceGuard()
+                               if isinstance(self._packet_loader, LivePacketLoader) else None)
 
     def _load(
         self,
@@ -372,6 +375,9 @@ class ChronosToolService:
     def _start_session(self, question: str) -> DecisionSession:
         with self._session_lock:
             self._prune_sessions()
+            if self._runtime_guard is not None:
+                self._runtime_guard.check()
+            methodology_before = self._methodology_catalog.fingerprint()
             # Only the production loader reads this catalog's operational DB.
             # Custom loaders must not receive a false same-source certification.
             profile_before = (self._record_catalog.profile(check_packet_revision=False)
@@ -387,6 +393,11 @@ class ChronosToolService:
                 if profile_before["sha256"] != profile_after["sha256"]:
                     from chronos_mcp.research import RecordChanged
                     raise RecordChanged("PROFILE_CHANGED_DURING_PACKET_BUILD: start a new decision session")
+            if methodology_before != self._methodology_catalog.fingerprint():
+                from chronos_mcp.research import RecordChanged
+                raise RecordChanged("METHODOLOGY_CHANGED_DURING_PACKET_BUILD: start a new decision session")
+            if self._runtime_guard is not None:
+                self._runtime_guard.check()
             now = time.monotonic()
             session = DecisionSession(
                 session_id=f"ds_{secrets.token_hex(12)}",
@@ -394,6 +405,7 @@ class ChronosToolService:
                 frozen_inputs=frozen,
                 created_monotonic=now,
                 last_used_monotonic=now,
+                methodology_sha256=methodology_before,
                 profile_sha256=profile_before["sha256"] if profile_before is not None else None,
                 profile_bound_at_packet_build=profile_before is not None,
             )
@@ -417,7 +429,15 @@ class ChronosToolService:
             self._sessions.move_to_end(key)
             if session.profile_bound_at_packet_build:
                 self._check_session_profile(session)
+            self._check_session_methodology(session)
             return session
+
+    def _check_session_methodology(self, session: DecisionSession) -> None:
+        if self._runtime_guard is not None:
+            self._runtime_guard.check()
+        if session.methodology_sha256 != self._methodology_catalog.fingerprint():
+            from chronos_mcp.research import RecordChanged
+            raise RecordChanged("METHODOLOGY_CHANGED: start a new decision session")
 
     def _check_session_profile(self, session: DecisionSession, part: int = 0) -> dict:
         profile = self._record_catalog.profile(
@@ -442,6 +462,7 @@ class ChronosToolService:
             packet = self._load(question, execution_request)
         if session.profile_bound_at_packet_build:
             self._check_session_profile(session)
+        self._check_session_methodology(session)
         return packet, session
 
     @staticmethod
@@ -455,6 +476,8 @@ class ChronosToolService:
             "result_packet_id": result.get("packet_id"),
             "result_packet_hash": result.get("packet_hash"),
             "frozen_inputs": session.frozen_inputs is not None,
+            "methodology_sha256": session.methodology_sha256,
+            "methodology_binding": "SOURCE_STABLE_AROUND_PACKET_BUILD_AND_RECHECKED_NOT_SEMANTIC_CERTIFICATION",
             "profile_binding": ("SOURCE_STABLE_AROUND_PACKET_BUILD_AND_RECHECKED"
                                 if session.profile_bound_at_packet_build else "NOT_BOUND_AT_PACKET_BUILD"),
             "expires_after_seconds": SESSION_TTL_SECONDS,
@@ -762,6 +785,7 @@ class ChronosToolService:
                 include_commander_notes=bool(include_commander_notes),
                 transport_profile=transport_profile,
             )
+            self._check_session_methodology(session)
             return {
                 "packet_identity": identity,
                 "decision_session": self._session_binding(session, packet),

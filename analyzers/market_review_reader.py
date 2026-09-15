@@ -238,7 +238,7 @@ def _candidate_files(folder: str, base_name: str) -> list[str]:
     out = []
     base_norm = base_name.replace(" ", "").replace("_", "").lower()
     for f in os.listdir(folder):
-        if f.startswith("~$"):    # Word 임시파일 무시
+        if f.startswith("~$") or "방송" in f:  # 방송은 별도 명시 조회만 허용
             continue
         ext = os.path.splitext(f)[1].lower()
         if ext not in (".txt", ".docx", ".md"):
@@ -436,6 +436,12 @@ def find_weekly_review_by_month(year: int, month: int,
     }
 
 
+def _monthly_review_candidates(year: int, month: int) -> list[str]:
+    """목록 탐색은 원문을 읽지 않는다."""
+    folder = _month_folder(year, month)
+    return _candidate_files(folder, "월간리뷰") if folder else []
+
+
 def find_monthly_review(year: int, month: int) -> Optional[dict]:
     """
     월간 리뷰 탐색.
@@ -453,32 +459,18 @@ def find_monthly_review(year: int, month: int) -> Optional[dict]:
     if not month_folder:
         return None
 
-    # 후보 base name (공백 vs 언더스코어 차이)
-    bases = [
-        f"{year}년_{month}월_월간리뷰",
-        f"{year}년 {month}월 월간리뷰",
-        f"{year}년_{month}월월간리뷰",
-        f"월간리뷰",
-    ]
-    for base in bases:
-        files = _candidate_files(month_folder, base)
-        if files:
-            path = files[0]
-            content = _read_any(path)
-            if content is not None:
-                meta = _file_meta(path)
-                return {
-                    "year":    year,
-                    "month":   month,
-                    "path":    path,
-                    "content": content,
-                    "ext":     meta.get("ext"),
-                    "size":    meta.get("size"),
-                }
+    files = _monthly_review_candidates(year, month)
+    if files:
+        path = files[0]
+        content = _read_any(path)
+        if content is not None:
+            meta = _file_meta(path)
+            return {"year": year, "month": month, "path": path,
+                    "content": content, "ext": meta.get("ext"), "size": meta.get("size")}
     return None
 
 
-def find_quarterly_review(year: int, quarter: int) -> Optional[dict]:
+def _quarterly_review_candidates(year: int, quarter: int) -> list[str]:
     """
     분기 리뷰 탐색 (선택 기능 — 사용자가 작성 시).
 
@@ -486,10 +478,10 @@ def find_quarterly_review(year: int, quarter: int) -> Optional[dict]:
       {ROOT}/{YYYY.MM}/{YYYY년 Q분기리뷰.txt|docx}
       {ROOT}/{YYYY년 Q분기리뷰.txt|docx} (root 직속)
 
-    Returns: find_daily_review 와 동일 형식 (또는 None).
+    Returns: 원문을 읽지 않은 경로 목록, 모든 지원 배치에서 수정시각 내림차순.
     """
     if not MARKET_REVIEW_ROOT:
-        return None
+        return []
     bases = [
         f"{year}년 {quarter}분기리뷰",
         f"{year}년_{quarter}분기리뷰",
@@ -505,22 +497,21 @@ def find_quarterly_review(year: int, quarter: int) -> Optional[dict]:
                os.path.join(MARKET_REVIEW_ROOT, str(year))]
     folders += [p for m in range(12, 0, -1)
                 if (p := _month_folder(year, m))]
-    for folder in folders:
-        for base in bases:
-            files = _candidate_files(folder, base)
-            if files:
-                path = files[0]
-                content = _read_any(path)
-                if content is not None:
-                    meta = _file_meta(path)
-                    return {
-                        "year":    year,
-                        "quarter": quarter,
-                        "path":    path,
-                        "content": content,
-                        "ext":     meta.get("ext"),
-                        "size":    meta.get("size"),
-                    }
+    paths = {path for folder in folders for base in bases
+             for path in _candidate_files(folder, base)}
+    return sorted(paths, key=lambda p: (os.path.getmtime(p), p), reverse=True)
+
+
+def find_quarterly_review(year: int, quarter: int) -> Optional[dict]:
+    """최신 수정본 하나만 읽는다. 읽기 실패 시 오래된 사본으로 대체하지 않는다."""
+    files = _quarterly_review_candidates(year, quarter)
+    if files:
+        path = files[0]
+        content = _read_any(path)
+        if content is not None:
+            meta = _file_meta(path)
+            return {"year": year, "quarter": quarter, "path": path,
+                    "content": content, "ext": meta.get("ext"), "size": meta.get("size")}
     return None
 
 
@@ -592,7 +583,7 @@ def list_available_weeklies(year: int, month: int) -> list[int]:
     pattern = re.compile(rf"{year}년[\s_]*{month}월[\s_]*(\d)주차")
     found = set()
     for f in os.listdir(month_folder):
-        if f.startswith("~$"):
+        if f.startswith("~$") or "방송" in f:
             continue
         ext = os.path.splitext(f)[1].lower()
         if ext not in (".txt", ".docx", ".md"):
@@ -614,7 +605,7 @@ def list_available_monthlies(year: int) -> list[int]:
         return []
     found = set()
     for m in range(1, 13):
-        if find_monthly_review(year, m):
+        if _monthly_review_candidates(year, m):
             found.add(m)
     return sorted(found)
 
@@ -633,6 +624,9 @@ def list_available_years() -> list[int]:
         for d in os.listdir(MARKET_REVIEW_ROOT):
             full = os.path.join(MARKET_REVIEW_ROOT, d)
             if not os.path.isdir(full):
+                match = re.match(r"^(\d{4})년", d)
+                if match and "방송" not in d and os.path.splitext(d)[1].lower() in (".txt", ".md", ".docx"):
+                    years.add(int(match.group(1)))
                 continue
             m = pat_month.match(d)
             if m:
@@ -644,7 +638,9 @@ def list_available_years() -> list[int]:
                 try:
                     if any(pat_month.match(s)
                            and os.path.isdir(os.path.join(full, s))
-                           for s in os.listdir(full)):
+                           for s in os.listdir(full)) or any(
+                               _quarterly_review_candidates(int(y.group(1)), q)
+                               for q in (1, 2, 3, 4)):
                         years.add(int(y.group(1)))
                 except Exception:
                     pass
@@ -712,7 +708,7 @@ def list_recent_quarterlies(n: int = 1) -> list[tuple[int, int]]:
     years = sorted(list_available_years(), reverse=True)
     for y in years:
         for q in (4, 3, 2, 1):
-            if find_quarterly_review(y, q):
+            if _quarterly_review_candidates(y, q):
                 out.append((y, q))
                 if len(out) >= n:
                     return out

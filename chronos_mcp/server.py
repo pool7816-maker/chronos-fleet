@@ -20,6 +20,7 @@ from chronos_mcp.service import (
 )
 from chronos_mcp.research import RecordChanged, ResearchUnavailable
 from chronos_mcp.records import RecordsUnavailable
+from chronos_mcp.runtime_guard import RuntimeRestartRequired
 
 
 READ_ONLY = ToolAnnotations(
@@ -36,6 +37,10 @@ def _safe_call(callable_, *args, **kwargs) -> dict[str, Any]:
         # print diagnostics, so keep those messages on stderr.
         with redirect_stdout(sys.stderr):
             return callable_(*args, **kwargs)
+    except RuntimeRestartRequired as exc:
+        return {"ok": False, "tool_schema_version": "chronos.readonly_tools.v1",
+                "error": {"code": "RUNTIME_RESTART_REQUIRED", "message": str(exc),
+                          "recovery": "계산 코드가 갱신됐습니다. Chronos MCP 연결을 재시작한 뒤 새 판단 세션을 시작하세요. 이전 결과로 대체하지 마세요."}}
     except (RecordChanged, ResearchUnavailable, RecordsUnavailable) as exc:
         return {
             "ok": False,
@@ -43,7 +48,9 @@ def _safe_call(callable_, *args, **kwargs) -> dict[str, Any]:
             "error": {
                 "code": "RECORD_CHANGED" if isinstance(exc, RecordChanged) else "RECORDS_UNAVAILABLE" if isinstance(exc, RecordsUnavailable) else "RESEARCH_UNAVAILABLE",
                 "message": str(exc)[:200],
-                "recovery": "자료 목록을 다시 조회하세요. 실패를 자료 0건이나 클라우드 최신 확인으로 표시하지 마세요.",
+                "recovery": ("방법론이 변경됐습니다. 기존 세션 ID 없이 chronos_get_advisor_context로 새 판단 세션을 시작하세요."
+                             if str(exc).startswith("METHODOLOGY_CHANGED") else
+                             "자료 목록을 다시 조회하세요. 실패를 자료 0건이나 클라우드 최신 확인으로 표시하지 마세요."),
             },
         }
     except ExplicitScopeRequired as exc:
@@ -140,6 +147,10 @@ def build_server(service: ChronosToolService | None = None) -> MCPServer:
         instructions=(
             "D:\\chronos-advisor 전용 프로젝트의 Chronos 질문에서 이 서버를 사용하고, "
             "그 메시지마다 chronos_get_advisor_context를 먼저 정확히 한 번 호출한다. "
+            "단 METHODOLOGY_CHANGED이면 기존 ID 없이 새 컨텍스트로 다시 시작한다. "
+            "RUNTIME_RESTART_REQUIRED이면 재조회로 우회하지 말고 MCP 재시작을 요청한다. "
+            "기본 일지는 최신 주·월·분기 각 1개이며 데일리·방송·이전 기간 원문은 "
+            "사용자의 명시 요청이 없으면 추가 조회하지 않는다. "
             "반환된 decision_session_id를 모든 추가 도구에 그대로 전달한다. "
             "'크로노스 제외' 또는 일반 질문에는 이 서버를 사용하지 않는다. 반환된 "
             "DecisionPacket이 실행 권위이며 ContextEnvelope는 설명 근거다. "
