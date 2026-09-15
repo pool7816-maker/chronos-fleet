@@ -16,6 +16,7 @@ from advisor.context_envelope import (
     validate_context_envelope,
 )
 from advisor.contracts import canonical_json, normalize_json_value
+from advisor.journal_excerpt import select_journal_excerpt
 from analyzers.ai_context import build_trades_context, format_trade_records
 
 
@@ -175,7 +176,6 @@ def _journal_context(
     caps = spec["caps"]
     try:
         from analyzers.market_review_reader import (
-            clip_text_preserve_tail,
             find_monthly_review,
             find_quarterly_review,
             find_weekly_review_by_month,
@@ -206,7 +206,8 @@ def _journal_context(
         if not content:
             return
         source = _journal_source(kind, label, review)
-        clipped = clip_text_preserve_tail(content, int(caps[cap_key]))
+        clipped, selection = select_journal_excerpt(content, int(caps[cap_key]))
+        source.update(selection)
         source["sent_characters"] = len(clipped)
         source["representation"] = "FULL" if clipped == content else "TRUNCATED"
         source["reduction_reason"] = (
@@ -344,6 +345,9 @@ def _apply_journal_budget(
             else:
                 replacement = _clip_text_to_budget(text, limit)
                 representation = "TRUNCATED"
+            # 이 단계가 다시 축약하면 이전 선택 위치가 최종 전달 범위를 인증하지 않는다.
+            source["selected_spans_before_budget_reduction"] = source.pop("selected_spans", [])
+            source["final_spans_verified"] = False
             block["text"] = replacement
             source["sent_characters"] = len(replacement)
             source["representation"] = representation
@@ -439,7 +443,10 @@ def build_native_advisor_context_bundle(
             )
             + 64
         )
-        journal_reserve = min(3_000, max(500, budget // 5))
+        journal_reserve = min(
+            sum(len(block["text"]) for block in journal_blocks) + JOURNAL_BUDGET_BUFFER_CHARS,
+            max(500, budget // 2),
+        )
         fixed_evidence_budget = max(
             400, budget - scaffold_chars - journal_reserve)
         methodology_budget = max(250, fixed_evidence_budget * 3 // 4)

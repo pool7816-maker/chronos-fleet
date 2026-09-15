@@ -94,6 +94,15 @@ def effective_bands(
     bands = deepcopy(ADAPTIVE_GROWTH_POLICY["permanent_core"])
     bands.update(deepcopy(ADAPTIVE_GROWTH_POLICY["growth_by_state"][state]))
 
+    # 교전은 사전배치 상한만 대체한다. 이후 전술 제한과 위성 차감은 보존한다.
+    if deep_buy_engaged:
+        for ticker, cap in ADAPTIVE_RUNTIME_POLICY["deep_buy"][
+                "engaged_wartime_caps"].items():
+            if ticker in bands:
+                bands[ticker]["preposition_hard_cap"] = bands[ticker]["hard_cap"]
+                bands[ticker]["hard_cap"] = float(cap)
+                bands[ticker]["dynamic_cap_source"] = "deep_buy_engaged"
+
     raw_quadrant = str(economic_quadrant or "")
     quadrant = next(
         (name for name in ADAPTIVE_GROWTH_POLICY["dynamic_caps"]["quadrant"]
@@ -128,13 +137,6 @@ def effective_bands(
                     0.0, float(bucket_band[key]) - satellite_fraction)
         bands["QQQM"]["satellite_offset"] = satellite_fraction
 
-    if deep_buy_engaged:
-        for ticker, cap in ADAPTIVE_RUNTIME_POLICY["deep_buy"][
-                "engaged_wartime_caps"].items():
-            if ticker in bands:
-                bands[ticker]["preposition_hard_cap"] = bands[ticker]["hard_cap"]
-                bands[ticker]["hard_cap"] = max(float(bands[ticker]["hard_cap"]), float(cap))
-                bands[ticker]["dynamic_cap_source"] = "deep_buy_engaged"
     return bands
 
 

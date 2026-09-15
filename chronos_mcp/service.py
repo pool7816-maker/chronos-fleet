@@ -35,7 +35,7 @@ from analyzers.execution_planner import (
 
 TOOL_SCHEMA_VERSION = "chronos.readonly_tools.v1"
 MAX_TOOL_OUTPUT_CHARS = 150_000
-COMPACT_SELECTED_CONTEXT_TARGET_CHARS = 18_000
+COMPACT_SELECTED_CONTEXT_TARGET_CHARS = 24_000
 ADVISOR_RESULT_OVERHEAD_RESERVE_CHARS = 28_000
 EvidenceRef = Literal[
     "methodology",
@@ -759,7 +759,7 @@ class ChronosToolService:
         packet_chars = len(canonical_json(packet))
         remaining = self._max_output_chars - packet_chars
         use_compact = (
-            remaining
+            journal_profile != "deep" or remaining
             < MAX_NATIVE_SELECTED_CONTEXT_CHARS
             + ADVISOR_RESULT_OVERHEAD_RESERVE_CHARS
         )

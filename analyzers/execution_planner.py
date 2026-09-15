@@ -1639,26 +1639,29 @@ def build_planning_context(regime_result: dict) -> dict:
     # 실행 계산기의 밴드도 현재 생산 adaptive 정책에서 파생한다. QQQM 경계는
     # 위성이 이미 차지한 성장 버킷 비중을 자동 차감한다.
     from analyzers.adaptive_engine import effective_bands
-    from analyzers.policy_adapter import normalize_market_state
+    from analyzers.policy_adapter import normalize_market_state, effective_qld_cap, legacy_qld_caps
 
     market_state = normalize_market_state(
         (regime_result.get("annex_d_4tier") or {}).get("tier"))
     latest_policy_snapshot = load_latest_strategy_policy_snapshot() or {}
-    qld_effective = finite_or_none(
-        (latest_policy_snapshot.get("qld_effective_cap") or {}).get("cap"))
     current_weights = {
         ticker: value / total * 100.0 for ticker, value in mvs.items()
     } if total > 0 else {}
+    qld_caps = legacy_qld_caps(regime_result, current_weights)
+    cap_args = {f"{name}_cap": value for name, value in qld_caps.items()}
+    qld_effective = effective_qld_cap(market_state, **cap_args)["cap"]
+    deep_buy_qld_cap = effective_qld_cap(
+        market_state, deep_buy_engaged=True, **cap_args)["cap"]
+    deep_buy_engaged = str(regime_result.get("gear_state") or "standby") != "standby"
     adaptive_bands = effective_bands(
         market_state,
         economic_quadrant=(
             regime_result.get("quadrant_label")
             or regime_result.get("quadrant")),
         qld_effective_cap_pct=(
-            qld_effective * 100.0 if qld_effective is not None else None),
+            (deep_buy_qld_cap if deep_buy_engaged else qld_effective) * 100.0),
         weights_pct=current_weights,
-        deep_buy_engaged=str(regime_result.get("gear_state") or "standby")
-        != "standby",
+        deep_buy_engaged=deep_buy_engaged,
     )
     bands = {
         ticker: {
@@ -1769,6 +1772,7 @@ def build_planning_context(regime_result: dict) -> dict:
         "market_state": planning_market_state,
         "economic_quadrant": regime_result.get("economic_quadrant"),
         "qld_effective_cap_pct": qld_effective_cap_pct,
+        "deep_buy_qld_cap_pct": deep_buy_qld_cap * 100.0,
         "hard_cap_month_end_streaks": hard_cap_streaks,
         "deep_buy_ammo": deep_buy_ammo,
         "portfolio_asof": auth.get("date"),
@@ -2496,6 +2500,61 @@ def plan_m1_transition(
     return finalize_execution_plan(plan, context)
 
 
+def _deep_buy_cap_quantity(context: dict, ticker: str, quantity: int,
+                           price: float, costs: dict) -> dict:
+    """고정 탄약은 계좌 내부 재배치다. 수수료 차감 후 성장 상한을 검사한다."""
+    from config import ADAPTIVE_RUNTIME_POLICY
+
+    total = finite_or_none(context.get("total_value_usd"))
+    raw_values = context.get("market_values")
+    if total is None or total <= 0 or not isinstance(raw_values, Mapping):
+        return {"state": "BLOCKED_CAP_EVIDENCE", "quantity": 0,
+                "reason": "딥바이 사후 상한 검증에 유효한 총자산·보유 평가액 필요"}
+    values = {str(k).upper(): finite_or_none(v) for k, v in raw_values.items()}
+    if any(v is None or v < 0 for v in values.values()):
+        return {"state": "BLOCKED_CAP_EVIDENCE", "quantity": 0,
+                "reason": "보유 평가액 누락·비수치·음수로 사후 상한 검증 불가"}
+    caps = dict(ADAPTIVE_RUNTIME_POLICY["deep_buy"]["engaged_wartime_caps"])
+    # 운영 로더는 상태 사전배치를 교전 상한으로 바꾼 뒤 전술 제한을 합성한다.
+    # 구 호출자는 기존 실효 상한을 보수적으로 유지하며 임의로 상향하지 않는다.
+    cap_input = context.get("deep_buy_qld_cap_pct", context.get("qld_effective_cap_pct"))
+    if cap_input is not None:
+        cap = finite_or_none(cap_input)
+        if cap is None or cap < 0:
+            return {"state": "BLOCKED_CAP_EVIDENCE", "quantity": 0,
+                    "reason": "QLD 실효 상한이 유효하지 않음"}
+        caps["QLD"] = min(caps["QLD"], cap / 100.0)
+    strategic = destination_strategic_tickers()
+    satellite_value = sum(v for t, v in values.items() if t not in strategic)
+    before = {"QLD": values.get("QLD", 0.0),
+              "QQQM": values.get("QQQM", 0.0) + satellite_value}
+
+    def after(qty):
+        denominator = total - _commission(qty * price, costs) if qty else total
+        return {t: ((mv + (qty * price if t == ticker else 0.0)) / denominator
+                    if denominator > 0 else math.inf) for t, mv in before.items()}
+
+    low, high = 0, quantity
+    while low < high:
+        middle = (low + high + 1) // 2
+        if all(value <= caps[t] + 1e-12 for t, value in after(middle).items()):
+            low = middle
+        else:
+            high = middle - 1
+    return {
+        "state": "WITHIN_CAPS" if low else "BLOCKED_HARD_CAP",
+        "quantity": low,
+        "requested_quantity": quantity,
+        "quantity_reduced": low < quantity,
+        "reason": "교전·전술 상한과 수수료 차감 후 QLD 및 QQQM+위성 비중 검증",
+        "denominator_basis": "CURRENT_PORTFOLIO_VALUE_MINUS_COMMISSION",
+        "caps_pct": {t: cap * 100.0 for t, cap in caps.items()},
+        "before_pct": {t: mv / total * 100.0 for t, mv in before.items()},
+        "after_pct": {t: value * 100.0 for t, value in after(low).items()},
+        "qqqm_includes_satellites": True,
+    }
+
+
 def plan_deep_buy_scenario(
     context: dict, *, qqq_mdd_pct: float | None = None,
     available_capital_krw: int = 0, scout_executed: bool = False,
@@ -2606,6 +2665,12 @@ def plan_deep_buy_scenario(
         if execution_freshness is not None:
             base["execution_freshness"] = execution_freshness
         return finalize_execution_plan(base, context)
+    cap_check = _deep_buy_cap_quantity(context, ticker, qty, price, cfg)
+    base["cap_check"] = cap_check
+    if cap_check["state"].startswith("BLOCKED_"):
+        base.update(state=cap_check["state"], reason=cap_check["reason"])
+        return finalize_execution_plan(base, context)
+    qty = cap_check["quantity"]
     notional = qty * price
     fee = _commission(notional, cfg)
     base["orders"] = [{"stage": directive.get("level"), "action": "REVIEW_BUY",

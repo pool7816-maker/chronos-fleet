@@ -12,6 +12,7 @@ from typing import Mapping
 
 from config import (
     ADAPTIVE_GROWTH_POLICY,
+    ADAPTIVE_RUNTIME_POLICY,
     LIVE_STRATEGY_POLICY,
     STRATEGY_MIGRATION_POLICY,
 )
@@ -303,11 +304,14 @@ def effective_qld_cap(
     hourglass_cap: float | None = None,
     vix_move_cap: float | None = None,
     wartime_cap: float | None = None,
+    deep_buy_engaged: bool = False,
 ) -> dict:
     """상태·거품·컷로스·모래시계·VIX+MOVE·전시 캡의 최솟값을 반환한다."""
     state = normalize_market_state(market_state)
     base = float(ADAPTIVE_GROWTH_POLICY["growth_by_state"][state]["QLD"]["hard_cap"])
-    candidates = {"state": base}
+    candidates = ({"deep_buy_engaged": float(ADAPTIVE_RUNTIME_POLICY[
+        "deep_buy"]["engaged_wartime_caps"]["QLD"])} if deep_buy_engaged
+        else {"state": base})
     for name, value in (
         ("bubble", bubble_cap), ("cutloss", cutloss_cap),
         ("hourglass", hourglass_cap), ("vix_move", vix_move_cap),
