@@ -25,6 +25,7 @@ from advisor.native_context import (
     build_native_advisor_context_bundle,
 )
 from chronos_mcp.research import MAX_SELECTIONS, ResearchCatalog, ResearchSelection
+from chronos_mcp.research import RecordChanged as SourceChanged
 from chronos_mcp.records import DB_KINDS, RecordCatalog, RecordSelection
 from chronos_mcp.methodology import MethodologyCatalog, MethodologySelection
 from analyzers.execution_planner import (
@@ -135,6 +136,8 @@ class DecisionSession:
     profile_sha256: str | None = None
     profile_bound_at_packet_build: bool = False
     methodology_sha256: str | None = None
+    data_version: str | None = None
+    consultation_context_id: str | None = None
 
 
 def _cost_overrides(
@@ -344,6 +347,7 @@ class ChronosToolService:
         research_catalog: ResearchCatalog | None = None,
         record_catalog: RecordCatalog | None = None,
         methodology_catalog: MethodologyCatalog | None = None,
+        data_version_reader: Callable[[], str] | None = None,
     ) -> None:
         self._packet_loader = packet_loader or LivePacketLoader()
         self._max_output_chars = int(max_output_chars)
@@ -355,6 +359,10 @@ class ChronosToolService:
         from chronos_mcp.runtime_guard import RuntimeSourceGuard
         self._runtime_guard = (RuntimeSourceGuard()
                                if isinstance(self._packet_loader, LivePacketLoader) else None)
+        from advisor.consultation_context import database_stamp
+        self._data_version_reader = data_version_reader
+        if self._data_version_reader is None and isinstance(self._packet_loader, LivePacketLoader):
+            self._data_version_reader = database_stamp
 
     def _load(
         self,
@@ -372,12 +380,14 @@ class ChronosToolService:
         while len(self._sessions) >= MAX_DECISION_SESSIONS:
             self._sessions.popitem(last=False)
 
-    def _start_session(self, question: str) -> DecisionSession:
+    def _start_session(self, question: str, *, track_data: bool = False) -> DecisionSession:
         with self._session_lock:
             self._prune_sessions()
             if self._runtime_guard is not None:
                 self._runtime_guard.check()
             methodology_before = self._methodology_catalog.fingerprint()
+            data_before = (self._data_version_reader()
+                           if track_data and self._data_version_reader else None)
             # Only the production loader reads this catalog's operational DB.
             # Custom loaders must not receive a false same-source certification.
             profile_before = (self._record_catalog.profile(check_packet_revision=False)
@@ -398,6 +408,8 @@ class ChronosToolService:
                 raise RecordChanged("METHODOLOGY_CHANGED_DURING_PACKET_BUILD: start a new decision session")
             if self._runtime_guard is not None:
                 self._runtime_guard.check()
+            if data_before is not None and data_before != self._data_version_reader():
+                raise SourceChanged("DATA_CHANGED_DURING_PACKET_BUILD: start a new decision session")
             now = time.monotonic()
             session = DecisionSession(
                 session_id=f"ds_{secrets.token_hex(12)}",
@@ -408,6 +420,7 @@ class ChronosToolService:
                 methodology_sha256=methodology_before,
                 profile_sha256=profile_before["sha256"] if profile_before is not None else None,
                 profile_bound_at_packet_build=profile_before is not None,
+                data_version=data_before,
             )
             self._sessions[session.session_id] = session
             return session
@@ -430,7 +443,53 @@ class ChronosToolService:
             if session.profile_bound_at_packet_build:
                 self._check_session_profile(session)
             self._check_session_methodology(session)
+            self._check_session_data(session)
             return session
+
+    def _check_session_data(self, session: DecisionSession) -> None:
+        if session.data_version is not None:
+            if session.data_version != self._data_version_reader():
+                raise SourceChanged("DATA_CHANGED: start a new decision session")
+
+    def _consultation_context(self, request_text: str, profile: str, include_notes: bool,
+                              session_id: str | None, previous_context_id: str | None) -> dict:
+        from advisor.consultation_context import project_packet, journal_reference
+        import hashlib
+        with self._session_lock:
+            session = (self._get_session(session_id) if session_id
+                       else self._start_session(request_text, track_data=True))
+            if self._data_version_reader and session.data_version is None:
+                raise SourceChanged("DATA_BASELINE_MISSING: start a new decision session")
+            if time.monotonic() - session.created_monotonic > SESSION_TTL_SECONDS:
+                raise DecisionSessionRequired("고정 상담 기준이 만료됐습니다. 새 판단 세션을 시작하세요.")
+            reference = journal_reference(profile, include_notes)
+            summary = project_packet(session.root_packet)
+            payload = {'decision_summary': summary, 'journal_reference': reference}
+            context_id = 'ctx_' + hashlib.sha256(canonical_json(payload).encode()).hexdigest()
+            self._check_session_methodology(session)
+            if session.profile_bound_at_packet_build:
+                self._check_session_profile(session)
+            self._check_session_data(session)
+            unchanged = (previous_context_id is not None
+                         and previous_context_id == session.consultation_context_id == context_id)
+            result = self._result('chronos_get_advisor_context', {
+                'context_mode': 'summary', 'context_id': context_id,
+                'context_delivery': {'state': 'UNCHANGED_REFERENCE' if unchanged else 'SUMMARY',
+                    'reuse_requires_available_previous_context': True,
+                    'canonical_packet_omitted': True, 'execution_authority': False},
+                'decision_session': self._session_binding(session, session.root_packet),
+                'continued_frozen_session': bool(session_id),
+                'source_check': {'data_version_checked': session.data_version is not None,
+                    'data_check_kind': 'DB_AND_WAL_FILE_VERSION' if session.data_version else 'NOT_CONFIGURED',
+                    'methodology_checked': True, 'profile_checked': session.profile_bound_at_packet_build,
+                    'journal_reselection_attempted': True,
+                    'journals_reselected_and_read': bool(reference.get('sources')), 'cloud_latest_verified': False,
+                    'whole_database_snapshot_verified': False},
+                'recovery': 'If previous context is unavailable, omit previous_context_id to receive the summary again.',
+                **({} if unchanged else payload),
+            })
+            session.consultation_context_id = context_id
+            return result
 
     def _check_session_methodology(self, session: DecisionSession) -> None:
         if self._runtime_guard is not None:
@@ -463,6 +522,7 @@ class ChronosToolService:
         if session.profile_bound_at_packet_build:
             self._check_session_profile(session)
         self._check_session_methodology(session)
+        self._check_session_data(session)
         return packet, session
 
     @staticmethod
@@ -746,9 +806,18 @@ class ChronosToolService:
         journal_profile: Literal["execution", "balanced", "deep"] = "balanced",
         include_commander_notes: bool = False,
         decision_session_id: str | None = None,
+        context_mode: Literal["full", "summary"] = "full",
+        previous_context_id: str | None = None,
     ) -> dict:
         """현재 메시지의 단일 패킷과 의미 동등 ContextEnvelope를 함께 반환한다."""
         request_text = require_explicit_scope(request_text)
+        if context_mode not in {"full", "summary"}:
+            raise ValueError("unsupported context mode")
+        if context_mode == "summary":
+            return self._consultation_context(request_text, journal_profile, include_commander_notes,
+                                               decision_session_id, previous_context_id)
+        if previous_context_id is not None:
+            raise ValueError("previous_context_id requires summary mode")
         if decision_session_id:
             packet, session = self._load_in_session(
                 decision_session_id, request_text, None)
@@ -1161,6 +1230,8 @@ class ChronosToolService:
     def read_record(
         self, request_text: str, decision_session_id: str, selection_id: str,
         record_id: str, part: int = 0,
+        view: Literal["part", "sections", "section"] = "part", section_id: str | None = None,
+        section_topic: Literal["all", "assessment", "risk", "actions", "reflection"] = "all",
     ) -> dict:
         require_explicit_scope(request_text)
         session = self._get_session(decision_session_id)
@@ -1169,7 +1240,13 @@ class ChronosToolService:
             if selection is None:
                 raise ValueError("selection_id is not valid in this decision session")
             catalog = self._methodology_catalog if isinstance(selection, MethodologySelection) else self._record_catalog if isinstance(selection, RecordSelection) else self._research_catalog
-            body = catalog.read(selection, record_id, part)
+            if view != "part" or section_id is not None or section_topic != "all":
+                if not isinstance(selection, ResearchSelection):
+                    raise ValueError("section view is supported for research documents only")
+                body = catalog.read(selection, record_id, part, view=view, section_id=section_id,
+                                    section_topic=section_topic)
+            else:
+                body = catalog.read(selection, record_id, part)
         return self._result("chronos_read_record", {
             "decision_session": self._session_binding(session, session.root_packet),
             "selection_id": selection_id, "record": body,

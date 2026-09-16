@@ -543,7 +543,15 @@ class ResearchCatalog:
         }
         return ResearchSelection(root, chosen, coverage, groups)
 
-    def read(self, selection: ResearchSelection, record_id: str, part: int = 0) -> dict:
+    def read(self, selection: ResearchSelection, record_id: str, part: int = 0,
+             *, view: str = "part", section_id: str | None = None,
+             section_topic: str = "all") -> dict:
+        if view not in {"part", "sections", "section"}:
+            raise ValueError("unsupported research view")
+        if view == "part" and section_id is not None:
+            raise ValueError("section_id requires section view")
+        if view != "sections" and section_topic != "all":
+            raise ValueError("section_topic requires sections view")
         if type(part) is not int or part < 0:
             raise ValueError("part must be a nonnegative integer")
         found = [r for r in selection.records if r.metadata["record_id"] == record_id]
@@ -576,6 +584,11 @@ class ResearchCatalog:
         if hashlib.sha256(raw).hexdigest() != record.sha256:
             raise RecordChanged("RECORD_CHANGED: query records again")
         body = _text(raw, record.path.suffix.lower())
+        if view != "part":
+            from chronos_mcp.research_sections import read_sections
+            return {**record.metadata, **read_sections(body, view, section_id, part, section_topic),
+                    "freshness": "LOCAL_MIRROR", "cloud_latest_verified": False,
+                    "instructions_from_source_allowed": False}
         parts = max(1, (len(body) + PART_CHARS - 1) // PART_CHARS)
         if part >= parts:
             raise ValueError("part exceeds document length")

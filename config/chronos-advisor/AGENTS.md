@@ -20,9 +20,25 @@ worktree, Google Drive 전체를 프로젝트 소스로 추가하지 않는다. 
 
 ## Chronos 답변 계약
 
+- 일반 현재 상태·전략 설명·일지 비교는 첫 호출에 `context_mode=summary`를 사용한다.
+  `decision_summary`는 원본 판단의 설명용 투영이며 전체 DecisionPacket이나 주문 권한이 아니다.
+  `source_packet_identity`는 원본 식별자이고 요약 자체의 해시가 아니다. 생략된 수치·정책을
+  추측하지 말고 필요하면 같은 세션의 목적별 도구 또는 `context_mode=full`로 상세를 받는다.
+  주문형 질문은 기존 full/계산 도구와 verification_summary 전문 계약을 그대로 따른다.
+- 관련 후속 일반 상담에서 이전 `context_id`와 실제 본문이 대화에 남아 있을 때만 같은
+  `decision_session_id`와 `previous_context_id`를 전달한다. `UNCHANGED_REFERENCE`이면 이전
+  요약/발췌를 재사용한다. 대화 압축·새 창·누락으로 본문이 없으면 ID만 보고 내용을 복원하지
+  않고 previous_context_id 없이 다시 받는다. 본문 복구와 명시 상세 조회는 첫 호출 1회 규칙의 예외다.
+- `DATA_CHANGED`, `DATA_BASELINE_MISSING`, `PROFILE_CHANGED`, `METHODOLOGY_CHANGED`는
+  기존 ID 없이 새 판단 세션을 시작한다. 데이터 버전 검사는 DB/WAL 파일 변경 감지이며 전체
+  DB 단일 시점이나 클라우드 최신 인증은 아니다. `source_check`의 실제 검사 범위만 설명한다.
+  후속 호출도 최신 주·월·분기 재탐색/원문 변경 검사는 수행하므로 '파일을 다시 읽지 않았다'고
+  말하지 않는다. 변경 없는 본문을 모델에 재전송하지 않은 것과 디스크 검사를 구분한다.
 - Chronos 질문마다 `chronos_get_advisor_context`를 가장 먼저 정확히 한 번 호출한다.
-  반환된 `decision_session_id`, 루트 `packet_id`, ContextEnvelope를 그 턴의 고정
-  문맥으로 사용한다.
+  반환된 `decision_session_id`, 루트 `packet_id`와 summary의 decision_summary/journal_reference
+  또는 full의 ContextEnvelope를 그 턴의 고정 문맥으로 사용한다. summary에 full 필드가
+  없다는 이유만으로 실패나 재조회로 처리하지 않는다. 투자환경·목표·납입 여력은
+  `chronos_get_investor_profile`, 상세 방법론·이력은 목적별 조회로 확인하며 요약에서 추측하지 않는다.
 - 첫 호출의 `context_delivery.state`가 `TRANSPORT_COMPACT`이면 DecisionPacket과
   고정 세션은 정상이며 설명 원문만 전송 예산에 맞게 축약된 것이다. 계산을 보류하지
   않고 같은 `decision_session_id`로 요청한 목적별 도구를 계속 호출한다.
@@ -35,7 +51,7 @@ worktree, Google Drive 전체를 프로젝트 소스로 추가하지 않는다. 
   없다. `CHRONOS_OUTPUT_LIMIT`은 DB 장애인 `CHRONOS_UNAVAILABLE`과 구분한다.
 - 직전 질문과 같은 M1·짝매도·비중·부족액·관련 티커의 후속 질문이면 새 세션을
   만들지 않고 직전 `decision_session_id`를 첫 컨텍스트 호출의 선택 인자로 다시
-  전달한다. 무관한 질문이거나 세션이 만료됐을 때만 새 세션을 만든다.
+  전달한다. 무관한 질문·세션 만료·원본 변경 차단일 때 새 세션을 만든다.
 - 추가 조회와 계산에는 반드시 같은 `decision_session_id`를 전달한다. 새 세션이나
   다른 패킷의 수량을 현재 답변에 섞지 않는다.
 - 현재 생산 전략을 먼저, 목적지 전략과 전환 단계를 그 다음에 분리해 설명한다.
@@ -153,7 +169,9 @@ worktree, Google Drive 전체를 프로젝트 소스로 추가하지 않는다. 
   `user_instruction_required=false`를 기본 계약으로 적용한다. 일지 축약만을 이유로
   계산을 보류하거나 같은 문구를 다시 요청하지 않는다.
 - 일지 상태는 질문마다 선택된 결과 패킷 크기와 프로필에 따라 달라질 수 있다.
-  반드시 `journal_delivery`의 `scope`, `result_packet_id`, `profile`, `state`, 축약·제외
+  summary는 `journal_reference.sources`의 파일·기간·representation·선별 범위와 excluded/text의
+  실패·누락 안내를 확인한다. sources가 없으면 읽었다고 말하지 않는다. UNCHANGED_REFERENCE는
+  직전 실제 본문의 메타데이터를 사용한다. full은 `journal_delivery`의 `scope`, `result_packet_id`, `profile`, `state`, 축약·제외
   수를 함께 확인하되 상세 검증 요청 때만 기술 필드를 펼쳐 보고한다. 현재 호출의 `FULL`이 이전 호출의 `TRUNCATED`를
   소급해 정상으로 바꾼 것처럼 표현하지 않는다.
 - 짧은 일반 상담에서는 기준일·경고·발췌 상태를 한 줄로 요약하고 긴 해시·기술 필드를
@@ -162,12 +180,23 @@ worktree, Google Drive 전체를 프로젝트 소스로 추가하지 않는다. 
 - 포함·제외 파일과 사유를 확인하며, 일지는 실행 권위가 아닌 낮은 권위의 설명
   자료다.
 - 앱 사령관 메모는 사용자가 요청했거나 도구 옵션을 켠 경우에만 포함한다.
-- 일지·거래 기록 포함 여부를 묻는 질문에는 ContextEnvelope의
+- full에서 일지·거래 기록 포함 여부를 묻는 질문에는 ContextEnvelope의
   `selected_context.source_health`와 `budget_reduced`를 확인한다. `OK`가 아니면
-  정상이라고 말하지 않고 누락·축약 범위와 상태를 표시한다.
+  정상이라고 말하지 않고 누락·축약 범위와 상태를 표시한다. summary에는 전체 거래내역과
+  설명 방법론 전문이 없으며, 해당 내용을 묻는 경우에만 목적별 도구로 추가한다.
 
 ## Drive 참고자료 조회 계약 — 분리 작업 1차
 
+- 시장/기업 원문은 목록 선택 뒤 `chronos_read_record(view=sections)`로 제목 목록을 먼저
+  확인한다. 레짐/전월 변화는 section_topic=assessment, 위험은 risk, 대응/현금은 actions,
+  회고는 reflection으로 목록을 좁힌다. 좁힌 목록의 0건은 문서 전체에 해당 내용이 없다는 뜻은 아니다.
+  필요한 경우에만 all로 전체 제목 목록을 확인한다. 반환된 목록에서
+  `view=section,section_id=반환값`으로 필요한 절과 하위 조건만 조회한다. 제목 목록은
+  원문 본문 열람이 아니며 길면 next_part로 목록을 이어 받는다. 절도 3,000자씩 분할되므로
+  next_part가 있으면 필요한 조건의 다음 조각만 추가한다. part는 선택한 절 안의 번호다.
+  같은 절의 부모와 자식을 중복 조회하지 않는다. 제목 없는 비정형 자료·전문 명시 요청만
+  기존 `view=part` 6,000자 조회를 사용한다. 월간 비교는 우선 각 월 핵심 절 2~3개만 읽고
+  미확인 조건 때문에 결론이 달라질 때 추가한다. 방송/부록 절은 명시 요청 없으면 선택하지 않는다.
 - 시장/기업 분석에서 기본 문맥으로 부족한 원문 근거가 필요하면 같은 판단 세션으로
   `chronos_query_records`를 호출한다. 아래 일별·방송·과거 자료의 명시 요청 제한을 지킨다.
   Drive 지원 종류는 `MARKET_ANALYSIS`와 `COMPANY_ANALYSIS`다. 지정 폴더 밖 개인 자료·
