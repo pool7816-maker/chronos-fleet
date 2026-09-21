@@ -29,6 +29,9 @@ worktree, Google Drive 전체를 프로젝트 소스로 추가하지 않는다. 
   `decision_session_id`와 `previous_context_id`를 전달한다. `UNCHANGED_REFERENCE`이면 이전
   요약/발췌를 재사용한다. 대화 압축·새 창·누락으로 본문이 없으면 ID만 보고 내용을 복원하지
   않고 previous_context_id 없이 다시 받는다. 본문 복구와 명시 상세 조회는 첫 호출 1회 규칙의 예외다.
+- `DECISION_SESSION_REQUIRED`이면 기존 decision_session_id와 previous_context_id를 모두 빼고
+  새 판단 세션을 만든다. 현재 질문(request_text)과 필요한 context_mode는 유지한다.
+  만료·원본 변경 뒤 새 세션을 만드는 복구도 첫 호출 1회 규칙의 예외다. 이전 수치로 대체하지 않는다.
 - `DATA_CHANGED`, `DATA_BASELINE_MISSING`, `PROFILE_CHANGED`, `METHODOLOGY_CHANGED`는
   기존 ID 없이 새 판단 세션을 시작한다. 데이터 버전 검사는 DB/WAL 파일 변경 감지이며 전체
   DB 단일 시점이나 클라우드 최신 인증은 아니다. `source_check`의 실제 검사 범위만 설명한다.

@@ -73,7 +73,12 @@ def _safe_call(callable_, *args, **kwargs) -> dict[str, Any]:
             "error": {
                 "code": "DECISION_SESSION_REQUIRED",
                 "message": str(exc),
-                "recovery": "현재 메시지에서 chronos_get_advisor_context를 먼저 호출하세요.",
+                "recovery": (
+                    "기존 decision_session_id와 previous_context_id 없이 "
+                    "현재 질문(request_text)과 필요한 context_mode를 전달해 "
+                    "chronos_get_advisor_context에서 새 판단 세션을 시작하세요. "
+                    "만료된 세션의 수치로 답변하지 마세요."
+                ),
             },
         }
     except PlanLineageMismatch as exc:
