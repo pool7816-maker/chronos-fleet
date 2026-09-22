@@ -8,9 +8,9 @@ def test_navigation_has_required_order_and_titles():
     from config import APP_NAVIGATION
 
     labels = [
-        "현재 전황", "전략·전술", "포트폴리오", "AI 상담",
+        "현재 전황", "전략·전술", "포트폴리오",
         "거래·현금 기록", "입력·대사 센터", "투자 일지·리뷰",
-        "시장·전략 이력", "AI 정밀 분석", "성과·벤치마크",
+        "시장·전략 이력", "성과·벤치마크",
         "시스템 상태·복구",
     ]
     actual = [

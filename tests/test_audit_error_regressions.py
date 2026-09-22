@@ -3,7 +3,6 @@ import ast
 from pathlib import Path
 
 import pytest
-import requests
 
 from analyzers.cash_accounting import build_cash_accounting_for_market_values
 from analyzers.execution_planner import parse_trade_intent
@@ -67,44 +66,6 @@ def test_positive_conditions_and_separate_negative_clauses():
     assert intent["sma60_confirmed"] is False
     assert parse_trade_intent(
         "M1 전환 QQQM 신규 자금 100만원과 보유 현금 포함")["include_settled_cash"] is True
-
-
-def test_ask_m1_passes_cash_selection_to_actual_calculator():
-    tree = ast.parse((ROOT / "pages/09_ask.py").read_text(encoding="utf-8-sig"))
-    calls = [node for node in ast.walk(tree) if isinstance(node, ast.Call)
-             and isinstance(node.func, ast.Name) and node.func.id == "_plan_m1_transition"]
-    assert calls
-    for call in calls:
-        assert "include_settled_cash" in {kw.arg for kw in call.keywords}
-
-
-@pytest.mark.parametrize("status", [400, 403, 429, 500])
-def test_precision_api_error_never_returns_key(status):
-    tree = ast.parse((ROOT / "pages/07_ai_analysis.py").read_text(encoding="utf-8-sig"))
-    fn = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "_call_ai")
-    captured = {}
-    class FakeRequests:
-        exceptions = requests.exceptions
-        @staticmethod
-        def post(url, **kwargs):
-            captured.update(url=url, kwargs=kwargs)
-            response = requests.Response()
-            response.status_code = status
-            response.url = url
-            return response
-    from secret_redaction import redact_secrets
-    scope = {
-        "_DEFAULT_API_MODEL": "g", "_OPENAI_MODELS": [], "_GEMINI_MODELS": ["g"],
-        "_GEMINI_ID_MAP": {"g": "fake"}, "GEMINI_API_KEY": "test-private-key",
-        "OPENAI_API_KEY": None, "ANTHROPIC_API_KEY": None,
-        "_gemini_gen_cfg": lambda _: {}, "requests": FakeRequests,
-        "redact_secrets": redact_secrets,
-    }
-    exec(compile(ast.Module(body=[fn], type_ignores=[]), "api-probe", "exec"), scope)
-    answer = scope["_call_ai"]("system", "user", "g")
-    assert "test-private-key" not in answer
-    assert "test-private-key" not in captured["url"]
-    assert captured["kwargs"]["headers"]["x-goog-api-key"] == "test-private-key"
 
 
 def test_tax_button_does_not_generate_unverified_tlh_with_ai():

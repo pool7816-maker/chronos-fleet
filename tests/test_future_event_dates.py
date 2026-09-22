@@ -267,19 +267,14 @@ def test_comparison_custom_period_applies_end_date_and_preserves_sync_warning():
     assert "if _portfolio_guidance_ready else \"⛔ 권위 복구 대기\"" in source
 
 
-def test_current_dashboard_and_advisor_sources_bound_latest_reads():
+def test_current_dashboard_sources_bound_latest_reads():
     paths = [
         "pages/01_dashboard.py",
         "pages/01_current_status.py",
-        "pages/07_ai_analysis.py",
-        "pages/09_ask.py",
     ]
     for path in paths:
         source = Path(path).read_text(encoding="utf-8")
         assert "kst_today" in source, path
-    analysis = Path("pages/07_ai_analysis.py").read_text(encoding="utf-8")
-    assert "FROM regime_log WHERE date<=?" in analysis
-    assert "WHERE keyword=? AND date<=?" in analysis
     current = Path("pages/01_current_status.py").read_text(encoding="utf-8")
     assert "MAX(date) FROM portfolio_etf WHERE date<=?" in current
 

@@ -34,44 +34,6 @@ def test_shared_prompt_reads_policy_versions_and_enforces_packet_authority():
     assert LEGACY_STRATEGY_POLICY["policy_version"] == "legacy_v5"
 
 
-def test_ai_surfaces_share_current_prompt_without_obsolete_fixed_advice():
-    ask = _read("pages/09_ask.py")
-    analysis = _read("pages/07_ai_analysis.py")
-    review = _read("pages/08_review_journal.py")
-    for source in (ask, analysis, review):
-        assert "BASE_ADVISOR_SYSTEM_PROMPT" in source
-    assert "SGOV 50% → QLD 권고" not in ask
-    assert "포트폴리오 v5.0 목표 비중" not in analysis
-    assert "AVUV↔RSP" not in analysis
-    assert "§2-B Yellow 스냅샷" not in ask
-    assert "Yellow 스냅샷(§2-B)" not in analysis
-    assert "방법론 기준: v2026.05.22." not in review
-
-
-def test_precision_analysis_uses_decision_brief_and_local_deep_buy_plan():
-    analysis = _read("pages/07_ai_analysis.py")
-    assert "build_live_decision_packet" in analysis
-    assert "build_provider_decision_brief" in analysis
-    assert "DecisionBrief — 이 블록이 실행 사실의 단일 권위" in analysis
-    assert "DECISION_PACKET_BUILD_FAILED — 실행 판단 보류" in analysis
-    assert "plan_deep_buy_scenario" in analysis
-    assert "모델 자체 계산으로 금액·수량을 보충하지 마세요" in analysis
-
-
-def test_precision_analysis_keeps_cash_only_authoritative_snapshot_context():
-    analysis = _read("pages/07_ai_analysis.py")
-    assert "load_authoritative_portfolio_snapshot" in analysis
-    assert 'portfolio_auth.get("found")' in analysis
-    assert "if fleet:" not in analysis
-
-
-def test_ask_keeps_cash_only_authoritative_snapshot_context():
-    ask = _read("pages/09_ask.py")
-    assert "load_authoritative_portfolio_snapshot" in ask
-    assert 'if not portfolio_auth.get("found")' in ask
-    assert "if not fleet:" not in ask
-
-
 def test_handover_matches_current_v2_source_and_completed_inputs():
     handover = _read("chronos_handover_v2026.08.02.md")
     assert ADAPTIVE_GROWTH_POLICY["source_sha256"] in handover

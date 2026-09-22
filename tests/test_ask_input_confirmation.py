@@ -1,5 +1,3 @@
-from pathlib import Path
-
 import pytest
 from streamlit.testing.v1 import AppTest
 
@@ -92,11 +90,6 @@ def test_invalid_or_cross_question_input_is_rejected(field, value):
         confirm_calculator_inputs(intent, question, values)
 
 
-def test_vocabulary_unique_and_page_passes_only_confirmed_inputs():
+def test_vocabulary_unique():
     for choices in (CASH_CHOICES, SCENARIO_CHOICES, SCENARIO_FIELDS):
         assert len(set(choices.values())) == len(choices)
-    source = (Path(__file__).resolve().parents[1] / "pages/09_ask.py").read_text("utf-8")
-    assert source.index("user_q, _intent, _trade_session = _render_ask_turn_input(") < source.index("if user_q:")
-    assert 'qqq_mdd_pct=_intent.get("qqq_mdd_pct")' in source
-    assert "_mdd_match" not in source
-    assert 'st.session_state.pop("ask_pending_calculator_input", None)' in source

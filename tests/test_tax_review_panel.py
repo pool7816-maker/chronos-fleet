@@ -69,8 +69,5 @@ def test_unavailable_estimate_does_not_claim_known_zero(monkeypatch):
 def test_tax_entry_is_not_behind_ai_key_gate():
     root = Path(__file__).resolve().parents[1]
     trades = (root / "pages/04_trades.py").read_text(encoding="utf-8")
-    analysis = (root / "pages/07_ai_analysis.py").read_text(encoding="utf-8")
     assert "render_tax_review_panel()" in trades
     assert "get_openai_key" not in trades
-    assert analysis.index('render_page_link("pages/04_trades.py"') < analysis.index("ANTHROPIC_API_KEY =")
-    assert 'key="btn_tax"' not in analysis

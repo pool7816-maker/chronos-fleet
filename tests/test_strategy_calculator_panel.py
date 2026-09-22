@@ -168,4 +168,3 @@ def test_calculator_wiring_and_shared_taxonomy():
     assert source.index("render_strategy_calculator_panel()") < source.index("console = _load_console()")
     assert "render_calculator_fields(" in (root / "ui/ask_inputs.py").read_text("utf-8")
     assert len(set(CALCULATOR_CHOICES.values())) == len(CALCULATOR_CHOICES)
-    assert 'render_page_link("pages/01_strategy_tactics.py"' in (root / "pages/09_ask.py").read_text("utf-8")

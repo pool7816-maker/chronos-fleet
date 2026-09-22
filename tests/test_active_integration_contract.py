@@ -29,22 +29,12 @@ def test_active_ledger_mutations_refresh_portfolio_and_policy_dependents():
 def test_active_manual_writes_do_not_claim_success_without_commit_result():
     manual = _source("pages/02_manual_input.py")
     history = _source("pages/03_history.py")
-    ai_analysis = _source("pages/07_ai_analysis.py")
+    archive = _source("ui/external_intelligence_panel.py")
 
     assert "if not save_manual(" in manual
     assert "INSERT OR REPLACE INTO market_indicators" not in history
     assert "save_market_indicator_rows(" in history
-    assert "if save_external_intelligence(" in ai_analysis
-
-
-def test_ask_marks_optional_context_failures_instead_of_silent_omission():
-    ask = _source("pages/09_ask.py")
-    start = ask.index("def _build_system_context()")
-    end = ask.index("def _build_methodology_context", start)
-    system_context = ask[start:end]
-
-    assert "except Exception:\n        pass" not in system_context
-    assert "[보조 문맥 누락]" in system_context
+    assert "elif save_external_intelligence(" in archive
 
 
 def test_cash_form_does_not_mislabel_untracked_krw_as_cash_ledger():

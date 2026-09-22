@@ -224,7 +224,7 @@ def check_secrets(db_path: str | None):
         _warn(f"secrets.json 없음: {secrets_path}")
 
     try:
-        from database import get_fred_key, get_anthropic_key, get_gemini_key
+        from database import get_fred_key
     except Exception as e:
         _warn(f"키 getter import 실패: {e}")
         return
@@ -234,25 +234,7 @@ def check_secrets(db_path: str | None):
     else:
         _fail("FRED_API_KEY 없음 — 매일 수집(collect_all) 불가")
 
-    if get_anthropic_key():
-        _ok("ANTHROPIC_API_KEY 존재")
-    else:
-        _warn("ANTHROPIC_API_KEY 없음 — Claude AI 분석 비활성")
-
-    if get_gemini_key():
-        _ok("GEMINI_API_KEY 존재")
-    else:
-        _warn("GEMINI_API_KEY 없음 — Gemini AI 분석 비활성")
-
-    # v2026.07.12: OpenAI 는 선택 키 — 없어도 WARN 아님 (ChatGPT 모델만 비표시)
-    try:
-        from database import get_openai_key
-        if get_openai_key():
-            _ok("OPENAI_API_KEY 존재 (ChatGPT Luna/Sol 활성)")
-        else:
-            _ok("ⓘ OPENAI_API_KEY 미설정 — 선택 (ChatGPT 모델 비표시, 기입 시 자동 활성)")
-    except Exception:
-        pass
+    _ok("본체 AI 생성 기능 분리 완료 — AI API 키 점검은 본체 운영 대상 아님")
 
 
 # 시스템이 의존하는 핵심 테이블 (없으면 init 필요)

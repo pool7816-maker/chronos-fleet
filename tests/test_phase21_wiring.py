@@ -1,8 +1,8 @@
 # ══════════════════════════════════════════════════════════════════════
 # tests/test_phase21_wiring.py — 실현 인플레 축 배선 사슬 회귀
 #
-# Phase 21 derived 가 5개 소비처(collect_all _DERIVED / 대시보드 카드 /
-# health_check 신선도 skip / 07 AI 컨텍스트 / backfill source)에 모두
+# Phase 21 derived 가 유지되는 소비처(collect_all _DERIVED / 대시보드 카드 /
+# health_check 신선도 skip / backfill source)에 모두
 # 연결됐는지 못박는다. "config 엔 넣었는데 derived 엔 빠뜨림" 부류 회귀 방지.
 # (소스 텍스트 대조 — import 불가한 로컬 구조 포함이라 파일 스캔)
 # ══════════════════════════════════════════════════════════════════════
@@ -43,7 +43,6 @@ def test_derived_fully_wired_chain():
     """derived 4종이 전 소비처에 연결 — 하나라도 끊기면 화면 N/A / 신선도 오격발."""
     collect = _read("collect_all.py")
     dash = _read("pages/01_dashboard.py")
-    ai = _read("pages/07_ai_analysis.py")
     hc_src = _read("health_check.py")
     bf = collect.split("_BF_KEYWORDS")[1].split("]")[0]   # _BF_KEYWORDS 리스트
     # _backfill_derived 는 check_value_cadence 내부 지역변수 → 소스 대조
@@ -57,8 +56,6 @@ def test_derived_fully_wired_chain():
         assert f'_g("{kw}")' in dash, f"{kw} 대시보드 카드 미연결"
         # 신선도 거짓양성 방지 (backfill derived skip)
         assert f'"{kw}"' in skip_block, f"{kw} value-cadence skip 누락 → 오격발"
-        # AI 컨텍스트
-        assert f'"{kw}"' in ai, f"{kw} 07 AI 컨텍스트 미노출"
 
 
 def test_fred_freshness_covers_new_series():

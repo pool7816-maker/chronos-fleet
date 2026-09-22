@@ -3,11 +3,11 @@
 #
 # 크로노스 함대 — 📓 투자 일지 & 📊 리뷰 결산 (Phase 11)
 #
-# 두 탭 구성:
+# 세 탭 구성:
 #   ① 📓 투자 일지 — G드라이브 시장 상황 분석 폴더 뷰어
 #                     일별/주간/월간/분기 리뷰 자동 매칭 표시
-#   ② 📊 리뷰 결산 — period_document + 사령관 리뷰 통합 AI 회고
-#                     월간/분기/연간 단위 [🤖 AI 분석] 버튼
+#   ② 📊 리뷰 결산 — 결정론적 period_document + 사령관 리뷰/메모
+#   ③ 📚 외부 자료 보관 — 원문과 과거 저장 요약 (새 AI 생성 없음)
 #
 # 데이터 무결성:
 #   • 시장 분석 폴더: read-only (사용자 파일 수정 X)
@@ -16,7 +16,6 @@
 
 import streamlit as st
 from datetime import date
-from typing import Optional
 
 from analyzers.market_review_reader import (
     MARKET_REVIEW_ROOT, is_available as mr_is_available, refresh_root,
@@ -27,15 +26,14 @@ from analyzers.market_review_reader import (
 )
 from database import (
     load_period_document, list_period_documents, update_commander_note,
-    get_anthropic_key, get_gemini_key,
 )
 from analyzers.snapshot_engine import (
     build_monthly_document, build_quarterly_document, build_yearly_document,
 )
-from advisor.prompt_policy import BASE_ADVISOR_SYSTEM_PROMPT, REVIEW_ONLY_ADDENDUM
 
 
 st.title("📓 투자 일지·리뷰")
+st.caption("원문·메모·시스템 결산을 보관합니다. AI 상담은 별도 크로노스 어드바이저에서 이용하세요.")
 
 
 # ──────────────────────────────────────────────────────────────────────
@@ -197,171 +195,12 @@ def _render_quarterly_view(year: int):
 
 
 # ──────────────────────────────────────────────────────────────────────
-# 탭 ② 헬퍼: AI 호출
-# ──────────────────────────────────────────────────────────────────────
-
-# AI 모델 선택지는 ai_models.py 단일 레지스트리에서 가져온다 (Phase 14-⑥)
-from ai_models import (
-    MODEL_LABELS as _MODEL_OPTIONS,
-    GEMINI_KEYS as _GEMINI_MODELS,
-    GEMINI_ID_MAP as _GEMINI_ID_MAP,
-    OPENAI_KEYS as _OPENAI_MODELS,
-    OPENAI_CHAT_URL as _OPENAI_URL,
-    available_labels as _available_labels,
-    gemini_generation_config as _gemini_gen_cfg,
-    parse_gemini_text as _parse_gemini,
-    openai_payload as _openai_payload,
-    parse_openai_text as _parse_openai,
-)
-
-
-def _run_ai_review(period_type: str, period_key: str,
-                    doc: dict, commander_review: Optional[dict],
-                    model: str) -> str:
-    """
-    AI 통합 회고 호출 (requests 직접 호출 — anthropic 의존성 X).
-    """
-    # v2026.07.12: 키 검사는 공급자 분기 안에서 — Claude 키 없이도
-    # Gemini/OpenAI 모델은 사용 가능해야 한다 (기존엔 anthropic 키 전역 게이트).
-    api_key = get_anthropic_key()
-
-    period_label_map = {
-        "monthly":   "월간",
-        "quarterly": "분기",
-        "yearly":    "연간",
-    }
-    label = period_label_map.get(period_type, period_type)
-
-    # 컨텍스트 구성
-    sys_summary = doc.get("summary") or ""
-    se = doc.get("self_evaluation") or {}
-    fs = doc.get("fleet_state") or {}
-
-    cmd_text = ""
-    if commander_review and commander_review.get("content"):
-        cmd_text = (commander_review["content"] or "")[:8000]
-    else:
-        cmd_text = "(이 기간 사령관 작성 리뷰 없음)"
-
-    user_msg = f"""당신은 크로노스 함대의 AI 분석 참모입니다.
-아래 데이터를 종합 분석하여 **{label} 통합 회고**를 한국어 markdown 으로
-생성해주세요.
-
-[1] 시스템 자동 회고 ({period_key})
-{sys_summary}
-
-[2] 사령관 작성 리뷰 ({period_key})
-{cmd_text}
-
-[3] 함대 자가 평가
-{se}
-
-[4] 함대 상태 요약
-- 평가금액 변화: {fs.get('total_value_pct')}%
-- 함대 평균 MDD 최저: {fs.get('fleet_mdd_min')}%
-- 비중 괴리 TOP3: {fs.get('weight_drift_max')}
-
----
-
-요구사항:
-1. 시스템 데이터(객관)와 사령관 의도(주관) 차이/일치 분석
-2. 핵심 의사결정 평가 (잘한 점 + 개선점)
-3. 다음 {label} 우선 모니터링 항목 3가지
-4. 절대 헌법 위반 위험 점검
-5. 한국어, markdown 헤더(### / ####), 핵심부터 명확히
-
-불필요한 서론 없이 바로 시작하세요."""
-
-    SYSTEM_PROMPT = (
-        BASE_ADVISOR_SYSTEM_PROMPT
-        + REVIEW_ONLY_ADDENDUM
-        + f"\n이번 요청은 {label} 통합 회고다. 시스템 자동 데이터(객관)와 "
-          "사령관 작성 리뷰(주관)를 분리해 평가한다."
-    )
-
-    try:
-        import requests
-        # OpenAI 분기 (v2026.07.12 — ChatGPT 5.6 Luna/Sol)
-        if model in _OPENAI_MODELS:
-            from database import get_openai_key
-            okey = get_openai_key()
-            if not okey:
-                return "❌ OPENAI_API_KEY 가 secrets.json 에 없습니다."
-            resp = requests.post(
-                _OPENAI_URL,
-                headers={"Authorization": f"Bearer {okey}",
-                         "content-type": "application/json"},
-                json=_openai_payload(
-                    model, SYSTEM_PROMPT,
-                    [{"role": "user", "content": user_msg}], 4000),
-                timeout=120,
-            )
-            try:
-                return _parse_openai(resp.json())
-            except ValueError:
-                resp.raise_for_status()
-                return "⚠️ OpenAI 응답 파싱 실패"
-
-        # Gemini 분기 (v2026.05.27 Phase 13 보강)
-        if model in _GEMINI_MODELS:
-            gkey = get_gemini_key()
-            if not gkey:
-                return "❌ GEMINI_API_KEY 가 secrets.json 에 없습니다."
-            gmodel = _GEMINI_ID_MAP.get(model, model)
-            url = (f"https://generativelanguage.googleapis.com/v1beta/models/"
-                   f"{gmodel}:generateContent?key={gkey}")
-            payload = {
-                "system_instruction": {"parts": [{"text": SYSTEM_PROMPT}]},
-                "contents": [{"role": "user", "parts": [{"text": user_msg}]}],
-                "generationConfig": _gemini_gen_cfg(4000),
-            }
-            resp = requests.post(url, json=payload, timeout=120)
-            resp.raise_for_status()
-            return _parse_gemini(resp.json())
-
-        # Claude (Anthropic)
-        if not api_key:
-            return "❌ ANTHROPIC_API_KEY 가 secrets.json 에 없습니다."
-        headers = {
-            "x-api-key":         api_key,
-            "anthropic-version": "2023-06-01",
-            "content-type":      "application/json",
-        }
-        payload = {
-            "model":      model,
-            "max_tokens": 4000,
-            "system":     SYSTEM_PROMPT,
-            "messages":   [{"role": "user", "content": user_msg}],
-        }
-        resp = requests.post(
-            "https://api.anthropic.com/v1/messages",
-            headers=headers, json=payload, timeout=120,
-        )
-        resp.raise_for_status()
-        data = resp.json()
-        if data.get("content") and len(data["content"]) > 0:
-            return data["content"][0].get("text", "(빈 응답)")
-        return f"(빈 응답) — raw: {data}"
-    except requests.exceptions.Timeout:
-        return "⚠️ API 타임아웃 (120초). 잠시 후 더 빠른 모델로 다시 시도하세요."
-    except requests.exceptions.HTTPError as e:
-        try:
-            err = e.response.json()
-            return (f"❌ HTTP {e.response.status_code}: "
-                    f"{err.get('error', {}).get('message', str(err))}")
-        except Exception:
-            return f"❌ HTTP 오류: {e}"
-    except Exception as e:
-        return f"❌ API 호출 실패: {e}"
-
-
-# ──────────────────────────────────────────────────────────────────────
 # 탭 ② 헬퍼: 결산 블록 (단위 공용)
 # ──────────────────────────────────────────────────────────────────────
 
 def _render_settle_block(period_type: str, period_key: str,
                           regen_fn, review_fn):
-    """단일 결산 블록 — 시스템 + 사령관 + AI."""
+    """단일 결산 블록 — 시스템 계산 회고 + 사령관 리뷰/메모."""
     doc = load_period_document(period_type, period_key)
     if not doc:
         st.info(f"{period_key} 문서가 아직 없습니다.")
@@ -434,55 +273,6 @@ def _render_settle_block(period_type: str, period_key: str,
                 st.rerun()
             else:
                 st.error("저장 실패")
-
-    # ── AI 통합 회고 분석 ──
-    st.markdown("---")
-    st.markdown("### 🤖 AI 통합 회고 분석")
-    st.caption(
-        "시스템 자동 회고 + 사령관 작성 리뷰 + 함대 상태 모두 컨텍스트로 "
-        "선택한 AI API 호출 → 한국어 통합 회고 생성."
-    )
-
-    # 사용 가능한 모델 동적 필터 — ai_models 레지스트리 기반
-    from database import get_openai_key as _gok
-    _available = _available_labels(bool(get_anthropic_key()),
-                                   bool(get_gemini_key()), bool(_gok()))
-    if not _available:
-        _available = {"none": "❌ API 키 없음"}
-
-    ai_col1, ai_col2 = st.columns([2, 1])
-    with ai_col1:
-        sel_model = st.selectbox(
-            "AI 모델",
-            list(_available.keys()),
-            format_func=lambda k: _available[k],
-            key=f"rs_ai_model_{period_key}",
-        )
-    with ai_col2:
-        ai_clicked = st.button(
-            f"🚀 AI 회고 분석 요청",
-            key=f"rs_ai_run_{period_key}",
-            type="primary",
-            use_container_width=True,
-        )
-
-    # 응답 캐시 (session_state)
-    cache_key = f"rs_ai_result_{period_key}_{sel_model}"
-    if ai_clicked:
-        with st.spinner("AI 분석 중... (10~30초 소요)"):
-            response = _run_ai_review(
-                period_type=period_type,
-                period_key=period_key,
-                doc=doc,
-                commander_review=cmd_review,
-                model=sel_model,
-            )
-            st.session_state[cache_key] = response
-
-    if cache_key in st.session_state:
-        st.markdown("#### 🤖 AI 응답")
-        st.markdown(st.session_state[cache_key])
-
 
 # ──────────────────────────────────────────────────────────────────────
 # 탭 ② 헬퍼: 단위별 결산
@@ -563,7 +353,7 @@ def _render_settle_yearly():
 
 
 # ══════════════════════════════════════════════════════════════════════
-# 메인 — 폴더 상태 + 두 탭
+# 메인 — 폴더 상태 + 세 탭
 # ══════════════════════════════════════════════════════════════════════
 
 if mr_is_available():
@@ -579,7 +369,7 @@ else:
 
 tab_journal, tab_review, tab_external = st.tabs([
     "📓 투자 일지 (사령관 작성)",
-    "📊 리뷰 결산 (시스템 + AI)",
+    "📊 리뷰 결산 (시스템 + 메모)",
     "📚 외부 자료 보관",
 ])
 
@@ -626,7 +416,7 @@ with tab_review:
     st.markdown("### 🎯 시간 단위 회고 결산")
     st.caption(
         "시스템 자동 생성 회고(period_document) + 사령관 작성 리뷰(G드라이브) "
-        "+ AI 분석을 한 곳에서 통합 검토."
+        "를 한 곳에서 검토합니다. AI 회고 해석은 별도 크로노스 어드바이저에서 요청하세요."
     )
 
     settle_unit = st.radio(

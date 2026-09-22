@@ -1177,7 +1177,6 @@ APP_NAVIGATION = (
              "file": "pages/01_strategy_tactics.py"},
             {"id": "portfolio", "title": "포트폴리오", "icon": "💼",
              "file": "pages/01_portfolio.py"},
-            {"id": "ask", "title": "AI 상담", "icon": "💬", "file": "pages/09_ask.py"},
         ),
     },
     {
@@ -1196,8 +1195,6 @@ APP_NAVIGATION = (
         "pages": (
             {"id": "history", "title": "시장·전략 이력", "icon": "📈",
              "file": "pages/03_history.py"},
-            {"id": "ai_analysis", "title": "AI 정밀 분석", "icon": "🔬",
-             "file": "pages/07_ai_analysis.py"},
             {"id": "performance", "title": "성과·벤치마크", "icon": "📊",
              "file": "pages/05_performance.py"},
         ),

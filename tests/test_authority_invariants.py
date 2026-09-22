@@ -1,20 +1,16 @@
 # ══════════════════════════════════════════════════════════════════════
 # tests/test_authority_invariants.py — 권위 데이터 모델 핵심 불변식 (v2026.06.19)
 #
-# 코드리뷰 4건(전량매도 계약단절 / dirty 뒤 BUY·SELL 누출 / FIFO 오류 무시 /
-# AI None 크래시)을 못박는다. ①② 는 Phase A 권위 불변식(목표비중 위장 금지 +
+# 코드리뷰 3건(전량매도 계약단절 / dirty 뒤 BUY·SELL 누출 / FIFO 오류 무시)을
+# 못박는다. ①② 는 Phase A 권위 불변식(목표비중 위장 금지 +
 # dirty 시 실행 보류)을 깨던 회귀.
 # ══════════════════════════════════════════════════════════════════════
 
-import os
-import re
 from datetime import date
 
 import database as db
 from analyzers import regime
 from analyzers.portfolio_state import auto_snapshot_portfolio_state
-
-_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
 def _add_trade(temp_db, d, ticker, action, qty, price):
@@ -116,13 +112,3 @@ def test_fatal_validation_records_partial(temp_db):
         row = c.execute("SELECT status, published_at FROM portfolio_snapshot_meta "
                         "WHERE date=?", (today,)).fetchone()
     assert row is not None and row[0] == "partial" and row[1] is None
-
-
-# ── ④ AI 컨텍스트 None 가드(qqq_mdd / 4분면 inflation) 소스 못박기 ──────────
-def test_09_ask_none_guards_present():
-    with open(os.path.join(_ROOT, "pages/09_ask.py"), encoding="utf-8") as f:
-        src = f.read()
-    # qqq_mdd: 키 존재+None 시 None*100 크래시 방지(or 0)
-    assert re.search(r'r\.get\(["\']qqq_mdd["\']\)\s*or\s*0', src), "qqq_mdd None 가드 누락"
-    # 4분면: growth 만이 아니라 inflation 도 None 아님 확인
-    assert 'q.get("inflation") is not None' in src, "4분면 inflation None 가드 누락"

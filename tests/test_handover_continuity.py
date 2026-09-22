@@ -53,7 +53,7 @@ def test_legacy_manifest_seals_exact_git_identity():
     assert "비정본" in manifest
 
 
-def test_developer_context_tracks_the_current_eleven_page_navigation():
+def test_developer_context_tracks_the_current_nine_page_navigation():
     context = _read("CLAUDE.md")
     titles = [
         page["title"]
@@ -61,7 +61,7 @@ def test_developer_context_tracks_the_current_eleven_page_navigation():
         for page in group["pages"]
     ]
 
-    assert len(titles) == 11
+    assert len(titles) == 9
     page_section = context.split("## 페이지 구조 (사이드바 순서)", 1)[1].split(
         "\n## ", 1)[0]
     listed_titles = [

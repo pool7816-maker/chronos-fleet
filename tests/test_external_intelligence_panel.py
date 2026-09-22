@@ -118,11 +118,9 @@ def test_taxonomy_shared_and_legacy_alias_preserved():
     assert source_label("기타") == source_label("OTHER")
     assert source_label("old-source") == "old-source"
     root = Path(__file__).resolve().parents[1]
-    for relative in ("pages/07_ai_analysis.py", "ui/external_intelligence_panel.py"):
+    for relative in ("ui/external_intelligence_panel.py",):
         source = (root / relative).read_text(encoding="utf-8")
         assert "REPORT_SOURCES" in source and "REPORT_TYPES" in source
-    analysis = (root / "pages/07_ai_analysis.py").read_text(encoding="utf-8")
-    assert "SELECT * FROM external_intelligence" not in analysis
     assert '"📚 외부 자료 보관"' in (root / "pages/08_review_journal.py").read_text(encoding="utf-8")
 
 

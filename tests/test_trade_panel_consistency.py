@@ -24,10 +24,7 @@ def test_04_uses_canonical_portfolio_page_without_dead_tax_tab():
     assert "is_tab5" not in src
     assert "평단으로 임시 평가" not in src
     assert "TAX_DEDUCTION" not in src
-    analysis = _read("pages/07_ai_analysis.py")
     assert "render_tax_review_panel()" in src
-    assert "render_tax_review(" not in analysis
-    assert 'render_page_link("pages/04_trades.py"' in analysis
 
 
 # ── ② over_sell 경고가 승인 존중 ────────────────────────────────

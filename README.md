@@ -16,6 +16,10 @@ streamlit run app.py
 
 브라우저가 안 열리면 터미널에 표시되는 `http://localhost:8501` 접속.
 
+본체는 시장 모니터링·거래/현금·세금·계산기·일지 보관을 담당한다.
+AI 상담·정밀분석·회고 해석은 별도 `D:\chronos-advisor` 프로젝트에서 요청한다.
+Phase 106에서 본체 AI 메뉴/생성 호출을 제거했으며 기존 저장 기록은 유지한다.
+
 ---
 
 ## 2. 노트북 vs 데스크탑 (경로 차이)
@@ -52,7 +56,7 @@ venv\Scripts\python.exe -X utf8 health_check.py
 | Repo / DB path | 현재 레포·DB 위치 |
 | DB 해상 mode/source/candidate | shared 1개인지, 모호하거나 미연결인지 |
 | 지정 기록자 / 수집 lease | 현재 PC 쓰기 권한과 중복 수집 여부 |
-| secrets / API 키 | FRED(수집 필수) / ANTHROPIC / GEMINI |
+| secrets / API 키 | FRED(수집 필수), 본체 AI 키 불필요 |
 | DB 스키마 | migration 버전/checksum과 필수 테이블·컬럼 |
 | 수집 실행 / lineage | 최근 run 상태·누락 키·원천 관측일·비정상 단계 |
 | 최근 수집일(VIX) | 며칠 전 데이터인지 |
@@ -65,13 +69,12 @@ venv\Scripts\python.exe -X utf8 health_check.py
 
 ```json
 {
-  "FRED_API_KEY": "...",
-  "ANTHROPIC_API_KEY": "...",
-  "GEMINI_API_KEY": "..."
+  "FRED_API_KEY": "..."
 }
 ```
 
-- `FRED_API_KEY` 없으면 매일 수집 불가. `ANTHROPIC/GEMINI` 는 해당 AI 만 비활성(앱은 동작).
+- `FRED_API_KEY` 없으면 매일 수집 불가. 별도 어드바이저는 클라이언트의 연결을 사용한다.
+  기존 AI 키가 저장되어 있어도 본체 화면에서 사용하지 않으며 임의로 삭제하지 않는다.
 
 ---
 
@@ -141,7 +144,7 @@ venv\Scripts\python.exe -X utf8 -m pytest -m "not live_api" -q
 venv\Scripts\python.exe -X utf8 -m pytest -q
 ```
 
-- AI 모델 ID 변경은 **`ai_models.py` 한 곳만** 수정.
+- 별도 어드바이저의 모델은 클라이언트에서 선택한다. `ai_models.py`는 구 공급자 점검 호환용이다.
 - 일지 토큰/비용 측정: `python -X utf8 measure_reviews.py [--rate <단가>]`
 
 ### 8.1 Codex·Claude 구독 앱에서 Chronos 조회
@@ -159,18 +162,21 @@ venv\Scripts\python.exe -X utf8 check_chronos_mcp_scope.py
 ```
 
 도구는 컨텍스트·현재 상태·전략 권위·전체 패킷·17개 전술·단일 주문·월 적립·
-짝매도·M1 전환·딥바이·근거 조회 11개다. DB 연결은 서버 프로세스에서
+짝매도·M1 전환·딥바이·근거 조회 11개에 자료 목록/본문·투자환경 조회 3개를 더한
+총 14개다. DB 연결은 서버 프로세스에서
 `query_only`로 강제하며 수집·migration·실제 주문 기능은 없다. 연결 예시와 장애
 복구는 `docs/PHASE47_READONLY_MCP.md`를 본다.
 
-### 8.2 ASK에서 ChatGPT/Codex 월정액 사용
+### 8.2 별도 어드바이저와 구 공급자 점검 도구
 
-AI 상담의 기본 연결 경로는 로컬 Codex의 저장된 ChatGPT 로그인이다. 질문마다 최신
-DecisionPacket을 만들고 빈 임시 폴더의 read-only·ephemeral 세션에 전송하므로 다른
-Codex 작업이나 일반 채팅 문맥이 섞이지 않는다. Codex가 API key로 로그인된 상태는
-월정액 READY로 인정하지 않는다. 기존 OpenAI·Anthropic·Gemini API는 별도 과금
-경로이며 화면에서 해당 경로와 요청별 동의를 직접 선택했을 때만 호출된다. 어느
-경로도 실패 시 다른 공급자로 자동 전환하지 않는다.
+현재 상담은 `D:\chronos-advisor`에서 진행하며 본체의 AI 메뉴·공급자 선택은 제거됐다.
+투자환경·방법론·거래·필요한 최신 일지를 읽기 전용 도구로 참조한다.
+설정·원본 폴더를 이번 UI 분리 때문에 옮길 필요는 없다. 코드 적용 후에는
+MCP를 재연결하고 새 상담을 시작한다.
+
+아래 CLI는 구 ASK 공급자 어댑터를 점검하기 위해 보존한 개발 도구다.
+네이티브 상담의 필수 실행 절차가 아니며 `--live`는 실제 자료를 외부 모델에 보내므로
+전송 범위와 사용자 승인을 먼저 확인해야 한다. 자동 실행하지 않는다.
 
 ```bat
 :: 설치·ChatGPT 로그인 상태만 확인
@@ -207,7 +213,7 @@ venv\Scripts\python.exe -X utf8 handover_sync.py --check
 ## 9. 문제 발생 체크리스트
 
 1. **앱이 안 켜짐** → `health_check.py` 실행 → FAIL 항목 확인.
-2. **AI 분석 비활성** → secrets.json 의 ANTHROPIC/GEMINI 키 확인.
+2. **AI 상담 연결 불가** → 별도 어드바이저의 MCP 연결·설치 격리 점검. 본체 AI 키 추가로 해결하지 않음.
 3. **데이터가 오래됨** → `run_collect.bat` 수동 실행 → `logs\collect_log.txt` 확인.
 4. **`database is locked` / 중복 수집 거부** → 활성 수집과 lease를 확인하고
    끝날 때까지 대기한다. lease 행을 직접 삭제하지 않는다.
@@ -254,7 +260,7 @@ venv\Scripts\python.exe -X utf8 handover_sync.py --check
 
 ## 11. 주요 구조
 
-- `app.py` — 진입점 / 현재 전황·전략·포트폴리오·AI·운영·연구 페이지 라우팅
+- `app.py` — 진입점 / 현재 전황·전략·포트폴리오·운영·연구 9개 페이지 라우팅
 - `analyzers/operations_console.py` — 실제 생산과 장기 목적지를 합성한 읽기 모델
 - `analyzers/tactic_registry.py` — 17개 전술 설명 단일 레지스트리
 - `analyzers/policy_adapter.py` / `strategy_transition.py` — adaptive 정책·전환 계획
@@ -265,7 +271,7 @@ venv\Scripts\python.exe -X utf8 handover_sync.py --check
 - `indicator_meta` — 지표별 출처·관측일·파생 입력 lineage
 - `collection_run` / `collection_stage` — 수집 실행·단계 3상태 원장
 - `config.py` — 임계값·운영 상수
-- `ai_models.py` — AI 모델 레지스트리 / `collect_all.py` — 일일 수집
+- `ai_models.py` — 구 공급자 점검 호환용 모델 레지스트리 / `collect_all.py` — 일일 수집
 - `docs/HISTORY_INDEX.md` — 초기 기반~Phase 44의 채택·기각·철회와 근거 문서 색인
 - `docs/archive/HANDOVER_LEGACY_MANIFEST_v2026.07.19.md` — 구 인수인계서 원문 복구 봉인
 - `docs/INVESTMENT_METHODOLOGY_ADAPTIVE_GROWTH_V2.md` — 목표·자료·신호·밴드·전략·전술·행동·검증·과최적화 감사를 한 파일에 담은 독립 투자 운용 헌장

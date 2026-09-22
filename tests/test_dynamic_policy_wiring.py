@@ -103,10 +103,6 @@ def test_new_market_state_requires_explicit_execution_semantics():
 def test_active_consumers_do_not_duplicate_current_registry_values():
     forbidden_by_file = {
         "advisor/native_context.py": ('"gpt-5.6-sol"',),
-        "pages/07_ai_analysis.py": (
-            'model: str = "claude-opus-5"',
-            'for ticker in ["QLD", "RSSB"',
-        ),
         "pages/05_performance.py": ('options=["SPY", "QQQ", "NTSX", "RPAR"]',),
         "pages/06_backtest.py": ('DEFAULT_WEIGHTS = {', '"SPY 100%"'),
         "collect_indicators.py": (
