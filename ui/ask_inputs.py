@@ -1,14 +1,11 @@
-"""A small confirmation form, before any context fetch or provider request."""
+"""Structured fields shared by the retained non-AI strategy calculator."""
 from __future__ import annotations
 
-from uuid import uuid4
 import streamlit as st
 
 from advisor.ask_inputs import (
-    CASH_CHOICES, CONFIRMATION_KINDS, SCENARIO_CHOICES, SCENARIO_FIELDS,
-    confirm_calculator_inputs, question_hash,
+    CASH_CHOICES, SCENARIO_CHOICES, SCENARIO_FIELDS, question_hash,
 )
-from analyzers.trade_session import resolve_trade_session
 
 
 def render_calculator_fields(intent: dict, question: str, *, prefix: str) -> dict:
@@ -37,38 +34,3 @@ def render_calculator_fields(intent: dict, question: str, *, prefix: str) -> dic
             format_func=CASH_CHOICES.__getitem__, key=f"{prefix}_cash")
         st.caption("현금 금액은 원장에서 읽습니다. 여기서 잔액을 다시 입력하지 않습니다.")
     return values
-
-
-def render_ask_turn_input(question: str | None, *, previous: dict | None = None):
-    """Return a turn only after confirmation; reruns never re-submit it."""
-    pending_key = "ask_pending_calculator_input"
-    if question:
-        intent, session = resolve_trade_session(question, previous=previous)
-        st.session_state.pop(pending_key, None)
-        if intent.get("kind") not in CONFIRMATION_KINDS:
-            return question, intent, session
-        st.session_state[pending_key] = {
-            "question": question, "intent": intent, "session": session,
-            "widget_key": f"ask_confirm_{uuid4().hex}",
-        }
-    pending = st.session_state.get(pending_key)
-    if not pending:
-        return None, {}, None
-    intent = pending["intent"]
-    prefix = pending["widget_key"]
-    st.info("계산에 쓸 입력만 확인해 주세요. 거래 기록·잔액·실제 주문은 바뀌지 않습니다.")
-    st.write(pending["question"])
-    with st.form(prefix):
-        values = render_calculator_fields(intent, pending["question"], prefix=prefix)
-        submitted = st.form_submit_button("입력 확인 후 검토안 계산", type="primary")
-        cancelled = st.form_submit_button("취소")
-    if cancelled:
-        st.session_state.pop(pending_key, None)
-        st.caption("계산을 취소했습니다. 새 질문을 입력해 주세요.")
-        return None, {}, None
-    if not submitted:
-        return None, {}, None
-    confirmed = confirm_calculator_inputs(intent, pending["question"], values)
-    session = {**pending["session"], "last_intent": confirmed}
-    st.session_state.pop(pending_key, None)
-    return pending["question"], confirmed, session

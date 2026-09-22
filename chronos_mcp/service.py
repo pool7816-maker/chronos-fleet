@@ -363,6 +363,10 @@ class ChronosToolService:
         self._data_version_reader = data_version_reader
         if self._data_version_reader is None and isinstance(self._packet_loader, LivePacketLoader):
             self._data_version_reader = database_stamp
+        self._data_check_kind = (
+            "DB_AND_WAL_FILE_VERSION" if self._data_version_reader is database_stamp
+            else "CUSTOM_SOURCE_VERSION" if self._data_version_reader is not None
+            else "NOT_CONFIGURED")
 
     def _load(
         self,
@@ -480,7 +484,7 @@ class ChronosToolService:
                 'decision_session': self._session_binding(session, session.root_packet),
                 'continued_frozen_session': bool(session_id),
                 'source_check': {'data_version_checked': session.data_version is not None,
-                    'data_check_kind': 'DB_AND_WAL_FILE_VERSION' if session.data_version else 'NOT_CONFIGURED',
+                    'data_check_kind': self._data_check_kind if session.data_version is not None else 'NOT_CONFIGURED',
                     'methodology_checked': True, 'profile_checked': session.profile_bound_at_packet_build,
                     'journal_reselection_attempted': True,
                     'journals_reselected_and_read': bool(reference.get('sources')), 'cloud_latest_verified': False,
