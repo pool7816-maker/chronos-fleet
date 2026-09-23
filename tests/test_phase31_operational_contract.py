@@ -118,13 +118,16 @@ def test_operator_docs_pin_phase31_contract():
     assert "## 18. 구 인수인계서 전수 감사 처분" in handover
 
 
-def test_ci_keeps_linux_full_suite_and_windows_313_smoke():
+def test_ci_keeps_linux_full_suite_and_windows_314_installation_smoke():
     workflow = _read(".github/workflows/tests.yml")
     assert "runs-on: ubuntu-latest" in workflow
     assert 'python-version: "3.12"' in workflow
     assert 'pytest -m "not live_api" -q' in workflow
     assert "runs-on: windows-latest" in workflow
-    assert 'python-version: "3.13"' in workflow
+    assert 'python-version: "3.14"' in workflow
+    assert "pip install -r requirements-windows.txt" in workflow
+    assert "test_installation.py" in workflow
+    assert "test_windows_installation.py" in workflow
     assert "test_db_resolution.py" in workflow
     assert "test_schema_migrations.py" in workflow
     assert "test_collect_lease.py" in workflow

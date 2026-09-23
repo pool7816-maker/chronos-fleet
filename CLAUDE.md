@@ -13,6 +13,17 @@
 - py_compile 검증: `D:/chronos-fleet/venv/Scripts/python.exe -X utf8 -m py_compile <file>`
 - 매일 자동 수집: Windows 작업 스케줄러 `ChronosFleet_Collect` (09:00 + 15:00 KST + AtLogOn + StartWhenAvailable)
 
+## Phase 108 개인 주 PC 이전
+
+- GitHub 저장소 하나에서 `SETUP_CHRONOS.cmd`로 본체/어드바이저를 함께 준비한다.
+- `chronos.local.json`은 Git 제외 PC 경로/기록자 설정이다. DB/수집/연구/일지 소비자가
+  함께 읽으며 기존 환경변수 충돌은 차단한다. 설정 없는 기존 환경은 종전 계약 유지.
+- 새 설치는 구 PC 중지·백업·Drive 동기화의 명시 확인 후 해당 호스트를 PRIMARY로 설정한다.
+  MCP는 항상 읽기 전용이다. 자동 수집 등록도 별도 명시 선택이며 설치 중 수집/AI/migration은 없다.
+- 안내 `docs/MAIN_PC_MIGRATION.md`, 검증 `docs/PHASE108_MAIN_PC_INSTALLATION.md`.
+- Phase 106~107 배포와 9월 22일 실제 같은 세션 본문 재수신 검증은 완료했다.
+  아래 역사 항목의 배포 대기/세션 재사용 미달은 당시 기록이며 현재 필수 잔여 작업이 아니다.
+
 ## Phase 31 운영 권위 계약 ⭐
 
 - 공용 DB 후보가 없거나 둘 이상이면 fail-closed. **로컬 자동 폴백 금지**.

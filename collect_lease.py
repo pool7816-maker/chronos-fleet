@@ -58,11 +58,18 @@ def _iso(value: datetime) -> str:
 
 
 def expected_writer_host() -> str:
-    return os.environ.get("CHRONOS_WRITER_HOST", DEFAULT_WRITER_HOST).strip()
+    from host_config import configured
+    return configured("writer_host", "CHRONOS_WRITER_HOST", DEFAULT_WRITER_HOST)
 
 
 def is_primary_writer(hostname: str | None = None) -> bool:
     """DB 연결이나 쓰기 없이 현재 호스트의 writer 자격만 확인한다."""
+    from host_config import load
+    settings = load()
+    if settings and settings["host_role"] != "PRIMARY":
+        return False
+    if os.environ.get("CHRONOS_FORCE_READ_ONLY", "").strip().lower() in {"1", "true", "yes", "on"}:
+        return False
     actual = hostname or socket.gethostname()
     expected = expected_writer_host()
     return bool(expected) and actual.casefold() == expected.casefold()

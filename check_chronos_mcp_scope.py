@@ -19,8 +19,6 @@ def check_scope(project_dir: Path, user_config: Path) -> dict:
     project_config = project_dir / ".codex" / "config.toml"
     agents = project_dir / "AGENTS.md"
     readme = project_dir / "README.md"
-    if not user_config.is_file():
-        raise RuntimeError(f"user config not found: {user_config}")
     if not project_config.is_file():
         raise RuntimeError(f"project config not found: {project_config}")
     if not agents.is_file():
@@ -28,23 +26,32 @@ def check_scope(project_dir: Path, user_config: Path) -> dict:
     if not readme.is_file():
         raise RuntimeError(f"project README.md not found: {readme}")
 
-    user_servers = (_toml(user_config).get("mcp_servers") or {})
+    user_servers = ((_toml(user_config) if user_config.is_file() else {}).get("mcp_servers") or {})
     project_servers = (_toml(project_config).get("mcp_servers") or {})
     chronos = dict(project_servers.get("chronos") or {})
     enabled_tools = set(chronos.get("enabled_tools") or [])
     instructions = agents.read_text(encoding="utf-8")
     readme_text = readme.read_text(encoding="utf-8")
     environment = dict(chronos.get("env") or {})
+    source_root = Path(__file__).resolve().parent
+    expected_instructions = (source_root / "config/chronos-advisor/AGENTS.md").read_text(encoding="utf-8")
+    installed_root = Path(chronos.get("cwd") or source_root)
+    from host_config import load
+    installation = load(installed_root)
+    if installation:
+        from setup_chronos import render_advisor
+        expected_instructions = render_advisor(installed_root, installation)["AGENTS.md"].decode("utf-8")
+    boundary_paths = ((str(project_dir), str(installed_root), "Google Drive 전체") if installation else
+                      (r"D:\chronos-advisor", r"D:\chronos-fleet", r"D:\chronos-fleet-worktrees", "Google Drive 전체"))
 
     checks = {
         "global_chronos_absent": "chronos" not in user_servers,
         "project_chronos_enabled": chronos.get("enabled") is True,
         "project_chronos_required": chronos.get("required") is True,
         "tools_exact": enabled_tools == EXPECTED_TOOLS,
-        "research_root_explicit": bool(environment.get("CHRONOS_RESEARCH_ROOT")),
-        "instructions_match_source": instructions.replace("\r\n", "\n") == (
-            Path(__file__).resolve().parent / "config" / "chronos-advisor" / "AGENTS.md"
-        ).read_text(encoding="utf-8").replace("\r\n", "\n"),
+        "research_root_explicit": bool(environment.get("CHRONOS_RESEARCH_ROOT") or
+                                        (installation or {}).get("research_root")),
+        "instructions_match_source": instructions.replace("\r\n", "\n") == expected_instructions.replace("\r\n", "\n"),
         "dedicated_scope_mode": (
             environment.get("CHRONOS_SCOPE_MODE") == "dedicated_project"
         ),
@@ -59,12 +66,7 @@ def check_scope(project_dir: Path, user_config: Path) -> dict:
             and "가장 먼저" in instructions
         ),
         "source_boundary_contract": all(
-            name in readme_text for name in (
-                "D:\\chronos-advisor",
-                "D:\\chronos-fleet",
-                "D:\\chronos-fleet-worktrees",
-                "Google Drive 전체",
-            )
+            name in readme_text for name in boundary_paths
         ),
     }
     return {

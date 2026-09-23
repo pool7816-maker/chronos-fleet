@@ -30,6 +30,26 @@ async def _schema_check() -> dict:
     return {"mode": "schema", "ok": True, "tools": names}
 
 
+async def _connection_check() -> dict:
+    """Installation handshake only: no financial tool call or model transmission."""
+    params = StdioServerParameters(
+        command=sys.executable,
+        args=["-X", "utf8", str(ROOT / "chronos_mcp_server.py")],
+        cwd=str(ROOT), env={**os.environ, "CHRONOS_FORCE_READ_ONLY": "1"},
+    )
+    async with stdio_client(params) as streams:
+        async with ClientSession(*streams) as session:
+            await session.initialize()
+            result = await session.list_tools()
+            names = [tool.name for tool in result.tools]
+            if names != EXPECTED_TOOLS or not all(
+                tool.annotations and tool.annotations.read_only_hint for tool in result.tools
+            ):
+                raise RuntimeError("Installation MCP tool contract mismatch")
+    return {"mode": "connection-only", "ok": True, "tools": names,
+            "financial_tools_called": False, "client_trust_verified": False}
+
+
 async def _research_probes(session, common: dict) -> list[dict]:
     """Opt-in file reads; print coverage and hashes only, never source bodies."""
     summaries = []
@@ -320,6 +340,8 @@ async def _stdio_check(*, research: bool = False, records: bool = False) -> dict
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--connection-only", action="store_true",
+                        help="설치용 실제 stdio 연결/도구 목록 확인; 투자자료/AI 호출 없음")
     parser.add_argument(
         "--live",
         action="store_true",
@@ -332,7 +354,10 @@ def main() -> None:
     args = parser.parse_args()
     if (args.research or args.records) and not args.live:
         parser.error("--research/--records requires --live")
-    result = asyncio.run(_stdio_check(research=args.research, records=args.records) if args.live else _schema_check())
+    if args.connection_only and (args.live or args.research or args.records):
+        parser.error("--connection-only cannot be combined with live probes")
+    result = asyncio.run(_connection_check() if args.connection_only else
+                         _stdio_check(research=args.research, records=args.records) if args.live else _schema_check())
     print(json.dumps(result, ensure_ascii=False, indent=2))
 
 

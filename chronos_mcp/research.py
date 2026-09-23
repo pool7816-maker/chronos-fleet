@@ -242,7 +242,8 @@ class ResearchCatalog:
 
     def root(self) -> Path:
         # Deployment configuration only, never an MCP argument or document field.
-        configured = self._root or os.environ.get("CHRONOS_RESEARCH_ROOT", "")
+        from host_config import configured as host_setting
+        configured = self._root or host_setting("research_root", "CHRONOS_RESEARCH_ROOT")
         if not configured:
             raise ResearchUnavailable("RESEARCH_ROOT_NOT_CONFIGURED")
         root = Path(configured)

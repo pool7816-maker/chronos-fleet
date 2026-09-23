@@ -90,7 +90,10 @@ def resolve_database_target(
     """쓰기 가능한 단일 DB 대상을 결정한다. 파일 생성이나 연결은 하지 않는다."""
     allow_local = _env_truthy("CHRONOS_ALLOW_LOCAL_DB") \
         if allow_local is None else allow_local
-    env_path = os.environ.get("CHRONOS_DB_PATH", "").strip()
+    from host_config import configured, load, HostConfigurationError
+    env_path = configured("db_path", "CHRONOS_DB_PATH")
+    if explicit_path and load() and os.path.normcase(_normal_path(explicit_path)) != os.path.normcase(_normal_path(env_path)):
+        raise HostConfigurationError("Explicit DB conflicts with installed DB")
     selected = explicit_path or env_path
 
     if selected:
@@ -190,6 +193,10 @@ def validate_kst_iso_date(value, *, field_name: str = "date") -> str:
 def require_database_target(*, write: bool = False) -> DatabaseTarget:
     """현재 DB 대상을 검증한다. write 인자는 31-B writer 정책 확장 지점이다."""
     del write  # Phase 31-B에서 지정 writer 검증에 사용
+    from host_config import load
+    if load():
+        # Installed paths are rechecked, never bypassed by the legacy import-time alias.
+        return resolve_database_target()
     if DB_PATH is None:
         return resolve_database_target()
 

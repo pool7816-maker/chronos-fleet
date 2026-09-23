@@ -1,12 +1,32 @@
 # 크로노스 함대 (chronos-fleet)
 
 Python/Streamlit 기반 투자 포트폴리오 관리 시스템.
-이 문서는 **새 PC에서 10분 내 복구**를 목표로 한다.
-(Phase 31 단일 DB 권위 + Phase 32 데이터 lineage 기준)
+개인 1인용 프로젝트다. **주 PC를 교체할 때 이 저장소 하나로 본체와 어드바이저를 함께 설치**한다.
+DB·투자자료·키는 기존 Google Drive에서 연결하며 GitHub에 올리지 않는다.
 
 ---
 
 ## 1. 빠른 시작
+
+### 새 주 PC로 이전
+
+1. 기존 PC의 앱·수집을 끝내고 `ChronosFleet_Collect` 예약 작업을 중지한다.
+   `backup_db.py`로 DB 백업을 확보하고 Google Drive 업로드 완료를 확인한다.
+2. 새 Windows PC에 Git/GitHub Desktop, **Python 3.14 x64(검증 기준 3.14.3)**,
+   Google Drive 데스크톱, Codex를 설치하고 본인 계정으로 로그인한다.
+   Python 설치 시 Python launcher(`py`)도 설치한다.
+3. 이 저장소를 로컬 폴더에 복제하고 Drive의 DB·`secrets.json`·시장 상황 분석 폴더를 동기화한다.
+4. **`SETUP_CHRONOS.cmd`를 더블클릭**한다. 경로와 주 PC 이전 확인 후 패키지 설치·
+   본체/상담 연결·검사를 진행한다. 마지막에 자동 수집을 선택하면 09시·15시·로그온 예약을 등록한다.
+5. 본체는 **`START_CHRONOS.cmd`**, 상담은 옆에 생성된 **`chronos-advisor` 폴더를 Codex에서 열기**.
+   상담 프로젝트 신뢰/MCP 연결을 한 번 확인한다. AI 모델/API 키를 별도로 지정할 필요는 없다.
+
+설치기는 현재 PC 이름을 주 기록자로 저장하므로 소스 코드의 옛 PC 이름을 수정할 필요가 없다.
+새 DB·전략을 만들거나 거래원장을 초기화하지 않는다. 로그인·Drive 최신성·FRED 인증·
+실제 신규 PC 스케줄러 동작은 파일 설치만으로 보증하지 않는다.
+자세한 이전/실패 복구: [주 PC 이전 안내](docs/MAIN_PC_MIGRATION.md).
+
+### 이미 설치된 PC
 
 ```bat
 cd <레포 경로>            :: 데스크탑 D:\chronos-fleet  /  노트북 C:\chronos-fleet
@@ -32,7 +52,8 @@ Phase 106에서 본체 AI 메뉴/생성 호출을 제거했으며 기존 저장 
 - **`run_collect.bat` 는 자기 위치 기준(`%~dp0`)으로 동작** → C/D 어디서 실행해도 됨. 경로 하드코딩 없음.
 - 운영 DB는 위 공용 원장 하나뿐이다. G/H/I 드라이브에서 정확히 하나를 찾지
   못하면 **fail-closed로 중단**하며, 로컬 자동 폴백은 하지 않는다.
-- 기본 기록자(primary writer)는 `DESKTOP-M39QKF4`다. 다른 PC의 공용 DB
+- 통합 설치 후 경로·기록자는 Git 제외 `chronos.local.json` 하나에서 읽는다.
+  기존 설치 설정이 없는 환경의 기본 기록자(primary writer)는 `DESKTOP-M39QKF4`다. 다른 PC의 공용 DB
   연결은 SQLite `query_only`로 강제되어 조회만 가능하다.
 - 계획된 기록자 교체 때만 `CHRONOS_WRITER_HOST`를 새 PC의 호스트명으로
   명시하고 `health_check.py`에서 일치를 확인한다. 양쪽에 동시에 같은 값을

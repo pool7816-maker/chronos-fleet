@@ -55,6 +55,10 @@ def _find_market_review_root() -> Optional[str]:
     Returns:
         절대 경로 str 또는 None (미연결).
     """
+    from host_config import configured
+    installed = configured("research_root", "CHRONOS_RESEARCH_ROOT")
+    if installed:
+        return installed if os.path.isdir(installed) else None
     candidates = [
         # Windows — Google Drive 기본
         r"G:\내 드라이브\시장 상황 분석",
