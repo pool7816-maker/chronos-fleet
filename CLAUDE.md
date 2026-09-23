@@ -3,6 +3,7 @@
 ## 프로젝트 개요
 - Python/Streamlit 1.55 기반 투자 포트폴리오 관리 시스템
 - 구현 상태·운용 인수인계: 저장소 `chronos_handover_v2026.08.02.md`
+- 새 개발 채팅 붙여넣기 시작문: `docs/START_NEW_CHAT.md` (전체 인수인계 2026-09-23 전면 재작성)
 - 신전략 투자 논리·전략·전술 상세 정본:
   `docs/INVESTMENT_METHODOLOGY_ADAPTIVE_GROWTH_V2.md`
 - DB (공용): `G:\내 드라이브\chronos-fleet-db\chronos.db`
@@ -511,7 +512,8 @@ docs(v2026.08.02): 인수인계 연속성 색인과 복구 봉인 추가
 - `analyzers/portfolio_state.py`와 포지션 원장·세금 모듈 — 보유·현금·성과 입력,
   명시적 거래 뒤 네트워크 없는 즉시 권위 재발행
 - `analyzers/performance.py` / `analyzers/snapshot_engine.py` — 장기 원장·최근 스냅샷 성과
-- `ai_models.py` / `ai_context.py` / ASK 안전·계획 모듈 — 모델·컨텍스트·실행 게이트
+- `analyzers/ai_context.py` / `advisor/` / `chronos_mcp/` — 공통 컨텍스트·계산·읽기 전용 상담
+- `ai_models.py` / `advisor/providers/` — 기존 공급자 진단·회귀 호환, 활성 본체 AI 화면 아님
 - `database.py` / `schema_migrations.py` / `migrate_db.py` — 공용 DB 권위와 명시 migration
 - `collect_all.py` / `collectors/` / `collect_lease.py` — 수집·lineage·단일 기록자
 - `health_check.py` / `backup_db.py` / `handover_sync.py` — 점검·복구·3자 동기화

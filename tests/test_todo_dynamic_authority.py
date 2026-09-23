@@ -18,7 +18,8 @@ def test_todo_does_not_freeze_actionable_cash_or_transition_amounts():
     assert "문서에 복사된 과거 수치로 주문하지" in TODO
 
 
-def test_todo_records_native_codex_and_explicit_api_consent():
-    assert "Codex 비대화형 세션에 전송" in TODO
+def test_todo_records_native_readonly_scope_and_explicit_api_consent():
+    assert "별도 어드바이저 읽기 전용 MCP 14개" in TODO
+    assert "기본 운영 TODO가 아니다" in TODO
     assert "별도 과금 동의가 있을 때만 호출" in TODO
     assert "silent fallback 금지" in TODO

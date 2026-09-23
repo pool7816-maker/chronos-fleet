@@ -37,8 +37,10 @@ def test_shared_prompt_reads_policy_versions_and_enforces_packet_authority():
 def test_handover_matches_current_v2_source_and_completed_inputs():
     handover = _read("chronos_handover_v2026.08.02.md")
     assert ADAPTIVE_GROWTH_POLICY["source_sha256"] in handover
-    assert "| GDE | 10% | 7~14% | 영구 코어 목표 8% |" in handover
-    assert "| AVUV | 10% | 7~14% | 영구 코어 목표 8% |" in handover
+    assert "GDE·AVUV의 v2 코어 목표는 각각 8%" in handover
+    assert ADAPTIVE_GROWTH_POLICY["permanent_core"]["GDE"]["target"] == 0.08
+    assert ADAPTIVE_GROWTH_POLICY["permanent_core"]["AVUV"]["target"] == 0.08
+    assert "구전략의 목표·밴드는 현재 값이 아니다" in handover
     assert "사용자 위험헌법 의미 확정·저장 완료" in handover
     assert "사용자 위험헌법 의미 확정·저장 대기" not in handover
 

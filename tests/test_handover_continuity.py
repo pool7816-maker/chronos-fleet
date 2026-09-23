@@ -1,8 +1,10 @@
 """Current handover must stay compact without losing historical continuity."""
 
 from pathlib import Path
+import re
 
 from config import APP_NAVIGATION
+from chronos_mcp.catalog import TOOL_NAMES
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -139,36 +141,56 @@ def test_entry_documents_match_current_mcp_authority_and_schema():
 
 def test_handover_lists_the_exact_readonly_advisor_tools():
     handover = _read(HANDOVER_NAME)
-    tools = (
-        "chronos_get_advisor_context",
-        "chronos_get_current_status",
-        "chronos_get_strategy_authority",
-        "chronos_get_decision_packet",
-        "chronos_get_tactics",
-        "chronos_plan_order",
-        "chronos_plan_contribution",
-        "chronos_plan_paired_rebalance",
-        "chronos_plan_m1_transition",
-        "chronos_plan_deep_buy_scenario",
-        "chronos_explain_evidence",
-    )
 
-    for tool in tools:
+    for tool in TOOL_NAMES:
         assert f"`{tool}`" in handover
-    assert "읽기 전용 도구 11개" in handover
+    listed = set(re.findall(r"`(chronos_(?:get|plan|explain|query|read)_\w+)`", handover))
+    assert listed == set(TOOL_NAMES)
+    assert f"읽기 전용 도구 {len(TOOL_NAMES)}개" in handover
+    assert "읽기 전용 도구 11개" not in handover
     assert "SESSION_BOOTSTRAP" in handover
     assert "TRANSPORT_COMPACT" in handover
 
 
 def test_handover_links_every_current_phase_reference():
     handover = _read(HANDOVER_NAME)
+    history = _read("docs/HISTORY_INDEX.md")
+    assert "docs/HISTORY_INDEX.md" in handover
 
     for phase in range(62, 77):
         matches = list(ROOT.glob(f"docs/PHASE{phase}_*.md"))
         if not matches:
             continue
         for path in matches:
-            assert f"docs/{path.name}" in handover, path.name
+            assert f"docs/{path.name}" in handover + history, path.name
+
+
+def test_handover_reference_files_exist_and_all_current_pages_are_mapped():
+    handover = _read(HANDOVER_NAME)
+    paths = re.findall(r"`((?:docs|analyzers|advisor|chronos_mcp|pages|config)/[^`]+\.(?:md|py|toml))`", handover)
+    assert len(set(paths)) >= 50
+    for path in paths:
+        assert (ROOT / path).is_file(), path
+    for group in APP_NAVIGATION:
+        for page in group["pages"]:
+            assert page["title"] in handover
+            assert page["file"] in handover
+
+
+def test_new_chat_entry_preserves_scope_and_current_limitations():
+    start = _read("docs/START_NEW_CHAT.md")
+    handover = _read(HANDOVER_NAME)
+    todo = _read("docs/TODO_NEXT.md")
+    for name in ("AGENTS.md", "CLAUDE.md", HANDOVER_NAME, "docs/TODO_NEXT.md"):
+        assert name in start
+    for token in ("지금은 파악 단계", "실행 승인", "같은 시험을 반복하지 마"):
+        assert token in start
+    for token in ("chronos.local.json", "DB_AND_WAL_FILE_VERSION", "LOCAL_MIRROR",
+                  "주간 1·월간 1·분기 1", "100,000자", "SHA256_FILE_BYTES",
+                  "원시 호출 로그", "실제 다른 물리 PC"):
+        assert token in handover + todo
+    assert "## 15. 검증된 범위와 검증하지 않은 범위" in handover
+    assert "Phase 109" in todo
 
 
 def test_handover_distinguishes_production_decisions_from_fully_live_orders():
