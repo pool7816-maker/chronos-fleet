@@ -428,9 +428,10 @@ def build_server(service: ChronosToolService | None = None) -> MCPServer:
     @server.tool(
         name="chronos_query_records",
         description=(
-            "지정 Drive 로컬 미러에서 시장/기업 분석 목록을 조회한다. 최신 시장 자료는 "
+            "지정 Drive 로컬 미러에서 시장/기업/ETF 분석 목록을 조회한다. 최신 시장 자료는 "
             "MARKET_ANALYSIS/daily, 방송은 broadcast로 별도 조회한다. 기업은 "
-            "COMPANY_ANALYSIS와 ticker를 지정한다. count는 최신 분석 기간 수(1~25), "
+            "COMPANY_ANALYSIS와 ticker를 지정한다. ETF는 ETF_ANALYSIS/ticker/daily로 연구 run을 "
+            "읽으며 정책·분석 타당성이나 주문을 인증하지 않는다. count는 최신 분석 기간 수(1~25), "
             "compare_previous는 같은 기간의 구개정도 포함한다. 페이지를 넘길 때 동일 필터와 "
             "cursor를 전달한다. DB 거래는 TRADE(선택 ticker), 저장 사령관 메모는 JOURNAL, "
             "기간 자동 회고는 PERIOD_REVIEW로 조회하며 cadence/날짜 범위를 선택한다. "
@@ -449,7 +450,7 @@ def build_server(service: ChronosToolService | None = None) -> MCPServer:
     )
     def query_records(
         request_text: str, decision_session_id: str,
-        kind: Literal["MARKET_ANALYSIS", "COMPANY_ANALYSIS", "TRADE", "JOURNAL", "PERIOD_REVIEW", "METHODOLOGY", "EXTERNAL_ANALYSIS", "MARKET_HISTORY", "ACTION_HISTORY", "ANNUAL_TAX", "SNAPSHOT_PERFORMANCE", "TRADE_PERFORMANCE"] = "MARKET_ANALYSIS",
+        kind: Literal["MARKET_ANALYSIS", "COMPANY_ANALYSIS", "ETF_ANALYSIS", "TRADE", "JOURNAL", "PERIOD_REVIEW", "METHODOLOGY", "EXTERNAL_ANALYSIS", "MARKET_HISTORY", "ACTION_HISTORY", "ANNUAL_TAX", "SNAPSHOT_PERFORMANCE", "TRADE_PERFORMANCE"] = "MARKET_ANALYSIS",
         cadence: Literal["daily", "weekly", "monthly", "quarterly", "yearly", "broadcast", "all"] = "daily",
         ticker: str = "", date_from: str | None = None, date_to: str | None = None,
         count: int = 3, compare_previous: bool = False,
@@ -466,8 +467,8 @@ def build_server(service: ChronosToolService | None = None) -> MCPServer:
         description=(
             "같은 판단 세션의 목록에서 발급한 selection_id/record_id로 본문을 읽는다. "
             "본문은 6000자 단위 part(0부터)로 조회하며 next_part가 있으면 원문 일부다. "
-            "시장/기업 문서는 view=sections로 제목 목록(60개씩)을 먼저 받고 "
-            "section_topic=assessment/risk/actions/reflection으로 필요한 주제만 좁힐 수 있다. "
+            "시장/기업/ETF 문서는 view=sections로 제목 목록(60개씩)을 먼저 받고 "
+            "section_topic으로 판단·위험·행동·회고·기회·배치·과정과 결과·선택권·단계 제약을 좁힐 수 있다. "
             "view=section,section_id로 필요한 절만 3000자씩 읽을 수 있다. "
             "선택 후 파일/DB 목록/거래 revision 변경은 RECORD_CHANGED로 차단한다. 임의 경로/URL은 받지 않는다."
         ),
@@ -478,7 +479,7 @@ def build_server(service: ChronosToolService | None = None) -> MCPServer:
         request_text: str, decision_session_id: str, selection_id: str,
         record_id: str, part: int = 0,
         view: Literal["part", "sections", "section"] = "part", section_id: str | None = None,
-        section_topic: Literal["all", "assessment", "risk", "actions", "reflection"] = "all",
+        section_topic: Literal["all", "assessment", "period_change", "risk", "actions", "reflection", "opportunity", "deployment", "process_outcome", "optionality", "stage_constraints"] = "all",
     ) -> dict[str, Any]:
         return _safe_call(tools.read_record, request_text, decision_session_id,
                           selection_id, record_id, part, view, section_id, section_topic)

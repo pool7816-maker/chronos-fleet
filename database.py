@@ -1178,10 +1178,11 @@ def _reweight_latest_snapshot_for_cash(
     return {"updated": True, "reason": "CASH_DENOMINATOR_REWEIGHTED"}
 
 
-def load_latest_strategy_cash_reconciliation() -> dict:
+def load_latest_strategy_cash_reconciliation(*, connection=None) -> dict:
     """세 값이 모두 존재하는 가장 최근 과거 현금 참조 묶음을 읽는다."""
     placeholders = ",".join("?" for _ in _STRATEGY_CASH_KEYS)
-    with db_session(write=False) as con:
+    from contextlib import nullcontext
+    with (nullcontext(connection) if connection is not None else db_session(write=False)) as con:
         row = con.execute(f"""
             SELECT date
             FROM manual_indicators
@@ -1259,9 +1260,10 @@ def save_available_cash_balance(
     )
 
 
-def load_cash_ledger_evidence() -> dict:
+def load_cash_ledger_evidence(*, connection=None) -> dict:
     """CASH 거래원장 잔고와 마지막 현금 영향 행을 읽는다."""
-    with db_session(write=False) as con:
+    from contextlib import nullcontext
+    with (nullcontext(connection) if connection is not None else db_session(write=False)) as con:
         balance_row = con.execute("""
             SELECT SUM(CASE WHEN action='BUY' THEN quantity ELSE -quantity END)
             FROM trades WHERE ticker='CASH' AND date <= ?
@@ -3649,7 +3651,7 @@ def record_snapshot_attempt(date_str: str, status: str,
         return False
 
 
-def load_authoritative_portfolio_snapshot() -> dict:
+def load_authoritative_portfolio_snapshot(*, connection=None) -> dict:
     """가장 최근 **complete 발행** 스냅샷(holdings + daily_rows + 상태) 반환.
 
     Phase E: 단일 권위 조회 API. **발행(published)과 최신 시도(latest_attempt)를 분리** —
@@ -3660,7 +3662,7 @@ def load_authoritative_portfolio_snapshot() -> dict:
         source_revision / price_asof / integrity_ok / published_status /
         latest_attempt_status
     """
-    con = get_connection()
+    con = connection if connection is not None else get_connection()
     try:
         # 발행: published_at IS NOT NULL = complete 발행 이력 (last attempt 가 partial
         # 이어도 직전 complete 데이터는 보존 — published_at 로 판별).
@@ -3714,7 +3716,8 @@ def load_authoritative_portfolio_snapshot() -> dict:
                 "published_status": pub_status,
                 "latest_attempt_status": latest_attempt_status}
     finally:
-        con.close()
+        if connection is None:
+            con.close()
 
 
 def mark_portfolio_snapshot_dirty(changed_at: str | None = None, con=None) -> None:
@@ -4139,12 +4142,14 @@ def activate_adaptive_production_transition(
 
 def load_latest_strategy_policy_snapshot(
     policy_version: str | None = None,
+    *, connection=None,
 ) -> dict | None:
     """KST 오늘 이하의 가장 최근 그림자 정책 스냅샷을 읽는다."""
     if policy_version is None:
         from config import ADAPTIVE_GROWTH_POLICY
         policy_version = str(ADAPTIVE_GROWTH_POLICY["policy_version"])
-    with db_session(write=False) as con:
+    from contextlib import nullcontext
+    with (nullcontext(connection) if connection is not None else db_session(write=False)) as con:
         row = con.execute("""
             SELECT as_of_date, policy_json FROM strategy_policy_snapshot
             WHERE policy_version=? AND as_of_date<=?

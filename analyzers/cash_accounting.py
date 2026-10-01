@@ -112,6 +112,7 @@ def overlay_cash_on_policy_snapshot(
     view: dict | None = None,
     *,
     user_constraints: dict | None = None,
+    satellite_theme_by_ticker: dict | None = None,
 ) -> dict:
     """저장된 정책의 시장 상태는 유지하고 현금 회계·비중·전환안만 최신화한다."""
     snapshot = deepcopy(snapshot)
@@ -135,7 +136,8 @@ def overlay_cash_on_policy_snapshot(
             and cash_equiv.get("settlement_status") == "VERIFIED"),
         qld_effective_cap=cap,
         accounting_valid=bool(accounting.get("valid") and cash_equiv.get("valid")),
-        satellite_theme_by_ticker=satellite_theme_map(),
+        satellite_theme_by_ticker=(satellite_theme_map() if satellite_theme_by_ticker is None
+                                   else satellite_theme_by_ticker),
     )
     snapshot["portfolio_accounting"] = {
         "valid": bool(accounting.get("valid") and cash_equiv.get("valid")),

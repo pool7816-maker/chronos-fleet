@@ -21,7 +21,7 @@ from typing import Literal
 from chronos_mcp.research_lineage import inspect_identity, check_dependencies
 
 
-ResearchKind = Literal["MARKET_ANALYSIS", "COMPANY_ANALYSIS"]
+ResearchKind = Literal["MARKET_ANALYSIS", "COMPANY_ANALYSIS", "ETF_ANALYSIS"]
 Cadence = Literal["daily", "weekly", "monthly", "quarterly", "broadcast", "all"]
 MAX_FILE_BYTES = 2_000_000
 MAX_SCAN_ENTRIES = 12_000
@@ -259,7 +259,7 @@ class ResearchCatalog:
         date_from: str | None = None, date_to: str | None = None,
         count: int = 3, compare_previous: bool = False,
     ) -> ResearchSelection:
-        if kind not in ("MARKET_ANALYSIS", "COMPANY_ANALYSIS"):
+        if kind not in ("MARKET_ANALYSIS", "COMPANY_ANALYSIS", "ETF_ANALYSIS"):
             raise ValueError("unsupported research kind")
         if cadence not in ("daily", "weekly", "monthly", "quarterly", "broadcast", "all"):
             raise ValueError("unsupported cadence")
@@ -271,6 +271,10 @@ class ResearchCatalog:
         if start and end and start > end:
             raise ValueError("date_from must not follow date_to")
         root = self.root()
+        if kind == "ETF_ANALYSIS":
+            from chronos_mcp.etf_research import query_etf
+            return query_etf(root, cadence=cadence, ticker=ticker, date_from=date_from,
+                             date_to=date_to, count=count, compare_previous=compare_previous)
         company = normalize_company(ticker) if ticker else ""
         records: list[ResearchRecord] = []
         issues: list[dict] = []
@@ -565,6 +569,9 @@ class ResearchCatalog:
         # Unverified links remain inspectable as partial evidence, not certification.
         linked_ids = set()
         for group in selection.groups:
+            bound_ids = set(group.get("bound_record_ids") or [])
+            if record_id in bound_ids:
+                linked_ids.update(bound_ids - {record_id})
             for check in (group.get("lineage") or {}).get("checks", []):
                 endpoints = {check["source_record_id"], *check["target_record_ids"]}
                 if record_id in endpoints and check["state"] in ("MATCH", "RAW_SHA256_MATCH", "RESOLVED_REFERENCE", "DECLARED_LINK_VERIFIED"):

@@ -1235,7 +1235,7 @@ class ChronosToolService:
         self, request_text: str, decision_session_id: str, selection_id: str,
         record_id: str, part: int = 0,
         view: Literal["part", "sections", "section"] = "part", section_id: str | None = None,
-        section_topic: Literal["all", "assessment", "risk", "actions", "reflection"] = "all",
+        section_topic: Literal["all", "assessment", "period_change", "risk", "actions", "reflection", "opportunity", "deployment", "process_outcome", "optionality", "stage_constraints"] = "all",
     ) -> dict:
         require_explicit_scope(request_text)
         session = self._get_session(decision_session_id)

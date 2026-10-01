@@ -2,23 +2,13 @@
 from __future__ import annotations
 
 import re
+import hashlib
+from research_topics import TOPICS, TOPIC_VERSION
 
-SELECTION_METHOD = "STRATEGY_SECTIONS_V1"
-_TOPICS = (
-    ("current_assessment", r"레짐|사분면|종합.*판정|압축.*결론|종합.*보고"),
-    ("period_change", r"전월.*대비|지난주.*대비|전주.*대비|변화|전환|달라"),
-    ("risk", r"risk|위험|리스크|실패|패배|보류|철회|반증"),
-    ("action_conditions", r"시나리오|액션|전술.*지침|실행.*우선|잔여.*조건|대응|조건"),
-    ("reflection", r"사령관.*리뷰|회고|복기|메타인지|심리|교훈|운용.*철학"),
-)
+SELECTION_METHOD = "STRATEGY_SECTIONS_V2"
+_TOPICS = tuple((code, pattern) for code, _, pattern, _ in TOPICS)
 _HEADING = re.compile(r"^(#{1,6})\s+(.+)$")
-_FOCUSED = {
-    "current_assessment": r"레짐.*(?:선고|판정|확정)|현재.*사분면|종합.*판정|압축.*결론",
-    "period_change": r"전월.*대비|지난주.*대비|전주.*대비",
-    "risk": r"risk.*시나리오|risk\s+[a-z]\b|위험.*조건|반증|철회",
-    "action_conditions": r"실행.*우선|전술.*지침|본대.*조건|행동.*조건",
-    "reflection": r"사령관.*리뷰|사령관.*회고|운용.*철학|교훈",
-}
+_FOCUSED = {code: focused for code, _, _, focused in TOPICS}
 
 
 def select_journal_excerpt(text: str, cap: int) -> tuple[str, dict]:
@@ -26,9 +16,15 @@ def select_journal_excerpt(text: str, cap: int) -> tuple[str, dict]:
     raw = str(text or "")
     limit = max(0, int(cap))
     if len(raw) <= limit:
-        return raw, {"selection_method": "FULL", "selected_spans": [
-            {"start_character": 0, "end_character_exclusive": len(raw)}],
-            "omitted_characters": 0}
+        covered = [code for code, pattern in _TOPICS if re.search(pattern, raw, re.I)]
+        return raw, {"selection_method": "FULL", "topic_version": TOPIC_VERSION,
+            "source_sha256": hashlib.sha256(raw.encode("utf-8")).hexdigest(),
+            "selected_spans": [{"start_character": 0, "end_character_exclusive": len(raw),
+                               "sha256": hashlib.sha256(raw.encode("utf-8")).hexdigest(),
+                               "topics": covered, "paragraph_truncated": False}],
+            "covered_topics": covered,
+            "missing_topics": [code for code, _ in _TOPICS if code not in covered],
+            "semantic_completeness_verified": False, "omitted_characters": 0}
     sections = []
     offset = 0
     for line in raw.splitlines(keepends=True):
@@ -100,6 +96,7 @@ def select_journal_excerpt(text: str, cap: int) -> tuple[str, dict]:
         available -= len(fragment)
         spans.append({"start_character": candidate["start"],
                       "end_character_exclusive": end,
+                      "sha256": hashlib.sha256(raw[candidate["start"]:end].encode("utf-8")).hexdigest(),
                       "paragraph_truncated": end < candidate["end"],
                       "topics": candidate["topics"]})
     output = (marker + "".join(fragments))[:limit]
@@ -113,6 +110,8 @@ def select_journal_excerpt(text: str, cap: int) -> tuple[str, dict]:
             merged.append((start, end))
     return output, {
         "selection_method": "LEADING_SECTION_FALLBACK" if fallback else SELECTION_METHOD,
+        "topic_version": TOPIC_VERSION,
+        "source_sha256": hashlib.sha256(raw.encode("utf-8")).hexdigest(),
         "selected_spans": spans,
         "omitted_characters": len(raw) - sum(end - start for start, end in merged),
         "covered_topics": sorted({t for s in spans for t in s["topics"]}),

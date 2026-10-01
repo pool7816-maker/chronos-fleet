@@ -193,6 +193,9 @@ worktree, Google Drive 전체를 프로젝트 소스로 추가하지 않는다. 
 - 시장/기업 원문은 목록 선택 뒤 `chronos_read_record(view=sections)`로 제목 목록을 먼저
   확인한다. 레짐/전월 변화는 section_topic=assessment, 위험은 risk, 대응/현금은 actions,
   회고는 reflection으로 목록을 좁힌다. 좁힌 목록의 0건은 문서 전체에 해당 내용이 없다는 뜻은 아니다.
+  기간 변화는 period_change, 기회는 opportunity, 현금 배치는 deployment, 과정·결과는
+  process_outcome, 선택권은 optionality, 단계·제약은 stage_constraints를 사용한다.
+  공통 사전/원문 위치·해시/covered_topics와 누락·부분 열람 정보를 확인한다.
   필요한 경우에만 all로 전체 제목 목록을 확인한다. 반환된 목록에서
   `view=section,section_id=반환값`으로 필요한 절과 하위 조건만 조회한다. 제목 목록은
   원문 본문 열람이 아니며 길면 next_part로 목록을 이어 받는다. 절도 3,000자씩 분할되므로
@@ -202,7 +205,10 @@ worktree, Google Drive 전체를 프로젝트 소스로 추가하지 않는다. 
   미확인 조건 때문에 결론이 달라질 때 추가한다. 방송/부록 절은 명시 요청 없으면 선택하지 않는다.
 - 시장/기업 분석에서 기본 문맥으로 부족한 원문 근거가 필요하면 같은 판단 세션으로
   `chronos_query_records`를 호출한다. 아래 일별·방송·과거 자료의 명시 요청 제한을 지킨다.
-  Drive 지원 종류는 `MARKET_ANALYSIS`와 `COMPANY_ANALYSIS`다. 지정 폴더 밖 개인 자료·
+  Drive 지원 종류는 `MARKET_ANALYSIS`, `COMPANY_ANALYSIS`, `ETF_ANALYSIS`다. ETF는 ticker와
+  cadence=daily/all로 연구 run을 선택한다. 기업 Card와 다른 전용 파서이며 PARTIAL과 작성자의
+  policy_verified는 실제 정책·계좌·모형·주문 인증이 아니다. execution_authority=false를 유지한다.
+  저장 계약은 본체 `docs/PHASE110_REVIEW_BUNDLE_AND_ETF_READERS.md`를 따른다. 지정 폴더 밖 개인 자료·
   증권사 확정 세액·장기 계좌 수익률까지 조회했다고 말하지 않는다.
 - '최신 일별 시장 자료 3개'를 명시 요청했을 때 `cadence=daily,count=3`이다.
   기간 없는 시장 질문은 현재 패킷과 기본 주·월·분기 참고자료부터 사용한다.

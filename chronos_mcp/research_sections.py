@@ -1,14 +1,10 @@
 """Deterministic source-offset sections; titles/body are untrusted reference data."""
 import re
+import hashlib
+from research_topics import TOPIC_PATTERNS, TOPIC_VERSION, normalize_topic, topic_options
 
 SECTION_CHARS = 3000
 INDEX_PAGE_SIZE = 60
-TOPIC_PATTERNS = {
-    'all': '', 'assessment': r'레짐|전월|전주|사분면|시장.*판단|종합.*판정',
-    'risk': r'위험|risk|리스크|반증|철회|보류',
-    'actions': r'시나리오|대응|실행|조건|액션|현금|SGOV',
-    'reflection': r'회고|복기|교훈|메타인지|사령관.*리뷰',
-}
 
 
 def section_index(body: str) -> list[dict]:
@@ -42,12 +38,12 @@ def section_index(body: str) -> list[dict]:
 
 def read_sections(body: str, view: str, section_id: str | None, part: int,
                   topic: str = 'all') -> dict:
-    if topic not in TOPIC_PATTERNS:
-        raise ValueError('unsupported section topic')
+    topic = normalize_topic(topic)
     if topic != 'all' and view != 'sections':
         raise ValueError('topic is only used for the section index')
     rows = section_index(body)
     common = {'view': view, 'total_chars': len(body), 'whole_document_read': False,
+              'topic_version': TOPIC_VERSION, 'topic_options': topic_options(),
               'semantic_completeness_verified': False, 'section_ids_bound_to_file_sha': True}
     if view == 'sections':
         if section_id is not None:
@@ -71,6 +67,7 @@ def read_sections(body: str, view: str, section_id: str | None, part: int,
     if start >= selected['end_character_exclusive']:
         raise ValueError('section part out of range')
     return {**common, 'body_read': True, 'section': selected,
+            'span_sha256': hashlib.sha256(body[start:end].encode('utf-8')).hexdigest(),
             'content': body[start:end], 'start_character': start,
             'end_character_exclusive': end, 'part': part,
             'next_part': part + 1 if end < selected['end_character_exclusive'] else None,

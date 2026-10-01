@@ -1,6 +1,7 @@
 # 크로노스 — 현재 남은 작업
 
-기준: 2026-09-23, Phase 109 인수인계 재작성.
+기준: 2026-10-01, Phase 110 1차 검토 자료 구현 (운영 배포 별도).
+Phase 109 인수인계 재작성의 기존 완료·미검증 경계는 유지한다.
 전체 지도: `chronos_handover_v2026.08.02.md`.
 새 채팅 시작문: `docs/START_NEW_CHAT.md`.
 전략 정본: `docs/INVESTMENT_METHODOLOGY_ADAPTIVE_GROWTH_V2.md`.
@@ -10,6 +11,11 @@
 문서에 복사된 과거 수치로 주문하지 않는다.
 
 ## 1. 현재 구현 완료 범위
+
+- Phase 110: 한 DB 읽기 시점의 검토 자료 묶음/ZIP·공통 주제 사전·ETF 전용 읽기 경로.
+  상세 `docs/PHASE110_REVIEW_BUNDLE_AND_ETF_READERS.md`. 임시 자료 검증 범위이며 운영 export/실제 ETF QA는 별도.
+  2차 판단 사건·거래 연결/migration, 3차 원천·기회/배치 실험은 아직 미구현이다.
+  배포 승인 전에는 새 브랜치 구현을 기존 master/GitHub/Drive 배포 완료로 취급하지 않는다.
 
 - 생산 판단 `adaptive_growth_v2`, `M1_POLICY_TRANSITION_LIVE`, 사용자 승인형 수동 운용·자동 주문 OFF.
 - CASH 원장 USD를 실제 사용 가능 USD/포트폴리오 현금으로 단일화, 거래 저장 후 공통 파생 갱신.

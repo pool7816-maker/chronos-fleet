@@ -50,6 +50,11 @@ def build_portfolio_policy_evidence(
             "reason": f"{type(exc).__name__}: {exc}",
         }
 
+    return project_portfolio_policy_evidence(daily_rows, snapshot)
+
+
+def project_portfolio_policy_evidence(daily_rows: Sequence[Mapping], snapshot: Mapping) -> dict:
+    """이미 같은 읽기 트랜잭션에서 확보한 입력만 투영한다. DB/네트워크 조회 없음."""
     accounting = snapshot.get("portfolio_accounting") or {}
     authority = snapshot.get("portfolio_authority") or {}
     if authority and (
@@ -126,6 +131,10 @@ def build_portfolio_policy_evidence(
         "as_of_date": snapshot.get("as_of_date"),
         "total_value_usd": finite_or_none(accounting.get("total_value_usd")),
         "cash_equiv_value_usd": finite_or_none(accounting.get("cash_equiv_value_usd")),
+        "cash_value_usd": finite_or_none(accounting.get("cash_value_usd")),
+        "sgov_value_usd": finite_or_none(accounting.get("sgov_value_usd")),
+        "portfolio_authority": dict(authority),
+        "portfolio_accounting": dict(accounting),
         "holdings": holdings,
         "drift_rows": drift_rows,
         "band_rows": band_rows,

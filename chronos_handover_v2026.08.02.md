@@ -5,6 +5,24 @@
 > 이 문서는 시스템 지도이며, 실시간 계좌 명세·오늘의 주문서·새 작업 승인이 아니다.
 > 현재 배포 SHA와 Drive 일치는 `handover_sync.py --check`로 확인한다.
 
+> 추가 구현: 2026-10-01 Phase 110 1차 검토 자료. 별도 브랜치에서 검증하며 운영 배포는 별도다.
+
+### Phase 110 추가 경로
+
+본체 투자 일지·리뷰에서 사용자 클릭으로 검토 자료 ZIP을 만든다. 시장·현금·포트폴리오·
+정책을 한 읽기 트랜잭션으로 확보하고, 누락/기준일/버전/해시를 보존한다. `review_bundle.py`,
+`export_review_bundle.py`, `ui/review_bundle_panel.py`가 담당한다. 생성 시점의 연구 참고이며
+DecisionPacket/canonical plan의 실행 권위를 대체하지 않는다. 실제 운영 export는 이번 검증에 포함하지 않는다.
+
+`research_topics.py`가 일지 발췌/MCP 절 선택의 공통 사전이다. 기회·배치·과정/결과·선택권·
+단계/제약 주제를 추가하지만 기본 주·월·분기 각 1개 선택은 유지한다. ETF 연구는 기존 14개 MCP의
+query/read를 확장하여 `ETF_ANALYSIS`로 읽는다. `chronos_mcp/etf_research.py`는 기업 파서와
+분리하고 작성자의 policy_verified/QA를 실제 정책·분석·주문 인증으로 올리지 않는다.
+
+저장 경로/지원 필드/기계 검사 한계/실행 예시는 `docs/PHASE110_REVIEW_BUNDLE_AND_ETF_READERS.md`.
+DB migration·수집·외부 AI·유료 API·주문·Drive 갱신은 하지 않았다. 판단 사건/거래 연결과
+새 원천·기회 알고리즘은 후속 묶음이다. 기존 상담 최종 확인을 반복하지 않는다.
+
 ## 0. 새 창에서 먼저 할 일
 
 1. 개발 작업이면 `AGENTS.md` → `CLAUDE.md` → 이 문서 → `docs/TODO_NEXT.md` 순서로 읽는다.

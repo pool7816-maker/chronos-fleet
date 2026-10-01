@@ -34,6 +34,8 @@ from analyzers.snapshot_engine import (
 
 st.title("📓 투자 일지·리뷰")
 st.caption("원문·메모·시스템 결산을 보관합니다. AI 상담은 별도 크로노스 어드바이저에서 이용하세요.")
+from ui.review_bundle_panel import render_review_bundle_panel
+render_review_bundle_panel(st)
 
 
 # ──────────────────────────────────────────────────────────────────────
