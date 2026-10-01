@@ -100,6 +100,11 @@ cycle 만료/재시작·매도/결제·Hard Cap/M1/FIFO·기업행사·환전/�
 실제 생산은 Phase 113·DB v9다. 상세 docs/PHASE114_V2_PATH_REPLAY_FOUNDATION.md,
 잔여 docs/TODO_NEXT.md §1.1.1~1.2. 이번 묶음의 운영 배포는 개발 검사와 별개다.
 
+2026-10-01 사용자 승인으로 Phase 114 기능 커밋 bae7fab을 master fast-forward·GitHub push·
+Drive apply/check로 배포하고 정본 일치를 확인했다. DB v9·앱 메뉴·상담 지침은 변경하지 않았다.
+검증은 전체 Python compile 368개·비-live 2135 passed/17 deselected이며 합성/임시 자료 범위다.
+실자료 재현·실행 중 앱 코드 로드·원천 진위·v2 전체 통제군은 인증하지 않았다.
+
 ## 0. 새 창에서 먼저 할 일
 
 1. 개발 작업이면 `AGENTS.md` → `CLAUDE.md` → 이 문서 → `docs/TODO_NEXT.md` 순서로 읽는다.

@@ -1,8 +1,9 @@
 # Phase 114 — v2 동결 입력·기간별 연구 원장 기반
 
-기준: 2026-10-01. codex/v2-replay-foundation 개발 묶음.
-이 문서는 개발 범위다. 운영 master/GitHub/Drive 반영 및 실제 연구 자료 사용은 별도 확인한다.
-현재 생산 배포는 Phase 113·DB v9이며 이번 기능은 DB 이관을 요구하지 않는다.
+기준: 2026-10-01. 기능 커밋 bae7fab 승인 배포 완료.
+master fast-forward → GitHub push → Drive 미러 apply/check를 완료했다.
+로컬 HEAD/실제 원격 SHA와 인수인계 SHA-256 일치를 확인했다. DB v9는 그대로이며 이관하지 않았다.
+실제 연구 자료 사용·실행 중 앱의 코드 로드는 이번 배포 검증에 포함하지 않는다.
 
 ## 목적과 증거 범위
 
