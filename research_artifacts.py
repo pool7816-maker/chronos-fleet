@@ -100,3 +100,107 @@ def read_observation_zip(raw):
         return sources, observation
     except (ValueError, KeyError, TypeError, zipfile.BadZipFile, OSError, RuntimeError) as exc:
         raise ResearchError("RESEARCH_ZIP_INVALID") from exc
+
+
+MAX_ARTIFACT_BYTES = 24_000_000
+
+
+def read_artifact(raw, *, recompute=False):
+    """Exact members only; no extraction. Publication rechecks result calculation."""
+    if not isinstance(raw, bytes) or len(raw) > MAX_ARTIFACT_BYTES:
+        raise ResearchError("RESEARCH_ARTIFACT_SIZE")
+    try:
+        with zipfile.ZipFile(BytesIO(raw)) as archive:
+            entries = archive.infolist()
+            names = [i.filename for i in entries]
+            allowed = {"manifest.json", "README.txt", "sources.json", "observation.json",
+                       "experiment.json", "result.json"}
+            if (len(names) != len(set(names)) or set(names) - allowed
+                    or not {"manifest.json", "README.txt"}.issubset(names)
+                    or sum(i.file_size for i in entries) > MAX_ARTIFACT_BYTES
+                    or any(i.flag_bits & 1 or i.is_dir() or (i.external_attr >> 16) & 0o170000 == 0o120000 for i in entries)):
+                raise ResearchError("RESEARCH_ARTIFACT_ENTRIES")
+            if (("sources.json" in names) != ("observation.json" in names)
+                    or ("experiment.json" in names) != ("result.json" in names)
+                    or len(names) not in (4, 6)):
+                raise ResearchError("RESEARCH_ARTIFACT_PAIRS")
+            data = {name: archive.read(name) for name in names}
+        manifest = read_json(data["manifest.json"])
+        if (manifest.get("contract") != "chronos.research_artifact.v1"
+                or manifest.get("authority") != "RESEARCH_ONLY"
+                or set(manifest["files"]) != set(names) - {"manifest.json"}):
+            raise ResearchError("RESEARCH_ARTIFACT_MANIFEST")
+        for name, info in manifest["files"].items():
+            if info != {"bytes": len(data[name]), "sha256": hashlib.sha256(data[name]).hexdigest()}:
+                raise ResearchError("RESEARCH_ARTIFACT_HASH")
+        parsed = {name[:-5]: read_json(body) for name, body in data.items() if name.endswith(".json")}
+        observation = parsed.get("observation")
+        if observation is not None:
+            validate_sources(parsed["sources"])
+            validate_observation(parsed["sources"], observation)
+        experiment, result = parsed.get("experiment"), parsed.get("result")
+        if result is not None:
+            from research_replay import validate_experiment
+            validate_experiment(experiment)
+            payload = result["payload"]
+            if (result["sha256"] != digest(payload) or payload["input_sha256"] != digest(experiment)
+                    or payload.get("contract") != "chronos.research_result.v1"
+                    or payload.get("production_comparator_certified") is not False
+                    or payload.get("orders_enabled") is not False or payload.get("acceptance_criteria") != "UNSET"
+                    or payload.get("observation_sha256") != experiment.get("observation_sha256")):
+                raise ResearchError("RESEARCH_ARTIFACT_RESULT")
+            if experiment.get("observation_sha256") is not None and (
+                    observation is None or experiment["observation_sha256"] != observation["sha256"]):
+                raise ResearchError("RESEARCH_ARTIFACT_CHAIN")
+            if recompute:
+                from research_replay import run_experiment
+                if run_experiment(experiment, observation=observation) != result:
+                    raise ResearchError("RESEARCH_ARTIFACT_REPLAY_MISMATCH")
+        return parsed
+    except (ValueError, KeyError, TypeError, zipfile.BadZipFile, OSError, RuntimeError, OverflowError) as exc:
+        raise ResearchError("RESEARCH_ARTIFACT_INVALID") from exc
+
+
+def artifact_directory():
+    from pathlib import Path
+    return Path(__file__).resolve().parent / "logs" / "research_artifacts"
+
+
+def publish_artifact(raw):
+    """Explicit primary-writer user action, fixed private destination, no DB/network."""
+    import os
+    from database import require_database_target
+    from collect_lease import assert_primary_writer
+    target = require_database_target(write=True)
+    if target.mode == "shared":
+        assert_primary_writer()
+    parsed = read_artifact(raw, recompute=True)
+    root = artifact_directory()
+    # Refuse junction/symlink redirection even within logs.
+    for ancestor in (root.parent, root):
+        if ancestor.exists() and (ancestor.is_symlink() or ancestor.is_junction()):
+            raise ResearchError("RESEARCH_ARTIFACT_REDIRECTED_PATH")
+    root.mkdir(parents=True, exist_ok=True)
+    sha = hashlib.sha256(raw).hexdigest()
+    final = root / (sha + ".zip")
+    if final.exists():
+        if final.is_symlink() or final.read_bytes() != raw:
+            raise ResearchError("RESEARCH_ARTIFACT_EXISTING_HASH")
+        return {"sha256": sha, "state": "ALREADY_SAVED", "authority": "RESEARCH_ONLY"}
+    import tempfile
+    name = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=root, suffix=".pending", delete=False) as handle:
+            name = handle.name
+            handle.write(raw)
+            handle.flush()
+            os.fsync(handle.fileno())
+        # Atomic claim on the same volume, with no overwrite on Windows or POSIX.
+        os.link(name, final)
+        os.unlink(name)
+        name = None
+    finally:
+        if name is not None:
+            os.unlink(name)
+    return {"sha256": sha, "state": "SAVED", "authority": "RESEARCH_ONLY",
+            "result_recomputed": "result" in parsed}

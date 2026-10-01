@@ -422,7 +422,7 @@ def test_streamlit_panel_load_without_business_io():
     from streamlit.testing.v1 import AppTest
     app = AppTest.from_string("import streamlit as st\nfrom ui.research_experiment_panel import render_research_experiment_panel\nrender_research_experiment_panel(st)", default_timeout=10).run()
     assert not app.exception
-    assert len(app.get("file_uploader")) == 3
+    assert len(app.get("file_uploader")) == 4
 
 
 

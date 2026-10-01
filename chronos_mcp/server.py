@@ -440,6 +440,8 @@ def build_server(service: ChronosToolService | None = None) -> MCPServer:
             "개인 Drive 일/주/월/분기 리뷰는 MARKET_ANALYSIS의 cadence로 조회한다. "
             "METHODOLOGY는 고정 방법론 4문서의 절 목록이며 날짜/종목/개수 필터는 생략한다. "
             "MARKET_HISTORY/ACTION_HISTORY는 과거 판단/행동 메모이며 체결 증거가 아니다. "
+            "RESEARCH_ARTIFACT는 본체에서 명시 보관한 연구 ZIP을 고정 비공개 경로에서 읽는다. 날짜는 UTC 파일 보관일이다. "
+            "DECISION_EVIDENCE는 DB v9의 당시 입력·패킷·계획 근거이며 현재 신호·주문 권한이 아니다. "
             "DECISION_EVENT는 판단 원문·거래 연결·과정/결과 평가 이력이다. 선택 ticker와 판단일 범위를 쓴다. "
             "복기를 사전 기록으로 해석하지 않으며 사용자 원장은 증권사 체결 인증이 아니다. 선택 DB 이관 미적용이면 실패한다. "
             "ANNUAL_TAX는 date_from=연도-01-01/date_to=동년-12-31의 양도손익 내부 추정, "
@@ -452,7 +454,7 @@ def build_server(service: ChronosToolService | None = None) -> MCPServer:
     )
     def query_records(
         request_text: str, decision_session_id: str,
-        kind: Literal["MARKET_ANALYSIS", "COMPANY_ANALYSIS", "ETF_ANALYSIS", "TRADE", "JOURNAL", "PERIOD_REVIEW", "METHODOLOGY", "EXTERNAL_ANALYSIS", "MARKET_HISTORY", "ACTION_HISTORY", "ANNUAL_TAX", "SNAPSHOT_PERFORMANCE", "TRADE_PERFORMANCE", "DECISION_EVENT"] = "MARKET_ANALYSIS",
+        kind: Literal["MARKET_ANALYSIS", "COMPANY_ANALYSIS", "ETF_ANALYSIS", "TRADE", "JOURNAL", "PERIOD_REVIEW", "METHODOLOGY", "EXTERNAL_ANALYSIS", "MARKET_HISTORY", "ACTION_HISTORY", "ANNUAL_TAX", "SNAPSHOT_PERFORMANCE", "TRADE_PERFORMANCE", "DECISION_EVENT", "DECISION_EVIDENCE", "RESEARCH_ARTIFACT"] = "MARKET_ANALYSIS",
         cadence: Literal["daily", "weekly", "monthly", "quarterly", "yearly", "broadcast", "all"] = "daily",
         ticker: str = "", date_from: str | None = None, date_to: str | None = None,
         count: int = 3, compare_previous: bool = False,

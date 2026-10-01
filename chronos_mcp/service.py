@@ -26,6 +26,7 @@ from advisor.native_context import (
 )
 from chronos_mcp.research import MAX_SELECTIONS, ResearchCatalog, ResearchSelection
 from chronos_mcp.research import RecordChanged as SourceChanged
+from chronos_mcp.artifacts import ArtifactCatalog, ArtifactSelection
 from chronos_mcp.records import DB_KINDS, RecordCatalog, RecordSelection
 from chronos_mcp.methodology import MethodologyCatalog, MethodologySelection
 from analyzers.execution_planner import (
@@ -346,6 +347,7 @@ class ChronosToolService:
         max_output_chars: int = MAX_TOOL_OUTPUT_CHARS,
         research_catalog: ResearchCatalog | None = None,
         record_catalog: RecordCatalog | None = None,
+        artifact_catalog: ArtifactCatalog | None = None,
         methodology_catalog: MethodologyCatalog | None = None,
         data_version_reader: Callable[[], str] | None = None,
     ) -> None:
@@ -355,6 +357,7 @@ class ChronosToolService:
         self._session_lock = threading.RLock()
         self._research_catalog = research_catalog or ResearchCatalog()
         self._record_catalog = record_catalog or RecordCatalog()
+        self._artifact_catalog = artifact_catalog or ArtifactCatalog()
         self._methodology_catalog = methodology_catalog or MethodologyCatalog()
         from chronos_mcp.runtime_guard import RuntimeSourceGuard
         self._runtime_guard = (RuntimeSourceGuard()
@@ -1191,13 +1194,15 @@ class ChronosToolService:
                     raise ValueError("cursor filters changed; start a new query")
                 if isinstance(selection, MethodologySelection):
                     self._methodology_catalog.validate(selection)
+                elif isinstance(selection, ArtifactSelection):
+                    self._artifact_catalog.validate(selection)
                 elif isinstance(selection, RecordSelection):
                     self._record_catalog.validate(selection)
             else:
                 # Never silently evict a user's numbered selection during the same answer.
                 if len(session.research_selections) >= MAX_SELECTIONS:
                     raise ValueError("selection limit reached; start a new decision session")
-                catalog = self._methodology_catalog if kind == "METHODOLOGY" else self._record_catalog if kind in DB_KINDS else self._research_catalog
+                catalog = self._artifact_catalog if kind == "RESEARCH_ARTIFACT" else self._methodology_catalog if kind == "METHODOLOGY" else self._record_catalog if kind in DB_KINDS else self._research_catalog
                 options = {"expected_revision": (session.root_packet.get("portfolio") or {}).get("revision")} if kind in DB_KINDS else {}
                 selection = catalog.query(
                     kind, cadence=cadence, ticker=ticker, date_from=date_from,
@@ -1243,7 +1248,7 @@ class ChronosToolService:
             selection = session.research_selections.get(selection_id)
             if selection is None:
                 raise ValueError("selection_id is not valid in this decision session")
-            catalog = self._methodology_catalog if isinstance(selection, MethodologySelection) else self._record_catalog if isinstance(selection, RecordSelection) else self._research_catalog
+            catalog = self._artifact_catalog if isinstance(selection, ArtifactSelection) else self._methodology_catalog if isinstance(selection, MethodologySelection) else self._record_catalog if isinstance(selection, RecordSelection) else self._research_catalog
             if view != "part" or section_id is not None or section_topic != "all":
                 if not isinstance(selection, ResearchSelection):
                     raise ValueError("section view is supported for research documents only")

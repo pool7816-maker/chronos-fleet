@@ -227,6 +227,10 @@ def database_directory() -> str:
 
 
 def get_connection():
+    from decision_snapshot import active_connection
+    borrowed = active_connection()
+    if borrowed is not None:
+        return borrowed
     # v2026.05.30 Phase 14-⑦: G드라이브 단일 DB 동시접근 대비
     #   timeout/busy_timeout 으로 'database is locked' 완화.
     #   (동일 PC 내 수집+대시보드 동시 접근용. 교차 PC 동기화 충돌은

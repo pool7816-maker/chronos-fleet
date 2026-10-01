@@ -139,3 +139,20 @@ def render_research_experiment_panel(st):
                                    mime="application/zip", key="research_result_zip")
                 with st.expander("가정·해시·일정별 상세 결과"):
                     st.json(result)
+
+        st.write("상담에서 읽을 연구 자료 보관")
+        st.caption("검증된 원문 ZIP을 이 본체의 비공개 보관 폴더에 저장합니다. 기존 상담 읽기 도구로 선택해 읽을 수 있습니다.")
+        artifact_file = st.file_uploader("보관할 연구 ZIP", type=["zip"], key="research_catalog_upload")
+        with st.form("research_catalog_publish"):
+            publish_confirm = st.checkbox("이 연구 ZIP의 본체 보관을 확인했습니다", value=False)
+            publish_submit = st.form_submit_button("상담용 연구 ZIP 보관")
+        if publish_submit:
+            if artifact_file is None or not publish_confirm:
+                st.warning("ZIP을 선택하고 보관을 확인하세요.")
+            else:
+                from research_artifacts import publish_artifact
+                try:
+                    receipt = publish_artifact(artifact_file.getvalue())
+                    st.success("연구 ZIP을 보관했습니다. 원문 해시: " + receipt["sha256"])
+                except Exception as exc:
+                    st.error(f"보관하지 못했습니다: {type(exc).__name__}: {exc}")

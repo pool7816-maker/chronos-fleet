@@ -12,7 +12,7 @@ import sqlite3
 
 from chronos_mcp.research import PART_CHARS, RecordChanged, _date, normalize_company
 
-DB_KINDS = ("TRADE", "JOURNAL", "PERIOD_REVIEW", "EXTERNAL_ANALYSIS", "MARKET_HISTORY", "ACTION_HISTORY", "ANNUAL_TAX", "SNAPSHOT_PERFORMANCE", "TRADE_PERFORMANCE", "DECISION_EVENT")
+DB_KINDS = ("TRADE", "JOURNAL", "PERIOD_REVIEW", "EXTERNAL_ANALYSIS", "MARKET_HISTORY", "ACTION_HISTORY", "ANNUAL_TAX", "SNAPSHOT_PERFORMANCE", "TRADE_PERFORMANCE", "DECISION_EVENT", "DECISION_EVIDENCE")
 MAX_ROWS = 1_000
 MAX_ROW_CHARS = 2_000_000
 MAX_SCAN_CHARS = 16_000_000
@@ -21,7 +21,7 @@ PERIOD_COLUMNS = "id,period_type,period_key,start_date,end_date,commander_note,s
 EXTERNAL_COLUMNS = "id,date,source,report_type,raw_text,claude_summary,conflict_flag,conflict_reason,regime_snapshot,created_at"
 MARKET_COLUMNS = "rowid,date,priority,label,active_rule,qqq_mdd,vix,vix_ma5,move,hy_spread,ig_spread,sahm,real_rate,t10y2y,tnx,skew,pc_equity,fear_greed,usdkrw_zscore,qqq_sma20_status,qqq_sma60_status,macro_light,action_items,created_at"
 ACTION_COLUMNS = "rowid,date,suggested_action,executed,reason,memo"
-POINT_KINDS = ("TRADE", "EXTERNAL_ANALYSIS", "MARKET_HISTORY", "ACTION_HISTORY", "DECISION_EVENT")
+POINT_KINDS = ("TRADE", "EXTERNAL_ANALYSIS", "MARKET_HISTORY", "ACTION_HISTORY", "DECISION_EVENT", "DECISION_EVIDENCE")
 
 
 def _decision_records(con, filters, read_id):
@@ -264,6 +264,33 @@ class RecordCatalog:
 
     def _scan(self, con, filters: dict, *, read_id: str | None = None):
         kind, cadence = filters["kind"], filters["cadence"]
+        if kind == "DECISION_EVIDENCE":
+            from decision_evidence import capability, read as read_evidence
+            if not capability(con):
+                raise RecordsUnavailable("OPTIONAL_EVIDENCE_MIGRATION_REQUIRED")
+            clauses, args = [], []
+            for key, expression in (("ticker", "UPPER(e.ticker)=?"), ("date_from", "e.decision_date>=?"), ("date_to", "e.decision_date<=?")):
+                if filters[key]:
+                    clauses.append(expression)
+                    args.append(filters[key])
+            where = " WHERE " + " AND ".join(clauses) if clauses else ""
+            base = " FROM decision_evidence v JOIN decision_event e ON e.event_id=v.event_id" + where
+            total = con.execute("SELECT COUNT(*)" + base, args).fetchone()[0]
+            rows = con.execute("SELECT v.event_id,e.decision_date,e.ticker,v.recorded_at,v.packet_id,v.plan_id,v.sha256,length(v.payload_json)" +
+                               base + " ORDER BY v.recorded_at DESC,v.event_id DESC LIMIT 100", args)
+            records, body = [], None
+            for event_id, day, ticker, stamp, packet_id, plan_id, sha, size in rows:
+                record_id = "evidence_" + event_id
+                meta = dict(record_id=record_id, kind=kind, title=day + " 판단 근거", event_id=event_id,
+                            date=day, ticker=ticker, recorded_at=stamp, packet_id=packet_id, plan_id=plan_id,
+                            sha256=sha, body_read=False, total_chars=size, execution_authority=False,
+                            authority="RECORDING_TIME_EVIDENCE_NOT_CURRENT_POLICY")
+                records.append(StoredRecord(meta))
+                if record_id == read_id:
+                    body = _json(read_evidence(con, event_id))
+            if total > 100:
+                raise RecordsUnavailable("EVIDENCE_LIMIT_NARROW_DATE_RANGE")
+            return records, total, body
         if kind == "DECISION_EVENT":
             return _decision_records(con, filters, read_id)
         if kind == "ANNUAL_TAX":
@@ -363,12 +390,12 @@ class RecordCatalog:
             raise ValueError("unsupported stored record kind")
         if cadence not in ("daily", "weekly", "monthly", "quarterly", "yearly", "all"):
             raise ValueError("unsupported stored record cadence")
-        if kind in ("EXTERNAL_ANALYSIS", "MARKET_HISTORY", "ACTION_HISTORY", "ANNUAL_TAX", "SNAPSHOT_PERFORMANCE", "TRADE_PERFORMANCE", "DECISION_EVENT") and cadence not in ("daily", "all"):
+        if kind in ("EXTERNAL_ANALYSIS", "MARKET_HISTORY", "ACTION_HISTORY", "ANNUAL_TAX", "SNAPSHOT_PERFORMANCE", "TRADE_PERFORMANCE", "DECISION_EVENT", "DECISION_EVIDENCE") and cadence not in ("daily", "all"):
             raise ValueError("this record kind accepts default cadence or all; use date filters")
         if count != 3 or compare_previous:
             raise ValueError("count/compare_previous are research-only; omit for DB records")
         company = normalize_company(ticker) if ticker else ""
-        if company and (kind not in ("TRADE", "DECISION_EVENT") or not re.fullmatch(r"[A-Z][A-Z0-9.-]{0,11}", company)):
+        if company and (kind not in ("TRADE", "DECISION_EVENT", "DECISION_EVIDENCE") or not re.fullmatch(r"[A-Z][A-Z0-9.-]{0,11}", company)):
             raise ValueError("ticker is only supported for TRADE/DECISION_EVENT and must be a ticker or known alias")
         begin, finish = _date(date_from), _date(date_to)
         if begin and finish and begin > finish:
@@ -393,7 +420,7 @@ class RecordCatalog:
             "queried_at": datetime.now(timezone.utc).isoformat(),
             "filters": filters, "matched_count": total, "selected_count": len(records),
             "limit": MAX_ROWS, "truncated": total > MAX_ROWS,
-            "date_filter_semantics": "REQUESTED_REPLAY_PERIOD_ALL_PRIOR_TRADES" if kind == "TRADE_PERFORMANCE" else "ANNUAL_ESTIMATE_USING_ALL_YEARS_INPUTS" if kind == "ANNUAL_TAX" else "INCLUSIVE_SNAPSHOT_DATE" if kind == "SNAPSHOT_PERFORMANCE" else "INCLUSIVE_TRADE_DATE" if kind == "TRADE" else "DECLARED_DECISION_DATE_NOT_RECORDED_AT" if kind == "DECISION_EVENT" else "INCLUSIVE_STORED_RECORD_DATE" if kind in POINT_KINDS else "OVERLAPPING_PERIOD",
+            "date_filter_semantics": "REQUESTED_REPLAY_PERIOD_ALL_PRIOR_TRADES" if kind == "TRADE_PERFORMANCE" else "ANNUAL_ESTIMATE_USING_ALL_YEARS_INPUTS" if kind == "ANNUAL_TAX" else "INCLUSIVE_SNAPSHOT_DATE" if kind == "SNAPSHOT_PERFORMANCE" else "INCLUSIVE_TRADE_DATE" if kind == "TRADE" else "DECLARED_DECISION_DATE_NOT_RECORDED_AT" if kind in ("DECISION_EVENT", "DECISION_EVIDENCE") else "INCLUSIVE_STORED_RECORD_DATE" if kind in POINT_KINDS else "OVERLAPPING_PERIOD",
             "scope": "SAVED_COMMANDER_NOTES_ONLY" if kind == "JOURNAL" else kind,
             "issues": (["RESULT_LIMIT_NARROW_DATE_RANGE"] if total > MAX_ROWS else []) +
                       (["SAVED_EXCERPTS_ONLY_SOURCE_COMPLETENESS_NOT_VERIFIED"] if kind == "EXTERNAL_ANALYSIS" and records else []),

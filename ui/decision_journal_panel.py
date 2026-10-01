@@ -18,6 +18,8 @@ def render_decision_journal_panel(st):
                 if not state["available"]:
                     st.info("판단 기록 기능은 선택 DB 이관(버전 8)을 승인·적용한 뒤 사용할 수 있습니다. 기존 기능은 계속 사용할 수 있습니다.")
                     return
+                from decision_evidence import capability as evidence_capability
+                evidence_available = evidence_capability(con)
                 catalog = read_events(con, limit=100)
                 trades = trade_candidates(con)
             finally:
@@ -32,6 +34,10 @@ def render_decision_journal_panel(st):
         topics = {item["code"]: item["label"] for item in topic_options()}
         labels = {event["event_id"]: f"{event['decision_date']} · {event['ticker'] or '전체'} · {INTENTIONS[event['intention']]} · {event['event_id'][-8:]}"
                   for event in events}
+        from ui.decision_evidence_panel import scenario_inputs, render_saved_evidence
+        if not evidence_available:
+            st.caption("당시 근거 보관은 별도 승인 DB 버전 9 이관 후 사용할 수 있습니다.")
+        evidence_request = scenario_inputs(st, evidence_available)
         with st.form("decision_new"):
             st.write("새 판단 기록")
             timing = st.selectbox("기록 방식", list(TIMINGS), format_func=TIMINGS.get)
@@ -47,6 +53,7 @@ def render_decision_journal_panel(st):
             source_excerpt = st.text_area("당시 참고 원문 발췌 (선택)")
             correction = st.selectbox("정정 대상 판단 (선택)", [None, *labels],
                                       format_func=lambda key: labels[key] if key else "신규 판단")
+            capture_evidence = st.checkbox("지금 판단의 입력·패킷·검토 계획도 보관", value=False, disabled=not evidence_available)
             confirmed = st.checkbox("이 판단과 기록 방식을 확인했습니다", value=False)
             submit = st.form_submit_button("판단 저장")
         if submit:
@@ -57,7 +64,8 @@ def render_decision_journal_panel(st):
                     record_decision(decision_date=decision_date.isoformat(), intention=intention,
                                     timing=timing, topic=topic, ticker=ticker, thesis=thesis,
                                     condition=condition, invalidation=invalidation, alternative=alternative,
-                                    source_ref=source_ref, source_excerpt=source_excerpt, correction_of=correction)
+                                    source_ref=source_ref, source_excerpt=source_excerpt, correction_of=correction,
+                                    capture_evidence=capture_evidence, evidence_request=evidence_request if capture_evidence else None)
                     st.success("판단을 저장했습니다.")
                     st.rerun()
                 except Exception as exc:
@@ -68,6 +76,7 @@ def render_decision_journal_panel(st):
         selected = st.selectbox("검토할 판단", list(labels), format_func=labels.get)
         event = next(item for item in events if item["event_id"] == selected)
         st.write(event["thesis"])
+        render_saved_evidence(st, event)
         st.caption(f"실제 기록 시각: {event['recorded_at']} · {TIMINGS[event['timing']]} · 과거 사전 지식·주문 권한을 인증하지 않습니다.")
         if event["active_trade_links"]:
             st.dataframe([{"거래 ID": link["trade_id"], "원장 동일성": link["ledger_state"],

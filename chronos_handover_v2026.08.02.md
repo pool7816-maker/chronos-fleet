@@ -61,6 +61,26 @@ DECISION_EVENT를 추가해 읽기만 한다. 선택한 원문·평가·거래 �
 새 수집·실자료 OOS·인과 기여도·packet/plan 자동 바인딩은 남은 범위다.
 권장 순서·완료 기준·승인은 `docs/TODO_NEXT.md` §1.1을 따른다.
 
+### Phase 113 개발 묶음 — 운영 적용 승인 전
+
+decision_snapshot.py는 계산 소비자를 한 DB transaction으로 묶고 소비한 입력 행을 보존한다.
+decision_evidence.py는 현재 판단 저장의 별도 확인 때 regime/planning/operations와
+DecisionPacket/계획 ID·SHA를 보관하고, 같은 해시의 정본 계산기로 보관 입력을 재현한다.
+과거 복기에 현재 자료를 붙이지 않고 차단된 수량을 복구하지 않는다.
+decision_evidence_schema.py는 선택 v9이며 기존 1~8 checksum을 보존한다.
+v8 일반 운영은 호환되고 새 근거 저장만 이관 전 비활성이다.
+검토 ZIP의 같은 snapshot에는 decision_evidence.json이 추가된다.
+
+research_artifacts.py의 명시 보관은 고정 비공개 logs/research_artifacts/<SHA>.zip만 쓴다.
+chronos_mcp/artifacts.py는 원문/manifest·시점/입력 계약을 읽기 확인하고 기존 query/read에
+RESEARCH_ARTIFACT를 연결한다. DECISION_EVIDENCE와 함께 도구는 기존 14개다.
+상담 지침 정본은 갱신하지만 실제 상담 AGENTS는 배포 승인 뒤 백업·반영한다.
+
+현재 범위는 별도 codex/decision-evidence-v1 worktree 개발이다. 운영 master/GitHub/Drive·
+실제 상담 지침·공용 DB v9는 아직 반영하지 않았다. 수집/외부 AI/유료 API/주문도 실행하지 않았다.
+단일 입력/계획 재현은 장기 v2 전체 통제군·OOS·원천 진위·사용자 사전 검토 인증이 아니다.
+상세 docs/PHASE113_DECISION_EVIDENCE_AND_ARTIFACTS.md, 실제 잔여/승인 docs/TODO_NEXT.md §1.1~1.2.
+
 ## 0. 새 창에서 먼저 할 일
 
 1. 개발 작업이면 `AGENTS.md` → `CLAUDE.md` → 이 문서 → `docs/TODO_NEXT.md` 순서로 읽는다.

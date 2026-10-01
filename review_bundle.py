@@ -100,6 +100,15 @@ def capture_inputs(con, *, today: str, history_days: int = 400) -> dict:
                   (today,)) if "regime_log" in tables else []
     from decision_journal import read_optional_events
     decisions = read_optional_events(con, date_from=start, date_to=today, limit=1000)
+    evidence_items, evidence_bytes = [], 0
+    from decision_evidence import read as read_evidence
+    for event in decisions["events"]:
+        if event.get("context_at_recording", {}).get("evidence"):
+            evidence = read_evidence(con, event["event_id"])
+            evidence_bytes += len(json_bytes(evidence))
+            if evidence_bytes > 16_000_000:
+                raise ValueError("EVIDENCE_EXPORT_SIZE_LIMIT: narrow the history period")
+            evidence_items.append(evidence)
     return {
         "today": today, "history_start": start, "market_rows": rows, "collection_runs": runs,
         "trade_revision": get_trade_revision(con),
@@ -113,6 +122,7 @@ def capture_inputs(con, *, today: str, history_days: int = 400) -> dict:
                                (today, start)) if "hysteresis_state" in tables else [],
         "stored_regime": macro[0] if macro else None,
         "decision_journal": decisions,
+        "decision_evidence": {"state": "AVAILABLE" if evidence_items else "EMPTY", "items": evidence_items, "execution_authority": False},
     }
 
 
@@ -278,6 +288,7 @@ def build_bundle(inputs: dict, *, created_at: str, code_revision: str,
                                      sort_keys=True).encode("utf-8") + b"\n" for r in history)}
     files["decision_journal.json"] = json_bytes(inputs.get("decision_journal", {
         "state": "NOT_CAPTURED", "events": [], "execution_authority": False}))
+    files["decision_evidence.json"] = json_bytes(inputs.get("decision_evidence", {"state": "NOT_CAPTURED", "items": [], "execution_authority": False}))
     files["market.txt"] = market_text(current)
     files["market_history.txt"] = market_text(history, history=True)
     files["portfolio.txt"] = portfolio_text(portfolio)

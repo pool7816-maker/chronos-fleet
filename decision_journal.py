@@ -165,11 +165,15 @@ def _event(con, event_id):
 
 def record_decision(*, decision_date, intention, timing, topic, ticker="", thesis="",
                     condition="", invalidation="", alternative="", source_ref="",
-                    source_excerpt="", correction_of=None):
+                    source_excerpt="", correction_of=None, capture_evidence=False, evidence_request=None):
     from database import load_latest_strategy_policy_snapshot
     now = _clock()
     decision_date = _date(decision_date, now.date())
     intention, timing = _code(intention, INTENTIONS), _code(timing, TIMINGS)
+    if type(capture_evidence) is not bool or (evidence_request is not None and not capture_evidence):
+        raise ValueError("판단 근거 보관을 명시 확인하세요.")
+    if capture_evidence and timing != "CONTEMPORANEOUS":
+        raise ValueError("과거 복기에 현재 입력을 당시 자료로 붙일 수 없습니다.")
     topic = normalize_topic(topic)
     if topic == "all":
         raise ValueError("판단 주제를 하나 선택하세요.")
@@ -212,8 +216,23 @@ def record_decision(*, decision_date, intention, timing, topic, ticker="", thesi
             "stored_policy_sha256": digest(policy) if policy else None,
             "authority": "SAVED_POLICY_AND_CODE_AT_RECORDING_NOT_CERTIFIED_DECISION_TIME_CONTEXT",
             "decision_packet_bound": False, "canonical_plan_bound": False}
+        evidence = None
+        if capture_evidence:
+            from decision_evidence import capability as evidence_capability, capture, insert as insert_evidence
+            if not evidence_capability(con):
+                raise JournalUnavailable("판단 근거 보관은 별도 승인 DB 버전 9 이관이 필요합니다.")
+            evidence = capture(con, event_id=payload["event_id"], question=payload["thesis"],
+                               request=evidence_request, captured_at=payload["recorded_at"])
+            payload["context_at_recording"].update(
+                authority="RECORDING_TIME_SNAPSHOT_NOT_CERTIFIED_PRE_TRADE",
+                decision_packet_bound=True, canonical_plan_bound=evidence["plan_id"] is not None,
+                evidence={key: evidence[key] for key in ("sha256", "packet_id", "plan_id")})
+        if timing == "CONTEMPORANEOUS" and _clock().date().isoformat() != decision_date:
+            raise StaleSelection("근거 계산 중 날짜가 바뀌었습니다. 새 판단일을 확인하세요.")
         _insert(con, "decision_event", {k: payload[k] for k in
                 ("event_id", "decision_date", "recorded_at", "ticker", "intention", "timing", "topic")}, payload)
+        if evidence is not None:
+            insert_evidence(con, evidence)
     return payload["event_id"]
 
 

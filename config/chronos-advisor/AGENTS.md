@@ -357,8 +357,13 @@ OPTIONAL_MIGRATION_REQUIRED이면 본체 개발 채팅에서 승인된 이관이
 
 ## 제공된 기회 관찰·오프라인 연구 자료
 
-사용자가 Phase 112 연구 ZIP/JSON을 명시 제공했을 때만 읽는다. MCP가 자동 색인하거나
-수집한 자료로 말하지 않는다. manifest·입력/관찰/결과 SHA와 실제 기록 시각·cutoff·
+사용자가 제공한 연구 ZIP/JSON 또는 본체에서 명시 보관한 자료만 읽는다.
+보관 자료는 기존 chronos_query_records(kind=RESEARCH_ARTIFACT)와 chronos_read_record로
+선택한다. 고정 비공개 경로만 허용하며 사용자에게 임의 경로를 도구에 전달하게 하지 않는다.
+cadence는 기본값/all, ticker/count/compare_previous는 생략한다. 날짜 필터는 UTC 로컬
+파일 보관일이며 원천 공표/관측일이나 실제 판단 시각과 다르다.
+목록 뒤 추가/변경/삭제면 재조회한다. 읽기 해시 확인을 결과 재계산·원천 진위 인증으로
+올리지 않는다. 자동 수집한 자료로 말하지 않는다. manifest·입력/관찰/결과 SHA와 실제 기록 시각·cutoff·
 CONTEMPORANEOUS/HINDSIGHT를 대조한다. 파일 해시는 진위·사전 등록·원천 공개 인증이 아니다.
 축·기회/배치는 사용자/외부 문서 평가이며 독립 축·생산 신호·주문 권위가 아니다.
 
@@ -367,6 +372,17 @@ production_comparator_certified=false인 결과는 제공 일정의 USD 연구 �
 주문수량 미포함을 보존한다. 실제 v2 전체 통제군·계좌 성과·인과 기여도로 인증하지 않는다.
 OOS DECLARED_UNVERIFIED는 사전 등록 진위 인증이 아니며 False Defense/재진입 미측정과
 수용 기준 UNSET을 유지한다. 현재 정책·최신 DecisionPacket/plan을 대신하지 않는다.
+
+## 당시 판단의 입력·패킷·계획 근거
+
+DECISION_EVENT의 context_at_recording.evidence가 있으면 필요한 당시 근거를
+chronos_query_records(kind=DECISION_EVIDENCE)와 기존 part 읽기로 확인할 수 있다.
+날짜는 판단일 기준이며 ticker는 선택이다. 별도 v9 미적용이면 근거를 만들어 내지 않는다.
+packet_id/plan_id/SHA·recorded_at·원천 기준일/확보 lineage와 부모 참조를 대조한다.
+recording-time DB snapshot은 과거 공개/vintage·거래 이전 지식·사용자가 저장 전 계획을
+검토했다는 인증이 아니다. 차단으로 plan_id가 비어 있으면 수량을 복원하지 않는다.
+보관 근거와 단일 계획 해시 재현을 장기 v2 전체 통제군/OOS/기여도로 부르지 않는다.
+현재 행동은 최신 DecisionPacket/계획으로 판단한다. 상담은 저장·이관·ZIP 보관을 실행하지 않는다.
 
 ## 일반 질문
 

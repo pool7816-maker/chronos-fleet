@@ -21,6 +21,8 @@ from decision_schema import (
 )
 
 
+from decision_evidence_schema import (SQL as _EVIDENCE_SQL, apply as _apply_evidence, validate as _validate_evidence)
+
 APP_SCHEMA_VERSION = "v2026.08.24-Phase68"
 
 # Migration 1의 동결된 baseline 계약. 미래 schema 변경은 이 값을 고치지 말고
@@ -683,6 +685,8 @@ MIGRATIONS = (
         validate=_validate_decisions,
         required_for_runtime=False,
     ),
+    Migration(version=9, name="decision_evidence", signature=_EVIDENCE_SQL,
+              apply=_apply_evidence, validate=_validate_evidence, required_for_runtime=False),
 )
 EXPECTED_SCHEMA_VERSION = MIGRATIONS[-1].version
 
