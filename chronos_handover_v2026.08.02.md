@@ -87,6 +87,19 @@ migration 1~8 행을 대조했고 integrity OK, DB 9/9·pending/issue 없음·�
 단일 입력/계획 재현은 장기 v2 전체 통제군·OOS·원천 진위·사용자 사전 검토 인증이 아니다.
 상세 docs/PHASE113_DECISION_EVIDENCE_AND_ARTIFACTS.md, 이 창의 후속 묶음 docs/TODO_NEXT.md §1.2.
 
+### Phase 114 기간별 연구 원장 기반 — 개발 묶음
+
+별도 codex/v2-replay-foundation에서 v2_replay.py와 replay_v2_path.py를 구현했다.
+제공 동결 feature/가격의 시각·vintage·엔진 SHA를 검사하고 정본 상태/적립 복원/고정 탄약
+검토 함수를 재사용한다. 다음 세션 limit·정수수량·수수료·현금/보유·기어와 기간별 해시를 연결한다.
+CLI는 기본 dry-run이며 운영 DB·앱 메뉴·상담 지침을 변경하지 않는다.
+
+현재 범위는 FROZEN_FEATURES_V2_CASH_BUY_PATH_FOUNDATION이다. 원천 신호/hysteresis·전체 전술,
+cycle 만료/재시작·매도/결제·Hard Cap/M1/FIFO·기업행사·환전/세금·벤치마크 통제군은 후속이다.
+완전한 v2·실제 계좌 성과·공개 자료 진위·승격/주문을 인증하지 않는다.
+실제 생산은 Phase 113·DB v9다. 상세 docs/PHASE114_V2_PATH_REPLAY_FOUNDATION.md,
+잔여 docs/TODO_NEXT.md §1.1.1~1.2. 이번 묶음의 운영 배포는 개발 검사와 별개다.
+
 ## 0. 새 창에서 먼저 할 일
 
 1. 개발 작업이면 `AGENTS.md` → `CLAUDE.md` → 이 문서 → `docs/TODO_NEXT.md` 순서로 읽는다.
