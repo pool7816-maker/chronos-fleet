@@ -7,7 +7,7 @@
 
 > 추가 구현: 2026-10-01 Phase 110 1차 검토 자료 승인 배포 완료 (`57f0b9d`).
 > Phase 111 2차 `df05223` 승인 배포·별도 승인 공용 DB v8 이관 완료.
-> Phase 112 3차 기회 관찰·오프라인 비교는 개발 브랜치이며 운영 배포 미실행.
+> Phase 112 3차 `4c87758` 승인 배포 완료. 운영/상담 지침·GitHub·Drive 미러 일치 확인.
 
 ### Phase 110 추가 경로
 
@@ -46,7 +46,7 @@ DECISION_EVENT를 추가해 읽기만 한다. 선택한 원문·평가·거래 �
 예약 수집은 Ready로 복구했다. 상세·백업 경로는 `docs/PHASE111_DECISION_EVENT_JOURNAL.md`.
 실제 사용자 입력·운영 export·상담 재접속은 시험하지 않았다.
 
-### Phase 112 개발 경로와 연구 경계
+### Phase 112 배포 경로와 남은 연구 경계
 
 `research_observations.py`는 월간 리뷰의 다섯 축, 원천 공표/확보/vintage, 기회/관찰 배치,
 반증 조건과 생성 시점의 방법론 해시를 고정한다. Consumer Watch/금리 입력은 제공 자료이며
@@ -55,7 +55,11 @@ DECISION_EVENT를 추가해 읽기만 한다. 선택한 원문·평가·거래 �
 `research_replay.py`는 동일 자본/입금/가격/비용의 제공 일정만 비교하며 실제 v2 전체 통제군은
 미인증이다. DB·정책·주문에 쓰지 않는다. 투자 일지의 확인형 화면에서 관찰/비교 ZIP을 만들고
 해시로 재사용한다. CLI는 dry-run 기본값이다. 상세 `docs/PHASE112_OPPORTUNITY_RESEARCH.md`.
-3차 운영 배포·새 수집·실자료 OOS·인과 기여도·packet/plan 자동 바인딩은 별도 남은 범위다.
+2026-10-01 사용자 배포 요청으로 `4c87758` master fast-forward·GitHub push·Drive apply/check와
+상담 지침의 이전 정본 대조/백업/원자 교체를 완료했다. 추가 DB 이관 없이 실제 DB 8/8·pending/issue
+없음을 읽기 전용 확인했다. 새 자료 수집·외부 AI·과금·주문·실사용 기록 생성은 하지 않았다.
+새 수집·실자료 OOS·인과 기여도·packet/plan 자동 바인딩은 남은 범위다.
+권장 순서·완료 기준·승인은 `docs/TODO_NEXT.md` §1.1을 따른다.
 
 ## 0. 새 창에서 먼저 할 일
 

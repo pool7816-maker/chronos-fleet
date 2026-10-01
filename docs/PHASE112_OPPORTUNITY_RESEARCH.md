@@ -1,7 +1,7 @@
 # Phase 112 — 기회 관찰과 동일 조건 오프라인 연구 (3차 묶음)
 
-2026-10-01 · 개발 브랜치 `codex/research-experiments-v1`.
-3차 운영 배포·새 원천 수집·실자료 백테스트·전략 변경 승인이 아니다.
+2026-10-01 · `codex/research-experiments-v1` 구현·검증 뒤 사용자 승인 배포 완료.
+문서 자체는 새 원천 수집·실자료 백테스트·전략 변경 승인이 아니다.
 
 ## 구현 목적과 권위
 
@@ -146,4 +146,22 @@ Drive 문서 내용·과거 수치를 Git fixture나 현재 시장 판단으로 
 새 연구 기능 검사는 **63개**다. 시점/자료 누락/중복·구조화 코드·비용 후 자본 보존·
 동일 입금 TWR·매도/매수 비용·OOS 분리·보관 해시/수정·CLI dry-run/덮어쓰기 거부·
 무동작 화면 로드·확인형 계산/기록·입력 변경 후 이전 결과 차단을 합성 자료로 검증했다.
-3차 배포는 미실행이며 실제 운영 v2 전체 재현 결과를 생성하지 않았다.
+위 검증은 합성 자료 개발 검사다. 실제 운영 v2 전체 재현 결과를 생성하지 않았다.
+
+
+## 2026-10-01 승인 배포 확인
+
+사용자의 “배포하고 남은 작업 정리” 요청에 따라 다음을 완료했다.
+
+- 검증된 기능 커밋 `4c87758ccf5db36172c39c28adfb46bc8a00d9b4` master fast-forward·GitHub push 성공.
+- 해당 기능 배포의 Drive apply/check PASS, 인수인계 SHA256:
+  `70DA50BF3ACBFE5DB58A09B7234F646A81CBDAC315A25DBF4E5ED1D092EAA259`.
+  후속 잔여 작업 문서 반영 시 미러는 새 문서 SHA로 재갱신하며 현재 값은 sync check를 따른다.
+- 실제 상담 AGENTS는 이전 정본과 대조한 뒤 백업하고 원자 교체했다.
+  백업 `D:\chronos-advisor\.deployment-backups\AGENTS.before-phase112.6a02b36be26d.md`.
+  현재 지침 SHA256 `84625478a39e1b5c49adb5f0c43fee32dd5a766aba25a00a8fe92db705b309b9`.
+- 실제 공용 DB status는 current/expected 8/8, compatible=true, pending/issue 없음이다.
+  추가 DB migration/데이터 생성은 필요하지 않았으며 실행하지 않았다.
+- 상담 프로세스/대화는 강제 재시작하지 않았다. 새 지침·코드의 클라이언트 반영/실자료 기능 QA,
+  운영 ZIP export·신규 원천 수집·실자료 OOS는 미실행이다. 기존 종결 상담 시험은 반복하지 않았다.
+- 실제 남은 작업과 권장 순서는 `docs/TODO_NEXT.md` §1.1을 정본으로 따른다.
