@@ -105,6 +105,23 @@ Drive apply/check로 배포하고 정본 일치를 확인했다. DB v9·앱 메�
 검증은 전체 Python compile 368개·비-live 2135 passed/17 deselected이며 합성/임시 자료 범위다.
 실자료 재현·실행 중 앱 코드 로드·원천 진위·v2 전체 통제군은 인증하지 않았다.
 
+### Phase 115 원천 이력·지속 조건 재현 — 개발 묶음
+
+별도 codex/v2-signal-history에서 v2_signal_replay.py·replay_v2_signals.py를 구현했다.
+제공 관측의 공표/확보/vintage를 시각 순서로 처리하고, 운영 정본 kernel의 Layer 0/1·
+QQQ MDD/SMA와 방법론의 UNKNOWN 초기화·발동/해제 latch를 나란히 재계산한다.
+주/거래일 공백·미확보 revision·중복/단위를 차단하고 시점별 선택 이력과 상태 전환 hash를 남긴다.
+Phase 114 연결은 핵심 신호와 기존 데이터 차단의 교집합만 바꾸며 나머지 전술은 제공 입력이다.
+CLI는 dry-run/명시 보관/재계산 검증이며 DB v9·생산 판단 의미·수집·앱/상담 연결은 변경하지 않는다.
+
+현재 운영은 일부 Layer 0/1의 해제 기준과 SMA120 5/10일 지속 조건을 소비하지 않는다.
+합성 운영 Green/방법론 Red 차이를 확인했다. 연구 결과가 운영 권위를 대체하지 않으며,
+정본 일치를 위한 상태 초기화/저장/조회 경계 설계가 우선 후속이다.
+현재 master/GitHub/Drive 배포는 Phase 114이며 Phase 115의 배포·실자료 재현은 별도 범위다.
+원천 진위·전체 생산 품질/전술·v2 전체 통제군·OOS·성과/세금·승격/주문은 미인증이다.
+검증은 compile 372개·비-live 2,182 passed/17 deselected·새 합성 47개다.
+상세 docs/PHASE115_V2_SIGNAL_HISTORY_AUDIT.md, 잔여 docs/TODO_NEXT.md §1.1.2~1.2.
+
 ## 0. 새 창에서 먼저 할 일
 
 1. 개발 작업이면 `AGENTS.md` → `CLAUDE.md` → 이 문서 → `docs/TODO_NEXT.md` 순서로 읽는다.
