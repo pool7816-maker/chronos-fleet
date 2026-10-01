@@ -98,6 +98,8 @@ def capture_inputs(con, *, today: str, history_days: int = 400) -> dict:
                          ORDER BY finished_at DESC LIMIT 10""", (today,)) if "collection_run" in tables else []
     macro = _rows(con, "SELECT * FROM regime_log WHERE date<=? ORDER BY date DESC LIMIT 1",
                   (today,)) if "regime_log" in tables else []
+    from decision_journal import read_optional_events
+    decisions = read_optional_events(con, date_from=start, date_to=today, limit=1000)
     return {
         "today": today, "history_start": start, "market_rows": rows, "collection_runs": runs,
         "trade_revision": get_trade_revision(con),
@@ -110,6 +112,7 @@ def capture_inputs(con, *, today: str, history_days: int = 400) -> dict:
         "buffer_states": _rows(con, "SELECT * FROM hysteresis_state WHERE date<=? AND date>=?",
                                (today, start)) if "hysteresis_state" in tables else [],
         "stored_regime": macro[0] if macro else None,
+        "decision_journal": decisions,
     }
 
 
@@ -273,6 +276,8 @@ def build_bundle(inputs: dict, *, created_at: str, code_revision: str,
              "research_context.json": json_bytes(context),
              "market_history.jsonl": b"".join(json.dumps(r, ensure_ascii=False, allow_nan=False,
                                      sort_keys=True).encode("utf-8") + b"\n" for r in history)}
+    files["decision_journal.json"] = json_bytes(inputs.get("decision_journal", {
+        "state": "NOT_CAPTURED", "events": [], "execution_authority": False}))
     files["market.txt"] = market_text(current)
     files["market_history.txt"] = market_text(history, history=True)
     files["portfolio.txt"] = portfolio_text(portfolio)

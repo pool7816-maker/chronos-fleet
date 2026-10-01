@@ -127,6 +127,12 @@ venv\Scripts\python.exe -X utf8 health_check.py
 
 ## 6. DB 스키마 변경
 
+Phase 111의 판단 기록 기능은 선택 migration 8이다. 버전 7은 기존 운영과 호환되고
+새 판단 저장/조회만 이관 후 활성화된다. `--status`의 compatible=true와 pending 8은
+함께 나올 수 있다. `--plan`의 required/optional pending을 구분하고 실제 공용 DB 적용은
+별도 승인 후 진행한다. 앱 로드가 선택 기능을 자동 이관하지 않는다.
+설계·시험·적용 계획: `docs/PHASE111_DECISION_EVENT_JOURNAL.md`.
+
 앱과 수집은 스키마를 자동 변경하지 않는다. 새 코드 적용 전 지정 기록자 PC에서
 아래 순서로 확인한다.
 

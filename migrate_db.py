@@ -23,6 +23,10 @@ def _payload(status) -> dict:
         "current_version": status.current_version,
         "expected_version": status.expected_version,
         "pending_versions": list(status.pending_versions),
+        "required_pending_versions": [m.version for m in MIGRATIONS
+                                      if m.required_for_runtime and m.version in status.pending_versions],
+        "optional_pending_versions": [m.version for m in MIGRATIONS
+                                      if not m.required_for_runtime and m.version in status.pending_versions],
         "issues": list(status.issues),
         "reason": status.reason,
     }
@@ -58,6 +62,7 @@ def main() -> int:
             planned = [
                 {"version": migration.version,
                  "name": migration.name,
+                 "required_for_runtime": migration.required_for_runtime,
                  "checksum": migration.checksum}
                 for migration in MIGRATIONS
                 if migration.version in status.pending_versions

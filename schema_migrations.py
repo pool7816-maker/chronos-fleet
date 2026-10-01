@@ -14,6 +14,11 @@ from datetime import datetime
 from typing import Callable, Sequence
 
 from database import get_connection
+from decision_schema import (
+    SQL as _DECISION_SQL,
+    apply as _apply_decisions,
+    validate as _validate_decisions,
+)
 
 
 APP_SCHEMA_VERSION = "v2026.08.24-Phase68"
@@ -612,6 +617,7 @@ class Migration:
     signature: str
     apply: Callable[[sqlite3.Connection], None]
     validate: Callable[[sqlite3.Connection], list[str]]
+    required_for_runtime: bool = True
 
     @property
     def checksum(self) -> str:
@@ -668,6 +674,14 @@ MIGRATIONS = (
         signature=_DEEP_BUY_AMMO_CYCLE_SQL,
         apply=_apply_deep_buy_ammo_cycle,
         validate=_validate_deep_buy_ammo_cycle,
+    ),
+    Migration(
+        version=8,
+        name="decision_event_journal",
+        signature=_DECISION_SQL,
+        apply=_apply_decisions,
+        validate=_validate_decisions,
+        required_for_runtime=False,
     ),
 )
 EXPECTED_SCHEMA_VERSION = MIGRATIONS[-1].version
@@ -739,8 +753,10 @@ def inspect_schema(
                 issues.append(f"checksum mismatch: migration {version}")
         pending = tuple(m.version for m in migrations if m.version not in applied)
         current = max(applied, default=0)
-        compatible = not issues and not pending and current == expected
-        reason = "compatible" if compatible else (
+        required_pending = tuple(m.version for m in migrations
+                                 if m.required_for_runtime and m.version in pending)
+        compatible = not issues and not required_pending
+        reason = ("compatible; optional migration pending" if pending else "compatible") if compatible else (
             "migration required" if not issues else "schema migration mismatch")
         return SchemaStatus(
             compatible, current, expected, pending, tuple(issues), reason)
@@ -773,7 +789,7 @@ def apply_migrations(
         from collect_lease import assert_primary_writer
         assert_primary_writer()
     preflight = inspect_schema(migrations=migrations)
-    if preflight.compatible:
+    if preflight.compatible and not preflight.pending_versions:
         return preflight
     if preflight.issues:
         raise SchemaMigrationError("; ".join(preflight.issues))
@@ -828,7 +844,7 @@ def apply_migrations(
         con.close()
 
     post = inspect_schema(migrations=migrations)
-    if not post.compatible:
+    if not post.compatible or post.pending_versions:
         raise SchemaMigrationError(
             f"post-migration schema incompatible: {post.reason} {post.issues}")
     return post

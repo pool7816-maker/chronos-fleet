@@ -1,6 +1,6 @@
 # 크로노스 — 현재 남은 작업
 
-기준: 2026-10-01, Phase 110 1차 검토 자료 구현 (운영 배포 별도).
+기준: 2026-10-01, Phase 110 승인 배포 완료 / Phase 111 2차 판단 기록 개발 브랜치.
 Phase 109 인수인계 재작성의 기존 완료·미검증 경계는 유지한다.
 전체 지도: `chronos_handover_v2026.08.02.md`.
 새 채팅 시작문: `docs/START_NEW_CHAT.md`.
@@ -14,8 +14,14 @@ Phase 109 인수인계 재작성의 기존 완료·미검증 경계는 유지한
 
 - Phase 110: 한 DB 읽기 시점의 검토 자료 묶음/ZIP·공통 주제 사전·ETF 전용 읽기 경로.
   상세 `docs/PHASE110_REVIEW_BUNDLE_AND_ETF_READERS.md`. 임시 자료 검증 범위이며 운영 export/실제 ETF QA는 별도.
-  2차 판단 사건·거래 연결/migration, 3차 원천·기회/배치 실험은 아직 미구현이다.
-  배포 승인 전에는 새 브랜치 구현을 기존 master/GitHub/Drive 배포 완료로 취급하지 않는다.
+  `57f0b9d` master fast-forward·GitHub push·Drive 미러 apply/check 완료. 상담 AGENTS 백업·갱신 완료.
+  실행 중 MCP의 새 코드 로드는 재연결 후 적용되며 실제 ETF QA·운영 export를 인증하지 않는다.
+- Phase 111: 변경 불가 판단 원문, 실제 자산 거래의 연결/해제 이력, 과정·결과 독립 평가,
+  구조화 입력, 같은 snapshot의 검토 ZIP, 기존 MCP query/read의 DECISION_EVENT 확장.
+  상세 `docs/PHASE111_DECISION_EVENT_JOURNAL.md`. 버전 8은 선택 이관으로 버전 7의 기존 운영을 유지한다.
+  **2차 GitHub/Drive/상담 지침 배포와 실제 공용 DB 이관은 아직 미승인·미적용이다.**
+  검토 가능한 개발 브랜치 결과이며 운영 판단·거래를 새 기록으로 소급 백필하지 않는다.
+  3차 원천·기회/배치 실험·기여도/비용 포함 비교·자동 packet/plan 바인딩은 후속 범위다.
 
 - 생산 판단 `adaptive_growth_v2`, `M1_POLICY_TRANSITION_LIVE`, 사용자 승인형 수동 운용·자동 주문 OFF.
 - CASH 원장 USD를 실제 사용 가능 USD/포트폴리오 현금으로 단일화, 거래 저장 후 공통 파생 갱신.

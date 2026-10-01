@@ -2,7 +2,10 @@
 
 구현일: 2026-10-01. 별도 `codex/review-bundle-v1` 브랜치에서 구현·검증한다.
 이 문서는 구현 계약이며 운영 배포·수집·외부 전송·DB migration·주문 승인이 아니다.
-이번 작업에서는 운영 DB/Drive 파일/별도 상담 배포 폴더를 변경하지 않는다.
+최초 구현에서는 운영 DB/Drive 파일/별도 상담 배포 폴더를 변경하지 않았다.
+2026-10-01 사용자 배포 승인 후 `57f0b9d`를 master에 fast-forward하고 GitHub push와
+Drive 인수인계 미러 apply/check를 완료했다. 별도 상담 AGENTS는 이전 정본과 일치를 확인한 뒤
+백업·원자 교체했다. 운영 DB는 읽기 전용 status로 버전 7/7을 확인했으며 변경하지 않았다.
 
 ## 사용할 수 있는 것
 
@@ -114,10 +117,11 @@ execution_authority=false를 고정한다. 링크를 읽어도 analytical_review
 스키마/ID/참조/해시 변경·MCP 세션/커서·다운로드 화면 무동작 로드를 검사한다.
 2026-10-01 검증: 전체 Python compile 성공, non-live pytest **1922 passed / 17 deselected**,
 입력 분류 감사 포함 전체 검사와 diff 공백 검사 통과. 새 기능 검사는 33개다.
-기존 master의 handover_sync --check는 PASS였으며 새 브랜치는 아직 원격/Drive에 배포하지 않았다.
+최초 구현 시 기존 master의 handover_sync --check는 PASS였다.
+승인 배포 후 로컬 master·origin/master·실제 GitHub SHA `57f0b9d`가 같고 Drive 미러 해시도 같아 check PASS였다.
 실제 운영 DB export/실제 ETF 결과 폴더/외부 모델 상담·클라우드 동기화의 새 QA는 미실행이다.
 
-2차: decision_event/trade 연결·과정/결과 원장과 migration 설계.
+2차 구현: `docs/PHASE111_DECISION_EVENT_JOURNAL.md`. 실제 DB 이관과 2차 배포는 별도 승인 범위다.
 3차: newterm/consumer 원천·기회/배치 알고리즘·비용 포함 비교 실험.
 생산 전략/전술/임계값/승격 조건/자동 주문을 이번에 변경하지 않는다.
 GitHub push·Drive 미러 갱신·실제 데이터 내보내기·migration·수집·유료/외부 AI 전송은

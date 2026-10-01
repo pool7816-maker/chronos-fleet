@@ -5,7 +5,8 @@
 > 이 문서는 시스템 지도이며, 실시간 계좌 명세·오늘의 주문서·새 작업 승인이 아니다.
 > 현재 배포 SHA와 Drive 일치는 `handover_sync.py --check`로 확인한다.
 
-> 추가 구현: 2026-10-01 Phase 110 1차 검토 자료. 별도 브랜치에서 검증하며 운영 배포는 별도다.
+> 추가 구현: 2026-10-01 Phase 110 1차 검토 자료 승인 배포 완료 (`57f0b9d`).
+> Phase 111 2차 판단 기록은 개발 브랜치이며 실제 DB 이관·2차 배포는 별도 승인 대기다.
 
 ### Phase 110 추가 경로
 
@@ -20,8 +21,27 @@ query/read를 확장하여 `ETF_ANALYSIS`로 읽는다. `chronos_mcp/etf_researc
 분리하고 작성자의 policy_verified/QA를 실제 정책·분석·주문 인증으로 올리지 않는다.
 
 저장 경로/지원 필드/기계 검사 한계/실행 예시는 `docs/PHASE110_REVIEW_BUNDLE_AND_ETF_READERS.md`.
-DB migration·수집·외부 AI·유료 API·주문·Drive 갱신은 하지 않았다. 판단 사건/거래 연결과
-새 원천·기회 알고리즘은 후속 묶음이다. 기존 상담 최종 확인을 반복하지 않는다.
+1차 배포는 master fast-forward → GitHub push → Drive 미러 apply/check를 완료했다.
+별도 상담 AGENTS는 이전 정본 일치를 확인한 뒤 백업·갱신했다. 수집·외부 AI·유료 API·주문·
+DB migration은 실행하지 않았다. 실제 DB의 읽기 전용 status는 버전 7/7이었다.
+기존 상담 최종 확인을 반복하지 않는다.
+
+### Phase 111 개발 경로와 승인 경계
+
+`decision_journal.py`는 사용자 확인으로 판단 원문을 변경 불가 저장하고, 연결/해제·정정·재평가를
+추가 이력으로 남긴다. `ui/decision_journal_panel.py`는 투자 일지·리뷰에서 구조화 입력을 제공한다.
+거래는 자산 원장의 ID/당시 전체 행 해시로 연결하며 원장 수정·삭제를 MATCH/CHANGED/DELETED로
+분리한다. 같은 날 기록도 거래 전 판단임을 인증하지 않고, 과거 복기는 RETROSPECTIVE로 표시한다.
+과정·결과 등급을 분리하며 사용자 참고 수익률/손익을 시스템 계산·인과 기여도로 바꾸지 않는다.
+
+검토 묶음에는 같은 DB snapshot의 `decision_journal.json`을 추가한다. 상담은 기존 query/read에
+DECISION_EVENT를 추가해 읽기만 한다. 선택한 원문·평가·거래 동일성이 바뀌면 기존 선택을 차단한다.
+`decision_schema.py`의 선택 migration 8은 기존 1~7 checksum을 보존한다. 버전 7은 일반 운영 호환,
+새 기능만 미사용 상태다. 앱 로드/MCP/자료 ZIP에서 DDL·소급 기록·수집을 하지 않는다.
+
+2차 배포·실제 공용 DB 이관은 아직 적용하지 않았다. 승인 후 지정 기록자에서 백업을 포함한
+명시 migration으로 활성화한다. 시험·적용 계획·미검증 경계는 `docs/PHASE111_DECISION_EVENT_JOURNAL.md`.
+새 원천·기회/배치 알고리즘, 비용 포함 인과 비교, 정식 packet/plan 자동 바인딩은 후속 범위다.
 
 ## 0. 새 창에서 먼저 할 일
 

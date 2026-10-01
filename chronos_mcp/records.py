@@ -12,7 +12,7 @@ import sqlite3
 
 from chronos_mcp.research import PART_CHARS, RecordChanged, _date, normalize_company
 
-DB_KINDS = ("TRADE", "JOURNAL", "PERIOD_REVIEW", "EXTERNAL_ANALYSIS", "MARKET_HISTORY", "ACTION_HISTORY", "ANNUAL_TAX", "SNAPSHOT_PERFORMANCE", "TRADE_PERFORMANCE")
+DB_KINDS = ("TRADE", "JOURNAL", "PERIOD_REVIEW", "EXTERNAL_ANALYSIS", "MARKET_HISTORY", "ACTION_HISTORY", "ANNUAL_TAX", "SNAPSHOT_PERFORMANCE", "TRADE_PERFORMANCE", "DECISION_EVENT")
 MAX_ROWS = 1_000
 MAX_ROW_CHARS = 2_000_000
 MAX_SCAN_CHARS = 16_000_000
@@ -21,7 +21,32 @@ PERIOD_COLUMNS = "id,period_type,period_key,start_date,end_date,commander_note,s
 EXTERNAL_COLUMNS = "id,date,source,report_type,raw_text,claude_summary,conflict_flag,conflict_reason,regime_snapshot,created_at"
 MARKET_COLUMNS = "rowid,date,priority,label,active_rule,qqq_mdd,vix,vix_ma5,move,hy_spread,ig_spread,sahm,real_rate,t10y2y,tnx,skew,pc_equity,fear_greed,usdkrw_zscore,qqq_sma20_status,qqq_sma60_status,macro_light,action_items,created_at"
 ACTION_COLUMNS = "rowid,date,suggested_action,executed,reason,memo"
-POINT_KINDS = ("TRADE", "EXTERNAL_ANALYSIS", "MARKET_HISTORY", "ACTION_HISTORY")
+POINT_KINDS = ("TRADE", "EXTERNAL_ANALYSIS", "MARKET_HISTORY", "ACTION_HISTORY", "DECISION_EVENT")
+
+
+def _decision_records(con, filters, read_id):
+    from decision_journal import read_optional_events, JournalUnavailable
+    try:
+        result = read_optional_events(con, date_from=filters["date_from"], date_to=filters["date_to"],
+                                      ticker=filters["ticker"], limit=MAX_ROWS)
+    except JournalUnavailable:
+        raise RecordsUnavailable("DECISION_EVENT_INTEGRITY_OR_SIZE_ERROR") from None
+    if result["state"] in ("OPTIONAL_MIGRATION_REQUIRED", "INCOMPATIBLE_SCHEMA"):
+        raise RecordsUnavailable("DECISION_EVENT_" + result["state"])
+    records, body = [], None
+    for event in result["events"]:
+        record_id = "db_decision_event_" + event["event_id"]
+        content = _json(event)
+        meta = {"record_id": record_id, "kind": "DECISION_EVENT", "source_table": "decision_event+decision_trade_link+decision_review+trades",
+                "title": f"{event['decision_date']} {event['ticker'] or '전체'} {event['intention']}",
+                "date": event["decision_date"], "recorded_at": event["recorded_at"], "timing": event["timing"],
+                "authority": "USER_RESEARCH_JOURNAL_NOT_POLICY_OR_BROKER_FILL", "execution_proof": False,
+                "sha256": _hash(event), "hash_basis": "IMMUTABLE_EVENT_ALL_LINK_AND_REVIEW_HISTORY_CURRENT_LEDGER_STATE",
+                "may_override_canonical_calculator_inputs": False, "body_read": False, "total_chars": len(content)}
+        records.append(StoredRecord(meta))
+        if read_id == record_id:
+            body = content
+    return records, result["matched_count"], body
 
 
 def _bounded_report_input(con, table, columns):
@@ -239,6 +264,8 @@ class RecordCatalog:
 
     def _scan(self, con, filters: dict, *, read_id: str | None = None):
         kind, cadence = filters["kind"], filters["cadence"]
+        if kind == "DECISION_EVENT":
+            return _decision_records(con, filters, read_id)
         if kind == "ANNUAL_TAX":
             return _tax_record(con, filters)
         if kind == "SNAPSHOT_PERFORMANCE":
@@ -336,13 +363,13 @@ class RecordCatalog:
             raise ValueError("unsupported stored record kind")
         if cadence not in ("daily", "weekly", "monthly", "quarterly", "yearly", "all"):
             raise ValueError("unsupported stored record cadence")
-        if kind in ("EXTERNAL_ANALYSIS", "MARKET_HISTORY", "ACTION_HISTORY", "ANNUAL_TAX", "SNAPSHOT_PERFORMANCE", "TRADE_PERFORMANCE") and cadence not in ("daily", "all"):
+        if kind in ("EXTERNAL_ANALYSIS", "MARKET_HISTORY", "ACTION_HISTORY", "ANNUAL_TAX", "SNAPSHOT_PERFORMANCE", "TRADE_PERFORMANCE", "DECISION_EVENT") and cadence not in ("daily", "all"):
             raise ValueError("this record kind accepts default cadence or all; use date filters")
         if count != 3 or compare_previous:
             raise ValueError("count/compare_previous are research-only; omit for DB records")
         company = normalize_company(ticker) if ticker else ""
-        if company and (kind != "TRADE" or not re.fullmatch(r"[A-Z][A-Z0-9.-]{0,11}", company)):
-            raise ValueError("ticker is only supported for TRADE and must be a ticker or known alias")
+        if company and (kind not in ("TRADE", "DECISION_EVENT") or not re.fullmatch(r"[A-Z][A-Z0-9.-]{0,11}", company)):
+            raise ValueError("ticker is only supported for TRADE/DECISION_EVENT and must be a ticker or known alias")
         begin, finish = _date(date_from), _date(date_to)
         if begin and finish and begin > finish:
             raise ValueError("date_from must not exceed date_to")
@@ -366,7 +393,7 @@ class RecordCatalog:
             "queried_at": datetime.now(timezone.utc).isoformat(),
             "filters": filters, "matched_count": total, "selected_count": len(records),
             "limit": MAX_ROWS, "truncated": total > MAX_ROWS,
-            "date_filter_semantics": "REQUESTED_REPLAY_PERIOD_ALL_PRIOR_TRADES" if kind == "TRADE_PERFORMANCE" else "ANNUAL_ESTIMATE_USING_ALL_YEARS_INPUTS" if kind == "ANNUAL_TAX" else "INCLUSIVE_SNAPSHOT_DATE" if kind == "SNAPSHOT_PERFORMANCE" else "INCLUSIVE_TRADE_DATE" if kind == "TRADE" else "INCLUSIVE_STORED_RECORD_DATE" if kind in POINT_KINDS else "OVERLAPPING_PERIOD",
+            "date_filter_semantics": "REQUESTED_REPLAY_PERIOD_ALL_PRIOR_TRADES" if kind == "TRADE_PERFORMANCE" else "ANNUAL_ESTIMATE_USING_ALL_YEARS_INPUTS" if kind == "ANNUAL_TAX" else "INCLUSIVE_SNAPSHOT_DATE" if kind == "SNAPSHOT_PERFORMANCE" else "INCLUSIVE_TRADE_DATE" if kind == "TRADE" else "DECLARED_DECISION_DATE_NOT_RECORDED_AT" if kind == "DECISION_EVENT" else "INCLUSIVE_STORED_RECORD_DATE" if kind in POINT_KINDS else "OVERLAPPING_PERIOD",
             "scope": "SAVED_COMMANDER_NOTES_ONLY" if kind == "JOURNAL" else kind,
             "issues": (["RESULT_LIMIT_NARROW_DATE_RANGE"] if total > MAX_ROWS else []) +
                       (["SAVED_EXCERPTS_ONLY_SOURCE_COMPLETENESS_NOT_VERIFIED"] if kind == "EXTERNAL_ANALYSIS" and records else []),
