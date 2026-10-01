@@ -8,6 +8,7 @@
 > 추가 구현: 2026-10-01 Phase 110 1차 검토 자료 승인 배포 완료 (`57f0b9d`).
 > Phase 111 2차 `df05223` 승인 배포·별도 승인 공용 DB v8 이관 완료.
 > Phase 112 3차 `4c87758` 승인 배포 완료. 운영/상담 지침·GitHub·Drive 미러 일치 확인.
+> Phase 113 4차 `adc89f6` 승인 배포·상담 지침 반영·공용 DB 8→9 이관 완료. 현재 DB v9.
 
 ### Phase 110 추가 경로
 
@@ -42,7 +43,7 @@ DECISION_EVENT를 추가해 읽기만 한다. 선택한 원문·평가·거래 �
 
 2026-10-01 사용자 승인으로 `df05223` master/GitHub/Drive 미러와 상담 지침을 배포했다.
 별도 DB 확장 승인 뒤 앱/수집 쓰기가 없는 상태에서 예약 수집을 잠시 중지하고 백업·명시 이관을
-완료했다. 현재 DB 8/8·pending/issue 없음, 기존 37개 테이블 내용 보존, 새 판단 기록 0개다.
+완료했다. 그 이관 직후 DB 8/8·pending/issue 없음, 기존 37개 테이블 내용 보존, 새 판단 기록 0개를 확인했다.
 예약 수집은 Ready로 복구했다. 상세·백업 경로는 `docs/PHASE111_DECISION_EVENT_JOURNAL.md`.
 실제 사용자 입력·운영 export·상담 재접속은 시험하지 않았다.
 
@@ -61,7 +62,7 @@ DECISION_EVENT를 추가해 읽기만 한다. 선택한 원문·평가·거래 �
 새 수집·실자료 OOS·인과 기여도·packet/plan 자동 바인딩은 남은 범위다.
 권장 순서·완료 기준·승인은 `docs/TODO_NEXT.md` §1.1을 따른다.
 
-### Phase 113 개발 묶음 — 운영 적용 승인 전
+### Phase 113 승인 배포와 DB v9 활성화
 
 decision_snapshot.py는 계산 소비자를 한 DB transaction으로 묶고 소비한 입력 행을 보존한다.
 decision_evidence.py는 현재 판단 저장의 별도 확인 때 regime/planning/operations와
@@ -74,12 +75,17 @@ v8 일반 운영은 호환되고 새 근거 저장만 이관 전 비활성이다
 research_artifacts.py의 명시 보관은 고정 비공개 logs/research_artifacts/<SHA>.zip만 쓴다.
 chronos_mcp/artifacts.py는 원문/manifest·시점/입력 계약을 읽기 확인하고 기존 query/read에
 RESEARCH_ARTIFACT를 연결한다. DECISION_EVIDENCE와 함께 도구는 기존 14개다.
-상담 지침 정본은 갱신하지만 실제 상담 AGENTS는 배포 승인 뒤 백업·반영한다.
+상담 지침 정본과 실제 상담 AGENTS는 이전 정본 대조·백업·원자 교체를 거쳐 일치한다.
 
-현재 범위는 별도 codex/decision-evidence-v1 worktree 개발이다. 운영 master/GitHub/Drive·
-실제 상담 지침·공용 DB v9는 아직 반영하지 않았다. 수집/외부 AI/유료 API/주문도 실행하지 않았다.
+2026-10-01 사용자 승인으로 기능 커밋 adc89f6을 master fast-forward·GitHub push·Drive apply/check로
+배포하고 실제 상담 지침을 백업·반영했다. 새 앱/상담 연결의 실제 코드 로드는 별도 확인 범위다.
+예약 수집의 원래 상태를 보존하고 지정 기록자·앱/수집/lease/sidecar 경계를 확인한 뒤 승인 DB 8→9를
+명시 백업·이관했다. 백업 chronos_20261001_221729.db와 기존 40개 테이블 내용·기존 schema/sequence·
+migration 1~8 행을 대조했고 integrity OK, DB 9/9·pending/issue 없음·근거 capability=true를 확인했다.
+검증 시 근거 행은 0개였으며 예약 수집은 Enabled=true/Ready로 복구했다.
+수집·외부 AI·유료 API·주문·가짜 판단/근거 생성은 실행하지 않았다.
 단일 입력/계획 재현은 장기 v2 전체 통제군·OOS·원천 진위·사용자 사전 검토 인증이 아니다.
-상세 docs/PHASE113_DECISION_EVIDENCE_AND_ARTIFACTS.md, 실제 잔여/승인 docs/TODO_NEXT.md §1.1~1.2.
+상세 docs/PHASE113_DECISION_EVIDENCE_AND_ARTIFACTS.md, 이 창의 후속 묶음 docs/TODO_NEXT.md §1.2.
 
 ## 0. 새 창에서 먼저 할 일
 

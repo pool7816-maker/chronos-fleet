@@ -1,8 +1,8 @@
 # Phase 113 — 판단 당시 근거와 연구 자료 상담 연결
 
-기준: 2026-10-01. 별도 codex/decision-evidence-v1 worktree 개발 묶음.
-운영 master/GitHub/Drive/상담 프로젝트 반영·공용 DB v9 이관은 별도 승인 뒤 수행한다.
-Phase 110~112 승인 배포 및 실제 공용 DB v8 상태는 이전 배포 기록이다.
+기준: 2026-10-01. codex/decision-evidence-v1 worktree 개발 및 사용자 승인 배포 완료.
+운영 master/GitHub/Drive/상담 지침 반영과 승인 공용 DB 8→9 이관을 완료했다.
+Phase 110~112 배포 및 공용 DB v8은 이전 시점 기록이며 최신 적용 증거는 문서 끝에 남긴다.
 
 ## 이번 범위
 
@@ -92,12 +92,11 @@ DB 행 삭제/다운그레이드를 제공하지 않는다.
   result_calculation_verified_on_read=false를 표시한다. SHA는 동일성이지 서명·진위 인증이 아니다.
 - 상담은 필요 자료를 명시 선택해 읽는다. 기록·계획·ZIP이 최신 DecisionPacket을 대체하지 않는다.
 
-실제 상담 AGENTS는 이번 개발에서 변경하지 않는다. canonical template의 새 읽기 안내는
-코드 배포 승인 후 이전 정본 대조·백업·교체해야 한다.
+개발 검사에서는 실제 상담 AGENTS를 변경하지 않았다. 이후 승인 배포에서 canonical template의
+새 읽기 안내를 이전 정본 대조·백업·교체했다. 새 클라이언트의 실제 로드 확인은 별개다.
 
 ## 실제 남은 작업
 
-- 이번 묶음 코드 배포·상담 지침 반영, 별도 공용 DB v9 이관 승인.
 - 사용자 실제 판단·선택 ETF·검토/연구 ZIP·새 상담 연결의 좁은 실사용 확인.
   가짜 운영 판단/자동 백필/기존 종결 상담 QA 반복은 하지 않는다.
 - 현재 v2 전체 기간 통제군: 동일 자료/자본/입금/비용/시점 및 레짐·기어·ammo cycle·현금 계획.
@@ -125,7 +124,7 @@ REVIEW이므로 plan_id는 없었다. 실제 사용자 판단 저장/수량 계�
 
 운영 master/GitHub/Drive 동기화는 c592ead에서 PASS, 실제 DB status는 8/8 compatible/pending·issue 없음이었다.
 실제 상담 AGENTS SHA는 84625478a39e1b5c49adb5f0c43fee32dd5a766aba25a00a8fe92db705b309b9로 이전 정본 그대로다.
-이번 Phase 113 개발 branch가 배포됐거나 운영 DB v9가 적용됐다는 뜻이 아니다.
+이 문단은 개발 검사 당시의 증거다. 이후 배포·DB v9 적용은 아래 승인 배포 기록을 따른다.
 
 
 ## 최종 개발 검사
@@ -136,4 +135,32 @@ REVIEW이므로 plan_id는 없었다. 실제 사용자 판단 저장/수량 계�
 compatible=true, required pending 없음, optional pending [9], issues 없음, writes=false다.
 선택 v9 SQL checksum은 5c567a5851a78bc319ff94682bbd9eb489523895366c62c07bed22f69cd9bc2a다.
 당시 근거 읽기는 부모 판단 전체 SHA/검색 필드·시각/revision과 자식 ID/SHA를 함께 검증한다.
-코드 배포·실제 DB 이관·사용자 판단 생성·실자료 ZIP 보관·새 상담 클라이언트 시험은 수행하지 않았다.
+위 개발 검사에서는 코드 배포·실제 DB 이관·사용자 판단 생성·실자료 ZIP 보관·새 상담 클라이언트 시험을 수행하지 않았다.
+
+## 2026-10-01 승인 배포와 DB 8→9 적용
+
+- 기능 커밋 `adc89f6bd605b4500481b5829d337ccbead0e345`을 깨끗한 master에 fast-forward하고
+  GitHub push·Drive 인수인계 미러 apply/check PASS를 확인했다.
+- 실제 상담 AGENTS는 이전 배포 정본의 CRLF/LF 차이만 있음을 확인했다. 원본 백업은
+  `D:\chronos-advisor\.deployment-backups\AGENTS.before-phase113.20261001_221535.md`다.
+  새 정본과 원자 교체 후 SHA `29a3e0bab7d35c1ed5ea9eb2d41f304ebb969385395eb693681df3cf7dbfb950` 일치를 확인했다.
+- 지정 기록자 `DESKTOP-M39QKF4`, 앱/수집 프로세스·활성 lease·SQLite sidecar 없음을 확인하고
+  예약 `ChronosFleet_Collect`의 Enabled=true 상태를 보존해 일시 비활성화했다.
+- 명시 `migrate_db.py --apply`의 자동 백업은
+  `G:\내 드라이브\chronos-fleet-db\backups\chronos_20261001_221729.db`다.
+  기존 모듈의 최근 60개 보관 정책에 따라 오래된 백업 1개를 정리했으며 운영 DB 행은 삭제하지 않았다.
+- 이관 전 메모리 snapshot ↔ 백업, 백업 ↔ 이관 후 DB를 대조했다. 기존 40개 테이블은
+  schema_migrations의 기존 1~8 행을 포함하며, 각 행의 타입/값을 해시로 비교해 내용 보존을 확인했다.
+  기존 schema/sequence도 동일하다. 새 v9 근거 테이블·index/immutable guard와 migration 9 행을 추가했다.
+- 백업 버전 8·운영 버전 9, 양쪽 integrity OK, 운영 9/9·pending/issue 없음,
+  v9 checksum 일치·근거 capability=true·검증 시 근거 0행을 확인했다.
+- 검증 보조 코드가 capability 반환형을 잘못 가정해 처음 후검사 출력은 중단됐지만,
+  이관은 이미 성공했고 finally에서 예약을 복구했다. DDL을 반복하지 않고 읽기 전용으로
+  백업/기존 내용/guard/활성 상태를 다시 대조하여 22:19 KST에 후검사를 완료했다.
+- 예약은 Enabled=true/Ready로 복구했다. 비공개 해시 대조 영수증은
+  `D:\chronos-fleet\logs\deployments\phase113_db9_20261001_221729.json`에 보관했다.
+
+실제 사용자 판단 저장·수량 계획의 사전 사용자 검토·운영 ZIP/선택 ETF 읽기·새 상담 연결 QA는
+인증하지 않았다. 추가 수집·외부 AI·유료 호출·주문·가짜 판단/근거 생성은 실행하지 않았다.
+이 창에서 이어갈 개발 묶음과 자료/승인 경계는 `docs/TODO_NEXT.md` §1.2에 정리했다.
+배포 기록·후속 목록 반영 후에도 Python 365개 compile과 비-live 검사 2,091 passed / 17 deselected를 확인했다.
