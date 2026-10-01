@@ -87,7 +87,7 @@ migration 1~8 행을 대조했고 integrity OK, DB 9/9·pending/issue 없음·�
 단일 입력/계획 재현은 장기 v2 전체 통제군·OOS·원천 진위·사용자 사전 검토 인증이 아니다.
 상세 docs/PHASE113_DECISION_EVIDENCE_AND_ARTIFACTS.md, 이 창의 후속 묶음 docs/TODO_NEXT.md §1.2.
 
-### Phase 114 기간별 연구 원장 기반 — 개발 묶음
+### Phase 114 기간별 연구 원장 기반 — 승인 배포 완료
 
 별도 codex/v2-replay-foundation에서 v2_replay.py와 replay_v2_path.py를 구현했다.
 제공 동결 feature/가격의 시각·vintage·엔진 SHA를 검사하고 정본 상태/적립 복원/고정 탄약
@@ -97,8 +97,8 @@ CLI는 기본 dry-run이며 운영 DB·앱 메뉴·상담 지침을 변경하지
 현재 범위는 FROZEN_FEATURES_V2_CASH_BUY_PATH_FOUNDATION이다. 원천 신호/hysteresis·전체 전술,
 cycle 만료/재시작·매도/결제·Hard Cap/M1/FIFO·기업행사·환전/세금·벤치마크 통제군은 후속이다.
 완전한 v2·실제 계좌 성과·공개 자료 진위·승격/주문을 인증하지 않는다.
-실제 생산은 Phase 113·DB v9다. 상세 docs/PHASE114_V2_PATH_REPLAY_FOUNDATION.md,
-잔여 docs/TODO_NEXT.md §1.1.1~1.2. 이번 묶음의 운영 배포는 개발 검사와 별개다.
+현재 배포는 Phase 114·DB v9다. 상세 docs/PHASE114_V2_PATH_REPLAY_FOUNDATION.md,
+잔여 docs/TODO_NEXT.md §1.1.1~1.2. 실제 연구 자료 사용과 실행 중 코드 로드는 별도 확인이다.
 
 2026-10-01 사용자 승인으로 Phase 114 기능 커밋 bae7fab을 master fast-forward·GitHub push·
 Drive apply/check로 배포하고 정본 일치를 확인했다. DB v9·앱 메뉴·상담 지침은 변경하지 않았다.
