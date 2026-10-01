@@ -131,7 +131,14 @@ Phase 111의 판단 기록 기능은 선택 migration 8이다. 버전 7은 기�
 새 판단 저장/조회만 이관 후 활성화된다. `--status`의 compatible=true와 pending 8은
 함께 나올 수 있다. `--plan`의 required/optional pending을 구분하고 실제 공용 DB 적용은
 별도 승인 후 진행한다. 앱 로드가 선택 기능을 자동 이관하지 않는다.
-설계·시험·적용 계획: `docs/PHASE111_DECISION_EVENT_JOURNAL.md`.
+설계·시험·적용 이력: `docs/PHASE111_DECISION_EVENT_JOURNAL.md`.
+2026-10-01 현재 주 PC에서는 승인 후 `df05223` 코드 배포와 공용 DB 버전 8 이관을 완료했다.
+다른 설치의 DB 이관은 자동 실행하지 않는다.
+
+Phase 112 개발: 투자 일지의 기회 관찰·동일 조건 오프라인 비교 연구.
+제공 자료·연구 일정을 해시 ZIP으로 보관하며 DB/생산 전략을 수정하지 않는다.
+실제 v2 전체 재현·원천 진위·계좌 성과는 미인증이다.
+사용법/미검증 범위: `docs/PHASE112_OPPORTUNITY_RESEARCH.md`. 3차 배포는 별도다.
 
 앱과 수집은 스키마를 자동 변경하지 않는다. 새 코드 적용 전 지정 기록자 PC에서
 아래 순서로 확인한다.

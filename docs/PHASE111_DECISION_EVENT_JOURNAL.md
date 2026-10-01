@@ -1,7 +1,8 @@
 # Phase 111 — 판단 사건·거래 연결·과정과 결과 (2차 묶음)
 
-2026-10-01 · `codex/decision-events-v1`. 구현·검증을 위한 개발 브랜치다.
-이 문서는 실제 공용 DB 이관·외부 전송·주문·2차 배포 승인이 아니다.
+2026-10-01 · `codex/decision-events-v1`에서 구현·검증한 2차 묶음.
+사용자 승인 배포·별도 승인 공용 DB v8 이관을 완료했다. 결과는 문서 끝에 기록한다.
+문서 자체는 이관·외부 전송·주문·후속 배포 승인이 아니다.
 
 ## 해결하는 문제
 
@@ -55,7 +56,7 @@ MCP는 cadence 기본값/all, 선택 ticker·date_from/date_to로 조회한다. 
 생략한다. 날짜는 사용자 판단일 기준이다. 목록 SHA에는 원문·전체 부속 이력·현재 연결 원장 상태가
 포함되어 새 평가나 연결 변경도 후속 읽기에서 차단된다. 원문 지시 실행 허가는 없다.
 
-## 이관·활성화 계획 (미실행)
+## 이관·활성화 절차와 배포 전 확인 기록
 
 1. 2차 코드 배포를 승인받아 검증 커밋 → master fast-forward → GitHub push → Drive 미러
    apply/check를 수행한다. 상담 지침 정본도 설치 계약에 맞게 갱신하고 MCP는 재연결한다.
@@ -66,7 +67,7 @@ MCP는 cadence 기본값/all, 선택 ticker·date_from/date_to로 조회한다. 
 4. `--status`로 current/expected 8, pending 없음·issues 없음을 확인한다. 새 판단 입력/조회는
    사용자가 실제 기록을 확인하는 범위에서 진행한다. 과거 기록 자동 백필은 하지 않는다.
 
-현재 운영 DB는 1차 배포 후 읽기 전용 검사에서 버전 7/7이었다. 새 코드의 기대 버전은 8이지만
+아래는 배포 전 상태다. 운영 DB는 1차 배포 후 읽기 전용 검사에서 버전 7/7이었다. 새 코드의 기대 버전은 8이지만
 pending 8만 있으면 compatible=true다. 기존 페이지·수집·상담이 계속 동작하며 새 판단 기능만
 OPTIONAL_MIGRATION_REQUIRED다. 기존 mandatory pending·checksum/guard 불일치는 여전히
 전체 호환 실패다. status의 compatible을 "모든 기능 이관 완료"로 해석하지 않는다.
@@ -89,11 +90,35 @@ rollback·불변 트리거·거래 변경/삭제/해제·잘못된 방향·소�
 이력·오래된 화면 차단·상담 읽기 전용/선택 변경·동시 writer의 snapshot 격리·ZIP 해시·화면
 무동작 로드/확인 없는 저장 거부·입력 분류 정적 감사를 검증한다.
 
-최종 검사: Python **352개 compile 통과**, 비-live pytest **1,975 passed / 17 deselected**.
-새 판단 기능 검사는 53개다. 실제 공용 DB에서는 읽기 전용 plan만 확인했고,
+배포 전 개발 검사: Python **352개 compile 통과**, 비-live pytest **1,975 passed / 17 deselected**.
+새 판단 기능 검사는 53개다. 이 개발 검증 시점의 실제 공용 DB에서는 읽기 전용 plan만 확인했고,
 배포된 1차 master `57f0b9d`의 local/GitHub/Drive handover check도 PASS를 재확인했다.
 
-실제 공용 DB 이관, 운영 자료 export, 실제 상담 클라이언트 재접속/새 데이터 조회는 하지 않았다.
+개발 검증 시점에는 실제 공용 DB 이관, 운영 자료 export, 실제 상담 클라이언트 재접속/새 데이터 조회를 하지 않았다.
 기존 상담 최종 확인을 반복하거나 새 AI/유료 API로 보내지 않았다. 실제 주문·생산 전략/전술·
 임계값·승격 조건은 그대로다. 정식 packet/plan 자동 바인딩, 체결 수집, 기여도 계산,
 비용 포함 반사실 비교, 새 원천·기회/배치 실험은 후속 범위다.
+
+
+## 2026-10-01 승인 배포와 운영 DB 이관 결과
+
+- `df0522349ad0f977f504e878420377c08ca7f5cd`를 master fast-forward·GitHub push했다.
+  Drive 인수인계 미러 apply/check PASS, 파일 SHA256:
+  `655183A128BCFCBB4EFF40427F95B6AA94091616B92C3895997A24DFC17761FC`.
+  배포 당시 문서는 개발 시점 계획을 포함했고 이번 후속 문서가 실제 적용 이력을 보완한다.
+- 실제 상담 AGENTS는 이전 정본 일치를 확인 후 백업·원자 교체했다.
+  백업: `D:\chronos-advisor\.deployment-backups\AGENTS.before-phase111.c15de62e4bd6.md`.
+  배포 파일 SHA256 `6a02b36be26d84b2f59028bcbb7663f96ccf42caeb5d3befbc71efbca7bda998`.
+  MCP 프로세스/상담 세션을 강제 재시작하거나 기존 상담을 반복하지 않았다.
+- 사용자가 **DB 확장도 승인**했다. 지정 기록자 DESKTOP-M39QKF4, lease 없음,
+  앱/수집 쓰기 프로세스 없음·예약 Ready·pending [8]·checksum 일치를 확인했다.
+  예약 수집을 잠시 중지한 뒤 기존 migration 계약으로 백업·이관하고 finally에서 Ready로 복구했다.
+- 백업: `G:\내 드라이브\chronos-fleet-db\backups\chronos_20261001_195029.db`.
+  최근 60개 보관 계약으로 가장 오래된 백업 한 개가 정리됐다.
+  운영 DB 상태 current/expected 8/8, compatible=true, pending/issue 없음.
+- mode=ro 비교에서 기존 37개 테이블의 행 수/내용 SHA가 백업과 같았다.
+  schema_migrations의 새 버전 8 행은 비교에서 별도 처리했다.
+  새 판단 원장은 EMPTY, 0개다. 실제 거래/시장 자료를 소급 기록하지 않았다.
+- 수집·외부 AI·유료 API·주문·생산 전략/임계값 변경은 실행하지 않았다.
+  실제 사용자 판단 저장·운영 export·상담 재접속 검증은 미실행이다.
+  3차 오프라인 연구 구현·한계는 `docs/PHASE112_OPPORTUNITY_RESEARCH.md`를 따른다.

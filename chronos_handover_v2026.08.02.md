@@ -6,7 +6,8 @@
 > 현재 배포 SHA와 Drive 일치는 `handover_sync.py --check`로 확인한다.
 
 > 추가 구현: 2026-10-01 Phase 110 1차 검토 자료 승인 배포 완료 (`57f0b9d`).
-> Phase 111 2차 판단 기록은 개발 브랜치이며 실제 DB 이관·2차 배포는 별도 승인 대기다.
+> Phase 111 2차 `df05223` 승인 배포·별도 승인 공용 DB v8 이관 완료.
+> Phase 112 3차 기회 관찰·오프라인 비교는 개발 브랜치이며 운영 배포 미실행.
 
 ### Phase 110 추가 경로
 
@@ -26,7 +27,7 @@ query/read를 확장하여 `ETF_ANALYSIS`로 읽는다. `chronos_mcp/etf_researc
 DB migration은 실행하지 않았다. 실제 DB의 읽기 전용 status는 버전 7/7이었다.
 기존 상담 최종 확인을 반복하지 않는다.
 
-### Phase 111 개발 경로와 승인 경계
+### Phase 111 배포 경로와 실제 DB 활성화
 
 `decision_journal.py`는 사용자 확인으로 판단 원문을 변경 불가 저장하고, 연결/해제·정정·재평가를
 추가 이력으로 남긴다. `ui/decision_journal_panel.py`는 투자 일지·리뷰에서 구조화 입력을 제공한다.
@@ -39,9 +40,22 @@ DECISION_EVENT를 추가해 읽기만 한다. 선택한 원문·평가·거래 �
 `decision_schema.py`의 선택 migration 8은 기존 1~7 checksum을 보존한다. 버전 7은 일반 운영 호환,
 새 기능만 미사용 상태다. 앱 로드/MCP/자료 ZIP에서 DDL·소급 기록·수집을 하지 않는다.
 
-2차 배포·실제 공용 DB 이관은 아직 적용하지 않았다. 승인 후 지정 기록자에서 백업을 포함한
-명시 migration으로 활성화한다. 시험·적용 계획·미검증 경계는 `docs/PHASE111_DECISION_EVENT_JOURNAL.md`.
-새 원천·기회/배치 알고리즘, 비용 포함 인과 비교, 정식 packet/plan 자동 바인딩은 후속 범위다.
+2026-10-01 사용자 승인으로 `df05223` master/GitHub/Drive 미러와 상담 지침을 배포했다.
+별도 DB 확장 승인 뒤 앱/수집 쓰기가 없는 상태에서 예약 수집을 잠시 중지하고 백업·명시 이관을
+완료했다. 현재 DB 8/8·pending/issue 없음, 기존 37개 테이블 내용 보존, 새 판단 기록 0개다.
+예약 수집은 Ready로 복구했다. 상세·백업 경로는 `docs/PHASE111_DECISION_EVENT_JOURNAL.md`.
+실제 사용자 입력·운영 export·상담 재접속은 시험하지 않았다.
+
+### Phase 112 개발 경로와 연구 경계
+
+`research_observations.py`는 월간 리뷰의 다섯 축, 원천 공표/확보/vintage, 기회/관찰 배치,
+반증 조건과 생성 시점의 방법론 해시를 고정한다. Consumer Watch/금리 입력은 제공 자료이며
+실제 자동 수집/자동 점수/생산 신호가 아니다. 과거 복기와 당시 관찰을 분리한다.
+
+`research_replay.py`는 동일 자본/입금/가격/비용의 제공 일정만 비교하며 실제 v2 전체 통제군은
+미인증이다. DB·정책·주문에 쓰지 않는다. 투자 일지의 확인형 화면에서 관찰/비교 ZIP을 만들고
+해시로 재사용한다. CLI는 dry-run 기본값이다. 상세 `docs/PHASE112_OPPORTUNITY_RESEARCH.md`.
+3차 운영 배포·새 수집·실자료 OOS·인과 기여도·packet/plan 자동 바인딩은 별도 남은 범위다.
 
 ## 0. 새 창에서 먼저 할 일
 

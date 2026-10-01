@@ -38,6 +38,8 @@ from ui.review_bundle_panel import render_review_bundle_panel
 render_review_bundle_panel(st)
 from ui.decision_journal_panel import render_decision_journal_panel
 render_decision_journal_panel(st)
+from ui.research_experiment_panel import render_research_experiment_panel
+render_research_experiment_panel(st)
 
 
 # ──────────────────────────────────────────────────────────────────────

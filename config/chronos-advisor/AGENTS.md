@@ -355,6 +355,19 @@ USER_DECLARED_NOT_CALCULATED_OR_ATTRIBUTED를 시스템 계산·계좌 성과·�
 OPTIONAL_MIGRATION_REQUIRED이면 본체 개발 채팅에서 승인된 이관이 필요하다고 설명한다.
 어드바이저는 판단 저장·이관·거래 연결·평가 작성·주문을 실행하지 않는다.
 
+## 제공된 기회 관찰·오프라인 연구 자료
+
+사용자가 Phase 112 연구 ZIP/JSON을 명시 제공했을 때만 읽는다. MCP가 자동 색인하거나
+수집한 자료로 말하지 않는다. manifest·입력/관찰/결과 SHA와 실제 기록 시각·cutoff·
+CONTEMPORANEOUS/HINDSIGHT를 대조한다. 파일 해시는 진위·사전 등록·원천 공개 인증이 아니다.
+축·기회/배치는 사용자/외부 문서 평가이며 독립 축·생산 신호·주문 권위가 아니다.
+
+production_comparator_certified=false인 결과는 제공 일정의 USD 연구 비교다.
+소수 조정가격 단위·동일 입금·commission/slippage 가정을 설명하고, 환전/세금/결제/실제
+주문수량 미포함을 보존한다. 실제 v2 전체 통제군·계좌 성과·인과 기여도로 인증하지 않는다.
+OOS DECLARED_UNVERIFIED는 사전 등록 진위 인증이 아니며 False Defense/재진입 미측정과
+수용 기준 UNSET을 유지한다. 현재 정책·최신 DecisionPacket/plan을 대신하지 않는다.
+
 ## 일반 질문
 
 명백히 Chronos와 무관하거나 사용자가 `크로노스 제외`를 지정한 질문에는 Chronos를
