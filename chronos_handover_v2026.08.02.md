@@ -137,10 +137,33 @@ analyzers/annex_state.py의 공통 발동/해제 산술·신호 코드를 Phase 
 전체 Python compile 374개, 비-live 검사 2,285 passed / 17 deselected를 통과했다.
 2026-10-02 실제 DB 읽기 전용 schema status는 v9/9·pending/issue 없음이었다.
 
-현재 master/GitHub/Drive 배포는 Phase 114다. Phase 115·116 배포, 실제 운영 원천 adapter·
-DB 확장·지속/해제 생산 적용은 후속이다. 상태 계약의 선언된 품질/원천 hash를 진위 인증이나
+현재 master/GitHub/Drive 배포는 Phase 114다. 원천/임시 원장 연결은 아래 Phase 117 개발 범위다.
+Phase 115~117 배포, 운영 기록자·DB 확장·지속/해제 생산 적용은 후속이다. 상태 계약의 선언된 품질/원천 hash를 진위 인증이나
 실자료 OOS/전체 v2 통제군으로 바꾸지 않는다. 상세 docs/PHASE116_ANNEX_STATE_ALIGNMENT_DESIGN.md,
 다음 구현 docs/TODO_NEXT.md §1.1.3~1.2.
+
+### Phase 117 운영 자료·임시 상태 이력·판단 근거 연결 — 개발 묶음
+
+2026-10-02 codex/annex-source-journal에서 annex_sources.py의 기존 지표/meta·QQQ 가격·
+수집 원장 읽기와 품질/지속 측정, annex_journal_schema.py·annex_journal.py의 불변 원장·
+원자 발행·source/head 경쟁 검사·UNKNOWN부터 재계산을 구현했다. 저장/DDL API는 임시
+DB에서만 동작한다. 잠정 선택 10번은 migration registry에 등록/적용하지 않았다.
+
+annex_binding.py의 연구 참조는 packet/plan과 같은 해시에 결속되며 기존 사용자 확인형
+decision_evidence의 한 읽기 transaction에도 보관된다. optional journal 부재 때는 기존 계약을
+유지한다. 참조 MATCH는 생산 방향/상태 일치·주문 권한이 아니다. 운영 latch는 미활성이다.
+계좌 발행 실패와 원천 실패를 분리하며 실제 기록·checkpoint·수집을 생성하지 않았다.
+
+실제 DB 읽기에서 과거 관측/meta/가격 날짜 결손과 최신 수집 원장의 naive 시각을 확인했다.
+앞으로의 수집 시작/종료는 명시 시간대로 기록하도록 수정했다. 과거 행을 추정 수정하지 않는다.
+NFCI/Indeed 신선도 기준은 기본 미확정/차단이며 합성 연구 가정을 생산 설정으로 올리지 않는다.
+음수 Sahm은 정상 해제 근거로 허용했다. 시장 위험이나 현재 운영 장애를 새 연구 차단으로 판정하지 않는다.
+
+전체 Python compile 379개·비-live 2,384 passed / 17 deselected·새 연결 검사 99개를 통과했다.
+실제 DB 읽기 전용 schema status는 v9/9·pending/issue 없음이었다.
+현재 배포는 Phase 114·DB v9이며 Phase 115~117은 배포 전이다. 실자료 진위/OOS·장기 저장소,
+운영 migration/기록자·lease·seed/shadow·최종 regime 연결과 활성화는 후속이다.
+상세 docs/PHASE117_OPERATIONAL_SOURCE_AND_SHADOW_JOURNAL.md, 다음 docs/TODO_NEXT.md §1.1.4~1.2.
 
 ## 0. 새 창에서 먼저 할 일
 

@@ -123,6 +123,8 @@ def assemble_decision_packet(
             current_matrix = normalize_json_value(planning.get("as_of_matrix") or {})
             if incoming_matrix != current_matrix:
                 raise ValueError("execution plan context mismatch")
+            if plan.get("annex_shadow") != planning.get("annex_shadow"):
+                raise ValueError("execution plan shadow reference mismatch")
         if not plan.get("quantity_evidence"):
             plan_state = str(plan.get("state") or "")
             blocked = execution_state_blocks_quantity(plan_state)
@@ -420,6 +422,9 @@ def assemble_decision_packet(
         or source_as_of.get("market")
         or r.get("date")
     )
+    if planning.get("annex_shadow") is not None:
+        from annex_binding import validate_reference
+        sections["annex_shadow"] = validate_reference(planning["annex_shadow"])
     return finalize_decision_packet(sections, built_at=generated, as_of=as_of)
 
 

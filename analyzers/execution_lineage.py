@@ -258,9 +258,16 @@ def assess_execution_freshness(
 
 def finalize_execution_plan(plan: Mapping[str, Any] | None, context: Mapping[str, Any]) -> dict:
     body = normalize_json_value(dict(plan or {}))
+    if (body.get("plan_id") or body.get("plan_hash")) and body.get("annex_shadow") != context.get("annex_shadow"):
+        raise ValueError("execution plan shadow reference mismatch")
     body.pop("plan_id", None)
     body.pop("plan_hash", None)
     body["as_of_matrix"] = normalize_json_value(context.get("as_of_matrix") or {})
+    if context.get("annex_shadow") is not None:
+        from annex_binding import validate_reference
+        body["annex_shadow"] = normalize_json_value(validate_reference(context["annex_shadow"]))
+    elif "annex_shadow" in body:
+        raise ValueError("execution plan shadow reference has no context")
     digest = hashlib.sha256(canonical_json(body).encode("utf-8")).hexdigest()
     body["plan_hash"] = digest
     body["plan_id"] = f"plan_{digest[:16]}"
@@ -275,6 +282,12 @@ def validate_execution_plan_identity(plan: Mapping[str, Any] | None) -> dict:
     actual_hash = hashlib.sha256(canonical_json(body).encode("utf-8")).hexdigest()
     actual_id = f"plan_{actual_hash[:16]}"
     errors = []
+    if "annex_shadow" in body:
+        try:
+            from annex_binding import validate_reference
+            validate_reference(body["annex_shadow"])
+        except (ValueError, TypeError, KeyError):
+            errors.append("invalid annex shadow reference")
     if not expected_hash:
         errors.append("plan_hash missing")
     elif expected_hash != actual_hash:

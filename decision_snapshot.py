@@ -95,6 +95,10 @@ class _Borrowed:
     def __init__(self, scope):
         self.scope = scope
 
+    @property
+    def in_transaction(self):
+        return self.scope.raw.in_transaction
+
     def execute(self, sql, args=()):
         try:
             return _Cursor(self.scope, self.scope.raw.execute(sql, args), sql, args)

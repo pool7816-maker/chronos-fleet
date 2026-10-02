@@ -278,5 +278,17 @@ def validate_decision_packet(packet: Mapping[str, Any]) -> None:
     if expected_ids and [str(item.get("id")) for item in catalog or []] != expected_ids:
         errors.append("tactics.catalog does not match expected_ids")
 
+    if "annex_shadow" in packet or "annex_shadow" in plan:
+        try:
+            from annex_binding import validate_reference
+            validate_reference(packet.get("annex_shadow"))
+            if plan and plan.get("annex_shadow") != packet.get("annex_shadow"):
+                errors.append("packet/plan annex shadow reference mismatch")
+            from research_observations import instant
+            if instant(packet["annex_shadow"]["read_at"]) > instant(identity.get("built_at")):
+                errors.append("annex shadow reference is newer than packet")
+        except (ValueError, TypeError, KeyError):
+            errors.append("invalid packet annex shadow reference")
+
     if errors:
         raise DecisionPacketError("; ".join(errors))

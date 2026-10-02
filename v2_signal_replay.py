@@ -91,7 +91,7 @@ def _validate(spec):
         value = number(record["value"], -1e12, 1e12)
         if name in ("QQQ_PRICE", "VIX", "VIX3M", "MOVE", "ICSA", "INDEED_POSTINGS") and value <= 0:
             raise ResearchError("V2_SIGNAL_POSITIVE_VALUE")
-        if name in ("HY_SPREAD", "SAHM_RULE") and value < 0:
+        if name == "HY_SPREAD" and value < 0:
             raise ResearchError("V2_SIGNAL_NEGATIVE_VALUE")
         text_field(record["vintage"], limit=300)
         text_field(record["source_ref"], limit=2000)

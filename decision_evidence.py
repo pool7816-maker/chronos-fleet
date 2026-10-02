@@ -98,6 +98,8 @@ def capture(con, *, event_id, question, request=None, captured_at=None):
         revision = get_connection().execute("SELECT rev FROM trades_revision WHERE id=1").fetchone()[0]
         regime = run_regime(save=False, allow_network_fallback=False)
         planning = build_planning_context(regime)
+        from annex_binding import capture_reference, attach_to_planning
+        planning = attach_to_planning(planning, capture_reference(get_connection(), stamp))
         operations = build_operations_snapshot(regime=regime, include_collection_health=False)
         if req["kind"] != "REVIEW":
             req["cost_overrides"] = load_effective_user_constraints()["execution_costs"]

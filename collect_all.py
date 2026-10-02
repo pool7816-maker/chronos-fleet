@@ -214,6 +214,11 @@ def _collect_bond_comovement_metrics() -> dict:
     return metrics
 
 
+def _collection_now():
+    """Future run evidence uses an explicit configured timezone; no legacy rewrite."""
+    return datetime.now(pytz.timezone(TIMEZONE))
+
+
 def _write_run_log(today: str, result: "CollectResult",
                    started_at: str | None = None,
                    identity: CollectRunIdentity | None = None,
@@ -224,13 +229,15 @@ def _write_run_log(today: str, result: "CollectResult",
     v2026.06.27: 최상위 관측성 — started_at/finished_at/duration_sec/exit_code 추가
     (장기 운영에서 '언제 끝났고 얼마나 걸렸나' 추적).
     Phase 32: DB 원장 추가. JSON은 DB 장애 시에도 남는 비상 경로로 유지."""
-    now = datetime.now()
-    finished_at = now.strftime("%Y-%m-%d %H:%M:%S")
+    now = _collection_now()
+    finished_at = now.isoformat(timespec="seconds")
     dur = None
     if started_at:
         try:
-            dur = round((now - datetime.strptime(
-                started_at, "%Y-%m-%d %H:%M:%S")).total_seconds(), 1)
+            start = datetime.fromisoformat(started_at)
+            if start.tzinfo is None:
+                raise ValueError("legacy run timezone unknown")
+            dur = round((now - start).total_seconds(), 1)
         except (ValueError, TypeError):
             dur = None
     resolved_exit = exit_code if exit_code is not None else (
@@ -816,7 +823,7 @@ def collect_all(
 
     kst   = pytz.timezone(TIMEZONE)
     today = datetime.now(kst).strftime("%Y-%m-%d")
-    started = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    started = _collection_now().isoformat(timespec="seconds")
     target = require_database_target(write=save_to_db)
     source = source or ("test" if target.mode == "local_dev" else "cli_manual")
     if source not in VALID_SOURCES:
