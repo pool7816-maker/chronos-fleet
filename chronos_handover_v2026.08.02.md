@@ -122,6 +122,26 @@ CLI는 dry-run/명시 보관/재계산 검증이며 DB v9·생산 판단 의미�
 검증은 compile 372개·비-live 2,182 passed/17 deselected·새 합성 47개다.
 상세 docs/PHASE115_V2_SIGNAL_HISTORY_AUDIT.md, 잔여 docs/TODO_NEXT.md §1.1.2~1.2.
 
+### Phase 116 상태 정합 설계·계산 계약 — 개발 묶음
+
+2026-10-02 별도 codex/annex-state-contract에서 초기화·마지막 상태/현재 품질 분리·
+중복/역순·규칙 변경·checkpoint 이력 재계산의 순수 계약을 구현했다.
+analyzers/annex_state.py의 공통 발동/해제 산술·신호 코드를 Phase 115 연구 계산기가 소비한다.
+운영 Layer 0/1 지속·해제는 아직 활성화하지 않았다. checkpoint project는 설계/연구 후보만 반환한다.
+
+기존 날짜별 hysteresis UPSERT와 공표/vintage 필드 부재를 확인하고 append-only
+원천/batch/checkpoint·조건부 head, core 이력과 최종 regime 권위 분리, 명시 기록자·
+읽기 경계와 UNKNOWN 초기화/rollout을 설계했다. 선택 migration 10은 잠정 설계이며 등록/적용하지 않았다.
+보조 get_regime_at의 오늘 로그 누락 fallback은 작업 브랜치에서 DB-only·save=False로 수정하고
+공통 KST 날짜를 사용한다. 저장된 과거는 재계산/수정하지 않는다.
+전체 Python compile 374개, 비-live 검사 2,285 passed / 17 deselected를 통과했다.
+2026-10-02 실제 DB 읽기 전용 schema status는 v9/9·pending/issue 없음이었다.
+
+현재 master/GitHub/Drive 배포는 Phase 114다. Phase 115·116 배포, 실제 운영 원천 adapter·
+DB 확장·지속/해제 생산 적용은 후속이다. 상태 계약의 선언된 품질/원천 hash를 진위 인증이나
+실자료 OOS/전체 v2 통제군으로 바꾸지 않는다. 상세 docs/PHASE116_ANNEX_STATE_ALIGNMENT_DESIGN.md,
+다음 구현 docs/TODO_NEXT.md §1.1.3~1.2.
+
 ## 0. 새 창에서 먼저 할 일
 
 1. 개발 작업이면 `AGENTS.md` → `CLAUDE.md` → 이 문서 → `docs/TODO_NEXT.md` 순서로 읽는다.

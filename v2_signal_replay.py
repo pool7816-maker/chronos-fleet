@@ -13,6 +13,7 @@ import math
 from config import LAYER0_THRESHOLDS as L0, LAYER1_THRESHOLDS as L1, MDD_LEVELS, QQQ_CONSEC_REQUIRED
 from research_observations import ResearchError, choice, day, digest, encode, instant, keys, number, text_field
 from analyzers.execution_lineage import XNYS_TIMEZONE, _is_xnys_session, latest_completed_xnys_session
+from analyzers.annex_state import evaluate_predicate, reduce_latches, SIGNALS as LATCHES, rules_sha256
 from analyzers.regime_source_kernels import judge_icsa, judge_nfci, judge_indeed, judge_vix_term
 from analyzers.regime import _judge_annex_d_4tier, _judge_layer1_confirmation
 from v2_replay import DATA_KINDS, MAX_BYTES, engine_identity as path_engine_identity, replay as replay_path
@@ -29,13 +30,12 @@ SERIES = {
     "ICSA": ("WEEKLY", "PERSONS_SA"),
     "NFCI_LEVERAGE": ("WEEKLY", "INDEX"), "INDEED_POSTINGS": ("WEEKLY", "INDEX"),
 }
-LATCHES = ("icsa", "nfci_leverage", "vix_term", "indeed", "sahm", "hy", "move", "qqq_sma120")
 DERIVED = ("layer0_active", "layer1_score", "qqq_mdd", "sma20_confirmed", "sma60_confirmed", "data_ready")
 
 
 def engine_identity():
     """Bind loaded threshold dictionaries as well as normalized engine sources."""
-    return {**path_engine_identity(),
+    return {**path_engine_identity(), "annex_rules_sha256": rules_sha256(),
             "signal_thresholds_sha256": digest({"layer0": L0, "layer1": L1,
                                               "qqq_consec_required": QQQ_CONSEC_REQUIRED})}
 
@@ -220,42 +220,34 @@ def _snapshot(selected, at, limits):
     if weekly["ICSA"]:
         ma4 = sum(r["value"] for r in h[-4:]) / 4
         low = min(r["value"] for r in h)
-        pct = (ma4 - low) / low
-        t = L0["icsa"]
-        predicates["icsa"] = (ma4 >= t["trigger_abs"] and pct >= t["trigger_pct"],
-                              ma4 < t["release_abs"] and pct < t["release_pct"])
+        predicates["icsa"] = evaluate_predicate("icsa", {"ma4": ma4, "w52_low": low})
     h = history["NFCI_LEVERAGE"]
     if h:
         t = L0["nfci_leverage"]
-        predicates["nfci_leverage"] = (
-            _streak(h, lambda v: v > t["trigger"], "WEEKLY") >= t["trigger_weeks"],
-            _streak(h, lambda v: v < t["release"], "WEEKLY") >= t["release_weeks"])
+        predicates["nfci_leverage"] = evaluate_predicate("nfci_leverage", {
+            "trigger_count": _streak(h, lambda v: v > t["trigger"], "WEEKLY"),
+            "release_count": _streak(h, lambda v: v < t["release"], "WEEKLY")})
     if ratios:
         t = L0["vix_term"]
-        predicates["vix_term"] = (_streak(ratios, lambda v: v < t["trigger"]) >= t["trigger_days"],
-                                  _streak(ratios, lambda v: v > t["release"]) >= t["release_days"])
+        predicates["vix_term"] = evaluate_predicate("vix_term", {
+            "trigger_count": _streak(ratios, lambda v: v < t["trigger"]),
+            "release_count": _streak(ratios, lambda v: v > t["release"])})
     if weekly["INDEED_POSTINGS"]:
         h = history["INDEED_POSTINGS"]
         yoy = (h[-1]["value"] - h[-53]["value"]) / h[-53]["value"]
-        predicates["indeed"] = (yoy <= L0["indeed"]["trigger_yoy"], yoy > L0["indeed"]["release_yoy"])
+        predicates["indeed"] = evaluate_predicate("indeed", {"yoy": yoy})
     for latch, name in (("sahm", "SAHM_RULE"), ("hy", "HY_SPREAD"), ("move", "MOVE")):
         if current[name] is not None:
-            predicates[latch] = (current[name] >= L1[latch]["trigger"], current[name] < L1[latch]["release"])
+            predicates[latch] = evaluate_predicate(latch, {"value": current[name]})
     if qqq_ready:
-        predicates["qqq_sma120"] = (sma[120]["below_days"] >= L1["qqq_sma120"]["trigger_days"],
-                                    sma[120]["above_days"] >= L1["qqq_sma120"]["release_days"])
+        predicates["qqq_sma120"] = evaluate_predicate("qqq_sma120", {
+            "trigger_count": sma[120]["below_days"], "release_count": sma[120]["above_days"]})
     return {"history": history, "issues": sorted(set(issues)), "layer0": layers, "layer1": layer1,
             "qqq_mdd": mdd, "sma": sma, "predicates": predicates, "current": current}
 
 
 def _reduce(states, predicates):
-    updated = dict(states)
-    for name, (trigger, release) in predicates.items():
-        if trigger:
-            updated[name] = "ACTIVE"
-        elif release:
-            updated[name] = "INACTIVE"
-    return updated
+    return reduce_latches(states, predicates)
 
 
 def _tier(active, score, mdd, ready):

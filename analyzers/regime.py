@@ -4875,7 +4875,7 @@ def get_regime_at(date_str: str | None = None,
         - run_regime()과 동등한 인터페이스 (action_items / hysteresis 등 그대로)
 
     Args:
-        date_str         : 'YYYY-MM-DD' 또는 None(오늘 = run_regime 라이브)
+        date_str         : 'YYYY-MM-DD' 또는 None(오늘 KST = DB-only 조회)
         include_quadrant : True면 4분면 좌표(period_snapshot)도 합치기
 
     Returns:
@@ -4888,17 +4888,18 @@ def get_regime_at(date_str: str | None = None,
             label_freq[r['label']] += 1
             ...
     """
-    from datetime import date as _date
     from database import load_regime_at, get_period_snapshot_at
 
-    target = date_str or _date.today().isoformat()
+    today = kst_today().isoformat()
+    target = date_str or today
 
     # 1. regime_log 조회
     regime = load_regime_at(target)
     if regime is None:
-        # 오늘이고 아직 저장 안 됐다면 라이브 호출 fallback
-        if date_str is None or date_str == _date.today().isoformat():
-            return run_regime()
+        # 조회의 저장 자료 누락은 DB-only 계산으로 보완한다. 상태 저장은
+        # 명시 기록자 경계에서만 하며 과거 조회·앱 로드가 원장을 쓰지 않는다.
+        if date_str is None or date_str == today:
+            return evaluate_regime()
         return None
 
     # 2. period_snapshot 합치기 (선택)
