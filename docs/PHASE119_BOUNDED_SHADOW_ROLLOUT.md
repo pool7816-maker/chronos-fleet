@@ -2,7 +2,7 @@
 
 기준: 2026-10-03 KST. 사용자 승인 순서: 결함/연결 검증 → 코드 배포 → 백업/DB 9→10 → 좁은 shadow.
 이 문서의 개발 설명 자체가 향후 수집·생산 상태 전환·주문 승인으로 이어지지 않는다.
-실제 적용 결과는 아래 운영 기록에 실행 후 추가한다. Phase 118 사전 검토는 당시 결과로 보존한다.
+승인 적용을 완료했고 아래 운영 기록에 실제 결과를 남겼다. Phase 118 사전 검토는 당시 결과로 보존한다.
 
 ## 구현
 
@@ -39,4 +39,47 @@
 
 ## 운영 기록
 
-실제 배포/이관/1건 적용 결과는 실행 후 기록한다. 현재 개발 검증 중이다.
+2026-10-03 21:11~21:12 KST에 아래 순서로 완료했다.
+
+1. 기능 HEAD `4a514faac0da06a627812a68ae8ecadfa7804863`을 master fast-forward·GitHub push·
+   Drive apply/check로 배포했다. Phase 118 장기 원장/선택 migration과 Phase 119 수정이 함께 포함됐다.
+2. PRIMARY·운영 앱/MCP/수집 프로세스 없음·lease 0·sidecar 없음·다음 예약 10/04 09:00을
+   새로 확인했다. 예약 `ChronosFleet_Collect`를 일시 비활성화하고 status→plan→apply로 이관했다.
+3. 백업/실제 DB의 기존 41개 테이블 모든 행의 순서 독립 hash/개수, 기존 schema 객체 전체,
+   migration 1~9 전체 행을 대조해 보존을 확인했다. 이관 직후 새 다섯 테이블은 0행이었다.
+   실제 DB는 v10/10·pending/issue 없음, 백업/이관 전후 실제 DB integrity OK다.
+4. 새 수집 없이 실제 원천 SHA를 preview와 대조한 후 별도 진단 사건/유효 lease로 1건 저장했다.
+   과거 naive run 문자열을 수정하지 않았다. 기존 41개 내용/schema/이관 metadata는 적용 후에도 동일하다.
+5. checkpoint/batch/publication/head 각 1행, 원천 중복 제거 record 2,884행이다.
+   cutoff `2026-10-03T21:11:48.369139+09:00`, `BLOCKED_DATA`, production_connected=false,
+   execution_authority=false. 전체 replay와 발행 receipt가 동일하고 별도 보관 pin 대조도 통과했다.
+6. lease 0·journal/wal/shm 없음, 예약 Enabled=true/Ready로 복구했고 마지막 실행/결과는
+   여전히 10/03 15:00:01/0, 다음 예약은 10/04 09:00이다. 새 외부 수집은 실행하지 않았다.
+
+이관 백업: `G:\내 드라이브\chronos-fleet-db\backups\chronos_20261003_211143.db`.
+별도 보존 v9 복구점: `G:\내 드라이브\chronos-fleet-db\migration_archives\phase119_v9_20261003_211141.db`.
+진단 직전 v10/0행 백업: `G:\내 드라이브\chronos-fleet-db\backups\chronos_20261003_211147.db`.
+기존 keep=60으로 정리될 가장 오래된 두 파일도 migration_archives에 해시 대조 후 보존했다.
+진단 작업 전체(사전 preview·백업·lease/발행/해제 포함)는 약 1.39초였다. write lock만의 시간이 아니다.
+로컬 비공개 운영 결과: `D:\chronos-fleet\logs\phase119_rollout\20261003_211141_result.json`.
+개별 원문 행을 외부로 export하지 않았고 위 로그에는 요약/감사 hash만 남긴다.
+
+외부 감사 pin은 이 기록과 별도 로컬 로그에 보관한다. DB에서 자기 hash를 읽어 자동으로 신뢰하지 않는다.
+
+```json
+{"sequence":1,"sha256":"87d31aee7f84ee5567f7cad154ee85cd0935721ab33253d3c6dcc2c360bf6511"}
+```
+
+## 현재 차단과 실제 남은 작업
+
+실제 저장 snapshot의 8개 신호 품질은 모두 FAILED다. 최신 run의 naive 시각,
+관측/meta/가격 lineage 결손·비세션 관측, NFCI/Indeed 주간 신선도 기준 UNSET이 진단에 남는다.
+이는 현재 생산 시장 색상이나 전체 health 판정이 아니다. 초기 진단 1건을 유효한 시장 seed로 부르지 않는다.
+
+- 다음 자연 예약 run에서 aware 시각/lineage를 읽기 확인하고 품질 차단 원인을 분리한다.
+  과거 시각/관측일 보정은 하지 않는다. NFCI/Indeed의 실제 신선도 정책은 정본/자료 검토와 결정이 필요하다.
+- 읽기 전용 생산 판단과 shadow의 차이 비교, v10 장기 참조/compact evidence와 packet/plan 소비자 연결.
+  명시 완료 hook은 구현됐지만 기본 자동 기록은 OFF다. 지속 기록 선택은 후속 운영 범위다.
+- 실제 근거가 충분한 UNKNOWN 초기화/지속·해제 확인, 장기 디스크/성능·영속 anchor/producer 전환,
+  실제 OOS는 미검증이다. Drive 클라우드 동기화 완료·다른 PC 상태·새 앱/상담 UI 로드는 인증하지 않았다.
+- 생산 latch/regime 활성화는 이후 증거/consumer 검증과 별도 승인을 거친다. 자동 주문 OFF를 유지한다.

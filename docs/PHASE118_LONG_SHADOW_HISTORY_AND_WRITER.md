@@ -1,5 +1,8 @@
 # Phase 118 — 장기 shadow 이력·검증 anchor·명시 기록자
 
+> 이 문서는 Phase 118 개발·사전 검토 당시 기록이다. 이후 결함 수정·코드 배포·실제 v10 이관·
+> 차단 진단 1건 적용은 `docs/PHASE119_BOUNDED_SHADOW_ROLLOUT.md`에서 완료했다. 옛 미완료 표기를 현재로 재사용하지 않는다.
+
 기준: 2026-10-03 KST. 별도 `codex/annex-history-writer` 개발 묶음, 배포 전.
 승인된 Phase 115~117을 기능 HEAD `21cb7e7`과 배포 기록 `506640a`로 master fast-forward·
 GitHub push·Drive apply/check 완료했고 세 정본 일치를 확인했다. 현재 운영 코드 배포는 Phase 117이다.

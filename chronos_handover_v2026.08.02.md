@@ -8,7 +8,10 @@
 > 추가 구현: 2026-10-01 Phase 110 1차 검토 자료 승인 배포 완료 (`57f0b9d`).
 > Phase 111 2차 `df05223` 승인 배포·별도 승인 공용 DB v8 이관 완료.
 > Phase 112 3차 `4c87758` 승인 배포 완료. 운영/상담 지침·GitHub·Drive 미러 일치 확인.
-> Phase 113 4차 `adc89f6` 승인 배포·상담 지침 반영·공용 DB 8→9 이관 완료. 현재 DB v9.
+> Phase 113 4차 `adc89f6` 승인 배포·상담 지침 반영·당시 공용 DB 8→9 이관 완료.
+> 현재: 2026-10-03 Phase 118~119 코드 `4a514fa` 승인 배포·공용 DB v10·초기 BLOCKED_DATA shadow 1건 적용 완료.
+> 기존 41개 내용/구조·이관 1~9 보존, 전체 replay/integrity OK, 자동 shadow OFF·예약 Ready.
+> 현재 상세는 Phase 119와 docs/TODO_NEXT.md이며 아래 과거 미완료 표기를 현재 상태로 재사용하지 않는다.
 
 ### Phase 110 추가 경로
 
@@ -163,12 +166,12 @@ NFCI/Indeed 신선도 기준은 기본 미확정/차단이며 합성 연구 가�
 실제 DB 읽기 전용 schema status는 v9/9·pending/issue 없음이었다.
 2026-10-03 사용자 승인으로 기능 HEAD 21cb7e7을 master fast-forward·GitHub push·Drive apply/check로
 배포하고 3자 일치를 확인했다. DB 이관·수집·실제 checkpoint 생성은 실행하지 않았다.
-실행 중 앱/MCP의 새 코드 로드는 확인하지 않았다. 현재 코드 배포는 Phase 117, DB는 v9다.
+실행 중 앱/MCP의 새 코드 로드는 확인하지 않았다. 당시 코드 배포는 Phase 117, DB는 v9였다. 현재는 Phase 119를 따른다.
 실자료 진위/OOS·장기 저장소,
 운영 migration/기록자·lease·seed/shadow·최종 regime 연결과 활성화는 후속이다.
 상세 docs/PHASE117_OPERATIONAL_SOURCE_AND_SHADOW_JOURNAL.md, 다음 docs/TODO_NEXT.md §1.1.4~1.2.
 
-### Phase 118 장기 shadow 이력·검증 anchor·명시 기록자 — 개발 묶음
+### Phase 118 장기 shadow 이력·검증 anchor·명시 기록자 — 개발·사전 검토 당시 기록
 
 2026-10-03 `codex/annex-history-writer`에서 정규화 record/참조 batch와 publication 이력,
 순차 전체 replay·별도 신뢰 감사 pin, 전체 검증으로만 발급되는 같은 연결의 검증 cursor를 구현했다.
@@ -181,7 +184,7 @@ NFCI/Indeed 신선도 기준은 기본 미확정/차단이며 합성 연구 가�
 annex_writer.py는 동일 DB·PRIMARY·완료 run의 기록자 정보·기존 lease owner/TTL·등록 schema를
 처음/commit 직전에 확인한다. 수집 hook·실제 seed/shadow 발행·생산 모드는 아직 연결/활성화하지 않았다.
 
-현재 배포 정본은 Phase 117 `506640a`이며 이 Phase 118은 개발·배포 전이다. 당일 실제 DB의
+사전 검토 당시 배포 정본은 Phase 117 `506640a`였고 Phase 118은 개발·배포 전이었다. 당일 실제 DB의
 읽기 전용 status는 v9/9·pending/issue 없음이었다. v10 장기 패킷/계획/compact evidence 연결과
 생산 차이 비교·최종 regime 원자 연결은 후속이다. 과거 DB 승인을 새 v10 적용으로 해석하지 않는다.
 전체 Python compile 384개·비-live 2,436 passed / 17 deselected·새 검사 52개를 통과했다.
@@ -194,13 +197,25 @@ annex_writer.py는 동일 DB·PRIMARY·완료 run의 기록자 정보·기존 le
 상세 docs/PHASE118_APPLICATION_READINESS_REVIEW.md.
 
 
-### Phase 119 승인 shadow rollout — 진행 중
+### Phase 119 결함 수정·운영 연결·좁은 shadow — 승인 적용 완료
 
-시간 순서 결함과 완료 run/동일 lease의 선택 hook을 수정하고, 감사 밖의 짧은 쓰기·시한·
-독립 실패 처리를 구현했다. 기본 자동 shadow는 OFF다. 초기 품질 차단 진단만 허용하는 명시 CLI를
-추가했다. 사용자 승인 순서로 검증/코드 배포/백업/실제 v10 이관/좁은 1건 진단을 진행한다.
-실제 완료 여부는 실행 후 갱신하며, 위 Phase 118 검토의 보류/미배포 표기는 당시 경계다.
-상세 `docs/PHASE119_BOUNDED_SHADOW_ROLLOUT.md`. 생산 상태 전환/새 수집/외부 AI/주문은 이번 범위가 아니다.
+2026-10-03 코드 `4a514fa`를 master fast-forward·GitHub push·Drive apply/check로 배포했다.
+수집 시도 시작→lease 획득→완료의 정상 순서를 수정하고, 완료 log 이후 같은 lease의 선택 hook,
+읽기 감사 뒤 같은 연결의 검증 cursor로 짧은 발행·시한·shadow 독립 실패를 연결했다.
+기본 자동 shadow는 OFF다. 전체 compile 387개·비-live 2,458 passed/17 deselected·관련 74개 통과.
+
+21:11~21:12 KST에 예약/운영 쓰기 중지 경계를 확인하고 백업·명시 공용 DB 9→10 이관을 완료했다.
+백업/운영의 기존 41개 테이블 내용/schema·migration 1~9가 보존됐고 integrity OK·v10/10·pending/issue 없음이다.
+새 수집 없이 기존 원천을 현재 진단 cutoff로 읽어 별도 사건/lease의 BLOCKED_DATA 1건을 저장했다.
+원천 record 2,884·batch/checkpoint/publication/head 각 1행, 전체 replay/외부 pin 대조 일치다.
+원본 수집 run/naive 시각을 수정하지 않았으며 lease 0·예약 Enabled/Ready로 복구했다.
+현재 8개 신호 FAILED는 shadow 품질 진단이며 생산 시장 색상/health 판정이 아니다.
+
+백업·외부 감사 hash·운영 기록은 `docs/PHASE119_BOUNDED_SHADOW_ROLLOUT.md`.
+다음 자연 예약 run의 aware/lineage 확인·주간 신선도 정책/가격 원천 품질·생산 차이 비교·
+v10 장기 참조/compact evidence/packet·plan 소비자 연결이 남는다. 실제 OOS/장기 성능·producer 전환,
+새 앱/상담 UI 로드·Drive 클라우드 동기화 완료·다른 PC 상태는 인증하지 않았다.
+생산 latch/regime 활성화·자동 지속 기록 선택은 후속 범위다. 생산/수량/주문/외부 AI 권한은 바꾸지 않았다.
 
 
 ## 0. 새 창에서 먼저 할 일
