@@ -247,6 +247,14 @@ NFCI의 DST/휴일·중간 달력 주 누락·coverage/페이지 재확인, Inde
 전체 compile 397개·비-live 2,528 passed / 17 deselected·신규 25개를 통과했다.
 상세 `docs/PHASE121_SOURCE_RELEASE_FRESHNESS_REVIEW.md`. 새 도구 배포·생산 정책 결정은 남는다.
 
+### Phase 122 남은 작업·사용자 결정·후속 설계 — 문서, 미적용
+
+2026-10-04 사용자 요청으로 codex/remaining-work-design에서 후속 설계를 정리했다.
+배포/지연 처리 원칙과 향후 실제 적용·생산 권한·연구 가정/수용치·증빙 결정을 구분한다.
+v1 동결 재생/새 generation 분리·UNKNOWN 초기화·가격 원본 후보·공표/vintage·전체 재현의 순서를 설계했다.
+상세 `docs/PHASE122_REMAINING_WORK_DECISIONS_AND_DESIGN.md`, 현재 작업 표는 docs/TODO_NEXT.md.
+이번 변경은 문서뿐이며 새 코드 구현·실제 DB/수집/정책/생산 변경이나 실행 승인이 아니다.
+
 ## 0. 새 창에서 먼저 할 일
 
 1. 개발 작업이면 `AGENTS.md` → `CLAUDE.md` → 이 문서 → `docs/TODO_NEXT.md` 순서로 읽는다.

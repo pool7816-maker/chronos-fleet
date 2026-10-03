@@ -11,6 +11,8 @@ Phase 120 기능 `33004e3`의 master/GitHub/Drive 승인 배포를 완료했다.
 10/04 09:00 자연 수집은 아직 대기이며 09:15 KST 한 번의 읽기 follow-up을 등록했다.
 신선도·출처의 일정/관측일 검토 도구는 별도 codex/source-release-review에서 구현했으며 아직 배포 전이다.
 상세 `docs/PHASE121_SOURCE_RELEASE_FRESHNESS_REVIEW.md`.
+사용자 결정·자료·실행 승인을 분리한 후속 설계는 `docs/PHASE122_REMAINING_WORK_DECISIONS_AND_DESIGN.md`다.
+Phase122는 codex/remaining-work-design의 문서 설계이며 코드/운영 적용이 아니다.
 상세 `docs/PHASE120_SHADOW_QUALITY_COMPARISON_BINDING.md`.
 Phase 109 인수인계 재작성의 기존 완료·미검증 경계는 유지한다.
 전체 지도: `chronos_handover_v2026.08.02.md`.
@@ -216,6 +218,20 @@ NFCI의 Eastern DST·휴일·달력 누락/만료와 오래된 페이지를 구�
 실제 PC 이전은 §2의 조건이 생겼을 때만 진행한다. 자료량·장기 관측은 구현으로 대체할 수 없다.
 현재 v2 전체 replay·실자료 OOS·원천 진위·인과 기여도는 아직 인증하지 않았다.
 생산 임계값·UNSET 수용 기준·FULLY_LIVE 승격·자동 주문은 이번 배포로 변경하지 않았다.
+
+## 1.3 남은 작업의 결정 시점과 구현 설계
+
+상세 `docs/PHASE122_REMAINING_WORK_DECISIONS_AND_DESIGN.md`.
+지금 검토할 것은 Phase121 읽기 도구의 새 코드 배포(D0)와 자료 지연 시 미확정/차단·경보를 분리하는 원칙(D1)이다.
+실제 추가 수집/복구/DB 확장(D2), 자동 shadow 기록과 생산 전환(D3)은 범위·근거·검증 결과를 준비한 뒤 결정한다.
+연구 자본/기간/집행 가정(D4)과 성과 허용치(D5)는 입력표·실제 비교/OOS 보고 후 확정한다.
+역사 원가 증빙(I1)과 새 실사용 사례/ZIP 선택(D6)은 해당 작업 때 필요한 부분만 받는다.
+
+기술 설계 순서는 자연 run/읽기 연결 → v1 버전 보존·임시 generation → 원천/가격 후보·주간 adapter →
+한정 shadow/지속 기록 → 같은 snapshot의 생산 전환 검토다.
+전체 v2 신호/전술·현금/매도/결제/cycle·회계/FIFO/기업행사·동일 조건 비교/연구 관문은
+순수 계산/임시 자료로 나눠 개발하고 원천 없는 실제 기간의 완성 판정은 보류한다.
+Phase122 문서 작성으로 신선도/수치 UNSET·생산 권한·DB·예약을 바꾸지 않았다.
 
 ## 2. 실제 주 PC를 바꿀 때 필요한 확인
 
