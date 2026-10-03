@@ -96,7 +96,7 @@ def test_v8_keeps_runtime_and_unbound_journal_until_explicit_v9(tmp_path, monkey
     apply_migrations(backup=False, migrations=MIGRATIONS[:8])
     before = path.read_bytes()
     status = inspect_schema()
-    assert status.compatible and status.pending_versions == (9,)
+    assert status.compatible and status.pending_versions == (9, 10)
     with pytest.raises(journal.JournalUnavailable, match="9"):
         record()
     assert before == path.read_bytes()
@@ -107,7 +107,7 @@ def test_v8_keeps_runtime_and_unbound_journal_until_explicit_v9(tmp_path, monkey
     apply_migrations(backup=False)
     with sqlite3.connect(path) as con:
         assert old == con.execute("SELECT version,name,checksum FROM schema_migrations WHERE version<=8").fetchall()
-    assert inspect_schema().current_version == 9
+    assert inspect_schema().current_version == MIGRATIONS[-1].version
 
 
 def test_actual_engine_capture_readonly_blocked_context_and_offline_replay(temp_db, monkeypatch):

@@ -6,6 +6,7 @@ Phase 114 기능 bae7fab의 master/GitHub/Drive 배포·정본 일치를 확인�
 Phase 115 원천 재현·Phase 116 상태 계약·Phase 117 원천/임시 이력/참조 연결의 기능 HEAD 21cb7e7을
 master fast-forward·GitHub push·Drive apply/check로 승인 배포했고 3자 일치를 확인했다.
 이번 배포에서 DB 확장·수집·실제 checkpoint 생성은 하지 않았다. 실행 중 코드 로드는 미확인이다.
+Phase 118 장기 shadow 이력·선택 migration 10 등록·명시 기록자는 개발 묶음이며 배포 전이다.
 Phase 109 인수인계 재작성의 기존 완료·미검증 경계는 유지한다.
 전체 지도: `chronos_handover_v2026.08.02.md`.
 새 채팅 시작문: `docs/START_NEW_CHAT.md`.
@@ -109,8 +110,8 @@ Phase 115 개발/배포로 UNSET 기준·FULLY_LIVE·자동 주문을 바꾸거�
 
 원천 record/batch/checkpoint append-only·head 조건부 갱신·core/최종 regime 권위 분리,
 읽기 무쓰기·seed/품질/rollout 설계를 완료했다. 임시 구현과 연구 참조 연결은 Phase 117에서 진행했다.
-운영 DB schema/기록자·생산 상태 연결은 아직 미구현이다.
-잠정 선택 migration 10은 등록/적용하지 않았다. 공표/vintage 부재를 추정 생성하지 않는다.
+운영 DB schema/명시 기록자 코드는 Phase 118에서 개발했다. 생산 상태 연결은 미구현이다.
+Phase 116 당시 잠정 선택 migration 10은 미등록이었으며 이후 코드 등록은 Phase 118을 따른다. 공표/vintage 부재를 추정 생성하지 않는다.
 
 위 개발 묶음은 Phase 117의 읽기 adapter·임시 불변 원장·연구 참조 결속으로 구현했다.
 실제 수집/공용 DB 이관·seed·생산 모드 전환은 해당 구현과 초기화 근거를 검토한 뒤
@@ -125,17 +126,39 @@ NFCI/Indeed 신선도 기준은 기본 미확정/차단이다. 앞으로의 수�
 
 불변 source/batch/checkpoint·CAS head와 전체 이력 재계산, 동일 후보 무증가·역순/규칙/자료
 변경 거절·원자 rollback을 임시 DB에서 구현했다. DDL/기록은 OS temp/메모리에만 허용하며
-잠정 migration 10은 미등록이다. 기존 1~9 계약을 보존한다.
+Phase 117 당시 잠정 migration 10은 미등록이었다. Phase 118의 별도 정규화 schema 등록도 기존 1~9 계약을 보존한다.
 
 같은 checkpoint/rules/batch/source/producer 참조를 canonical plan/packet과 사용자 확인형
 근거에 연결한다. 연구 provenance이며 생산 상태/수량/gate나 권한을 변경하지 않는다.
 상세 docs/PHASE117_OPERATIONAL_SOURCE_AND_SHADOW_JOURNAL.md.
 전체 compile 379개·비-live 2,384 passed / 17 deselected·새 연결 검사 99개를 통과했다.
 
-**다음 구현**은 장기 이력 검증/용량·신뢰 anchor → 운영 선택 migration/지정 기록자·lease →
-명시 초기화·shadow 발행/현재 생산 차이 비교 → 최종 regime 원자 발행/읽기 연결이다.
+**장기 이력 검증/용량·신뢰 anchor와 운영 선택 migration/지정 기록자·lease API**는 Phase 118에서 개발했다.
+다음 구현은 완료 run 이후의 명시 초기화·shadow 발행/현재 생산 차이 비교·v10 장기 참조/compact evidence →
+최종 regime 원자 발행/읽기 연결이다.
 NFCI/Indeed 신선도 기준·원천 공백 처리·seed 근거 결정이 필요하다. 코드 배포/공용 DB 확장,
 실제 수집/shadow 생성·지속/해제 생산 적용은 필요한 승인 범위를 구분한다.
+
+## 1.1.5 Phase 118 장기 shadow 이력·검증 anchor·명시 기록자 — 개발 범위
+
+정규화 원천 record/참조 batch·publication/조건부 head와 순차 전체 replay,
+별도 신뢰 감사 pin·동일 연결 검증 cursor를 개발했다. 최초 전체 검증 이후 자기 발행만
+증분 검증하고 다른 쓰기/rollback·코드/schema 변경은 재검증을 요구한다. 501개 품질 차단
+합성 이력과 8 MB 초과 재현에서 저장 중복 제거·읽기 무쓰기를 확인했다. 실제 장기 OOS가 아니다.
+
+선택 migration 10 등록과 동일 DB·PRIMARY·완료 수집 run·owner/TTL·등록 schema를 확인하는
+명시 shadow writer API를 구현했다. v9 일반 운영 호환과 기존 1~9 checksum을 보존한다.
+실제 DB는 v9이며 코드 배포·v9→10 백업/이관·실제 seed/shadow 생성은 후속 승인 범위다.
+수집 자동 hook·v10 장기 packet/plan/compact evidence consumer·생산 latch는 연결하지 않았다.
+상세 docs/PHASE118_LONG_SHADOW_HISTORY_AND_WRITER.md.
+전체 compile 384개·비-live 2,436 passed / 17 deselected·새 집중 검사 52개 통과.
+실제 DB는 배포 코드 기준 v9/9, 개발 코드 기준 v9/10·optional pending 10만 있고 compatible/issue 없음이었다.
+
+**다음 개발**은 완료 run 이후·동일 lease 안의 명시 shadow 발행 경계/UNKNOWN 초기화,
+현재 생산과의 차이 비교·v10 장기 참조/compact evidence 연결이다. 임시/합성 자료부터 검증한다.
+NFCI/Indeed 신선도 기준·원천 관측/meta/가격 공백 처리·초기화 근거는 실제 적용 전에 결정한다.
+별도 생산 모드 승인은 최종 regime 원자 발행/읽기 consumer와 shadow 증거를 검토한 뒤 받는다.
+최대 100,000개 성능·영속 trusted anchor/producer 전환·실자료/OOS는 미검증이다.
 
 ## 1.2 이 창에서 이어갈 수 있는 작업 묶음
 
@@ -152,7 +175,7 @@ NFCI/Indeed 신선도 기준·원천 공백 처리·seed 근거 결정이 필요
 | 병행 | 새 기능의 좁은 실사용 확인 | 사용자가 선택한 ETF·검토/연구 ZIP의 읽기·해시/시점 대조, 새 앱/상담 연결에서 새 자료 경로 확인 | 실제 판단 저장에는 사용자 내용·확인이 필요. ZIP 보관은 사용자 선택/확인, 외부 AI 시험은 전송 범위·횟수 승인. 기존 종결 시험 반복 없음 |
 
 입력·연구 원장 기반과 원천 감사·상태 계약·임시 저장 연결은 Phase 114~117 승인 배포 범위다.
-다음 개발 권장은 **1번의 장기 이력 검증/운영 기록자 경계부터**다. 전체 v2 비교는 여러 단계로 나누고,
+장기 이력 검증/운영 기록자 API는 Phase 118에서 개발했다. 다음 권장은 **명시 shadow 발행·생산 차이 비교·장기 참조 연결부터**다. 전체 v2 비교는 여러 단계로 나누고,
 공식 원천/vintage가 없는 구간은 미검증으로 남긴다. 2번은 계산 도구와 기준 확정을 분리하고,
 3번은 연결 코드와 실제 수집을 분리해 개발할 수 있다. 실사용 확인은 선택 자료가 준비되는 만큼 병행한다.
 

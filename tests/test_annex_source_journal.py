@@ -536,7 +536,7 @@ def test_optional_prototype_does_not_change_registered_migrations(temp_db):
     c.execute('BEGIN IMMEDIATE');schema.apply_temporary(c);c.commit()
     assert c.execute('SELECT version,name,checksum FROM schema_migrations ORDER BY version').fetchall()==before
     state=inspect_schema(c)
-    assert state.current_version==9 and state.pending_versions==() and all(m.version!=10 for m in MIGRATIONS)
+    assert state.current_version==MIGRATIONS[-1].version and state.pending_versions==()
     assert c.execute('PRAGMA integrity_check').fetchone()[0]=='ok'
     c.close()
 

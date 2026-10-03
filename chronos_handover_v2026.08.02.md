@@ -97,7 +97,7 @@ CLI는 기본 dry-run이며 운영 DB·앱 메뉴·상담 지침을 변경하지
 현재 범위는 FROZEN_FEATURES_V2_CASH_BUY_PATH_FOUNDATION이다. 원천 신호/hysteresis·전체 전술,
 cycle 만료/재시작·매도/결제·Hard Cap/M1/FIFO·기업행사·환전/세금·벤치마크 통제군은 후속이다.
 완전한 v2·실제 계좌 성과·공개 자료 진위·승격/주문을 인증하지 않는다.
-현재 배포는 Phase 114·DB v9다. 상세 docs/PHASE114_V2_PATH_REPLAY_FOUNDATION.md,
+Phase 114 배포 당시 DB는 v9였다. 상세 docs/PHASE114_V2_PATH_REPLAY_FOUNDATION.md,
 잔여 docs/TODO_NEXT.md §1.1.1~1.2. 실제 연구 자료 사용과 실행 중 코드 로드는 별도 확인이다.
 
 2026-10-01 사용자 승인으로 Phase 114 기능 커밋 bae7fab을 master fast-forward·GitHub push·
@@ -131,7 +131,7 @@ analyzers/annex_state.py의 공통 발동/해제 산술·신호 코드를 Phase 
 
 기존 날짜별 hysteresis UPSERT와 공표/vintage 필드 부재를 확인하고 append-only
 원천/batch/checkpoint·조건부 head, core 이력과 최종 regime 권위 분리, 명시 기록자·
-읽기 경계와 UNKNOWN 초기화/rollout을 설계했다. 선택 migration 10은 잠정 설계이며 등록/적용하지 않았다.
+읽기 경계와 UNKNOWN 초기화/rollout을 설계했다. 당시 선택 migration 10은 잠정 설계였으며 등록/적용하지 않았다. 이후 코드 등록은 Phase 118을 따른다.
 보조 get_regime_at의 오늘 로그 누락 fallback은 작업 브랜치에서 DB-only·save=False로 수정하고
 공통 KST 날짜를 사용한다. 저장된 과거는 재계산/수정하지 않는다.
 전체 Python compile 374개, 비-live 검사 2,285 passed / 17 deselected를 통과했다.
@@ -147,7 +147,7 @@ analyzers/annex_state.py의 공통 발동/해제 산술·신호 코드를 Phase 
 2026-10-02 codex/annex-source-journal에서 annex_sources.py의 기존 지표/meta·QQQ 가격·
 수집 원장 읽기와 품질/지속 측정, annex_journal_schema.py·annex_journal.py의 불변 원장·
 원자 발행·source/head 경쟁 검사·UNKNOWN부터 재계산을 구현했다. 저장/DDL API는 임시
-DB에서만 동작한다. 잠정 선택 10번은 migration registry에 등록/적용하지 않았다.
+DB에서만 동작한다. 당시 잠정 선택 10번은 registry에 등록/적용하지 않았다. 이후 정규화 등록은 Phase 118 범위다.
 
 annex_binding.py의 연구 참조는 packet/plan과 같은 해시에 결속되며 기존 사용자 확인형
 decision_evidence의 한 읽기 transaction에도 보관된다. optional journal 부재 때는 기존 계약을
@@ -167,6 +167,26 @@ NFCI/Indeed 신선도 기준은 기본 미확정/차단이며 합성 연구 가�
 실자료 진위/OOS·장기 저장소,
 운영 migration/기록자·lease·seed/shadow·최종 regime 연결과 활성화는 후속이다.
 상세 docs/PHASE117_OPERATIONAL_SOURCE_AND_SHADOW_JOURNAL.md, 다음 docs/TODO_NEXT.md §1.1.4~1.2.
+
+### Phase 118 장기 shadow 이력·검증 anchor·명시 기록자 — 개발 묶음
+
+2026-10-03 `codex/annex-history-writer`에서 정규화 record/참조 batch와 publication 이력,
+순차 전체 replay·별도 신뢰 감사 pin, 전체 검증으로만 발급되는 같은 연결의 검증 cursor를 구현했다.
+다른 쓰기/rollback/코드·schema 변화는 재검증을 요구하고 자기 성공 commit만 증분 검증한다.
+501개 품질 차단 합성 사건으로 기존 500개/8 MB 범위를 넘는 재현과 record 재사용을 검사했다.
+실제 장기 표본/OOS·최대 100,000개 성능·공개 원천 진위를 인증한 것은 아니다.
+
+선택 migration 10은 새로운 annex_shadow_* 다섯 테이블로 등록했다. Phase 117의 임시 prototype과
+분리하고 기존 1~9 checksum을 보존한다. v9 일반 운영은 호환되며 실제 공용 DB를 이관하지 않았다.
+annex_writer.py는 동일 DB·PRIMARY·완료 run의 기록자 정보·기존 lease owner/TTL·등록 schema를
+처음/commit 직전에 확인한다. 수집 hook·실제 seed/shadow 발행·생산 모드는 아직 연결/활성화하지 않았다.
+
+현재 배포 정본은 Phase 117 `506640a`이며 이 Phase 118은 개발·배포 전이다. 당일 실제 DB의
+읽기 전용 status는 v9/9·pending/issue 없음이었다. v10 장기 패킷/계획/compact evidence 연결과
+생산 차이 비교·최종 regime 원자 연결은 후속이다. 과거 DB 승인을 새 v10 적용으로 해석하지 않는다.
+전체 Python compile 384개·비-live 2,436 passed / 17 deselected·새 검사 52개를 통과했다.
+새 개발 코드로 읽은 실제 DB도 v9/10·optional pending 10만 있고 compatible/issue 없음이었다. 실제 적용은 하지 않았다.
+상세 docs/PHASE118_LONG_SHADOW_HISTORY_AND_WRITER.md, 잔여 docs/TODO_NEXT.md §1.1.5~1.2.
 
 ## 0. 새 창에서 먼저 할 일
 
