@@ -1,14 +1,16 @@
 # 크로노스 — 현재 남은 작업
 
 기준: 2026-10-04, Phase 110~120 승인 배포 완료 / 공용 DB v10.
-기능 HEAD `4a514fa`의 master fast-forward·GitHub push·Drive apply/check를 완료했다.
-21:11~21:12 KST 승인 DB 9→10 이관과 초기 품질 차단 shadow 1건의 저장/전체 replay를 확인했다.
+Phase119 기능 HEAD `4a514fa`의 master fast-forward·GitHub push·Drive apply/check를 완료했다.
+2026-10-03 21:11~21:12 KST 승인 DB 9→10 이관과 초기 품질 차단 shadow 1건의 저장/전체 replay를 확인했다.
 기존 41개 테이블 내용/구조·migration 1~9 보존, 백업/운영 integrity OK, 예약 Ready 복구를 확인했다.
-기본 자동 shadow는 OFF이며 생산 판단/수량/주문 권한은 변경하지 않았다. 실제 원천 품질은 BLOCKED_DATA다.
+기본 자동 shadow는 OFF이며 생산 판단/수량/주문 권한은 변경하지 않았다.
+저장된 초기 shadow는 BLOCKED_DATA 진단이다. 현재 원천/참조/비교는 조회 시점의 자료로 다시 확인한다.
 현재 기능·운영 상세는 `docs/PHASE119_BOUNDED_SHADOW_ROLLOUT.md`. 이전 Phase 문서는 당시 기록이다.
 Phase 120 기능 `33004e3`의 master/GitHub/Drive 승인 배포를 완료했다.
 10/04 09:00 자연 수집은 아직 대기이며 09:15 KST 한 번의 읽기 follow-up을 등록했다.
-신선도·출처의 일정/관측일 검토는 별도 codex/source-release-review에서 개발 중이다.
+신선도·출처의 일정/관측일 검토 도구는 별도 codex/source-release-review에서 구현했으며 아직 배포 전이다.
+상세 `docs/PHASE121_SOURCE_RELEASE_FRESHNESS_REVIEW.md`.
 상세 `docs/PHASE120_SHADOW_QUALITY_COMPARISON_BINDING.md`.
 Phase 109 인수인계 재작성의 기존 완료·미검증 경계는 유지한다.
 전체 지도: `chronos_handover_v2026.08.02.md`.
@@ -178,6 +180,17 @@ replay와 migration 1~9 checksum 보존을 검사했다. 최대 100,000개 실�
 생산/수량/주문·실제 DB·예약은 변경하지 않았다. 실제 v10 읽기·기존 외부 pin·DB 전후 hash 일치다.
 검증 결과/한계/필요한 운영 결정은 `docs/PHASE120_SHADOW_QUALITY_COMPARISON_BINDING.md`를 따른다.
 새 앱/MCP 코드 로드·후속 자연 run·건강한 shadow/seed·생산 정합은 아직 인증하지 않았다.
+
+## 1.1.8 Phase 121 발표 일정·원천 출처 검토 — 개발 브랜치, 배포 전
+
+명시 선택한 공개 일정/페이지 사실과 같은 readonly DB snapshot의 관측일을 대조하는 별도 CLI를 구현했다.
+NFCI의 Eastern DST·휴일·달력 누락/만료와 오래된 페이지를 구분하고, Indeed의 일별 관측/주간 갱신을 분리한다.
+01:31 KST 실제 읽기에서 확인한 관측일은 검토한 페이지 날짜와 일치했고 DB hash는 보존됐다.
+날짜 일치는 원천 값·현재 upstream·과거 공표·실제 run 전체 결속 인증이 아니다.
+기존 v1 producer와 DATA_QUALITY는 보존했고 신선도 정책은 UNSET·생산 연결은 OFF다.
+전체 compile 397개·비-live 2,528 passed / 17 deselected·신규 25개를 통과했다.
+새 도구 배포·자연 run 확인·운영 유예값·가격 원본 근거/producer 전환·실제 seed/OOS가 남는다.
+상세 `docs/PHASE121_SOURCE_RELEASE_FRESHNESS_REVIEW.md`.
 
 ## 1.2 이 창에서 이어갈 수 있는 작업 묶음
 

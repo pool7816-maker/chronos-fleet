@@ -114,3 +114,6 @@ KST 날짜 이동에 따른 기간 조회에서 지표/meta가 각 1행 제외�
 신선도·출처 보완은 별도 codex/source-release-review 개발 브랜치에서 이어간다.
 공식 일정/확인한 최신 페이지의 관측일을 분리하는 검토이며 DATA_QUALITY/기존 v1 producer를
 수정하지 않는다. 발표일정은 실제 공표 receipt가 아니고, 날짜 일치가 값·원천 진위 인증은 아니다.
+
+Phase121의 분리된 읽기 검토 도구를 개발 브랜치에 구현했다. 배포 전이며 정책 UNSET을 보존한다.
+상세 `docs/PHASE121_SOURCE_RELEASE_FRESHNESS_REVIEW.md`.

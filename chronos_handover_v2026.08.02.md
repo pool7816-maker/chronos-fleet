@@ -237,6 +237,16 @@ v1 adapter/생산에 반영하지 않았다. 기존 producer 바이트와 실제
 새 앱/MCP 실제 로드·자연 run 결과·producer 전환/원천 근거·실제 seed/OOS는 아직 미검증이다.
 신선도·출처 검토는 별도 codex/source-release-review 개발 범위이며 생산 기준을 확정하지 않았다.
 
+### Phase 121 발표 일정·원천 출처 검토 — 개발 브랜치, 배포 전
+
+별도 codex/source-release-review에서 `annex_freshness_review.py`·`review_annex_freshness.py`를 구현했다.
+명시 근거 파일의 공식 달력·페이지 관측일과 같은 readonly snapshot을 대조한다.
+NFCI의 DST/휴일·중간 달력 주 누락·coverage/페이지 재확인, Indeed의 일별 관측/주간 refresh를 분리한다.
+날짜 일치만 검토하며 freshness policy는 UNSET이고 기존 생산/v1 producer·DB·예약은 보존했다.
+01:31 KST 읽기에서 검토 페이지의 날짜와 일치했지만 새 자연 run·원천 값·seed/OOS는 인증하지 않았다.
+전체 compile 397개·비-live 2,528 passed / 17 deselected·신규 25개를 통과했다.
+상세 `docs/PHASE121_SOURCE_RELEASE_FRESHNESS_REVIEW.md`. 새 도구 배포·생산 정책 결정은 남는다.
+
 ## 0. 새 창에서 먼저 할 일
 
 1. 개발 작업이면 `AGENTS.md` → `CLAUDE.md` → 이 문서 → `docs/TODO_NEXT.md` 순서로 읽는다.
