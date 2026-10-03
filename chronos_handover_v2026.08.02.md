@@ -235,9 +235,9 @@ v1 adapter/생산에 반영하지 않았다. 기존 producer 바이트와 실제
 01:27 KST의 읽기에서 DB/외부 pin은 그대로이고 조회 기간 이동으로 참조는 SOURCE_CHANGED다.
 다음 자연 run은 10/04 09:00 예정이고, 이 채팅의 09:15 한 번의 읽기 확인을 등록했다.
 새 앱/MCP 실제 로드·자연 run 결과·producer 전환/원천 근거·실제 seed/OOS는 아직 미검증이다.
-신선도·출처 검토는 별도 codex/source-release-review 개발 범위이며 생산 기준을 확정하지 않았다.
+신선도·출처 검토 도구는 아래 Phase121 승인 배포 범위이며 생산 기준을 확정하지 않았다.
 
-### Phase 121 발표 일정·원천 출처 검토 — 개발 브랜치, 배포 전
+### Phase 121 발표 일정·원천 출처 검토 — 승인 배포 완료
 
 별도 codex/source-release-review에서 `annex_freshness_review.py`·`review_annex_freshness.py`를 구현했다.
 명시 근거 파일의 공식 달력·페이지 관측일과 같은 readonly snapshot을 대조한다.
@@ -245,15 +245,19 @@ NFCI의 DST/휴일·중간 달력 주 누락·coverage/페이지 재확인, Inde
 날짜 일치만 검토하며 freshness policy는 UNSET이고 기존 생산/v1 producer·DB·예약은 보존했다.
 01:31 KST 읽기에서 검토 페이지의 날짜와 일치했지만 새 자연 run·원천 값·seed/OOS는 인증하지 않았다.
 전체 compile 397개·비-live 2,528 passed / 17 deselected·신규 25개를 통과했다.
-상세 `docs/PHASE121_SOURCE_RELEASE_FRESHNESS_REVIEW.md`. 새 도구 배포·생산 정책 결정은 남는다.
+사용자 '이대로 작업 진행'으로 기능 79f3208과 설계 55a4b6c의 master fast-forward·
+GitHub push·Drive apply/check를 완료했다. 실제 DB·예약·생산 판단·자동 shadow·주문은 변경하지 않았다.
+상세 `docs/PHASE121_SOURCE_RELEASE_FRESHNESS_REVIEW.md`. 자연 run·생산 정책/수치 결정은 남는다.
 
-### Phase 122 남은 작업·사용자 결정·후속 설계 — 문서, 미적용
+### Phase 122 남은 작업·사용자 결정·후속 설계 — 문서 배포·일부 원칙 승인
 
 2026-10-04 사용자 요청으로 codex/remaining-work-design에서 후속 설계를 정리했다.
 배포/지연 처리 원칙과 향후 실제 적용·생산 권한·연구 가정/수용치·증빙 결정을 구분한다.
 v1 동결 재생/새 generation 분리·UNKNOWN 초기화·가격 원본 후보·공표/vintage·전체 재현의 순서를 설계했다.
 상세 `docs/PHASE122_REMAINING_WORK_DECISIONS_AND_DESIGN.md`, 현재 작업 표는 docs/TODO_NEXT.md.
-이번 변경은 문서뿐이며 새 코드 구현·실제 DB/수집/정책/생산 변경이나 실행 승인이 아니다.
+설계는 문서다. 후속 사용자 승인으로 D0 배포 완료와 D1 미확정/차단·경보 분리 원칙을 기록한다.
+숫자 유예값과 수용 기준은 UNSET이다. D2 이후의 실제 추가 수집/DB/자동 shadow/생산 적용은
+구체 자료·임시 검증 후 결정한다. 읽기·임시 자료 후속 개발은 codex/annex-versioned-audit에서 진행한다.
 
 ## 0. 새 창에서 먼저 할 일
 

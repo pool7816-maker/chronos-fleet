@@ -1,7 +1,8 @@
 # Phase 121 — 발표 일정·관측 빈도·원천 출처 검토
 
 기준 2026-10-04 KST. Phase120 `33004e3` 승인 배포 후 사용자 요청의 신선도·출처 보완 개발이다.
-별도 codex/source-release-review 브랜치, 아직 새 도구의 배포/생산 정책 적용 전이다.
+별도 codex/source-release-review에서 개발했다. 2026-10-04 사용자 승인으로 배포를 완료했다.
+생산 정책 적용은 별도 범위다.
 다음 자연 수집 확인은 09:15에 이 채팅의 한 번의 읽기 follow-up으로 남겼다.
 
 ## 구현
@@ -84,4 +85,10 @@ NFCI 9/25는 검토한 현재 일정/페이지 날짜와 일치했다. Indeed 9/
 
 Phase120 배포 기록 정본은 `170b6a425b14dc74b4c1090af776af06b6e41af8`이다.
 그 시점 인수인계 local/Drive hash는 `1BA53C25D8037F43CCF24EA683BE3BE0900053489F272FB5746A12DD394C495B`였다.
-이 문서와 새 도구는 그 이후 개발 브랜치의 보완 작업이며 배포된 master에 포함된 것으로 부르지 않는다.
+이후 사용자 '이대로 작업 진행' 승인으로 기능 79f3208과 Phase122 설계 55a4b6c를
+로컬 master에 fast-forward하고 GitHub push·Drive apply/check를 완료했다.
+배포 HEAD 55a4b6ccc670da5df9492d09b15417a62d1cf21c에서 인수인계 local/Drive SHA는
+3F03BAE5A267BBBD97E44891BA2C43EBA7286996F4FEAE895E8C42C858EDB6C8였다.
+정본 파일의 깨끗한 배포와 세 곳 일치를 확인한 기록이며, 실제 앱/MCP 새 코드 로드 인증은 아니다.
+DB·예약·신선도 유예값·생산 판단·자동 shadow·주문은 변경하지 않았다.
+10/04 09:00 자연 run과 09:15 읽기 후속은 이 배포 확인 시각에 아직 미래다.

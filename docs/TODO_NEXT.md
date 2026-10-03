@@ -1,6 +1,6 @@
 # 크로노스 — 현재 남은 작업
 
-기준: 2026-10-04, Phase 110~120 승인 배포 완료 / 공용 DB v10.
+기준: 2026-10-04, Phase 110~121 승인 배포 완료 / Phase122 후속 설계·원칙 승인 / 공용 DB v10.
 Phase119 기능 HEAD `4a514fa`의 master fast-forward·GitHub push·Drive apply/check를 완료했다.
 2026-10-03 21:11~21:12 KST 승인 DB 9→10 이관과 초기 품질 차단 shadow 1건의 저장/전체 replay를 확인했다.
 기존 41개 테이블 내용/구조·migration 1~9 보존, 백업/운영 integrity OK, 예약 Ready 복구를 확인했다.
@@ -9,10 +9,12 @@ Phase119 기능 HEAD `4a514fa`의 master fast-forward·GitHub push·Drive apply/
 현재 기능·운영 상세는 `docs/PHASE119_BOUNDED_SHADOW_ROLLOUT.md`. 이전 Phase 문서는 당시 기록이다.
 Phase 120 기능 `33004e3`의 master/GitHub/Drive 승인 배포를 완료했다.
 10/04 09:00 자연 수집은 아직 대기이며 09:15 KST 한 번의 읽기 follow-up을 등록했다.
-신선도·출처의 일정/관측일 검토 도구는 별도 codex/source-release-review에서 구현했으며 아직 배포 전이다.
+신선도·출처의 일정/관측일 검토 도구는 사용자 승인으로 기능 79f3208/설계 55a4b6c의
+master fast-forward·GitHub push·Drive apply/check를 완료했다.
 상세 `docs/PHASE121_SOURCE_RELEASE_FRESHNESS_REVIEW.md`.
 사용자 결정·자료·실행 승인을 분리한 후속 설계는 `docs/PHASE122_REMAINING_WORK_DECISIONS_AND_DESIGN.md`다.
-Phase122는 codex/remaining-work-design의 문서 설계이며 코드/운영 적용이 아니다.
+Phase122는 문서 설계다. D0 배포와 D1 미확정/차단·경보 분리 원칙을 승인받았고,
+숫자 유예값은 UNSET이다. 후속 읽기·임시 자료 개발은 codex/annex-versioned-audit에서 진행한다.
 상세 `docs/PHASE120_SHADOW_QUALITY_COMPARISON_BINDING.md`.
 Phase 109 인수인계 재작성의 기존 완료·미검증 경계는 유지한다.
 전체 지도: `chronos_handover_v2026.08.02.md`.
@@ -183,7 +185,7 @@ replay와 migration 1~9 checksum 보존을 검사했다. 최대 100,000개 실�
 검증 결과/한계/필요한 운영 결정은 `docs/PHASE120_SHADOW_QUALITY_COMPARISON_BINDING.md`를 따른다.
 새 앱/MCP 코드 로드·후속 자연 run·건강한 shadow/seed·생산 정합은 아직 인증하지 않았다.
 
-## 1.1.8 Phase 121 발표 일정·원천 출처 검토 — 개발 브랜치, 배포 전
+## 1.1.8 Phase 121 발표 일정·원천 출처 검토 — 승인 배포 완료
 
 명시 선택한 공개 일정/페이지 사실과 같은 readonly DB snapshot의 관측일을 대조하는 별도 CLI를 구현했다.
 NFCI의 Eastern DST·휴일·달력 누락/만료와 오래된 페이지를 구분하고, Indeed의 일별 관측/주간 갱신을 분리한다.
@@ -191,12 +193,13 @@ NFCI의 Eastern DST·휴일·달력 누락/만료와 오래된 페이지를 구�
 날짜 일치는 원천 값·현재 upstream·과거 공표·실제 run 전체 결속 인증이 아니다.
 기존 v1 producer와 DATA_QUALITY는 보존했고 신선도 정책은 UNSET·생산 연결은 OFF다.
 전체 compile 397개·비-live 2,528 passed / 17 deselected·신규 25개를 통과했다.
-새 도구 배포·자연 run 확인·운영 유예값·가격 원본 근거/producer 전환·실제 seed/OOS가 남는다.
+79f3208 기능과 55a4b6c 설계의 master fast-forward·GitHub push·Drive apply/check 완료다.
+자연 run 확인·운영 유예값·가격 원본 근거/producer 전환·실제 seed/OOS가 남는다.
 상세 `docs/PHASE121_SOURCE_RELEASE_FRESHNESS_REVIEW.md`.
 
 ## 1.2 이 창에서 이어갈 수 있는 작업 묶음
 
-다음 표는 Phase 120 승인 배포 이후 실제 미구현/미검증 범위다. 완료한 배포·DB 이관·기존 상담 최종 확인은 재작업하지 않는다.
+다음 표는 Phase 121 승인 배포 이후 실제 미구현/미검증 범위다. 완료한 배포·DB 이관·기존 상담 최종 확인은 재작업하지 않는다.
 개발은 별도 codex/* worktree·임시 DB/합성 자료에서 구현하고 비-live 검사로 검증할 수 있다.
 표의 개발 가능 범위는 다음 작업 선택을 위한 정리이며 새 기능의 구현·배포 승인을 대신하지 않는다.
 
@@ -222,7 +225,8 @@ NFCI의 Eastern DST·휴일·달력 누락/만료와 오래된 페이지를 구�
 ## 1.3 남은 작업의 결정 시점과 구현 설계
 
 상세 `docs/PHASE122_REMAINING_WORK_DECISIONS_AND_DESIGN.md`.
-지금 검토할 것은 Phase121 읽기 도구의 새 코드 배포(D0)와 자료 지연 시 미확정/차단·경보를 분리하는 원칙(D1)이다.
+Phase121 코드 배포(D0)는 완료했고 자료 지연 시 미확정/차단·경보를 분리하는 원칙(D1)을 승인받았다.
+D1 숫자 유예값은 UNSET이며 현재 생산 정책에 새 값을 적용하지 않았다.
 실제 추가 수집/복구/DB 확장(D2), 자동 shadow 기록과 생산 전환(D3)은 범위·근거·검증 결과를 준비한 뒤 결정한다.
 연구 자본/기간/집행 가정(D4)과 성과 허용치(D5)는 입력표·실제 비교/OOS 보고 후 확정한다.
 역사 원가 증빙(I1)과 새 실사용 사례/ZIP 선택(D6)은 해당 작업 때 필요한 부분만 받는다.
