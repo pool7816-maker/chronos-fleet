@@ -1,7 +1,9 @@
 # Phase 117 — 운영 원천 읽기·임시 상태 이력·판단 근거 연결
 
 기준: 2026-10-02 KST. `codex/annex-source-journal` 개발 묶음.
-현재 배포는 Phase 114 / 공용 DB v9다. Phase 115~117은 배포 전이다.
+2026-10-03 사용자 승인으로 Phase 115~117 기능 HEAD 21cb7e7을 master fast-forward·
+GitHub push·Drive apply/check로 배포하고 3자 일치를 확인했다. 현재 코드 배포는 Phase 117 / 공용 DB v9다.
+실행 중 앱/MCP의 새 코드 로드는 확인하지 않았다.
 실제 수집·공용 DB DDL/저장·초기 상태 생성·운영 지속/해제 활성화는 수행하지 않았다.
 
 ## 이번 결과

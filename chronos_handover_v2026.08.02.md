@@ -105,7 +105,7 @@ Drive apply/check로 배포하고 정본 일치를 확인했다. DB v9·앱 메�
 검증은 전체 Python compile 368개·비-live 2135 passed/17 deselected이며 합성/임시 자료 범위다.
 실자료 재현·실행 중 앱 코드 로드·원천 진위·v2 전체 통제군은 인증하지 않았다.
 
-### Phase 115 원천 이력·지속 조건 재현 — 개발 묶음
+### Phase 115 원천 이력·지속 조건 재현 — 승인 배포 완료
 
 별도 codex/v2-signal-history에서 v2_signal_replay.py·replay_v2_signals.py를 구현했다.
 제공 관측의 공표/확보/vintage를 시각 순서로 처리하고, 운영 정본 kernel의 Layer 0/1·
@@ -117,12 +117,12 @@ CLI는 dry-run/명시 보관/재계산 검증이며 DB v9·생산 판단 의미�
 현재 운영은 일부 Layer 0/1의 해제 기준과 SMA120 5/10일 지속 조건을 소비하지 않는다.
 합성 운영 Green/방법론 Red 차이를 확인했다. 연구 결과가 운영 권위를 대체하지 않으며,
 정본 일치를 위한 상태 초기화/저장/조회 경계 설계가 우선 후속이다.
-현재 master/GitHub/Drive 배포는 Phase 114이며 Phase 115의 배포·실자료 재현은 별도 범위다.
+2026-10-03 사용자 승인으로 Phase 115~117 기능 이력을 master/GitHub/Drive에 배포했다. 실자료 재현은 별도 범위다.
 원천 진위·전체 생산 품질/전술·v2 전체 통제군·OOS·성과/세금·승격/주문은 미인증이다.
 검증은 compile 372개·비-live 2,182 passed/17 deselected·새 합성 47개다.
 상세 docs/PHASE115_V2_SIGNAL_HISTORY_AUDIT.md, 잔여 docs/TODO_NEXT.md §1.1.2~1.2.
 
-### Phase 116 상태 정합 설계·계산 계약 — 개발 묶음
+### Phase 116 상태 정합 설계·계산 계약 — 승인 배포 완료
 
 2026-10-02 별도 codex/annex-state-contract에서 초기화·마지막 상태/현재 품질 분리·
 중복/역순·규칙 변경·checkpoint 이력 재계산의 순수 계약을 구현했다.
@@ -137,12 +137,12 @@ analyzers/annex_state.py의 공통 발동/해제 산술·신호 코드를 Phase 
 전체 Python compile 374개, 비-live 검사 2,285 passed / 17 deselected를 통과했다.
 2026-10-02 실제 DB 읽기 전용 schema status는 v9/9·pending/issue 없음이었다.
 
-현재 master/GitHub/Drive 배포는 Phase 114다. 원천/임시 원장 연결은 아래 Phase 117 개발 범위다.
-Phase 115~117 배포, 운영 기록자·DB 확장·지속/해제 생산 적용은 후속이다. 상태 계약의 선언된 품질/원천 hash를 진위 인증이나
+2026-10-03 Phase 115~117 승인 배포를 완료했다. 원천/임시 원장 연결은 아래 Phase 117 범위다.
+운영 기록자·DB 확장·지속/해제 생산 적용은 후속이다. 상태 계약의 선언된 품질/원천 hash를 진위 인증이나
 실자료 OOS/전체 v2 통제군으로 바꾸지 않는다. 상세 docs/PHASE116_ANNEX_STATE_ALIGNMENT_DESIGN.md,
 다음 구현 docs/TODO_NEXT.md §1.1.3~1.2.
 
-### Phase 117 운영 자료·임시 상태 이력·판단 근거 연결 — 개발 묶음
+### Phase 117 운영 자료·임시 상태 이력·판단 근거 연결 — 승인 배포 완료
 
 2026-10-02 codex/annex-source-journal에서 annex_sources.py의 기존 지표/meta·QQQ 가격·
 수집 원장 읽기와 품질/지속 측정, annex_journal_schema.py·annex_journal.py의 불변 원장·
@@ -161,7 +161,10 @@ NFCI/Indeed 신선도 기준은 기본 미확정/차단이며 합성 연구 가�
 
 전체 Python compile 379개·비-live 2,384 passed / 17 deselected·새 연결 검사 99개를 통과했다.
 실제 DB 읽기 전용 schema status는 v9/9·pending/issue 없음이었다.
-현재 배포는 Phase 114·DB v9이며 Phase 115~117은 배포 전이다. 실자료 진위/OOS·장기 저장소,
+2026-10-03 사용자 승인으로 기능 HEAD 21cb7e7을 master fast-forward·GitHub push·Drive apply/check로
+배포하고 3자 일치를 확인했다. DB 이관·수집·실제 checkpoint 생성은 실행하지 않았다.
+실행 중 앱/MCP의 새 코드 로드는 확인하지 않았다. 현재 코드 배포는 Phase 117, DB는 v9다.
+실자료 진위/OOS·장기 저장소,
 운영 migration/기록자·lease·seed/shadow·최종 regime 연결과 활성화는 후속이다.
 상세 docs/PHASE117_OPERATIONAL_SOURCE_AND_SHADOW_JOURNAL.md, 다음 docs/TODO_NEXT.md §1.1.4~1.2.
 
