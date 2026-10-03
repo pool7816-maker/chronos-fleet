@@ -154,6 +154,13 @@ NFCI/Indeed 신선도 기준·원천 공백 처리·seed 근거 결정이 필요
 전체 compile 384개·비-live 2,436 passed / 17 deselected·새 집중 검사 52개 통과.
 실제 DB는 배포 코드 기준 v9/9, 개발 코드 기준 v9/10·optional pending 10만 있고 compatible/issue 없음이었다.
 
+2026-10-03 실제 DB 메모리 복제의 v10 이관/첫 shadow replay·기존 41개 내용/구조 보존을 확인했다.
+다만 정상 수집의 시작→lease 획득 순서와 writer 조건 충돌을 재현했으므로 shadow 실운영은 보류한다.
+이 시간 순서 결함 수정과 장기 write-lock/heartbeat·독립 실패 처리·완료 run hook 검증이 우선이다.
+현재 원천은 naive 최신 run/lineage/신선도 UNSET로 shadow BLOCKED_DATA다. 구 v9 프로세스는
+v10 DB를 거절하므로 새 코드 배포/재시작과 DB 이관 순서를 지켜야 한다. 검토/영향 정본은
+`docs/PHASE118_APPLICATION_READINESS_REVIEW.md`. 실제 DB/예약/수집/코드는 이번 검토에서 변경하지 않았다.
+
 **다음 개발**은 완료 run 이후·동일 lease 안의 명시 shadow 발행 경계/UNKNOWN 초기화,
 현재 생산과의 차이 비교·v10 장기 참조/compact evidence 연결이다. 임시/합성 자료부터 검증한다.
 NFCI/Indeed 신선도 기준·원천 관측/meta/가격 공백 처리·초기화 근거는 실제 적용 전에 결정한다.

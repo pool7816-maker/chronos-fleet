@@ -187,6 +187,12 @@ annex_writer.py는 동일 DB·PRIMARY·완료 run의 기록자 정보·기존 le
 전체 Python compile 384개·비-live 2,436 passed / 17 deselected·새 검사 52개를 통과했다.
 새 개발 코드로 읽은 실제 DB도 v9/10·optional pending 10만 있고 compatible/issue 없음이었다. 실제 적용은 하지 않았다.
 상세 docs/PHASE118_LONG_SHADOW_HISTORY_AND_WRITER.md, 잔여 docs/TODO_NEXT.md §1.1.5~1.2.
+추가 실제 적용 검토에서는 메모리 복제의 v10 이관/첫 shadow와 기존 41개 내용/구조 보존을 확인했다.
+정상 run의 시작→lease 획득 순서와 writer 조건 충돌을 재현했으므로 shadow 운영 전 수정이 필요하다.
+현재 원천은 shadow BLOCKED_DATA이며 hook/장기 lock·heartbeat 검증도 남는다. v10 DB를 구 v9 코드가
+거절함을 확인했으므로 코드/프로세스 갱신을 먼저 한다. 실제 DB/수집/설정/코드는 변경하지 않았다.
+상세 docs/PHASE118_APPLICATION_READINESS_REVIEW.md.
+
 
 ## 0. 새 창에서 먼저 할 일
 

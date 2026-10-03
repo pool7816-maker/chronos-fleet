@@ -134,3 +134,11 @@ Phase 117의 prototype packet/plan/evidence 참조는 그 범위에서 유지된
 새 집중 검사 52개 통과. 전체 Python compile 384개 통과. 최종 전체
 `pytest -m "not live_api" -q`는 2,436 passed / 17 deselected로 통과했다(247.49초). 사용자 판단·실제 checkpoint·수집·외부 AI·유료 API·
 주문·공용 DB 이관·실행 중 앱/MCP 코드 로드·기존 종결 상담 시험은 이번 검증에 포함하지 않았다.
+
+
+## 추가 적용 검토 — 2026-10-03
+
+실제 DB 메모리 복제에서 v10 이관과 첫 shadow의 기존 41개 내용/구조/1~9 이력 보존·replay를 확인했다.
+그러나 run 시작→lease 획득 순서와 writer 조건의 충돌을 재현했다. 현재 실제 자료도 shadow
+BLOCKED_DATA이며 hook/장기 lock·heartbeat 결합은 미검증이다. shadow 운영은 이 보완 전 보류한다.
+실제 코드/DB/수집은 변경하지 않았다. 상세 `docs/PHASE118_APPLICATION_READINESS_REVIEW.md`.
