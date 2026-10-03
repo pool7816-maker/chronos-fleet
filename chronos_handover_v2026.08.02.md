@@ -259,6 +259,21 @@ v1 동결 재생/새 generation 분리·UNKNOWN 초기화·가격 원본 후보�
 숫자 유예값과 수용 기준은 UNSET이다. D2 이후의 실제 추가 수집/DB/자동 shadow/생산 적용은
 구체 자료·임시 검증 후 결정한다. 읽기·임시 자료 후속 개발은 codex/annex-versioned-audit에서 진행한다.
 
+### Phase 123 v1 동결 재생·가격 출처 감사 — 개발·검증 완료, 배포 대기
+
+Phase122 B1/C1 첫 묶음을 codex/annex-versioned-audit에서 구현했다.
+54개 로컬 import 의존 파일/정책/런타임 버전을 동결한 별도 인터프리터가 기존 전체 감사와 외부 pin을 대조한다.
+현재 코드/정책과 독립된 재생이며 외부 package binary 무결성·OS sandbox·영구 버전 보관은 인증하지 않는다.
+가격 감사는 현재 선택 QQQ 행의 날짜/세션 공백과 명시 artifact hash만 읽고 복구 권위를 부여하지 않는다.
+03:02 KST 실제 DB의 과거 sequence 1/BLOCKED_DATA 전체 재생·외부 pin과 전후 파일 hash 일치를 확인했다.
+날짜 미확정 75행·원본 lineage 미검증 101행·365일 예상 구간의 저장 날짜 없는 183세션이다.
+이 범위는 전체 운영 가격 오류/현재 health 판정이 아니다. optional cache는 없었고 모든 원문을 찾은 것은 아니다.
+전체 compile 404개·비-live 2,553 passed/17 deselected·신규 25 passed다.
+새 generation 임시 원장/UNKNOWN 초기화·주간 adapter·유효 seed/OOS·새 도구 배포는 남는다.
+실제 DB 이관·수집/백필·자동 shadow·생산/주문·신선도 숫자는 변경하지 않았다.
+상세 docs/PHASE123_FROZEN_RUNTIME_REPLAY_AND_PRICE_PROVENANCE.md, 실제 남은 순서는 docs/TODO_NEXT.md.
+현재 배포 정본은 별도 Phase121/122 배포 기록 59e24d3이며 이 개발 문서/코드는 아직 master에 반영하지 않았다.
+
 ## 0. 새 창에서 먼저 할 일
 
 1. 개발 작업이면 `AGENTS.md` → `CLAUDE.md` → 이 문서 → `docs/TODO_NEXT.md` 순서로 읽는다.

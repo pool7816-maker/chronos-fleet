@@ -210,3 +210,13 @@ D 전체 재현/연구 도구는 확정된 계약과 임시 자료로 나눠 개
 Phase121 79f3208 대비 Python·정책·schema·방법론 코드의 변경은 0이며 이전 검증 결과를 참조한다.
 이전 전체 검사를 이번에 다시 실행했다고 표시하지 않는다.
 코드 구현·실제 자료 복구·신선도 정책 확정·새 shadow/생산 활성화는 이번 설계에서 실행하지 않았다.
+
+## 9. 후속 첫 구현 묶음 — Phase123 개발 완료, 배포 대기
+
+B1의 v1 동결 import 폐쇄 집합/독립 읽기 runner와 C1의 가격 날짜·세션/명시 artifact hash 감사를 구현·검증했다.
+현재 배포 정본 59e24d3과 별도 codex/annex-versioned-audit의 신규 기능은 구분한다.
+실제 DB sequence 1 전체 재생/외부 pin 일치·파일 무변경을 확인했으며 가격 원본 증거 공백은 그대로 표시했다.
+B2 새 generation 원장·UNKNOWN 초기화/bridge, C1 원문 parser/인증 후보, C2 주간 adapter와 D 전체 재현은 아직 남는다.
+신규 generation/실자료 seed나 복구/수집/DB/자동 shadow/생산 적용까지 완료한 것으로 부르지 않는다.
+검증 결과·실제 선택 범위·한계/후속 순서는
+[Phase123](PHASE123_FROZEN_RUNTIME_REPLAY_AND_PRICE_PROVENANCE.md)을 따른다.

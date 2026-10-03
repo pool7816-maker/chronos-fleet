@@ -14,7 +14,8 @@ master fast-forward·GitHub push·Drive apply/check를 완료했다.
 상세 `docs/PHASE121_SOURCE_RELEASE_FRESHNESS_REVIEW.md`.
 사용자 결정·자료·실행 승인을 분리한 후속 설계는 `docs/PHASE122_REMAINING_WORK_DECISIONS_AND_DESIGN.md`다.
 Phase122는 문서 설계다. D0 배포와 D1 미확정/차단·경보 분리 원칙을 승인받았고,
-숫자 유예값은 UNSET이다. 후속 읽기·임시 자료 개발은 codex/annex-versioned-audit에서 진행한다.
+숫자 유예값은 UNSET이다. 후속 동결 재생·가격 출처 읽기 감사의 첫 묶음은
+Phase123에서 개발·검증 완료했으며 새 코드 배포는 대기다.
 상세 `docs/PHASE120_SHADOW_QUALITY_COMPARISON_BINDING.md`.
 Phase 109 인수인계 재작성의 기존 완료·미검증 경계는 유지한다.
 전체 지도: `chronos_handover_v2026.08.02.md`.
@@ -196,6 +197,19 @@ NFCI의 Eastern DST·휴일·달력 누락/만료와 오래된 페이지를 구�
 79f3208 기능과 55a4b6c 설계의 master fast-forward·GitHub push·Drive apply/check 완료다.
 자연 run 확인·운영 유예값·가격 원본 근거/producer 전환·실제 seed/OOS가 남는다.
 상세 `docs/PHASE121_SOURCE_RELEASE_FRESHNESS_REVIEW.md`.
+
+## 1.1.9 Phase 123 v1 동결 재생·가격 출처 감사 — 개발·검증 완료, 배포 대기
+
+별도 codex/annex-versioned-audit의 첫 묶음이다. 상세 docs/PHASE123_FROZEN_RUNTIME_REPLAY_AND_PRICE_PROVENANCE.md.
+기존 v1/정책을 보존하면서 54개 로컬 의존 파일과 런타임 버전을 동결한 별도 읽기 runner,
+전체 이력 감사/외부 pin 및 현재 QQQ 날짜·세션 공백/명시 파일 hash 목록을 구현했다.
+03:02 KST 실제 v1 sequence 1 전체 재생·Phase119 외부 pin 일치와 실제 DB 전후 hash 동일을 확인했다.
+그 이력은 과거 BLOCKED_DATA이며 현재 생산 health가 아니다.
+shadow adapter 선택 범위의 price_asof 미확정 75행·날짜는 있으나 원본 lineage 미검증 101행,
+2025-10-02~2026-10-02 예상 구간의 저장 날짜 없는 183세션을 확인했다. 원문 정정/백필은 하지 않았다.
+전체 compile 404개·비-live 2,553 passed/17 deselected·신규 focused 25 passed다.
+별도 generation 임시 원장/UNKNOWN 초기화·주간 원천 adapter·영구 runtime 보관/실제 앱 로드는 아직 남는다.
+새 DB/수집/유예값/자동 shadow/생산 연결은 적용하지 않았다.
 
 ## 1.2 이 창에서 이어갈 수 있는 작업 묶음
 
