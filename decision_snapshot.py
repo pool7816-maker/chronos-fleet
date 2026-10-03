@@ -169,3 +169,30 @@ def capture_reads(con):
     finally:
         con.set_authorizer(None)
         _ACTIVE.reset(token)
+
+
+@contextmanager
+def verified_history_reader(connection):
+    """Same owner snapshot, unchanged read authorizer, compact history capture.
+
+    Trusted history audit code must replay every event. This does not import a
+    DB self-hash or allow another connection, commits, writes or network calls.
+    """
+    scope = _ACTIVE.get()
+    if scope is not None and connection is scope.connection:
+        yield scope.raw
+    elif scope is None and isinstance(connection, sqlite3.Connection) and connection.in_transaction:
+        yield connection
+    else:
+        raise SnapshotError("VERIFIED_HISTORY_REQUIRES_OWNER_SNAPSHOT")
+
+
+def record_verified_history(connection, receipt):
+    """Explicit attestation, not SQL query rows or a standalone trusted anchor."""
+    scope = _ACTIVE.get()
+    if scope is not None and connection is scope.connection:
+        entry = {"kind":"VERIFIED_SHADOW_REPLAY_DIGEST", "sql":"-- full Annex shadow replay digest",
+                 "parameters":[], "columns":["contract","sequence","audit_sha256"],
+                 "rows":[[receipt["payload"]["contract"],receipt["payload"]["sequence"],receipt["sha256"]]]}
+        scope.consume(entry)
+        scope.queries.append(entry)

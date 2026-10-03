@@ -11,7 +11,8 @@
 > Phase 113 4차 `adc89f6` 승인 배포·상담 지침 반영·당시 공용 DB 8→9 이관 완료.
 > 현재: 2026-10-03 Phase 118~119 코드 `4a514fa` 승인 배포·공용 DB v10·초기 BLOCKED_DATA shadow 1건 적용 완료.
 > 기존 41개 내용/구조·이관 1~9 보존, 전체 replay/integrity OK, 자동 shadow OFF·예약 Ready.
-> 현재 상세는 Phase 119와 docs/TODO_NEXT.md이며 아래 과거 미완료 표기를 현재 상태로 재사용하지 않는다.
+> 배포/운영 상세는 Phase 119이며 Phase 120 원천 진단·생산 읽기 비교·장기 참조는 개발 브랜치, 배포 전이다.
+> 현재 후속은 docs/TODO_NEXT.md이며 아래 과거 미완료 표기를 현재 상태로 재사용하지 않는다.
 
 ### Phase 110 추가 경로
 
@@ -212,11 +213,25 @@ annex_writer.py는 동일 DB·PRIMARY·완료 run의 기록자 정보·기존 le
 현재 8개 신호 FAILED는 shadow 품질 진단이며 생산 시장 색상/health 판정이 아니다.
 
 백업·외부 감사 hash·운영 기록은 `docs/PHASE119_BOUNDED_SHADOW_ROLLOUT.md`.
-다음 자연 예약 run의 aware/lineage 확인·주간 신선도 정책/가격 원천 품질·생산 차이 비교·
-v10 장기 참조/compact evidence/packet·plan 소비자 연결이 남는다. 실제 OOS/장기 성능·producer 전환,
+후속 생산 읽기 비교·v10 compact evidence/packet·plan 참조 개발은 아래 Phase 120을 따른다.
+다음 자연 예약 run의 aware/lineage 확인·주간 신선도 결정/가격 원천 품질 보완은 남는다. 실제 OOS/장기 성능·producer 전환,
 새 앱/상담 UI 로드·Drive 클라우드 동기화 완료·다른 PC 상태는 인증하지 않았다.
 생산 latch/regime 활성화·자동 지속 기록 선택은 후속 범위다. 생산/수량/주문/외부 AI 권한은 바꾸지 않았다.
 
+
+### Phase 120 원천 품질·생산 비교·장기 판단 참조 — 개발·검증 완료, 배포 전
+
+v10 전체 replay를 2초 예산으로 감사하고 같은 owner/authorizer의 짧은 digest 참조를
+계획/패킷·당시 근거에 연결했다. 기본 읽기 소비자는 무쓰기이며 기존 수량·생산 권위를 보존한다.
+실패/미래/원천 변경은 상태로 표시하고 검증되지 않은 head를 현재 자료로 재사용하지 않는다.
+
+2026-10-03 23:23 KST 실제 읽기에서 DB 전후 hash·Phase 119 외부 pin이 같았다.
+생산 packet Green/quality ok와 shadow BLOCKED_DATA는 비교 불가로 분리했다.
+Indeed는 공식 일별 원천의 정확한 금요일 53표본 연구 후보가 가능하지만 신선도 UNSET이며
+v1 adapter/생산에 반영하지 않았다. 기존 producer 바이트와 실제 DB/예약·원장을 보존했다.
+상세 `docs/PHASE120_SHADOW_QUALITY_COMPARISON_BINDING.md`, 현재 순서 docs/TODO_NEXT.md.
+전체 compile 394개·비-live 2,503 passed / 17 deselected·focused 79개를 통과했다.
+승인 배포·새 앱/MCP 로드·다음 자연 run·producer 전환/원천 근거·실제 seed/OOS가 남는다.
 
 ## 0. 새 창에서 먼저 할 일
 

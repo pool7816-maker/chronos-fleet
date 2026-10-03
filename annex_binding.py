@@ -1,7 +1,7 @@
-"""Read-only temporary shadow provenance, independent from production direction.
+"""Read-only shadow provenance, independent from production direction.
 
-This reference is not an execution gate or an authenticated live state. Its
-status may only describe verified temporary journal/source parity at read time.
+Prefer the verified v10 long history, retain isolated temporary compatibility.
+These references never confer execution authority or authenticate live state.
 """
 from copy import deepcopy
 import re
@@ -18,6 +18,9 @@ FIELDS = ("contract", "scope", "state", "read_at", "checkpoint_sha256", "rules_s
 
 
 def validate_reference(reference):
+    if isinstance(reference, dict) and reference.get("contract") == "chronos.annex_shadow_reference.v2":
+        from annex_long_binding import validate_reference as validate_long
+        return validate_long(reference)
     keys(reference, FIELDS)
     if (reference["contract"] != CONTRACT or reference["scope"] != "TEMP_SHADOW_REFERENCE_ONLY"
             or reference["state"] not in STATES or any(reference[k] is not False for k in
@@ -42,6 +45,15 @@ def capture_reference(con, read_at):
     """Explicit existing transaction; absent schema adds no packet field or writes."""
     if not con.in_transaction:
         raise ResearchError("ANNEX_REFERENCE_TRANSACTION_REQUIRED")
+    import annex_history_schema as long_schema
+    long_tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'annex_shadow_%'")}
+    # The old prototype is retained for explicit isolated legacy tests. An
+    # existing v10 history always takes precedence and never falls back on error.
+    if long_tables and (not schema.installed(con) or long_tables != set(long_schema.TABLES)
+                        or con.execute("SELECT 1 FROM annex_shadow_head LIMIT 1").fetchone()
+                        or con.execute("SELECT 1 FROM annex_shadow_checkpoint LIMIT 1").fetchone()):
+        from annex_long_binding import capture_reference as capture_long
+        return capture_long(con, read_at)
     if not schema.installed(con):
         return None
     head = journal.read_head(con)
@@ -70,3 +82,26 @@ def attach_to_planning(planning, reference):
     if reference is not None:
         result["annex_shadow"] = deepcopy(validate_reference(reference))
     return result
+
+
+def attach_available_to_planning(planning):
+    """Default read-only consumer, including v9 absence. No page-load mutation."""
+    from decision_snapshot import active_connection
+    # Evidence owns a recording cutoff and attaches explicitly in that snapshot.
+    if active_connection() is not None:
+        return planning
+    from database import require_database_path, DatabaseResolutionError
+    from pathlib import Path
+    import sqlite3
+    con = None
+    try:
+        con = sqlite3.connect(Path(require_database_path()).resolve(strict=True).as_uri()+"?mode=ro",uri=True,timeout=.25)
+        con.execute("PRAGMA query_only=ON")
+        con.execute("BEGIN")
+        return attach_to_planning(planning,capture_reference(con,planning["built_at"]))
+    except (sqlite3.Error, OSError, DatabaseResolutionError):
+        from annex_long_binding import unavailable_reference
+        return attach_to_planning(planning,unavailable_reference(planning["built_at"],"AUDIT_OR_SOURCE_INVALID"))
+    finally:
+        if con is not None:
+            con.rollback();con.close()

@@ -1766,7 +1766,7 @@ def build_planning_context(regime_result: dict) -> dict:
         )["cap"] * 100.0
     except Exception:
         qld_effective_cap_pct = None
-    return {
+    planning = {
         "built_at": built_at,
         "as_of_matrix": as_of_matrix,
         "market_state": planning_market_state,
@@ -1808,6 +1808,9 @@ def build_planning_context(regime_result: dict) -> dict:
         "execution_costs": execution_costs,
         "satellite_theme_by_ticker": satellite_theme_map(),
     }
+    from annex_binding import attach_available_to_planning
+    return attach_available_to_planning(planning)
+
 
 
 def _policy_engine_gate(context: dict) -> dict | None:
