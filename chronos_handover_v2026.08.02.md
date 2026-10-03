@@ -11,7 +11,7 @@
 > Phase 113 4차 `adc89f6` 승인 배포·상담 지침 반영·당시 공용 DB 8→9 이관 완료.
 > 현재: 2026-10-03 Phase 118~119 코드 `4a514fa` 승인 배포·공용 DB v10·초기 BLOCKED_DATA shadow 1건 적용 완료.
 > 기존 41개 내용/구조·이관 1~9 보존, 전체 replay/integrity OK, 자동 shadow OFF·예약 Ready.
-> 배포/운영 상세는 Phase 119이며 Phase 120 원천 진단·생산 읽기 비교·장기 참조는 개발 브랜치, 배포 전이다.
+> 2026-10-04 Phase 120 기능 `33004e3`의 master/GitHub/Drive 승인 배포 완료. 공용 DB/생산 권위는 유지했다.
 > 현재 후속은 docs/TODO_NEXT.md이며 아래 과거 미완료 표기를 현재 상태로 재사용하지 않는다.
 
 ### Phase 110 추가 경로
@@ -219,7 +219,7 @@ annex_writer.py는 동일 DB·PRIMARY·완료 run의 기록자 정보·기존 le
 생산 latch/regime 활성화·자동 지속 기록 선택은 후속 범위다. 생산/수량/주문/외부 AI 권한은 바꾸지 않았다.
 
 
-### Phase 120 원천 품질·생산 비교·장기 판단 참조 — 개발·검증 완료, 배포 전
+### Phase 120 원천 품질·생산 비교·장기 판단 참조 — 승인 배포 완료
 
 v10 전체 replay를 2초 예산으로 감사하고 같은 owner/authorizer의 짧은 digest 참조를
 계획/패킷·당시 근거에 연결했다. 기본 읽기 소비자는 무쓰기이며 기존 수량·생산 권위를 보존한다.
@@ -231,7 +231,11 @@ Indeed는 공식 일별 원천의 정확한 금요일 53표본 연구 후보가 
 v1 adapter/생산에 반영하지 않았다. 기존 producer 바이트와 실제 DB/예약·원장을 보존했다.
 상세 `docs/PHASE120_SHADOW_QUALITY_COMPARISON_BINDING.md`, 현재 순서 docs/TODO_NEXT.md.
 전체 compile 394개·비-live 2,503 passed / 17 deselected·focused 79개를 통과했다.
-승인 배포·새 앱/MCP 로드·다음 자연 run·producer 전환/원천 근거·실제 seed/OOS가 남는다.
+2026-10-04 사용자 승인으로 기능 `33004e3`의 master fast-forward·GitHub push·Drive apply/check를 완료했다.
+01:27 KST의 읽기에서 DB/외부 pin은 그대로이고 조회 기간 이동으로 참조는 SOURCE_CHANGED다.
+다음 자연 run은 10/04 09:00 예정이고, 이 채팅의 09:15 한 번의 읽기 확인을 등록했다.
+새 앱/MCP 실제 로드·자연 run 결과·producer 전환/원천 근거·실제 seed/OOS는 아직 미검증이다.
+신선도·출처 검토는 별도 codex/source-release-review 개발 범위이며 생산 기준을 확정하지 않았다.
 
 ## 0. 새 창에서 먼저 할 일
 

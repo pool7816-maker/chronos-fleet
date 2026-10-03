@@ -1,7 +1,8 @@
 # Phase 120 — 원천 품질·생산 비교·장기 판단 참조
 
 기준: 2026-10-03 KST. Phase 119 승인 적용 후 후속 개발 브랜치에서 구현했다.
-배포 정본은 아직 Phase 119 `f18076b`이며 이 문서는 새로운 배포·수집·생산 활성화 승인서가 아니다.
+2026-10-04 사용자 승인으로 기능 `33004e3`의 master fast-forward·GitHub push·Drive apply/check를 완료했다.
+이 문서는 향후 수집·생산 활성화의 실행 승인서가 아니다.
 
 ## 구현과 소비자
 
@@ -78,7 +79,7 @@
 
 다음 순서:
 
-1. 검증한 코드의 승인 배포(master ff-only → GitHub → Drive apply/check). 공용 DB 확장은 필요 없다.
+1. 승인 코드 배포는 2026-10-04 완료했다. 공용 DB 확장은 하지 않았다.
 2. 다음 자연 예약 run 이후 aware/lineage를 읽기 확인한다. 이번 개발이 새 수집을 앞당기지 않는다.
 3. NFCI/Indeed 신선도와 원천/가격 공백 처리 근거를 결정하고 버전별 producer 전환을 설계한다.
    실제 자료 보완/수집·백필·유효 seed·자동 지속 shadow 기록은 해당 범위의 확인/승인이 필요하다.
@@ -89,3 +90,27 @@
 
 이 다음 전체 v2 기간 재현·연구 기준 도구·공식 원천 adapter·paired/FIFO 근거 확장은 TODO §1.2의
 별도 순서를 따른다. 실자료/수용 기준 부족분을 합성 검사로 완료 처리하지 않는다.
+
+
+## 승인 배포·다음 자연 수집 대기 — 2026-10-04
+
+기능 `33004e38a008f1b5651268408ad07b425b640752`를 배포했다. 당시 GitHub/local HEAD 일치,
+인수인계 local/Drive SHA `83BDB280ABAC6C471BA05859CCC0FFCF7EB086A4F58CA9051C3125E227DAF37F`를 확인했다.
+아래 결과를 반영한 문서 커밋/최종 미러 hash는 `handover_sync.py --check`로 확인한다.
+코드가 승인된 그대로여서 앞선 전체 compile 394개·비-live 2,503개 결과를 배포 검증으로 유지했다.
+
+01:27 KST의 배포된 읽기 진단은 기존 DB 파일 hash/Phase119 외부 pin 일치였다.
+최신 실제 run은 여전히 10/03 15:00이며 naive 과거 시각은 보존됐다. 새 수집은 아직 발생하지 않았다.
+기존 source SHA `6f0d1b4d...`와 현재 선택 SHA `e63a26df...`가 달랐다. 실제 파일은 동일하며
+KST 날짜 이동에 따른 기간 조회에서 지표/meta가 각 1행 제외된 차이임을 읽기 대조했다.
+현재 참조는 SOURCE_CHANGED·비교는 NOT_COMPARABLE_SOURCE_CHANGED다. 저장 이력 위조나
+생산 시장 색상 변경으로 해석하지 않는다. 새 snapshot을 임의 발행하지 않았다.
+
+예약 수집은 Enabled/Ready, 마지막 10/03 15:00:01/result 0, 다음 10/04 09:00이다.
+다음 자연 run의 aware/lineage 확인은 아직 미검증이다. 이 채팅에 09:15 KST 한 번의
+읽기 follow-up을 등록했다. 앱/PC가 실행 가능한 상태여야 로컬 확인이 이루어진다.
+기존 ChronosFleet_Collect 시각·옵션을 변경하거나 실행하지 않았다.
+
+신선도·출처 보완은 별도 codex/source-release-review 개발 브랜치에서 이어간다.
+공식 일정/확인한 최신 페이지의 관측일을 분리하는 검토이며 DATA_QUALITY/기존 v1 producer를
+수정하지 않는다. 발표일정은 실제 공표 receipt가 아니고, 날짜 일치가 값·원천 진위 인증은 아니다.
