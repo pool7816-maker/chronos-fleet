@@ -195,7 +195,7 @@ def lease_db(temp_db,monkeypatch):
         con.executemany(f"INSERT INTO {table}({','.join(columns)}) VALUES({','.join('?' for _ in columns)})",rows)
     src.close();con.commit()
     monkeypatch.setattr(collect_lease,'expected_writer_host',socket.gethostname)
-    token=collect_lease.acquire_collect_lease(source='test',run_id='run-1',now=datetime(2026,10,2,8,59,tzinfo=timezone(timedelta(hours=9))),ttl_sec=4*3600)
+    token=collect_lease.acquire_collect_lease(source='test',run_id='run-1',now=datetime(2026,10,2,9,0,1,tzinfo=timezone(timedelta(hours=9))),ttl_sec=4*3600)
     monkeypatch.setattr(writer,'_now',lambda:datetime.fromisoformat(LATER))
     yield con,token
     con.close()
@@ -241,7 +241,7 @@ def test_writer_rejects_lease_run_and_migration_drift_atomically(lease_db,mutati
 
 def test_writer_expiry_after_replay_rolls_back_every_table(lease_db,monkeypatch):
     con,token=lease_db;first=candidate(con)
-    moments=iter([datetime.fromisoformat(LATER),datetime.fromisoformat('2026-10-02T13:00:00+09:00')])
+    moments=iter([datetime.fromisoformat(LATER),datetime.fromisoformat('2026-10-02T13:01:00+09:00')])
     monkeypatch.setattr(writer,'_now',lambda:next(moments))
     before=counts(con)
     with pytest.raises(ResearchError,match='LEASE_LOST'):
@@ -326,7 +326,7 @@ def test_writer_uses_same_registered_shared_target_contract_in_isolation(lease_d
     # Remove only this test fixture's old local test lease.
     shared.execute('DELETE FROM collect_lease')
     shared.execute("UPDATE collection_run SET source='cli_manual',db_path=?",(str(isolated),));shared.commit()
-    token=collect_lease.acquire_collect_lease(source='cli_manual',run_id='run-1',now=datetime(2026,10,2,8,59,tzinfo=timezone(timedelta(hours=9))),ttl_sec=4*3600)
+    token=collect_lease.acquire_collect_lease(source='cli_manual',run_id='run-1',now=datetime(2026,10,2,9,0,1,tzinfo=timezone(timedelta(hours=9))),ttl_sec=4*3600)
     first=candidate(shared)
     with pytest.raises(ResearchError,match='TEMP_DATABASE_ONLY'):
         history.publish_temporary(shared,first)
@@ -467,7 +467,7 @@ def test_verified_cursor_cannot_move_to_other_connection_or_import_self_hash(db)
 def test_failed_publication_does_not_certify_cursor_advance(lease_db,monkeypatch):
     con,token=lease_db;verified=cursor(con)
     first=with_cursor(con,AT,verified)
-    moments=iter([datetime.fromisoformat(LATER),datetime.fromisoformat('2026-10-02T13:00:00+09:00')])
+    moments=iter([datetime.fromisoformat(LATER),datetime.fromisoformat('2026-10-02T13:01:00+09:00')])
     monkeypatch.setattr(writer,'_now',lambda:next(moments))
     with pytest.raises(ResearchError,match='LEASE_LOST'):
         writer.publish_shadow(con,first,token,verified=verified)

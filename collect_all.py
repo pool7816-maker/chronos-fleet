@@ -802,6 +802,7 @@ def collect_all(
     save_to_db: bool = True,
     *,
     source: str | None = None,
+    shadow: bool = False,
 ) -> dict:
     """전체 지표 수집·저장 (CLI/Streamlit 공용 진입점).
 
@@ -813,6 +814,7 @@ def collect_all(
     Args:
         save_to_db : False이면 수집만 하고 저장하지 않음 (테스트용)
         source     : scheduler/dashboard_manual/cli_manual/test
+        shadow     : explicit opt-in; isolated completion hook, default off
     Returns:
         수집된 전체 데이터 딕셔너리(collect_ok 포함)
     """
@@ -845,7 +847,15 @@ def collect_all(
         with collection_lease(source=source, run_id=run_id) as token:
             identity = CollectRunIdentity(
                 **base_identity, lease_status=token.acquisition)
-            return _execute_collect(True, today, started, identity)
+            result = _execute_collect(True, today, started, identity)
+            if shadow:
+                try:
+                    from annex_shadow_runtime import after_collect
+                    result["annex_shadow"] = after_collect(token)
+                except Exception as exc:
+                    result["annex_shadow"] = {"status": "DEFERRED", "writes": False,
+                        "reason": str(exc), "production_connected": False, "execution_authority": False}
+            return result
     except CollectionAlreadyRunning as exc:
         rejected = CollectResult([
             StageResult("lease", "failed", True, 0, str(exc))])

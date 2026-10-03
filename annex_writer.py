@@ -1,8 +1,9 @@
 """Explicit shadow writer: same target, registered schema and live collection lease.
 
 No import side effects, lease acquisition, migration, collection or page hook.
-Call only after the collection run log is finished while its existing lease is
-held. Publication does not enable production latch/regime or order authority.
+Normal publication requires its completed run under the existing lease. The
+initial diagnostic uses a separate event/lease and preserves the old source run.
+Publication never enables production latch/regime or order authority.
 """
 import os
 from pathlib import Path
@@ -22,7 +23,8 @@ def _now():
     return datetime.now(timezone.utc)
 
 
-def _writer_guard(con, batch, token):
+def _writer_guard(con, batch, token, *, diagnostic=False, deadline=None):
+    history.check_deadline(deadline)
     if not isinstance(token, collect_lease.LeaseToken):
         raise ResearchError("ANNEX_WRITER_LEASE_REQUIRED")
     if not con.in_transaction:
@@ -57,6 +59,17 @@ def _writer_guard(con, batch, token):
         raise ResearchError("ANNEX_WRITER_LEASE_LOST")
     cutoff = instant(batch["payload"]["decision_at"])
     runs = batch["payload"]["raw"]["rows"]["collection_run"]
+    if diagnostic:
+        # This lease belongs to a new diagnostic event, never to the old source
+        # collection. Preserve its original timestamps and run ID unchanged.
+        if (token.source not in ("cli_manual", "test")
+                or not token.run_id.startswith("shadow-diagnostic-")
+                or (runs and runs[0][0] == token.run_id)
+                or not instant(token.acquired_at) <= cutoff <= now):
+            raise ResearchError("ANNEX_WRITER_DIAGNOSTIC_BOUNDARY")
+        return {"mode": "MANUAL_DIAGNOSTIC", "owner_id": token.owner_id, "run_id": token.run_id,
+                "source": token.source, "hostname": token.hostname, "pid": token.pid,
+                "acquired_at": token.acquired_at, "source_run_id": runs[0][0] if runs else None}, now.isoformat(timespec="microseconds")
     if not runs or runs[0][0] != token.run_id:
         raise ResearchError("ANNEX_WRITER_RUN_CHANGED")
     run = runs[0]
@@ -66,13 +79,23 @@ def _writer_guard(con, batch, token):
             or provenance[4] != token.acquisition or token.acquisition not in ("acquired", "stale_recovered")):
         raise ResearchError("ANNEX_WRITER_RUN_IDENTITY")
     started, finished = instant(run[2]), instant(run[3])
-    if (not instant(token.acquired_at) <= started <= finished <= cutoff <= now
+    if (not started <= instant(token.acquired_at) <= finished <= cutoff <= now
             or run[1] != cutoff.astimezone(ZoneInfo("Asia/Seoul")).date().isoformat()):
         raise ResearchError("ANNEX_WRITER_RUN_UNFINISHED_OR_FUTURE")
     return {"mode": "LEASE_GUARDED_SHADOW", "owner_id": token.owner_id, "run_id": token.run_id,
             "source": token.source, "hostname": token.hostname, "pid": token.pid, "acquired_at": token.acquired_at}, now.isoformat(timespec="microseconds")
 
 
-def publish_shadow(con, candidate, token, pin=None, verified=None):
+def publish_shadow(con, candidate, token, pin=None, verified=None, *, deadline=None):
     """Own BEGIN IMMEDIATE; require existing lease twice; never acquire it here."""
-    return history._publish(con, candidate, lambda active, batch: _writer_guard(active, batch, token), pin, verified)
+    return history._publish(con, candidate, lambda active, batch: _writer_guard(active, batch, token, deadline=deadline), pin, verified)
+
+
+def publish_diagnostic(con, candidate, token, *, verified, deadline=None):
+    """Only the initial quality-blocked event; does not impersonate collection."""
+    if (candidate["expected_head_sha256"] is not None
+            or candidate["checkpoint"]["payload"]["market_state"] != "BLOCKED_DATA"
+            or candidate["checkpoint"]["payload"]["sequence"] != 1):
+        raise ResearchError("ANNEX_DIAGNOSTIC_INITIAL_BLOCKED_ONLY")
+    return history._publish(con, candidate,
+        lambda active, batch: _writer_guard(active, batch, token, diagnostic=True, deadline=deadline), None, verified)

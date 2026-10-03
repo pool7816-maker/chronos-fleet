@@ -194,6 +194,15 @@ annex_writer.py는 동일 DB·PRIMARY·완료 run의 기록자 정보·기존 le
 상세 docs/PHASE118_APPLICATION_READINESS_REVIEW.md.
 
 
+### Phase 119 승인 shadow rollout — 진행 중
+
+시간 순서 결함과 완료 run/동일 lease의 선택 hook을 수정하고, 감사 밖의 짧은 쓰기·시한·
+독립 실패 처리를 구현했다. 기본 자동 shadow는 OFF다. 초기 품질 차단 진단만 허용하는 명시 CLI를
+추가했다. 사용자 승인 순서로 검증/코드 배포/백업/실제 v10 이관/좁은 1건 진단을 진행한다.
+실제 완료 여부는 실행 후 갱신하며, 위 Phase 118 검토의 보류/미배포 표기는 당시 경계다.
+상세 `docs/PHASE119_BOUNDED_SHADOW_ROLLOUT.md`. 생산 상태 전환/새 수집/외부 AI/주문은 이번 범위가 아니다.
+
+
 ## 0. 새 창에서 먼저 할 일
 
 1. 개발 작업이면 `AGENTS.md` → `CLAUDE.md` → 이 문서 → `docs/TODO_NEXT.md` 순서로 읽는다.

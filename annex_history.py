@@ -6,6 +6,7 @@ loading a self-hash from the same DB does not establish that trust.
 """
 from copy import deepcopy
 import sqlite3
+import time
 from analyzers.annex_state import project, rules_sha256, _hash
 from research_observations import ResearchError, digest, encode, read_json, keys, instant
 import annex_sources as sources
@@ -16,6 +17,11 @@ AUDIT_CONTRACT = "chronos.annex_shadow_audit.v1"
 PUBLICATION_CONTRACT = "chronos.annex_shadow_publication.v1"
 MAX_RECORDS = 19002
 MAX_BYTES = sources.MAX_BYTES
+
+
+def check_deadline(deadline):
+    if deadline is not None and time.monotonic() >= deadline:
+        raise ResearchError("ANNEX_SHADOW_BUDGET_EXCEEDED")
 
 
 def _json(raw):
@@ -101,30 +107,41 @@ def _publication(con, checkpoint, batch):
             or instant(body["published_at"]) < instant(checkpoint["payload"]["decision_at"])):
         raise ResearchError("ANNEX_PUBLICATION_CONTRACT")
     writer = body["writer"]
-    keys(writer, ("mode", "owner_id", "run_id", "source", "hostname", "pid", "acquired_at"))
+    fields = ("mode", "owner_id", "run_id", "source", "hostname", "pid", "acquired_at")
+    keys(writer, (*fields, "source_run_id") if writer.get("mode") == "MANUAL_DIAGNOSTIC" else fields)
     if writer["mode"] == "TEMP_TEST":
         if any(writer[k] is not None for k in writer if k != "mode"):
             raise ResearchError("ANNEX_PUBLICATION_WRITER")
-    elif writer["mode"] == "LEASE_GUARDED_SHADOW":
+    elif writer["mode"] in ("LEASE_GUARDED_SHADOW", "MANUAL_DIAGNOSTIC"):
         if (any(not isinstance(writer[k], str) or not writer[k] for k in ("owner_id", "run_id", "source", "hostname"))
                 or type(writer["pid"]) is not int or writer["pid"] <= 0
                 or writer["source"] not in ("scheduler", "dashboard_manual", "cli_manual", "test")
                 or instant(writer["acquired_at"]) > instant(body["published_at"])):
             raise ResearchError("ANNEX_PUBLICATION_WRITER")
         runs = batch["payload"]["raw"]["rows"]["collection_run"]
-        if not runs or runs[0][0] != writer["run_id"]:
+        if writer["mode"] == "MANUAL_DIAGNOSTIC":
+            if (writer["source"] not in ("cli_manual", "test")
+                    or not writer["run_id"].startswith("shadow-diagnostic-")
+                    or writer["run_id"] == writer["source_run_id"]
+                    or writer["source_run_id"] != (runs[0][0] if runs else None)
+                    or not instant(writer["acquired_at"]) <= instant(batch["payload"]["decision_at"]) <= instant(body["published_at"])
+                    or checkpoint["payload"]["sequence"] != 1
+                    or checkpoint["payload"]["market_state"] != "BLOCKED_DATA"):
+                raise ResearchError("ANNEX_PUBLICATION_DIAGNOSTIC")
+        elif not runs or runs[0][0] != writer["run_id"]:
             raise ResearchError("ANNEX_PUBLICATION_RUN")
     else:
         raise ResearchError("ANNEX_PUBLICATION_WRITER")
     return row[0], len(row[1].encode("utf-8"))
 
 
-def audit(con, pin=None):
+def audit(con, pin=None, *, deadline=None):
     """Read one snapshot, stream every batch. Pin is from an external trusted audit.
 
     Rows older than the pin are still checked. No unbounded payload list/cache.
     Returned totals are logical UTF-8 payload bytes, not disk/RAM measurements.
     """
+    check_deadline(deadline)
     _require_schema(con)
     if pin is not None:
         keys(pin, ("sequence", "sha256"))
@@ -149,6 +166,7 @@ def audit(con, pin=None):
     pin_verified = pin is None
     cursor = con.execute("SELECT sha256,sequence,decision_at,previous_sha256,batch_sha256,payload_json FROM annex_shadow_checkpoint WHERE rules_sha256=? ORDER BY sequence LIMIT ?", (rules, schema.MAX_CHECKPOINTS+1))
     for row in cursor:
+        check_deadline(deadline)
         count += 1
         if count > schema.MAX_CHECKPOINTS:
             raise ResearchError("ANNEX_HISTORY_LIMIT")
@@ -172,6 +190,7 @@ def audit(con, pin=None):
                 raise ResearchError("ANNEX_AUDIT_PIN_MISMATCH")
             pin_verified = True
         previous, last_batch = candidate, batch
+    check_deadline(deadline)
     if not count or count != head[2] or previous["sha256"] != head[1] or not pin_verified:
         raise ResearchError("ANNEX_JOURNAL_HEAD_MISMATCH")
     if producer != sources.producer_identity():
@@ -250,10 +269,10 @@ class VerifiedCursor:
             self._result, self._stamp = result, stamp
 
 
-def verified_cursor(con, pin=None):
+def verified_cursor(con, pin=None, *, deadline=None):
     """Caller owns the transaction; mandatory initial full audit."""
     before = _stamp(con)
-    result = audit(con, pin)
+    result = audit(con, pin, deadline=deadline)
     if before != _stamp(con):
         raise ResearchError("ANNEX_VERIFIED_CURSOR_STALE")
     return VerifiedCursor(_ISSUER, con, result)
