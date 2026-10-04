@@ -7,7 +7,8 @@ import sqlite3
 
 from database import require_database_path
 from research_observations import read_json, ResearchError
-from annex_freshness_review import capture
+from source_delivery_review import with_calendar
+from annex_sources import capture_raw
 
 
 def run(evidence_path, database=None):
@@ -22,7 +23,8 @@ def run(evidence_path, database=None):
     try:
         con.execute("PRAGMA query_only=ON")
         con.execute("BEGIN")
-        return capture(con, evidence, datetime.now(timezone.utc).isoformat(timespec="microseconds"))
+        at = datetime.now(timezone.utc).isoformat(timespec="microseconds")
+        return with_calendar(capture_raw(con, at), evidence, at)
     finally:
         con.rollback()
         con.close()

@@ -163,6 +163,19 @@ with st.expander("자료 연결·새 판단 준비 상태", expanded=False):
         st.caption("공식 페이지 확인 시각: " + pages["reviewed_at"] + " · 현재 발표 상태 인증이 아닌 확인 당시의 날짜 대조입니다.")
         st.dataframe([{"원천":source_labels[k],"확인 당시 공식 관측일":v["page_observation_date"],"로컬 관측일":v["local_observation_date"],"날짜 대조":"일치" if v["state"]=="MATCH_DATE_ONLY" else "재확인 필요"} for k,v in pages["sources"].items()],hide_index=True)
         st.caption("공식 최신 날짜와 같아도 새 판단의 신선도 차단은 별도로 남을 수 있습니다. 반복 수집이 필요한지 먼저 원천 발표를 확인하세요.")
+        delivery = readiness["source_delivery"]["payload"]
+        st.dataframe([{"원천": source_labels[k], "수집 연결": v["label"],
+                       "실제 관측일": v["observation_date"] or "미확인",
+                       "확보 시각": v["retrieved_at"] or "미확인"}
+                      for k, v in delivery["sources"].items()], hide_index=True)
+        st.caption("날짜 대조와 이번 수집의 값 연결을 따로 확인합니다. 두 확인만으로 신선도 기준이나 새 판단을 활성화하지 않습니다.")
+        release = readiness["release_delivery"]
+        if release:
+            st.dataframe([{"원천": source_labels[k], "발표·수집 구분": v["label"]}
+                          for k, v in release["payload"]["assessments"].items()], hide_index=True)
+        else:
+            st.caption("주간 발표 근거의 유효성 또는 달력 범위 확인이 필요합니다.")
+        st.caption("주간 발표 대기와 수집 근거 부족을 구분합니다. HY의 발표 일정과 숫자 유예 기준은 아직 확정하지 않았습니다.")
         new = readiness["new_generation"]
         st.write("Indeed 금요일 자료: " + ("53주 연결 확인" if new["weekly_sampling_state"]=="READY" else "연결 부족"))
         st.caption("주간 신선도 기준은 미정입니다. 날짜가 확인된 기존 가격도 원본 출처 검증은 별도로 필요합니다.")

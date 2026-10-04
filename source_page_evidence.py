@@ -10,7 +10,12 @@ SOURCES={"NFCI_LEVERAGE":("NFCILEVERAGE","https://fred.stlouisfed.org/series/NFC
 
 
 def compare(raw,read_at,evidence=None):
-    evidence=read_json(PATH.read_bytes()) if evidence is None else evidence
+    if evidence is None:
+        with PATH.open("rb") as stream:
+            data = stream.read(65537)
+        if len(data) > 65536:
+            raise ResearchError("PAGE_EVIDENCE_SIZE")
+        evidence = read_json(data)
     if (set(evidence)!={"contract","reviewed_at","scope","sources"}
             or evidence["contract"]!="chronos.source_page_facts.v1"
             or evidence["scope"]!="MANUALLY_REVIEWED_OBSERVATION_DATES_ONLY"
@@ -30,11 +35,23 @@ def compare(raw,read_at,evidence=None):
         local=max(candidates,key=lambda r:r["date"]) if candidates else None
         actual=local.get("observation_date") if local else None
         state="MATCH_DATE_ONLY" if actual==fact["observation_date"] else "LOCAL_BEHIND_PAGE" if actual and actual<fact["observation_date"] else "LOCAL_NEWER_THAN_REVIEW" if actual else "LOCAL_DATE_UNVERIFIED"
+        after_review = False
+        local_issues = []
+        if local:
+            try:
+                local_day, retrieved = day(actual), instant(local.get("retrieved_at"))
+                if retrieved > cutoff or local_day > retrieved.date():
+                    local_issues.append("FUTURE_LINEAGE")
+                after_review = retrieved > known
+            except (ValueError, TypeError):
+                local_issues.append("UNKNOWN_OBSERVATION_OR_RETRIEVAL")
+        if local_issues:
+            state = "LOCAL_LINEAGE_UNVERIFIED"
         if known>cutoff:state="EVIDENCE_NOT_YET_KNOWN"
         rows[name]={"page_url":url,"page_observation_date":fact["observation_date"],
                     "page_updated_at":fact["page_updated_at"],"next_release_date":fact["next_release_date"],
                     "local_observation_date":actual,"state":state,
-                    "local_retrieved_after_review":bool(local and local.get("retrieved_at") and instant(local["retrieved_at"])>known),
+                    "local_retrieved_after_review": after_review, "local_issues": local_issues,
                     "value_equality_checked":False,"freshness_permission_granted":False}
     body={"contract":"chronos.source_page_date_comparison.v1","reviewed_at":evidence["reviewed_at"],
           "read_at":read_at,"evidence_sha256":digest(evidence),"sources":rows,

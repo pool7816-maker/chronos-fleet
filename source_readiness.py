@@ -102,6 +102,20 @@ def load_readiness(database=None):
         raw = annex_sources.capture_raw(con, at)
         from source_page_evidence import compare
         report["payload"]["source_page_comparison"] = compare(raw, at)
+        from source_delivery_review import review as delivery_review
+        report["payload"]["source_delivery"] = delivery_review(raw, at)
+        from pathlib import Path
+        from source_delivery_review import with_calendar
+        calendar_path = Path(__file__).resolve().parent / "docs" / "evidence" / "SOURCE_RELEASE_REVIEW_20261004.json"
+        try:
+            with calendar_path.open("rb") as stream:
+                data = stream.read(65537)
+            if len(data) > 65536:
+                raise ResearchError("READINESS_CALENDAR_LIMIT")
+            report["payload"]["release_delivery"] = with_calendar(raw, read_json(data), at)
+        except (OSError, ResearchError, ValueError, TypeError, KeyError):
+            report["payload"]["release_delivery"] = None
+
         g = annex_generation.descriptor()
         candidate = annex_generation.batch(raw, at, g)["payload"]
         report["payload"]["new_generation"] = {
