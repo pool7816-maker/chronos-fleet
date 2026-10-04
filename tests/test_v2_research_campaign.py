@@ -82,3 +82,35 @@ def test_twr_and_money_weighted_irr_exclude_deposits_and_sparse_mdd_is_labeled()
     assert metrics["twr_pct"]==pytest.approx(0)
     assert metrics["money_weighted_irr_pct"]==pytest.approx(0,abs=1e-8)
     assert metrics["sampling"]=="SPARSE_DECISIONS_ONLY"
+
+
+def test_zip_and_campaign_replay_across_fresh_hash_seeds(tmp_path):
+    import os
+    from pathlib import Path
+    import subprocess
+    import sys
+    child = """import hashlib,socket,sqlite3,sys
+from pathlib import Path
+def deny(*a,**k):raise AssertionError("Offline research cannot access DB/network")
+socket.socket.connect=deny;sqlite3.connect=deny
+import research_account_artifacts as a
+import v2_account_replay as b
+import v2_research_campaign as c
+s=a.example()
+r=b.replay(s)
+z=a.build(s,r)
+Path(sys.argv[1]).write_bytes(z)
+print(hashlib.sha256(z).hexdigest())
+print(c.run(s,oos_start="2026-09-24",cost_bps=(0,7,30))["sha256"])
+"""
+    outputs = []
+    for seed in ("1","43"):
+        path=tmp_path/(seed+".zip")
+        env=dict(os.environ,PYTHONHASHSEED=seed,PYTHONDONTWRITEBYTECODE="1")
+        run=subprocess.run([sys.executable,"-B","-c",child,str(path)],env=env,
+            cwd=Path(__file__).resolve().parents[1],capture_output=True,text=True,
+            timeout=30,check=True)
+        outputs.append(run.stdout.strip())
+        parsed=artifacts.read(path.read_bytes(),recompute=True)
+        assert parsed["result"]["sha256"]
+    assert outputs[0]==outputs[1]

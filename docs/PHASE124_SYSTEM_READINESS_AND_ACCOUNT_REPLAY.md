@@ -135,7 +135,8 @@ replay_v2_account.py는 제공 입력만 계산하며 --write-report/--write-acc
 ## 7. 검증·배포와 실제 잔여
 
 검증 결과는 이 문서의 최종 배포 기록과 TODO_NEXT.md에 기록한다.
-전체 Python compile 424개 통과. 전체 비-live 2,606 passed / 17 deselected (398.78초), 관련 회귀 81 passed.
+초기 기능 검증은 Python compile 424개·전체 비-live 2,606 passed / 17 deselected (398.78초)·관련 회귀 81 passed.
+종목 순서 수정 후 최종 검증은 Python compile 424개·전체 비-live 2,607 passed / 17 deselected (419.37초)·관련 연구 검사 26 passed다.
 전체 검사에서 신규 ZIP 중복 거절 시험의 의도된 duplicate-name 경고 1개가 있다.
 기존 연구 UI의 네 건 회귀는 새 화면을 일지 페이지의 별도 구성요소로 연결해 해결했다.
 기존 테스트를 약화하지 않았으며 수정 후 전체 검사를 통과했다.
@@ -152,3 +153,34 @@ replay_v2_account.py는 제공 입력만 계산하며 --write-report/--write-acc
 운영 세대 schema/lease 기록자·수용 가능한 감사 예산 구현과 별도 적용,
 자동 shadow/생산 전환 검토, 전체 전술 원천/모멘텀 재구성·장기 실자료/OOS·원가 증빙이다.
 합성 연구 도구 배포로 위 관문을 완료로 표시하지 않는다.
+
+## 8. 승인 배포 및 실제 실사용 검증
+
+기능 ec394035ff1828e0402e09f9c11ca090bccae461을 master ff-only·GitHub push·Drive apply/check로 배포했다.
+당시 로컬/GitHub SHA 일치와 인수인계 E2F52E44A5F562C52A87E80C285F734DE1AB70A015C13F5C251504025DDBC226 일치를 확인했다.
+그 후 별도 실행 환경의 연구 ZIP 재생에서 비결정적 종목 순서 결함을 발견했다.
+연구 종목/보유/명시 매도 목록 순서를 고정하고 서로 다른 PYTHONHASHSEED의 새 프로세스에서
+ZIP bytes/hash와 전체 통제군 비교 hash가 같은지 검사를 추가했다. 생산 산술/주문 엔진은 변경하지 않았다.
+수정의 관련 검사 26개와 전체 비-live 2,607 passed / 17 deselected, Python compile 424개를 통과했다.
+실제 수정 배포와 새 프로세스 검증의 최종 기록은 아래에 이어 기록한다.
+
+15:04:52 KST 배포 코드 실제 readonly → 새 OS-temp generation 저장/전체 replay → 같은 입력 packet/M1 참조 확인:
+
+- 최신 자연 run 0e9cae8f1c874e6e8ee16bf9976f2bb6: 15:00:02~15:02:48 KST, scheduler/degraded·exit 0.
+- missing/fallback []·critical stage 모두 ok. bubble_lineage만 기존 과거 근거 부족으로 degraded.
+- 오늘 materialization의 meta 119개 모두 같은 run에 결속. 확보 시각 유효, BUBBLE_Z/RSP_SPY_3M_CHANGE 관측일 미확인 2개 보존.
+  동일 run에 결속된 전체 역사 meta 876개를 오늘 지표 개수로 해석하지 않는다.
+- scheduler 마지막 trigger 15:00:01, 결과 0·다음 10/05 09:00. 실제 run 시작과 trigger를 구분했다.
+- 임시 이력 full replay, packet dp_08ff3793fbf41634 / plan_9f8c456e185875f4 결속. 생산 Green·새 판단 BLOCKED_DATA.
+- 해당 코드 snapshot의 참조는 NOT_COMPARABLE_BLOCKED_DATA. 이후 수정본의 현재 ID로 재사용하지 않는다.
+- 공용 DB total_changes=0, 전후 SHA 103637a49071703faaeeee7730648709233d8a61374ff82d0476e02e8000cdd0 동일.
+- QQQ 날짜 미확인 75행·날짜 원본 미검증 102행·필요 세션 누락 183개. 결손은 그대로 보존했다.
+- v1 archive를 본체 logs/annex_runtime_archives/0086cdb358a1c5355f5c9723ae0e602faa0639862a545dacb95db7025dc31178에 명시 보관.
+  별도 읽기 runner에서 기존 sequence 1 pin·checkpoint 전체 재생 일치, 코드 12개 로드를 확인했다.
+- 세대/packet/plan·감사 보고: logs/phase124_deployed_readonly_20261004T060501.json.
+- 15:05:26 새 프로세스의 실제 DB health/research/journal AppTest 오류 0·177개 mode=ro/query_only 연결.
+  네트워크 차단·DB SHA 동일, logs/phase124_real_ui_20261004T060526.json.
+- 로컬 본체 서버 http://127.0.0.1:8501 시작·health HTTP 200 확인. 새 화면과 연구 예시를 사용할 진입점이다.
+  상담 클라이언트의 실제 재연결이나 외부 모델 응답 인증은 포함하지 않는다.
+
+위 검증은 시점과 코드 snapshot의 읽기 증거다. 자연 수집을 재실행하거나 자료를 정정하지 않았다.

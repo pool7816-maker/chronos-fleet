@@ -30,7 +30,7 @@ def _session_after(session,count):
 
 
 def _positions(lots,tickers):
-    return {t:math.fsum(l["quantity"] for l in lots if l["ticker"]==t) for t in tickers}
+    return {t:math.fsum(l["quantity"] for l in lots if l["ticker"]==t) for t in sorted(tickers)}
 
 
 def _fifo(lots,ticker,quantity,price,fee,fx):
@@ -143,7 +143,7 @@ def _plan(frame,cash,lots,tickers,pending,gear,ammo,completed,e,costs):
     else:
         plan={"state":"HOLD_OR_ACTIVE_CYCLE","orders":[]}
     # Explicit research assumptions; no automatic sale authority.
-    for t,q in e["approved_sales"].items():
+    for t,q in sorted(e["approved_sales"].items()):
         if t not in prices:raise ResearchError("ACCOUNT_SALE_TICKER")
         if any(o["ticker"]==t and o["side"]=="SELL" for o in orders):
             raise ResearchError("ACCOUNT_DUPLICATE_SALE")
@@ -181,7 +181,8 @@ def _validate_extended_base(base):
                 f["decision_prices"]={t:q for t,q in f["decision_prices"].items() if t in group}
                 f["execution_prices"]={t:q for t,q in f["execution_prices"].items() if t in group}
         foundation.validate_spec(value)
-    return grid
+    # Set membership validates coverage; ordered iteration fixes replay hashes.
+    return tuple(sorted(grid))
 
 
 def _weighted_plan(frame,cash,lots,tickers,pending,weights,costs,mode):

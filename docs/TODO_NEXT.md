@@ -1,6 +1,6 @@
 # 크로노스 — 현재 남은 작업
 
-기준: 2026-10-04, Phase123 2e69ef4 승인 배포 완료 / Phase124 시스템 정비·연구 확장 검증 완료·배포 준비 / 공용 DB v10.
+기준: 2026-10-04, Phase123 2e69ef4 승인 배포 완료 / Phase124 시스템 정비·연구 확장 검증 완료·최종 수정 배포 중 / 공용 DB v10.
 실사용 안내: docs/OPERATING_GUIDE_SYSTEM_READINESS.md. Phase124의 구현/실자료/운영 권한 경계는
 docs/PHASE124_SYSTEM_READINESS_AND_ACCOUNT_REPLAY.md. 여섯 작업을 전체 실자료 완성으로 표시하지 않는다.
 Phase119 기능 HEAD `4a514fa`의 master fast-forward·GitHub push·Drive apply/check를 완료했다.
@@ -230,7 +230,7 @@ shadow adapter 선택 범위의 price_asof 미확정 75행·날짜는 있으나 
 원천 핵심 신호/지속 상태 연결·같은 자본 통제군·비용 민감도·기간 분리를 확장했다.
 일지·리뷰의 확인형 화면/입력·재생 ZIP과 기존 상담의 ACCOUNT_PATH_RESEARCH 읽기를 연결했다.
 추가 원천 원문 다운로드·과거 행 정정·운영 세대 DB 이관/발행·새 생산 연결은 하지 않았다.
-Python compile 424개·전체 비-live 2,606 passed / 17 deselected·관련 회귀 81 passed를 통과했다.
+Python compile 424개·전체 비-live 2,607 passed / 17 deselected·관련 회귀 81 passed·독립 프로세스 재생 포함 연구 검사 26 passed를 통과했다.
 15:00 KST 실제 readonly DB의 새 상태/연구/일지 화면 오류 0·177개 연결 mode=ro/query_only·파일 SHA 동일을 확인했다.
 완료한 일회성 자연 수집 확인 heartbeat만 삭제했다. 실제 수집 예약은 유지했다.
 
