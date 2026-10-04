@@ -1,6 +1,6 @@
 # 크로노스 — 새 창용 전체 시스템 인수인계
 
-> 전면 재작성: 2026-09-23 KST · 구현 기준: Phase 108
+> 전면 재작성: 2026-09-23 KST · 최신 인계 정비: 2026-10-05 · 구현 기준: Phase127 / 방법론·새 창 시작문: Phase128
 > 고정 파일명 `chronos_handover_v2026.08.02.md`는 연결·동기화 호환용이다. 본문 기준일은 위 날짜다.
 > 이 문서는 시스템 지도이며, 실시간 계좌 명세·오늘의 주문서·새 작업 승인이 아니다.
 > 현재 배포 SHA와 Drive 일치는 `handover_sync.py --check`로 확인한다.
@@ -15,6 +15,7 @@
 > 2026-10-04 Phase123 2e69ef4 승인 배포 완료. Phase124 기능 ec39403/수정 f86ae34 승인 배포 완료·실사용 정비.
 > 현재: 2026-10-05 Phase125~127 통합 d99f326 승인 배포·공용 DB v11 확장 완료. 기존47개 보존·백업/운영 integrity OK.
 > 실제 새 이력0건/NO_CURRENT_GENERATION, 본체 재시작·예약 원상 복구·읽기 참조/pin 재생 확인.
+> 방법론·다이제스트·시작문은 2026-10-05 구현/자료/활성화 경계로 정비한다. 정책 수치·개정·주문 잠금은 보존한다.
 > 실사용 순서: docs/OPERATING_GUIDE_SYSTEM_READINESS.md. 수동 M1·새 Annex 자동 발행/자동 주문 OFF 유지.
 > 현재 후속은 docs/TODO_NEXT.md이며 아래 과거 미완료 표기를 현재 상태로 재사용하지 않는다.
 
@@ -444,7 +445,7 @@ GitHub → 코드/템플릿 설치 → 본체 + 상담 폴더    (상담에서 D
 
 세부 상태별 비중·밴드·적립·전술은 방법론/설정 정본에서 읽는다. 이 안내서에 전체 임계값을 복제하지 않는다.
 현재 방법론 UTF-8/LF 정규화 SHA-256:
-`8F231BF356E47B54DD3E275A95F6AB8FBB95005D902457B85E93EA256E034A8D`.
+`76C58C758AB5428744C58BB0A3F1141D8730D1E7731D29F8CCFFA8BF6E9A9A45`.
 이는 `config.py`의 `source_sha256`와 회귀 검사로 대조한다.
 
 ## 4. 과거 전략·연구와 현재 권한의 구분
@@ -961,3 +962,24 @@ NFCI/Indeed/HY는 같은 run의 값과 연결됐다. 발표 근거 대조는 신
 새 이력은0건이므로 UNAVAILABLE/NO_CURRENT_GENERATION이다. 새 발행/자동 shadow/생산 활성화는 실행하지 않았다.
 비공개 QQQ4파일과 현재68파일 runtime20a21725… capsule을 main에 별도 보존했다. 기능 코드의 추가 변경은 없다.
 실제 결과·증거 경로·남은 결정은 Phase127 §7과 TODO_NEXT를 따른다.
+
+
+## Phase128 — 방법론·새 창 인계 정비
+
+2026-10-05 사용자 요청으로 방법론 §14.3·§15.2·§23에 실제 제공 입력/소급 연구·판단 근거·
+생산/자료/새 이력 활성화 경계를 정리하고 본체/별도 읽기 상담 역할을 현행으로 바로잡았다.
+정책 adaptive_growth_v2/satellite_bucket_v2.1, M1/수동 승인형, 목표·밴드·전술·신선도/acceptance·주문 OFF는 보존한다.
+config.py에서는 방법론 source_sha256만 맞추고 임계표는 정식 생성기로 갱신한다.
+문서/engine 변경으로 과거 세션/근거/ZIP의 현재 재계산이 거절될 수 있다. 원본과 capsule을 보존하고
+새 코드의 별도 capsule을 사용한다. 과거 hash 변경·가짜 새 판단·새 shadow 발행으로 우회하지 않는다.
+
+자세한 변경/검증/원격 반영 경계와 비공개 보관물은 docs/PHASE128_METHODOLOGY_AND_NEW_CHAT_HANDOVER.md.
+새 창 복사용 부팅문은 docs/START_NEW_CHAT.md의 구분선 아래, 실제 남은 작업은 docs/TODO_NEXT.md.
+이번 문서 갱신은 새 수집/DB 확장·자동 shadow/생산 전환·외부 AI·주문 승인이 아니다.
+추가 원격 push/Drive apply는 별도 승인까지 대기하며, sync에서 로컬 문서 정본과 기존 배포 미러의 차이를 보고한다.
+
+Phase128 검증 완료: 전체 compile441·비-live 2,694통과/17제외(11분17초), 문서 해시/임계표 정합·
+config 수치/의미 보존, 실제 DB 파일/행수 보존·v1 producer/rules/외부 pin 재생,
+새 방법론의 M1 packet/plan 동일 참조·동결 재계산 MATCH를 확인했다.
+새 generation 0873dd4d…/runtime690dbeea…의68파일 capsule은 별도 로컬 보관이며 실제 등록/발행은0건이다.
+로컬 정본과 원격/Drive 미러의 추가 반영은 sync 실행 결과로 구분한다.

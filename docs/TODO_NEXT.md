@@ -1,6 +1,8 @@
 # 크로노스 — 현재 남은 작업
 
 기준: 2026-10-05 05:18 KST, Phase125~127 기능 d99f326 승인 배포 완료 / 공용 DB v11.
+방법론/요약·새 창 인계 정비는 Phase128. 전략 숫자/권한은 보존하며 추가 GitHub/Drive 반영은 별도 push 승인 범위다.
+새 창에는 docs/START_NEW_CHAT.md와 docs/PHASE128_METHODOLOGY_AND_NEW_CHAT_HANDOVER.md를 함께 사용한다.
 기존 47개 내용·구조·sequence·이관 1~10 보존과 새 6개 빈 테이블, 백업/운영 integrity OK를 확인했다.
 예약 정의·Enabled/Ready 복구, 본체 재시작/응답 정상, 실제 읽기 packet/plan/MCP 동일 참조·v1 외부 pin 일치.
 새 세대 등록/발행·자동 shadow·생산 활성화는 실행하지 않았다. 상세 Phase127의 실제 승인 배포 결과를 따른다.

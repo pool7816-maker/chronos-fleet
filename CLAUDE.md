@@ -3,7 +3,9 @@
 ## 프로젝트 개요
 - Python/Streamlit 1.55 기반 투자 포트폴리오 관리 시스템
 - 구현 상태·운용 인수인계: 저장소 `chronos_handover_v2026.08.02.md`
-- 새 개발 채팅 붙여넣기 시작문: `docs/START_NEW_CHAT.md` (전체 인수인계 2026-09-23 전면 재작성)
+- 새 개발 채팅 붙여넣기 시작문: `docs/START_NEW_CHAT.md` (2026-10-05 정비)
+- 최신 방법론/인계 정비: `docs/PHASE128_METHODOLOGY_AND_NEW_CHAT_HANDOVER.md`.
+  Phase127 실제 DB v11·미발행 새 세대·전략 수치 보존·문서 해시/과거 동결 보관 경계를 구분한다.
 - 신전략 투자 논리·전략·전술 상세 정본:
   `docs/INVESTMENT_METHODOLOGY_ADAPTIVE_GROWTH_V2.md`
 - DB (공용): `G:\내 드라이브\chronos-fleet-db\chronos.db`
