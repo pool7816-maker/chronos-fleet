@@ -147,7 +147,7 @@ replay_v2_account.py는 제공 입력만 계산하며 --write-report/--write-acc
 
 배포 절차: worktree 검증·커밋 → master ff-only → 승인 GitHub push → Drive apply/check.
 같은 Python 코드의 검사 결과는 문서 배포 영수증 변경으로 반복하지 않는다.
-공용 DB v10·M1 수동 운용·자동 shadow/주문 OFF·신선도/수용 기준 UNSET을 보존한다.
+공용 DB v10·M1 수동 운용·새 Annex 자동 발행/자동 주문 OFF·신선도/수용 기준 UNSET을 보존한다.
 
 실제 미완료는 가격/원본 자료 확보, 주간 및 HY 발표 기반 신선도 정책 확정,
 운영 세대 schema/lease 기록자·수용 가능한 감사 예산 구현과 별도 적용,
@@ -184,3 +184,28 @@ ZIP bytes/hash와 전체 통제군 비교 hash가 같은지 검사를 추가했�
   상담 클라이언트의 실제 재연결이나 외부 모델 응답 인증은 포함하지 않는다.
 
 위 검증은 시점과 코드 snapshot의 읽기 증거다. 자연 수집을 재실행하거나 자료를 정정하지 않았다.
+
+## 9. 최종 수정 배포·실사용 종결
+
+수정 기능 f86ae340b53ea76bc6c57d3c2bb5b19c272d2fe4의 master ff-only·GitHub push·Drive apply/check를 완료했다.
+당시 인수인계 DB29D1ADD7504B5F364A929FEAF265A217C4D82FC41E2F6938CD6956EB3F1F45 일치를 확인했다.
+아래 운영 기록을 추가한 문서 커밋에는 동일 Python 코드의 최종 compile 424개·2,607 passed / 17 deselected 결과를 적용한다.
+생산의 동결 5개 producer 파일·config는 33004e3 대비 diff 없음, 본체/연구 UI의 변경만 승인 경로로 배포했다.
+
+- 15:23:26 KST 수정 배포 코드 실제 source → 새 temp 이력 full replay → packet dp_243853a75ad49f24 / plan_70a07847dd8b9379 참조 확인.
+- 같은 snapshot 비교는 NOT_COMPARABLE_BLOCKED_DATA. 생산 Green과 새 자료 차단을 상태 충돌로 판정하지 않았다.
+- 전후 DB SHA 동일·total_changes=0. v1 외부 pin과 원본 checkpoint 일치, 운영 head/테이블 변경 없음.
+- 최종 readonly 증거: D:\chronos-fleet\logs\phase124_deployed_readonly_20261004T062335.json.
+- 15:23:29 KST health/research/journal 실제 DB 화면 오류 0·177개 mode=ro/query_only 연결·네트워크 차단·DB 무변경.
+- 화면 증거: D:\chronos-fleet\logs\phase124_real_ui_20261004T062329.json.
+- 수정 후 이번 작업에서 시작했던 서버만 새 프로세스로 다시 시작했다. 다른 실행 중 앱/상담/수집 프로세스는 종료하지 않았다.
+  localhost:8501 health HTTP 200. 상담 클라이언트 재연결은 사용자의 실제 클라이언트에서 필요할 때 수행한다.
+- 15:24:28 KST CLI 계좌/같은 자본 비교와 새 PYTHONHASHSEED 프로세스의 ZIP full replay·기존 상담 query/read를 확인했다.
+  예시: D:\chronos-fleet\logs\research_examples\phase124_final_20261004T062426. SYNTHETIC_input/account_result/comparison JSON과 계좌 ZIP, verification.json이다.
+  합성 기능 표본이며 실제 성과/사전등록/OOS가 아니다. 실제 상담 보관함에 자동 발행하지 않았다.
+- 수정 전 재현 실패 예시 원문은 개발 근거로 별도 보존/표시했다. 현재 검증된 연구 결과로 쓰지 않는다.
+
+**실사용 정비 완료 범위**: 기존 수동 운용, 새 자료 읽기 화면, 제공 입력의 계좌/통제군 연구 계산과 ZIP 보관·읽기 계약.
+**전체 완성으로 표시하지 않는 잔여**: 과거 원본/QQQ 역사 자료, 숫자 신선도 정책, 새 운영 세대 schema/지정 기록자/lease와 감사 예산,
+전체 전술 원천·롤링/ablation/체결 지연 민감도와 실자료 장기/OOS, 증빙 부족 실제 세금.
+자동 주문과 새 Annex 판단 자동 발행/생산 연결은 활성화하지 않았다. 기존 정책 비교용 shadow의 정기 수집 기록은 별개다.

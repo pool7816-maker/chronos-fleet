@@ -12,8 +12,8 @@
 > 현재: 2026-10-03 Phase 118~119 코드 `4a514fa` 승인 배포·공용 DB v10·초기 BLOCKED_DATA shadow 1건 적용 완료.
 > 기존 41개 내용/구조·이관 1~9 보존, 전체 replay/integrity OK, 자동 shadow OFF·예약 Ready.
 > 2026-10-04 Phase 120 기능 `33004e3`의 master/GitHub/Drive 승인 배포 완료. 공용 DB/생산 권위는 유지했다.
-> 2026-10-04 Phase123 2e69ef4 승인 배포 완료. Phase124 시스템 정비·새 임시 세대·계좌 연구 확장 검증 완료·최종 수정 배포 중.
-> 실사용 순서: docs/OPERATING_GUIDE_SYSTEM_READINESS.md. 공용 DB v10·수동 M1·자동 shadow/주문 OFF 유지.
+> 2026-10-04 Phase123 2e69ef4 승인 배포 완료. Phase124 기능 ec39403/수정 f86ae34 승인 배포 완료·실사용 정비.
+> 실사용 순서: docs/OPERATING_GUIDE_SYSTEM_READINESS.md. 공용 DB v10·수동 M1·새 Annex 자동 발행/자동 주문 OFF 유지.
 > 현재 후속은 docs/TODO_NEXT.md이며 아래 과거 미완료 표기를 현재 상태로 재사용하지 않는다.
 
 ### Phase 110 추가 경로
@@ -278,7 +278,7 @@ Phase123 당시 남았던 임시 generation/UNKNOWN·주간 adapter·로컬 v1 �
 상세 docs/PHASE123_FROZEN_RUNTIME_REPLAY_AND_PRICE_PROVENANCE.md, 실제 남은 순서는 docs/TODO_NEXT.md.
 2026-10-04 사용자 1~6 작업 요청으로 Phase123 2e69ef4 master ff·GitHub push·Drive apply/check를 완료했다.
 
-### Phase124 시스템 정비·임시 세대·계좌 연구 확장 — 검증 완료·최종 수정 배포 중
+### Phase124 시스템 정비·임시 세대·계좌 연구 확장 — 승인 배포·실사용 정비 완료
 
 상세 docs/PHASE124_SYSTEM_READINESS_AND_ACCOUNT_REPLAY.md, 실사용 안내 docs/OPERATING_GUIDE_SYSTEM_READINESS.md.
 현재 입력/과거 계산 trace/3개월 기준점과 공식 페이지의 확인 당시 날짜를 구분하는 읽기 화면을 구현했다.
@@ -293,7 +293,10 @@ Phase123 당시 남았던 임시 generation/UNKNOWN·주간 adapter·로컬 v1 �
 임시 500사건 계약을 운영 100,000사건 성능으로 부르지 않는다. 수용/신선도 기준은 UNSET이다.
 실제 DB 이관/정정·수집 재실행·외부 AI/유료 API·자동 shadow/생산/주문 활성화는 하지 않았다.
 Python compile 424개·전체 비-live 2,607 passed / 17 deselected·관련 회귀 81 passed·독립 프로세스 재생 포함 연구 검사 26 passed.
-15:00 KST 실제 readonly DB의 새 화면/일지 페이지 오류 0·파일 SHA 동일. 현재 배포 SHA/정본 일치는 sync 검사로 확인한다.
+기능 ec39403/수정 f86ae34 master ff·GitHub push·Drive apply/check 완료.
+15:23 KST 수정 코드의 실제 readonly/임시 replay/packet·M1 plan·v1 pin·새 화면 오류 0·DB SHA 동일.
+본체 http://127.0.0.1:8501 health 200, 합성 ZIP의 독립 프로세스 재생/상담 query/read 통과.
+실제 운영 세대/장기 실자료/OOS·원가·사용자 상담 클라이언트 재연결은 별도다. 현재 정본 일치는 sync 검사로 확인한다.
 
 ## 0. 새 창에서 먼저 할 일
 

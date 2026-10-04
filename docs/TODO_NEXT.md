@@ -1,12 +1,12 @@
 # 크로노스 — 현재 남은 작업
 
-기준: 2026-10-04, Phase123 2e69ef4 승인 배포 완료 / Phase124 시스템 정비·연구 확장 검증 완료·최종 수정 배포 중 / 공용 DB v10.
+기준: 2026-10-04, Phase123 2e69ef4 승인 배포 완료 / Phase124 기능 ec39403/수정 f86ae34 승인 배포 완료 / 공용 DB v10.
 실사용 안내: docs/OPERATING_GUIDE_SYSTEM_READINESS.md. Phase124의 구현/실자료/운영 권한 경계는
 docs/PHASE124_SYSTEM_READINESS_AND_ACCOUNT_REPLAY.md. 여섯 작업을 전체 실자료 완성으로 표시하지 않는다.
 Phase119 기능 HEAD `4a514fa`의 master fast-forward·GitHub push·Drive apply/check를 완료했다.
 2026-10-03 21:11~21:12 KST 승인 DB 9→10 이관과 초기 품질 차단 shadow 1건의 저장/전체 replay를 확인했다.
 기존 41개 테이블 내용/구조·migration 1~9 보존, 백업/운영 integrity OK, 예약 Ready 복구를 확인했다.
-기본 자동 shadow는 OFF이며 생산 판단/수량/주문 권한은 변경하지 않았다.
+기본 새 Annex 자동 발행은 OFF이며 생산 판단/수량/주문 권한은 변경하지 않았다.
 저장된 초기 shadow는 BLOCKED_DATA 진단이다. 현재 원천/참조/비교는 조회 시점의 자료로 다시 확인한다.
 현재 기능·운영 상세는 `docs/PHASE119_BOUNDED_SHADOW_ROLLOUT.md`. 이전 Phase 문서는 당시 기록이다.
 Phase 120 기능 `33004e3`의 master/GitHub/Drive 승인 배포를 완료했다.
@@ -20,7 +20,10 @@ master fast-forward·GitHub push·Drive apply/check를 완료했다.
 Phase122는 문서 설계다. D0 배포와 D1 미확정/차단·경보 분리 원칙을 승인받았고,
 숫자 유예값은 UNSET이다. 후속 동결 재생·가격 출처 읽기 감사의 첫 묶음은
 Phase123에서 개발·검증했으며 2e69ef4의 master ff·GitHub push·Drive apply/check를 완료했다.
-Phase124는 독립 임시 세대·금요일 adapter·자료 화면·계좌 연구/상담 ZIP 연결의 후속 개발이다.
+Phase124의 독립 임시 세대·금요일 adapter·자료 화면·계좌 연구/상담 ZIP 연결과 종목 순서 수정 배포를 완료했다.
+15:00:02~15:02:48 KST 자연 run 0e9cae8f1c874e6e8ee16bf9976f2bb6 완료·critical stage 모두 ok,
+bubble lineage degraded·관측일 미확인 2개는 기존 과거 근거 부족이다.
+15:23 수정 배포 코드의 실제 readonly/임시 재생/packet·plan·v1 pin·새 화면 무오류와 DB 무변경을 확인했다.
 상세 `docs/PHASE120_SHADOW_QUALITY_COMPARISON_BINDING.md`.
 Phase 109 인수인계 재작성의 기존 완료·미검증 경계는 유지한다.
 전체 지도: `chronos_handover_v2026.08.02.md`.
@@ -232,6 +235,9 @@ shadow adapter 선택 범위의 price_asof 미확정 75행·날짜는 있으나 
 추가 원천 원문 다운로드·과거 행 정정·운영 세대 DB 이관/발행·새 생산 연결은 하지 않았다.
 Python compile 424개·전체 비-live 2,607 passed / 17 deselected·관련 회귀 81 passed·독립 프로세스 재생 포함 연구 검사 26 passed를 통과했다.
 15:00 KST 실제 readonly DB의 새 상태/연구/일지 화면 오류 0·177개 연결 mode=ro/query_only·파일 SHA 동일을 확인했다.
+기능 ec39403/수정 f86ae34의 master ff·GitHub push·Drive apply/check를 완료했다.
+현재 PC 본체 http://127.0.0.1:8501 health 200·새 화면을 확인했다.
+새 프로세스의 합성 ZIP 재생/기존 상담 자료 query/read 통과. 실제 상담 클라이언트 재연결은 미검증이다.
 완료한 일회성 자연 수집 확인 heartbeat만 삭제했다. 실제 수집 예약은 유지했다.
 
 ## 1.2 실제로 남은 작업
