@@ -113,6 +113,16 @@ def read_artifact(raw, *, recompute=False):
         with zipfile.ZipFile(BytesIO(raw)) as archive:
             entries = archive.infolist()
             names = [i.filename for i in entries]
+            # New account artifacts retain a separate exact-member contract.
+            # Never reinterpret their result as the old scheduled comparison.
+            if "input.json" in names:
+                from research_account_artifacts import read as read_account
+                account = read_account(raw, recompute=recompute)
+                parsed = {"manifest": account["manifest"], "account_spec": account["spec"],
+                          "account_result": account["result"]}
+                if account["source_input"] is not None:
+                    parsed.update(account_source_input=account["source_input"],account_source_result=account["source_result"])
+                return parsed
             allowed = {"manifest.json", "README.txt", "sources.json", "observation.json",
                        "experiment.json", "result.json"}
             if (len(names) != len(set(names)) or set(names) - allowed

@@ -53,7 +53,7 @@ class ArtifactCatalog:
             if filters["date_to"] and day > filters["date_to"]:
                 continue
             obs = parsed.get("observation", {}).get("payload", {})
-            kind = "OBSERVATION_AND_COMPARISON" if "observation" in parsed and "result" in parsed else "OBSERVATION" if "observation" in parsed else "COMPARISON"
+            kind = "ACCOUNT_PATH_RESEARCH" if "account_result" in parsed else "OBSERVATION_AND_COMPARISON" if "observation" in parsed and "result" in parsed else "OBSERVATION" if "observation" in parsed else "COMPARISON"
             record_id = "artifact_" + sha
             metadata = {"record_id": record_id, "kind": "RESEARCH_ARTIFACT", "artifact_type": kind,
                         "title": "보관 연구 ZIP · " + sha[:12], "sha256": sha, "saved_at": saved,

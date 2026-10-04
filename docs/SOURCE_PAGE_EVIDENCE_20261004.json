@@ -1,0 +1,28 @@
+{
+  "contract": "chronos.source_page_facts.v1",
+  "reviewed_at": "2026-10-04T05:21:13+00:00",
+  "scope": "MANUALLY_REVIEWED_OBSERVATION_DATES_ONLY",
+  "sources": {
+    "NFCI_LEVERAGE": {
+      "series": "NFCILEVERAGE",
+      "url": "https://fred.stlouisfed.org/series/NFCILEVERAGE",
+      "observation_date": "2026-09-25",
+      "page_updated_at": "2026-09-30T07:34:00-05:00",
+      "next_release_date": "2026-10-07"
+    },
+    "INDEED_POSTINGS": {
+      "series": "IHLIDXUS",
+      "url": "https://fred.stlouisfed.org/series/IHLIDXUS",
+      "observation_date": "2026-09-18",
+      "page_updated_at": "2026-09-23T11:15:00-05:00",
+      "next_release_date": null
+    },
+    "HY_SPREAD": {
+      "series": "BAMLH0A0HYM2",
+      "url": "https://fred.stlouisfed.org/series/BAMLH0A0HYM2",
+      "observation_date": "2026-10-01",
+      "page_updated_at": "2026-10-02T09:12:00-05:00",
+      "next_release_date": "2026-10-05"
+    }
+  }
+}

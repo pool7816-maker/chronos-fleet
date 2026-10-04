@@ -1,6 +1,8 @@
 # 크로노스 — 현재 남은 작업
 
-기준: 2026-10-04, Phase 110~121 승인 배포 완료 / Phase122 후속 설계·원칙 승인 / 공용 DB v10.
+기준: 2026-10-04, Phase123 2e69ef4 승인 배포 완료 / Phase124 시스템 정비·연구 확장 검증 완료·배포 준비 / 공용 DB v10.
+실사용 안내: docs/OPERATING_GUIDE_SYSTEM_READINESS.md. Phase124의 구현/실자료/운영 권한 경계는
+docs/PHASE124_SYSTEM_READINESS_AND_ACCOUNT_REPLAY.md. 여섯 작업을 전체 실자료 완성으로 표시하지 않는다.
 Phase119 기능 HEAD `4a514fa`의 master fast-forward·GitHub push·Drive apply/check를 완료했다.
 2026-10-03 21:11~21:12 KST 승인 DB 9→10 이관과 초기 품질 차단 shadow 1건의 저장/전체 replay를 확인했다.
 기존 41개 테이블 내용/구조·migration 1~9 보존, 백업/운영 integrity OK, 예약 Ready 복구를 확인했다.
@@ -8,14 +10,17 @@ Phase119 기능 HEAD `4a514fa`의 master fast-forward·GitHub push·Drive apply/
 저장된 초기 shadow는 BLOCKED_DATA 진단이다. 현재 원천/참조/비교는 조회 시점의 자료로 다시 확인한다.
 현재 기능·운영 상세는 `docs/PHASE119_BOUNDED_SHADOW_ROLLOUT.md`. 이전 Phase 문서는 당시 기록이다.
 Phase 120 기능 `33004e3`의 master/GitHub/Drive 승인 배포를 완료했다.
-10/04 09:00 자연 수집은 아직 대기이며 09:15 KST 한 번의 읽기 follow-up을 등록했다.
+10/04 자연 수집의 한 번 확인은 종결했다. 09:00 정시 run은 없었으며 12:55:12→12:56:02 KST
+scheduler 따라잡기 run 303b4c3e2a694b4d9c4aa04cb8a75a87의 aware 시각·원천/meta 결속을 확인했다.
+critical 원천 실패/누락은 없고 optional 과거 bubble lineage 결손은 남는다. 다음 수집을 강제하지 않았다.
 신선도·출처의 일정/관측일 검토 도구는 사용자 승인으로 기능 79f3208/설계 55a4b6c의
 master fast-forward·GitHub push·Drive apply/check를 완료했다.
 상세 `docs/PHASE121_SOURCE_RELEASE_FRESHNESS_REVIEW.md`.
 사용자 결정·자료·실행 승인을 분리한 후속 설계는 `docs/PHASE122_REMAINING_WORK_DECISIONS_AND_DESIGN.md`다.
 Phase122는 문서 설계다. D0 배포와 D1 미확정/차단·경보 분리 원칙을 승인받았고,
 숫자 유예값은 UNSET이다. 후속 동결 재생·가격 출처 읽기 감사의 첫 묶음은
-Phase123에서 개발·검증 완료했으며 새 코드 배포는 대기다.
+Phase123에서 개발·검증했으며 2e69ef4의 master ff·GitHub push·Drive apply/check를 완료했다.
+Phase124는 독립 임시 세대·금요일 adapter·자료 화면·계좌 연구/상담 ZIP 연결의 후속 개발이다.
 상세 `docs/PHASE120_SHADOW_QUALITY_COMPARISON_BINDING.md`.
 Phase 109 인수인계 재작성의 기존 완료·미검증 경계는 유지한다.
 전체 지도: `chronos_handover_v2026.08.02.md`.
@@ -198,7 +203,7 @@ NFCI의 Eastern DST·휴일·달력 누락/만료와 오래된 페이지를 구�
 자연 run 확인·운영 유예값·가격 원본 근거/producer 전환·실제 seed/OOS가 남는다.
 상세 `docs/PHASE121_SOURCE_RELEASE_FRESHNESS_REVIEW.md`.
 
-## 1.1.9 Phase 123 v1 동결 재생·가격 출처 감사 — 개발·검증 완료, 배포 대기
+## 1.1.9 Phase 123 v1 동결 재생·가격 출처 감사 — 승인 배포 완료
 
 별도 codex/annex-versioned-audit의 첫 묶음이다. 상세 docs/PHASE123_FROZEN_RUNTIME_REPLAY_AND_PRICE_PROVENANCE.md.
 기존 v1/정책을 보존하면서 54개 로컬 의존 파일과 런타임 버전을 동결한 별도 읽기 runner,
@@ -208,33 +213,41 @@ NFCI의 Eastern DST·휴일·달력 누락/만료와 오래된 페이지를 구�
 shadow adapter 선택 범위의 price_asof 미확정 75행·날짜는 있으나 원본 lineage 미검증 101행,
 2025-10-02~2026-10-02 예상 구간의 저장 날짜 없는 183세션을 확인했다. 원문 정정/백필은 하지 않았다.
 전체 compile 404개·비-live 2,553 passed/17 deselected·신규 focused 25 passed다.
-별도 generation 임시 원장/UNKNOWN 초기화·주간 원천 adapter·영구 runtime 보관/실제 앱 로드는 아직 남는다.
+2e69ef4의 master ff·GitHub push·Drive apply/check를 완료했다.
+당시 남았던 임시 generation/UNKNOWN·주간 adapter·로컬 v1 보관/새 화면은 Phase124로 이어졌다.
+유효 seed·새 운영 세대/지속 writer·전체 실자료 OOS는 아직 완성되지 않았다.
 새 DB/수집/유예값/자동 shadow/생산 연결은 적용하지 않았다.
 
-## 1.2 이 창에서 이어갈 수 있는 작업 묶음
+## 1.1.10 Phase124 현재 정비 범위
 
-다음 표는 Phase 121 승인 배포 이후 실제 미구현/미검증 범위다. 완료한 배포·DB 이관·기존 상담 최종 확인은 재작업하지 않는다.
-개발은 별도 codex/* worktree·임시 DB/합성 자료에서 구현하고 비-live 검사로 검증할 수 있다.
-표의 개발 가능 범위는 다음 작업 선택을 위한 정리이며 새 기능의 구현·배포 승인을 대신하지 않는다.
+현재와 과거 lineage 분리·공식 페이지의 확인 당시 날짜 대조·QQQ 연구 파일 계약을 구현했다.
+새 판단은 6개 임시 테이블의 불변 세대/원천/이력/발행·CAS/rollback·UNKNOWN에서 재생하며 v10은 유지한다.
+14:19 readonly 실제 입력의 임시 저장/전체 replay와 같은 snapshot의 생산 packet/M1 plan 참조를 확인했다.
+현재 새 후보는 BLOCKED_DATA다. 원본 v1 외부 pin과 동결 54파일 archive의 전체 재생을 다시 대조했다.
+실제 DB total_changes=0·전후 SHA 동일이다.
 
-| 순서 | 작업 묶음 | 이 창에서 구현·검증할 범위 | 실제 완성에 필요한 자료·결정 |
+매도·결제·SGOV·고정 탄약 종료/재개·Hard Cap/M1·FIFO·분할/분배금·환전 연구 원장,
+원천 핵심 신호/지속 상태 연결·같은 자본 통제군·비용 민감도·기간 분리를 확장했다.
+일지·리뷰의 확인형 화면/입력·재생 ZIP과 기존 상담의 ACCOUNT_PATH_RESEARCH 읽기를 연결했다.
+추가 원천 원문 다운로드·과거 행 정정·운영 세대 DB 이관/발행·새 생산 연결은 하지 않았다.
+Python compile 424개·전체 비-live 2,606 passed / 17 deselected·관련 회귀 81 passed를 통과했다.
+15:00 KST 실제 readonly DB의 새 상태/연구/일지 화면 오류 0·177개 연결 mode=ro/query_only·파일 SHA 동일을 확인했다.
+완료한 일회성 자연 수집 확인 heartbeat만 삭제했다. 실제 수집 예약은 유지했다.
+
+## 1.2 실제로 남은 작업
+
+| 순서 | 잔여 | 먼저 준비/검증할 것 | 자료·사용자 결정 |
 |---|---|---|---|
-| 우선 | shadow 품질·차이·장기 참조 | Phase 120 배포 이후 자연 run 시각/lineage 확인·공식 일정/확인한 관측일 검토·새 producer 전환 설계 | 주간 신선도 정책·원천 근거/공백 처리 결정. 자동 지속 기록·생산 latch 활성화는 별도 범위 |
-| 1 | 현재 v2 전체 기간 재현·통제군 | 동결 입력/시점 계약 → 레짐·기어·승인 탄약 cycle·현금/매매 계획의 순차 재현 → 동일 자본·입금·가격·비용의 비교. 자본 보존·미래 자료 차단·정본 계획 대조를 임시 자료로 검증 | 당시 가격·원천 vintage·기준 자본/입금·명시 연구 집행 가정과 자료 선택. 제공 일정/legacy shadow를 완전한 v2로 부르지 않음 |
-| 2 | 연구 기준·검증 도구 | 구조화 사전등록, 축 독립성·지속기간·반증·과잉 방어/재진입 에피소드, 롤링/OOS·비용/환전/세금 민감도 계산과 실패 구간 보고. 미확정 기준은 미확정으로 표시 | 사용자 연구 정의·수용 기준 결정, 실제 90관측·5독립 에피소드 등 정본 증거. 합성 검사로 실제 표본/OOS를 인증하지 않음 |
-| 3 | 공식 연구 원천 연결 | ACM/Consumer Watch 등 원천별 adapter·관측/공표/확보/vintage·수정/누락 계약과 fixture 검사. 이미 허용된 원천의 코드·오프라인 parser 검토 | 실제 원천/접근 권한·자료 선택. 새 수집 실행은 별도 승인, 유료/라이선스 원천은 접근·과금 동의 |
-| 4 | 짝매매·FIFO 세금 근거 확장 | 현재 당시 근거에 빠진 paired/FIFO 입력·계획 연결과 동일 입력 재현, 원가/수수료 품질 차단 및 읽기/ZIP/UI 검사 | 실제 사용자 사례·확인된 원가 증빙. 증빙 부족분을 추정 저장하거나 세금 완전 인증하지 않음 |
-| 병행 | 새 기능의 좁은 실사용 확인 | 사용자가 선택한 ETF·검토/연구 ZIP의 읽기·해시/시점 대조, 새 앱/상담 연결에서 새 자료 경로 확인 | 실제 판단 저장에는 사용자 내용·확인이 필요. ZIP 보관은 사용자 선택/확인, 외부 AI 시험은 전송 범위·횟수 승인. 기존 종결 시험 반복 없음 |
+| 1 | 가격/과거 원본 근거 | QQQ 183세션·날짜 미확인 75행/장기 bubble trace의 원본 후보. 새 retrospective 자료는 별도 파일 | 공식 무료 가격 원천·기간·실제 확보 범위. 근거 없는 과거 날짜 정정은 금지 |
+| 2 | 주간/HY 신선도 정책 | 발표 일정/실제 최신 관측일/현재 run 확보를 대조. 공식 최신값과 같지만 gate가 막는 원인을 별도 보고 | 숫자/발표 기반 정책은 근거 후 확정. 현재 UNSET/차단을 임의 정상화하지 않음 |
+| 3 | 새 세대 운영 이력 | 임시 500사건 범위 밖의 저장/감사 예산·schema·지정 기록자/lease·실패 복구를 설계·검증 | 구체 운영 DB 이관/한정 초기 적용(D2), 자동 shadow와 생산 전환(D3)은 별도 단계 |
+| 4 | 전술 전체 원천·장기 검증 | 모멘텀·위성/거품/거시 통제, 롤링/ablation/체결 지연 민감도·실자료 공통 ETF 기간/별도 proxy 구분 | 원천/vintage·기간·연구 집행 가정(D4). 실제 90관측/5독립 episode·OOS·수용 기준(D5) |
+| 5 | 실제 원가/세금 | 제공 근거의 FIFO/환율/수수료 대사, 부족 lot/분할 기준점 검증 | CRWD 기준 원화 총취득원가·TMF 매수 부족 증권사 증빙(I1). 미확인 원가를 추정 저장하지 않음 |
+| 병행 | 사용자 실제 새 기능 사용 | 새 앱의 새 화면, 선택 ZIP/ETF의 해당 필드만 확인 | 실제 판단 내용·ZIP 보관 선택(D6). 외부 AI 전송·기존 종결 상담 시험 재실행을 포함하지 않음 |
 
-입력·연구 원장 기반과 원천 감사·상태 계약·임시 저장 연결은 Phase 114~117 승인 배포 범위다.
-장기 이력/운영 기록자는 Phase 118~119 승인 배포·실제 초기 진단 적용 범위다. Phase 120의 품질 진단·생산 읽기 비교·장기 참조 개발 이후에는 **자연 run 확인·정책/원천 근거 결정**이 우선이다. 전체 v2 비교는 여러 단계로 나누고,
-공식 원천/vintage가 없는 구간은 미검증으로 남긴다. 2번은 계산 도구와 기준 확정을 분리하고,
-3번은 연결 코드와 실제 수집을 분리해 개발할 수 있다. 실사용 확인은 선택 자료가 준비되는 만큼 병행한다.
-
-코어 교체 평가기·채권 방어 OOS는 §5의 별도 연구 과제다. 원가 증빙은 §3,
-실제 PC 이전은 §2의 조건이 생겼을 때만 진행한다. 자료량·장기 관측은 구현으로 대체할 수 없다.
-현재 v2 전체 replay·실자료 OOS·원천 진위·인과 기여도는 아직 인증하지 않았다.
-생산 임계값·UNSET 수용 기준·FULLY_LIVE 승격·자동 주문은 이번 배포로 변경하지 않았다.
+지금 사용할 수 있는 기존 수동 운용·자료 점검·제공 입력의 연구 계산과,
+새 지속 판단의 생산 활성화/전체 실자료 성과 인증을 구분한다.
+완료한 배포·DB v10 이관·기존 상담 종결 시험은 다시 요구하지 않는다.
 
 ## 1.3 남은 작업의 결정 시점과 구현 설계
 

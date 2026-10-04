@@ -140,6 +140,37 @@ else:
                     st.json(details, expanded=False)
 
 st.divider()
+with st.expander("자료 연결·새 판단 준비 상태", expanded=False):
+    try:
+        from source_readiness import load_readiness
+        @st.cache_data(ttl=300, show_spinner=False)
+        def _read_source_readiness():
+            return load_readiness()
+        readiness = _read_source_readiness()["payload"]
+        st.caption("조회 시각: " + readiness["read_at"])
+        st.info("현재 수동 운용은 기존 판단을 따릅니다. 새 지속·해제 판단은 자료와 정책이 준비된 뒤 사용할 수 있습니다.")
+        labels = {"BUFFETT_INDICATOR": "Buffett 지표", "NDX_SPY_RATIO": "나스닥/SPY 비율",
+                  "ERP": "주식 위험 프리미엄", "RSP_SPY_3M_CHANGE": "동일가중/SPY 3개월 변화"}
+        st.dataframe([{"자료": labels[key],
+                       "최신 관측일": value["current_observation"] or "미확인",
+                       "최신 입력": "근거 확인" if not value["current_issues"] else "근거 부족",
+                       "과거 근거 부족": value["historical_unverified_rows"]}
+                      for key,value in readiness["components"].items()], hide_index=True)
+        q = readiness["qqq"]
+        st.write(f"QQQ 가격: 날짜 미확인 {q['unknown_date_rows']}행 · 필요한 세션 누락 {q['missing_sessions']}개")
+        pages = readiness["source_page_comparison"]["payload"]
+        source_labels = {"NFCI_LEVERAGE":"금융환경 레버리지", "INDEED_POSTINGS":"Indeed 채용", "HY_SPREAD":"고위험 회사채 스프레드"}
+        st.caption("공식 페이지 확인 시각: " + pages["reviewed_at"] + " · 현재 발표 상태 인증이 아닌 확인 당시의 날짜 대조입니다.")
+        st.dataframe([{"원천":source_labels[k],"확인 당시 공식 관측일":v["page_observation_date"],"로컬 관측일":v["local_observation_date"],"날짜 대조":"일치" if v["state"]=="MATCH_DATE_ONLY" else "재확인 필요"} for k,v in pages["sources"].items()],hide_index=True)
+        st.caption("공식 최신 날짜와 같아도 새 판단의 신선도 차단은 별도로 남을 수 있습니다. 반복 수집이 필요한지 먼저 원천 발표를 확인하세요.")
+        new = readiness["new_generation"]
+        st.write("Indeed 금요일 자료: " + ("53주 연결 확인" if new["weekly_sampling_state"]=="READY" else "연결 부족"))
+        st.caption("주간 신선도 기준은 미정입니다. 날짜가 확인된 기존 가격도 원본 출처 검증은 별도로 필요합니다.")
+        st.caption("원천 증빙 확보 → 별도 연구 자료 검증 → 새 판단 이력 검토 순으로 보완합니다.")
+    except Exception as exc:
+        st.warning("새 판단 준비 상태를 확인하지 못했습니다. 기존 운영 상태는 위의 점검 결과를 따르세요.")
+        st.caption(str(exc))
+
 st.subheader("안전한 복구")
 from collect_lease import expected_writer_host, get_active_lease, is_primary_writer
 

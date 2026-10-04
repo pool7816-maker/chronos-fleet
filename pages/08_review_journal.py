@@ -40,6 +40,8 @@ from ui.decision_journal_panel import render_decision_journal_panel
 render_decision_journal_panel(st)
 from ui.research_experiment_panel import render_research_experiment_panel
 render_research_experiment_panel(st)
+from ui.account_research_panel import render_account_research_panel
+render_account_research_panel(st)
 
 
 # ──────────────────────────────────────────────────────────────────────

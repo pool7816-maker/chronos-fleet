@@ -12,6 +12,8 @@
 > 현재: 2026-10-03 Phase 118~119 코드 `4a514fa` 승인 배포·공용 DB v10·초기 BLOCKED_DATA shadow 1건 적용 완료.
 > 기존 41개 내용/구조·이관 1~9 보존, 전체 replay/integrity OK, 자동 shadow OFF·예약 Ready.
 > 2026-10-04 Phase 120 기능 `33004e3`의 master/GitHub/Drive 승인 배포 완료. 공용 DB/생산 권위는 유지했다.
+> 2026-10-04 Phase123 2e69ef4 승인 배포 완료. Phase124 시스템 정비·새 임시 세대·계좌 연구 확장 검증 완료·배포 준비.
+> 실사용 순서: docs/OPERATING_GUIDE_SYSTEM_READINESS.md. 공용 DB v10·수동 M1·자동 shadow/주문 OFF 유지.
 > 현재 후속은 docs/TODO_NEXT.md이며 아래 과거 미완료 표기를 현재 상태로 재사용하지 않는다.
 
 ### Phase 110 추가 경로
@@ -233,8 +235,10 @@ v1 adapter/생산에 반영하지 않았다. 기존 producer 바이트와 실제
 전체 compile 394개·비-live 2,503 passed / 17 deselected·focused 79개를 통과했다.
 2026-10-04 사용자 승인으로 기능 `33004e3`의 master fast-forward·GitHub push·Drive apply/check를 완료했다.
 01:27 KST의 읽기에서 DB/외부 pin은 그대로이고 조회 기간 이동으로 참조는 SOURCE_CHANGED다.
-다음 자연 run은 10/04 09:00 예정이고, 이 채팅의 09:15 한 번의 읽기 확인을 등록했다.
-새 앱/MCP 실제 로드·자연 run 결과·producer 전환/원천 근거·실제 seed/OOS는 아직 미검증이다.
+10/04 자연 수집의 한 번 확인은 종결됐다. 09:00 정시 run은 없었으며 12:55:12→12:56:02 KST
+scheduler 따라잡기 run의 aware 시각·stage/meta 결속·missing []·critical 원천 실패 없음과 기존 pin을 확인했다.
+당시 다음 15:00/Ready였고 수집을 재실행하지 않았다. 상세와 현재 확인 경계는 Phase124를 따른다.
+당시 미검증이던 자연 run/새 참조 연결의 후속 결과는 Phase124에 기록한다. 실제 seed/OOS·새 생산 전환은 미검증이다.
 신선도·출처 검토 도구는 아래 Phase121 승인 배포 범위이며 생산 기준을 확정하지 않았다.
 
 ### Phase 121 발표 일정·원천 출처 검토 — 승인 배포 완료
@@ -247,7 +251,7 @@ NFCI의 DST/휴일·중간 달력 주 누락·coverage/페이지 재확인, Inde
 전체 compile 397개·비-live 2,528 passed / 17 deselected·신규 25개를 통과했다.
 사용자 '이대로 작업 진행'으로 기능 79f3208과 설계 55a4b6c의 master fast-forward·
 GitHub push·Drive apply/check를 완료했다. 실제 DB·예약·생산 판단·자동 shadow·주문은 변경하지 않았다.
-상세 `docs/PHASE121_SOURCE_RELEASE_FRESHNESS_REVIEW.md`. 자연 run·생산 정책/수치 결정은 남는다.
+상세 `docs/PHASE121_SOURCE_RELEASE_FRESHNESS_REVIEW.md`. 자연 run 확인은 Phase124에서 종결했으며 생산 정책/수치 결정은 남는다.
 
 ### Phase 122 남은 작업·사용자 결정·후속 설계 — 문서 배포·일부 원칙 승인
 
@@ -259,7 +263,7 @@ v1 동결 재생/새 generation 분리·UNKNOWN 초기화·가격 원본 후보�
 숫자 유예값과 수용 기준은 UNSET이다. D2 이후의 실제 추가 수집/DB/자동 shadow/생산 적용은
 구체 자료·임시 검증 후 결정한다. 읽기·임시 자료 후속 개발은 codex/annex-versioned-audit에서 진행한다.
 
-### Phase 123 v1 동결 재생·가격 출처 감사 — 개발·검증 완료, 배포 대기
+### Phase 123 v1 동결 재생·가격 출처 감사 — 승인 배포 완료
 
 Phase122 B1/C1 첫 묶음을 codex/annex-versioned-audit에서 구현했다.
 54개 로컬 import 의존 파일/정책/런타임 버전을 동결한 별도 인터프리터가 기존 전체 감사와 외부 pin을 대조한다.
@@ -269,10 +273,27 @@ Phase122 B1/C1 첫 묶음을 codex/annex-versioned-audit에서 구현했다.
 날짜 미확정 75행·원본 lineage 미검증 101행·365일 예상 구간의 저장 날짜 없는 183세션이다.
 이 범위는 전체 운영 가격 오류/현재 health 판정이 아니다. optional cache는 없었고 모든 원문을 찾은 것은 아니다.
 전체 compile 404개·비-live 2,553 passed/17 deselected·신규 25 passed다.
-새 generation 임시 원장/UNKNOWN 초기화·주간 adapter·유효 seed/OOS·새 도구 배포는 남는다.
+Phase123 당시 남았던 임시 generation/UNKNOWN·주간 adapter·로컬 v1 보관·새 읽기 화면은 Phase124에서 이어갔다. 유효 seed/OOS·새 운영 세대/생산 연결은 남는다.
 실제 DB 이관·수집/백필·자동 shadow·생산/주문·신선도 숫자는 변경하지 않았다.
 상세 docs/PHASE123_FROZEN_RUNTIME_REPLAY_AND_PRICE_PROVENANCE.md, 실제 남은 순서는 docs/TODO_NEXT.md.
-현재 배포 정본은 별도 Phase121/122 배포 기록 59e24d3이며 이 개발 문서/코드는 아직 master에 반영하지 않았다.
+2026-10-04 사용자 1~6 작업 요청으로 Phase123 2e69ef4 master ff·GitHub push·Drive apply/check를 완료했다.
+
+### Phase124 시스템 정비·임시 세대·계좌 연구 확장 — 검증 완료·배포 준비
+
+상세 docs/PHASE124_SYSTEM_READINESS_AND_ACCOUNT_REPLAY.md, 실사용 안내 docs/OPERATING_GUIDE_SYSTEM_READINESS.md.
+현재 입력/과거 계산 trace/3개월 기준점과 공식 페이지의 확인 당시 날짜를 구분하는 읽기 화면을 구현했다.
+새 6테이블 임시 세대·UNKNOWN 초기화·Friday adapter·전체 replay·동시성/재수신 방어를 검증했다.
+실제 readonly 입력→임시 저장→같은 생산 packet/M1 plan 참조를 확인했으며 새 후보는 BLOCKED_DATA다.
+원본 v1 54파일을 로컬 코드 archive로 보관하고 외부 pin/전체 재생과 실제 DB 무변경을 확인했다.
+
+현금·승인 연구 매도·결제·SGOV·고정 탄약 종료/재개·Hard Cap/M1·FIFO·분할/분배금·환전,
+원천 핵심 신호/지속 상태→계좌 경로·같은 자본/적립/가격/비용의 통제군·기간 분리·비용 민감도를 확장했다.
+확인형 일지·리뷰 연구 화면과 원천/입력/결과 재생 ZIP·기존 14개 상담 query/read의 계좌 연구 읽기를 연결했다.
+모멘텀 등 전체 전술 원천/실자료 장기/OOS·실제 세금, 운영 세대 schema/lease writer·유효 지속 shadow는 미완료다.
+임시 500사건 계약을 운영 100,000사건 성능으로 부르지 않는다. 수용/신선도 기준은 UNSET이다.
+실제 DB 이관/정정·수집 재실행·외부 AI/유료 API·자동 shadow/생산/주문 활성화는 하지 않았다.
+Python compile 424개·전체 비-live 2,606 passed / 17 deselected·관련 회귀 81 passed.
+15:00 KST 실제 readonly DB의 새 화면/일지 페이지 오류 0·파일 SHA 동일. 현재 배포 SHA/정본 일치는 sync 검사로 확인한다.
 
 ## 0. 새 창에서 먼저 할 일
 
