@@ -976,7 +976,10 @@ config.py에서는 방법론 source_sha256만 맞추고 임계표는 정식 생�
 자세한 변경/검증/원격 반영 경계와 비공개 보관물은 docs/PHASE128_METHODOLOGY_AND_NEW_CHAT_HANDOVER.md.
 새 창 복사용 부팅문은 docs/START_NEW_CHAT.md의 구분선 아래, 실제 남은 작업은 docs/TODO_NEXT.md.
 이번 문서 갱신은 새 수집/DB 확장·자동 shadow/생산 전환·외부 AI·주문 승인이 아니다.
-추가 원격 push/Drive apply는 별도 승인까지 대기하며, sync에서 로컬 문서 정본과 기존 배포 미러의 차이를 보고한다.
+2026-10-05 사용자가 GitHub push와 관련 동기화를 명시 승인해 추가 원격 반영의 승인 대기를 해소했다.
+master push 성공→Drive apply→check로 종결하며 최신 SHA/미러 해시의 일치는 실제 검사 결과를 따른다.
+어드바이저 README의 옛 안내도 본체 정본으로 맞춘다. MCP 연결/권한·공용 DB는 이 동기화로 바꾸지 않는다.
+비공개 DB/연구 원본·capsule·백업과 7월 보관용 pre-github-sync 이력은 GitHub 배포 대상이 아니다.
 
 Phase128 검증 완료: 전체 compile441·비-live 2,694통과/17제외(11분17초), 문서 해시/임계표 정합·
 config 수치/의미 보존, 실제 DB 파일/행수 보존·v1 producer/rules/외부 pin 재생,

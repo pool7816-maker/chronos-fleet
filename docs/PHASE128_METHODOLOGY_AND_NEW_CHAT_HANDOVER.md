@@ -53,9 +53,15 @@ codex/system-readiness worktree에서 수정하며 Python 전체 compile과 비-
 방법론·해시·임계표 정합, config 한 값 외 의미 보존, DB 파일/행수 보존과 v1 pin을 대조한다.
 실제 새 사용자의 판단/새 shadow를 생성하거나 외부 상담 시험을 반복하지 않는다.
 
-이번 요청은 로컬 문서 갱신이다. GitHub push/Drive apply의 새 실행 승인은 포함하지 않았다.
-검증 커밋을 로컬 master에 ff-only로 반영하고, GitHub/Drive가 기존53380d4이면 그 차이를 배포 대기로 보고한다.
-사용자가 원격 반영을 승인하면 master push 성공→handover_sync --apply→--check로 종결한다.
+최초 방법론/부팅문 요청은 로컬 문서 갱신이었고 aeb9f1b를 로컬 master에 반영했다.
+2026-10-05 사용자가 “푸시하고 그 외 다른 것도 원격 동기화 안된게 있다면 동기화해”라고
+명시 승인했다. 기존 GitHub/Drive53380d4와의 차이는 이 후속 승인에 따라 반영할 범위이며 승인 대기가 아니다.
+격리 worktree 검증·커밋→master ff-only→GitHub push 성공→handover_sync --apply→--check로 종결한다.
+최종 일치 여부는 실제 GitHub SHA와 지정 Drive 미러 해시를 조회한 검사 결과로 확인한다.
+추가 점검에서 어드바이저 README의 옛 Phase107 문구가 남아 정본으로 갱신한다.
+AGENTS와 MCP 설정은 정본과 일치하므로 연결/권한을 바꾸거나 외부 상담 시험을 반복하지 않는다.
+현재 master에 포함된 작업 브랜치는 master push로 배포된다. pre-github-sync-20260728은
+7월의 별도 보관 이력이며 이번 운영 배포에 합치거나 원격에 새로 공개하지 않는다.
 Drive 미러를 로컬로 역복사하지 않는다. 정본 순서와 단일 기록자·DB 안전 계약은 그대로다.
 비공개 승인 QQQ·기존/새 capsule·백업은 Git 제외이며 GitHub만으로 복원되지 않는다.
 
