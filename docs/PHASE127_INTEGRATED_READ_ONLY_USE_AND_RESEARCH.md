@@ -1,7 +1,8 @@
 # Phase127 — 통합 읽기 연결·소급 가격·연구 민감도
 
-개발 범위: Phase125·126을 잇는 codex/system-readiness 통합 묶음.
-코드 배포 전 개발이며 공용 DB v11 이관·새 shadow 발행/자동화·생산 정책 활성화는 실행하지 않는다.
+범위: Phase125·126을 잇는 codex/system-readiness 통합 묶음.
+2026-10-05 사용자 승인으로 통합 코드 d99f326 배포와 실제 공용 DB v11 이관을 완료했다.
+아래 개발/사전 검토 당시 기록과 최신 실행 결과를 구분한다. 새 shadow 발행/자동화·생산 정책 활성화는 실행하지 않았다.
 CRWD/TMF 종결 항목과 기존 상담 종결 시험을 재개하지 않는다.
 
 ## 1. 새 이력과 패킷·계획
@@ -111,7 +112,7 @@ QQQ 295세션/실제 확보 시각 보존, 소급 결과 ZIP의 명시 재계산
 로컬 비공개 근거 `logs/phase127/actual_readonly_verification.json`, `qqq_retrospective_review.zip`.
 기존 생산 파일 5개와 config.py는 Phase126 대비 내용 변경이 없다.
 
-### 구체 배포·적용 검토안
+### 구체 배포·적용 검토안 (승인 전 작성한 범위)
 
 - 코드: Phase125~127을 하나의 승인 배포 묶음으로 master ff-only·GitHub push·Drive apply/check.
 - 비공개 자료: 승인 QQQ receipt 80815c04… 폴더의 4파일과 새 runtime capsule 20a21725…를
@@ -137,3 +138,50 @@ NFCI는 확인한 마지막 발표/페이지 날짜와 일치, Indeed는 확인�
 이는 현재 원천 연결 진단이며 오래된 페이지의 최신성·historical 공개 시각·신선도 유예를 인증하지 않는다.
 75개 QQQ 원본 날짜 미확인과 183개 저장 날짜 세션 결손은 별도 소급 연구 후보 연결 후에도 운영 원본에서 그대로다.
 수집 재실행/과거 trace 덮어쓰기/임의 유예값 설정으로 이를 숨기지 않는다.
+
+
+## 7. 실제 승인 배포·공용 DB v11 이관 결과 — 2026-10-05
+
+사용자가 통합 배포와 백업 후 DB 확장을 승인했다. 기능 커밋 e68a8bd/bbbff0e/d99f326을
+master에 ff-only로 반영하고 GitHub push 성공·Drive 인수인계 apply/check 일치를 확인했다.
+기능 검증은 Python441파일·비-live 2,694통과/17제외이며 이후 기능 코드 변경 없이 결과 문서만 갱신한다.
+
+승인 QQQ receipt 80815c04…의 4파일을 main의 비공개 logs/research_sources에 보존했고
+로컬 연구 결과 SHA 32345a52… 재계산 일치를 확인했다. 새 runtime 20a21725…/generation 33bd9fe7…의
+68파일 capsule을 logs/annex_generation_archives에 별도 채택하고 현재 코드/descriptor와 정확히 대조했다.
+QQQ와 capsule은 Git 제외 로컬 자료다. 기존 capsule은 삭제하지 않았고 실제 세대 등록/발행도 하지 않았다.
+
+지정 기록자 DESKTOP-M39QKF4, 공용 DB 경로, lease/실행 중 run/sidecar 없음과
+예약 Ready·다음 09:00 KST를 다시 확인했다. 예약을 일시 비활성화하고 확인된 본체 앱만 중지했다.
+status→plan은 v10/compatible, 선택11만 pending, checksum
+6bc852e1df24cbbade7e30c542d11832c2aba9e4cfec8d8cdec6afa40bc7397e였다.
+
+05:15:27~05:15:36 KST에 명시 migrate_db.py --apply 진입점으로 v10→11을 적용했다.
+백업 API 결과를 같은 읽기 snapshot의 기존 내용·schema·sequence·이관 행·integrity와 대조한 뒤 DDL을 허용했다.
+백업: G:\내 드라이브\chronos-fleet-db\backups\chronos_20261005_051529.db,
+SHA256 3de9c83ebd0ede2bfbbd9bbe34a5a8776b688e15230e1228f7fd9dfa6fadaec7.
+자동 승인 검토의 keep=0 삭제 우려는 실제 _prune의 조기 반환과 삭제 금지 모의 검사로 검증했다.
+재검토 통과 후 이 실행에서만 pruning을 생략해 기존 백업60개도 모두 보존했다. 운영 코드의 기본 보존60 계약은 바꾸지 않았다.
+
+기존47개 테이블의 내용/구조·기존 schema 객체·sqlite_sequence·migration1~10 행을 정확히 대조했다.
+변경은 schema_migrations의 version11 행과 새 agop_generation/record/batch/event/publication/head
+6개 빈 테이블 및 연결/불변 trigger다. 백업/운영 integrity=ok, 버전11/11·pending/issues 없음이다.
+새 테이블의 모든 행수0, decision_event/evidence0, 기존 annex_shadow_head1을 확인했다.
+이관 후 DB SHA 118907e7cbabc8c326fae04cbd211428ed8349d38c63c3d5a65a60e3b71b2a8e.
+
+05:16 KST 예약 Enabled=true/Ready와 전체 예약 XML 원상 일치를 확인하고 본체를 기존 옵션으로 재시작했다.
+로컬 앱 health HTTP200, 다음 예약은 2026-10-05 09:00 KST다. 새 수집은 실행하지 않았다.
+05:18 KST 실제 DB mode=ro/query_only·owner BEGIN의 M1 읽기 캡처에서 packet/plan/입력 참조 동일,
+동결 재계산 MATCH, 새 MCP 초기 packet/frozen planning/후속 M1 계획 참조 동일을 확인했다.
+v1 외부 sequence1 pin 87d31aee… 전체 재생 대조도 통과했다. 읽기 검사 전후 DB SHA는 위 이관 후 값과 같았다.
+현재 새 참조의 UNAVAILABLE/NO_CURRENT_GENERATION은 실제 이력을 아직 등록하지 않은 이유다.
+v1 비교의 NOT_COMPARABLE_SOURCE_CHANGED를 생산 상태 충돌로 단정하지 않는다.
+
+비공개 실행 증거는 main logs/phase127의 actual_migration_before/after/result.json,
+actual_migration_backup.json, private_adoption.json, operating_restoration.json,
+post_migration_readonly.json, post_migration_quality_comparison.json이다.
+외부 AI/유료 API/주문·백필·원천 원본 수정·새 shadow 발행/자동 활성화·생산 정책 변경은 하지 않았다.
+
+후속은 새 세대 한정 실제 기록의 invocation/run/lease 범위, 원천 신선도 수치 정책,
+전체 원천/vintage·긴 일별 경로/공통 ETF·실제 관측/OOS, 사용자 실제 판단/선택 ZIP이다.
+코드 배포와 v11 확장은 이 후속의 자동 실행 승인이나 자료 완성 인증을 뜻하지 않는다.

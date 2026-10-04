@@ -9,11 +9,13 @@
 > Phase 111 2차 `df05223` 승인 배포·별도 승인 공용 DB v8 이관 완료.
 > Phase 112 3차 `4c87758` 승인 배포 완료. 운영/상담 지침·GitHub·Drive 미러 일치 확인.
 > Phase 113 4차 `adc89f6` 승인 배포·상담 지침 반영·당시 공용 DB 8→9 이관 완료.
-> 현재: 2026-10-03 Phase 118~119 코드 `4a514fa` 승인 배포·공용 DB v10·초기 BLOCKED_DATA shadow 1건 적용 완료.
+> 당시: 2026-10-03 Phase 118~119 코드 `4a514fa` 승인 배포·공용 DB v10·초기 BLOCKED_DATA shadow 1건 적용 완료.
 > 기존 41개 내용/구조·이관 1~9 보존, 전체 replay/integrity OK, 자동 shadow OFF·예약 Ready.
 > 2026-10-04 Phase 120 기능 `33004e3`의 master/GitHub/Drive 승인 배포 완료. 공용 DB/생산 권위는 유지했다.
 > 2026-10-04 Phase123 2e69ef4 승인 배포 완료. Phase124 기능 ec39403/수정 f86ae34 승인 배포 완료·실사용 정비.
-> 실사용 순서: docs/OPERATING_GUIDE_SYSTEM_READINESS.md. 공용 DB v10·수동 M1·새 Annex 자동 발행/자동 주문 OFF 유지.
+> 현재: 2026-10-05 Phase125~127 통합 d99f326 승인 배포·공용 DB v11 확장 완료. 기존47개 보존·백업/운영 integrity OK.
+> 실제 새 이력0건/NO_CURRENT_GENERATION, 본체 재시작·예약 원상 복구·읽기 참조/pin 재생 확인.
+> 실사용 순서: docs/OPERATING_GUIDE_SYSTEM_READINESS.md. 수동 M1·새 Annex 자동 발행/자동 주문 OFF 유지.
 > 현재 후속은 docs/TODO_NEXT.md이며 아래 과거 미완료 표기를 현재 상태로 재사용하지 않는다.
 
 ### Phase 110 추가 경로
@@ -927,7 +929,7 @@ Phase 문서의 당시 승인/미완료/시험 숫자는 현재 상태보다 우
 - **정본 미러**: 배포된 인수인계 복사본. Drive 전체 동기화나 DB 백업을 뜻하지 않는다.
 
 
-## Phase127 통합 실사용 연결 — 개발 브랜치, 실제 확장/활성화 전
+## Phase127 통합 실사용 연결 — 승인 배포·DB v11 완료, 새 발행/활성화 전
 
 2026-10-05, codex/system-readiness에서 Phase125·126을 잇는 통합 개발.
 상세 `docs/PHASE127_INTEGRATED_READ_ONLY_USE_AND_RESEARCH.md`.
@@ -946,9 +948,16 @@ v11/현재 세대 없음·복수 정책·자료 변경/차단은 구분하여 �
 CRWD/TMF와 기존 상담 종결 확인은 재요청하지 않는다.
 
 Phase127 검증 완료(2026-10-05): Python441파일 구문 검사, 새 연결/계산기38시험 및 전체2,694통과/17 live_api 제외.
-실제 DB v10/선택11 pending, 기존47테이블·파일SHA 보존, v1 외부 sequence1 pin 재생 일치,
+이관 전 읽기에서 DB v10/선택11 pending, 기존47테이블·파일SHA 보존, v1 외부 sequence1 pin 재생 일치,
 새 M1 packet/plan 참조 동일·동결 입력 재계산 MATCH·MCP 초기 참조 동일을 읽기만으로 확인했다.
 기존 최신 자연 run 2026-10-04 15:00:02~15:02:48+09:00은 degraded(bubble_lineage), missing_keys=[]이며
 NFCI/Indeed/HY는 같은 run의 값과 연결됐다. 발표 근거 대조는 신선도 유예나 과거 공개 시각 인증이 아니다.
 승인 QQQ의 로컬 연구 ZIP 왕복 재계산과 새 68파일 capsule(runtime20a21725…) 보존을 확인했다.
-작업 브랜치의 검증 완료이며 master/GitHub/Drive 배포·실제 DB11·새 shadow 활성화는 아직 실행하지 않았다.
+위는 개발 당시 검증이다. 후속 사용자 승인으로 d99f326의 master ff-only·GitHub push·Drive apply/check를 완료했다.
+2026-10-05 05:15:27~05:15:36 KST 실제 DB10→11 적용, 검증 백업 chronos_20261005_051529.db 및 이전60개 백업 보존.
+기존47개 내용/구조·sequence·이관1~10 보존, 새6개 빈 테이블·이관11 행만 추가, backup/운영 integrity OK.
+예약 Enabled/Ready·전체 정의 복구와 본체 재시작 HTTP200 확인. 05:18 KST 실제 M1 packet/plan/초기·후속 MCP 참조 동일,
+동결 입력 MATCH·v1 외부 pin 재생, 읽기 전후 DB SHA 동일을 확인했다.
+새 이력은0건이므로 UNAVAILABLE/NO_CURRENT_GENERATION이다. 새 발행/자동 shadow/생산 활성화는 실행하지 않았다.
+비공개 QQQ4파일과 현재68파일 runtime20a21725… capsule을 main에 별도 보존했다. 기능 코드의 추가 변경은 없다.
+실제 결과·증거 경로·남은 결정은 Phase127 §7과 TODO_NEXT를 따른다.

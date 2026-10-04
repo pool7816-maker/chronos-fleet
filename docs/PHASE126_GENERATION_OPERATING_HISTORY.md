@@ -1,5 +1,9 @@
 # Phase126 — 승인 QQQ 연구 확보·새 세대 운영 이력
 
+최신 적용: 2026-10-05 Phase127 통합 d99f326 승인 배포·실제 DB v11 확장 완료.
+아래는 개발 당시 범위이며 실제 새 세대 발행/자동 shadow/생산 활성화는 하지 않았다.
+최신 실행 근거는 docs/PHASE127_INTEGRATED_READ_ONLY_USE_AND_RESEARCH.md §7을 따른다.
+
 2026-10-04 KST. 기존 codex/system-readiness 통합 작업 브랜치에서 Phase125 e68a8bd를 이어 개발했다.
 이번 사용자 '승인하고 다음 작업 시작'은 직전 제시한 고정 QQQ 연구 확보 계획의 승인과 후속 개발이다.
 실제 추가 DB 이관·자동 shadow·생산 전환·외부 AI/유료 API·주문·원격 push의 신규 승인으로 확장하지 않는다.
