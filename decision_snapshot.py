@@ -196,3 +196,14 @@ def record_verified_history(connection, receipt):
                  "rows":[[receipt["payload"]["contract"],receipt["payload"]["sequence"],receipt["sha256"]]]}
         scope.consume(entry)
         scope.queries.append(entry)
+
+
+def record_verified_generation(connection, receipt):
+    """Compact attestation of the whole selected generation in the owner snapshot."""
+    scope = _ACTIVE.get()
+    if scope is not None and connection is scope.connection:
+        p=receipt["payload"]
+        entry={"kind":"VERIFIED_GENERATION_REPLAY_DIGEST", "sql":"-- full operating generation replay digest",
+               "parameters":[],"columns":["contract","generation","sequence","audit_sha256"],
+               "rows":[[p["contract"],p["generation"],p["sequence"],receipt["sha256"]]]}
+        scope.consume(entry);scope.queries.append(entry)

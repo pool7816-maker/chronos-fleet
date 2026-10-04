@@ -498,7 +498,7 @@ def test_dedicated_project_allows_prefixless_but_respects_opt_out(monkeypatch):
         service.get_advisor_context("일반 질문: 파이썬 dataclass가 뭐야?")
 
 
-def test_live_loader_carries_explicit_order_intent_into_packet(monkeypatch):
+def test_live_loader_carries_explicit_order_intent_into_packet(monkeypatch,temp_db):
     captured = {}
     monkeypatch.setattr(
         "analyzers.regime.run_regime", lambda **_kwargs: {"date": "2026-08-10"})
@@ -533,7 +533,7 @@ def test_live_loader_carries_explicit_order_intent_into_packet(monkeypatch):
     assert captured["execution_plan"]["funding_source"] == "EXISTING_CASH"
 
 
-def test_live_loader_builds_comparison_from_one_frozen_planning_context(monkeypatch):
+def test_live_loader_builds_comparison_from_one_frozen_planning_context(monkeypatch,temp_db):
     captured = {}
     monkeypatch.setattr(
         "analyzers.regime.run_regime", lambda **_kwargs: {"date": "2026-08-10"})

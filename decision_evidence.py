@@ -100,6 +100,8 @@ def capture(con, *, event_id, question, request=None, captured_at=None):
         planning = build_planning_context(regime)
         from annex_binding import capture_reference, attach_to_planning
         planning = attach_to_planning(planning, capture_reference(get_connection(), stamp))
+        from annex_generation_reference import capture_reference as capture_generation, attach_to_planning as attach_generation
+        planning = attach_generation(planning,capture_generation(get_connection(),stamp))
         operations = build_operations_snapshot(regime=regime, include_collection_health=False)
         if req["kind"] != "REVIEW":
             req["cost_overrides"] = load_effective_user_constraints()["execution_costs"]

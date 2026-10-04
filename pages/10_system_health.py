@@ -147,6 +147,9 @@ with st.expander("자료 연결·새 판단 준비 상태", expanded=False):
         def _read_source_readiness():
             return load_readiness()
         readiness = _read_source_readiness()["payload"]
+        generation=readiness.get("generation_reference") or {}
+        st.caption("새 판단 이력: " + str(generation.get("state","UNAVAILABLE")) + " · " + str(generation.get("reason_code","")))
+        st.caption("생산 판단과 별도의 읽기 참조입니다. 자료 차단을 생산 상태 충돌로 판정하지 않습니다.")
         st.caption("조회 시각: " + readiness["read_at"])
         st.info("현재 수동 운용은 기존 판단을 따릅니다. 새 지속·해제 판단은 자료와 정책이 준비된 뒤 사용할 수 있습니다.")
         labels = {"BUFFETT_INDICATOR": "Buffett 지표", "NDX_SPY_RATIO": "나스닥/SPY 비율",

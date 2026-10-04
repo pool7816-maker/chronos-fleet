@@ -93,10 +93,14 @@ def test_invalid_inputs_rejected_before_source_read(monkeypatch, kind, override)
 
 
 @pytest.fixture
-def snapshots(monkeypatch):
+def snapshots(monkeypatch,temp_db):
     from tests.test_execution_lineage import _context
     from tests.test_decision_packet import _operations, _regime
     ctx, ops, calls = _context(), _operations(), []
+    from annex_generation_reference import unavailable
+    ctx["annex_generation"]=unavailable(ctx["built_at"],"FIXED_SYNTHETIC_REFERENCE")
+    monkeypatch.setattr("annex_generation_reference.capture_reference",lambda *_a,**_k:ctx["annex_generation"])
+    monkeypatch.setattr("annex_binding.capture_reference",lambda *_a,**_k:ctx.get("annex_shadow"))
     costs = {"costs_configured": True, "commission_bps": 7.0,
              "minimum_commission_usd": 0.0, "fx_spread_bps": 7.5}
     def regime(**kwargs):

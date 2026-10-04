@@ -290,5 +290,17 @@ def validate_decision_packet(packet: Mapping[str, Any]) -> None:
         except (ValueError, TypeError, KeyError):
             errors.append("invalid packet annex shadow reference")
 
+    if "annex_generation" in packet or "annex_generation" in plan:
+        try:
+            from annex_generation_reference import validate_reference as validate_generation
+            validate_generation(packet.get("annex_generation"))
+            if plan and plan.get("annex_generation") != packet.get("annex_generation"):
+                errors.append("packet/plan generation reference mismatch")
+            from research_observations import instant
+            if instant(packet["annex_generation"]["read_at"]) > instant(identity.get("built_at")):
+                errors.append("generation reference is newer than packet")
+        except (ValueError,TypeError,KeyError):
+            errors.append("invalid packet generation reference")
+
     if errors:
         raise DecisionPacketError("; ".join(errors))

@@ -99,6 +99,8 @@ def load_readiness(database=None):
         con.execute("BEGIN")
         at = datetime.now(timezone.utc).isoformat(timespec="microseconds")
         report = capture(con, at)
+        from annex_generation_reference import capture_reference
+        report["payload"]["generation_reference"] = capture_reference(con,at)
         raw = annex_sources.capture_raw(con, at)
         from source_page_evidence import compare
         report["payload"]["source_page_comparison"] = compare(raw, at)

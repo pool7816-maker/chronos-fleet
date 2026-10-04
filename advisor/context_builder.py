@@ -154,6 +154,11 @@ def assemble_decision_packet(
                 "average_cost_claim_allowed": False,
                 "reason": "가상 매도 FIFO와 브로커 전체 포지션 평단은 동일 증거가 아님",
             }
+        if "annex_generation" in plan and plan.get("annex_generation") != planning.get("annex_generation"):
+            raise ValueError("execution plan generation reference mismatch")
+        if planning.get("annex_generation") is not None:
+            from annex_generation_reference import validate_reference as validate_generation
+            plan["annex_generation"] = validate_generation(planning["annex_generation"])
         plan = finalize_execution_plan(plan, planning)
         plan_validation = validate_execution_plan_identity(plan)
         if not plan_validation["valid"]:
@@ -174,7 +179,7 @@ def assemble_decision_packet(
     transition_plan = dict((ops.get("portfolio") or {}).get("transition") or {})
     migration = dict(ops.get("migration_state") or {})
     generated = built_at or datetime.now(ZoneInfo("Asia/Seoul")).isoformat(
-        timespec="seconds")
+        timespec="microseconds")
     production_actions_usable = production_gate.get("actions_usable", True) is not False
     # 실행 원장이 이미 생성됐어도 최신 포트폴리오·현금→정책 연결이
     # 깨지면 생산 게이트가 계획 상태보다 우선한다. 이전 수량을 재사용하지 않는다.
@@ -425,6 +430,9 @@ def assemble_decision_packet(
     if planning.get("annex_shadow") is not None:
         from annex_binding import validate_reference
         sections["annex_shadow"] = validate_reference(planning["annex_shadow"])
+    if planning.get("annex_generation") is not None:
+        from annex_generation_reference import validate_reference as validate_generation
+        sections["annex_generation"] = validate_generation(planning["annex_generation"])
     return finalize_decision_packet(sections, built_at=generated, as_of=as_of)
 
 

@@ -49,6 +49,11 @@ def render_saved_evidence(st, event):
         st.caption("당시 패킷: " + reference["packet_id"] + " · 계획: " + (reference["plan_id"] or "수량 계획 없음"))
         st.download_button("판단 근거 원문 내려받기", canonical_json(evidence).encode("utf-8"),
                            event["event_id"] + "_evidence.json", mime="application/json")
+        generation=evidence["payload"]["packet"].get("annex_generation")
+        if generation:
+            st.caption("보관 당시 새 이력: " + generation["state"] + " · " + generation["reason_code"])
+            with st.expander("새 판단 이력 연결 근거"):
+                st.json(generation)
         st.caption("당시 입력의 재현 확인입니다. 장기 v2 성과·거래 이전 지식·원천 진위를 인증하지 않습니다.")
         if st.button("보관 입력으로 계획 다시 대조", key="evidence_replay_" + event["event_id"]):
             result = replay(evidence)

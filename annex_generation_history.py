@@ -127,7 +127,7 @@ def _publication(con,event,b):
         runs=b["payload"]["raw"]["rows"]["collection_run"]
         if (any(not isinstance(w[k],str) or not w[k] for k in ("owner_id","run_id","source","hostname"))
             or type(w["pid"]) is not int or w["pid"]<=0 or w["source"] not in ("scheduler","dashboard_manual","cli_manual","test")
-            or not runs or runs[0][0]!=w["run_id"] or runs[0][4] not in ("ok","partial")
+            or not runs or runs[0][0]!=w["run_id"] or runs[0][4] not in ("ok","degraded")
             or not instant(runs[0][2])<=instant(w["acquired_at"])<=instant(runs[0][3])
                 <=instant(b["payload"]["decision_at"])<=instant(p["published_at"])):
             raise ResearchError("AGOP_WRITER_CONTRACT")

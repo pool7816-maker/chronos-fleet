@@ -8,6 +8,7 @@ JSON 객체로만 제공한다.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from contextlib import contextmanager
 from collections import OrderedDict
 import os
 import re
@@ -169,6 +170,33 @@ def _cost_overrides(
     return result or None
 
 
+@contextmanager
+def _live_generation_inputs():
+    """Existing-file read-only owner snapshot for new inputs and references."""
+    import sqlite3
+    from pathlib import Path
+    from datetime import datetime,timezone
+    from database import require_database_path,get_connection
+    from decision_snapshot import capture_reads
+    from analyzers.regime import run_regime
+    from analyzers.execution_planner import build_planning_context
+    from annex_binding import capture_reference,attach_to_planning
+    from annex_generation_reference import capture_reference as capture_generation,attach_to_planning as attach_generation
+    path=Path(require_database_path()).resolve(strict=True)
+    con=sqlite3.connect(path.as_uri()+"?mode=ro",uri=True,timeout=.25)
+    try:
+        con.execute("PRAGMA query_only=ON");con.execute("BEGIN")
+        with capture_reads(con):
+            stamp=datetime.now(timezone.utc).isoformat(timespec="microseconds")
+            regime=run_regime(save=False,allow_network_fallback=False)
+            planning=build_planning_context(regime)
+            planning=attach_to_planning(planning,capture_reference(get_connection(),stamp))
+            planning=attach_generation(planning,capture_generation(get_connection(),stamp))
+            yield regime,planning
+    finally:
+        con.rollback();con.close()
+
+
 @dataclass(frozen=True)
 class LivePacketLoader:
     """운영 DB를 읽기만 하여 최신 DecisionPacket을 만드는 기본 로더."""
@@ -178,24 +206,13 @@ class LivePacketLoader:
         question: str,
         execution_request: Mapping | None = None,
     ) -> dict:
-        from analyzers.execution_planner import build_planning_context
-        from analyzers.regime import run_regime
-
-        regime = run_regime(save=False, allow_network_fallback=False)
-        planning = build_planning_context(regime)
-        return self._build(question, execution_request, regime, planning)
+        with _live_generation_inputs() as (regime,planning):
+            return self._build(question, execution_request, regime, planning)
 
     def start_session(self, question: str) -> tuple[dict, FrozenDecisionInputs]:
-        from analyzers.execution_planner import build_planning_context
-        from analyzers.regime import run_regime
-
-        regime = run_regime(save=False, allow_network_fallback=False)
-        planning = build_planning_context(regime)
-        frozen = FrozenDecisionInputs(
-            regime=dict(regime or {}),
-            planning=dict(planning or {}),
-        )
-        return self._build(question, None, frozen.regime, frozen.planning), frozen
+        with _live_generation_inputs() as (regime,planning):
+            frozen = FrozenDecisionInputs(regime=dict(regime or {}),planning=dict(planning or {}))
+            return self._build(question,None,frozen.regime,frozen.planning),frozen
 
     def from_session(
         self,

@@ -15,6 +15,7 @@ from analyzers.execution_planner import plan_deep_buy_scenario, plan_m1_transiti
 from analyzers.execution_lineage import _is_xnys_session, XNYS_TIMEZONE, latest_completed_xnys_session
 
 CONTRACT="chronos.v2_account_replay.v1"
+DELAY_CONTRACT="chronos.v2_account_replay.v2"
 ACTIONS=("CONTRIBUTION","HARD_CAP","M1","DEEP_BUY","HOLD")
 DEFAULT_EVENT={"action":"CONTRIBUTION","cycle_start":None,"cycle_end":None,
                "approved_sales":{},"corporate_actions":[],"fx_rate":None,"krw_contribution":0,
@@ -206,8 +207,16 @@ def _weighted_plan(frame,cash,lots,tickers,pending,weights,costs,mode):
 def replay(spec):
     spec=deepcopy(spec)
     required={"contract","foundation","events","initial_lots","settlement_sessions","fx_spread_bps"}
-    if not required<=set(spec) or set(spec)-required-{"strategy_mode","target_weights"}:
+    if not required<=set(spec) or set(spec)-required-{"strategy_mode","target_weights","execution_delay_sessions","slippage_bps"}:
         raise ResearchError("ACCOUNT_SPEC_KEYS")
+    delay=spec.get("execution_delay_sessions",0)
+    if (type(delay) is not int or not 0<=delay<=10 or
+        spec.get("contract")==CONTRACT and "execution_delay_sessions" in spec or
+        spec.get("contract")==DELAY_CONTRACT and "execution_delay_sessions" not in spec):
+        raise ResearchError("ACCOUNT_DELAY_CONTRACT")
+    slippage=spec.get("slippage_bps",0.)
+    number(slippage,0,1000)
+    if "slippage_bps" in spec and spec["contract"]!=DELAY_CONTRACT:raise ResearchError("ACCOUNT_SLIPPAGE_CONTRACT")
     mode=spec.get("strategy_mode","TACTICAL")
     if mode not in ("TACTICAL","STATIC_WEIGHTS","BENCHMARK_BUY_AND_HOLD"):
         raise ResearchError("ACCOUNT_STRATEGY_MODE")
@@ -219,7 +228,7 @@ def replay(spec):
         if sum(weights.values())>1+1e-10:raise ResearchError("ACCOUNT_TARGET_WEIGHTS")
         if mode=="BENCHMARK_BUY_AND_HOLD" and (len(weights)!=1 or sum(weights.values())!=1):
             raise ResearchError("ACCOUNT_BENCHMARK_WEIGHTS")
-    if spec["contract"]!=CONTRACT or type(spec["settlement_sessions"]) is not int or spec["settlement_sessions"] not in (1,2):
+    if spec["contract"] not in (CONTRACT,DELAY_CONTRACT) or type(spec["settlement_sessions"]) is not int or spec["settlement_sessions"] not in (1,2):
         raise ResearchError("ACCOUNT_CONTRACT")
     number(spec["fx_spread_bps"],0,1000)
     base=spec["foundation"]
@@ -330,6 +339,9 @@ def replay(spec):
         pending_keys={(o["ticker"],o["side"],o["purpose"]) for o in previous_deferred}
         suppressed_pending_orders=[o for o in new_orders if (o["ticker"],o["side"],o["purpose"]) in pending_keys]
         new_orders=[o for o in new_orders if (o["ticker"],o["side"],o["purpose"]) not in pending_keys]
+        if spec["contract"]==DELAY_CONTRACT:
+            new_orders=[{**o,"eligible_session":_session_after(execution_session,delay) if delay else execution_session,
+                         "created_at":frame["decision_at"]} for o in new_orders]
         orders=previous_deferred+new_orders
         if len({(o["ticker"],o["side"],o["purpose"]) for o in orders})!=len(orders):
             raise ResearchError("ACCOUNT_PENDING_ORDER_DUPLICATE")
@@ -340,11 +352,17 @@ def replay(spec):
         for order in sorted(orders,key=lambda o:0 if o["side"]=="SELL" else 1):
             t,q=order["ticker"],order["quantity"]
             foundation._integer(q)
-            px=frame["execution_prices"][t];notional=q*px;fee=_commission(notional,base["costs"]) if q else 0
+            mark=frame["execution_prices"][t]
+            px=mark*(1+slippage/10000 if order["side"]=="BUY" else 1-slippage/10000)
+            slip=abs(q*(px-mark))
+            notional=q*px;fee=_commission(notional,base["costs"]) if q else 0
             fill={**order,"status":"FILLED","executed_on":execution_session,"fill_price":None}
             if order in previous_deferred and any(ca["ticker"]==t for ca in e["corporate_actions"]):
                 fill["status"]="CANCELLED_CORPORATE_ACTION"
             elif q==0:fill["status"]="NO_WHOLE_SHARE"
+            elif order.get("eligible_session",execution_session)>execution_session:
+                fill["status"]="DELAY_PENDING"
+                deferred.append(order)
             elif (order["side"]=="BUY" and px>order["limit"]+1e-9 or
                   order["side"]=="SELL" and px<order["limit"]-1e-9):fill["status"]="LIMIT_NOT_FILLED"
             elif order["side"]=="SELL" and fee>=notional:
@@ -370,6 +388,22 @@ def replay(spec):
                     else:
                         _,_,cap_fill=foundation._fill_order(cap_order,cash=cash+math.fsum(r["amount"] for r in pending),positions=_positions(lots,tickers),
                             frame=frame,costs=base["costs"],market_state=foundation._market_state(controls),engaged=ammo is not None)
+                if cap_fill["status"]=="FILLED" and slippage and mode=="TACTICAL":
+                    pos=_positions(lots,tickers);pos[t]+=q
+                    next_cash=cash+math.fsum(r["amount"] for r in pending)-notional-fee
+                    mvs,raw,equiv=foundation._valuation(next_cash,pos,frame["execution_prices"])
+                    total=foundation._nav(next_cash,pos,frame["execution_prices"])
+                    weights={k:v/total*100 for k,v in raw.items()};weights["CASH_EQUIV"]=equiv/total*100
+                    bands=effective_bands(foundation._market_state(frame["signals"]),economic_quadrant=frame["signals"]["economic_quadrant"],
+                                          qld_effective_cap_pct=frame["signals"]["qld_cap_pct"],weights_pct=weights,deep_buy_engaged=ammo is not None)
+                    cap=(bands.get(t) or {}).get("hard_cap")
+                    if cap is not None and mvs[t]/total>cap+1e-10:cap_fill={"status":"BLOCKED_POST_FILL_CAP"}
+                    if order["purpose"]=="DEEP_BUY":
+                        context={"total_value_usd":foundation._nav(cash+math.fsum(r["amount"] for r in pending),_positions(lots,tickers),frame["execution_prices"]),
+                                 "market_values":{k:v*frame["execution_prices"][k] for k,v in _positions(lots,tickers).items()},
+                                 "deep_buy_qld_cap_pct":frame["signals"]["qld_cap_pct"]}
+                        check=foundation._deep_buy_cap_quantity(context,t,q,px,base["costs"])
+                        if check["quantity"]!=q:cap_fill={"status":"BLOCKED_POST_FILL_CAP"}
                 if cap_fill["status"]!="FILLED":fill["status"]=cap_fill["status"]
                 elif order["budget"] is not None and notional+fee>order["budget"]+1e-8:
                     fill["status"]="BLOCKED_FIXED_BUDGET"
@@ -385,7 +419,8 @@ def replay(spec):
                         gear={"SCOUT":"scout_qqq","MAIN1":"main_qqq","MAIN2":"main_qld"}.get(order["tranche"],gear)
             if fill["status"]=="FILLED":
                 fill.update(fill_price=px,commission_usd=fee,notional_usd=notional)
-                fees+=fee;volume+=notional
+                if spec["contract"]==DELAY_CONTRACT:fill["slippage_usd"]=slip
+                fees+=fee+slip;volume+=notional
             fills.append(fill)
         after=nav(frame["execution_prices"])
         if cash< -1e-8 or abs(pre_fill-after-fees)>max(1e-7,pre_fill*1e-10):
@@ -400,7 +435,7 @@ def replay(spec):
               "conservation":{"pre_fill_nav":pre_fill,"post_fill_nav":after,"fill_fees":fees},
               "return":(decision_nav_before_flow/opening)*(after/(decision_nav_before_flow+flow+fx_gross))-1 if opening>0 and decision_nav_before_flow+flow+fx_gross>0 else None}
         row={"payload":body,"sha256":digest(body)};rows.append(row);previous=row["sha256"];previous_nav=after
-    payload={"contract":CONTRACT,"input_sha256":digest(spec),"rows":rows,"final_lots":lots,
+    payload={"contract":spec["contract"],"input_sha256":digest(spec),"rows":rows,"final_lots":lots,
              "initial_nav_usd":initial_nav,"total_flow_usd":total_flow,"total_cost_usd":total_fee,"cycles":sorted(cycles),
              "scope":"CANONICAL_PLAN_RESEARCH_LEDGER_WITH_DECLARED_TACTICAL_INPUTS",
              "data_kind":base["data_kind"],"strategy_mode":mode,"settlement_sessions":spec["settlement_sessions"],"price_semantics":"USD_UNADJUSTED_CLOSE",
@@ -409,6 +444,11 @@ def replay(spec):
              "momentum_source_reconstruction":"NOT_IMPLEMENTED",
              "full_v2_control_certified":False,"source_authenticity_certified":False,
              "production_connected":False,"execution_authority":False,"acceptance_criteria":"UNSET"}
+    if spec["contract"]==DELAY_CONTRACT:
+        payload["execution_delay_sessions"]=delay
+        payload["slippage_bps"]=slippage
+        payload["slippage_model"]="ADVERSE_CLOSE_MARK_LIMIT_RESPECTED_NOT_ACTUAL_INTRADAY_FILL"
+        payload["delay_model"]="FIXED_ORDER_LIMIT_QUANTITY_CURRENT_CONTROL_RECHECK_ACTUAL_FILL_SETTLEMENT"
     if len(encode(payload))>4_000_000:raise ResearchError("ACCOUNT_RESULT_LIMIT")
     if base["engine_identity"]!=foundation.engine_identity():raise ResearchError("ACCOUNT_ENGINE_CHANGED")
     return {"payload":payload,"sha256":digest(payload)}

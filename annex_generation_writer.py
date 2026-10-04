@@ -22,7 +22,7 @@ def publish_shadow(con,candidate,token,bundle,pin=None,verified=None,*,deadline=
         if not status.compatible or status.current_version<schema.VERSION or schema.VERSION in status.pending_versions:
             raise ResearchError("AGOP_WRITER_MIGRATION_REQUIRED")
         runs=b["payload"]["raw"]["rows"]["collection_run"]
-        if not runs or runs[0][4] not in ("ok","partial"):
+        if not runs or runs[0][4] not in ("ok","degraded"):
             raise ResearchError("AGOP_WRITER_COMPLETED_RUN_REQUIRED")
         result=v1_writer._writer_guard(active,b,token,deadline=limit)
         verify_bundle(bundle,runtime)

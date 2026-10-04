@@ -115,6 +115,9 @@ def read_artifact(raw, *, recompute=False):
             names = [i.filename for i in entries]
             # New account artifacts retain a separate exact-member contract.
             # Never reinterpret their result as the old scheduled comparison.
+            if "bundle_input.json" in names:
+                from research_bundle_artifacts import read as read_bundle
+                return read_bundle(raw,recompute=recompute)
             if "input.json" in names:
                 from research_account_artifacts import read as read_account
                 account = read_account(raw, recompute=recompute)
@@ -213,4 +216,4 @@ def publish_artifact(raw):
         if name is not None:
             os.unlink(name)
     return {"sha256": sha, "state": "SAVED", "authority": "RESEARCH_ONLY",
-            "result_recomputed": "result" in parsed}
+            "result_recomputed": any(k in parsed for k in ("result","account_result","bundle_result"))}
