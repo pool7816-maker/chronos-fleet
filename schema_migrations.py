@@ -24,6 +24,7 @@ from decision_schema import (
 from decision_evidence_schema import (SQL as _EVIDENCE_SQL, apply as _apply_evidence, validate as _validate_evidence)
 
 from annex_history_schema import (SQL as _ANNEX_HISTORY_SQL, apply as _apply_annex_history, validate as _validate_annex_history)
+from annex_generation_schema import (SQL as _AGOP_SQL, apply as _apply_agop, validate as _validate_agop)
 
 APP_SCHEMA_VERSION = "v2026.08.24-Phase68"
 
@@ -691,6 +692,8 @@ MIGRATIONS = (
               apply=_apply_evidence, validate=_validate_evidence, required_for_runtime=False),
     Migration(version=10, name="annex_shadow_history", signature=_ANNEX_HISTORY_SQL,
               apply=_apply_annex_history, validate=_validate_annex_history, required_for_runtime=False),
+    Migration(version=11, name="annex_generation_history", signature=_AGOP_SQL,
+              apply=_apply_agop, validate=_validate_agop, required_for_runtime=False),
 )
 EXPECTED_SCHEMA_VERSION = MIGRATIONS[-1].version
 

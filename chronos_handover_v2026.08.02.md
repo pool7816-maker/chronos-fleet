@@ -309,6 +309,21 @@ source_delivery_review.py는 공식 페이지 날짜 대조와 최신 run의 실
 분리 브랜치의 통합 정비 첫 묶음이며 master/GitHub/Drive 배포 완료가 아니다.
 구현·읽기 확인·자료 확보안·후속 경계는 docs/PHASE125_SOURCE_DELIVERY_AND_CLOSED_ITEMS.md를 따른다.
 
+### Phase126 후속 — 승인 QQQ 자료 확보·새 세대 운영 이력 개발
+
+2026-10-04 후속 사용자 승인으로 QQQ 2025-08-01~2026-10-02 295 XNYS 세션을 Yahoo/yfinance에서
+별도 비공개 연구 파일로 확보했다. 실제 확보 21:53:08 KST, 누락 대조 22:02 KST의 기존 183 결손을
+새 retrospective 연구 후보로 덮는다. 날짜 미확인 75 원본 행은 그대로이며 과거 공개/vintage·OOS 인증이 아니다.
+
+별도 agop_* 6개 정규화 테이블의 세대/동결 runtime·불변 records·batch·event·publication·head와
+UNKNOWN 전체 재생·외부 감사 pin·단기 cursor/CAS·중단 rollback·명시 lease 기록자를 구현했다.
+선택 migration 11만 코드에 등록했으며 기존 1~10 checksum/원장/producer 5파일/config는 보존한다.
+앱 로드/수집 예약에 새 기록 hook을 연결하지 않았다. 실제 DB는 v10이며 v11 pending은 일반 운영 호환이다.
+22:12 KST 실제 DB의 읽기 snapshot을 메모리에 복제하여 기존 47개 테이블 내용/schema 보존,
+v11 빈 6테이블·이관 실패 rollback·integrity를 확인했다. 실제 DB 전후 SHA와 v1 외부 pin은 같았다.
+전체 검증 결과·적용 승인안/회복 계약은 [Phase126](docs/PHASE126_GENERATION_OPERATING_HISTORY.md)을 따른다.
+Phase125~126은 통합 배포 전 작업 브랜치 범위이며 GitHub/Drive/공용 DB·새 자동 shadow·생산 전환은 변경하지 않았다.
+
 ## 0. 새 창에서 먼저 할 일
 
 1. 개발 작업이면 `AGENTS.md` → `CLAUDE.md` → 이 문서 → `docs/TODO_NEXT.md` 순서로 읽는다.

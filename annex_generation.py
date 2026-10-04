@@ -103,6 +103,17 @@ def batch(raw, decision_at, generation):
     body = generation["payload"]
     if generation != descriptor(body["weekly_age_limits"], body["v1_anchor"]):
         raise ResearchError("AG_GENERATION_CHANGED")
+    return _batch_verified(raw, decision_at, generation)
+
+
+def _batch_verified(raw, decision_at, generation):
+    """Internal calculator for a descriptor checked before/after an entire replay.
+
+    Public batch() always validates identity. Operating replay owns its immutable
+    descriptor and checks code at both boundaries; this is not an importable trust
+    credential and must never be called on an unvalidated external descriptor.
+    """
+    body = generation["payload"]
     derived = v1.derive(raw, decision_at, body["weekly_age_limits"])
     sampled = weekly.project(raw, decision_at)
     s = derived["snapshot"]
