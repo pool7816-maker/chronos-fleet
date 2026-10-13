@@ -167,7 +167,10 @@ def test_new_writer_matches_real_run_status_contract(lease_db,tmp_path,status,ac
     g=history.descriptor(LIMITS);pack=runtime.create_temporary_bundle(tmp_path/"capsule",g)
     v=candidate(c,g,manifest=pack["sha256"])
     if accepted:
-        r=writer.publish_shadow(c,v,token,tmp_path/"capsule")
+        # Test completed-run eligibility independently of Windows capsule I/O speed.
+        # Production WRITE_SECONDS remains 3; this explicit deadline is fixture-only.
+        import time
+        r=writer.publish_shadow(c,v,token,tmp_path/"capsule",deadline=time.monotonic()+30)
         assert r["receipt"]["payload"]["sequence"]==1
     else:
         with pytest.raises(ResearchError,match="COMPLETED_RUN_REQUIRED"):

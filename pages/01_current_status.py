@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from strategy_registry import production_policy_display_name
+
 from datetime import date, datetime, timedelta
 
 import streamlit as st
@@ -210,7 +212,7 @@ def _risk_monitor_rows(regime: dict) -> list[dict]:
             "적용 범위": (
                 "구전략 전용 · 현재 비활성"
                 if not item.get("destination_enabled", True)
-                else "새 전략 v2"
+                else production_policy_display_name()
             ),
             "설명": detail, "active": item["active"],
         })
@@ -351,7 +353,7 @@ with st.expander("⚖️ 실질 위험노출 (모델 가정 — 정적 팩터)",
 regime = console["regime"]
 _risk_rows = _risk_monitor_rows(regime)
 _risk_active = sum(
-    bool(row["active"]) and row["적용 범위"] == "새 전략 v2"
+    bool(row["active"]) and row["적용 범위"] == production_policy_display_name()
     for row in _risk_rows
 )
 _risk_rows = sorted(_risk_rows, key=lambda row: (not row["active"], row["분류"], row["감시"]))

@@ -21,6 +21,8 @@
 
 import pandas as pd
 import streamlit as st
+from strategy_registry import production_policy_display_name
+
 from streamlit_autorefresh import st_autorefresh
 from datetime import date
 
@@ -1172,7 +1174,7 @@ try:
             st.info(_message)
         else:
             st.error(
-                "새 전략 생산 권한을 확인하지 못했습니다. 구전략으로 자동 복귀하지 "
+                f"{production_policy_display_name()} 생산 권한을 확인하지 못했습니다. 구전략으로 자동 복귀하지 "
                 f"않습니다. {_message}"
             )
     else:

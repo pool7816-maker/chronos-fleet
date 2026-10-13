@@ -649,13 +649,13 @@
 | 키 | 값 |
 |---|---|
 | policy_version | adaptive_growth_v2 |
-| display_name_kr | 새 전략 v2 |
+| display_name_kr | 크로노스 적응형 성장 전략 |
 | long_term_direction_kr | 현재 생산 전략 구조로 승인형 단계 전환 |
 | policy_revision | satellite_bucket_v2.1 |
 | mode | adaptive_transition_live |
 | migration_phase | M1_POLICY_TRANSITION_LIVE |
 | orders_enabled | False |
-| source_sha256 | 76C58C758AB5428744C58BB0A3F1141D8730D1E7731D29F8CCFFA8BF6E9A9A45 |
+| source_sha256 | 0C144E077DECCC0F0D3A996F329328B97B6FC4A585E6B6D69C6F39E3B079EF33 |
 | permanent_core.RSSB.target | 0.1 |
 | permanent_core.RSSB.soft_min | 0.08 |
 | permanent_core.RSSB.soft_max | 0.12 |

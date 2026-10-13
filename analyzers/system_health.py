@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+from strategy_registry import production_policy_display_name
+
 from datetime import date, datetime, timedelta
 import json
 from pathlib import Path
@@ -199,7 +201,7 @@ def findings_from_policy(
     if not snapshot:
         return [finding(
             "adaptive_snapshot_missing", category="policy", severity="WARN",
-            title="새 전략 스냅샷 없음",
+            title=f"{production_policy_display_name()} 스냅샷 없음",
             summary=(
                 f"{ADAPTIVE_GROWTH_POLICY['display_name_kr']} 상태와 밴드를 계산한 "
                 "최근 기록이 없습니다."
@@ -215,14 +217,14 @@ def findings_from_policy(
     if age is None:
         out.append(finding(
             "adaptive_snapshot_bad_date", category="policy", severity="INTEGRITY",
-            title="새 전략 기준일 형식 오류", summary=f"기준일을 해석할 수 없습니다: {as_of!r}",
+            title=f"{production_policy_display_name()} 기준일 형식 오류", summary=f"기준일을 해석할 수 없습니다: {as_of!r}",
             impact_scope=("BAND_CALCULATION", "ALL_ACTIONS"),
             repair_action_id="controlled_policy_check",
         ))
     elif age < 0:
         out.append(finding(
             "adaptive_snapshot_future_date", category="policy", severity="INTEGRITY",
-            title="새 전략 기준일이 미래", summary=f"현재보다 미래인 기준일입니다: {as_of}",
+            title=f"{production_policy_display_name()} 기준일이 미래", summary=f"현재보다 미래인 기준일입니다: {as_of}",
             impact_scope=("BAND_CALCULATION", "ALL_ACTIONS"),
             repair_action_id="controlled_policy_check",
             observation_date=str(as_of), details={"age_days": age},
@@ -230,7 +232,7 @@ def findings_from_policy(
     elif age > 4:
         out.append(finding(
             "adaptive_snapshot_stale", category="policy", severity="WARN",
-            title="새 전략 스냅샷 지연",
+            title=f"{production_policy_display_name()} 스냅샷 지연",
             summary=f"{as_of} 기준으로 {age}일 지연됐습니다.",
             impact_scope=("BAND_CALCULATION",), repair_action_id="collect_now",
             observation_date=str(as_of), details={"age_days": age},
@@ -241,7 +243,7 @@ def findings_from_policy(
         out.append(finding(
             "adaptive_production_authority_blocked",
             category="policy", severity="BLOCKED",
-            title="새 전략 생산 권한 확인 실패",
+            title=f"{production_policy_display_name()} 생산 권한 확인 실패",
             summary=str(
                 auth.get("fallback_reason")
                 or "adaptive 생산 전환 계약이 불완전합니다."

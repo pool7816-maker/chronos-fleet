@@ -1,5 +1,7 @@
 # 크로노스 어드바이저 — 투자 상담 전용 프로젝트
 
+> 정식 전략명: **크로노스 적응형 성장 전략** (Chronos Adaptive Growth). 정책 식별자는 `adaptive_growth_v2`를 유지한다.
+
 이 프로젝트는 Chronos 투자 시스템을 읽기 전용으로 상담하는 전용 공간이다.
 파일 시스템 경로는 안정성을 위해 `D:\chronos-advisor`를 유지한다. 원시 저장소,
 worktree, Google Drive 전체를 프로젝트 소스로 추가하지 않는다. 투자 판단 자료는

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from strategy_registry import production_policy_display_name
+
 import plotly.graph_objects as go
 import streamlit as st
 
@@ -130,7 +132,7 @@ tab_structure, tab_perf, tab_risk, tab_cash, tab_transition = st.tabs([
 
 with tab_structure:
     st.subheader("실제 보유 구조")
-    st.caption("막대는 현재 보유 합계이고 목표는 새 전략 v2의 생산 기준입니다. 정수 주문 승인은 별도입니다.")
+    st.caption(f"막대는 현재 보유 합계이고 목표는 {production_policy_display_name()}의 생산 기준입니다. 정수 주문 승인은 별도입니다.")
     core_rows = [row for row in band_rows if row["block"] == "영구 코어"]
     variable_rows = [row for row in band_rows if row["block"] == "가변 성장"]
     col_core, col_variable = st.columns(2)
@@ -147,7 +149,7 @@ with tab_structure:
         fig.add_scatter(
             y=[row["ticker"] for row in core_rows],
             x=[row.get("target_pct") for row in core_rows],
-            mode="markers", name="새 전략 목표",
+            mode="markers", name=f"{production_policy_display_name()} 목표",
             marker={"symbol": "diamond", "size": 12, "color": "#e46f2e"},
         )
         fig.update_layout(height=330, margin={"l": 10, "r": 45, "t": 20, "b": 20},
@@ -302,7 +304,7 @@ with tab_structure:
     normal_bands = [row for row in band_rows if row not in departures]
     with st.expander(f"조치 확인이 필요한 현재 밴드 · {len(departures)}개", expanded=bool(departures)):
         st.info(
-            "새 전략 v2의 현재 생산 밴드입니다. Hard와 Soft 이탈은 운용 방향을 정하지만, "
+            f"{production_policy_display_name()}의 현재 생산 밴드입니다. Hard와 Soft 이탈은 운용 방향을 정하지만, "
             "정수 주문은 canonical 계산기·사용 가능 CASH 원장·사용자 승인을 별도로 통과해야 합니다."
         )
         for row in departures:
@@ -379,7 +381,7 @@ with tab_transition:
     transition = portfolio.get("transition") or {}
     funding = transition.get("funding") or {}
     st.info(
-        "새 전략 v2가 현재 생산 판단 기준입니다. 아래는 실제 보유를 v2 구조로 옮기는 "
+        f"{production_policy_display_name()}가 현재 생산 판단 기준입니다. 아래는 실제 보유를 v2 구조로 옮기는 "
         "전환 운용 방향이며 정수 수량이 확정된 주문은 아닙니다."
     )
     tr = st.columns(4)

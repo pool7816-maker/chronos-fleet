@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+from strategy_registry import production_policy_display_name
+
 import json
 from dataclasses import asdict, dataclass
 from typing import Any, Mapping
@@ -22,8 +24,8 @@ REPRESENTATIVE_QUESTIONS = (
     {"id": "overlapping_tactics", "question": "현재 겹쳐 작동하는 전술은?", "kind": "TACTICS"},
     {"id": "qld_order", "question": "QLD를 100만원 사려고 하는데 어때?", "kind": "ORDER"},
     {"id": "monthly_contribution", "question": "월 적립금 100만원을 어떻게 넣을까?", "kind": "CONTRIBUTION"},
-    {"id": "strategy_conflict", "question": "현재 전략과 새 전략이 충돌하는 지시는?", "kind": "STRATEGY"},
-    {"id": "promotion_conditions", "question": "새 전략은 언제 실제 운용으로 전환돼?", "kind": "TRANSITION"},
+    {"id": "strategy_conflict", "question": f"보관된 기존 전략과 {production_policy_display_name()}의 지시가 다를 때 현재 권위는?", "kind": "STRATEGY"},
+    {"id": "promotion_conditions", "question": f"{production_policy_display_name()}의 현재 M1 운용과 FULLY_LIVE 승격 조건은?", "kind": "TRANSITION"},
 )
 
 

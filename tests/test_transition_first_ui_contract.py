@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 def test_strategy_page_shows_v2_production_transition_before_archived_reference():
     source = (ROOT / "pages" / "01_strategy_tactics.py").read_text(encoding="utf-8")
 
-    assert source.index('st.subheader("새 전략 v2 전환 운용")') < source.index(
+    assert source.index('st.subheader(f"{production_policy_display_name()} 전환 운용")') < source.index(
         'f"보관된 기존 전략 v5 비교 결과 · {len(actions)}건"'
     )
     assert 'with st.expander(title, expanded=False):' in source

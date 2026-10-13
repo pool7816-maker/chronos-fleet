@@ -6,6 +6,8 @@ DecisionPacket, 설명 근거는 방법론 다이제스트와 자동 생성 임�
 
 from __future__ import annotations
 
+from strategy_registry import production_policy_display_name
+
 from config import ADAPTIVE_GROWTH_POLICY, LIVE_STRATEGY_POLICY
 
 
@@ -51,7 +53,7 @@ BASE_ADVISOR_SYSTEM_PROMPT = f"""당신은 크로노스 함대 투자 시스템�
 
 [응답 구조]
 - 결론
-- 새 전략 v2의 현재 생산 판단
+- {production_policy_display_name()}의 현재 생산 판단
 - 목표 구조로의 전환 영향
 - 데이터·현금·비용·세금 근거와 불확실성
 - 사용자가 결정하거나 복구할 다음 항목

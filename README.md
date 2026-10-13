@@ -1,5 +1,7 @@
 # 크로노스 함대 (chronos-fleet)
 
+> 정식 전략명: **크로노스 적응형 성장 전략** (Chronos Adaptive Growth). 정책 식별자는 `adaptive_growth_v2`를 유지한다.
+
 Python/Streamlit 기반 투자 포트폴리오 관리 시스템.
 개인 1인용 프로젝트다. **주 PC를 교체할 때 이 저장소 하나로 본체와 어드바이저를 함께 설치**한다.
 DB·투자자료·키는 기존 Google Drive에서 연결하며 GitHub에 올리지 않는다.

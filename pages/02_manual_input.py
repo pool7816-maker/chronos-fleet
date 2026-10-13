@@ -11,6 +11,8 @@
 # ══════════════════════════════════════════════════════════════════════
 
 import streamlit as st
+from strategy_registry import production_policy_display_name
+
 from datetime import date, datetime, timedelta
 from database import (
     get_connection,
@@ -262,7 +264,7 @@ try:
                     "구조 데이터는 준비됐지만 비용·위험헌법 입력이 남았습니다. "
                     "입력 전에는 전환 금액을 사전 검토치로만 사용합니다."
                 )
-        with st.expander("새 전략 전환 상태 보기"):
+        with st.expander(f"{production_policy_display_name()} 전환 상태 보기"):
             st.write(
                 f"현재 생산: {_strategy_authority['production_policy_version']} · "
                 f"단계: {_strategy_authority['phase']} · "

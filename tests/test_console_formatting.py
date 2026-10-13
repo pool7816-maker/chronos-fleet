@@ -75,7 +75,7 @@ def test_cash_soft_band_has_no_false_red_hard_cap_segment():
 
 def test_user_facing_authority_labels_do_not_expose_raw_codes():
     assert policy_label("legacy_v5") == "기존 전략 v5"
-    assert policy_label("adaptive_growth_v2") == "새 전략 v2"
+    assert policy_label("adaptive_growth_v2") == "크로노스 적응형 성장 전략"
     assert phase_label("M0_DESIGN_SHADOW") == "M0 · 그림자 검증"
     assert execution_label("NEEDS_FUNDING_SOURCE") == "자금 출처 필요"
     assert action_label("WATCH") == "관찰"

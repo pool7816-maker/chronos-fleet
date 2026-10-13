@@ -162,14 +162,17 @@ def test_registered_v11_lease_writer_and_precommit_expiry(lease_db,tmp_path,monk
     con,token=lease_db
     g=history.descriptor(LIMITS);pack=runtime.create_temporary_bundle(tmp_path/'writer-capsule',g)
     c=candidate(con,g,manifest=pack['sha256']);before_lease=con.execute('SELECT * FROM collect_lease').fetchall()
-    r=writer.publish_shadow(con,c,token,tmp_path/'writer-capsule')
+    # This case tests lease identity/expiry and atomic rollback, not disk speed.
+    # Two complete capsule checks can exceed the production 3s on Windows.
+    # Keep that production budget unchanged; use the explicit test deadline.
+    r=writer.publish_shadow(con,c,token,tmp_path/'writer-capsule',deadline=time.monotonic()+30)
     assert audit(con,g,manifest=pack['sha256'])==r
     assert con.execute('SELECT * FROM collect_lease').fetchall()==before_lease
     con.execute("UPDATE market_indicators SET value=value+.01 WHERE keyword='MOVE'");con.commit()
     c=candidate(con,g,LATER,pack['sha256']);before=counts(con)
     moments=iter([datetime.fromisoformat(LATER),datetime.fromisoformat('2026-10-02T13:01:00+09:00')])
     monkeypatch.setattr(old_writer,'_now',lambda:next(moments))
-    with pytest.raises(ResearchError,match='LEASE_LOST'):writer.publish_shadow(con,c,token,tmp_path/'writer-capsule')
+    with pytest.raises(ResearchError,match='LEASE_LOST'):writer.publish_shadow(con,c,token,tmp_path/'writer-capsule',deadline=time.monotonic()+30)
     assert counts(con)==before and not con.in_transaction
 
 

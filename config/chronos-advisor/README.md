@@ -1,5 +1,7 @@
 # 크로노스 어드바이저
 
+> 정식 전략명: **크로노스 적응형 성장 전략** (Chronos Adaptive Growth). 정책 식별자는 `adaptive_growth_v2`를 유지한다.
+
 이 폴더를 Codex에서 별도의 로컬 프로젝트로 열어 사용한다. 일반 Codex 프로젝트에는
 Chronos MCP가 노출되지 않는다.
 

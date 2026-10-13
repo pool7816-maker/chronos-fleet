@@ -1,5 +1,7 @@
 # 새 개발 채팅 시작문
 
+> 정식 전략명: **크로노스 적응형 성장 전략** (Chronos Adaptive Growth). 정책 식별자는 `adaptive_growth_v2`를 유지한다.
+
 아래 구분선 아래 내용을 새 채팅의 첫 메시지로 붙여 넣는다.
 현재 PC의 경로다. 새 PC에서는 실제 설치 경로로 바꾼다.
 일반 투자 상담이 아닌 **시스템 개발·운영 인수인계**용이다.
@@ -28,7 +30,7 @@
 그 뒤 Phase128 방법론/인계 정비와 사용자 원격 동기화 승인까지 반영했다.
 과거의 원격 반영 승인 대기를 남은 작업으로 다시 잡지 말고 최신 일치는 아래 sync 검사로 확인해줘.
 기존47개 자료/구조와 이관1~10 보존, 새 이력6테이블 추가·행0, 백업/운영 무결성 확인, 본체/예약 복구 완료.
-현재 정책은 adaptive_growth_v2 / M1_POLICY_TRANSITION_LIVE / adaptive_transition_live, 자동 주문 OFF야.
+정식 전략명은 크로노스 적응형 성장 전략이며, 현재 정책은 adaptive_growth_v2 / M1_POLICY_TRANSITION_LIVE / adaptive_transition_live, 자동 주문 OFF야.
 새 generation 등록/발행·자동 shadow·지속/해제의 생산 전환은 아직 실행하지 않았어.
 NO_CURRENT_GENERATION은 그 사유이며 생산 Green과 shadow 차단/자료 변경을 곧바로 충돌로 보지 마.
 

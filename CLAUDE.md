@@ -1,5 +1,7 @@
 # 크로노스 함대 — 개발 컨텍스트
 
+> 정식 전략명: **크로노스 적응형 성장 전략** (Chronos Adaptive Growth). 정책 식별자는 `adaptive_growth_v2`를 유지한다.
+
 ## 프로젝트 개요
 - Python/Streamlit 1.55 기반 투자 포트폴리오 관리 시스템
 - 구현 상태·운용 인수인계: 저장소 `chronos_handover_v2026.08.02.md`

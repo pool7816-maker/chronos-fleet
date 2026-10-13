@@ -9,21 +9,19 @@ import plotly.graph_objects as go
 import streamlit as st
 
 from analyzers.performance import (
-    PERIOD_WINDOWS,
     MIN_DAYS,
     align,
-    available_periods,
     calculate_trade_twr,
     cumulative,
     load_benchmark_returns,
     load_fleet_returns,
     load_trade_ledger,
-    long_period_start,
     required_price_tickers,
-    slice_period,
     trade_ledger_coverage,
     weighted_benchmark_curve,
 )
+from analyzers.performance_periods import common_curve_window, slice_date_range
+from ui.performance_period_panel import render_performance_period
 from config import BENCHMARKS
 from strategy_registry import benchmark_primary_tickers
 from ui.console_components import inject_console_css
@@ -46,7 +44,7 @@ def _load_snapshot_performance(scope: str, benchmarks: tuple[str, ...]) -> pd.Da
 
 
 @st.cache_data(ttl=3600, show_spinner=False)
-def _download_prices(start_date: str, tickers: tuple[str, ...]) -> pd.DataFrame:
+def _download_prices(start_date: str, end_date: str, tickers: tuple[str, ...]) -> pd.DataFrame:
     """명시적 버튼 뒤에만 실행되는 조정가격 다운로드."""
     import yfinance as yf
 
@@ -55,7 +53,7 @@ def _download_prices(start_date: str, tickers: tuple[str, ...]) -> pd.DataFrame:
     raw = yf.download(
         list(tickers),
         start=start_date,
-        end=(date.today() + timedelta(days=1)).isoformat(),
+        end=(date.fromisoformat(end_date) + timedelta(days=1)).isoformat(),
         auto_adjust=True,
         progress=False,
         threads=True,
@@ -72,7 +70,7 @@ def _download_prices(start_date: str, tickers: tuple[str, ...]) -> pd.DataFrame:
     close.columns = [str(col).upper() for col in close.columns]
     close = close.sort_index()
     close.attrs.update(provider="YAHOO_FINANCE_YFINANCE", auto_adjust=True,
-                       requested_start=start_date, fetched_at=datetime.now(timezone.utc).isoformat())
+                       requested_start=start_date, requested_end=end_date, fetched_at=datetime.now(timezone.utc).isoformat())
     return close
 
 
@@ -104,11 +102,16 @@ def _curve_summary(curve: pd.Series) -> dict:
 
 
 def _render_curve_and_table(curves: dict[str, dict], *, title: str) -> None:
+    common = common_curve_window({label: item["curve"] for label, item in curves.items()})
+    if len(common) < 2:
+        st.info("QQQ 등 선택 대상의 같은 기간 비교는 자료 확인 대기 중입니다.")
+        return
+    st.caption(f"실제 공통 비교 구간: {common.index.min().date()} ~ {common.index.max().date()} · 시작값 100")
     fig = go.Figure()
     rows = []
     fleet_return = None
     for index, (label, item) in enumerate(curves.items()):
-        curve = item["curve"]
+        curve = common[label]
         if curve is None or curve.empty:
             continue
         summary = _curve_summary(curve)
@@ -177,50 +180,34 @@ with tab_long:
             "2026-05-08부터 생긴 일별 스냅샷만 사용한 별도 계산이었습니다."
         )
 
-        suggested = max(coverage["start"], date(2025, 11, 1))
-        preset = st.segmented_control(
-            "빠른 기간",
-            options=["전략 시작", "올해", "3개월", "6개월", "1년", "전체 원장", "직접 선택"],
-            default="전략 시작", key="long_perf_period",
-        ) or "전략 시작"
-        if preset != "직접 선택":
-            st.session_state["long_perf_start"] = long_period_start(
-                preset, coverage["start"], coverage["end"])
-        c_start, c_bm = st.columns([1, 3])
-        with c_start:
-            long_start = st.date_input(
-                "성과 기준 시작일",
-                value=st.session_state.get("long_perf_start", suggested),
-                min_value=coverage["start"],
-                max_value=coverage["end"],
-                key="long_perf_start",
-            )
+        selected_range = render_performance_period(
+            key="long_perf", coverage_start=coverage["start"], anchor=date.today(),
+        )
+        if selected_range is None:
+            st.stop()
+        long_start, long_end = selected_range
+        # Earlier trades establish starting holdings; later trades must not affect this period.
+        period_trades = trades.loc[pd.to_datetime(trades["date"]).dt.date <= long_end]
         benchmark_by_name = {bm["name"]: bm for bm in BENCHMARKS}
-        with c_bm:
-            selected_names = st.multiselect(
+        selected_names = st.multiselect(
                 "장기 벤치마크 조합",
                 options=list(benchmark_by_name),
                 default=list(benchmark_by_name),
                 format_func=lambda name: benchmark_by_name[name]["label_kr"],
                 key="long_perf_benchmarks",
             )
-        st.caption(
-            "2025-11-01은 사령관이 말한 시스템화 시점의 임시 기본값입니다. 원장에는 공식 전략 "
-            "개시일 필드가 없으므로 정확한 날짜가 확정되면 여기서 바꿔 비교합니다."
-        )
-
         selected_bms = [benchmark_by_name[name] for name in selected_names]
-        asset_tickers = required_price_tickers(trades, long_start)
+        asset_tickers = required_price_tickers(period_trades, long_start)
         benchmark_tickers = sorted({
             ticker.upper()
             for bm in selected_bms
             for ticker in (bm.get("tickers") or {})
         })
         download_tickers = tuple(sorted(set(asset_tickers) | set(benchmark_tickers)))
-        history_key = (long_start.isoformat(), download_tickers)
+        history_key = (long_start.isoformat(), long_end.isoformat(), download_tickers)
         st.warning(
             "개인정보 안내: 아래 버튼을 누르면 선택 기간의 보유·거래에 필요한 티커 목록과 "
-            "시작일이 Yahoo Finance로 전송됩니다. 동의하지 않으면 누르지 않아도 최근 로컬 "
+            "시작일·종료일이 Yahoo Finance로 전송됩니다. 동의하지 않으면 누르지 않아도 최근 로컬 "
             "스냅샷 성과는 그대로 사용할 수 있습니다. 조회한 가격은 어드바이저 참고용으로 "
             "이 PC에 보관하며 다음 저장 시 교체합니다. 거래·원가 원장은 변경하지 않습니다."
         )
@@ -228,7 +215,7 @@ with tab_long:
             "📥 장기 성과 가격 불러오기·보관",
             key="long_perf_download",
             type="primary",
-            help="사용자 클릭 시에만 필요한 티커와 시작일로 Yahoo Finance 조정가격을 조회합니다.",
+            help="사용자 클릭 시에만 필요한 티커와 시작일·종료일로 Yahoo Finance 조정가격을 조회합니다.",
         ):
             with st.spinner("거래 종목과 벤치마크의 조정가격을 불러오는 중입니다..."):
                 st.session_state["_long_perf_key"] = history_key
@@ -251,7 +238,8 @@ with tab_long:
                 "페이지를 여는 것만으로 외부 조회하지 않으며 위 버튼을 누를 때만 불러옵니다."
             )
         else:
-            result = calculate_trade_twr(trades, prices, long_start)
+            prices = slice_date_range(prices, long_start, long_end)
+            result = calculate_trade_twr(period_trades, prices, long_start)
             if not result.get("available"):
                 missing = result.get("missing_tickers") or []
                 st.error(
@@ -265,14 +253,15 @@ with tab_long:
                     }
                 }
                 for bm in selected_bms:
-                    curve = weighted_benchmark_curve(prices, bm, long_start)
-                    if not curve.empty:
-                        curves[bm["label_kr"]] = {
-                            "curve": curve, "color": bm.get("color"), "width": 2,
-                        }
+                    needed = [ticker.upper() for ticker, weight in bm["tickers"].items() if weight > 0]
+                    complete = all(ticker in prices and prices[ticker].notna().any() for ticker in needed)
+                    curve = weighted_benchmark_curve(prices, bm, long_start) if complete else pd.Series(dtype=float)
+                    curves[bm["label_kr"]] = {
+                        "curve": curve, "color": bm.get("color"), "width": 2,
+                    }
                 _render_curve_and_table(
                     curves,
-                    title=f"거래원장 기반 장기 성과 · {long_start} 이후",
+                    title=f"거래원장 기반 장기 성과 · 요청 {long_start} ~ {long_end}",
                 )
                 st.caption(
                     f"거래 {result.get('mapped_trade_count', 0)}건을 미국 거래일에 정렬했습니다. "
@@ -304,97 +293,92 @@ with tab_snapshot:
         )
     scope = {"전체 자산": "all", "코어만": "core", "위성만": "satellite"}[scope_label]
     df = _load_snapshot_performance(scope, tuple(snapshot_benchmarks))
+    missing_benchmarks = [ticker for ticker in snapshot_benchmarks if ticker not in df]
+    if missing_benchmarks:
+        st.info("로컬 자료가 없어 비교 대기 중인 벤치마크: " + ", ".join(missing_benchmarks))
     if df.empty or "fleet" not in df:
         st.info(f"{scope_label}의 일별 수익률 데이터가 아직 충분하지 않습니다.")
     else:
-        period_options = ["전체"]
-        ytd = slice_period(df, "올해")
-        if len(ytd) < len(df):
-            period_options.append("올해")
-        period_options.extend(
-            label for label in ("3개월", "6개월", "1년")
-            if len(df) > int(PERIOD_WINDOWS[label])
+        selected_range = render_performance_period(
+            key=f"snapshot_perf_{scope}", coverage_start=df.index.min().date(),
+            anchor=date.today(),
         )
-        period = st.segmented_control(
-            "기간", options=period_options, default="전체", key=f"snapshot_period_{scope}"
+        if selected_range is None:
+            st.stop()
+        view = slice_date_range(df, *selected_range)
+        st.caption(
+            f"{scope_label} 가용 자료: {df.index.min().date()} ~ {df.index.max().date()} · {len(df)}관측"
         )
-        view = slice_period(df, period or "전체")
-        start_date = df.index.min().date()
-        end_date = df.index.max().date()
-        st.caption(f"{scope_label} 가용 데이터: {start_date}~{end_date} · {len(df)}거래일")
-        unavailable = [
-            f"{label} {len(df)}/{need}일"
-            for label, need in PERIOD_WINDOWS.items()
-            if label not in {"전체", "올해"} and need is not None and len(df) <= need
-        ]
-        if unavailable:
-            st.info(
-                "아직 독립된 기간을 만들 수 없어 비활성인 선택: "
-                + " · ".join(unavailable)
-            )
+        if view.empty:
+            st.info("선택 기간에 가용 성과 자료가 없습니다.")
+        else:
+            st.caption(f"실제 관측 구간: {view.index.min().date()} ~ {view.index.max().date()} · {len(view)}관측")
+        if selected_range[1] > df.index.max().date():
+            st.caption(f"성과는 마지막 관측일 {df.index.max().date()}까지 표시합니다.")
 
-        labels = {"fleet": scope_label}
-        labels.update({
-            ticker: str(meta.get("label_kr") or ticker)
-            for ticker, meta in _BENCHMARK_META.items()
-        })
-        colors = {"fleet": "#202733"}
-        colors.update({
-            ticker: str(meta.get("color") or "#6c757d")
-            for ticker, meta in _BENCHMARK_META.items()
-        })
-        cards = st.columns(len(view.columns))
-        for col, name in zip(cards, view.columns):
-            summary = _summary(view[name].dropna())
-            col.metric(
-                labels.get(name, name),
-                f"{summary['return']:+.2f}%" if summary["return"] is not None else "—",
-                f"MDD {summary['mdd']:.1f}%" if summary["mdd"] is not None else None,
-            )
-
-        curve = cumulative(view.fillna(0.0), base=100.0)
-        fig = go.Figure()
-        for name in curve.columns:
-            fig.add_trace(go.Scatter(
-                x=curve.index,
-                y=curve[name],
-                mode="lines",
-                name=labels.get(name, name),
-                line={"width": 4 if name == "fleet" else 2, "color": colors.get(name),
-                      "dash": "solid" if name == "fleet" else "dash"},
-            ))
-        fig.update_layout(
-            height=460,
-            margin={"l": 20, "r": 20, "t": 35, "b": 20},
-            yaxis_title="시작값 100",
-            legend={"orientation": "h", "y": 1.08},
-            hovermode="x unified",
-        )
-        st.plotly_chart(fig, width="stretch")
-
-        rows = []
-        for name in view.columns:
-            summary = _summary(view[name].dropna())
-            rows.append({
-                "대상": labels.get(name, name),
-                "누적 수익률%": round(summary["return"], 2) if summary["return"] is not None else None,
-                "함대 대비 %p": None,
-                "연율 변동성%": round(summary["vol"], 2) if summary["vol"] is not None else None,
-                "최대 낙폭%": round(summary["mdd"], 2) if summary["mdd"] is not None else None,
-                "관측일": summary["days"],
-                "신뢰도": "기초 관찰" if summary["days"] < 63 else "3개월+" if summary["days"] < 126 else "6개월+",
+        if not view.empty:
+            labels = {"fleet": scope_label}
+            labels.update({
+                ticker: str(meta.get("label_kr") or ticker)
+                for ticker, meta in _BENCHMARK_META.items()
             })
-        fleet_return = next((row["누적 수익률%"] for row in rows if row["대상"] == scope_label), None)
-        for row in rows:
-            row["함대 대비 %p"] = 0.0 if row["대상"] == scope_label else (
-                round((row["누적 수익률%"] or 0) - (fleet_return or 0), 2)
+            colors = {"fleet": "#202733"}
+            colors.update({
+                ticker: str(meta.get("color") or "#6c757d")
+                for ticker, meta in _BENCHMARK_META.items()
+            })
+            cards = st.columns(len(view.columns))
+            for col, name in zip(cards, view.columns):
+                summary = _summary(view[name].dropna())
+                col.metric(
+                    labels.get(name, name),
+                    f"{summary['return']:+.2f}%" if summary["return"] is not None else "—",
+                    f"MDD {summary['mdd']:.1f}%" if summary["mdd"] is not None else None,
+                )
+
+            curve = cumulative(view.fillna(0.0), base=100.0)
+            fig = go.Figure()
+            for name in curve.columns:
+                fig.add_trace(go.Scatter(
+                    x=curve.index,
+                    y=curve[name],
+                    mode="lines",
+                    name=labels.get(name, name),
+                    line={"width": 4 if name == "fleet" else 2, "color": colors.get(name),
+                          "dash": "solid" if name == "fleet" else "dash"},
+                ))
+            fig.update_layout(
+                height=460,
+                margin={"l": 20, "r": 20, "t": 35, "b": 20},
+                yaxis_title="시작값 100",
+                legend={"orientation": "h", "y": 1.08},
+                hovermode="x unified",
             )
-        st.dataframe(rows, width="stretch", hide_index=True, column_config={
-            "누적 수익률%": st.column_config.NumberColumn(format="%.2f%%"),
-            "함대 대비 %p": st.column_config.NumberColumn(format="%+.2f"),
-            "연율 변동성%": st.column_config.NumberColumn(format="%.2f%%"),
-            "최대 낙폭%": st.column_config.NumberColumn(format="%.2f%%"),
-        })
+            st.plotly_chart(fig, width="stretch")
+
+            rows = []
+            for name in view.columns:
+                summary = _summary(view[name].dropna())
+                rows.append({
+                    "대상": labels.get(name, name),
+                    "누적 수익률%": round(summary["return"], 2) if summary["return"] is not None else None,
+                    "함대 대비 %p": None,
+                    "연율 변동성%": round(summary["vol"], 2) if summary["vol"] is not None else None,
+                    "최대 낙폭%": round(summary["mdd"], 2) if summary["mdd"] is not None else None,
+                    "관측일": summary["days"],
+                    "신뢰도": "기초 관찰" if summary["days"] < 63 else "3개월+" if summary["days"] < 126 else "6개월+",
+                })
+            fleet_return = next((row["누적 수익률%"] for row in rows if row["대상"] == scope_label), None)
+            for row in rows:
+                row["함대 대비 %p"] = 0.0 if row["대상"] == scope_label else (
+                    round((row["누적 수익률%"] or 0) - (fleet_return or 0), 2)
+                )
+            st.dataframe(rows, width="stretch", hide_index=True, column_config={
+                "누적 수익률%": st.column_config.NumberColumn(format="%.2f%%"),
+                "함대 대비 %p": st.column_config.NumberColumn(format="%+.2f"),
+                "연율 변동성%": st.column_config.NumberColumn(format="%.2f%%"),
+                "최대 낙폭%": st.column_config.NumberColumn(format="%.2f%%"),
+            })
 
 with tab_observation:
     st.caption("과거 시스템의 유용한 관찰 기능을 복원했습니다. 표본 관문 전에는 전략 변경·자동 폐기의 근거로 쓰지 않습니다.")

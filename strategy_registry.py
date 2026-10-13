@@ -37,6 +37,11 @@ def policy_display_name(version: object) -> str:
     return str(policy.get("display_name_kr") or raw)
 
 
+def production_policy_display_name() -> str:
+    """현재 생산 정책의 정식 표시명. 과거 저장 식별자를 변경하지 않는다."""
+    return policy_display_name(LIVE_STRATEGY_POLICY["policy_version"])
+
+
 def canonical_migration_phase(value: object | None) -> str:
     raw = str(value or STRATEGY_MIGRATION_POLICY["default_phase"])
     aliases = STRATEGY_MIGRATION_POLICY.get("aliases") or {}

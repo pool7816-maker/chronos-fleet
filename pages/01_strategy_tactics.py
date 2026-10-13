@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from strategy_registry import production_policy_display_name
+
 import plotly.graph_objects as go
 import streamlit as st
 
@@ -76,7 +78,7 @@ def _permanent_figure(rows: list[dict]) -> go.Figure:
         text=[format_percent_label(value) for value in current], textposition="outside",
     )
     fig.add_scatter(
-        y=tickers, x=target, name="새 전략 목표", mode="markers",
+        y=tickers, x=target, name=f"{production_policy_display_name()} 목표", mode="markers",
         marker={"symbol": "diamond", "size": 12, "color": "#e46f2e"},
         hovertemplate="목표 %{x:.2f}%<extra></extra>",
     )
@@ -106,15 +108,15 @@ def _render_transition_review(console: dict) -> None:
     authority = console.get("authority") or {}
     execution = console.get("execution") or {}
 
-    st.subheader("새 전략 v2 전환 운용")
+    st.subheader(f"{production_policy_display_name()} 전환 운용")
     if authority.get("adaptive_production"):
         st.success(
-            "새 전략 v2가 현재 유일한 생산 판단 기준입니다. 아래는 구조를 v2로 "
+            f"{production_policy_display_name()}가 현재 유일한 생산 판단 기준입니다. 아래는 구조를 v2로 "
             "옮기는 운용 방향이며, 정수 주문은 canonical 계산기와 사용자 승인이 필요합니다."
         )
     else:
         st.error(
-            "새 전략 생산 권한 계약을 확인하지 못했습니다. 구전략으로 되돌아가지 않으며 "
+            f"{production_policy_display_name()} 생산 권한 계약을 확인하지 못했습니다. 구전략으로 되돌아가지 않으며 "
             "시스템 상태·복구에서 전환 상태를 복구하기 전 매매 판단을 보류합니다."
         )
     if execution.get("state") != "READY":
@@ -162,7 +164,7 @@ def _render_transition_review(console: dict) -> None:
     if checks:
         st.info("현재 구조 과제: " + " · ".join(structure_check_label(value) for value in checks))
     else:
-        st.success("새 전략의 목표 구조가 충족되었습니다. 다음 증거 관문을 계속 점검합니다.")
+        st.success(f"{production_policy_display_name()}의 목표 구조가 충족되었습니다. 다음 증거 관문을 계속 점검합니다.")
 
     if actions:
         action_labels = {
@@ -215,7 +217,7 @@ def _render_legacy_reference(actual: dict, execution: dict, conflict_count: int)
     actions = actual.get("actions") or []
     title = (
         f"보관된 기존 전략 v5 비교 결과 · {len(actions)}건"
-        f" · 새 전략과 반대 방향 {conflict_count}건"
+        f" · {production_policy_display_name()}과 반대 방향 {conflict_count}건"
     )
     with st.expander(title, expanded=False):
         st.caption(
@@ -240,7 +242,7 @@ def _render_legacy_reference(actual: dict, execution: dict, conflict_count: int)
                 top = st.columns([1, 1.25, 1.35])
                 top[0].markdown("**기존 전략 목표**  \n" + format_percent_label(item.get("target_pct")))
                 top[1].markdown("**자금·집행 상태**  \n" + execution_label(item["execution_state"]))
-                top[2].markdown(f"**새 전략과의 관계**  \n{icon} {alignment['label']}")
+                top[2].markdown(f"**{production_policy_display_name()}과의 관계**  \n{icon} {alignment['label']}")
                 st.caption("판단 근거")
                 st.write(item["reason"])
                 if item.get("required_usd") is not None:
@@ -256,7 +258,7 @@ def _render_legacy_reference(actual: dict, execution: dict, conflict_count: int)
 
 inject_console_css()
 st.title("🧭 전략·전술")
-st.caption("새 전략 v2의 현재 생산 판단, 구조 전환 방향, 활성 전술을 한 화면에서 확인합니다.")
+st.caption(f"{production_policy_display_name()}의 현재 생산 판단, 구조 전환 방향, 활성 전술을 한 화면에서 확인합니다.")
 
 # Explicit calculation remains available even when the overview cannot load.
 render_strategy_calculator_panel()
@@ -324,7 +326,7 @@ variable_rows = [row for row in destination["bands"] if row["block"] in {"가변
 left, right = st.columns(2)
 with left:
     st.markdown("#### 영구 코어 50%")
-    st.caption("시장 상태와 무관한 장기 뼈대 · 막대는 현재, ◆는 새 전략 목표")
+    st.caption(f"시장 상태와 무관한 장기 뼈대 · 막대는 현재, ◆는 {production_policy_display_name()} 목표")
     st.plotly_chart(_permanent_figure(core_rows), width="stretch")
 with right:
     st.markdown("#### 가변 성장·현금 50%")
@@ -377,7 +379,7 @@ with st.expander(
 departures = [row for row in destination["bands"] if (row.get("status") or {}).get("code") not in {"IN_BAND", "TARGET_ONLY"}]
 normal_bands = [row for row in destination["bands"] if row not in departures]
 with st.expander(f"조치 확인이 필요한 현재 밴드 · {len(departures)}개", expanded=bool(departures)):
-    st.caption("새 전략 v2 생산 기준입니다. Hard·Soft 이탈은 방향 신호이며 정수 주문 승인은 별도입니다.")
+    st.caption(f"{production_policy_display_name()} 생산 기준입니다. Hard·Soft 이탈은 방향 신호이며 정수 주문 승인은 별도입니다.")
     for row in departures:
         render_band_card(row)
 with st.expander(f"정상 범위 현재 밴드 · {len(normal_bands)}개", expanded=False):
@@ -445,7 +447,7 @@ for item in active_tactics:
         st.caption(
             "적용 범위: "
             + ("구전략 전용 · 현재 비활성" if not item.get("destination_enabled", True)
-               else "새 전략 v2")
+               else production_policy_display_name())
         )
         st.write(item["impact"])
         st.caption(f"현재 근거: {_evidence_text(item['evidence'])}")
@@ -454,7 +456,7 @@ for item in active_tactics:
 with st.expander(f"사용 가능한 전술 도감 · 비활성 {len(inactive_tactics)}개", expanded=False):
     st.dataframe([
         {"전술": item["label"], "분류": item["category"],
-         "새 전략": "사용",
+         production_policy_display_name(): "사용",
          "발동": item["trigger"], "해제": item["release"], "영향": item["impact"]}
         for item in inactive_tactics
     ], width="stretch", hide_index=True)

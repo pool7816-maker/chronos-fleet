@@ -1,5 +1,7 @@
 # 크로노스 투자 방법론 다이제스트 — AI 컨텍스트용
 
+> 정식 전략명: **크로노스 적응형 성장 전략** (Chronos Adaptive Growth). 정책 식별자는 `adaptive_growth_v2`를 유지한다.
+
 > 현재 생산 판단 정책: `adaptive_growth_v2`
 >
 > 상세 정본: `docs/INVESTMENT_METHODOLOGY_ADAPTIVE_GROWTH_V2.md`

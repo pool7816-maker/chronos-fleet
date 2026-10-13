@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from strategy_registry import production_policy_display_name
+
 from datetime import datetime
 from typing import Mapping
 from zoneinfo import ZoneInfo
@@ -273,7 +275,7 @@ def _execution_state(regime: Mapping, portfolio_status: Mapping, authority: Mapp
     if not authority.get("adaptive_production"):
         reasons.append(str(
             authority.get("fallback_reason")
-            or "새 전략 생산 전환 권한을 확인할 수 없음"
+            or f"{production_policy_display_name()} 생산 전환 권한을 확인할 수 없음"
         ))
         return "BLOCKED_POLICY_AUTHORITY", reasons
     return "READY", reasons
@@ -300,21 +302,21 @@ def classify_transition_alignment(
         before = abs(current - target)
         after = abs(proposed - target)
         if after + 0.05 < before:
-            return {"code": "ALIGNED", "label": "전환 정렬", "reason": "새 전략 목표와의 거리를 줄이는 방향입니다."}
+            return {"code": "ALIGNED", "label": "전환 정렬", "reason": f"{production_policy_display_name()} 목표와의 거리를 줄이는 방향입니다."}
         if after > before + 0.05:
             return {
                 "code": "DIVERGENT", "label": "전환 비정렬",
-                "reason": "현행 정책상 방향이지만 새 전략 목표와의 거리를 늘립니다. 실행 전 전환 관점 재검토가 필요합니다.",
+                "reason": f"현행 정책상 방향이지만 {production_policy_display_name()} 목표와의 거리를 늘립니다. 실행 전 전환 관점 재검토가 필요합니다.",
             }
     delta = target - current
     if abs(delta) <= 0.05:
-        return {"code": "NEUTRAL", "label": "전환 중립", "reason": "이미 새 전략 목표 부근입니다."}
+        return {"code": "NEUTRAL", "label": "전환 중립", "reason": f"이미 {production_policy_display_name()} 목표 부근입니다."}
     aligned = (direction == "BUY" and delta > 0) or (direction == "SELL" and delta < 0)
     if aligned:
-        return {"code": "ALIGNED", "label": "전환 정렬", "reason": "새 전략 목표와의 거리를 줄이는 방향입니다."}
+        return {"code": "ALIGNED", "label": "전환 정렬", "reason": f"{production_policy_display_name()} 목표와의 거리를 줄이는 방향입니다."}
     return {
         "code": "DIVERGENT", "label": "전환 비정렬",
-        "reason": "현행 정책상 방향이지만 새 전략 목표와의 거리를 늘립니다. 실행 전 전환 관점 재검토가 필요합니다.",
+        "reason": f"현행 정책상 방향이지만 {production_policy_display_name()} 목표와의 거리를 늘립니다. 실행 전 전환 관점 재검토가 필요합니다.",
     }
 
 
@@ -368,7 +370,7 @@ def _adaptive_transition_action_rows(transition: Mapping) -> list[dict]:
             "current_pct": finite_or_none(raw.get("current_weight_pct")),
             "target_pct": finite_or_none(raw.get("review_target_weight_pct")),
             "delta_pct": finite_or_none(raw.get("delta_weight_pct")),
-            "reason": raw.get("reason") or "새 전략 구조 전환",
+            "reason": raw.get("reason") or f"{production_policy_display_name()} 구조 전환",
             "execution_state": "CANONICAL_PLAN_REQUIRED",
             "indicative_value_usd": finite_or_none(
                 raw.get("indicative_value_usd")),
@@ -378,7 +380,7 @@ def _adaptive_transition_action_rows(transition: Mapping) -> list[dict]:
             "funding_options": list(funding.get("options") or []),
             "transition_alignment": {
                 "code": "ALIGNED",
-                "label": "새 전략 생산 정렬",
+                "label": f"{production_policy_display_name()} 생산 정렬",
                 "reason": "현재 생산 정책의 구조 전환 방향입니다.",
             },
             "order_authority": "DIRECTION_ONLY",

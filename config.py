@@ -261,7 +261,7 @@ CASH_RECONCILIATION_POLICY = {
 
 ADAPTIVE_GROWTH_POLICY = {
     "policy_version": "adaptive_growth_v2",
-    "display_name_kr": "새 전략 v2",
+    "display_name_kr": "크로노스 적응형 성장 전략",
     "long_term_direction_kr": "현재 생산 전략 구조로 승인형 단계 전환",
     # v2.1: 위성은 별도 총량 봉투가 아니라 QQQM과 상태별 성장 버킷을 완전히
     # 공유한다. 정책 이름은 아직 M0인 v2 목적지를 유지하고, 감사용 revision으로
@@ -272,7 +272,7 @@ ADAPTIVE_GROWTH_POLICY = {
     "orders_enabled": False,
     # docs/INVESTMENT_METHODOLOGY_ADAPTIVE_GROWTH_V2.md의 UTF-8/LF 정규화 SHA-256.
     # 문서 확정 뒤 테스트가 실제 해시와 대조한다.
-    "source_sha256": "76C58C758AB5428744C58BB0A3F1141D8730D1E7731D29F8CCFFA8BF6E9A9A45",
+    "source_sha256": "0C144E077DECCC0F0D3A996F329328B97B6FC4A585E6B6D69C6F39E3B079EF33",
     "permanent_core": {
         "RSSB": {"target": 0.10, "soft_min": 0.08, "soft_max": 0.12,
                  "hard_floor": 0.07, "hard_cap": 0.14},
@@ -434,7 +434,7 @@ STRATEGY_MIGRATION_POLICY = {
     "phases": (
         {"code": "M0_DESIGN_SHADOW", "label_kr": "M0 · 그림자 검증"},
         {"code": "M1_TRANSITION_PLAN", "label_kr": "M1 · 재원·수량 전환안 검토"},
-        {"code": "M1_POLICY_TRANSITION_LIVE", "label_kr": "M1 · 새 전략 전환 실운용"},
+        {"code": "M1_POLICY_TRANSITION_LIVE", "label_kr": f"M1 · {ADAPTIVE_GROWTH_POLICY['display_name_kr']} 전환 실운용"},
         {"code": "M2_STRUCTURE_READY", "label_kr": "M2 · 구조 준비 확인"},
         {"code": "M3_MOMENTUM_SHADOW", "label_kr": "M3 · 모멘텀 그림자 검증"},
         {"code": "M4_EXECUTION_READY", "label_kr": "M4 · 집행 준비 확인"},
