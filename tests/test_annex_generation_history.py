@@ -176,6 +176,22 @@ def test_registered_v11_lease_writer_and_precommit_expiry(lease_db,tmp_path,monk
     assert counts(con)==before and not con.in_transaction
 
 
+def test_default_three_second_writer_keeps_hash_guards_without_reparsing(lease_db,tmp_path,monkeypatch):
+    import ast
+    import annex_generation_writer as writer
+    con,token=lease_db
+    g=history.descriptor(LIMITS);pack=runtime.create_temporary_bundle(tmp_path/'budget-capsule',g)
+    c=candidate(con,g,manifest=pack['sha256'])
+    parse=ast.parse
+    def outside_write(*args,**kwargs):
+        assert not con.in_transaction, 'dependency parsing inside write transaction'
+        return parse(*args,**kwargs)
+    monkeypatch.setattr(ast,'parse',outside_write)
+    assert history.WRITE_SECONDS==3.0
+    result=writer.publish_shadow(con,c,token,tmp_path/'budget-capsule')
+    assert result['event']['payload']['sequence']==1 and not con.in_transaction
+
+
 def test_501_events_stream_from_unknown_reuse_records_and_preserve_external_pin(tmp_path):
     con=sqlite3.connect(tmp_path/'long-generations.db');seed(con)
     for table in ('market_indicators','indicator_meta','portfolio_etf'):con.execute(f'DELETE FROM {table}')

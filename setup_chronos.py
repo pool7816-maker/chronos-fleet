@@ -289,6 +289,12 @@ def verify_runtime(root: Path, python: Path, settings: dict) -> None:
 def choose_paths(root: Path, db: str | None, research: str | None, interactive: bool) -> dict:
     local = root / "chronos.local.json"
     previous = validate(json.loads(local.read_text(encoding="utf-8"))) if local.exists() else {}
+    if previous.get("schema_version") == 2:
+        # The legacy installer preserves server authority, including READ_ONLY.
+        for supplied, field in ((db, "db_path"), (research, "research_root")):
+            if supplied and Path(supplied).expanduser().resolve() != Path(previous[field]).resolve():
+                raise RuntimeError("Server paths require an explicit reviewed transfer; settings were preserved")
+        return previous
     if not db:
         candidates = [Path(f"{drive}:/{name}/chronos-fleet-db/chronos.db")
                       for drive in "GHI" for name in ("내 드라이브", "My Drive")]

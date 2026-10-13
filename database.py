@@ -10,6 +10,7 @@ import uuid
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from datetime import datetime
+from pathlib import Path
 from typing import Literal, Sequence
 import pytz
 from numeric_utils import finite_or_none  # N1: 중립 leaf — finite 경계 헬퍼
@@ -49,7 +50,7 @@ class AmbiguousDatabasePath(DatabaseResolutionError):
 class DatabaseTarget:
     path: str
     mode: Literal["shared", "local_dev"]
-    source: Literal["env", "drive_scan", "local_opt_in", "compat_override"]
+    source: Literal["env", "drive_scan", "local_opt_in", "compat_override", "installed"]
 
 
 @dataclass(frozen=True)
@@ -91,13 +92,23 @@ def resolve_database_target(
     allow_local = _env_truthy("CHRONOS_ALLOW_LOCAL_DB") \
         if allow_local is None else allow_local
     from host_config import configured, load, HostConfigurationError
-    env_path = configured("db_path", "CHRONOS_DB_PATH")
-    if explicit_path and load() and os.path.normcase(_normal_path(explicit_path)) != os.path.normcase(_normal_path(env_path)):
+    settings = load()
+    env_path = settings["db_path"] if settings else configured("db_path", "CHRONOS_DB_PATH")
+    if explicit_path and settings and os.path.normcase(_normal_path(explicit_path)) != os.path.normcase(_normal_path(env_path)):
         raise HostConfigurationError("Explicit DB conflicts with installed DB")
     selected = explicit_path or env_path
 
     if selected:
         path = _normal_path(selected)
+        if settings and settings["schema_version"] == 2:
+            # 'shared' remains the compatibility name for the managed operating
+            # target. Its authority no longer depends on a Drive/folder name.
+            mode = "shared" if settings["database_role"] == "PRODUCTION" else "local_dev"
+            if mode == "local_dev" and not allow_local:
+                raise DatabaseUnavailable("Development DB requires CHRONOS_ALLOW_LOCAL_DB=1")
+            if not os.path.isfile(path):
+                raise DatabaseUnavailable(f"Configured DB file is missing; no fallback/creation: {path}")
+            return DatabaseTarget(path, mode, "installed")
         if _is_shared_path(path):
             if not os.path.isfile(path):
                 raise DatabaseUnavailable(f"명시한 공용 DB 파일이 없습니다: {path}")
@@ -236,17 +247,24 @@ def get_connection():
     #   (동일 PC 내 수집+대시보드 동시 접근용. 교차 PC 동기화 충돌은
     #    backup_db.py 로 별도 방어 — WAL 은 G드라이브 위험으로 보류.)
     target = require_database_target()
-    con = sqlite3.connect(target.path, timeout=30)
+    from host_config import load
+    settings = load()
+    if settings and os.path.normcase(_normal_path(settings["db_path"])) != os.path.normcase(target.path):
+        raise DatabaseUnavailable("DB configuration changed during connection; retry resolution")
+    readonly = _env_truthy("CHRONOS_FORCE_READ_ONLY")
+    if target.mode == "shared" or settings is not None:
+        from collect_lease import is_primary_writer
+        readonly = readonly or not is_primary_writer()
+    # Existing-file URI modes close the deletion race between resolution and
+    # connect. Read-only consumers cannot turn query_only off to gain writes.
+    uri = Path(target.path).resolve().as_uri() + ("?mode=ro" if readonly else "?mode=rw")
+    con = sqlite3.connect(uri, uri=True, timeout=30)
     con.execute("PRAGMA busy_timeout=30000")
     # Phase 31-F: designated writer 정책을 수집 진입점뿐 아니라 모든 공용 DB
     # 연결에 강제한다. secondary PC의 명시적 UI 입력이나 누락된 유틸 쓰기도
     # SQLite가 거부하며, local-dev 격리 DB는 테스트/개발을 위해 쓰기를 허용한다.
-    if _env_truthy("CHRONOS_FORCE_READ_ONLY"):
+    if readonly:
         con.execute("PRAGMA query_only=ON")
-    elif target.mode == "shared":
-        from collect_lease import is_primary_writer
-        if not is_primary_writer():
-            con.execute("PRAGMA query_only=ON")
     return con
 
 

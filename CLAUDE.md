@@ -18,6 +18,15 @@
 - py_compile 검증: `D:/chronos-fleet/venv/Scripts/python.exe -X utf8 -m py_compile <file>`
 - 매일 자동 수집: Windows 작업 스케줄러 `ChronosFleet_Collect` (09:00 + 15:00 KST + AtLogOn + StartWhenAvailable)
 
+## 2026-10-13 플랫폼 기반 정비
+
+- 구현/후속 경계: `docs/PLATFORM_FOUNDATION.md`. 삼성 Android, 기록 손실 5분/복구 1시간 목표.
+- schema 2의 PRODUCTION/DEVELOPMENT DB 역할은 경로 이름과 분리한다. 기존 schema 1/Drive 계약은 유지한다.
+- 기존 파일 mode=rw/ro와 지정 기록자·query_only를 적용한다. 실제 설정·DB 위치·예약은 이번에 바꾸지 않는다.
+- 동일 bytes의 import 해석만 재사용하며 소스/hash·환경·lease·schema 검사는 계속 수행한다.
+- 관련 시험/최종 전체 검증과 결속 receipt는 `validate_development.py`를 사용한다. 전체 검증 중 소스를 편집하지 않는다.
+- 서버/PWA/원격 MCP·실제 이전·새 generation/주문 활성화는 이번 기반 묶음의 완료 범위가 아니다.
+
 ## Phase 108 개인 주 PC 이전
 
 - GitHub 저장소 하나에서 `SETUP_CHRONOS.cmd`로 본체/어드바이저를 함께 준비한다.
@@ -546,8 +555,8 @@ v2가 현재 판단 권한을 가지지만 코드 등록만으로 자동 주문 
 ## DB 계약과 역사
 
 활성 테이블·migration 정본은 현재 인수인계서 §10과 `schema_migrations.py`다. 현재
-공용 DB는 위성 메타데이터, adaptive 전환 mode와 딥바이 탄약 cycle/event 계보를
-포함한 migration 7/7이다.
+공용 DB는 migration v11이다. Phase125~127 승인 이관으로 기존 1~10을 보존하고 새 이력
+6테이블을 추가했으며 새 세대 발행은 하지 않았다. 플랫폼 기반 작업은 DB 이관을 추가하지 않는다.
 `trade_journal`, `broadcast_log`, `review_settlement`, `prediction_verdict`는 제거된
 레거시이며 자동 생성하지 않는다. 앱 로드에서 DB write·DDL·수집·백필·네트워크를
 발생시키지 않는다.

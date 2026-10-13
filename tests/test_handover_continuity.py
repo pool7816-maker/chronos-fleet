@@ -111,7 +111,7 @@ def test_handover_records_current_policy_schema_and_mutation_boundary():
 
     for token in (
         "adaptive_growth_v2 / M1_POLICY_TRANSITION_LIVE / MANUAL_GATED",
-        "migration 7/7",
+        "DB v11",
         "BLOCKED_POLICY_ACCOUNTING",
         "LEDGER_AUTHORITY",
         "APP_NAVIGATION",
@@ -134,7 +134,8 @@ def test_entry_documents_match_current_mcp_authority_and_schema():
     assert "근거 조회 11개" in readme
     assert "`adaptive_growth_v2`가 현재 생산 판단 정책" in readme
     assert "`legacy_v5`가 생산인 동안" not in readme
-    assert "migration 7/7" in context
+    assert "공용 DB는 migration v11" in context
+    assert "포함한 migration 7/7이다" not in context
     assert "migration 6/6" not in context
     assert "7. v2 딥바이 고정 탄약 cycle/hash" in handover
 

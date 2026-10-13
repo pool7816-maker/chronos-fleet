@@ -1,7 +1,6 @@
 """Explicit content-addressed v1 archive replay; no active registry or runtime adoption."""
 from __future__ import annotations
 
-import ast
 from datetime import datetime, timezone
 import hashlib
 from importlib import metadata
@@ -18,6 +17,7 @@ import time
 
 import annex_sources as sources
 from research_observations import ResearchError, digest, encode, keys, read_json
+from source_imports import local_imports
 
 CONTRACT = "chronos.annex_runtime_manifest.v1"
 REPORT = "chronos.annex_archived_audit.v1"
@@ -73,19 +73,10 @@ def source_closure(root):
             if _locate(root, parent):
                 todo.append(parent)
         package = module if path.name == "__init__.py" else module.rpartition(".")[0]
-        for node in ast.walk(ast.parse(_code(path).decode("utf-8-sig"))):
-            if isinstance(node, ast.Import):
-                todo.extend(a.name for a in node.names)
-            elif isinstance(node, ast.ImportFrom):
-                base = node.module or ""
-                if node.level:
-                    prefix = package.split(".")
-                    if node.level > len(prefix):
-                        raise ResearchError("ANNEX_RUNTIME_RELATIVE_IMPORT")
-                    base = ".".join(prefix[:len(prefix)-node.level+1] + ([base] if base else []))
-                if base:
-                    todo.append(base)
-                    todo.extend(base+"."+a.name for a in node.names if a.name != "*")
+        try:
+            todo.extend(local_imports(_code(path), package))
+        except ValueError as exc:
+            raise ResearchError(str(exc)) from None
     if not set(SEEDS) <= set(found) or len(found) > 128:
         raise ResearchError("ANNEX_RUNTIME_CLOSURE")
     result = {p.relative_to(root).as_posix(): _code(p) for p in found.values()}
