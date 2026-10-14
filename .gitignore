@@ -15,3 +15,5 @@ fix_action.py
 # 자동 생성 로그 (매일 갱신)
 logs/
 chronos.local.json
+node_modules/
+web/.vite/

@@ -18,6 +18,14 @@
 - py_compile 검증: `D:/chronos-fleet/venv/Scripts/python.exe -X utf8 -m py_compile <file>`
 - 매일 자동 수집: Windows 작업 스케줄러 `ChronosFleet_Collect` (09:00 + 15:00 KST + AtLogOn + StartWhenAvailable)
 
+## 2026-10-14 PC·모바일 브리핑 UI
+
+- 현재 UI/검증/운영 전환: `docs/PLATFORM_BRIEFING_UI.md`, 소스 `web/`, 배포 파일 `web/dist/`.
+- 본인 인증 `/app/` + 공통 API. 반응형 5화면, 구조화 기록/원래 입력 receipt 확인, 저장 참고 성과/계좌 인증 대기 분리.
+- Node 개발 의존성은 별도이며 기존 Python venv를 바꾸지 않는다. 운영 실행에는 정적 dist를 쓴다.
+- snapshot/개인 원장을 브라우저에 캐시하지 않는다. 미확인 요청 1개만 현재 탭 sessionStorage에 보관한다.
+- 삼성 실기기/HTTPS/무인 실행/승인 v12/복구·이전은 후속. 공용 DB v11·구 앱/예약·권한은 보존한다.
+
 ## 2026-10-14 공통 조회·기록 API
 
 - 구현/접속/중복·충돌/partial·운영 전환: `docs/PLATFORM_API.md`.

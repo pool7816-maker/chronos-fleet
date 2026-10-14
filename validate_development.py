@@ -23,7 +23,8 @@ import uuid
 
 ROOT = Path(__file__).resolve().parent
 CONTRACT = "chronos.development_validation.v1"
-SOURCE_TEXT = {".py", ".md", ".toml", ".txt", ".ini", ".json", ".yml", ".yaml", ".ps1", ".cmd", ".bat"}
+SOURCE_TEXT = {".py", ".md", ".toml", ".txt", ".ini", ".json", ".yml", ".yaml", ".ps1", ".cmd", ".bat",
+               ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".css", ".html", ".svg", ".webmanifest"}
 
 
 def digest(value) -> str:

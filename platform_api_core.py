@@ -122,6 +122,10 @@ def read_briefing():
                 "truncated": len(rows)>100}, "decisions": decisions,
             "external_network_used": False, "automatic_orders": False,
             "atomic_database_snapshot": True})
+        from platform_ui_data import briefing_view, form_options, record_writer_available
+        result["capability"]["writer_available"] = record_writer_available()
+        result["view"] = briefing_view(result)
+        result["options"] = form_options()
         result["read_evidence_sha256"] = digest(scope.queries)
         canonical(result)  # reject non-JSON/NaN before claiming a successful snapshot
     return result  # capture exit also detects exceptions swallowed by old consumers
@@ -134,7 +138,8 @@ def _receipt(con, principal, request_id):
         return None
     response = json.loads(row[2])
     if (digest(response) != row[3] or response.get("request_id") != request_id
-            or response.get("operation") != row[0] or response.get("request_sha256") != row[1]):
+            or response.get("operation") != row[0] or response.get("request_sha256") != row[1]
+            or ("request" in response and digest(response["request"]) != row[1])):
         raise APIError("RECEIPT_INTEGRITY", "저장 확인서 검증에 실패했습니다.", 503)
     return row[0], row[1], response
 
@@ -257,6 +262,7 @@ def record(principal, envelope, *, writes_enabled=False):
             facts, changed_day, prices = {"TRADE":_trade,"CASH":_cash,"DECISION":_decision}[operation](con,envelope["body"])
             receipt = {"contract":"chronos.platform.record.v1", "request_id":request_id,
                 "operation":operation,"request_sha256":request_hash,
+                "request":envelope,
                 "recorded_at":datetime.now(timezone.utc).isoformat(),"saved":True,
                 "record_state_after":record_state(con),"facts":facts,
                 "derived_state_at_commit":"NOT_REQUIRED" if operation=="DECISION" else "PENDING_REFRESH"}

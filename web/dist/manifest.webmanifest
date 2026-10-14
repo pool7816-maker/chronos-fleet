@@ -1,0 +1,25 @@
+{
+  "id": "/app/",
+  "name": "크로노스 브리핑",
+  "short_name": "크로노스",
+  "lang": "ko",
+  "start_url": "/app/",
+  "scope": "/app/",
+  "display": "standalone",
+  "background_color": "#f5f7f8",
+  "theme_color": "#294e55",
+  "icons": [
+    {
+      "src": "/app/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/app/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

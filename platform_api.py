@@ -30,12 +30,13 @@ class AccessPolicy:
             raise ValueError("본인 로그인과 정확한 HTTPS origin을 명시하세요.")
 
 
-def create_app(access=None, *, writes_enabled=False):
+def create_app(access=None, *, writes_enabled=False, web_directory=None):
     from starlette.applications import Starlette
     from starlette.concurrency import run_in_threadpool
     from starlette.requests import Request
     from starlette.responses import JSONResponse
     from starlette.routing import Route
+    from starlette.responses import FileResponse
     import platform_api_core as core
 
     def response(value, status=200):
@@ -73,6 +74,25 @@ def create_app(access=None, *, writes_enabled=False):
     async def receipt(request):
         return response(await run_in_threadpool(core.get_receipt,access.owner_login,request.path_params["request_id"]))
 
+    async def performance(request):
+        from platform_ui_data import read_performance
+        query=dict(request.query_params)
+        if len(request.query_params.multi_items())!=len(query):
+            raise APIError("INVALID_PERIOD","중복 기간 선택을 확인하세요.",422)
+        return response(await run_in_threadpool(read_performance,query))
+
+    async def web_file(request):
+        from pathlib import Path
+        directory=Path(web_directory) if web_directory is not None else Path(__file__).resolve().parent/"web"/"dist"
+        name=request.path_params.get("file_path") or "index.html"
+        root=directory.resolve()
+        path=(root/name).resolve()
+        if not path.is_relative_to(root) or not path.is_file() or path.suffix not in (".html",".js",".css",".svg",".png",".webmanifest"):
+            raise APIError("WEB_NOT_FOUND","화면 파일을 준비하거나 앱 주소를 확인하세요.",404)
+        media={".webmanifest":"application/manifest+json",".js":"text/javascript",".css":"text/css",
+               ".svg":"image/svg+xml",".html":"text/html",".png":"image/png"}
+        return FileResponse(path,media_type=media[path.suffix])
+
     async def save(request):
         try:
             async with asyncio.timeout(10):
@@ -105,8 +125,10 @@ def create_app(access=None, *, writes_enabled=False):
 
     app = Starlette(debug=False,routes=[Route("/api/v1/health",health,methods=["GET"]),
         Route("/api/v1/briefing",briefing,methods=["GET"]),
+        Route("/api/v1/performance",performance,methods=["GET"]),
         Route("/api/v1/receipts/{request_id}",receipt,methods=["GET"]),
-        Route("/api/v1/records",save,methods=["POST"])],
+        Route("/api/v1/records",save,methods=["POST"]),
+        Route("/app/",web_file,methods=["GET"]),Route("/app/{file_path:path}",web_file,methods=["GET"])],
         exception_handlers={APIError:known_error,Exception:unexpected_error})
 
     async def guarded(scope,receive,send):
@@ -128,7 +150,10 @@ def create_app(access=None, *, writes_enabled=False):
                     started = True
                     headers = [(k,v) for k,v in message.get("headers",[]) if k.lower() not in
                         {name.lower().encode() for name in SECURITY_HEADERS}]
-                    message = {**message,"headers":headers+[(k.lower().encode(),v.encode()) for k,v in SECURITY_HEADERS.items()]}
+                    selected=dict(SECURITY_HEADERS)
+                    if scope.get("path","").startswith("/app/"):
+                        selected["Content-Security-Policy"]="default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; manifest-src 'self'; worker-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+                    message = {**message,"headers":headers+[(k.lower().encode(),v.encode()) for k,v in selected.items()]}
                 await send(message)
             await app(scope,receive,secure_send)
         except APIError as exc:

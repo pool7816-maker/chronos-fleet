@@ -85,6 +85,23 @@ def test_git_checkout_line_endings_do_not_trigger_retesting(workspace):
     assert not validation.check_receipt(receipt, workspace)["valid_full_receipt"]
 
 
+@pytest.mark.parametrize("name",["component.tsx","client.mjs","worker.js","style.css","manifest.webmanifest"])
+def test_web_checkout_line_endings_reuse_receipt_but_content_change_does_not(workspace,name):
+    (workspace/name).write_bytes(b"source\n")
+    _,receipt=validation.run_validation(workspace,"full")
+    (workspace/name).write_bytes(b"source\r\n")
+    assert validation.check_receipt(receipt,workspace)["valid_full_receipt"]
+    (workspace/name).write_bytes(b"changed\r\n")
+    assert not validation.check_receipt(receipt,workspace)["valid_full_receipt"]
+
+
+def test_binary_assets_remain_byte_exact(workspace):
+    (workspace/'icon.png').write_bytes(b"\x89PNG\r\n")
+    _,receipt=validation.run_validation(workspace,"full")
+    (workspace/'icon.png').write_bytes(b"\x89PNG\n")
+    assert not validation.check_receipt(receipt,workspace)["valid_full_receipt"]
+
+
 def test_personal_pytest_selection_does_not_narrow_child_run(tmp_path, monkeypatch):
     monkeypatch.setenv("PYTEST_ADDOPTS", "--lf --last-failed-no-failures=none")
     def fake_run(command, **kwargs):
