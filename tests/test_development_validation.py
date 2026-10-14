@@ -15,7 +15,7 @@ def workspace(tmp_path, monkeypatch):
     root = tmp_path / "workspace"
     root.mkdir()
     subprocess.run(["git", "init", "-q", str(root)], check=True, capture_output=True)
-    (root / ".gitignore").write_text("logs/\nchronos.local.json\n", encoding="utf-8")
+    (root / ".gitignore").write_text("logs/\nchronos.local.json\nchronos.server.local.json\n", encoding="utf-8")
     (root / "sample.py").write_text("VALUE=1\n", encoding="utf-8")
     (root / "tests").mkdir()
     (root / "tests/test_sample.py").write_text("def test_sample(): assert True\n", encoding="utf-8")
@@ -45,6 +45,16 @@ def test_source_edit_during_validation_invalidates_success(workspace, monkeypatc
     monkeypatch.setattr(validation, "_run_pytest", changed)
     value, receipt = validation.run_validation(workspace, "full")
     assert value["passed"] is False and value["changed_files"] == ["sample.py"]
+    assert not validation.check_receipt(receipt, workspace)["valid_full_receipt"]
+
+
+def test_private_server_settings_bind_hash_without_disclosing_login(workspace):
+    private = workspace / "chronos.server.local.json"
+    private.write_text('{"owner_login":"private@example.com"}', encoding="utf-8")
+    _, receipt = validation.run_validation(workspace, "full")
+    assert validation.check_receipt(receipt, workspace)["valid_full_receipt"]
+    assert 'private@example.com' not in receipt.read_text(encoding="utf-8")
+    private.write_text('{"owner_login":"changed@example.com"}', encoding="utf-8")
     assert not validation.check_receipt(receipt, workspace)["valid_full_receipt"]
 
 

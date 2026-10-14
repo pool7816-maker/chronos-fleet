@@ -18,6 +18,19 @@
 - py_compile 검증: `D:/chronos-fleet/venv/Scripts/python.exe -X utf8 -m py_compile <file>`
 - 매일 자동 수집: Windows 작업 스케줄러 `ChronosFleet_Collect` (09:00 + 15:00 KST + AtLogOn + StartWhenAvailable)
 
+## 2026-10-14 개인 서버 조회 시범 운영
+
+- 현재 설치/실제 전환 계약: `docs/PLATFORM_SERVER_OPERATIONS.md`.
+- 공식 서명/해시 확인 Tailscale, 본인 PC/삼성 로그인·Serve 활성화, private HTTPS → localhost 읽기 API.
+- `server_runtime.py`는 기본 읽기 preflight, 명시 serve의 쓰기 OFF/프로세스 RO. 개인 server config는 Git 제외.
+- `setup_server_pilot.ps1`은 명시 등록의 Interactive/Limited 시범 작업이다. 무인 운영/로그아웃 인증과 구분한다.
+- `server_backup.py`: RO snapshot/SQLite backup/전체 typed table hash·schema/무결성 확인, 새 파일만 복원.
+  자동 삭제/구 DB 교체/이관/수집은 없다. Drive 마운트 복사와 실제 cloud ACK를 구분한다.
+- 실제 v11 사본 복원과 사본 optional v12의 원본 53테이블·1~11 보존/receipt 0을 검증했다.
+  운영 v11/DB 경로/본체 예약은 유지한다. SSD 전환·writer/무인 실행·외부 RPO는 구체 후속 승인 범위다.
+- 구현 검증은 source receipt, 실제 pilot/삼성 확인/예약 상태는 개인 운영 receipt를 따른다.
+- 이전 UI `08d4b19`의 GitHub·Drive 승인 동기화는 완료됐다.
+
 ## 2026-10-14 PC·모바일 브리핑 UI
 
 - 현재 UI/검증/운영 전환: `docs/PLATFORM_BRIEFING_UI.md`, 소스 `web/`, 배포 파일 `web/dist/`.

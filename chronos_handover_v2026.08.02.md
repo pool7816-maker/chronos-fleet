@@ -1,5 +1,20 @@
 # 크로노스 — 새 창용 전체 시스템 인수인계
 
+### 개인 서버 조회 시범 운영 (2026-10-14)
+
+`codex/operating-foundation`: 공식 MSI 서명/해시를 확인한 Tailscale 설치, 사용자의 본인 PC/삼성 로그인·
+Serve 활성화와 private HTTPS → localhost의 조회 전용 API를 진행했다. 쓰기/이관/원장 전환은 후속이다.
+`server_runtime.py`/Git 제외 개인 config의 읽기 preflight·쓰기 OFF, 명시 등록의 로그인용 pilot 작업,
+`server_backup.py`의 pinned RO snapshot·전 테이블/구조/hash 검증·새 파일 복원/마운트 mirror를 구현했다.
+상세 `docs/PLATFORM_SERVER_OPERATIONS.md`. 실제 실행/예약/폰 확인은 개인 운영 receipt를 따른다.
+실제 운영 v11의 사본에서만 복원/optional v12를 연습해 기존 53테이블·이관 1~11 보존/receipt 0을 확인했다.
+운영 DB/경로/기존 예약은 보존한다. VPN unattended와 API/수집/Drive 전체 무인 운영을 구분한다.
+Drive 폴더 복사 성공은 cloud ACK가 아니며 5분 손실/1시간 전체 복구 목표는 아직 미인증이다.
+다음 승인 대상은 구 기록자 중지·새 최신 백업/SSD 복원·설정/Advisor 읽기 경로·선택 v12·동시 legacy 기록
+통제·최소 권한 무인 실행/외부 전달·실기기/복구 리허설 후 운영 기록 활성화다. 새 주문/세대/shadow는 제외한다.
+이전 `08d4b19` UI GitHub·Drive 승인 동기화는 완료됐으며 이번 시작 검사는 MATCH였다.
+이번 신규 도구의 원격 반영은 별도 승인 범위다. 아래 과거 배포 대기는 당시 기록으로 구분한다.
+
 ### PC·모바일 공통 브리핑 (2026-10-14)
 
 `codex/briefing-ui`: React/TypeScript의 5화면과 본인 인증 정적 제공을 공통 API에 연결했다.

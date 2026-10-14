@@ -1,0 +1,88 @@
+"""Private read-only pilot runner. No registration, migration or app-load writes.
+
+Financial writer cutover is a separate reviewed step. CLI defaults to preflight.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+from pathlib import Path
+import socket
+from urllib.parse import urlsplit
+
+ROOT = Path(__file__).resolve().parent
+FIELDS = {"schema_version", "owner_login", "origin", "port", "db_path", "writes_enabled"}
+
+
+def validate(value):
+    if not isinstance(value, dict) or set(value) != FIELDS or type(value["schema_version"]) is not int or value["schema_version"] != 1:
+        raise ValueError("Unsupported server configuration")
+    if value["writes_enabled"] is not False:
+        raise ValueError("Pilot must be read-only; writer cutover is not approved here")
+    if type(value["port"]) is not int or not 1024 <= value["port"] <= 65535:
+        raise ValueError("Invalid localhost port")
+    if not isinstance(value["db_path"], str) or not Path(value["db_path"]).is_absolute():
+        raise ValueError("Explicit absolute database path required")
+    if not isinstance(value["owner_login"], str) or not isinstance(value["origin"], str):
+        raise ValueError("Owner login and HTTPS origin required")
+    from platform_api import AccessPolicy
+    AccessPolicy(value["owner_login"], value["origin"])
+    url = urlsplit(value["origin"])
+    if not url.hostname.endswith(".ts.net") or url.netloc != url.hostname:
+        raise ValueError("Exact lower-case Tailscale HTTPS origin required")
+    return dict(value)
+
+
+def load(path=None):
+    path = path or ROOT / "chronos.server.local.json"
+    return validate(json.loads(Path(path).read_text(encoding="utf-8")))
+
+
+def preflight(value):
+    value = validate(value)
+    from database import require_database_target
+    from schema_migrations import inspect_schema
+    from server_backup import readonly
+    target = require_database_target()
+    if Path(target.path).resolve() != Path(value["db_path"]).resolve():
+        raise ValueError("Runtime engine database differs from reviewed server path")
+    with readonly(target.path) as con:
+        schema = inspect_schema(con)
+        integrity = con.execute("PRAGMA quick_check").fetchall() == [("ok",)]
+    if not schema.compatible or not integrity:
+        raise ValueError("Database schema/integrity preflight failed")
+    return {"ready_for_readonly_pilot": True, "host": socket.gethostname(),
+            "db_path": target.path, "schema_version": schema.current_version,
+            "optional_pending_versions": list(schema.pending_versions),
+            "bind": "127.0.0.1", "port": value["port"], "workers": 1,
+            "writes_enabled": False, "unattended_certified": False,
+            "phone_certified": False, "rpo_certified": False}
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--config", type=Path)
+    parser.add_argument("--serve", action="store_true")
+    args = parser.parse_args(argv)
+    try:
+        value = load(args.config)
+        evidence = preflight(value)
+        if not args.serve:
+            print(json.dumps(evidence, ensure_ascii=False, indent=2))
+            return 0
+        # Process-only safeguard; neither OS env nor host configuration is changed.
+        os.environ["CHRONOS_FORCE_READ_ONLY"] = "1"
+        import uvicorn
+        from platform_api import AccessPolicy, create_app
+        uvicorn.run(create_app(AccessPolicy(value["owner_login"], value["origin"]), writes_enabled=False),
+                    host="127.0.0.1", port=value["port"], workers=1,
+                    proxy_headers=False, access_log=False)
+        return 0
+    except (OSError, ValueError, RuntimeError) as exc:
+        print(json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False))
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -57,12 +57,15 @@ def workspace_snapshot(root: Path) -> dict:
         # an unchanged validated tree on commit.
     # Ignored installation settings can change runtime authority without a Git
     # change. Bind their bytes without copying their contents into a receipt.
-    private = root / "chronos.local.json"
-    if private.is_symlink() or (private.exists() and root not in private.resolve().parents):
-        raise RuntimeError("Linked installation configuration")
-    settings_hash = hashlib.sha256(private.read_bytes()).hexdigest() if private.exists() else None
+    private_hashes = {}
+    for name in ("chronos.local.json", "chronos.server.local.json"):
+        private = root / name
+        if private.is_symlink() or (private.exists() and root not in private.resolve().parents):
+            raise RuntimeError("Linked installation configuration")
+        private_hashes[name] = hashlib.sha256(private.read_bytes()).hexdigest() if private.exists() else None
     body = {"files": files, "source_text_normalization": "CRLF_TO_LF",
-            "installation_settings_sha256": settings_hash}
+            "installation_settings_sha256": private_hashes["chronos.local.json"],
+            "server_settings_sha256": private_hashes["chronos.server.local.json"]}
     return {**body, "sha256": digest(body)}
 
 
