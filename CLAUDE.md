@@ -18,6 +18,15 @@
 - py_compile 검증: `D:/chronos-fleet/venv/Scripts/python.exe -X utf8 -m py_compile <file>`
 - 매일 자동 수집: Windows 작업 스케줄러 `ChronosFleet_Collect` (09:00 + 15:00 KST + AtLogOn + StartWhenAvailable)
 
+## 2026-10-14 공통 조회·기록 API
+
+- 구현/접속/중복·충돌/partial·운영 전환: `docs/PLATFORM_API.md`.
+- `platform_api_core.py`: 기존 파일 RO 단일 snapshot, 지정 기록자 transaction의 사실+receipt 원자 commit.
+- `platform_api.py`: localhost 본인 proxy identity/정확한 Origin/JSON/확인 헤더, writes 기본 OFF. import/factory I/O 없음.
+- 공용 DB v11 유지. 새 optional migration 12는 승인 전 미적용이며 조회 호환·기록 차단을 유지한다.
+- 구 UI의 현금/판단 쓰기 계약은 유지하고 신뢰된 서버 기록자의 transaction 합류 함수를 공유한다.
+- 신규 기록 뒤 구 DB 덮어쓰기/schema 낮추기 금지. PC/삼성 Android UI·서비스/복구/이전·원격 MCP는 후속.
+
 ## 2026-10-13 플랫폼 기반 정비
 
 - 구현/후속 경계: `docs/PLATFORM_FOUNDATION.md`. 삼성 Android, 기록 손실 5분/복구 1시간 목표.

@@ -96,7 +96,7 @@ def test_v8_keeps_runtime_and_unbound_journal_until_explicit_v9(tmp_path, monkey
     apply_migrations(backup=False, migrations=MIGRATIONS[:8])
     before = path.read_bytes()
     status = inspect_schema()
-    assert status.compatible and status.pending_versions == (9, 10, 11)
+    assert status.compatible and status.pending_versions == (9, 10, 11, 12)
     with pytest.raises(journal.JournalUnavailable, match="9"):
         record()
     assert before == path.read_bytes()

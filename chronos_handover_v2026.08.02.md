@@ -1,5 +1,20 @@
 # 크로노스 — 새 창용 전체 시스템 인수인계
 
+### 공통 조회·기록 API (2026-10-14)
+
+`codex/platform-api`: 한 읽기 transaction의 브리핑/원장/현금/보유/정책/계획, 명시 거래·현금·판단
+기록과 불변 저장 receipt의 원자성을 구현했다. 같은 요청 ID 재전송·다른 화면의 stale 충돌·저장 후
+파생 partial을 구분한다. 기존 현금/판단 함수를 transaction에 합류하도록 분리하며 UI 계약은 유지한다.
+상세 `docs/PLATFORM_API.md`. API는 본인/localhost proxy/origin 확인과 쓰기 기본 OFF다.
+공용 DB는 migration v11 그대로이며 새 선택 v12는 코드만 준비했다. 앱에서 이관/DDL/새 DB 생성은 없다.
+실제 운영 DB의 같은 읽기 transaction을 확인했고 API listener/운영 기록/예약/설정 변경은 하지 않았다.
+새 UI·개인 접속/무인 실행·복구/이전·원격 MCP는 다음 범위다. 자동 주문/새 generation 활성화는 아니다.
+최종 검증은 해당 source 전체 compile/비 live_api receipt를 따른다. 이번 신규 API의 원격 반영은 별도 승인 대상이다.
+
+이전 `d038e71` 명칭/기간과 `44da5e9` 기반 정비는 사용자 승인으로 GitHub·Drive 동기화를 완료했다.
+이번 시작 검사에서 로컬 master/실제 GitHub/Drive 미러가 44da5e9 기준 MATCH였다.
+아래 이전 묶음의 미실행 문구는 당시 커밋 전 기록이며 다시 승인 대기로 잡지 않는다.
+
 ### 플랫폼 기반 정비 (2026-10-13)
 
 사용자 개발 착수 승인과 삼성 Android·기록 손실 5분/복구 1시간 목표를 반영했다.

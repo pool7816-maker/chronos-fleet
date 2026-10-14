@@ -283,17 +283,9 @@ if is_tab1:
     # 직접 입력 옵션 추가
     TICKER_OPTIONS = ALL_TICKERS + ["✏️ 직접 입력"]
 
-    TRADE_TYPE_OPTIONS = [
-        "선택 (필수)",
-        "신규투자 — 입금한 돈 운용 (INVEST)",
-        "비중조절 — 기존 자산 간 이동 (REBAL)",
-        "종목교체 — 역할 동일 종목 변경 (REPLACE)",
-    ]
-    TRADE_TYPE_MAP = {
-        "신규투자 — 입금한 돈 운용 (INVEST)": "INVEST",
-        "비중조절 — 기존 자산 간 이동 (REBAL)": "REBAL",
-        "종목교체 — 역할 동일 종목 변경 (REPLACE)": "REPLACE",
-    }
+    from record_taxonomy import TRADE_TYPES
+    TRADE_TYPE_OPTIONS = ["선택 (필수)", *TRADE_TYPES.values()]
+    TRADE_TYPE_MAP = {label: code for code, label in TRADE_TYPES.items()}
     trade_type = st.selectbox("매매 유형 (필수)", TRADE_TYPE_OPTIONS)
 
     # 신규투자 선택 시만 즉시 표시 (form 밖이므로 선택 즉시 반응)

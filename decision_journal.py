@@ -1,8 +1,9 @@
 """User-confirmed, append-only research journal. Import performs no I/O.
 
 Writes never touch trades, action logs, strategy, cash or execution plans.
-Caller-supplied connections are only used by read functions; writes acquire their
-own designated-writer transaction and recheck stale UI selections inside it.
+Public UI writes acquire their own designated-writer transaction. The trusted
+server recorder may join that same boundary through record_decision_in_transaction;
+all stale selections are rechecked inside the owning write transaction.
 """
 from __future__ import annotations
 
@@ -166,6 +167,20 @@ def _event(con, event_id):
 def record_decision(*, decision_date, intention, timing, topic, ticker="", thesis="",
                     condition="", invalidation="", alternative="", source_ref="",
                     source_excerpt="", correction_of=None, capture_evidence=False, evidence_request=None):
+    with _write_session() as con:
+        return record_decision_in_transaction(con, decision_date=decision_date, intention=intention,
+            timing=timing, topic=topic, ticker=ticker, thesis=thesis, condition=condition,
+            invalidation=invalidation, alternative=alternative, source_ref=source_ref,
+            source_excerpt=source_excerpt, correction_of=correction_of,
+            capture_evidence=capture_evidence, evidence_request=evidence_request)
+
+
+def record_decision_in_transaction(con, *, decision_date, intention, timing, topic, ticker="", thesis="",
+                    condition="", invalidation="", alternative="", source_ref="",
+                    source_excerpt="", correction_of=None, capture_evidence=False, evidence_request=None):
+    """Trusted recorder only; caller owns BEGIN IMMEDIATE, commit and rollback."""
+    if not con.in_transaction:
+        raise JournalUnavailable("판단 저장 transaction이 필요합니다.")
     from database import load_latest_strategy_policy_snapshot
     now = _clock()
     decision_date = _date(decision_date, now.date())
@@ -197,42 +212,41 @@ def record_decision(*, decision_date, intention, timing, topic, ticker="", thesi
                "knowledge_timing": "RECORDED_NOW_NOT_CERTIFIED_PRE_TRADE" if timing == "CONTEMPORANEOUS"
                                     else "RETROSPECTIVE_NOT_PRIOR_KNOWLEDGE",
                "execution_authority": False}
-    with _write_session() as con:
-        _require(con)
-        recording_clock = _clock()
-        if timing == "CONTEMPORANEOUS" and decision_date != recording_clock.date().isoformat():
-            raise StaleSelection("날짜가 바뀌었습니다. 새 판단일을 확인하세요.")
-        payload["recorded_at"] = recording_clock.isoformat()
-        if correction_of is not None:
-            _event(con, correction_of)
-        payload["trade_revision_at_recording"] = _revision(con)
-        root = Path(__file__).resolve().parent
-        references = ("config.py", "docs/INVESTMENT_METHODOLOGY_ADAPTIVE_GROWTH_V2.md",
-                      "docs/METHODOLOGY_DIGEST.md", "docs/THRESHOLDS.md")
-        policy = load_latest_strategy_policy_snapshot(connection=con)
-        payload["context_at_recording"] = {
-            "reference_hashes": {name: hashlib.sha256((root / name).read_bytes()).hexdigest() for name in references},
-            "stored_policy": {key: policy.get(key) for key in ("policy_version", "as_of_date", "market_state")} if policy else None,
-            "stored_policy_sha256": digest(policy) if policy else None,
-            "authority": "SAVED_POLICY_AND_CODE_AT_RECORDING_NOT_CERTIFIED_DECISION_TIME_CONTEXT",
-            "decision_packet_bound": False, "canonical_plan_bound": False}
-        evidence = None
-        if capture_evidence:
-            from decision_evidence import capability as evidence_capability, capture, insert as insert_evidence
-            if not evidence_capability(con):
-                raise JournalUnavailable("판단 근거 보관은 별도 승인 DB 버전 9 이관이 필요합니다.")
-            evidence = capture(con, event_id=payload["event_id"], question=payload["thesis"],
-                               request=evidence_request, captured_at=payload["recorded_at"])
-            payload["context_at_recording"].update(
-                authority="RECORDING_TIME_SNAPSHOT_NOT_CERTIFIED_PRE_TRADE",
-                decision_packet_bound=True, canonical_plan_bound=evidence["plan_id"] is not None,
-                evidence={key: evidence[key] for key in ("sha256", "packet_id", "plan_id")})
-        if timing == "CONTEMPORANEOUS" and _clock().date().isoformat() != decision_date:
-            raise StaleSelection("근거 계산 중 날짜가 바뀌었습니다. 새 판단일을 확인하세요.")
-        _insert(con, "decision_event", {k: payload[k] for k in
-                ("event_id", "decision_date", "recorded_at", "ticker", "intention", "timing", "topic")}, payload)
-        if evidence is not None:
-            insert_evidence(con, evidence)
+    _require(con)
+    recording_clock = _clock()
+    if timing == "CONTEMPORANEOUS" and decision_date != recording_clock.date().isoformat():
+        raise StaleSelection("날짜가 바뀌었습니다. 새 판단일을 확인하세요.")
+    payload["recorded_at"] = recording_clock.isoformat()
+    if correction_of is not None:
+        _event(con, correction_of)
+    payload["trade_revision_at_recording"] = _revision(con)
+    root = Path(__file__).resolve().parent
+    references = ("config.py", "docs/INVESTMENT_METHODOLOGY_ADAPTIVE_GROWTH_V2.md",
+                  "docs/METHODOLOGY_DIGEST.md", "docs/THRESHOLDS.md")
+    policy = load_latest_strategy_policy_snapshot(connection=con)
+    payload["context_at_recording"] = {
+        "reference_hashes": {name: hashlib.sha256((root / name).read_bytes()).hexdigest() for name in references},
+        "stored_policy": {key: policy.get(key) for key in ("policy_version", "as_of_date", "market_state")} if policy else None,
+        "stored_policy_sha256": digest(policy) if policy else None,
+        "authority": "SAVED_POLICY_AND_CODE_AT_RECORDING_NOT_CERTIFIED_DECISION_TIME_CONTEXT",
+        "decision_packet_bound": False, "canonical_plan_bound": False}
+    evidence = None
+    if capture_evidence:
+        from decision_evidence import capability as evidence_capability, capture, insert as insert_evidence
+        if not evidence_capability(con):
+            raise JournalUnavailable("판단 근거 보관은 별도 승인 DB 버전 9 이관이 필요합니다.")
+        evidence = capture(con, event_id=payload["event_id"], question=payload["thesis"],
+                           request=evidence_request, captured_at=payload["recorded_at"])
+        payload["context_at_recording"].update(
+            authority="RECORDING_TIME_SNAPSHOT_NOT_CERTIFIED_PRE_TRADE",
+            decision_packet_bound=True, canonical_plan_bound=evidence["plan_id"] is not None,
+            evidence={key: evidence[key] for key in ("sha256", "packet_id", "plan_id")})
+    if timing == "CONTEMPORANEOUS" and _clock().date().isoformat() != decision_date:
+        raise StaleSelection("근거 계산 중 날짜가 바뀌었습니다. 새 판단일을 확인하세요.")
+    _insert(con, "decision_event", {k: payload[k] for k in
+            ("event_id", "decision_date", "recorded_at", "ticker", "intention", "timing", "topic")}, payload)
+    if evidence is not None:
+        insert_evidence(con, evidence)
     return payload["event_id"]
 
 

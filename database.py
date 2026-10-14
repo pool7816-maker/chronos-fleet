@@ -955,6 +955,50 @@ def save_strategy_cash_reconciliation(
     원본 CASH·수동 묶음 커밋 뒤 별도 트랜잭션에서 기존 시장가로 비중만 다시 계산하고
     revision을 전진시킨다. 재가중 실패는 원본 현금을 되돌리지 않고 결과에 구조화한다.
     """
+    with db_session(write=True) as con:
+        result, revision_before, revision_after = save_strategy_cash_reconciliation_in_transaction(
+            con, as_of_date, cash_usd=cash_usd, cash_krw=cash_krw,
+            settled_cash_available_usd=settled_cash_available_usd, memo=memo,
+            adjustment_type=adjustment_type, confirmation_source=confirmation_source)
+    committed_cash_usd = result["ledger_after_usd"]
+
+    try:
+        with db_session(write=True) as con:
+            reweight = _reweight_latest_snapshot_for_cash(
+                con,
+                as_of_date=str(as_of_date),
+                cash_usd=committed_cash_usd,
+                cash_krw=float(cash_krw),
+                revision_before=revision_before,
+                expected_revision_after=revision_after,
+            )
+    except Exception as exc:
+        try:
+            mark_portfolio_snapshot_dirty()
+        except Exception:
+            pass
+        result["portfolio_reweighted"] = False
+        result["portfolio_refresh_reason"] = "CASH_DENOMINATOR_REWEIGHT_FAILED"
+        result["portfolio_refresh_error"] = str(exc)
+    else:
+        result["portfolio_reweighted"] = bool(reweight["updated"])
+        result["portfolio_refresh_reason"] = reweight["reason"]
+    return result
+
+
+def save_strategy_cash_reconciliation_in_transaction(
+    con, as_of_date: str,
+    *,
+    cash_usd: float,
+    cash_krw: float,
+    settled_cash_available_usd: float,
+    memo: str = "",
+    adjustment_type: str = "RECONCILIATION",
+    confirmation_source: str | None = None,
+) -> tuple[dict, int, int]:
+    """Same ledger arithmetic; trusted caller owns the write transaction."""
+    if not con.in_transaction:
+        raise RuntimeError("cash reconciliation requires an owning transaction")
     from config import CASH_RECONCILIATION_POLICY
 
     as_of_date = validate_kst_iso_date(
@@ -999,102 +1043,80 @@ def save_strategy_cash_reconciliation(
         "portfolio_refresh_reason": None,
         "portfolio_refresh_error": None,
     }
-    with db_session(write=True) as con:
-        latest_date_row = con.execute("""
-            SELECT MAX(date) FROM manual_indicators
-            WHERE keyword IN (?, ?, ?) AND date <= ?
-        """, (*_STRATEGY_CASH_KEYS, kst_today().isoformat())).fetchone()
-        latest_date = str(latest_date_row[0]) if latest_date_row and latest_date_row[0] else None
-        if latest_date and str(as_of_date) < latest_date:
-            raise ValueError(
-                f"cash reconciliation date cannot precede latest bundle: {latest_date}")
-        balance_row = con.execute("""
-            SELECT SUM(CASE WHEN action='BUY' THEN quantity ELSE -quantity END)
-            FROM trades WHERE ticker='CASH' AND date <= ?
-        """, (as_of_date,)).fetchone()
-        ledger_before = float((balance_row or [0.0])[0] or 0.0)
-        revision_before = get_trade_revision(con)
-        result["ledger_before_usd"] = ledger_before
+    latest_date_row = con.execute("""
+        SELECT MAX(date) FROM manual_indicators
+        WHERE keyword IN (?, ?, ?) AND date <= ?
+    """, (*_STRATEGY_CASH_KEYS, kst_today().isoformat())).fetchone()
+    latest_date = str(latest_date_row[0]) if latest_date_row and latest_date_row[0] else None
+    if latest_date and str(as_of_date) < latest_date:
+        raise ValueError(
+            f"cash reconciliation date cannot precede latest bundle: {latest_date}")
+    balance_row = con.execute("""
+        SELECT SUM(CASE WHEN action='BUY' THEN quantity ELSE -quantity END)
+        FROM trades WHERE ticker='CASH' AND date <= ?
+    """, (as_of_date,)).fetchone()
+    ledger_before = float((balance_row or [0.0])[0] or 0.0)
+    revision_before = get_trade_revision(con)
+    result["ledger_before_usd"] = ledger_before
 
-        delta = round(float(values["BROKER_CASH_USD"]) - ledger_before, 8)
-        epsilon = float(CASH_RECONCILIATION_POLICY["ledger_adjustment_epsilon_usd"])
-        committed_cash_usd = ledger_before
-        if abs(delta) >= epsilon:
-            action = "BUY" if delta > 0 else "SELL"
-            group_id = uuid.uuid4().hex
-            direction = "+" if delta > 0 else "-"
-            prefix = (
-                "[잔고대사-외부입출금]"
-                if adjustment_type == "RECONCILIATION_EXTERNAL" else "[잔고대사]"
-            )
-            note = (
-                f"{prefix} 브로커 USD ${ledger_before:,.2f} → "
-                f"${float(values['BROKER_CASH_USD']):,.2f} "
-                f"({direction}${abs(delta):,.2f})"
-            )
-            if memo:
-                note += f" | {str(memo).strip()}"
-            cur = con.execute("""
-                INSERT INTO trades
-                    (date,ticker,action,quantity,price,amount_krw,memo,
-                     trade_group_id,leg_type)
-                VALUES (?, 'CASH', ?, ?, 1.0, NULL, ?, ?, ?)
-            """, (
-                str(as_of_date), action, abs(delta), note, group_id,
-                adjustment_type,
-            ))
-            result["ledger_adjustment_usd"] = delta
-            result["adjustment_trade_id"] = int(cur.lastrowid)
-            committed_cash_usd = round(ledger_before + delta, 8)
-
-        con.executemany("""
-            INSERT INTO manual_indicators(date, keyword, value, memo)
-            VALUES (?, ?, ?, ?)
-            ON CONFLICT(date, keyword) DO UPDATE SET
-                value=excluded.value, memo=excluded.memo,
-                created_at=datetime('now')
-        """, [
-            (str(as_of_date), key, float(values[key]), str(memo or ""))
-            for key in _STRATEGY_CASH_KEYS
-        ])
-        con.execute("""
-            INSERT INTO manual_indicators(date, keyword, value, memo)
-            VALUES (?, ?, ?, ?)
-            ON CONFLICT(date, keyword) DO UPDATE SET
-                value=excluded.value, memo=excluded.memo,
-                created_at=datetime('now')
+    delta = round(float(values["BROKER_CASH_USD"]) - ledger_before, 8)
+    epsilon = float(CASH_RECONCILIATION_POLICY["ledger_adjustment_epsilon_usd"])
+    committed_cash_usd = ledger_before
+    if abs(delta) >= epsilon:
+        action = "BUY" if delta > 0 else "SELL"
+        group_id = uuid.uuid4().hex
+        direction = "+" if delta > 0 else "-"
+        prefix = (
+            "[잔고대사-외부입출금]"
+            if adjustment_type == "RECONCILIATION_EXTERNAL" else "[잔고대사]"
+        )
+        note = (
+            f"{prefix} 브로커 USD ${ledger_before:,.2f} → "
+            f"${float(values['BROKER_CASH_USD']):,.2f} "
+            f"({direction}${abs(delta):,.2f})"
+        )
+        if memo:
+            note += f" | {str(memo).strip()}"
+        cur = con.execute("""
+            INSERT INTO trades
+                (date,ticker,action,quantity,price,amount_krw,memo,
+                 trade_group_id,leg_type)
+            VALUES (?, 'CASH', ?, ?, 1.0, NULL, ?, ?, ?)
         """, (
-            str(as_of_date), _STRATEGY_CASH_CONFIRMATION_KEY,
-            _STRATEGY_CASH_CONFIRMATION_CODES[confirmation_source],
-            str(memo or ""),
+            str(as_of_date), action, abs(delta), note, group_id,
+            adjustment_type,
         ))
+        result["ledger_adjustment_usd"] = delta
+        result["adjustment_trade_id"] = int(cur.lastrowid)
+        committed_cash_usd = round(ledger_before + delta, 8)
 
-        result["ledger_after_usd"] = committed_cash_usd
-        result["saved"] = True
-        revision_after = get_trade_revision(con)
+    con.executemany("""
+        INSERT INTO manual_indicators(date, keyword, value, memo)
+        VALUES (?, ?, ?, ?)
+        ON CONFLICT(date, keyword) DO UPDATE SET
+            value=excluded.value, memo=excluded.memo,
+            created_at=datetime('now')
+    """, [
+        (str(as_of_date), key, float(values[key]), str(memo or ""))
+        for key in _STRATEGY_CASH_KEYS
+    ])
+    con.execute("""
+        INSERT INTO manual_indicators(date, keyword, value, memo)
+        VALUES (?, ?, ?, ?)
+        ON CONFLICT(date, keyword) DO UPDATE SET
+            value=excluded.value, memo=excluded.memo,
+            created_at=datetime('now')
+    """, (
+        str(as_of_date), _STRATEGY_CASH_CONFIRMATION_KEY,
+        _STRATEGY_CASH_CONFIRMATION_CODES[confirmation_source],
+        str(memo or ""),
+    ))
 
-    try:
-        with db_session(write=True) as con:
-            reweight = _reweight_latest_snapshot_for_cash(
-                con,
-                as_of_date=str(as_of_date),
-                cash_usd=committed_cash_usd,
-                cash_krw=float(values["BROKER_CASH_KRW"]),
-                revision_before=revision_before,
-                expected_revision_after=revision_after,
-            )
-    except Exception as exc:
-        try:
-            mark_portfolio_snapshot_dirty()
-        except Exception:
-            pass
-        result["portfolio_reweighted"] = False
-        result["portfolio_refresh_reason"] = "CASH_DENOMINATOR_REWEIGHT_FAILED"
-        result["portfolio_refresh_error"] = str(exc)
-    else:
-        result["portfolio_reweighted"] = bool(reweight["updated"])
-        result["portfolio_refresh_reason"] = reweight["reason"]
-    return result
+    result["ledger_after_usd"] = committed_cash_usd
+    result["saved"] = True
+    revision_after = get_trade_revision(con)
+
+    return result, revision_before, revision_after
 
 
 def _reweight_latest_snapshot_for_cash(

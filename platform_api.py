@@ -1,0 +1,157 @@
+"""Private ASGI transport. Factory/import does not open DB, ports or network.
+
+Only a localhost Tailscale Serve proxy supplies the configured owner's identity.
+Financial writes additionally need exact Origin, JSON and a custom confirmation
+header. No CORS, cookies, external AI, collector or scheduler is installed here.
+"""
+from dataclasses import dataclass
+import asyncio
+import ipaddress
+import json
+from urllib.parse import urlsplit
+
+from platform_api_core import APIError
+
+SECURITY_HEADERS = {"Cache-Control":"no-store", "X-Content-Type-Options":"nosniff",
+    "Referrer-Policy":"no-referrer", "Content-Security-Policy":"default-src 'none'; frame-ancestors 'none'"}
+
+
+@dataclass(frozen=True)
+class AccessPolicy:
+    owner_login: str
+    public_origin: str
+
+    def __post_init__(self):
+        url = urlsplit(self.public_origin)
+        if (url.scheme != "https" or not url.hostname or url.username or url.password
+                or url.path or url.query or url.fragment or url.port not in (None,443)
+                or self.public_origin != "https://" + url.netloc or not self.owner_login
+                or self.owner_login != self.owner_login.strip() or len(self.owner_login)>254):
+            raise ValueError("본인 로그인과 정확한 HTTPS origin을 명시하세요.")
+
+
+def create_app(access=None, *, writes_enabled=False):
+    from starlette.applications import Starlette
+    from starlette.concurrency import run_in_threadpool
+    from starlette.requests import Request
+    from starlette.responses import JSONResponse
+    from starlette.routing import Route
+    import platform_api_core as core
+
+    def response(value, status=200):
+        return JSONResponse(value,status_code=status,headers=SECURITY_HEADERS)
+
+    def authorize(request, *, write=False):
+        if not isinstance(access, AccessPolicy):
+            raise APIError("ACCESS_NOT_CONFIGURED","본인 접속 설정이 필요합니다.",503)
+        try:
+            local = request.client is not None and ipaddress.ip_address(request.client.host).is_loopback
+        except ValueError:
+            local = False
+        def single(name):
+            values = request.headers.getlist(name)
+            return values[0] if len(values)==1 else None
+        if (not local or single("tailscale-user-login") != access.owner_login
+                or single("host") != urlsplit(access.public_origin).netloc):
+            raise APIError("UNAUTHORIZED","본인 접속 권한을 확인하세요.",401)
+        if write:
+            if writes_enabled is not True:
+                raise APIError("WRITES_DISABLED","운영 기록 API는 아직 활성화되지 않았습니다.",403)
+            if (single("origin") != access.public_origin
+                    or single("x-chronos-confirm") != "record"
+                    or single("content-type") != "application/json"):
+                raise APIError("WRITE_ORIGIN_REQUIRED","같은 앱에서 기록 내용을 확인한 요청이 필요합니다.",403)
+        return access.owner_login
+
+    async def health(request):
+        return response({"service":"chronos.platform.api.v1","writes_enabled":writes_enabled is True,
+            "database_verified":False})
+
+    async def briefing(request):
+        return response(await run_in_threadpool(core.read_briefing))
+
+    async def receipt(request):
+        return response(await run_in_threadpool(core.get_receipt,access.owner_login,request.path_params["request_id"]))
+
+    async def save(request):
+        try:
+            async with asyncio.timeout(10):
+                raw = bytearray()
+                async for chunk in request.stream():
+                    raw.extend(chunk)
+                    if len(raw)>65536:
+                        raise APIError("REQUEST_TOO_LARGE","기록 요청 크기를 줄이세요.",413)
+            def pairs(items):
+                result = {}
+                for key,value in items:
+                    if key in result:
+                        raise ValueError("duplicate JSON field")
+                    result[key]=value
+                return result
+            def constant(_):
+                raise ValueError("non-finite JSON number")
+            body = json.loads(raw.decode("utf-8"),object_pairs_hook=pairs,parse_constant=constant)
+        except TimeoutError:
+            raise APIError("REQUEST_TIMEOUT","입력 수신이 지연되었습니다. 같은 요청 ID로 확인하세요.",408)
+        except (ValueError,UnicodeError,RecursionError):
+            raise APIError("INVALID_JSON","기록 입력 형식을 확인하세요.",422)
+        return response(await run_in_threadpool(core.record,access.owner_login,body,writes_enabled=writes_enabled))
+
+    async def known_error(request, exc):
+        return response({"code":exc.code,"message":str(exc)},exc.status)
+
+    async def unexpected_error(request, exc):
+        return response({"code":"SERVICE_UNAVAILABLE","message":"저장 여부는 요청 ID로 확인하고 자료를 새로 조회하세요."},503)
+
+    app = Starlette(debug=False,routes=[Route("/api/v1/health",health,methods=["GET"]),
+        Route("/api/v1/briefing",briefing,methods=["GET"]),
+        Route("/api/v1/receipts/{request_id}",receipt,methods=["GET"]),
+        Route("/api/v1/records",save,methods=["POST"])],
+        exception_handlers={APIError:known_error,Exception:unexpected_error})
+
+    async def guarded(scope,receive,send):
+        if scope["type"] == "lifespan":
+            await app(scope,receive,send)
+            return
+        if scope["type"] != "http":
+            if scope["type"] == "websocket":
+                await send({"type":"websocket.close","code":1008})
+            return
+        request = Request(scope,receive)
+        started = False
+        try:
+            authorize(request,write=request.method not in ("GET","HEAD","OPTIONS"))
+            # All response paths, including router 404/405, prohibit private-data caching.
+            async def secure_send(message):
+                nonlocal started
+                if message["type"]=="http.response.start":
+                    started = True
+                    headers = [(k,v) for k,v in message.get("headers",[]) if k.lower() not in
+                        {name.lower().encode() for name in SECURITY_HEADERS}]
+                    message = {**message,"headers":headers+[(k.lower().encode(),v.encode()) for k,v in SECURITY_HEADERS.items()]}
+                await send(message)
+            await app(scope,receive,secure_send)
+        except APIError as exc:
+            await response({"code":exc.code,"message":str(exc)},exc.status)(scope,receive,send)
+        except Exception:
+            # Avoid paths, SQL, credentials and stack traces in browser errors.
+            if not started:
+                await response({"code":"SERVICE_UNAVAILABLE","message":"저장 여부는 요청 ID로 확인하고 자료를 새로 조회하세요."},503)(scope,receive,send)
+    return guarded
+
+
+def main(argv=None):
+    import argparse
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--owner-login",required=True)
+    parser.add_argument("--origin",required=True)
+    parser.add_argument("--enable-writes",action="store_true")
+    parser.add_argument("--port",type=int,default=8765)
+    args = parser.parse_args(argv)
+    import uvicorn
+    uvicorn.run(create_app(AccessPolicy(args.owner_login,args.origin),writes_enabled=args.enable_writes),
+        host="127.0.0.1",port=args.port,workers=1,proxy_headers=False,access_log=False)
+
+
+if __name__ == "__main__":
+    main()
