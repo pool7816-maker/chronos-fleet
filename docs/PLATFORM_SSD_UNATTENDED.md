@@ -66,8 +66,11 @@ cookie/token 복사·인증 보호 해제·기존 AI 프로젝트 인증 재사�
    이 Drive scope에서 7일로 제한되므로 테스트 상태의 인증을 장기 운영 인증으로 표시하지 않는다.
    OAuth의 publishing 상태는 크로노스의 전략/새 세대/주문 생산 활성화와 별개다. 권한 철회/만료는 계속 실패로 처리한다.
 
-도구는 기본 로컬 plan이다. 명시 prepare는 사전 보호한 **새 credential 파일**만 만들며 secret은 subprocess
-stdin으로만 전달한다. 별도 login은 일반 브라우저의 본인 동의 화면을 한 번 열고 private 로그/PID를 남긴다.
+도구는 기본 로컬 plan이다. 명시 prepare는 사전 보호한 **새 credential 파일**만 만든다. Drive의
+client_secret은 Sensitive/non-password 필드이므로 원래 값을 보호된 private 파일에만 저장한다.
+임의 obscure는 invalid_client를 일으킨다. 명령행·환경·도구 출력에는 secret을 넣지 않는다.
+Windows PowerShell 5.1 ACL 검사는 상위 PowerShell 버전의 모듈을 상속하지 않고 해당 자식의 Windows
+기본 모듈만 사용한다. 별도 login은 일반 브라우저의 본인 동의 화면을 한 번 열고 private 로그/PID를 남긴다.
 별도 finalize는 앱이 만든 폴더의 유일한 provider ID를 읽어 고정한다. 폴더 설정 변경 시
 `config_refresh_token=false`를 적용하여 불필요한 로그인 반복을 막는다. 기존 공용 token/원장을 바꾸지 않는다.
 앱 publishing 상태와 계정 선택은 사용자 확인 사항이며 로컬 JSON만으로 자동 인증하지 않는다.

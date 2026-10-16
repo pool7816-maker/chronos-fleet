@@ -42,7 +42,11 @@ def private_directory(directory):
     $ids=@($a.Access | ForEach-Object {$_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value});
     if(-not $a.AreAccessRulesProtected -or @($ids | Where-Object {$_ -notin @('S-1-5-18','S-1-5-32-544','S-1-5-19')}).Count){exit 1}
     """
-    env = {**os.environ, "CHRONOS_CREDENTIAL_DIRECTORY": str(directory)}
+    # PowerShell 7 may pass a module path containing incompatible Security
+    # modules to Windows PowerShell 5.1. Resolve this child-only ACL check from
+    # the matching Windows built-ins without changing the caller or ACL policy.
+    env = {**os.environ, "CHRONOS_CREDENTIAL_DIRECTORY": str(directory),
+           "PSModulePath": os.path.join(os.environ["SystemRoot"], "System32/WindowsPowerShell/v1.0/Modules")}
     result = subprocess.run([os.path.join(os.environ["SystemRoot"], "System32/WindowsPowerShell/v1.0/powershell.exe"),
                              "-NoProfile", "-NonInteractive", "-Command", script], env=env,
                             capture_output=True, timeout=15, check=False,
@@ -68,21 +72,20 @@ def prepare(client_file, config):
     private_directory(directory)
     if Path(config["rclone_config"]).exists():
         raise ValueError("Existing credential file is never overwritten")
-    # Secret travels through stdin, never the command line/environment/tool output.
-    result = subprocess.run([config["rclone_exe"], "obscure", "-"], input=client["client_secret"],
-                            capture_output=True, text=True, timeout=10, check=False,
-                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-    if result.returncode or not re.fullmatch(r"[A-Za-z0-9_-]+", result.stdout.strip()):
-        raise ValueError("Private credential preparation failed")
+    # Drive's client_secret is Sensitive, not an IsPassword/obscured option.
+    # Preserve the native secret in the ACL-protected file, like the downloaded
+    # desktop JSON; obscuring this field changes the actual OAuth credential.
+    # It never enters a command line, environment variable or tool output.
     ini = configparser.ConfigParser(interpolation=None)
     ini[REMOTE] = {"type": "drive", "scope": "drive.file", "client_id": client["client_id"],
-                   "client_secret": result.stdout.strip()}
+                   "client_secret": client["client_secret"]}
     buffer = io.StringIO(); ini.write(buffer)
     with Path(config["rclone_config"]).open("x", encoding="utf-8") as stream:
         stream.write(buffer.getvalue()); stream.flush(); os.fsync(stream.fileno())
     _new_json(directory / "bootstrap.json", {"contract": "chronos.drive_credentials.v1",
               "client_json_sha256": sha256(client_file), "rclone_sha256": config["rclone_sha256"],
-              "scope": "drive.file", "shared_client": False, "billing_requested": False})
+              "scope": "drive.file", "shared_client": False, "billing_requested": False,
+              "client_secret_storage": "RCLONE_NATIVE_PROTECTED_FILE"})
     return {"prepared": True, "login_completed": False, "database_uploaded": False}
 
 

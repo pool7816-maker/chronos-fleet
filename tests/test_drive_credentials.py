@@ -1,6 +1,8 @@
+import configparser
 import json
+import os
+import subprocess
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
@@ -20,18 +22,18 @@ def test_only_google_desktop_client_is_accepted(tmp_path,changes):
     with pytest.raises(ValueError): setup.desktop_client(client(tmp_path,**changes))
 
 
-def test_secret_is_stdin_only_original_is_preserved_and_new_private_config_is_not_overwritten(tmp_path,monkeypatch):
+def test_secret_is_native_private_file_only_original_is_preserved_and_config_is_not_overwritten(tmp_path,monkeypatch):
     source=client(tmp_path);original=source.read_bytes()
     directory=tmp_path/'private';directory.mkdir()
     config={'rclone_config':str(directory/'rclone.conf'),'rclone_exe':'fixture-helper','rclone_sha256':'a'*64}
     monkeypatch.setattr(setup,'private_directory',lambda _: None)
-    def obscure(command,**kwargs):
-        assert 'private-secret-fixture' not in ' '.join(command)
-        assert kwargs['input']=='private-secret-fixture'
-        return SimpleNamespace(returncode=0,stdout='obscured_fixture')
-    monkeypatch.setattr(setup.subprocess,'run',obscure)
-    assert setup.prepare(source,config)['prepared']
-    assert 'private-secret-fixture' not in Path(config['rclone_config']).read_text(encoding='utf-8')
+    def unexpected_process(*args,**kwargs):
+        raise AssertionError('Preparing native Drive credentials must not pass secrets to a subprocess')
+    monkeypatch.setattr(setup.subprocess,'run',unexpected_process)
+    result=setup.prepare(source,config)
+    assert result['prepared'] and 'private-secret-fixture' not in json.dumps(result)
+    saved=configparser.ConfigParser(interpolation=None);saved.read(config['rclone_config'],encoding='utf-8')
+    assert saved['chronos-backup']['client_secret']=='private-secret-fixture'
     assert source.read_bytes()==original
     with pytest.raises(ValueError,match='overwritten'): setup.prepare(source,config)
 
@@ -50,3 +52,32 @@ def test_finalize_reuses_known_folder_after_interrupted_pin_without_nested_creat
     result=setup.finalize(config,runner=runner)
     assert result['root_folder_id']==folder and not result['database_uploaded']
     assert len(calls)==1 and calls[0][0]=='config' and 'false' in calls[0]
+
+
+def test_windows_acl_check_survives_foreign_powershell_module_path_and_rejects_inherited_acl(tmp_path,monkeypatch):
+    if os.name != 'nt':
+        pytest.skip('Windows ACL integration')
+    import ctypes
+    if not ctypes.windll.shell32.IsUserAnAdmin():
+        pytest.skip('Protected Admins/System/LocalService fixture needs an elevated Windows account')
+    directory=tmp_path/'private';directory.mkdir()
+    shell=Path(os.environ['SystemRoot'])/'System32/WindowsPowerShell/v1.0/powershell.exe'
+    environment={**os.environ,'CHRONOS_TEST_PRIVATE_DIRECTORY':str(directory),
+                 'PSModulePath':str(shell.parent/'Modules')}
+    script="""$ErrorActionPreference='Stop';
+    $a=New-Object System.Security.AccessControl.DirectorySecurity;
+    $a.SetAccessRuleProtection($true,$false);
+    foreach($sid in @('S-1-5-18','S-1-5-32-544','S-1-5-19')){
+      $s=New-Object System.Security.Principal.SecurityIdentifier($sid);
+      $r=New-Object System.Security.AccessControl.FileSystemAccessRule($s,'FullControl','ContainerInherit,ObjectInherit','None','Allow');
+      $a.AddAccessRule($r)
+    };Set-Acl -LiteralPath $env:CHRONOS_TEST_PRIVATE_DIRECTORY -AclObject $a
+    """
+    subprocess.run([str(shell),'-NoProfile','-NonInteractive','-Command',script],env=environment,
+                   capture_output=True,check=True,timeout=15,
+                   creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
+    monkeypatch.setenv('PSModulePath',str(tmp_path/'foreign-modules'))
+    setup.private_directory(directory)
+    inherited=tmp_path/'inherited';inherited.mkdir()
+    with pytest.raises(ValueError,match='Protected'):
+        setup.private_directory(inherited)

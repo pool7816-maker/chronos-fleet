@@ -1,5 +1,20 @@
 # 크로노스 — 새 창용 전체 시스템 인수인계
 
+### 전용 인증 연결 준비 보정 (2026-10-17)
+
+`b0b78a7` SSD·무인 백업 준비는 사용자 승인으로 GitHub·Drive까지 동기화를 완료했다.
+실제 인증 준비 중 PowerShell 7 모듈 경로를 상속한 Windows PowerShell 5.1의 ACL 검사에서
+Security 모듈 로드 실패를 확인했다. 권한 제한은 유지하고 해당 자식 검사만 Windows 기본 모듈로
+분리하며 실제 보호 폴더 허용/상속 폴더 거부의 회귀 검증을 추가한다.
+이어진 invalid_client는 Drive의 Sensitive/non-password client_secret 필드를 obscure한 형식 오류다.
+공식 pinned rclone provider metadata를 대조해 원래 값을 ACL 보호 파일에만 보관하도록 보정하며,
+명령행/환경/출력은 금지한다. 실패한 준비 파일/로그는 보존하고 신규 보호 폴더에서 검증한다.
+Google 전용 앱/최소 drive.file/desktop client·개인 JSON과 사용 전 폐기 인증은 개인 운영 기록을 따른다.
+초기 TESTING의 게시 버튼 제약은 사용자 승인한 별도 공개 안내 세 페이지 등록 후 프로덕션 UI 전환을
+확인했다. 안내 외 포지션/원칙/DB/인증/운영 이메일은 공개하지 않았다. 생성 창 다운로드 제어 문제와
+인증 교환 실패를 구분하며 실제 전용 token/Drive ACK/복원 검증의 최신 결과는 개인 운영 receipt를 따른다.
+운영 SSD/v12/예약 전환·모바일 금융 기록은 미실행이다. 아래 b0b78a7 준비의 동기화 대기는 종결 기록이다.
+
 ### SSD·무인 실행·직접 Drive 백업 준비 (2026-10-14)
 
 앞선 `f2a1d47` GitHub·Drive 동기화와 사용자 삼성폰 `/app/` 접속 확인은 완료됐다.
