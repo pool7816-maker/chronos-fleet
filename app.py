@@ -4,6 +4,7 @@ import streamlit as st
 
 from config import APP_NAVIGATION
 from ui.app_shell import render_sidebar_health
+from write_authority import legacy_interface, policy as write_policy
 
 
 st.set_page_config(
@@ -30,5 +31,8 @@ pages = {
 }
 
 navigation = st.navigation(pages)
-render_sidebar_health()
-navigation.run()
+if write_policy() != "LEGACY":
+    st.sidebar.info("기존 본체는 조회 전용입니다. 새 크로노스 브리핑에서 기록 가능 상태를 확인하세요.")
+with legacy_interface():
+    render_sidebar_health()
+    navigation.run()

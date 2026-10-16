@@ -13,6 +13,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import socket
 import sqlite3
 import time
 import uuid
@@ -109,7 +110,7 @@ def _new_json(path, value):
         os.fsync(stream.fileno())
 
 
-def create_backup(source, directory, *, deadline_seconds=120):
+def create_backup(source, directory, *, deadline_seconds=120, reuse_manifest=None):
     source, directory = absolute(source), absolute(directory)
     if directory == source.parent or directory in source.parents:
         raise BackupError("Use a separate backup directory")
@@ -120,29 +121,45 @@ def create_backup(source, directory, *, deadline_seconds=120):
     dest = directory / (name + ".db")
     manifest_path = directory / (name + ".json")
     start = time.monotonic()
+    prior = prior_database = None
+    if reuse_manifest is not None:
+        if absolute(reuse_manifest).parent != directory:
+            raise BackupError("Reused bundle must belong to the same backup directory")
+        prior, prior_database = verify(reuse_manifest)
     with readonly(source) as con:
         captured_at = utc_now().isoformat()
         before = inventory(con)
-        with dest.open("xb"):
-            pass  # reserve once; sqlite cannot silently recreate a removed destination
-        dst = sqlite3.connect(dest.as_uri() + "?mode=rw", uri=True)
-        try:
-            def progress(_status, _remaining, _total):
-                if time.monotonic() - start > deadline_seconds:
-                    raise BackupError("Backup deadline exceeded; incomplete bundle is not accepted")
-            con.backup(dst, pages=256, progress=progress, sleep=0.05)
-        finally:
-            dst.close()
+        reused = False
+        if prior is not None:
+            if prior["inventory"] == before:
+                dest, reused = prior_database, True
+        if not reused:
+            with dest.open("xb"):
+                pass  # reserve once; sqlite cannot silently recreate a removed destination
+            dst = sqlite3.connect(dest.as_uri() + "?mode=rw", uri=True)
+            try:
+                def progress(_status, _remaining, _total):
+                    if time.monotonic() - start > deadline_seconds:
+                        raise BackupError("Backup deadline exceeded; incomplete bundle is not accepted")
+                con.backup(dst, pages=256, progress=progress, sleep=0.05)
+            finally:
+                dst.close()
     with readonly(dest) as con:
         after = inventory(con)
     if before != after:
         raise BackupError("Backup content differs from pinned source snapshot")
-    with dest.open("r+b") as stream:
-        os.fsync(stream.fileno())
+    if reused:
+        if sha256(dest) != prior["database_sha256"]:
+            raise BackupError("Reused immutable database changed")
+    else:
+        with dest.open("r+b") as stream:
+            os.fsync(stream.fileno())
     manifest = {"contract": CONTRACT, "database_file": dest.name,
+                "source_path": str(source), "source_host": socket.gethostname(),
                 "database_sha256": sha256(dest), "captured_at": captured_at,
                 "verified_at": utc_now().isoformat(), "inventory": after,
                 "elapsed_seconds": round(time.monotonic() - start, 3),
+                "reused_database": reused,
                 "cloud_verified": False}
     _new_json(manifest_path, manifest)
     return manifest_path

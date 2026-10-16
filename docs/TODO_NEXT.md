@@ -1,5 +1,20 @@
 # 크로노스 — 현재 남은 작업
 
+## 2026-10-14 SSD·무인 백업 준비 이후
+
+`f2a1d47` GitHub·Drive 동기화와 사용자 삼성폰 접속 확인은 완료됐다. 옛 승인 대기를 다시 남은 작업으로 잡지 않는다.
+새 준비 구현은 `docs/PLATFORM_SSD_UNATTENDED.md`다. 설치 schema 3 FROZEN/API_ONLY, plan 결속 신규 SSD
+사본·연구/비밀 hash 보존, 직접 Drive immutable 전달/ACK·새 폴더 복원, LOCAL SERVICE 무인 작업을 준비했다.
+현재 운영 v11/Drive 경로/구 예약/pilot는 유지하며 실제 SSD/v12/Advisor 경로/무인 운영 활성화는 미실행이다.
+Google 시험 연결은 업로드/다운로드·내용 검증을 확인했다. 공식 공용 OAuth의 2026 종료 공지 때문에 전용
+desktop client/In production 확인이 필요하다. 내장 Cloud 로그인 반복은 일반 브라우저를 이용한다.
+10월 16일 확장프로그램으로 Chrome 연결과 본인 프로젝트를 확인하여 Cloud 설정을 재개했다.
+전용 client/동의·publishing 상태/실제 외부 검증의 최신 실행 결과는 개인 운영 receipt로 구분한다.
+다음은 그 전용 인증 → 구 writer 중지·보관/새 최신 snapshot·SSD/Advisor·retirement → 명시 optional v12 →
+제한 계정 SERVER/백업·collector 단독 전환/로그아웃·재부팅 → private 자산 전체 복구·5분 ACK 감시/보존
+정책과 legacy 입력 대체 기능 확인 → 모바일 기록 활성화다. 운영 주문/새 generation/shadow는 포함하지 않는다.
+새 코드 원격 반영은 이 묶음의 새 커밋에 한정한 사용자 승인을 따른다. 아래 pilot 이전의 미실행/대기는 당시 기록이다.
+
 ## 2026-10-14 개인 서버 조회 시범 운영과 다음 전환
 
 공식 검증 Tailscale·본인 PC/삼성 연결·Serve 개인 HTTPS와 읽기 전용 pilot를 준비/가동했다.

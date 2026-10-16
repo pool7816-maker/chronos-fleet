@@ -14,6 +14,7 @@ from datetime import datetime
 from typing import Callable, Sequence
 
 from database import get_connection
+from write_authority import service_writer
 from decision_schema import (
     SQL as _DECISION_SQL,
     apply as _apply_decisions,
@@ -791,6 +792,7 @@ def require_schema_compatible() -> SchemaStatus:
     return status
 
 
+@service_writer("MIGRATION")
 def apply_migrations(
     *,
     backup: bool = True,

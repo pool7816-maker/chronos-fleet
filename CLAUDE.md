@@ -18,6 +18,16 @@
 - py_compile 검증: `D:/chronos-fleet/venv/Scripts/python.exe -X utf8 -m py_compile <file>`
 - 매일 자동 수집: Windows 작업 스케줄러 `ChronosFleet_Collect` (09:00 + 15:00 KST + AtLogOn + StartWhenAvailable)
 
+## 2026-10-14 SSD·무인 백업 준비
+
+- 최신 범위/전용 Google 인증/실제 전환 순서: `docs/PLATFORM_SSD_UNATTENDED.md`.
+- 앞선 `f2a1d47` GitHub·Drive 동기화와 사용자 삼성폰 접속 확인은 완료됐다.
+- schema 3 FROZEN/API_ONLY의 DB 쓰기 통제, 승인 plan 결속 새 SSD 사본·연구/비밀 보존,
+  immutable Drive provider ACK/새 폴더 재다운로드·검증, 무인 LOCAL SERVICE 작업을 준비한다.
+- 실제 운영 v11·Drive 경로/기존 예약·조회 pilot는 유지한다. 새로운 host 설정·경로·v12·
+  운영 기록 활성화/예약 교체와 전용 OAuth/5분·1시간 전체 인증은 실제 운영 receipt로 구분한다.
+- PC 새 브리핑은 폰과 같은 개인 HTTPS다. 기존 Streamlit 명령은 전체 원장·수정·세금 보조 화면이다.
+
 ## 2026-10-14 개인 서버 조회 시범 운영
 
 - 현재 설치/실제 전환 계약: `docs/PLATFORM_SERVER_OPERATIONS.md`.

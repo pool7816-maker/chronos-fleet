@@ -1,0 +1,47 @@
+"""Plans/parsing and early rejection without modifying OS tasks or real storage."""
+import json
+import os
+from pathlib import Path
+import shutil
+import socket
+import subprocess
+
+import pytest
+
+ROOT=Path(__file__).resolve().parents[1]
+pytestmark=pytest.mark.skipif(os.name!='nt',reason='Windows task/provisioning contracts')
+
+
+def invoke(script,*arguments):
+    return subprocess.run(['powershell.exe','-NoProfile','-NonInteractive','-File',str(script),*arguments],
+                          capture_output=True,text=True,encoding='utf-8',errors='replace',timeout=20,
+                          creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
+
+
+@pytest.mark.parametrize('role',['SERVER','COLLECTOR','BACKUP'])
+def test_default_task_plan_never_registers_or_starts(role):
+    result=invoke(ROOT/'setup_server_unattended.ps1','-Role',role)
+    assert result.returncode==0,result.stderr
+    value=json.loads(result.stdout)
+    assert not value['register'] and not value['start'] and not value['unattendedCertified']
+    assert value['userSid']=='S-1-5-19' and value['logon']=='ServiceAccount' and value['runLevel']=='Limited'
+
+
+def test_storage_plan_creates_no_directory_and_rejects_checkout_target(tmp_path):
+    target=tmp_path/'new-private'
+    result=invoke(ROOT/'provision_server_storage.ps1','-StorageRoot',str(target))
+    assert result.returncode==0,result.stderr
+    assert not target.exists() and not json.loads(result.stdout)['permissionsChanged']
+    blocked=invoke(ROOT/'provision_server_storage.ps1','-StorageRoot',str(ROOT/'data'))
+    assert blocked.returncode!=0
+
+
+def test_frozen_collection_is_rejected_before_runtime_or_registration(tmp_path):
+    script=tmp_path/'setup_server_unattended.ps1'
+    shutil.copyfile(ROOT/script.name,script)
+    settings={'schema_version':3,'database_role':'PRODUCTION','host_role':'PRIMARY','writer_host':socket.gethostname(),
+              'write_policy':'FROZEN','db_path':str(tmp_path/'absent.db')}
+    (tmp_path/'chronos.local.json').write_text(json.dumps(settings),encoding='utf-8')
+    result=invoke(script,'-Role','COLLECTOR','-Apply')
+    assert result.returncode!=0 and 'FROZEN' in result.stderr
+    assert not (tmp_path/'absent.db').exists()

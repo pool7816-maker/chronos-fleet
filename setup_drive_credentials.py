@@ -1,0 +1,175 @@
+"""Prepare a private, dedicated Drive login from a user-created desktop OAuth JSON.
+
+Default is local inspection only. Explicit stages never create Cloud projects or
+OAuth clients, request billing, expose tokens, alter shared credentials or upload DBs.
+"""
+from __future__ import annotations
+
+import argparse
+import configparser
+import io
+import json
+import os
+from pathlib import Path
+import re
+import socket
+import subprocess
+import uuid
+
+from server_backup import absolute, sha256, _new_json
+from drive_backup import DeliveryError, _run, load as load_delivery
+
+REMOTE = "chronos-backup"
+
+
+def desktop_client(path):
+    value = json.loads(absolute(path).read_text(encoding="utf-8-sig"))
+    client = value.get("installed") if isinstance(value, dict) else None
+    if (not isinstance(client, dict) or "web" in value
+            or not isinstance(client.get("client_id"), str)
+            or not re.fullmatch(r"[A-Za-z0-9._-]+\.apps\.googleusercontent\.com", client["client_id"])
+            or not isinstance(client.get("client_secret"), str) or not client["client_secret"].strip()
+            or client.get("auth_uri") != "https://accounts.google.com/o/oauth2/auth"
+            or client.get("token_uri") != "https://oauth2.googleapis.com/token"):
+        raise ValueError("User-created Google desktop OAuth JSON required")
+    return client
+
+
+def private_directory(directory):
+    if os.name != "nt":
+        raise ValueError("Windows private credential provisioning required")
+    script = """$ErrorActionPreference='Stop';$a=Get-Acl -LiteralPath $env:CHRONOS_CREDENTIAL_DIRECTORY;
+    $ids=@($a.Access | ForEach-Object {$_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value});
+    if(-not $a.AreAccessRulesProtected -or @($ids | Where-Object {$_ -notin @('S-1-5-18','S-1-5-32-544','S-1-5-19')}).Count){exit 1}
+    """
+    env = {**os.environ, "CHRONOS_CREDENTIAL_DIRECTORY": str(directory)}
+    result = subprocess.run([os.path.join(os.environ["SystemRoot"], "System32/WindowsPowerShell/v1.0/powershell.exe"),
+                             "-NoProfile", "-NonInteractive", "-Command", script], env=env,
+                            capture_output=True, timeout=15, check=False,
+                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    if result.returncode:
+        raise ValueError("Protected Admins/System/LocalService credential directory required")
+
+
+def settings(executable, checksum, directory):
+    executable, directory = absolute(executable), absolute(directory)
+    if (not executable.is_file() or not re.fullmatch(r"[0-9a-f]{64}", checksum)
+            or sha256(executable) != checksum or not directory.is_dir()):
+        raise ValueError("Pinned official helper and pre-provisioned private directory required")
+    if any(name.startswith("RCLONE_") for name in os.environ):
+        raise ValueError("Rclone environment overrides are not accepted")
+    return {"schema_version": 1, "rclone_exe": str(executable), "rclone_sha256": checksum,
+            "rclone_config": str(directory / "rclone.conf"), "remote_name": REMOTE, "root_folder_id": ""}
+
+
+def prepare(client_file, config):
+    client = desktop_client(client_file)
+    directory = Path(config["rclone_config"]).parent
+    private_directory(directory)
+    if Path(config["rclone_config"]).exists():
+        raise ValueError("Existing credential file is never overwritten")
+    # Secret travels through stdin, never the command line/environment/tool output.
+    result = subprocess.run([config["rclone_exe"], "obscure", "-"], input=client["client_secret"],
+                            capture_output=True, text=True, timeout=10, check=False,
+                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    if result.returncode or not re.fullmatch(r"[A-Za-z0-9_-]+", result.stdout.strip()):
+        raise ValueError("Private credential preparation failed")
+    ini = configparser.ConfigParser(interpolation=None)
+    ini[REMOTE] = {"type": "drive", "scope": "drive.file", "client_id": client["client_id"],
+                   "client_secret": result.stdout.strip()}
+    buffer = io.StringIO(); ini.write(buffer)
+    with Path(config["rclone_config"]).open("x", encoding="utf-8") as stream:
+        stream.write(buffer.getvalue()); stream.flush(); os.fsync(stream.fileno())
+    _new_json(directory / "bootstrap.json", {"contract": "chronos.drive_credentials.v1",
+              "client_json_sha256": sha256(client_file), "rclone_sha256": config["rclone_sha256"],
+              "scope": "drive.file", "shared_client": False, "billing_requested": False})
+    return {"prepared": True, "login_completed": False, "database_uploaded": False}
+
+
+def start_login(config):
+    directory = Path(config["rclone_config"]).parent
+    private_directory(directory)
+    ini = configparser.ConfigParser(interpolation=None); ini.read(config["rclone_config"], encoding="utf-8")
+    remote = ini[REMOTE]
+    if not remote.get("client_id") or remote.get("scope") != "drive.file" or remote.get("token"):
+        raise ValueError("Prepared dedicated credential file without previous token required")
+    # One explicit login attempt. Browser permission remains a human Google step.
+    with (directory / "login.out.log").open("x", encoding="utf-8") as out, (directory / "login.err.log").open("x", encoding="utf-8") as err:
+        process = subprocess.Popen([config["rclone_exe"], "--config", config["rclone_config"],
+                                    "--auto-confirm", "config", "reconnect", REMOTE + ":"],
+                                   stdin=subprocess.DEVNULL, stdout=out, stderr=err,
+                                   creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    _new_json(directory / "login-process.json", {"pid": process.pid, "login_completed": False})
+    return {"login_started": True, "pid": process.pid, "database_uploaded": False}
+
+
+def finalize(config, *, runner=_run):
+    directory = Path(config["rclone_config"]).parent
+    private_directory(directory)
+    delivery = directory / "drive-delivery.json"
+    if delivery.exists():
+        raise ValueError("Delivery configuration already exists; inspect instead of replacing")
+    ini = configparser.ConfigParser(interpolation=None); ini.read(config["rclone_config"], encoding="utf-8")
+    token = json.loads(ini[REMOTE].get("token", "{}"))
+    if not token.get("refresh_token") or not ini[REMOTE].get("client_id"):
+        raise ValueError("Complete the dedicated Google permission screen first")
+    intent = directory / "folder-intent.json"
+    if not intent.exists():
+        name = "chronos-server-backups-" + re.sub(r"[^a-z0-9-]", "-", socket.gethostname().lower()) + "-" + uuid.uuid4().hex
+        _new_json(intent, {"folder_name": name})
+    name = json.loads(intent.read_text(encoding="utf-8"))["folder_name"]
+    identity = directory / "folder-provider-id.json"
+    if identity.exists():
+        saved = json.loads(identity.read_text(encoding="utf-8"))
+        if saved['folder_name'] != name:
+            raise ValueError("Folder intent changed")
+        folder_id = saved['root_folder_id']
+        if ini[REMOTE].get('root_folder_id', '') not in ('', folder_id):
+            raise ValueError("Private root changed; no automatic replacement")
+    else:
+        if ini[REMOTE].get('root_folder_id', ''):
+            raise ValueError("Unreviewed existing private root")
+        runner(config, ["mkdir", REMOTE + ":" + name])
+        folders = json.loads(runner(config, ["lsjson", REMOTE + ":", "--dirs-only", "--max-depth", "1"]))
+        candidates = [row for row in folders if row.get("Name") == name and row.get("IsDir") is True and row.get("ID")]
+        if len(candidates) != 1:
+            raise ValueError("Unique app-created Drive folder ID required")
+        folder_id = candidates[0]["ID"]
+        _new_json(identity, {"folder_name": name, "root_folder_id": folder_id})
+    # Avoid another browser login when merely pinning the folder.
+    runner(config, ["config", "update", REMOTE, "root_folder_id", folder_id,
+                    "config_refresh_token", "false", "--no-output"])
+    result = {**config, "root_folder_id": folder_id}
+    _new_json(delivery, result)
+    load_delivery(delivery)
+    return {"delivery_config": str(delivery), "dedicated_client": True,
+            "scope": "drive.file", "database_uploaded": False, "root_folder_id": folder_id}
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--client-json", type=Path)
+    parser.add_argument("--rclone", type=Path, required=True)
+    parser.add_argument("--rclone-sha256", required=True)
+    parser.add_argument("--credential-dir", type=Path, required=True)
+    parser.add_argument("--stage", choices=("prepare", "login", "finalize"), default="prepare")
+    parser.add_argument("--apply", action="store_true")
+    args = parser.parse_args(argv)
+    try:
+        config = settings(args.rclone, args.rclone_sha256, args.credential_dir)
+        if args.stage == "prepare" and not args.client_json:
+            raise ValueError("Explicit user-created desktop client JSON required")
+        if args.stage == "prepare": desktop_client(args.client_json)
+        if not args.apply:
+            result = {"plan": args.stage, "scope": "drive.file", "network_executed": False,
+                      "credentials_written": False, "database_uploaded": False}
+        elif args.stage == "prepare": result = prepare(args.client_json, config)
+        elif args.stage == "login": result = start_login(config)
+        else: result = finalize(config)
+        print(json.dumps(result, ensure_ascii=False)); return 0
+    except (OSError, ValueError, KeyError, TypeError, RuntimeError, configparser.Error, subprocess.SubprocessError):
+        print(json.dumps({"ok": False, "error": "Dedicated credential setup failed; keep private files and inspect stage"})); return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

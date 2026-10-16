@@ -1,5 +1,22 @@
 # 크로노스 — 새 창용 전체 시스템 인수인계
 
+### SSD·무인 실행·직접 Drive 백업 준비 (2026-10-14)
+
+앞선 `f2a1d47` GitHub·Drive 동기화와 사용자 삼성폰 `/app/` 접속 확인은 완료됐다.
+PC 새 브리핑은 폰과 같은 개인 HTTPS이며 기존 Streamlit은 전체 원장·수정·세금 보조 화면이다.
+`codex/ssd-cutover`는 schema 3 FROZEN/API_ONLY 쓰기 경계, plan 결속 새 SSD 사본·연구/opaque 비밀 보존,
+동일 snapshot의 DB 파일 재사용/과거 manifest 보존, 직접 Drive immutable upload/provider ACK·신규 폴더
+다운로드/전 테이블 검증, 최소 권한 무인 작업을 준비한다. 상세 `docs/PLATFORM_SSD_UNATTENDED.md`.
+실제 운영 v11/Drive 경로/기존 예약/조회 pilot는 유지한다. source 검증과 개인 운영 proof를 구분한다.
+공용 rclone OAuth의 2026 종료 공지로 전용 desktop client와 In production 확인이 필요하다.
+내장 브라우저에서 Cloud 로그인 반복을 재현했고 사용자는 일반 브라우저의 로그인 유지를 확인했다.
+10월 16일 확장프로그램의 일반 Chrome 연결과 본인 프로젝트를 확인하여 전용 인증 설정을 재개했다.
+해당 단계의 실제 앱/동의·publishing 상태·클라우드 실행 결과는 개인 운영 receipt를 따른다.
+실제 SSD 권위/Advisor 변경·구 DB retirement·optional v12·예약 교체·전체 무인/5분·1시간 인증·
+신규 모바일 금융 기록 활성화는 미실행이다. 다음 단계의 구체 host plan·개인 운영 receipt를 따른다.
+이 새로운 코드·문서의 원격 배포는 별도 새 승인 범위이며 앞선 완료 승인을 다시 대기로 잡지 않는다.
+아래 이전 묶음의 미실행/승인 대기는 해당 작성 당시 기록이다. 자동 주문/새 generation/shadow는 계속 OFF다.
+
 ### 개인 서버 조회 시범 운영 (2026-10-14)
 
 `codex/operating-foundation`: 공식 MSI 서명/해시를 확인한 Tailscale 설치, 사용자의 본인 PC/삼성 로그인·

@@ -798,6 +798,10 @@ def _execute_collect(
             record_writer_stamp()
 
 
+from write_authority import service_writer
+
+
+@service_writer("COLLECTOR")
 def collect_all(
     save_to_db: bool = True,
     *,

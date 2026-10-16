@@ -11,9 +11,10 @@ def record_writer_available():
     from database import require_database_target
     from host_config import load
     from collect_lease import is_primary_writer
+    from write_authority import permitted
     settings=load()
     forced=os.environ.get("CHRONOS_FORCE_READ_ONLY","").strip().lower() in {"1","true","yes","on"}
-    if forced or (settings and settings["host_role"]!="PRIMARY"):
+    if forced or not permitted("API") or (settings and settings["host_role"]!="PRIMARY"):
         return False
     return require_database_target().mode!="shared" or is_primary_writer()
 

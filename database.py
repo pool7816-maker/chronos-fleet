@@ -74,6 +74,13 @@ def _is_shared_path(path: str) -> bool:
     return "chronos-fleet-db" in parts
 
 
+def _reject_retired(path):
+    # Marker existence is sufficient: malformed markers also fail closed.
+    # Never redirect a stale client automatically to a new operating target.
+    if os.path.lexists(path + ".retired.json"):
+        raise DatabaseUnavailable("Retired operating DB; reconnect with the reviewed installation settings")
+
+
 def _existing_unique_candidates(candidate_paths: Sequence[str]) -> tuple[str, ...]:
     found: dict[str, str] = {}
     for raw in candidate_paths:
@@ -100,7 +107,8 @@ def resolve_database_target(
 
     if selected:
         path = _normal_path(selected)
-        if settings and settings["schema_version"] == 2:
+        _reject_retired(path)
+        if settings and settings["schema_version"] >= 2:
             # 'shared' remains the compatibility name for the managed operating
             # target. Its authority no longer depends on a Drive/folder name.
             mode = "shared" if settings["database_role"] == "PRODUCTION" else "local_dev"
@@ -124,6 +132,8 @@ def resolve_database_target(
 
     scan_paths = DB_CANDIDATES if candidate_paths is None else candidate_paths
     candidates = _existing_unique_candidates(scan_paths)
+    for path in candidates:
+        _reject_retired(path)
     if len(candidates) == 1:
         return DatabaseTarget(candidates[0], "shared", "drive_scan")
     if len(candidates) > 1:
@@ -212,6 +222,7 @@ def require_database_target(*, write: bool = False) -> DatabaseTarget:
         return resolve_database_target()
 
     path = _normal_path(DB_PATH)
+    _reject_retired(path)
     if _is_shared_path(path):
         if not os.path.isfile(path):
             raise DatabaseUnavailable(
@@ -252,6 +263,8 @@ def get_connection():
     if settings and os.path.normcase(_normal_path(settings["db_path"])) != os.path.normcase(target.path):
         raise DatabaseUnavailable("DB configuration changed during connection; retry resolution")
     readonly = _env_truthy("CHRONOS_FORCE_READ_ONLY")
+    from write_authority import permitted
+    readonly = readonly or not permitted()
     if target.mode == "shared" or settings is not None:
         from collect_lease import is_primary_writer
         readonly = readonly or not is_primary_writer()

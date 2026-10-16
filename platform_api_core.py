@@ -12,6 +12,7 @@ from pathlib import Path
 import re
 import sqlite3
 import uuid
+from write_authority import service_writer
 
 
 class APIError(RuntimeError):
@@ -229,6 +230,7 @@ def _decision(con, body):
     return {"event_id": event, "execution_authority": False}, None, None
 
 
+@service_writer("API")
 def record(principal, envelope, *, writes_enabled=False):
     if writes_enabled is not True:
         raise APIError("WRITES_DISABLED", "운영 기록 API는 아직 활성화되지 않았습니다.", 403)

@@ -1,0 +1,56 @@
+[CmdletBinding()]
+param([ValidateSet('SERVER','COLLECTOR','BACKUP')][string]$Role='SERVER',[switch]$Apply)
+$ErrorActionPreference='Stop'
+$repoRoot=[IO.Path]::GetFullPath($PSScriptRoot)
+$taskName='ChronosFleet_Unattended_'+$Role
+$shellPath=Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+$arguments='-NoProfile -NonInteractive -WindowStyle Hidden -File "'+(Join-Path $repoRoot 'run_unattended.ps1')+'" -Role '+$Role
+if (-not $Apply) {
+    @{task=$taskName;role=$Role;userSid='S-1-5-19';logon='ServiceAccount';runLevel='Limited';register=$false;
+        start=$false;collectorSchedule='09:00 / 15:00 KST';backupMinutes=2;unattendedCertified=$false} | ConvertTo-Json
+    exit 0
+}
+if ((Get-TimeZone).Id -ne 'Korea Standard Time') { throw 'KST Windows timezone required.' }
+$hostConfig=Get-Content -LiteralPath (Join-Path $repoRoot 'chronos.local.json') -Raw | ConvertFrom-Json
+if ($hostConfig.schema_version -ne 3 -or $hostConfig.write_policy -notin @('FROZEN','API_ONLY') -or
+    $hostConfig.host_role -ne 'PRIMARY' -or $hostConfig.database_role -ne 'PRODUCTION' -or
+    $hostConfig.writer_host -ine $env:COMPUTERNAME) { throw 'Reviewed PRIMARY/API_ONLY installation required.' }
+if ($Role -eq 'COLLECTOR' -and $hostConfig.write_policy -ne 'API_ONLY') { throw 'Collection remains disabled while FROZEN.' }
+$driveRoot=[IO.Path]::GetPathRoot($hostConfig.db_path)
+if ([IO.DriveInfo]::new($driveRoot).DriveType -ne 'Fixed') { throw 'Local fixed storage required; no mapped Drive DB.' }
+$oldTasks=@('ChronosFleet_Collect','ChronosFleet_ServerPilot')
+foreach($oldName in $oldTasks) {
+    $oldTask=Get-ScheduledTask -TaskName $oldName -ErrorAction SilentlyContinue
+    if ($oldTask -and $oldTask.State -ne 'Disabled') { throw 'Disable reviewed legacy tasks before registering unattended replacements.' }
+}
+$existing=Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
+if ($existing) { throw 'Unattended task already exists; inspect before explicit replacement.' }
+$python=Join-Path $repoRoot 'venv\Scripts\python.exe'
+& $python -B -X utf8 (Join-Path $repoRoot 'server_runtime.py')
+if ($LASTEXITCODE -ne 0) { throw 'Readonly runtime preflight failed.' }
+if ($Role -eq 'BACKUP') {
+    $backupConfig=Join-Path ([IO.Path]::GetDirectoryName($hostConfig.db_path)) 'backup-cycle.json'
+    & $python -B -X utf8 (Join-Path $repoRoot 'backup_cycle.py') --config $backupConfig
+    if ($LASTEXITCODE -ne 0) { throw 'Private backup preflight failed; do not schedule failing retries.' }
+}
+$action=New-ScheduledTaskAction -Execute $shellPath -Argument $arguments -WorkingDirectory $repoRoot
+$principal=New-ScheduledTaskPrincipal -UserId 'S-1-5-19' -LogonType ServiceAccount -RunLevel Limited
+switch ($Role) {
+    'SERVER' { $triggers=@((New-ScheduledTaskTrigger -AtStartup),(New-ScheduledTaskTrigger -Daily -At '00:01')) }
+    'COLLECTOR' { $triggers=@((New-ScheduledTaskTrigger -Daily -At '09:00'),(New-ScheduledTaskTrigger -Daily -At '15:00')) }
+    'BACKUP' {
+        $triggers=@(New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(2) -RepetitionInterval (New-TimeSpan -Minutes 2))
+    }
+}
+$settings=New-ScheduledTaskSettingsSet -StartWhenAvailable -MultipleInstances IgnoreNew -AllowStartIfOnBatteries `
+    -DontStopIfGoingOnBatteries -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1) `
+    -ExecutionTimeLimit $(if($Role -eq 'SERVER'){[TimeSpan]::Zero}else{New-TimeSpan -Minutes 10})
+Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $triggers -Settings $settings -Principal $principal `
+    -Description ('Chronos '+$Role+' on local SSD; protected LocalService credentials/paths required') | Out-Null
+$actual=Get-ScheduledTask -TaskName $taskName
+if ($actual.Principal.UserId -notin @('S-1-5-19','LOCAL SERVICE','NT AUTHORITY\LOCAL SERVICE') -or
+    $actual.Principal.LogonType -ne 'ServiceAccount' -or $actual.Principal.RunLevel -ne 'Limited' -or
+    $actual.Actions[0].Arguments -cne $arguments -or $actual.Actions[0].WorkingDirectory -ine $repoRoot) {
+    throw 'Unattended registration read-back failed.'
+}
+Write-Output 'UNATTENDED_REGISTERED: not started. Verify ACL/profile/network and logoff/reboot separately.'

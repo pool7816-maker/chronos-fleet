@@ -7,6 +7,7 @@ import socket
 import threading
 import uuid
 from contextlib import AbstractContextManager
+from contextvars import copy_context
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
@@ -252,7 +253,8 @@ class CollectionLeaseGuard(AbstractContextManager):
                     self._stop.set()
 
         self._thread = threading.Thread(
-            target=_heartbeat_loop,
+            target=copy_context().run,
+            args=(_heartbeat_loop,),
             name=f"chronos-lease-{self.run_id[:8]}",
             daemon=True,
         )

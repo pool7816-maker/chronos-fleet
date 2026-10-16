@@ -8,6 +8,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 FIELDS = {"schema_version", "advisor_root", "db_path", "research_root", "writer_host", "host_role"}
 FIELDS_V2 = FIELDS | {"database_role"}
+FIELDS_V3 = FIELDS_V2 | {"write_policy"}
 
 
 class HostConfigurationError(RuntimeError):
@@ -18,11 +19,14 @@ def validate(value: dict) -> dict:
     if not isinstance(value, dict) or type(value.get("schema_version")) is not int:
         raise HostConfigurationError("chronos.local.json: unsupported settings schema")
     version = value["schema_version"]
-    if version not in (1, 2) or set(value) != (FIELDS if version == 1 else FIELDS_V2):
+    if version not in (1, 2, 3) or set(value) != {1: FIELDS, 2: FIELDS_V2, 3: FIELDS_V3}[version]:
         raise HostConfigurationError("chronos.local.json: unsupported settings schema")
-    if version == 2 and (not isinstance(value["database_role"], str)
+    if version >= 2 and (not isinstance(value["database_role"], str)
                          or value["database_role"] not in {"PRODUCTION", "DEVELOPMENT"}):
         raise HostConfigurationError("Invalid database role")
+    if version == 3 and (not isinstance(value["write_policy"], str)
+                         or value["write_policy"] not in {"LEGACY", "FROZEN", "API_ONLY"}):
+        raise HostConfigurationError("Invalid write policy")
     if not isinstance(value["host_role"], str) or value["host_role"] not in {"PRIMARY", "READ_ONLY"}:
         raise HostConfigurationError("Invalid host role")
     if not isinstance(value["writer_host"], str) or not value["writer_host"].strip():
