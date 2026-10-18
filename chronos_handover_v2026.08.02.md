@@ -1,5 +1,20 @@
 # 크로노스 — 새 창용 전체 시스템 인수인계
 
+### 새 기록 서버·백업 수용 경계 준비 (2026-10-18)
+
+`34459fe`까지의 승인 GitHub·Drive 동기화와 전용 인증 준비/제한 계정 proof는 완료 기록이다.
+`codex/server-write-readiness`는 최신 cloud ACK의 capture 기준 300초, manifest/provider/DB/host/
+schema 결속, 새 변경 전·commit 전 수용 검사와 원장/receipt 동시 rollback을 추가한다.
+지연 중 동일 요청 replay/GET 확인을 유지하며 화면은 새 저장과 기존 재시도를 구분한다.
+schema 1 조회 전용은 유지하고 schema 2 true + 명시 --enable-writes/installed API_ONLY/v12/
+별도 local fixed storage/전용 backup config를 갖춘 writer runner를 준비한다. 자동 이관/활성화는 없다.
+검증 임시 경로는 실행별로 분리하고 저장소 시험은 checkout 밖 실제 fixture로 정책을 지킨다.
+상세 `docs/PLATFORM_RECORD_ADMISSION.md`. 실제 G: 운영 v11/기존 입력·예약·private config는 유지다.
+legacy 원장 수정·metadata/판단 연결 대체 범위, 최신 SSD/Advisor/retirement/명시 v12,
+제한 계정 무인·실제 정기 ACK/전체 private 복구/삼성 검증 후 운영 기록을 별도로 전환한다.
+손실 5분/복구 1시간은 여전히 목표이며 gate 구현을 인증으로 취급하지 않는다.
+이번 새 코드 원격 반영은 별도 승인이다. 아래 완료한 인증/승인을 다시 대기로 잡지 않는다.
+
 ### 전용 인증 연결 준비 보정 (2026-10-17)
 
 `b0b78a7` SSD·무인 백업 준비는 사용자 승인으로 GitHub·Drive까지 동기화를 완료했다.

@@ -16,8 +16,9 @@
   실제 삼성 화면/홈 설치/재접속 확인과 서비스 등록 결과는 개인 운영 receipt를 따른다.
 - `server_runtime.py`는 기본 preflight만 한다. 기존 DB 실경로·같은 RO transaction의 schema/quick_check를
   검증하고 `--serve`에서만 포트를 연다. `CHRONOS_FORCE_READ_ONLY=1`은 해당 프로세스에만 적용한다.
-  `chronos.server.local.json`의 writes_enabled는 **false만 허용**한다. 운영 writer 전환을 이 runner로
-  우회할 수 없다. 본체의 DB 경로/host 설정은 변경하지 않는다.
+  기존 schema 1 `chronos.server.local.json`의 writes_enabled는 **false만 허용**한다.
+  2026-10-18 새 schema 2 명시 writer/추가 권한·백업 gate는 `docs/PLATFORM_RECORD_ADMISSION.md`를
+  따른다. 기존 config/본체 DB 경로/host 설정은 변경하지 않는다.
 - `setup_server_pilot.ps1`은 기본 plan이다. `-Apply`에서만 본인 Interactive/Limited/로그인 trigger
   `ChronosFleet_ServerPilot`을 등록한다. working directory와 절대 Python 경로를 고정하고,
   중복 IgnoreNew/제한된 재시작/실행 시간 제한 없음/숨김 실행을 사용한다. 기존 다른 작업은 덮어쓰지 않는다.

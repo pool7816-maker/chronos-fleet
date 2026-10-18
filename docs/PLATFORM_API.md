@@ -96,6 +96,10 @@ nosniff·frame 금지이며 오류 응답에 SQL/경로/비밀/stack을 노출�
 
 ## 운영 적용 전 최종 확인 대상
 
+2026-10-18 새 저장 수용 정책/명시 writer runner와 현재 운영 미전환의 최신 경계는
+`docs/PLATFORM_RECORD_ADMISSION.md`다. 새 transport 저장은 backup gate 생략 시 거절한다.
+별도 `platform_api.py --enable-writes` 대신 검토된 `server_runtime.py`의 명시 writer 경계를 사용한다.
+
 1. PC/삼성 Android UI가 저장 확인·충돌·partial·통신 단절·조회 부족을 표시하는지 확인.
 2. legacy 기록자와 새 기록 API의 동시 사용을 중지/통제하는 구체 전환 범위 확정.
 3. 선택 v12 이관: 기존 v11 실경로/PRIMARY 확인 → 일관 백업과 SHA 보관 → 이관 plan → 명시 승인

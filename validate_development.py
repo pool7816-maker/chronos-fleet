@@ -18,6 +18,7 @@ import py_compile
 import re
 import subprocess
 import sys
+import tempfile
 import time
 import uuid
 
@@ -116,6 +117,11 @@ def _run_pytest(root: Path, command: list[str], log: Path) -> dict:
     # Personal failure-cache/selection flags must not narrow a purported full
     # run. Project pytest configuration and installed plugins remain bound.
     environment.pop("PYTEST_ADDOPTS", None)
+    # Research-only DB guards also use tempfile.gettempdir(). Keep that root
+    # consistent with pytest's private basetemp, only in the child process.
+    private_temp = Path(command[command.index("--basetemp") + 1]).parent
+    private_temp.mkdir(exist_ok=True)
+    environment["TMP"] = environment["TEMP"] = str(private_temp)
     with log.open("x", encoding="utf-8") as stream:
         process = subprocess.run(command, cwd=root, env=environment, stdout=stream, stderr=subprocess.STDOUT)
     tail = log.read_text(encoding="utf-8", errors="replace")[-16000:]
@@ -147,8 +153,14 @@ def run_validation(root: Path, scope: str, tests: list[str] | None = None) -> tu
     output.mkdir(parents=True)
     started = time.monotonic()
     compilation = compile_all(root, before["files"], output / "compiled") if scope == "full" else None
+    # OS temp keeps research guards outside the checkout and avoids pytest's
+    # shared stale/permission-limited pytest-of-user directory. Preserve on failure.
+    private_temp = Path(tempfile.mkdtemp(prefix="chronos-validation-")).resolve()
+    if private_temp.is_relative_to(root):
+        raise ValueError("System temporary directory must be outside the checkout")
     command = [sys.executable, "-B", "-X", "utf8", "-m", "pytest", "-m", "not live_api",
-               "-o", "addopts=-ra", "-q", "--maxfail=1", "--durations=10", *tests]
+               "-o", "addopts=-ra", "-q", "--maxfail=1", "--durations=10",
+               "--basetemp", str(private_temp / "pytest"), *tests]
     result = _run_pytest(root, command, output / "pytest.log") if compilation is None or compilation["passed"] else None
     after = workspace_snapshot(root)
     environment_after = environment_snapshot()

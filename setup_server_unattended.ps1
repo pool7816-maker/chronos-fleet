@@ -26,8 +26,11 @@ foreach($oldName in $oldTasks) {
 $existing=Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
 if ($existing) { throw 'Unattended task already exists; inspect before explicit replacement.' }
 $python=Join-Path $repoRoot 'venv\Scripts\python.exe'
-& $python -B -X utf8 (Join-Path $repoRoot 'server_runtime.py')
-if ($LASTEXITCODE -ne 0) { throw 'Readonly runtime preflight failed.' }
+$server=Get-Content -LiteralPath (Join-Path $repoRoot 'chronos.server.local.json') -Raw | ConvertFrom-Json
+$preflightArguments=@('-B','-X','utf8',(Join-Path $repoRoot 'server_runtime.py'))
+if ($server.writes_enabled -eq $true) { $preflightArguments+='--enable-writes' }
+& $python @preflightArguments
+if ($LASTEXITCODE -ne 0) { throw 'Server runtime preflight failed.' }
 if ($Role -eq 'BACKUP') {
     $backupConfig=Join-Path ([IO.Path]::GetDirectoryName($hostConfig.db_path)) 'backup-cycle.json'
     & $python -B -X utf8 (Join-Path $repoRoot 'backup_cycle.py') --config $backupConfig

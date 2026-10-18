@@ -1,5 +1,18 @@
 # 크로노스 — 현재 남은 작업
 
+## 2026-10-18 새 기록 서버·5분 백업 수용 경계 준비
+
+`34459fe`까지 GitHub·Drive 동기화와 전용 Google 인증/제한 계정 시험은 완료 기록이다.
+상세 최신 구현/미실행 경계는 `docs/PLATFORM_RECORD_ADMISSION.md`를 따른다.
+capture 기준 300초 ACK/manifest/host/DB/schema 결속, 새 저장 전·commit 전 차단과 원장/receipt
+동시 rollback, 지연 중 정확 replay/GET 확인, schema 2 + 명시 flag의 writer runner를 준비했다.
+화면은 새 저장과 동일 요청 재시도를 구분한다. 독립 pytest 임시 경로로 제한에 따른 재시도를 줄인다.
+실제 운영 G: v11/기존 입력·예약/조회 config는 유지했다. 생산 전략/세대/shadow/주문 활성화가 아니다.
+다음은 legacy 수정·metadata/판단 연결 대체 범위 확정 → 최신 plan/SSD·private 자산·Advisor RO·구 DB
+retirement/선택 v12 → 제한 계정 무인·실제 ACK/전체 복구·삼성 검증 → 운영 기록 전환이다.
+5분/1시간 목표는 미인증이며 새 소스 원격 반영은 이번 새 커밋의 별도 승인 범위다.
+아래 과거 단계의 인증/배포 대기는 해당 작성 당시 기록으로 구분한다.
+
 ## 2026-10-17 전용 인증 연결 준비 보정
 
 `b0b78a7` SSD·무인 백업 준비 구현은 사용자 승인으로 로컬/GitHub/Drive 동기화를 완료했다.

@@ -5,6 +5,7 @@ from pathlib import Path
 import shutil
 import socket
 import subprocess
+import tempfile
 
 import pytest
 
@@ -28,10 +29,12 @@ def test_default_task_plan_never_registers_or_starts(role):
 
 
 def test_storage_plan_creates_no_directory_and_rejects_checkout_target(tmp_path):
-    target=tmp_path/'new-private'
-    result=invoke(ROOT/'provision_server_storage.ps1','-StorageRoot',str(target))
-    assert result.returncode==0,result.stderr
-    assert not target.exists() and not json.loads(result.stdout)['permissionsChanged']
+    # pytest's private temp may live inside the checkout. Storage must not.
+    with tempfile.TemporaryDirectory(prefix='chronos-storage-fixture-',dir=ROOT.parent) as directory:
+        target=Path(directory)/'new-private'
+        result=invoke(ROOT/'provision_server_storage.ps1','-StorageRoot',str(target))
+        assert result.returncode==0,result.stderr
+        assert not target.exists() and not json.loads(result.stdout)['permissionsChanged']
     blocked=invoke(ROOT/'provision_server_storage.ps1','-StorageRoot',str(ROOT/'data'))
     assert blocked.returncode!=0
 

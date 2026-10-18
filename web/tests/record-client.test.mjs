@@ -32,10 +32,17 @@ test('404 and later disabled/auth failures cannot erase an earlier uncertain sav
   await assert.rejects(client.retry());assert.ok(client.pending);
 });
 test('definite initial rejection and serialized stale lookup permit new review',async()=>{
-  for(const code of ['INVALID_RECORD','REQUEST_TOO_LARGE','STALE_RECORD_STATE']){
+  for(const code of ['INVALID_RECORD','REQUEST_TOO_LARGE','STALE_RECORD_STATE','BACKUP_NOT_READY']){
     const client=new RecordClient(async()=>{throw new RequestError(code,'rejected',422);},storage(),()=>id);
     await assert.rejects(client.submit('CASH',{cash_usd:0},token));assert.equal(client.pending,null);
   }
+});
+
+test('backup rejection on retry preserves a previously uncertain save',async()=>{
+  const client=new RecordClient(async()=>{throw new Error('lost response');},storage(),()=>id);
+  await assert.rejects(client.submit('CASH',{cash_usd:0},token));
+  client.transport=async()=>{throw new RequestError('BACKUP_NOT_READY','backup delayed',503);};
+  await assert.rejects(client.retry());assert.ok(client.pending);assert.equal(client.pending.request_id,id);
 });
 test('receipt content mismatch stays unresolved even with correct request ID',async()=>{
   const client=new RecordClient(async(p,o)=>{const req=JSON.parse(o.body);return saved({...req,body:{cash_usd:99}});},storage(),()=>id);

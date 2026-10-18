@@ -20,6 +20,9 @@ def workspace(tmp_path, monkeypatch):
     (root / "tests").mkdir()
     (root / "tests/test_sample.py").write_text("def test_sample(): assert True\n", encoding="utf-8")
     def fake_pytest(_root, _command, log):
+        temporary = Path(_command[_command.index("--basetemp") + 1])
+        assert temporary.name == "pytest" and temporary.parent.is_dir()
+        assert temporary.parent.name.startswith("chronos-validation-") and not temporary.is_relative_to(_root)
         log.write_text("1 passed\n", encoding="utf-8")
         return {"exit_code": 0, "counts": {"passed": 1},
                 "log_sha256": hashlib.sha256(log.read_bytes()).hexdigest()}
@@ -116,10 +119,13 @@ def test_personal_pytest_selection_does_not_narrow_child_run(tmp_path, monkeypat
     monkeypatch.setenv("PYTEST_ADDOPTS", "--lf --last-failed-no-failures=none")
     def fake_run(command, **kwargs):
         assert "PYTEST_ADDOPTS" not in kwargs["env"]
+        assert kwargs["env"]["TMP"] == kwargs["env"]["TEMP"] == str(tmp_path / "child-temp")
+        assert (tmp_path / "child-temp").is_dir()
         kwargs["stdout"].write("7 passed\n")
         return SimpleNamespace(returncode=0)
     monkeypatch.setattr(validation.subprocess, "run", fake_run)
-    result = validation._run_pytest(tmp_path, ["python", "-m", "pytest"], tmp_path / "pytest.log")
+    result = validation._run_pytest(tmp_path, ["python", "-m", "pytest", "--basetemp",
+        str(tmp_path / "child-temp" / "pytest")], tmp_path / "pytest.log")
     assert result["counts"] == {"passed": 7} and result["exit_code"] == 0
 
 

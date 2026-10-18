@@ -231,7 +231,7 @@ def _decision(con, body):
 
 
 @service_writer("API")
-def record(principal, envelope, *, writes_enabled=False):
+def record(principal, envelope, *, writes_enabled=False, new_record_guard=None):
     if writes_enabled is not True:
         raise APIError("WRITES_DISABLED", "운영 기록 API는 아직 활성화되지 않았습니다.", 403)
     principal = _principal(principal)
@@ -258,6 +258,16 @@ def record(principal, envelope, *, writes_enabled=False):
                 if previous[:2] != (envelope["operation"],request_hash):
                     raise APIError("REQUEST_ID_REUSED", "같은 요청 ID의 내용이 다릅니다. 저장 확인서를 먼저 확인하세요.")
                 return {"receipt": previous[2], "replayed": True, "refresh": {"status": "NOT_RETRIED"}}
+            # Replays above never mutate. A new operation must pass admission inside
+            # the writer transaction; installed API_ONLY cannot omit the guard.
+            guard = new_record_guard
+            if guard is None:
+                from write_authority import policy
+                if policy() != "LEGACY":
+                    from record_admission import deny_new_record
+                    guard = deny_new_record
+            if guard is not None:
+                guard(con)
             if record_state(con)["state_token"] != token:
                 raise APIError("STALE_RECORD_STATE", "PC 또는 다른 화면에서 기록이 바뀌었습니다. 최신 자료를 보고 다시 확인하세요.")
             operation = envelope["operation"]
@@ -270,6 +280,8 @@ def record(principal, envelope, *, writes_enabled=False):
                 "derived_state_at_commit":"NOT_REQUIRED" if operation=="DECISION" else "PENDING_REFRESH"}
             con.execute("INSERT INTO platform_record_receipt VALUES(?,?,?,?,?,?,?)",
                 (principal,request_id,operation,request_hash,receipt["recorded_at"],canonical(receipt),digest(receipt)))
+            if guard is not None:
+                guard(con)  # Expiry/failure during the mutation rolls back facts AND receipt.
     except (ValueError, TypeError, OverflowError) as exc:
         raise APIError("INVALID_RECORD", str(exc), 422) from exc
     # No refresh until ledger + receipt COMMIT succeeds. Never turn this into a failed save.

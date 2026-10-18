@@ -13,6 +13,10 @@
 - DB (공용): `G:\내 드라이브\chronos-fleet-db\chronos.db`
 
 ## 실행 환경
+
+- 2026-10-18 기록 수용 준비/실제 운영 미전환의 최신 계약: `docs/PLATFORM_RECORD_ADMISSION.md`.
+  기존 schema 1 조회 config/운영 v11은 유지한다. 새 schema 2 명시 writer와 300초 cloud ACK gate는
+  구현 준비이며, 아래 pilot의 쓰기 OFF 설명과 구분한다. 5분/1시간 운영 인증은 별도다.
 - Python venv: `D:\chronos-fleet\venv\Scripts\`
 - 앱 실행: `cd D:\chronos-fleet && venv\Scripts\activate && streamlit run app.py`
 - py_compile 검증: `D:/chronos-fleet/venv/Scripts/python.exe -X utf8 -m py_compile <file>`

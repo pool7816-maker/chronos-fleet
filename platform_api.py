@@ -30,7 +30,7 @@ class AccessPolicy:
             raise ValueError("본인 로그인과 정확한 HTTPS origin을 명시하세요.")
 
 
-def create_app(access=None, *, writes_enabled=False, web_directory=None):
+def create_app(access=None, *, writes_enabled=False, web_directory=None, backup_gate=None):
     from starlette.applications import Starlette
     from starlette.concurrency import run_in_threadpool
     from starlette.requests import Request
@@ -65,8 +65,11 @@ def create_app(access=None, *, writes_enabled=False, web_directory=None):
         return access.owner_login
 
     async def health(request):
+        from record_admission import state
+        admission = (await run_in_threadpool(backup_gate.status) if writes_enabled is True and backup_gate is not None
+                     else state("NOT_CONFIGURED" if writes_enabled is True else "DISABLED"))
         return response({"service":"chronos.platform.api.v1","writes_enabled":writes_enabled is True,
-            "database_verified":False})
+            "database_verified":False,"write_admission":admission})
 
     async def briefing(request):
         return response(await run_in_threadpool(core.read_briefing))
@@ -115,7 +118,10 @@ def create_app(access=None, *, writes_enabled=False, web_directory=None):
             raise APIError("REQUEST_TIMEOUT","입력 수신이 지연되었습니다. 같은 요청 ID로 확인하세요.",408)
         except (ValueError,UnicodeError,RecursionError):
             raise APIError("INVALID_JSON","기록 입력 형식을 확인하세요.",422)
-        return response(await run_in_threadpool(core.record,access.owner_login,body,writes_enabled=writes_enabled))
+        from record_admission import deny_new_record
+        guard = backup_gate.require_ready if backup_gate is not None else deny_new_record
+        return response(await run_in_threadpool(core.record,access.owner_login,body,
+                        writes_enabled=writes_enabled,new_record_guard=guard))
 
     async def known_error(request, exc):
         return response({"code":exc.code,"message":str(exc)},exc.status)
@@ -173,6 +179,8 @@ def main(argv=None):
     parser.add_argument("--enable-writes",action="store_true")
     parser.add_argument("--port",type=int,default=8765)
     args = parser.parse_args(argv)
+    if args.enable_writes:
+        parser.error("Financial writes require reviewed server_runtime configuration and --enable-writes")
     import uvicorn
     uvicorn.run(create_app(AccessPolicy(args.owner_login,args.origin),writes_enabled=args.enable_writes),
         host="127.0.0.1",port=args.port,workers=1,proxy_headers=False,access_log=False)

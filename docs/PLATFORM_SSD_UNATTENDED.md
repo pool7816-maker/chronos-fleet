@@ -94,8 +94,9 @@ Windows PowerShell 5.1 ACL 검사는 상위 PowerShell 버전의 모듈을 상�
 4. v12는 status/plan → 최신 이관 전 backup → 명시 apply → 기존 1~11/모든 원장·구조 보존/receipt 0 검사다.
    앱 로드나 SSD 복사에서 migration하지 않는다. 이미 v12인 사본에 이관을 반복하지 않는다.
 5. SERVER/백업을 먼저 무인 신원으로 검증하고 collector 전환 및 API_ONLY는 별도 정확한 운영 순서로 진행한다.
-   조회 runner는 계속 writes OFF다. 같은 백업 ACK가 5분을 넘는 경우의 경고/기록 수용 정책과 화면 및
-   원본 수정·metadata/판단 연결의 대체 기능을 정하기 전 모바일 신규 저장을 활성화하지 않는다.
+   schema 1 조회 runner는 계속 writes OFF다. 새 명시 writer/300초 ACK 수용 정책과 화면은
+   `docs/PLATFORM_RECORD_ADMISSION.md`에 준비했다. 실제 운영 증거와 원본 수정·metadata/판단
+   연결의 대체 기능을 정하기 전 모바일 신규 저장을 활성화하지 않는다.
 
 실패 시 신규 산출물과 원본을 남기고 FROZEN으로 조사한다. 새 금융 기록이 생긴 뒤 옛 DB/스키마로
 되돌아가는 것을 복구로 취급하지 않는다. 다음 PC에서는 새 host plan/venv/본인 Tailscale 장치와 origin·

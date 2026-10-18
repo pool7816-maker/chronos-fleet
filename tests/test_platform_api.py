@@ -344,7 +344,9 @@ def test_csrf_guard_precedes_body_db_or_write(temp_db,omit):
 
 
 def test_http_record_retry_receipt_errors_and_limits(temp_db,monkeypatch):
-    app=create_app(AccessPolicy(OWNER,ORIGIN),writes_enabled=True); request=envelope()
+    from types import SimpleNamespace
+    gate=SimpleNamespace(require_ready=lambda con:None,status=lambda:{"allowed":True})
+    app=create_app(AccessPolicy(OWNER,ORIGIN),writes_enabled=True,backup_gate=gate); request=envelope()
     args=(app,"/api/v1/records","POST",write_headers(),core.canonical(request).encode())
     status,headers,body=asgi(*args); assert status==200 and json.loads(body)["receipt"]["saved"]
     assert asgi(*args)[0]==200 and temp_db.count("trades")==3

@@ -11,7 +11,11 @@ $directory=Join-Path $repoRoot 'logs\unattended'
 New-Item -ItemType Directory -Path $directory -Force | Out-Null
 $stamp=$Role+'-'+(Get-Date).ToUniversalTime().ToString('yyyyMMddTHHmmssfffZ')+'-'+[guid]::NewGuid().ToString('N')
 switch ($Role) {
-    'SERVER' { $arguments='-B -X utf8 "'+(Join-Path $repoRoot 'server_runtime.py')+'" --serve' }
+    'SERVER' {
+        $arguments='-B -X utf8 "'+(Join-Path $repoRoot 'server_runtime.py')+'" --serve'
+        $server=Get-Content -LiteralPath (Join-Path $repoRoot 'chronos.server.local.json') -Raw | ConvertFrom-Json
+        if ($server.writes_enabled -eq $true) { $arguments+=' --enable-writes' }
+    }
     'COLLECTOR' { $arguments='-B -X utf8 "'+(Join-Path $repoRoot 'collect_runtime.py')+'" --source scheduler' }
     'BACKUP' {
         $backupConfig=Join-Path ([IO.Path]::GetDirectoryName($config.db_path)) 'backup-cycle.json'
