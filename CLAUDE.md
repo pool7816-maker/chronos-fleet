@@ -14,6 +14,11 @@
 
 ## 실행 환경
 
+- 2026-10-20 개발 격리/입력 이관 설계: `docs/PLATFORM_DEVELOPMENT_ISOLATION.md`,
+  `docs/PLATFORM_INPUT_PORTING.md`. 설치 profile/상속 CHRONOS 환경은 시험 시작 전 차단한다.
+  임시 DB/fixture만 허용하며 운영 경로 권위는 유지한다. 새 명령은 설계이며 route/DDL는 추가하지 않는다.
+  소스 시험 증거와 운영 설정/RO 확인 증거를 구분하고 운영 config를 복사해 receipt를 맞추지 않는다.
+
 - 2026-10-18 기록 수용 준비/실제 운영 미전환의 최신 계약: `docs/PLATFORM_RECORD_ADMISSION.md`.
   기존 schema 1 조회 config/운영 v11은 유지한다. 새 schema 2 명시 writer와 300초 cloud ACK gate는
   구현 준비이며, 아래 pilot의 쓰기 OFF 설명과 구분한다. 5분/1시간 운영 인증은 별도다.

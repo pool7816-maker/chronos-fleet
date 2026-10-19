@@ -4,7 +4,6 @@ import hashlib
 import json
 from pathlib import Path
 import socket
-import tempfile
 
 import pytest
 
@@ -166,16 +165,15 @@ def test_http_denial_health_recovery_and_replay_without_backup(temp_db, bundle):
     assert status == 503 and json.loads(body)["code"] == "BACKUP_NOT_READY"
 
 
-def test_opt_in_and_real_writer_preflight_without_migration_or_network(installed, tmp_path, monkeypatch):
+def test_opt_in_and_real_writer_preflight_without_migration_or_network(installed, tmp_path, monkeypatch, external_test_storage):
     # The actual startup gate rejects storage inside its checkout. Use a real
     # sibling test directory instead of weakening ROOT/path/host checks.
-    with tempfile.TemporaryDirectory(prefix="chronos-writer-fixture-", dir=server_runtime.ROOT.parent) as directory:
-        path = Path(directory) / "chronos.db"
-        server_backup._copy_new(installed["db_path"], path)
-        installed["db_path"] = str(path)
-        (host_config.ROOT / "chronos.local.json").write_text(json.dumps(installed), encoding="utf-8")
-        gate, _, _ = make_bundle(path, Path(directory) / "backups")
-        writer_preflight_checks(installed, gate, tmp_path, monkeypatch)
+    path = external_test_storage / "chronos.db"
+    server_backup._copy_new(installed["db_path"], path)
+    installed["db_path"] = str(path)
+    (host_config.ROOT / "chronos.local.json").write_text(json.dumps(installed), encoding="utf-8")
+    gate, _, _ = make_bundle(path, external_test_storage / "backups")
+    writer_preflight_checks(installed, gate, tmp_path, monkeypatch)
 
 
 def writer_preflight_checks(installed, gate, tmp_path, monkeypatch):

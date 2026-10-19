@@ -1,5 +1,19 @@
 # 크로노스 — 현재 남은 작업
 
+## 2026-10-20 개발 격리·기존 입력 보존 계약
+
+`3d78999`의 GitHub·Drive 동기화는 완료 상태이며 이번 시작 검사도 MATCH였다.
+W01은 설치 profile/상속 CHRONOS 환경·의존성 차이를 시험 전에 차단하고, SQLite 연결/ATTACH를
+임시 저장소로 제한한다. source receipt v2와 설치 설정 일치를 별도로 확인한다.
+W02는 기존 화면의 관련 호출 33쌍·명령 23개(기존 v12 3개/후속 20개)를 목록화했다.
+상세 `docs/PLATFORM_DEVELOPMENT_ISOLATION.md`, `docs/PLATFORM_INPUT_PORTING.md`와 JSON 계약.
+기존 CASH는 잔고 대사이며 독립 입출금/사용 가능 현금 확정은 별도 보존 대상이다.
+다음 W03은 누락 명령의 transaction adapter·구/신 receipt 충돌/감사 저장·PC 관리/App 폼이다.
+후속 schema의 정확 SQL/번호·배당 근거·manual provenance·생성 문서 이력은 아직 설계 단계다.
+v12 SQL/서명과 운영 DB/설정/예약/조회 서버·현재 입력은 변경하지 않는다. 알림·SSD·무인 운영·
+실제 정기 백업/전체 복구·모바일 기록 활성화는 별도 후속이며 5분/1시간 목표는 미인증이다.
+새 코드의 원격 반영은 이번 커밋에 대한 사용자 승인 후 종결한다. 아래 옛 승인 대기는 당시 기록이다.
+
 ## 2026-10-18 새 기록 서버·5분 백업 수용 경계 준비
 
 `34459fe`까지 GitHub·Drive 동기화와 전용 Google 인증/제한 계정 시험은 완료 기록이다.

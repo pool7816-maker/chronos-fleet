@@ -261,7 +261,9 @@ def test_writer_secondary_and_wrong_connection_reject(lease_db,db,monkeypatch):
 
 def test_writer_attached_database_cannot_publish(lease_db,tmp_path):
     con,token=lease_db;first=candidate(con)
-    con.execute('ATTACH DATABASE ? AS extra',(str(tmp_path/'extra.db'),))
+    # The suite authorizer can verify literal paths before SQLite opens them.
+    attached = str(tmp_path/'extra.db').replace("'", "''")
+    con.execute(f"ATTACH DATABASE '{attached}' AS extra")
     with pytest.raises(ResearchError,match='WRITER_TARGET'):
         writer.publish_shadow(con,first,token)
     assert counts(con)==[0,0,0,0,0]

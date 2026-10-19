@@ -58,7 +58,9 @@ def test_private_server_settings_bind_hash_without_disclosing_login(workspace):
     assert validation.check_receipt(receipt, workspace)["valid_full_receipt"]
     assert 'private@example.com' not in receipt.read_text(encoding="utf-8")
     private.write_text('{"owner_login":"changed@example.com"}', encoding="utf-8")
-    assert not validation.check_receipt(receipt, workspace)["valid_full_receipt"]
+    checked = validation.check_receipt(receipt, workspace)
+    assert not checked["valid_full_receipt"] and not checked["installation_settings_match"]
+    assert checked["valid_source_receipt"]  # Never copy operating settings to make a test receipt match.
 
 
 def test_failed_compile_never_starts_pytest(workspace, monkeypatch):

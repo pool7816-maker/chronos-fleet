@@ -7,13 +7,41 @@
 
 import os
 import sys
-import sqlite3
+from pathlib import Path
+import tempfile
 from datetime import date, timedelta
 
 import pytest
 
 # 레포 루트를 import 경로에 보장
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+# Before test-module imports and their DB bootstrap. Installed configuration
+# always wins DB_PATH in production; never weaken that authority for a test.
+from development_safety import IsolationError, SQLiteSandbox, preflight
+try:
+    preflight(Path(__file__).resolve().parents[1])
+except IsolationError as exc:
+    raise pytest.UsageError(str(exc)) from None
+_sqlite_sandbox = SQLiteSandbox(Path(tempfile.gettempdir()))
+_sqlite_sandbox.install()
+import sqlite3
+
+
+@pytest.fixture(autouse=True)
+def isolated_database_defaults(monkeypatch, tmp_path):
+    import database
+    monkeypatch.setattr(database, "DB_PATH", None)
+    monkeypatch.setattr(database, "DB_CANDIDATES", ())
+    monkeypatch.setattr(database, "_LOCAL_DB_PATH", str(tmp_path / "absent-default.db"))
+
+
+@pytest.fixture
+def external_test_storage():
+    root = Path(__file__).resolve().parents[2]
+    with tempfile.TemporaryDirectory(prefix="chronos-external-test-", dir=root) as directory:
+        with _sqlite_sandbox.allow_created_directory(Path(directory)) as allowed:
+            yield allowed
 
 # 실제 오늘 기준 (_calc_mdd_52w 의 date('now','-365 days') 필터와 정렬 보장)
 _BASE = date.today()
@@ -151,6 +179,9 @@ def temp_db(tmp_path, monkeypatch):
     import database
     monkeypatch.setenv("CHRONOS_ALLOW_LOCAL_DB", "1")
     monkeypatch.setattr(database, "DB_PATH", db_file)
+
+    if Path(database.require_database_path()).resolve() != Path(db_file).resolve():
+        raise IsolationError("TEMP_DB_OVERRIDDEN_BY_INSTALLED_PROFILE")
 
     database.init_db()          # 명시적 test bootstrap
     from schema_migrations import apply_migrations

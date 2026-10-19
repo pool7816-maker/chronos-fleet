@@ -1,0 +1,542 @@
+{
+  "contract": "chronos.input_porting_design.v1",
+  "runtime_routes_added": false,
+  "operating_schema_changed": false,
+  "as_of": "2026-10-20",
+  "commands": [
+    {
+      "code": "TRADE",
+      "label": "신규 자산 거래",
+      "state": "EXISTING_V12",
+      "services": [
+        "database:create_trade_group"
+      ],
+      "target": "NEW",
+      "required_body": [
+        "date",
+        "ticker",
+        "action",
+        "quantity",
+        "price_usd",
+        "fee_usd",
+        "fx_rate",
+        "trade_type",
+        "new_deposit"
+      ],
+      "surface": "APP",
+      "derivative": "PORTFOLIO"
+    },
+    {
+      "code": "CASH",
+      "label": "전략 현금 잔고 대사",
+      "state": "EXISTING_V12",
+      "services": [
+        "database:save_strategy_cash_reconciliation_in_transaction"
+      ],
+      "target": "NEW",
+      "required_body": [
+        "date",
+        "cash_usd",
+        "adjustment_type"
+      ],
+      "surface": "APP",
+      "derivative": "PORTFOLIO"
+    },
+    {
+      "code": "DECISION",
+      "label": "신규 판단·정정",
+      "state": "EXISTING_V12",
+      "services": [
+        "decision_journal:record_decision_in_transaction",
+        "decision_journal:record_decision"
+      ],
+      "target": "NEW",
+      "required_body": [
+        "decision_date",
+        "intention",
+        "timing",
+        "topic",
+        "thesis"
+      ],
+      "surface": "APP",
+      "derivative": "NONE"
+    },
+    {
+      "code": "TRADE_GROUP_REVISE",
+      "label": "거래 그룹 정정",
+      "state": "PLANNED",
+      "services": [
+        "database:update_trade"
+      ],
+      "target": "TRADE_GROUP",
+      "required_body": [
+        "date",
+        "ticker",
+        "action",
+        "quantity",
+        "price_usd",
+        "fee_usd",
+        "fx_rate",
+        "trade_type",
+        "new_deposit",
+        "reason"
+      ],
+      "surface": "PC_ADMIN",
+      "derivative": "PORTFOLIO"
+    },
+    {
+      "code": "TRADE_GROUP_VOID",
+      "label": "거래 그룹 취소",
+      "state": "PLANNED",
+      "services": [
+        "database:delete_trade"
+      ],
+      "target": "TRADE_GROUP",
+      "required_body": [
+        "reason"
+      ],
+      "surface": "PC_ADMIN",
+      "derivative": "PORTFOLIO"
+    },
+    {
+      "code": "EXTERNAL_CASH_RECORD",
+      "label": "실제 입금·출금",
+      "state": "PLANNED",
+      "services": [
+        "database:create_trade_group"
+      ],
+      "target": "NEW",
+      "required_body": [
+        "date",
+        "direction",
+        "amount_usd",
+        "amount_krw",
+        "fx_rate"
+      ],
+      "surface": "APP",
+      "derivative": "PORTFOLIO"
+    },
+    {
+      "code": "AVAILABLE_CASH_CONFIRM",
+      "label": "사용 가능 현금 확정",
+      "state": "PLANNED",
+      "services": [
+        "analyzers.mutation_sync:save_available_cash_balance_and_sync",
+        "database:save_available_cash_balance"
+      ],
+      "target": "NEW",
+      "required_body": [
+        "as_of_date",
+        "available_cash_usd",
+        "adjustment_type"
+      ],
+      "surface": "APP",
+      "derivative": "PORTFOLIO"
+    },
+    {
+      "code": "DIVIDEND_RECORD",
+      "label": "실제 배당 순입금",
+      "state": "PLANNED",
+      "services": [
+        "database:save_dividend"
+      ],
+      "target": "NEW",
+      "required_body": [
+        "date",
+        "source_ticker",
+        "net_cash_usd",
+        "fx_rate"
+      ],
+      "surface": "APP",
+      "derivative": "PORTFOLIO"
+    },
+    {
+      "code": "SATELLITE_METADATA_SET",
+      "label": "위성 자산 분류",
+      "state": "PLANNED",
+      "services": [
+        "database:upsert_satellite_asset_metadata"
+      ],
+      "target": "TICKER",
+      "required_body": [
+        "ticker",
+        "concentration_group",
+        "risk_exposure_tags"
+      ],
+      "surface": "APP",
+      "derivative": "POLICY"
+    },
+    {
+      "code": "SATELLITE_TRADE_RECORD",
+      "label": "위성 거래·분류 동시 기록",
+      "state": "PLANNED",
+      "services": [
+        "database:create_trade_group",
+        "database:upsert_satellite_asset_metadata"
+      ],
+      "target": "NEW",
+      "required_body": [
+        "trade",
+        "metadata"
+      ],
+      "surface": "PC_ADMIN",
+      "derivative": "PORTFOLIO"
+    },
+    {
+      "code": "CHECKPOINT_SET",
+      "label": "보유·원가 기준점 설정",
+      "state": "PLANNED",
+      "services": [
+        "analyzers.position_checkpoint:set_checkpoint"
+      ],
+      "target": "TICKER_DATE",
+      "required_body": [
+        "ticker",
+        "as_of_date",
+        "quantity"
+      ],
+      "surface": "PC_ADMIN",
+      "derivative": "PORTFOLIO"
+    },
+    {
+      "code": "CHECKPOINT_REMOVE",
+      "label": "보유·원가 기준점 삭제",
+      "state": "PLANNED",
+      "services": [
+        "analyzers.position_checkpoint:delete_checkpoint"
+      ],
+      "target": "TICKER_DATE",
+      "required_body": [
+        "ticker",
+        "as_of_date",
+        "reason"
+      ],
+      "surface": "PC_ADMIN",
+      "derivative": "PORTFOLIO"
+    },
+    {
+      "code": "AMMO_CYCLE_OPEN",
+      "label": "탄약 사이클 승인·생성",
+      "state": "PLANNED",
+      "services": [
+        "database:save_deep_buy_ammo_cycle"
+      ],
+      "target": "NEW",
+      "required_body": [
+        "snapshot",
+        "expected_portfolio_revision",
+        "approved"
+      ],
+      "surface": "PC_ADMIN",
+      "derivative": "POLICY"
+    },
+    {
+      "code": "AMMO_CYCLE_SUPPLEMENT",
+      "label": "탄약 보충 기록",
+      "state": "PLANNED",
+      "services": [
+        "database:add_deep_buy_ammo_event"
+      ],
+      "target": "AMMO_CYCLE",
+      "required_body": [
+        "amount_usd",
+        "approved"
+      ],
+      "surface": "PC_ADMIN",
+      "derivative": "POLICY"
+    },
+    {
+      "code": "AMMO_CYCLE_CLOSE",
+      "label": "탄약 사이클 종료",
+      "state": "PLANNED",
+      "services": [
+        "database:close_deep_buy_ammo_cycle"
+      ],
+      "target": "AMMO_CYCLE",
+      "required_body": [
+        "reason"
+      ],
+      "surface": "PC_ADMIN",
+      "derivative": "POLICY"
+    },
+    {
+      "code": "ACTION_NOTE_RECORD",
+      "label": "실행 여부·메모",
+      "state": "PLANNED",
+      "services": [
+        "database:save_action_log"
+      ],
+      "target": "NEW",
+      "required_body": [
+        "date",
+        "suggested_action",
+        "executed"
+      ],
+      "surface": "PC_ADMIN",
+      "derivative": "NONE"
+    },
+    {
+      "code": "DECISION_TRADE_LINK",
+      "label": "판단·체결 연결 변경",
+      "state": "PLANNED",
+      "services": [
+        "decision_journal:change_trade_link"
+      ],
+      "target": "DECISION_EVENT",
+      "required_body": [
+        "event_id",
+        "trade_id",
+        "operation",
+        "expected_link_id"
+      ],
+      "surface": "APP",
+      "derivative": "NONE"
+    },
+    {
+      "code": "DECISION_REVIEW_RECORD",
+      "label": "판단 과정·결과 평가",
+      "state": "PLANNED",
+      "services": [
+        "decision_journal:record_review"
+      ],
+      "target": "DECISION_EVENT",
+      "required_body": [
+        "event_id",
+        "review_date",
+        "expected_review_id",
+        "expected_links_sha256"
+      ],
+      "surface": "APP",
+      "derivative": "NONE"
+    },
+    {
+      "code": "MANUAL_OBSERVATION_SET",
+      "label": "수동 관측값·근거",
+      "state": "PLANNED",
+      "services": [
+        "database:save_manual"
+      ],
+      "target": "INDICATOR_DATE",
+      "required_body": [
+        "date",
+        "keyword",
+        "value",
+        "provenance"
+      ],
+      "surface": "PC_ADMIN",
+      "derivative": "POLICY"
+    },
+    {
+      "code": "USER_CONSTRAINTS_SET",
+      "label": "사용자 비용·제약 확인",
+      "state": "PLANNED",
+      "services": [
+        "database:save_user_investment_constraints"
+      ],
+      "target": "AS_OF_DATE",
+      "required_body": [
+        "as_of_date",
+        "execution_costs",
+        "risk_policy",
+        "risk_modes"
+      ],
+      "surface": "PC_ADMIN",
+      "derivative": "POLICY"
+    },
+    {
+      "code": "PERIOD_DOCUMENT_BUILD",
+      "label": "기간 결산 생성·재생성",
+      "state": "PLANNED",
+      "services": [
+        "analyzers.snapshot_engine:build_weekly_document",
+        "analyzers.snapshot_engine:build_monthly_document",
+        "analyzers.snapshot_engine:build_quarterly_document",
+        "analyzers.snapshot_engine:build_yearly_document",
+        "database:save_period_document"
+      ],
+      "target": "PERIOD",
+      "required_body": [
+        "period_type",
+        "period_key",
+        "expected_input_revision",
+        "regenerate"
+      ],
+      "surface": "PC_ADMIN",
+      "derivative": "PERIOD_DOCUMENT"
+    },
+    {
+      "code": "COMMANDER_NOTE_SET",
+      "label": "결산 사용자 메모",
+      "state": "PLANNED",
+      "services": [
+        "database:update_commander_note"
+      ],
+      "target": "PERIOD",
+      "required_body": [
+        "period_type",
+        "period_key",
+        "note"
+      ],
+      "surface": "APP",
+      "derivative": "NONE"
+    },
+    {
+      "code": "EXTERNAL_TEXT_ARCHIVE",
+      "label": "외부 원문 보관",
+      "state": "PLANNED",
+      "services": [
+        "database:save_external_intelligence"
+      ],
+      "target": "NEW",
+      "required_body": [
+        "stored_date",
+        "source",
+        "report_type",
+        "raw_text"
+      ],
+      "surface": "PC_ADMIN",
+      "derivative": "NONE"
+    }
+  ],
+  "tool_dispositions": {
+    "database:save_market_indicator_rows": "EXPLICIT_MANUAL_BACKFILL_TOOL",
+    "analyzers.adjusted_price_snapshot:save_snapshot": "EXPLICIT_EXTERNAL_PRICE_TOOL",
+    "research_artifacts:publish_artifact": "RETAIN_PRIVATE_RESEARCH_TOOL",
+    "database:update_ammo_snapshot_krw": "HISTORICAL_SURFACE_ONLY"
+  },
+  "source_calls": [
+    {
+      "file": "pages/01_dashboard.py",
+      "service": "analyzers.snapshot_engine:build_monthly_document"
+    },
+    {
+      "file": "pages/01_dashboard.py",
+      "service": "analyzers.snapshot_engine:build_quarterly_document"
+    },
+    {
+      "file": "pages/01_dashboard.py",
+      "service": "analyzers.snapshot_engine:build_weekly_document"
+    },
+    {
+      "file": "pages/01_dashboard.py",
+      "service": "analyzers.snapshot_engine:build_yearly_document"
+    },
+    {
+      "file": "pages/01_dashboard.py",
+      "service": "database:save_action_log"
+    },
+    {
+      "file": "pages/01_dashboard.py",
+      "service": "database:update_ammo_snapshot_krw"
+    },
+    {
+      "file": "pages/01_dashboard.py",
+      "service": "database:update_commander_note"
+    },
+    {
+      "file": "pages/02_manual_input.py",
+      "service": "database:save_manual"
+    },
+    {
+      "file": "pages/03_history.py",
+      "service": "database:save_market_indicator_rows"
+    },
+    {
+      "file": "pages/04_trades.py",
+      "service": "analyzers.position_checkpoint:delete_checkpoint"
+    },
+    {
+      "file": "pages/04_trades.py",
+      "service": "analyzers.position_checkpoint:set_checkpoint"
+    },
+    {
+      "file": "pages/04_trades.py",
+      "service": "database:add_deep_buy_ammo_event"
+    },
+    {
+      "file": "pages/04_trades.py",
+      "service": "database:close_deep_buy_ammo_cycle"
+    },
+    {
+      "file": "pages/04_trades.py",
+      "service": "database:create_trade_group"
+    },
+    {
+      "file": "pages/04_trades.py",
+      "service": "database:delete_trade"
+    },
+    {
+      "file": "pages/04_trades.py",
+      "service": "database:save_action_log"
+    },
+    {
+      "file": "pages/04_trades.py",
+      "service": "database:save_deep_buy_ammo_cycle"
+    },
+    {
+      "file": "pages/04_trades.py",
+      "service": "database:save_dividend"
+    },
+    {
+      "file": "pages/04_trades.py",
+      "service": "database:update_trade"
+    },
+    {
+      "file": "pages/04_trades.py",
+      "service": "database:upsert_satellite_asset_metadata"
+    },
+    {
+      "file": "pages/05_comparison.py",
+      "service": "database:save_dividend"
+    },
+    {
+      "file": "pages/05_performance.py",
+      "service": "analyzers.adjusted_price_snapshot:save_snapshot"
+    },
+    {
+      "file": "pages/08_review_journal.py",
+      "service": "analyzers.snapshot_engine:build_monthly_document"
+    },
+    {
+      "file": "pages/08_review_journal.py",
+      "service": "analyzers.snapshot_engine:build_quarterly_document"
+    },
+    {
+      "file": "pages/08_review_journal.py",
+      "service": "analyzers.snapshot_engine:build_yearly_document"
+    },
+    {
+      "file": "pages/08_review_journal.py",
+      "service": "database:update_commander_note"
+    },
+    {
+      "file": "ui/cash_reconciliation_panel.py",
+      "service": "analyzers.mutation_sync:save_available_cash_balance_and_sync"
+    },
+    {
+      "file": "ui/decision_journal_panel.py",
+      "service": "decision_journal:change_trade_link"
+    },
+    {
+      "file": "ui/decision_journal_panel.py",
+      "service": "decision_journal:record_decision"
+    },
+    {
+      "file": "ui/decision_journal_panel.py",
+      "service": "decision_journal:record_review"
+    },
+    {
+      "file": "ui/external_intelligence_panel.py",
+      "service": "database:save_external_intelligence"
+    },
+    {
+      "file": "ui/research_experiment_panel.py",
+      "service": "research_artifacts:publish_artifact"
+    },
+    {
+      "file": "ui/user_constraints_panel.py",
+      "service": "database:save_user_investment_constraints"
+    }
+  ],
+  "immutable_v12_source_sha256": "5de2da5935df88f7e4b29594319758d6829422b68afb08f236b77ae02734b4b8"
+}

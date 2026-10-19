@@ -21,11 +21,38 @@ import sys
 import tempfile
 import time
 import uuid
+from development_safety import PROFILE, IsolationError, preflight
 
 ROOT = Path(__file__).resolve().parent
-CONTRACT = "chronos.development_validation.v1"
+CONTRACT = "chronos.development_validation.v2"
 SOURCE_TEXT = {".py", ".md", ".toml", ".txt", ".ini", ".json", ".yml", ".yaml", ".ps1", ".cmd", ".bat",
                ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".css", ".html", ".svg", ".webmanifest"}
+
+
+class ValidationEnvironmentError(RuntimeError):
+    pass
+
+
+def dependency_preflight(root: Path) -> dict:
+    requirements = root / "requirements.txt"
+    missing, mismatched = [], []
+    for raw in requirements.read_text(encoding="utf-8-sig").splitlines() if requirements.exists() else []:
+        value = raw.split("#", 1)[0].strip()
+        if not value:
+            continue
+        if not re.fullmatch(r"[A-Za-z0-9_.-]+==[^\s;]+", value):
+            raise ValidationEnvironmentError("UNSUPPORTED_REQUIREMENT: review the dependency preflight parser")
+        name, expected = value.split("==", 1)
+        try:
+            actual = metadata.version(name)
+        except metadata.PackageNotFoundError:
+            missing.append(name)
+            continue
+        if actual != expected:
+            mismatched.append(name)
+    if missing or mismatched:
+        raise ValidationEnvironmentError(f"DEPENDENCIES: missing={missing}; version_mismatch={mismatched}")
+    return {"requirements_present": requirements.exists(), "pinned_dependencies_match": True}
 
 
 def digest(value) -> str:
@@ -113,6 +140,7 @@ def compile_all(root: Path, files: dict, output: Path) -> dict:
 
 
 def _run_pytest(root: Path, command: list[str], log: Path) -> dict:
+    preflight(root)
     environment = dict(os.environ)
     # Personal failure-cache/selection flags must not narrow a purported full
     # run. Project pytest configuration and installed plugins remain bound.
@@ -146,18 +174,20 @@ def run_validation(root: Path, scope: str, tests: list[str] | None = None) -> tu
     tests = selectors(tests or [], root)
     if scope not in {"focused", "full"} or (scope == "full" and tests) or (scope == "focused" and not tests):
         raise ValueError("full takes no selectors; focused requires test selectors")
+    isolation = preflight(root)
+    dependencies = dependency_preflight(root)
     before = workspace_snapshot(root)
     environment = environment_snapshot()
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ") + "-" + uuid.uuid4().hex[:8]
     output = root / "logs" / "validation" / stamp
     output.mkdir(parents=True)
     started = time.monotonic()
-    compilation = compile_all(root, before["files"], output / "compiled") if scope == "full" else None
     # OS temp keeps research guards outside the checkout and avoids pytest's
     # shared stale/permission-limited pytest-of-user directory. Preserve on failure.
     private_temp = Path(tempfile.mkdtemp(prefix="chronos-validation-")).resolve()
     if private_temp.is_relative_to(root):
         raise ValueError("System temporary directory must be outside the checkout")
+    compilation = compile_all(root, before["files"], output / "compiled") if scope == "full" else None
     command = [sys.executable, "-B", "-X", "utf8", "-m", "pytest", "-m", "not live_api",
                "-o", "addopts=-ra", "-q", "--maxfail=1", "--durations=10",
                "--basetemp", str(private_temp / "pytest"), *tests]
@@ -166,7 +196,8 @@ def run_validation(root: Path, scope: str, tests: list[str] | None = None) -> tu
     environment_after = environment_snapshot()
     stable = before == after and environment == environment_after
     receipt = {"contract": CONTRACT, "scope": scope, "finished_at": datetime.now(timezone.utc).isoformat(),
-               "workspace": before, "environment": environment, "selectors": tests,
+               "workspace": before, "environment": environment, "isolation": isolation, "selectors": tests,
+               "dependency_preflight": dependencies,
                "compile": compilation, "pytest": result, "command": command,
                "excluded_marker": "live_api", "stable_source_and_environment": stable,
                "passed": bool(stable and result and result["exit_code"] == 0
@@ -183,20 +214,35 @@ def run_validation(root: Path, scope: str, tests: list[str] | None = None) -> tu
 def check_receipt(path: Path, root: Path = ROOT) -> dict:
     receipt = json.loads(path.read_text(encoding="utf-8"))
     compilation, result = receipt.get("compile") or {}, receipt.get("pytest") or {}
+    try:
+        isolation_matches = receipt.get("isolation") == preflight(root)
+    except IsolationError:
+        isolation_matches = False
     valid = (receipt.get("contract") == CONTRACT and receipt.get("scope") == "full"
              and receipt.get("passed") is True and receipt.get("stable_source_and_environment") is True
              and compilation.get("passed") is True
              and result.get("exit_code") == 0
              and receipt.get("excluded_marker") == "live_api"
+             and receipt.get("isolation") == {"profile": PROFILE, "installed_profile": False,
+                                               "ambient_chronos_environment": False}
+             and (receipt.get("dependency_preflight") or {}).get("pinned_dependencies_match") is True
              and receipt.get("selectors") == [])
     current, environment = workspace_snapshot(root), environment_snapshot()
-    source_same = receipt.get("workspace") == current
+    recorded_workspace = receipt.get("workspace") or {}
+    source_same = all(recorded_workspace.get(key) == current.get(key)
+                      for key in ("files", "source_text_normalization"))
+    installation_same = all(recorded_workspace.get(key) == current.get(key)
+                            for key in ("installation_settings_sha256", "server_settings_sha256"))
     environment_same = receipt.get("environment") == environment
     log = path.parent / "pytest.log"
     log_intact = log.is_file() and hashlib.sha256(log.read_bytes()).hexdigest() == result.get("log_sha256")
-    return {"valid_full_receipt": bool(valid and source_same and environment_same and log_intact),
+    source_valid = bool(valid and source_same and environment_same and log_intact)
+    return {"valid_full_receipt": bool(source_valid and installation_same and isolation_matches),
+            "valid_source_receipt": source_valid,
             "source_matches": source_same, "environment_matches": environment_same,
+            "installation_settings_match": installation_same,
             "test_log_matches": log_intact,
+            "isolation_matches": isolation_matches,
             "new_tests_executed": False}
 
 
@@ -205,8 +251,14 @@ def main(argv=None) -> int:
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--run", choices=("focused", "full"))
     mode.add_argument("--check-receipt", type=Path)
+    mode.add_argument("--preflight", action="store_true")
     parser.add_argument("tests", nargs="*")
     args = parser.parse_args(argv)
+    if args.preflight:
+        if args.tests:
+            parser.error("preflight takes no tests")
+        print(json.dumps({"ready": True, **preflight(ROOT), **dependency_preflight(ROOT)}, ensure_ascii=False))
+        return 0
     if args.check_receipt:
         if args.tests:
             parser.error("receipt check takes no tests")
@@ -222,4 +274,11 @@ def main(argv=None) -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    try:
+        raise SystemExit(main())
+    except IsolationError as exc:
+        print(json.dumps({"ready": False, "category": "ISOLATION", "reason": str(exc)}, ensure_ascii=False))
+        raise SystemExit(2)
+    except ValidationEnvironmentError as exc:
+        print(json.dumps({"ready": False, "category": "DEPENDENCY", "reason": str(exc)}, ensure_ascii=False))
+        raise SystemExit(2)

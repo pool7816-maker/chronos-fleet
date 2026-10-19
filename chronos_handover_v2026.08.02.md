@@ -1,5 +1,20 @@
 # 크로노스 — 새 창용 전체 시스템 인수인계
 
+### 개발 격리·기존 입력 보존 계약 (2026-10-20)
+
+`3d78999` GitHub·Drive 동기화는 완료됐으며 이번 시작 sync도 MATCH였다.
+W01은 테스트 시작 전에 설치 profile/상속 CHRONOS 환경·의존성을 검사하고 SQLite 연결/ATTACH를
+임시 저장소로 제한한다. 운영 DB resolver 우선순위는 유지한다. source receipt v2는 소스와
+설치 설정 일치를 따로 보고하며 운영 config를 시험에 복사해 통과로 맞추지 않는다.
+W02는 실제 UI 관련 호출 33쌍, 기존 v12 3개·후속 20개 명령의 대상/CAS/분류/감사/파생 계약이다.
+독립 입출금·사용 가능 현금·배당·위성 분류·그룹 정정·기준점·탄약·판단 연결/리뷰·수동 원천·
+개인 제약·결산/메모·외부 원문을 보존한다. 역사 화면/연구·소급/가격 도구는 별도 경계다.
+상세 `docs/PLATFORM_DEVELOPMENT_ISOLATION.md`, `docs/PLATFORM_INPUT_PORTING.md`,
+`docs/PLATFORM_INPUT_CONTRACTS.json`. 새 명령 route/DDL/금융 저장은 이번 구현 범위가 아니다.
+다음은 W03 adapter/감사·공통 receipt/PC 관리·App 폼, 이후 기동/알림·전체 private 복구와 전환 준비다.
+v12 SQL/서명·운영 DB/설정/예약/조회 서버·기존 입력·정책/세대/shadow/주문 권한은 유지한다.
+최종 소스 검증은 해당 validation receipt를 따른다. 이번 새 커밋의 원격 반영은 별도 승인이다.
+
 ### 새 기록 서버·백업 수용 경계 준비 (2026-10-18)
 
 `34459fe`까지의 승인 GitHub·Drive 동기화와 전용 인증 준비/제한 계정 proof는 완료 기록이다.
