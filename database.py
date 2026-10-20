@@ -4807,6 +4807,60 @@ def upsert_rule_attribution(fired_date: str, rule_id: str, action: str | None,
 # R2 (2026-07-05): 배당/분배금 기록 — §2-G 금융소득 종합과세 감시
 # ──────────────────────────────────────────────
 
+def save_external_cash_in_transaction(con, *, date_str, direction, amount_usd,
+                                      fx_rate, amount_krw=None, memo=""):
+    """Same EXTERNAL_CASH leg as the ledger UI; caller owns facts/receipt commit."""
+    from record_taxonomy import EXTERNAL_CASH_DIRECTIONS
+    actions = {"DEPOSIT": "BUY", "WITHDRAWAL": "SELL"}
+    if not con.in_transaction:
+        raise RuntimeError("external cash requires an owning transaction")
+    day = validate_kst_iso_date(date_str, field_name="cash event date")
+    if direction not in EXTERNAL_CASH_DIRECTIONS or direction not in actions:
+        raise ValueError("invalid external cash direction")
+    usd, fx = float(amount_usd), float(fx_rate)
+    krw = usd * fx if amount_krw is None else float(amount_krw)
+    if any(not math.isfinite(value) or value <= 0 for value in (usd, fx, krw)):
+        raise ValueError("external cash amounts and FX must be finite and positive")
+    if abs(krw / fx - usd) > max(0.01, usd * 0.01):
+        raise ValueError("cash USD/KRW/FX do not reconcile")
+    group = create_trade_group(con, [dict(date=day, ticker="CASH",
+        action=actions[direction], quantity=usd, price=1.0,
+        amount_krw=krw, memo=f"[현금] {EXTERNAL_CASH_DIRECTIONS[direction]} | {memo}",
+        leg_type="EXTERNAL_CASH")])
+    mark_portfolio_snapshot_dirty(con=con)
+    return {"trade_group_id": group, "amount_usd": usd, "amount_krw": krw, "direction": direction}
+
+
+def save_available_cash_balance_in_transaction(con, *, as_of_date, available_cash_usd,
+                                               adjustment_type, memo=""):
+    """Today's one-USD confirmation; preserve existing cash reconciliation math."""
+    if as_of_date != kst_today().isoformat():
+        raise ValueError("available cash confirmation must use KST today")
+    result, _, _ = save_strategy_cash_reconciliation_in_transaction(con, as_of_date,
+        cash_usd=available_cash_usd, cash_krw=0.0, settled_cash_available_usd=available_cash_usd,
+        adjustment_type=adjustment_type, memo=memo, confirmation_source="USER_CONFIRMED")
+    mark_portfolio_snapshot_dirty(con=con)
+    return result
+
+
+def save_dividend_in_transaction(con, date_str, source_ticker, amount_usd, fx_rate, memo=""):
+    """Net cash only. Structured gross/withholding evidence is owned by the command audit."""
+    if not con.in_transaction:
+        raise RuntimeError("dividend requires an owning transaction")
+    day = validate_kst_iso_date(date_str, field_name="dividend date")
+    source = str(source_ticker or "").strip().upper()
+    amount, fx = float(amount_usd), float(fx_rate)
+    if not source or any(not math.isfinite(v) or v <= 0 for v in (amount, fx, amount * fx)):
+        raise ValueError("dividend source, net amount and FX are required")
+    row = con.execute(
+        "INSERT INTO trades (date,ticker,action,quantity,price,amount_krw,memo,leg_type) "
+        "VALUES (?, 'CASH', 'BUY', ?, 1.0, ?, ?, 'DIVIDEND')",
+        (day, amount, amount * fx, f"[배당] {source} {memo}".strip()))
+    mark_portfolio_snapshot_dirty(con=con)
+    return {"trade_id": row.lastrowid, "source_ticker": source, "net_cash_usd": amount,
+            "fx_rate": fx, "amount_krw": amount * fx}
+
+
 def save_dividend(date_str: str, source_ticker: str, amount_usd: float,
                   fx_rate: float | None, memo: str = "") -> bool:
     """배당/분배금 입금 — CASH BUY + leg_type='DIVIDEND'.
@@ -4816,24 +4870,8 @@ def save_dividend(date_str: str, source_ticker: str, amount_usd: float,
     """
     try:
         date_str = validate_kst_iso_date(date_str, field_name="dividend date")
-        source = str(source_ticker or "").strip().upper()
-        if not source:
-            return False
-        amount = float(amount_usd)
-        if not math.isfinite(amount) or amount <= 0:
-            return False
-        fx = float(fx_rate)
-        if not math.isfinite(fx) or fx <= 0:
-            return False
         with db_session(write=True) as con:
-            con.execute(
-                "INSERT INTO trades (date, ticker, action, quantity, price, "
-                "amount_krw, memo, leg_type) VALUES (?,?,?,?,?,?,?,?)",
-                (date_str, "CASH", "BUY", amount, 1.0,
-                 amount * fx,
-                 f"[배당] {source} {memo}".strip(),
-                 "DIVIDEND"))
-            mark_portfolio_snapshot_dirty(con=con)
+            save_dividend_in_transaction(con, date_str, source_ticker, amount_usd, fx_rate, memo)
         return True
     except Exception as e:
         print(f"[database] 배당 기록 실패: {e}")

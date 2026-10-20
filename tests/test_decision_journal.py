@@ -74,7 +74,7 @@ def file_state(path):
 def test_v7_runtime_works_until_explicit_optional_migration(v7_db):
     before = file_state(v7_db)
     status = inspect_schema()
-    assert status.compatible and status.current_version == 7 and status.pending_versions == (8, 9, 10, 11, 12)
+    assert status.compatible and status.current_version == 7 and status.pending_versions == (8, 9, 10, 11, 12, 13)
     with sqlite3.connect(v7_db) as con:
         assert journal.read_optional_events(con)["state"] == "OPTIONAL_MIGRATION_REQUIRED"
     assert file_state(v7_db) == before
@@ -114,7 +114,7 @@ def test_failed_optional_ddl_rolls_back_without_touching_v7(v7_db):
         apply_migrations(backup=False, migrations=(*MIGRATIONS[:7], migration))
     with sqlite3.connect(v7_db) as con:
         assert con.execute("SELECT name FROM sqlite_master WHERE name='decision_probe'").fetchone() is None
-        assert inspect_schema(con).compatible and inspect_schema(con).pending_versions == (8, 9, 10, 11, 12)
+        assert inspect_schema(con).compatible and inspect_schema(con).pending_versions == (8, 9, 10, 11, 12, 13)
 
 
 def test_retrospective_date_and_source_hash_never_certify_prior_knowledge(temp_db):

@@ -1,6 +1,6 @@
 // Only an unresolved request is retained in this tab. Never store account snapshots/auth.
 export const PENDING_KEY = 'chronos.pending-record.v1';
-const definiteFailures = new Set(['INVALID_RECORD','INVALID_REQUEST_ID','STALE_RECORD_STATE','WRITES_DISABLED','UNAUTHORIZED','WRITE_ORIGIN_REQUIRED','OPTIONAL_MIGRATION_REQUIRED','INVALID_JSON','REQUEST_TOO_LARGE','REQUEST_TIMEOUT','BACKUP_NOT_READY']);
+const definiteFailures = new Set(['INVALID_COMMAND','INVALID_RECORD','INVALID_REQUEST_ID','STALE_RECORD_STATE','WRITES_DISABLED','UNAUTHORIZED','WRITE_ORIGIN_REQUIRED','OPTIONAL_MIGRATION_REQUIRED','INVALID_JSON','REQUEST_TOO_LARGE','REQUEST_TIMEOUT','BACKUP_NOT_READY']);
 function stable(value) {
   if(Array.isArray(value)) return value.map(stable);
   if(value!==null && typeof value==='object') return Object.fromEntries(Object.keys(value).sort().map(k=>[k,stable(value[k])]));
@@ -33,6 +33,15 @@ export class RecordClient {
   async submit(operation,body,token) {
     if(this.busy || this.pending || this.storageFailure) throw new Error('미확인 요청 또는 브라우저 세션 저장 상태를 먼저 확인하세요.');
     const pending={request_id:this.uuid(),operation,expected_state_token:token,confirmed:true,body};
+    return this.start(pending);
+  }
+  async submitCommand(command,body,token) {
+    if(this.busy || this.pending || this.storageFailure) throw new Error('미확인 요청 또는 브라우저 세션 저장 상태를 먼저 확인하세요.');
+    return this.start({contract_version:1,command,request_id:this.uuid(),target:{kind:'NEW'},
+      expected_state_token:token,expected_target_sha256:null,confirmed:true,body});
+  }
+  async start(pending) {
+    pending=JSON.parse(JSON.stringify(pending));
     this.storage.setItem(PENDING_KEY,JSON.stringify(pending)); // failure prevents POST
     this.pending=pending; this.uncertain=false;
     return this.retry();
@@ -47,15 +56,26 @@ export class RecordClient {
   async check() {
     if(!this.pending || this.busy) throw new Error('확인할 요청이 없거나 처리 중입니다.');
     this.busy=true;
-    try { const receipt=await this.transport('/api/v1/receipts/'+this.pending.request_id); this.complete(receipt); return {receipt,recovered:true}; }
+    try { const receipt=await this.transport('/api/v1/receipts/'+this.pending.request_id); this.complete(receipt); return await this.withEffects({receipt,recovered:true}); }
     finally { this.busy=false; }
+  }
+  async withEffects(result) {
+    if(!result.receipt.command) return result;
+    try {
+      const effect=await this.transport('/api/v1/receipts/'+result.receipt.request_id+'/effects');
+      if(effect.request_id!==result.receipt.request_id || !['pending','partial','complete'].includes(effect.status)) throw new Error('effect mismatch');
+      return {...result,refresh:effect};
+    } catch {
+      // A verified receipt settles the financial save even if effect lookup fails.
+      return {...result,refresh:{status:'partial',reason:'EFFECT_STATUS_UNAVAILABLE'}};
+    }
   }
   async retry() {
     if(!this.pending || this.busy) throw new Error('확인할 요청이 없거나 처리 중입니다.');
     this.busy=true; const wasUncertain=this.uncertain;
     try {
-      const result=await this.transport('/api/v1/records',{method:'POST',headers:{'Content-Type':'application/json','X-Chronos-Confirm':'record'},body:JSON.stringify(this.pending)});
-      this.complete(result.receipt); return result;
+      const result=await this.transport(this.pending.command?'/api/v1/commands':'/api/v1/records',{method:'POST',headers:{'Content-Type':'application/json','X-Chronos-Confirm':'record'},body:JSON.stringify(this.pending)});
+      this.complete(result.receipt); return await this.withEffects(result);
     } catch(error) {
       if((!wasUncertain && definiteFailures.has(error.code)) || error.code==='STALE_RECORD_STATE') {
         this.storage.removeItem(PENDING_KEY); this.pending=null;

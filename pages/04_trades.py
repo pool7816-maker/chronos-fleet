@@ -32,10 +32,12 @@ from database import (
     save_trade, create_trade_group, mark_portfolio_snapshot_dirty,
     load_satellite_asset_metadata, upsert_satellite_asset_metadata,
     save_dividend,
+    save_external_cash_in_transaction,
     load_active_deep_buy_ammo_cycle, save_deep_buy_ammo_cycle,
     add_deep_buy_ammo_event, close_deep_buy_ammo_cycle,
 )
 from config import PORTFOLIO_TICKERS
+from record_taxonomy import EXTERNAL_CASH_DIRECTIONS
 from analyzers.cash_accounting import build_live_cash_accounting_view
 from analyzers.deep_buy_ammo import (
     build_ammo_snapshot,
@@ -795,7 +797,8 @@ if is_tab1:
         with col1:
             st.caption(f"📅 {cash_date} · 환율 기본값 {_fx_cash:,.0f}원/$ (거래일 기준)")
             cash_type = st.selectbox(
-                "유형", ["계좌 외부에서 입금 후 달러 환전", "달러 매도 후 계좌 외부로 출금"])
+                "유형", list(EXTERNAL_CASH_DIRECTIONS), format_func=EXTERNAL_CASH_DIRECTIONS.get,
+                index=None, placeholder="선택해주세요")
         with col2:
             cash_amount_krw = st.number_input(
                 "원화 금액 (원)", min_value=0, step=10000, value=0)
@@ -809,7 +812,9 @@ if is_tab1:
 
         submitted_cash = st.form_submit_button("💾 현금 기록 저장")
         if submitted_cash:
-            if cash_amount_krw == 0 and cash_amount_usd == 0:
+            if cash_type not in EXTERNAL_CASH_DIRECTIONS:
+                st.error("입금/출금 유형을 선택해주세요.")
+            elif cash_amount_krw == 0 and cash_amount_usd == 0:
                 st.error("금액을 입력해주세요.")
             elif cash_fx <= 0:
                 st.error("환율은 0보다 커야 합니다.")
@@ -827,16 +832,13 @@ if is_tab1:
                 # 원화 금액 우선, 없으면 달러×환율
                 krw_val = cash_amount_krw if cash_amount_krw > 0 else cash_amount_usd * cash_fx
                 usd_val = cash_amount_usd if cash_amount_usd > 0 else cash_amount_krw / cash_fx
-                action_cash = "BUY" if "입금" in cash_type else "SELL"
                 con = get_connection()
                 try:
                     # 순수 입출금 = 외부 현금흐름(EXTERNAL_CASH) — TWR이 입출금으로 인식
-                    create_trade_group(con, [
-                        {"date": cash_date.isoformat(), "ticker": "CASH",
-                         "action": action_cash, "quantity": usd_val, "price": 1.0,
-                         "amount_krw": krw_val, "memo": f"[현금] {cash_type} | {cash_memo}",
-                         "leg_type": "EXTERNAL_CASH"}])
-                    mark_portfolio_snapshot_dirty(con=con)
+                    con.execute("BEGIN IMMEDIATE")
+                    save_external_cash_in_transaction(con, date_str=cash_date.isoformat(),
+                        direction=cash_type, amount_usd=usd_val, fx_rate=cash_fx,
+                        amount_krw=krw_val, memo=cash_memo)
                     con.commit()
                 except Exception as exc:
                     con.rollback()

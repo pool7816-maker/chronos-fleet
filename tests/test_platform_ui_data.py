@@ -57,12 +57,14 @@ def test_ui_projection_uses_current_engine_and_hides_dirty_evidence(temp_db,monk
 
 
 def test_canonical_options_never_default_financial_classification():
-    from record_taxonomy import TRADE_TYPES,CASH_ADJUSTMENTS
+    from record_taxonomy import TRADE_TYPES,CASH_ADJUSTMENTS,COMMAND_TYPES,EXTERNAL_CASH_DIRECTIONS
     from decision_journal import INTENTIONS,TIMINGS
     from research_topics import topic_options
     opts=ui.form_options()
     assert {r['code']:r['label'] for r in opts['trade_types']}==TRADE_TYPES
     assert {r['code']:r['label'] for r in opts['cash_adjustments']}==CASH_ADJUSTMENTS
+    assert {r['code']:r['label'] for r in opts['command_types']}==COMMAND_TYPES
+    assert {r['code']:r['label'] for r in opts['cash_directions']}==EXTERNAL_CASH_DIRECTIONS
     assert {r['code']:r['label'] for r in opts['intentions']}==INTENTIONS
     assert {r['code']:r['label'] for r in opts['timings']}==TIMINGS
     assert opts['topics']==topic_options()

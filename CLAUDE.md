@@ -14,6 +14,11 @@
 
 ## 실행 환경
 
+- 2026-10-20 W03 현금 3개 명령/감사·확인서/PC·모바일 폼: `docs/PLATFORM_CASH_COMMANDS.md`.
+  새 선택 이관 13은 코드/임시 DB 검증이며 운영에는 미적용이다. v12 원래 SQL/서명은 유지한다.
+  운영 v11 조회/기존 v12 기록 호환, 신규 명령의 v13/ACK 차단과 쓰기 OFF를 구분한다.
+  나머지 17개 입력 대체·운영 전환·무인/정기 백업/전체 복구는 후속이다.
+
 - 2026-10-20 개발 격리/입력 이관 설계: `docs/PLATFORM_DEVELOPMENT_ISOLATION.md`,
   `docs/PLATFORM_INPUT_PORTING.md`. 설치 profile/상속 CHRONOS 환경은 시험 시작 전 차단한다.
   임시 DB/fixture만 허용하며 운영 경로 권위는 유지한다. 새 명령은 설계이며 route/DDL는 추가하지 않는다.

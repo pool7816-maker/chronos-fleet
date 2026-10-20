@@ -1,0 +1,192 @@
+"""Explicit cash commands. Facts, audit and receipt share the caller's writer transaction."""
+from datetime import datetime, timezone
+import json
+import re
+
+import platform_api_core as core
+from write_authority import service_writer
+
+
+def available(con):
+    return bool(con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='platform_command_receipt'").fetchone())
+
+
+def find(con, principal, request_id):
+    if not available(con):
+        return None
+    row = con.execute("SELECT command,request_sha256,response_json,response_sha256 FROM platform_command_receipt "
+                      "WHERE principal=? AND request_id=?", (principal, request_id)).fetchone()
+    if row is None:
+        return None
+    try:
+        receipt = json.loads(row[2])
+        if (core.digest(receipt) != row[3] or receipt["request_id"] != request_id
+                or receipt["command"] != row[0] or receipt["request_sha256"] != row[1]
+                or core.digest(receipt["request"]) != row[1]):
+            raise ValueError("receipt")
+        audits = con.execute("SELECT object_type,object_key,before_json,before_sha256,after_json,after_sha256,reason "
+                             "FROM platform_command_audit WHERE principal=? AND request_id=? ORDER BY sequence",
+                             (principal, request_id)).fetchall()
+        if len(audits) != 1:
+            raise ValueError("audit count")
+        kind, key, before, before_hash, after, after_hash, reason = audits[0]
+        before, after = json.loads(before), json.loads(after)
+        audit = dict(object_type=kind, object_key=key, before=before, after=after, reason=reason)
+        if core.digest(before) != before_hash or core.digest(after) != after_hash or core.digest(audit) != receipt["audit_sha256"]:
+            raise ValueError("audit")
+    except (ValueError, TypeError, KeyError):
+        raise core.APIError("RECEIPT_INTEGRITY", "저장 확인서·감사 이력 검증이 필요합니다.", 503) from None
+    return row[0], row[1], receipt
+
+
+def _cash_snapshot(con):
+    from database import load_cash_ledger_evidence, kst_today
+    rows = con.execute("SELECT date,keyword,value,memo,created_at FROM manual_indicators WHERE date=? AND "
+        "keyword IN ('BROKER_CASH_USD','BROKER_CASH_KRW','BROKER_SETTLED_CASH_USD','BROKER_CASH_CONFIRMATION_SOURCE') "
+        "ORDER BY keyword", (kst_today().isoformat(),)).fetchall()
+    return {"cash": load_cash_ledger_evidence(connection=con), "today_confirmation_rows": rows}
+
+
+def _apply(con, command, body):
+    from database import (save_external_cash_in_transaction, save_available_cash_balance_in_transaction,
+                          save_dividend_in_transaction)
+    memo = core._memo(body.get("memo", ""))
+    if command == "EXTERNAL_CASH_RECORD":
+        core._fields(body, ("date", "direction", "amount_usd", "fx_rate"), ("amount_krw", "memo"))
+        amount, fx = core._number(body["amount_usd"]), core._number(body["fx_rate"])
+        krw = core._number(body["amount_krw"]) if "amount_krw" in body else None
+        facts = save_external_cash_in_transaction(con, date_str=body["date"], direction=body["direction"],
+            amount_usd=amount, fx_rate=fx, amount_krw=krw, memo=memo)
+        return facts, body["date"]
+    if command == "AVAILABLE_CASH_CONFIRM":
+        core._fields(body, ("as_of_date", "available_cash_usd", "adjustment_type"), ("memo",))
+        from record_taxonomy import CASH_ADJUSTMENTS
+        if not isinstance(body["adjustment_type"], str) or body["adjustment_type"] not in CASH_ADJUSTMENTS:
+            raise ValueError("정본 현금 대사 유형을 선택하세요.")
+        facts = save_available_cash_balance_in_transaction(con, as_of_date=body["as_of_date"],
+            available_cash_usd=core._number(body["available_cash_usd"], zero=True),
+            adjustment_type=body["adjustment_type"], memo=memo)
+        return facts, facts["as_of_date"]
+    if command != "DIVIDEND_RECORD":
+        raise ValueError("이 명령의 저장 처리는 아직 구현되지 않았습니다.")
+    core._fields(body, ("date", "source_ticker", "net_cash_usd", "fx_rate"),
+                 ("gross_usd", "withholding_usd", "source_ref", "memo"))
+    ticker = body["source_ticker"]
+    if not isinstance(ticker, str) or not re.fullmatch(r"[A-Z][A-Z0-9.-]{0,11}", ticker) or ticker == "CASH":
+        raise ValueError("배당 원천 티커를 확인하세요.")
+    net, fx = core._number(body["net_cash_usd"]), core._number(body["fx_rate"])
+    gross, tax = body.get("gross_usd"), body.get("withholding_usd")
+    if (gross is None) != (tax is None):
+        raise ValueError("총배당과 원천세는 함께 입력하거나 모두 미확인으로 남겨주세요.")
+    if gross is not None:
+        gross, tax = core._number(gross), core._number(tax, zero=True)
+        if abs(gross - tax - net) > 0.00000001:
+            raise ValueError("총배당에서 원천세를 뺀 금액이 실제 순입금과 다릅니다.")
+    facts = save_dividend_in_transaction(con, body["date"], ticker, net, fx, memo)
+    facts.update(gross_usd=gross, withholding_usd=tax, source_ref=core._memo(body.get("source_ref", "")))
+    return facts, body["date"]
+
+
+def _effect(con, principal, request_id, status, result):
+    row = con.execute("SELECT COALESCE(MAX(attempt_no),-1)+1 FROM platform_command_effect "
+                      "WHERE principal=? AND request_id=?", (principal, request_id)).fetchone()
+    con.execute("INSERT INTO platform_command_effect VALUES(?,?,?,'PORTFOLIO',?,?,?,?)",
+                (principal, request_id, row[0], status, datetime.now(timezone.utc).isoformat(),
+                 core.canonical(result), core.digest(result)))
+
+
+def get_effect(principal, request_id):
+    principal, request_id = core._principal(principal), core._request_id(request_id)
+    with core.readonly_snapshot() as scope:
+        con = scope.connection
+        if not core._capability(con)["command_receipts_available"]:
+            raise core.APIError("OPTIONAL_MIGRATION_REQUIRED", "명령 확인서용 선택 이관이 필요합니다.", 503)
+        if find(con, principal, request_id) is None:
+            raise core.APIError("RECEIPT_NOT_FOUND", "이 요청의 명령 확인서가 없습니다.", 404)
+        row = con.execute("SELECT status,recorded_at,result_json,result_sha256 FROM platform_command_effect "
+                          "WHERE principal=? AND request_id=? ORDER BY attempt_no DESC LIMIT 1",
+                          (principal, request_id)).fetchone()
+        if row is None:
+            raise core.APIError("RECEIPT_INTEGRITY", "파생 갱신 상태를 확인할 수 없습니다.", 503)
+        result = json.loads(row[2])
+        if core.digest(result) != row[3] or result.get("status") != row[0]:
+            raise core.APIError("RECEIPT_INTEGRITY", "파생 갱신 상태 검증이 필요합니다.", 503)
+        return {"request_id": request_id, "recorded_at": row[1], **result}
+
+
+@service_writer("API")
+def execute(principal, envelope, *, writes_enabled=False, new_record_guard=None):
+    if writes_enabled is not True:
+        raise core.APIError("WRITES_DISABLED", "운영 기록 API는 아직 활성화되지 않았습니다.", 403)
+    principal = core._principal(principal)
+    from record_taxonomy import COMMAND_TYPES
+    try:
+        core._fields(envelope, ("contract_version", "command", "request_id", "target", "expected_state_token",
+                               "expected_target_sha256", "confirmed", "body"))
+        request_id = core._request_id(envelope["request_id"])
+        command = envelope["command"]
+        if (type(envelope["contract_version"]) is not int or envelope["contract_version"] != 1
+                or not isinstance(command, str) or command not in COMMAND_TYPES
+                or envelope["confirmed"] is not True or envelope["target"] != {"kind": "NEW"}
+                or envelope["expected_target_sha256"] is not None or not isinstance(envelope["body"], dict)
+                or not isinstance(envelope["expected_state_token"], str)
+                or not re.fullmatch(r"[0-9a-f]{64}", envelope["expected_state_token"])):
+            raise ValueError("명령 종류·대상·확인값을 확인하세요.")
+        if len(core.canonical(envelope).encode("utf-8")) > 65536:
+            raise ValueError("기록 요청 크기를 줄이세요.")
+        request_hash = core.digest(envelope)
+    except (ValueError, TypeError, OverflowError) as exc:
+        raise core.APIError("INVALID_COMMAND", str(exc), 422) from exc
+    from decision_journal import _write_session
+    try:
+        with _write_session() as con:
+            if not core._capability(con)["command_receipts_available"]:
+                raise core.APIError("OPTIONAL_MIGRATION_REQUIRED", "명령·감사 기록용 선택 이관이 필요합니다.", 503)
+            previous = core._receipt(con, principal, request_id)
+            if previous:
+                if previous[:2] != (command, request_hash):
+                    raise core.APIError("REQUEST_ID_REUSED", "같은 요청 ID의 내용이 다릅니다. 확인서를 먼저 조회하세요.")
+                return {"receipt": previous[2], "replayed": True, "refresh": {"status": "NOT_RETRIED"}}
+            if new_record_guard is None:
+                from record_admission import deny_new_record
+                deny_new_record(con)
+            admission = new_record_guard(con)
+            if not isinstance(admission, dict):
+                raise core.APIError("BACKUP_NOT_READY", "백업 확인 근거가 필요합니다.", 503)
+            if core.record_state(con)["state_token"] != envelope["expected_state_token"]:
+                raise core.APIError("STALE_RECORD_STATE", "원장이 변경됐습니다. 최신 자료를 보고 다시 확인하세요.")
+            before = _cash_snapshot(con)
+            facts, day = _apply(con, command, envelope["body"])
+            after = {"cash_state": _cash_snapshot(con), "facts": facts}
+            audit = {"object_type": "CASH_EVENT", "object_key": request_id, "before": before, "after": after,
+                     "reason": core._memo(envelope["body"].get("memo", ""))}
+            receipt = {"contract": "chronos.platform.command.v1", "command": command, "request_id": request_id,
+                "request": envelope, "request_sha256": request_hash, "saved": True,
+                "recorded_at": datetime.now(timezone.utc).isoformat(), "facts": facts,
+                "record_state_after": core.record_state(con), "audit_sha256": core.digest(audit),
+                "derived_state_at_commit": "PENDING_REFRESH"}
+            con.execute("INSERT INTO platform_command_receipt VALUES(?,?,?,?,?,?,?,?,?,?)",
+                (principal, request_id, command, request_hash, receipt["recorded_at"], core.canonical(envelope["target"]),
+                 envelope["expected_state_token"], core.canonical(receipt), core.digest(receipt), core.digest(admission)))
+            con.execute("INSERT INTO platform_command_audit VALUES(?,?,0,?,?,?,?,?,?,?)",
+                (principal, request_id, audit["object_type"], request_id, core.canonical(before), core.digest(before),
+                 core.canonical(after), core.digest(after), audit["reason"]))
+            _effect(con, principal, request_id, "pending", {"status": "pending", "reason": "PENDING_REFRESH"})
+            if not isinstance(new_record_guard(con), dict):
+                raise core.APIError("BACKUP_NOT_READY", "마지막 백업 확인 근거가 필요합니다.", 503)
+    except (ValueError, TypeError, OverflowError) as exc:
+        raise core.APIError("INVALID_COMMAND", str(exc), 422) from exc
+    try:
+        from analyzers.mutation_sync import synchronize_portfolio_dependents
+        result = synchronize_portfolio_dependents(day)
+        complete = result.get("status") == "complete"
+        refresh = {"status": "complete" if complete else "partial",
+                   "reason": "DERIVED_REFRESH_COMPLETE" if complete else "DERIVED_REFRESH_INCOMPLETE"}
+    except Exception:
+        refresh = {"status": "partial", "reason": "DERIVED_REFRESH_FAILED"}
+    try:
+        with _write_session() as con:
+            _effect(con, principal, request_id, refresh["status"], refresh)
+    except Exception:
+        refresh = {"status": "partial", "reason": "EFFECT_STATUS_UNAVAILABLE"}
+    return {"receipt": receipt, "replayed": False, "refresh": refresh}

@@ -80,6 +80,7 @@ def _capability(con):
         raise APIError("INCOMPATIBLE_SCHEMA", "DB 구조 검증이 필요합니다.", 503)
     return {"schema_version": status.current_version,
             "record_receipts_available": 12 not in status.pending_versions,
+            "command_receipts_available": 13 not in status.pending_versions,
             "pending_versions": list(status.pending_versions)}
 
 
@@ -135,8 +136,12 @@ def read_briefing():
 def _receipt(con, principal, request_id):
     row = con.execute("SELECT operation,request_sha256,response_json,response_sha256 FROM "
         "platform_record_receipt WHERE principal=? AND request_id=?", (principal, request_id)).fetchone()
+    from platform_commands import find
+    command = find(con, principal, request_id)
     if row is None:
-        return None
+        return command
+    if command is not None:
+        raise APIError("RECEIPT_INTEGRITY", "요청 ID가 두 확인서에 중복됐습니다.", 503)
     response = json.loads(row[2])
     if (digest(response) != row[3] or response.get("request_id") != request_id
             or response.get("operation") != row[0] or response.get("request_sha256") != row[1]

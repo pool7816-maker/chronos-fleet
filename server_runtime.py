@@ -84,7 +84,7 @@ def preflight(value, *, enable_writes=False):
         integrity = con.execute("PRAGMA quick_check").fetchall() == [("ok",)]
         from record_admission import schema_digest
         schema_hash = schema_digest(con) if enable_writes else None
-    if not schema.compatible or not integrity or (enable_writes and schema.current_version != 12):
+    if not schema.compatible or not integrity or (enable_writes and schema.current_version < 12):
         raise ValueError("Database schema/integrity preflight failed")
     gate = writer_gate(value) if enable_writes else None
     from record_admission import state

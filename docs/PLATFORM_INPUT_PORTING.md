@@ -1,7 +1,8 @@
 # 기존 입력 보존과 공통 명령 설계 (W02)
 
-2026-10-20 · 구현 범위는 입력 목록·명령/저장 계약 설계다. 새 route/DDL/금융 저장은 추가하지 않는다.
-기계 판독 목록은 `PLATFORM_INPUT_CONTRACTS.json`이다. W03에서 아래 adapter와 화면을 구현한다.
+2026-10-20 · W02 전체 입력 계약과 W03 진행 범위다. 현금 3개의 구현은 `PLATFORM_CASH_COMMANDS.md`를 따른다.
+기계 목록 `PLATFORM_INPUT_CONTRACTS.json`은 기존 v12 3개·신규 v13 3개·후속 17개와 실제 UI 호출을 구분한다.
+운영 schema/금융 기록 활성화는 변경하지 않는다. 아래 전체 대상 계약 중 미구현 부분은 계속 후속 설계다.
 기존 계산·회계·분류 정본을 재사용하며 전략/전술/ASK 의미·수치·승인·주문 권한은 바꾸지 않는다.
 
 ## 확인한 입력 공백
@@ -47,7 +48,8 @@ API_ONLY 전환 전에 보존 대상 입력은 App 또는 **PC 관리 화면**�
 
 ## 공통 envelope와 검증
 
-아래는 미래 `/api/commands` 계약 후보다. 현재 `/api/records` v12 envelope/오류/receipt를 바꾸지 않는다.
+새 `/api/v1/commands`는 현금 3개/NEW에 구현했고 나머지 target 유형은 후속 계약이다.
+기존 `/api/v1/records` v12 envelope/오류/receipt를 바꾸지 않는다.
 
 | 필드 | 계약 |
 |---|---|
@@ -75,7 +77,7 @@ API_ONLY 전환 전에 보존 대상 입력은 App 또는 **PC 관리 화면**�
 - TRADE/REVISE: record_taxonomy.TRADE_TYPES와 기존 BUY/SELL. fee_usd, new_deposit로 CASH leg를
   서버가 생성하며 클라이언트가 임의 leg를 전송하지 않는다. 외부 입금 여부 변경도 전체 그룹 preview에 표시한다.
 - EXTERNAL_CASH_RECORD: direction은 DEPOSIT/WITHDRAWAL 안정 코드와 한글 라벨을 정본에 추가한다.
-  USD/KRW와 실제 fx의 대사 허용 조건은 기존 원장 검증을 재사용한다. 환전과 배당을 외부 입금으로 위장하지 않는다.
+  USD/KRW와 실제 fx의 대사 허용 조건은 기존 원장 검증을 재사용한다. KRW 생략 시 서버가 환산한다. 환전과 배당을 외부 입금으로 위장하지 않는다.
 - CASH/AVAILABLE_CASH_CONFIRM: record_taxonomy.CASH_ADJUSTMENTS 재사용. 후자는 기존 서비스가
   현재 KST 날짜를 사용하므로 as_of_date가 오늘인지 확인하며 과거 수치를 오늘 값으로 자동 저장하지 않는다.
 - DIVIDEND_RECORD: net_cash_usd>0, 선택 gross_usd/withholding_usd/source_ref/memo.
@@ -133,7 +135,8 @@ deep_buy/metadata처럼 이미 con을 받는 함수는 재사용하되 오류/�
 ## 후속 명시 이관의 저장 설계
 
 v12의 SQL/서명/TRADE·CASH·DECISION CHECK/append-only trigger/기존 response는 불변이다.
-현재 registry는 12까지이며 후속 번호는 구현 시 다시 확인한다. 이번에는 migration 파일도 만들지 않는다.
+현재 registry에는 선택 13의 명령 receipt/감사/effect를 추가했다. 실제 운영에는 미적용이다.
+아래 전체 범용 설계 중 현금 3개 구현/제한은 PLATFORM_CASH_COMMANDS.md를 따르며 후속 번호는 다시 확인한다.
 
 | 새 저장소 후보 | 키·필수 내용 | 불변/원자 계약 |
 |---|---|---|
@@ -141,10 +144,11 @@ v12의 SQL/서명/TRADE·CASH·DECISION CHECK/append-only trigger/기존 respons
 | platform_command_audit | PK(principal,request_id,sequence), object_type/key, before_json/hash, after_json/hash, reason, source refs | receipt FK, 전후 canonical JSON/hash 대사, 삭제 후에도 감사 보존 |
 | platform_command_effect | PK(principal,request_id,attempt_no), scope, status, recorded_at, result_json/hash | 별도 append-only, pending/complete/partial; 원래 receipt를 덮어쓰지 않음 |
 
-구 receipt와 새 receipt 양쪽 insert에 상호 중복을 거절하는 **새 이관 소유 trigger**를 추가하는 설계다.
+선택 13은 구 receipt와 새 receipt 양쪽 insert의 상호 중복을 거절하는 **새 이관 소유 trigger**를 구현한다.
 이는 v12 원래 SQL/서명을 수정하는 것과 구분한다. BEGIN IMMEDIATE·기존 PK와 함께 다른 경로에서도
 같은 principal/request_id를 두 테이블에 중복 저장하지 못하게 한다. 기존 principal별 UUID 재사용 계약을 유지한다.
-공통 GET은 양쪽 확인서와 별도 effect 최신 상태를 조회하고 정확 replay는 원래 응답을 유지한다.
+공통 GET은 양쪽 원래 확인서를 반환하고 `/receipts/{UUID}/effects`에서 v13의 최신 effect를 조회한다.
+정확 replay는 원래 응답을 유지한다.
 파생 재개는 별도 UUID·원래 receipt ID를 가진 명시 관리 명령으로 설계하며 금융 사실을 다시 쓰지 않는다.
 여러 파생 scope의 부분 성공도 각각 기록한다. 응답 유실/종료로 pending이면 상태를 보존하고 확인 대상으로 남긴다.
 

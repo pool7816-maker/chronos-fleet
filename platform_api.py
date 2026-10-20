@@ -77,6 +77,10 @@ def create_app(access=None, *, writes_enabled=False, web_directory=None, backup_
     async def receipt(request):
         return response(await run_in_threadpool(core.get_receipt,access.owner_login,request.path_params["request_id"]))
 
+    async def command_effect(request):
+        from platform_commands import get_effect
+        return response(await run_in_threadpool(get_effect,access.owner_login,request.path_params["request_id"]))
+
     async def performance(request):
         from platform_ui_data import read_performance
         query=dict(request.query_params)
@@ -96,7 +100,7 @@ def create_app(access=None, *, writes_enabled=False, web_directory=None, backup_
                ".svg":"image/svg+xml",".html":"text/html",".png":"image/png"}
         return FileResponse(path,media_type=media[path.suffix])
 
-    async def save(request):
+    async def save(request, *, command=False):
         try:
             async with asyncio.timeout(10):
                 raw = bytearray()
@@ -120,8 +124,12 @@ def create_app(access=None, *, writes_enabled=False, web_directory=None, backup_
             raise APIError("INVALID_JSON","기록 입력 형식을 확인하세요.",422)
         from record_admission import deny_new_record
         guard = backup_gate.require_ready if backup_gate is not None else deny_new_record
-        return response(await run_in_threadpool(core.record,access.owner_login,body,
+        from platform_commands import execute
+        return response(await run_in_threadpool(execute if command else core.record,access.owner_login,body,
                         writes_enabled=writes_enabled,new_record_guard=guard))
+
+    async def save_command(request):
+        return await save(request, command=True)
 
     async def known_error(request, exc):
         return response({"code":exc.code,"message":str(exc)},exc.status)
@@ -133,7 +141,9 @@ def create_app(access=None, *, writes_enabled=False, web_directory=None, backup_
         Route("/api/v1/briefing",briefing,methods=["GET"]),
         Route("/api/v1/performance",performance,methods=["GET"]),
         Route("/api/v1/receipts/{request_id}",receipt,methods=["GET"]),
+        Route("/api/v1/receipts/{request_id}/effects",command_effect,methods=["GET"]),
         Route("/api/v1/records",save,methods=["POST"]),
+        Route("/api/v1/commands",save_command,methods=["POST"]),
         Route("/app/",web_file,methods=["GET"]),Route("/app/{file_path:path}",web_file,methods=["GET"])],
         exception_handlers={APIError:known_error,Exception:unexpected_error})
 

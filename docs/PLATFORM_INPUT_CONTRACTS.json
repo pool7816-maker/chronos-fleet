@@ -1,6 +1,6 @@
 {
   "contract": "chronos.input_porting_design.v1",
-  "runtime_routes_added": false,
+  "runtime_routes_added": true,
   "operating_schema_changed": false,
   "as_of": "2026-10-20",
   "commands": [
@@ -101,28 +101,33 @@
     {
       "code": "EXTERNAL_CASH_RECORD",
       "label": "실제 입금·출금",
-      "state": "PLANNED",
+      "state": "IMPLEMENTED_V13",
       "services": [
-        "database:create_trade_group"
+        "database:create_trade_group",
+        "database:save_external_cash_in_transaction"
       ],
       "target": "NEW",
       "required_body": [
         "date",
         "direction",
         "amount_usd",
-        "amount_krw",
         "fx_rate"
       ],
       "surface": "APP",
-      "derivative": "PORTFOLIO"
+      "derivative": "PORTFOLIO",
+      "optional_body": [
+        "amount_krw",
+        "memo"
+      ]
     },
     {
       "code": "AVAILABLE_CASH_CONFIRM",
       "label": "사용 가능 현금 확정",
-      "state": "PLANNED",
+      "state": "IMPLEMENTED_V13",
       "services": [
         "analyzers.mutation_sync:save_available_cash_balance_and_sync",
-        "database:save_available_cash_balance"
+        "database:save_available_cash_balance",
+        "database:save_available_cash_balance_in_transaction"
       ],
       "target": "NEW",
       "required_body": [
@@ -131,14 +136,18 @@
         "adjustment_type"
       ],
       "surface": "APP",
-      "derivative": "PORTFOLIO"
+      "derivative": "PORTFOLIO",
+      "optional_body": [
+        "memo"
+      ]
     },
     {
       "code": "DIVIDEND_RECORD",
       "label": "실제 배당 순입금",
-      "state": "PLANNED",
+      "state": "IMPLEMENTED_V13",
       "services": [
-        "database:save_dividend"
+        "database:save_dividend",
+        "database:save_dividend_in_transaction"
       ],
       "target": "NEW",
       "required_body": [
@@ -148,7 +157,13 @@
         "fx_rate"
       ],
       "surface": "APP",
-      "derivative": "PORTFOLIO"
+      "derivative": "PORTFOLIO",
+      "optional_body": [
+        "gross_usd",
+        "withholding_usd",
+        "source_ref",
+        "memo"
+      ]
     },
     {
       "code": "SATELLITE_METADATA_SET",
@@ -476,6 +491,10 @@
     {
       "file": "pages/04_trades.py",
       "service": "database:save_dividend"
+    },
+    {
+      "file": "pages/04_trades.py",
+      "service": "database:save_external_cash_in_transaction"
     },
     {
       "file": "pages/04_trades.py",

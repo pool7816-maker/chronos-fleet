@@ -23,14 +23,15 @@ def form_options():
     from analyzers.performance_periods import PERIOD_OPTIONS
     from config import ADAPTIVE_GROWTH_POLICY
     from decision_journal import INTENTIONS, TIMINGS
-    from record_taxonomy import TRADE_TYPES, CASH_ADJUSTMENTS
+    from record_taxonomy import TRADE_TYPES, CASH_ADJUSTMENTS, COMMAND_TYPES, EXTERNAL_CASH_DIRECTIONS
     from research_topics import topic_options
     from database import kst_today
     pairs = lambda values: [{"code":code,"label":label} for code,label in values.items()]
     return {"strategy_name":ADAPTIVE_GROWTH_POLICY["display_name_kr"],"today":kst_today().isoformat(),
         "periods":pairs(dict(PERIOD_OPTIONS)),"trade_types":pairs(TRADE_TYPES),
         "cash_adjustments":pairs(CASH_ADJUSTMENTS),"intentions":pairs(INTENTIONS),"timings":pairs(TIMINGS),
-        "topics":topic_options(),"actions":pairs({"BUY":"매수","SELL":"매도"})}
+        "topics":topic_options(),"actions":pairs({"BUY":"매수","SELL":"매도"}),
+        "command_types":pairs(COMMAND_TYPES),"cash_directions":pairs(EXTERNAL_CASH_DIRECTIONS)}
 
 
 def briefing_view(snapshot):

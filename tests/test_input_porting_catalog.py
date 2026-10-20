@@ -9,11 +9,13 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def test_catalog_services_and_ui_mutations_are_accounted_for():
     catalog = json.loads((ROOT / "docs/PLATFORM_INPUT_CONTRACTS.json").read_text(encoding="utf-8"))
-    assert catalog["runtime_routes_added"] is catalog["operating_schema_changed"] is False
+    assert catalog["runtime_routes_added"] is True and catalog["operating_schema_changed"] is False
     commands = catalog["commands"]
     assert len({item["code"] for item in commands}) == len(commands)
     existing = {item["code"] for item in commands if item["state"] == "EXISTING_V12"}
     assert existing == {"TRADE", "CASH", "DECISION"}
+    from record_taxonomy import COMMAND_TYPES
+    assert {item["code"] for item in commands if item["state"] == "IMPLEMENTED_V13"} == set(COMMAND_TYPES)
     services = {service for item in commands for service in item["services"]}
     services.update(catalog["tool_dispositions"])
     for service in services:

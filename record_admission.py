@@ -62,14 +62,14 @@ class BackupGate:
     root_folder_id: str
     source_host: str
 
-    def status(self, *, now=None, expected_schema=None):
+    def status(self, *, now=None, expected_schema=None, include_evidence=False):
         now = now or datetime.now(timezone.utc)
         try:
             paths = sorted(self.directory.glob("ack_chronos_*.json"), reverse=True)
             if not paths:
                 return state("MISSING")
             ack_path = paths[0]
-            ack, _ = _json(ack_path)
+            ack, ack_raw = _json(ack_path)
             name = ack["manifest_file"]
             if (not isinstance(name, str) or Path(name).name != name
                     or not re.fullmatch(r"chronos_[A-Za-z0-9_-]+\.json", name)
@@ -115,9 +115,14 @@ class BackupGate:
                         or obj["md5"] != hashlib.md5(raw).hexdigest()):
                     raise ValueError("Provider manifest differs")
             age = (now - captured).total_seconds()
-            return state("READY" if age <= MAX_AGE_SECONDS else "STALE",
+            result = state("READY" if age <= MAX_AGE_SECONDS else "STALE",
                          snapshot_age_seconds=round(age, 3), captured_at=captured.isoformat(),
                          acknowledged_at=acknowledged.isoformat())
+            if include_evidence:
+                result["evidence"] = {"ack_sha256": hashlib.sha256(ack_raw).hexdigest(),
+                    "manifest_sha256": ack["manifest_sha256"], "captured_at": captured.isoformat(),
+                    "database_sha256": ack["database_sha256"], "schema_sha256": manifest["inventory"]["schema_sha256"]}
+            return result
         except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError, RecursionError):
             return state("INVALID")
 
@@ -133,10 +138,11 @@ class BackupGate:
                 or installed["writer_host"].casefold() != self.source_host.casefold()
                 or Path(installed["db_path"]).resolve() != self.source_path.resolve()):
             deny_new_record(connection)
-        result = self.status(expected_schema=schema_digest(connection))
+        result = self.status(expected_schema=schema_digest(connection), include_evidence=True)
         if not result["allowed"]:
             from platform_api_core import APIError
             raise APIError("BACKUP_NOT_READY", result["message"], 503)
+        return result["evidence"]
 
 
 def deny_new_record(_connection):

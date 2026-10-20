@@ -272,7 +272,7 @@ def test_real_engine_read_on_empty_db_has_no_external_fallback(temp_db,monkeypat
     before=Path(temp_db.path).read_bytes()
     result=core.read_briefing()
     assert result["packet"] and result["portfolio"]["found"] is False
-    assert result["capability"]["schema_version"]==12
+    assert result["capability"]["schema_version"]==MIGRATIONS[-1].version
     assert Path(temp_db.path).read_bytes()==before
 
 
