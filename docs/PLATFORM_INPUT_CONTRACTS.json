@@ -24,7 +24,10 @@
         "new_deposit"
       ],
       "surface": "APP",
-      "derivative": "PORTFOLIO"
+      "derivative": "PORTFOLIO",
+      "optional_body": [
+        "action_note"
+      ]
     },
     {
       "code": "CASH",
@@ -201,7 +204,10 @@
         "expected_metadata_sha256"
       ],
       "surface": "PC_ADMIN",
-      "derivative": "PORTFOLIO"
+      "derivative": "PORTFOLIO",
+      "optional_body": [
+        "action_note"
+      ]
     },
     {
       "code": "CHECKPOINT_SET",
@@ -242,14 +248,16 @@
     {
       "code": "AMMO_CYCLE_OPEN",
       "label": "탄약 사이클 승인·생성",
-      "state": "PLANNED",
+      "state": "IMPLEMENTED_V13",
       "services": [
-        "database:save_deep_buy_ammo_cycle"
+        "database:save_deep_buy_ammo_cycle",
+        "platform_ammo_commands:apply"
       ],
       "target": "NEW",
       "required_body": [
         "snapshot",
         "expected_portfolio_revision",
+        "expected_cycle_head_sha256",
         "approved"
       ],
       "surface": "PC_ADMIN",
@@ -258,9 +266,10 @@
     {
       "code": "AMMO_CYCLE_SUPPLEMENT",
       "label": "탄약 보충 기록",
-      "state": "PLANNED",
+      "state": "IMPLEMENTED_V13",
       "services": [
-        "database:add_deep_buy_ammo_event"
+        "database:add_deep_buy_ammo_event",
+        "platform_ammo_commands:apply"
       ],
       "target": "AMMO_CYCLE",
       "required_body": [
@@ -273,9 +282,10 @@
     {
       "code": "AMMO_CYCLE_CLOSE",
       "label": "탄약 사이클 종료",
-      "state": "PLANNED",
+      "state": "IMPLEMENTED_V13",
       "services": [
-        "database:close_deep_buy_ammo_cycle"
+        "database:close_deep_buy_ammo_cycle",
+        "platform_ammo_commands:apply"
       ],
       "target": "AMMO_CYCLE",
       "required_body": [
@@ -287,9 +297,11 @@
     {
       "code": "ACTION_NOTE_RECORD",
       "label": "실행 여부·메모",
-      "state": "PLANNED",
+      "state": "IMPLEMENTED_V13",
       "services": [
-        "database:save_action_log"
+        "database:save_action_log",
+        "platform_ammo_commands:apply",
+        "database:save_action_log_in_transaction"
       ],
       "target": "NEW",
       "required_body": [
@@ -492,7 +504,7 @@
     },
     {
       "file": "pages/04_trades.py",
-      "service": "database:save_action_log"
+      "service": "database:save_action_log_in_transaction"
     },
     {
       "file": "pages/04_trades.py",

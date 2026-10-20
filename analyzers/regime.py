@@ -5016,19 +5016,23 @@ def _get_gear_state(*, allow_network_fallback: bool = True) -> str:
         cutoff = pre_peace
 
     try:
+        # New user narratives may quote gear words; only legacy execution logs feed this reader.
+        from record_taxonomy import USER_ACTION_NOTE_PREFIX
         con = get_connection()
         if cutoff:
             cur = con.execute("""
                 SELECT suggested_action, memo FROM action_log
                 WHERE executed = 1 AND date > ? AND date <= ?
+                  AND substr(COALESCE(reason,''),1,?) != ?
                 ORDER BY date DESC LIMIT 10
-            """, (cutoff, kst_today().isoformat()))
+            """, (cutoff, kst_today().isoformat(), len(USER_ACTION_NOTE_PREFIX), USER_ACTION_NOTE_PREFIX))
         else:
             cur = con.execute("""
                 SELECT suggested_action, memo FROM action_log
                 WHERE executed = 1 AND date <= ?
+                  AND substr(COALESCE(reason,''),1,?) != ?
                 ORDER BY date DESC LIMIT 10
-            """, (kst_today().isoformat(),))
+            """, (kst_today().isoformat(), len(USER_ACTION_NOTE_PREFIX), USER_ACTION_NOTE_PREFIX))
         rows = cur.fetchall()
         con.close()
 

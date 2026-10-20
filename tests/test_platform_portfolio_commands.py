@@ -62,7 +62,7 @@ def example(code):
     return request(code, target, body)
 
 
-@pytest.mark.parametrize("code", sorted(manage.COMMANDS))
+@pytest.mark.parametrize("code", sorted(manage.PORTFOLIO_COMMANDS))
 def test_management_preview_is_pure_then_atomic_receipt_and_replay(temp_db, code):
     value = example(code)
     before = Path(temp_db.path).read_bytes()
@@ -81,7 +81,7 @@ def test_management_preview_is_pure_then_atomic_receipt_and_replay(temp_db, code
         assert row[1] != row[0]
 
 
-@pytest.mark.parametrize("code", sorted(manage.COMMANDS))
+@pytest.mark.parametrize("code", sorted(manage.PORTFOLIO_COMMANDS))
 def test_guard_expiry_rolls_back_facts_metadata_checkpoint_audit_and_revision(temp_db, code):
     value = example(code)
     before = Path(temp_db.path).read_bytes()

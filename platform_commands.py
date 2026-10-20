@@ -183,21 +183,24 @@ def execute(principal, envelope, *, writes_enabled=False, new_record_guard=None)
                 "request": envelope, "request_sha256": request_hash, "saved": True,
                 "recorded_at": datetime.now(timezone.utc).isoformat(), "facts": facts,
                 "record_state_after": core.record_state(con), "audit_sha256": core.digest(audit),
-                "derived_state_at_commit": "PENDING_REFRESH"}
+                "derived_state_at_commit": "NOT_REQUIRED" if scope == "NONE" else "PENDING_REFRESH"}
             con.execute("INSERT INTO platform_command_receipt VALUES(?,?,?,?,?,?,?,?,?,?)",
                 (principal, request_id, command, request_hash, receipt["recorded_at"], core.canonical(envelope["target"]),
                  envelope["expected_state_token"], core.canonical(receipt), core.digest(receipt), core.digest(admission)))
             con.execute("INSERT INTO platform_command_audit VALUES(?,?,0,?,?,?,?,?,?,?)",
                 (principal, request_id, audit["object_type"], audit["object_key"], core.canonical(before), core.digest(before),
                  core.canonical(after), core.digest(after), audit["reason"]))
-            pending_effect = {"status": "pending", "reason": "PENDING_REFRESH"}
+            pending_effect = ({"status": "complete", "reason": "NOT_REQUIRED"} if scope == "NONE" else
+                              {"status": "pending", "reason": "PENDING_REFRESH"})
             if scope != "PORTFOLIO":
                 pending_effect["scope"] = scope
-            _effect(con, principal, request_id, "pending", pending_effect)
+            _effect(con, principal, request_id, pending_effect["status"], pending_effect)
             if not isinstance(new_record_guard(con), dict):
                 raise core.APIError("BACKUP_NOT_READY", "마지막 백업 확인 근거가 필요합니다.", 503)
     except (ValueError, TypeError, OverflowError) as exc:
         raise core.APIError("INVALID_COMMAND", str(exc), 422) from exc
+    if scope == "NONE":
+        return {"receipt": receipt, "replayed": False, "refresh": pending_effect}
     try:
         from analyzers.mutation_sync import synchronize_portfolio_dependents, synchronize_policy_dependents
         if scope == "POLICY":

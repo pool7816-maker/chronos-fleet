@@ -4,9 +4,11 @@ import math
 import re
 
 import platform_api_core as core
+import platform_ammo_commands as ammo
 
-COMMANDS = frozenset({"TRADE_GROUP_REVISE", "TRADE_GROUP_VOID", "SATELLITE_METADATA_SET",
-                      "SATELLITE_TRADE_RECORD", "CHECKPOINT_SET", "CHECKPOINT_REMOVE"})
+PORTFOLIO_COMMANDS = frozenset({"TRADE_GROUP_REVISE", "TRADE_GROUP_VOID", "SATELLITE_METADATA_SET",
+                                "SATELLITE_TRADE_RECORD", "CHECKPOINT_SET", "CHECKPOINT_REMOVE"})
+COMMANDS = PORTFOLIO_COMMANDS | ammo.COMMANDS
 TRADE_COLUMNS = "id,date,ticker,action,quantity,price,amount_krw,memo,trade_group_id,leg_type"
 
 
@@ -27,7 +29,7 @@ def validate_target(target):
         raise ValueError("관리 대상을 선택하세요.")
     kind = target.get("kind")
     fields = {"NEW": (), "TRADE_GROUP": ("trade_group_id",), "LEGACY_TRADE": ("trade_id",),
-              "TICKER": ("ticker",), "TICKER_DATE": ("ticker", "as_of_date")}
+              "TICKER": ("ticker",), "TICKER_DATE": ("ticker", "as_of_date"), "AMMO_CYCLE": ("cycle_id",)}
     if not isinstance(kind, str) or kind not in fields:
         raise ValueError("지원하는 관리 대상을 선택하세요.")
     core._fields(target, ("kind", *fields[kind]))
@@ -36,6 +38,8 @@ def validate_target(target):
         raise ValueError("거래 그룹을 선택하세요.")
     if kind == "LEGACY_TRADE" and (type(target["trade_id"]) is not int or target["trade_id"] <= 0):
         raise ValueError("기존 거래를 선택하세요.")
+    if kind == "AMMO_CYCLE" and (not isinstance(target["cycle_id"], str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", target["cycle_id"])):
+        raise ValueError("자금 사이클을 선택하세요.")
     if "ticker" in target:
         ticker(target["ticker"])
     if kind == "TICKER_DATE":
@@ -48,6 +52,11 @@ def snapshot(con, target):
     kind = validate_target(target)
     if kind == "NEW":
         return None
+    if kind == "AMMO_CYCLE":
+        value = ammo.cycle_state(con, target["cycle_id"])
+        if value["cycle"] is None:
+            raise core.APIError("TARGET_NOT_FOUND", "선택한 자금 사이클이 없습니다.", 404)
+        return value
     if kind in {"TRADE_GROUP", "LEGACY_TRADE"}:
         clause, value = (("trade_group_id=?", target["trade_group_id"]) if kind == "TRADE_GROUP"
                          else ("id=? AND (trade_group_id IS NULL OR trade_group_id='')", target["trade_id"]))
@@ -128,6 +137,8 @@ def metadata_values(con, body):
 def prepare(con, command, target, body):
     """Read/validate a plan without mutation; used by preview and the final writer."""
     kind = validate_target(target)
+    if command in ammo.COMMANDS:
+        return ammo.prepare(con, command, target, body)
     allowed = {"TRADE_GROUP_REVISE": {"TRADE_GROUP", "LEGACY_TRADE"},
                "TRADE_GROUP_VOID": {"TRADE_GROUP", "LEGACY_TRADE"},
                "SATELLITE_METADATA_SET": {"TICKER"}, "SATELLITE_TRADE_RECORD": {"NEW"},
@@ -187,14 +198,24 @@ def prepare(con, command, target, body):
     old = snapshot(con, {"kind": "TICKER", "ticker": value["ticker"]})
     if core.digest(old) != body["expected_metadata_sha256"]:
         raise core.APIError("STALE_TARGET", "위성 분류가 변경됐습니다. 다시 조회·확인하세요.")
-    legs, day, prices = core.trade_legs(body["trade"], satellite=True)
+    trade = body["trade"]
+    if not isinstance(trade, dict):
+        raise ValueError("위성 거래 내용을 확인하세요.")
+    legs, day, prices = core.trade_legs({k:v for k,v in trade.items() if k != "action_note"}, satellite=True)
+    if "action_note" in trade:
+        note = ammo.action_values(trade["action_note"], attached=True)
+        if note["date"] != day:
+            raise ValueError("거래와 실행 메모의 날짜가 다릅니다.")
+        plan["action_note"] = note
     if value["ticker"] != body["trade"]["ticker"] or body["trade"]["new_deposit"]:
         raise ValueError("위성 거래·분류 티커를 일치시키고 입금은 별도 기록하세요.")
-    plan.update(before={"rows": [], **old}, after={"rows": legs, "metadata": value}, metadata=value, day=day, prices=prices)
+    plan.update(before={"rows": [], **old}, after={"rows": legs, "metadata": value, **({"action_note":plan["action_note"]} if "action_note" in plan else {})}, metadata=value, day=day, prices=prices)
     return plan
 
 
 def apply(con, command, target, plan):
+    if command in ammo.COMMANDS:
+        return ammo.apply(con, command, target, plan)
     from database import create_trade_group, mark_portfolio_snapshot_dirty, upsert_satellite_asset_metadata
     if not con.in_transaction:
         raise ValueError("owning transaction required")
@@ -234,7 +255,11 @@ def apply(con, command, target, plan):
         group = create_trade_group(con, plan["after"]["rows"])
         mark_portfolio_snapshot_dirty(con=con)
         facts["trade_group_id"] = group
+        if plan.get("action_note"):
+            facts["action_note"] = core.record_trade_note(con, plan["action_note"], plan["day"])
         after.update(snapshot(con, {"kind": "TRADE_GROUP", "trade_group_id": group}))
+        if "action_note" in facts:
+            after["action_note"] = facts["action_note"]
     return facts, after
 
 
@@ -307,7 +332,12 @@ def preview(value):
             if value["expected_target_sha256"] != expected:
                 raise core.APIError("STALE_TARGET", "선택한 대상이 변경됐습니다. 다시 조회·확인하세요.")
             plan = prepare(con, value["command"], value["target"], value["body"])
+            notice = ("사용자 실행 메모만 기록합니다. 주문·체결 인증이나 투자 허가를 만들지 않습니다."
+                      if plan["scope"] == "NONE" else
+                      "자금 사이클 기록만 변경합니다. 실제 입출금·최초 분모·주문 권한과 구분하세요."
+                      if value["command"] in ammo.COMMANDS else
+                      "거래·현금·보유·세금·성과 계산에 영향을 줍니다. 과거 판단 연결 원문은 보존됩니다.")
             return {"request": value, "before": plan["before"], "after": plan["after"], "scope": plan["scope"],
-                    "notice": "거래·현금·보유·세금·성과 계산에 영향을 줍니다. 과거 판단 연결 원문은 보존됩니다."}
+                    "notice": notice}
     except (ValueError, TypeError, OverflowError) as exc:
         raise core.APIError("INVALID_COMMAND", str(exc), 422) from exc

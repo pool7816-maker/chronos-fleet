@@ -22,7 +22,14 @@ COMMAND_TYPES = {
     "SATELLITE_TRADE_RECORD": "위성 거래·분류 기록",
     "CHECKPOINT_SET": "보유·원가 기준점 설정",
     "CHECKPOINT_REMOVE": "보유·원가 기준점 삭제",
+    "AMMO_CYCLE_OPEN": "딥바이 자금 사이클 생성",
+    "AMMO_CYCLE_SUPPLEMENT": "딥바이 자금 보충 기록",
+    "AMMO_CYCLE_CLOSE": "딥바이 자금 사이클 종료",
+    "ACTION_NOTE_RECORD": "실행 여부·메모",
 }
+AMMO_CLOSE_REASONS = {"CYCLE_COMPLETED": "계획한 사이클 완료", "CYCLE_CANCELLED": "사이클 취소", "POLICY_RESET": "정책 검토로 사이클 종료"}
+# Provenance for new narrative notes, never a user-selected tactical gear code.
+USER_ACTION_NOTE_PREFIX = "chronos.user_action_note.v1:"
 SATELLITE_STATUSES = {"CONFIRMED": "확인 완료", "UNCLASSIFIED": "미분류 · 확인 필요", "RETIRED": "분류 사용 종료"}
 
 TRADE_LEG_LABELS = {"ASSET": "자산 체결", "AUTO_CASH": "연결 현금", "EXTERNAL_CASH": "외부 입출금", "DIVIDEND": "배당 순입금", "RECONCILIATION": "잔고 대사", "RECONCILIATION_EXTERNAL": "외부 입출금 대사"}

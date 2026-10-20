@@ -1804,39 +1804,38 @@ def save_hysteresis(date_str: str, hysteresis: dict, *, con=None) -> bool:
     return True
 
 
+def save_action_log_in_transaction(con, date_str, suggested_action, executed=0, reason="", memo="", *, record_source="LEGACY_EXECUTION"):
+    """사용자 이행 기록. 주문/브로커 체결 증거가 아니며 owning transaction에만 합류한다."""
+    if not con.in_transaction:
+        raise ValueError("owning transaction required")
+    day = validate_kst_iso_date(date_str, field_name="action log date")
+    if type(executed) not in (bool, int) or executed not in (0, 1):
+        raise ValueError("실행 여부를 선택하세요.")
+    if record_source not in {"LEGACY_EXECUTION", "USER_NOTE"}:
+        raise ValueError("실행 메모 출처를 확인하세요.")
+    for name, value in (("행동 원문", suggested_action), ("사유", reason), ("메모", memo)):
+        if not isinstance(value, str) or len(value) > 16000 or (name == "행동 원문" and not value.strip()):
+            raise ValueError("행동 원문·사유·메모를 확인하세요.")
+    from record_taxonomy import USER_ACTION_NOTE_PREFIX
+    stored_reason = (USER_ACTION_NOTE_PREFIX if record_source == "USER_NOTE" else "") + reason.strip()
+    cur = con.execute("INSERT INTO action_log(date,suggested_action,executed,reason,memo) VALUES(?,?,?,?,?)",
+                      (day, suggested_action.strip(), int(executed), stored_reason, memo.strip()))
+    return {"rowid": cur.lastrowid, "date": day, "suggested_action": suggested_action.strip(),
+            "executed": bool(executed), "reason": reason.strip(), "memo": memo.strip(),
+            "record_source": record_source, "execution_authority": False, "broker_fill_verified": False}
+
+
 def save_action_log(date_str: str, suggested_action: str,
                     executed: int = 0, reason: str = "", memo: str = "") -> bool:
-    """
-    매매 지시 이행 기록을 action_log 테이블에 저장.
-
-    Args:
-        date_str         : 날짜 문자열
-        suggested_action : 시스템 권장 행동
-        executed         : 이행 여부 (1=실행 / 0=미실행)
-        reason           : 미실행 사유
-        memo             : 메모
-    """
+    """기존 호출의 bool 반환 계약을 유지하는 사용자 실행 메모."""
     try:
         date_str = validate_kst_iso_date(date_str, field_name="action log date")
-    except ValueError as exc:
-        print(f"[database] action_log 저장 거부: {exc}")
-        return False
-    # (v4.7 Phase3③) 트랜잭션 보호
-    con = get_connection()
-    try:
-        con.execute("""
-            INSERT INTO action_log (date, suggested_action, executed, reason, memo)
-            VALUES (?, ?, ?, ?, ?)
-        """, (date_str, suggested_action, executed, reason, memo))
-        con.commit()
+        with db_session(write=True) as con:
+            save_action_log_in_transaction(con, date_str, suggested_action, executed, reason, memo)
         return True
     except Exception as e:
-        try: con.rollback()
-        except Exception: pass
         print(f"[database] action_log 저장 실패: {e}")
         return False
-    finally:
-        con.close()
 
 
 def save_external_intelligence(
@@ -2182,7 +2181,8 @@ def close_deep_buy_ammo_cycle(
 ) -> bool:
     """활성 사이클을 완료·취소하되 역사 기록은 보존한다."""
     code = str(reason or "").strip().upper()
-    if code not in {"CYCLE_COMPLETED", "CYCLE_CANCELLED", "POLICY_RESET"}:
+    from record_taxonomy import AMMO_CLOSE_REASONS
+    if code not in AMMO_CLOSE_REASONS:
         raise ValueError("지원하지 않는 딥바이 사이클 종료 사유입니다.")
     cur = con.execute("""
         UPDATE deep_buy_ammo_cycle

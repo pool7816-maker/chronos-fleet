@@ -1,7 +1,7 @@
 # 기존 입력 보존과 공통 명령 설계 (W02)
 
-2026-10-20 · W02 전체 입력 계약과 W03 진행 범위다. 현금 첫 3개는 `PLATFORM_CASH_COMMANDS.md`, 추가 관리 6개는 `PLATFORM_PORTFOLIO_COMMANDS.md`를 따른다.
-기계 목록 `PLATFORM_INPUT_CONTRACTS.json`은 기존 v12 3개·신규 v13 9개·후속 11개와 실제 UI 호출을 구분한다.
+2026-10-20 · W02 전체 입력 계약과 W03 진행 범위다. 현금 첫 3개는 `PLATFORM_CASH_COMMANDS.md`, 추가 관리 6개는 `PLATFORM_PORTFOLIO_COMMANDS.md`, 자금·실행 메모 4개는 `PLATFORM_AMMO_COMMANDS.md`를 따른다.
+기계 목록 `PLATFORM_INPUT_CONTRACTS.json`은 기존 v12 3개·신규 v13 13개·후속 7개와 실제 UI 호출을 구분한다.
 운영 schema/금융 기록 활성화는 변경하지 않는다. 아래 전체 대상 계약 중 미구현 부분은 계속 후속 설계다.
 기존 계산·회계·분류 정본을 재사용하며 전략/전술/ASK 의미·수치·승인·주문 권한은 바꾸지 않는다.
 
@@ -48,7 +48,7 @@ API_ONLY 전환 전에 보존 대상 입력은 App 또는 **PC 관리 화면**�
 
 ## 공통 envelope와 검증
 
-새 `/api/v1/commands`는 현금 3개와 관리 6개에 구현했다. 관리 대상/RO preview와 CAS는 `PLATFORM_PORTFOLIO_COMMANDS.md`를 따른다. 나머지 11개는 후속 계약이다.
+새 `/api/v1/commands`는 현금 3개·관리 6개·자금 사이클/실행 메모 4개에 구현했다. 관리 대상/RO preview와 CAS는 `PLATFORM_PORTFOLIO_COMMANDS.md`를 따른다. 나머지 7개는 후속 계약이다.
 기존 `/api/v1/records` v12 envelope/오류/receipt를 바꾸지 않는다.
 
 | 필드 | 계약 |
@@ -90,10 +90,10 @@ API_ONLY 전환 전에 보존 대상 입력은 App 또는 **PC 관리 화면**�
   quantity=0과 기준점 삭제는 다른 사건이다. REMOVE/VOID/REVISE는 사유 필수다.
 - AMMO: 기존 snapshot hash/portfolio revision/활성 사이클 검증을 재사용한다. 보충은
   SUPPLEMENTAL_AMMO로 고정하며 임의 TRANCHE_RECORDED나 주문을 실행하지 않는다.
-  source_plan_id/hash는 함께 선택. CLOSE는 CYCLE_COMPLETED/CYCLE_CANCELLED/POLICY_RESET 사전으로
+  OPEN은 서버 후보 snapshot·expected_portfolio_revision·expected_cycle_head_sha256와 명시 approved=true가 필요하다. 현금 근거는 저장 직전 재계산한다. source_plan_id/hash는 함께 선택. CLOSE는 CYCLE_COMPLETED/CYCLE_CANCELLED/POLICY_RESET 사전으로
   한 곳에 모은다. 종료/승인/기록 시각은 서버 기록이며 정책 전환 권한을 부여하지 않는다.
 - ACTION_NOTE_RECORD: executed는 bool. 선택 reason/memo. 거래와 함께 입력하면 별도 사후 commit으로
-  유실시키지 않고 같은 명령의 감사 범위로 묶는 adapter가 필요하다.
+  유실시키지 않고 같은 transaction에 묶는다. 신규 거래·위성 거래의 선택 action_note와 legacy prefill에 적용한다.
 - DECISION: 기존 decision_journal.INTENTIONS/TIMINGS, research_topics.topic_options 재사용.
   선택 ticker/condition/invalidation/alternative/source_ref/source_excerpt/correction_of 그대로 유지.
 - DECISION_TRADE_LINK: LINK/UNLINK 사전; LINK는 expected_trade_sha256, UNLINK는 memo 필수.

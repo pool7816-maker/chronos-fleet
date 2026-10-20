@@ -28,7 +28,7 @@ import pandas as pd
 import json
 from datetime import date, timedelta
 from database import (
-    get_connection, kst_today, save_action_log,
+    get_connection, kst_today, save_action_log_in_transaction,
     save_trade, create_trade_group, mark_portfolio_snapshot_dirty,
     load_satellite_asset_metadata, upsert_satellite_asset_metadata,
     save_dividend,
@@ -403,6 +403,11 @@ if is_tab1:
                              "memo": f"[현금]입금 | 신규투자 자동생성 ({final_ticker} {quantity}주)",
                              "leg_type": "EXTERNAL_CASH"})
                     create_trade_group(con, _legs)
+                    if prefill:
+                        save_action_log_in_transaction(
+                            con, trade_date.isoformat(), f"{action} {final_ticker}",
+                            executed=True, memo=prefill.get("gear_memo", memo),
+                        )
 
                     # Phase A: 거래 변경 → 권위 스냅샷 dirty (같은 트랜잭션 — 롤백 동반)
                     mark_portfolio_snapshot_dirty(con=con)
@@ -426,18 +431,6 @@ if is_tab1:
                 )
 
                 if prefill:
-                    gear_memo = prefill.get("gear_memo", memo)
-                    action_log_saved = save_action_log(
-                        trade_date.isoformat(),
-                        f"{action} {final_ticker}",
-                        executed=1,
-                        memo=gear_memo
-                    )
-                    if not action_log_saved:
-                        st.session_state["_pending_write_warning"] = (
-                            "거래는 저장됐지만 전술 이행 로그는 저장되지 않았습니다. "
-                            "시스템 상태·복구에서 DB 상태를 확인하세요."
-                        )
                     st.session_state.pop("trade_prefill", None)
                     _notify(
                         f"✅ 저장 완료 + 기어 업데이트: {action} {final_ticker} "
@@ -977,12 +970,13 @@ if is_tab1:
                     st.rerun()
 
             with st.form("form_deep_buy_cycle_close"):
-                _close_reason = st.selectbox("사이클 종료 사유", (
-                    "CYCLE_COMPLETED", "CYCLE_CANCELLED", "POLICY_RESET"))
+                from record_taxonomy import AMMO_CLOSE_REASONS
+                _close_reason = st.selectbox("사이클 종료 사유", tuple(AMMO_CLOSE_REASONS),
+                                             format_func=AMMO_CLOSE_REASONS.get, index=None)
                 _close_confirm = st.checkbox("활성 탄약 사이클 종료를 확인")
                 _close_submit = st.form_submit_button("🔒 사이클 종료")
             if _close_submit:
-                if not _close_confirm:
+                if not _close_confirm or _close_reason is None:
                     st.error("사이클 종료를 확인하세요.")
                 else:
                     con = get_connection()

@@ -210,10 +210,23 @@ def trade_legs(body, *, satellite=False):
 
 def _trade(con, body):
     from database import create_trade_group, mark_portfolio_snapshot_dirty
-    legs, day, prices = trade_legs(body)
+    note = body.get("action_note")
+    legs, day, prices = trade_legs({k:v for k,v in body.items() if k != "action_note"})
     group = create_trade_group(con, legs)
     mark_portfolio_snapshot_dirty(con=con)
-    return {"trade_group_id": group}, day, prices
+    facts = {"trade_group_id": group}
+    if "action_note" in body:
+        facts["action_note"] = record_trade_note(con, note, day)
+    return facts, day, prices
+
+
+def record_trade_note(con, note, day):
+    from platform_ammo_commands import action_values
+    from database import save_action_log_in_transaction
+    value = action_values(note, attached=True)
+    if value["date"] != day:
+        raise ValueError("거래와 실행 메모의 날짜가 다릅니다.")
+    return save_action_log_in_transaction(con, day, value["suggested_action"], True, value["reason"], value["memo"], record_source="USER_NOTE")
 
 
 def _cash(con, body):

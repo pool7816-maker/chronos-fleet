@@ -103,6 +103,10 @@ def create_app(access=None, *, writes_enabled=False, web_directory=None, backup_
         from platform_portfolio_commands import list_trades
         return response(await run_in_threadpool(list_trades, query(request)))
 
+    async def management_ammo(request):
+        from platform_ammo_commands import read_ammo
+        return response(await run_in_threadpool(read_ammo, query(request)))
+
     async def performance(request):
         from platform_ui_data import read_performance
         query=dict(request.query_params)
@@ -175,6 +179,7 @@ def create_app(access=None, *, writes_enabled=False, web_directory=None, backup_
         Route("/api/v1/command-preview",command_preview,methods=["POST"]),
         Route("/api/v1/manage/target",management_target,methods=["GET"]),
         Route("/api/v1/manage/trades",management_trades,methods=["GET"]),
+        Route("/api/v1/manage/ammo",management_ammo,methods=["GET"]),
         Route("/app/",web_file,methods=["GET"]),Route("/app/{file_path:path}",web_file,methods=["GET"])],
         exception_handlers={APIError:known_error,Exception:unexpected_error})
 
