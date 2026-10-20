@@ -1,4 +1,4 @@
-"""Explicit cash commands. Facts, audit and receipt share the caller's writer transaction."""
+"""Explicit commands. Facts, audit and receipt share the caller's writer transaction."""
 from datetime import datetime, timezone
 import json
 import re
@@ -90,8 +90,8 @@ def _apply(con, command, body):
 def _effect(con, principal, request_id, status, result):
     row = con.execute("SELECT COALESCE(MAX(attempt_no),-1)+1 FROM platform_command_effect "
                       "WHERE principal=? AND request_id=?", (principal, request_id)).fetchone()
-    con.execute("INSERT INTO platform_command_effect VALUES(?,?,?,'PORTFOLIO',?,?,?,?)",
-                (principal, request_id, row[0], status, datetime.now(timezone.utc).isoformat(),
+    con.execute("INSERT INTO platform_command_effect VALUES(?,?,?,?,?,?,?,?)",
+                (principal, request_id, row[0], result.get("scope", "PORTFOLIO"), status, datetime.now(timezone.utc).isoformat(),
                  core.canonical(result), core.digest(result)))
 
 
@@ -120,6 +120,7 @@ def execute(principal, envelope, *, writes_enabled=False, new_record_guard=None)
         raise core.APIError("WRITES_DISABLED", "운영 기록 API는 아직 활성화되지 않았습니다.", 403)
     principal = core._principal(principal)
     from record_taxonomy import COMMAND_TYPES
+    import platform_portfolio_commands as management
     try:
         core._fields(envelope, ("contract_version", "command", "request_id", "target", "expected_state_token",
                                "expected_target_sha256", "confirmed", "body"))
@@ -127,11 +128,16 @@ def execute(principal, envelope, *, writes_enabled=False, new_record_guard=None)
         command = envelope["command"]
         if (type(envelope["contract_version"]) is not int or envelope["contract_version"] != 1
                 or not isinstance(command, str) or command not in COMMAND_TYPES
-                or envelope["confirmed"] is not True or envelope["target"] != {"kind": "NEW"}
-                or envelope["expected_target_sha256"] is not None or not isinstance(envelope["body"], dict)
+                or envelope["confirmed"] is not True or not isinstance(envelope["body"], dict)
                 or not isinstance(envelope["expected_state_token"], str)
                 or not re.fullmatch(r"[0-9a-f]{64}", envelope["expected_state_token"])):
             raise ValueError("명령 종류·대상·확인값을 확인하세요.")
+        target_kind = management.validate_target(envelope["target"])
+        target_hash = envelope["expected_target_sha256"]
+        if ((target_kind == "NEW" and target_hash is not None)
+                or (target_kind != "NEW" and (not isinstance(target_hash, str) or not re.fullmatch(r"[0-9a-f]{64}", target_hash)))
+                or (command not in management.COMMANDS and target_kind != "NEW")):
+            raise ValueError("명령 대상의 확인 hash가 필요합니다.")
         if len(core.canonical(envelope).encode("utf-8")) > 65536:
             raise ValueError("기록 요청 크기를 줄이세요.")
         request_hash = core.digest(envelope)
@@ -155,11 +161,24 @@ def execute(principal, envelope, *, writes_enabled=False, new_record_guard=None)
                 raise core.APIError("BACKUP_NOT_READY", "백업 확인 근거가 필요합니다.", 503)
             if core.record_state(con)["state_token"] != envelope["expected_state_token"]:
                 raise core.APIError("STALE_RECORD_STATE", "원장이 변경됐습니다. 최신 자료를 보고 다시 확인하세요.")
-            before = _cash_snapshot(con)
-            facts, day = _apply(con, command, envelope["body"])
-            after = {"cash_state": _cash_snapshot(con), "facts": facts}
-            audit = {"object_type": "CASH_EVENT", "object_key": request_id, "before": before, "after": after,
-                     "reason": core._memo(envelope["body"].get("memo", ""))}
+            scope, prices = "PORTFOLIO", None
+            if command in management.COMMANDS:
+                target = envelope["target"]
+                current = management.snapshot(con, target)
+                expected = None if target_kind == "NEW" else core.digest(current)
+                if expected != target_hash:
+                    raise core.APIError("STALE_TARGET", "선택한 대상이 변경됐습니다. 다시 조회·확인하세요.")
+                plan = management.prepare(con, command, target, envelope["body"])
+                facts, after = management.apply(con, command, target, plan)
+                before, day, scope, prices = plan["before"], plan["day"], plan["scope"], plan["prices"]
+                audit = {"object_type": command, "object_key": core.canonical(target), "before": before,
+                         "after": after, "reason": plan["reason"]}
+            else:
+                before = _cash_snapshot(con)
+                facts, day = _apply(con, command, envelope["body"])
+                after = {"cash_state": _cash_snapshot(con), "facts": facts}
+                audit = {"object_type": "CASH_EVENT", "object_key": request_id, "before": before, "after": after,
+                         "reason": core._memo(envelope["body"].get("memo", ""))}
             receipt = {"contract": "chronos.platform.command.v1", "command": command, "request_id": request_id,
                 "request": envelope, "request_sha256": request_hash, "saved": True,
                 "recorded_at": datetime.now(timezone.utc).isoformat(), "facts": facts,
@@ -169,21 +188,31 @@ def execute(principal, envelope, *, writes_enabled=False, new_record_guard=None)
                 (principal, request_id, command, request_hash, receipt["recorded_at"], core.canonical(envelope["target"]),
                  envelope["expected_state_token"], core.canonical(receipt), core.digest(receipt), core.digest(admission)))
             con.execute("INSERT INTO platform_command_audit VALUES(?,?,0,?,?,?,?,?,?,?)",
-                (principal, request_id, audit["object_type"], request_id, core.canonical(before), core.digest(before),
+                (principal, request_id, audit["object_type"], audit["object_key"], core.canonical(before), core.digest(before),
                  core.canonical(after), core.digest(after), audit["reason"]))
-            _effect(con, principal, request_id, "pending", {"status": "pending", "reason": "PENDING_REFRESH"})
+            pending_effect = {"status": "pending", "reason": "PENDING_REFRESH"}
+            if scope != "PORTFOLIO":
+                pending_effect["scope"] = scope
+            _effect(con, principal, request_id, "pending", pending_effect)
             if not isinstance(new_record_guard(con), dict):
                 raise core.APIError("BACKUP_NOT_READY", "마지막 백업 확인 근거가 필요합니다.", 503)
     except (ValueError, TypeError, OverflowError) as exc:
         raise core.APIError("INVALID_COMMAND", str(exc), 422) from exc
     try:
-        from analyzers.mutation_sync import synchronize_portfolio_dependents
-        result = synchronize_portfolio_dependents(day)
+        from analyzers.mutation_sync import synchronize_portfolio_dependents, synchronize_policy_dependents
+        if scope == "POLICY":
+            result = synchronize_policy_dependents()
+        elif prices is not None:
+            result = synchronize_portfolio_dependents(day, executed_prices=prices)
+        else:
+            result = synchronize_portfolio_dependents(day)
         complete = result.get("status") == "complete"
         refresh = {"status": "complete" if complete else "partial",
                    "reason": "DERIVED_REFRESH_COMPLETE" if complete else "DERIVED_REFRESH_INCOMPLETE"}
     except Exception:
         refresh = {"status": "partial", "reason": "DERIVED_REFRESH_FAILED"}
+    if scope != "PORTFOLIO":
+        refresh["scope"] = scope
     try:
         with _write_session() as con:
             _effect(con, principal, request_id, refresh["status"], refresh)

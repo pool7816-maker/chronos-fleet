@@ -42,7 +42,7 @@ def create_app(access=None, *, writes_enabled=False, web_directory=None, backup_
     def response(value, status=200):
         return JSONResponse(value,status_code=status,headers=SECURITY_HEADERS)
 
-    def authorize(request, *, write=False):
+    def authorize(request, *, write=False, preview=False):
         if not isinstance(access, AccessPolicy):
             raise APIError("ACCESS_NOT_CONFIGURED","본인 접속 설정이 필요합니다.",503)
         try:
@@ -56,7 +56,7 @@ def create_app(access=None, *, writes_enabled=False, web_directory=None, backup_
                 or single("host") != urlsplit(access.public_origin).netloc):
             raise APIError("UNAUTHORIZED","본인 접속 권한을 확인하세요.",401)
         if write:
-            if writes_enabled is not True:
+            if writes_enabled is not True and not preview:
                 raise APIError("WRITES_DISABLED","운영 기록 API는 아직 활성화되지 않았습니다.",403)
             if (single("origin") != access.public_origin
                     or single("x-chronos-confirm") != "record"
@@ -81,6 +81,28 @@ def create_app(access=None, *, writes_enabled=False, web_directory=None, backup_
         from platform_commands import get_effect
         return response(await run_in_threadpool(get_effect,access.owner_login,request.path_params["request_id"]))
 
+    def query(request):
+        value = dict(request.query_params)
+        if len(value) != len(request.query_params.multi_items()):
+            raise APIError("INVALID_QUERY", "중복 조회 조건을 확인하세요.", 422)
+        return value
+
+    async def management_target(request):
+        from platform_portfolio_commands import read_target
+        value = query(request)
+        if "trade_id" in value:
+            if not value["trade_id"].isdecimal():
+                raise APIError("INVALID_QUERY", "거래를 선택하세요.", 422)
+            value["trade_id"] = int(value["trade_id"])
+        try:
+            return response(await run_in_threadpool(read_target, value))
+        except (ValueError, TypeError) as exc:
+            raise APIError("INVALID_QUERY", str(exc), 422) from exc
+
+    async def management_trades(request):
+        from platform_portfolio_commands import list_trades
+        return response(await run_in_threadpool(list_trades, query(request)))
+
     async def performance(request):
         from platform_ui_data import read_performance
         query=dict(request.query_params)
@@ -100,7 +122,7 @@ def create_app(access=None, *, writes_enabled=False, web_directory=None, backup_
                ".svg":"image/svg+xml",".html":"text/html",".png":"image/png"}
         return FileResponse(path,media_type=media[path.suffix])
 
-    async def save(request, *, command=False):
+    async def save(request, *, command=False, preview=False):
         try:
             async with asyncio.timeout(10):
                 raw = bytearray()
@@ -122,6 +144,9 @@ def create_app(access=None, *, writes_enabled=False, web_directory=None, backup_
             raise APIError("REQUEST_TIMEOUT","입력 수신이 지연되었습니다. 같은 요청 ID로 확인하세요.",408)
         except (ValueError,UnicodeError,RecursionError):
             raise APIError("INVALID_JSON","기록 입력 형식을 확인하세요.",422)
+        if preview:
+            from platform_portfolio_commands import preview as prepare_preview
+            return response(await run_in_threadpool(prepare_preview, body))
         from record_admission import deny_new_record
         guard = backup_gate.require_ready if backup_gate is not None else deny_new_record
         from platform_commands import execute
@@ -130,6 +155,9 @@ def create_app(access=None, *, writes_enabled=False, web_directory=None, backup_
 
     async def save_command(request):
         return await save(request, command=True)
+
+    async def command_preview(request):
+        return await save(request, preview=True)
 
     async def known_error(request, exc):
         return response({"code":exc.code,"message":str(exc)},exc.status)
@@ -144,6 +172,9 @@ def create_app(access=None, *, writes_enabled=False, web_directory=None, backup_
         Route("/api/v1/receipts/{request_id}/effects",command_effect,methods=["GET"]),
         Route("/api/v1/records",save,methods=["POST"]),
         Route("/api/v1/commands",save_command,methods=["POST"]),
+        Route("/api/v1/command-preview",command_preview,methods=["POST"]),
+        Route("/api/v1/manage/target",management_target,methods=["GET"]),
+        Route("/api/v1/manage/trades",management_trades,methods=["GET"]),
         Route("/app/",web_file,methods=["GET"]),Route("/app/{file_path:path}",web_file,methods=["GET"])],
         exception_handlers={APIError:known_error,Exception:unexpected_error})
 
@@ -158,7 +189,8 @@ def create_app(access=None, *, writes_enabled=False, web_directory=None, backup_
         request = Request(scope,receive)
         started = False
         try:
-            authorize(request,write=request.method not in ("GET","HEAD","OPTIONS"))
+            authorize(request,write=request.method not in ("GET","HEAD","OPTIONS"),
+                      preview=request.method == "POST" and scope.get("path") == "/api/v1/command-preview")
             # All response paths, including router 404/405, prohibit private-data caching.
             async def secure_send(message):
                 nonlocal started

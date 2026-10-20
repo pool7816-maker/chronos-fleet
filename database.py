@@ -3189,15 +3189,8 @@ def approve_ledger_exception(trade_id: int, reason: str, note: str = "") -> bool
         return False
 
 
-def create_trade_group(con, legs: list[dict]) -> str:
-    """한 매매를 구성하는 leg 들(자산 + 자동현금 [+ 신규입금])을 **같은 group_id** 로
-    원자 저장. 3-leg(자산+자동현금+외부입금)도 지원. **commit 안 함**(호출부가
-    mark_portfolio_snapshot_dirty + commit). 반환: group_id.
-
-    legs[i]: {date, ticker, action, quantity, price, amount_krw, memo, leg_type}
-             leg_type ∈ {ASSET, AUTO_CASH, EXTERNAL_CASH, RECONCILIATION,
-                         RECONCILIATION_EXTERNAL}.
-    """
+def validated_trade_legs(legs):
+    """Validate a complete economic event without writing or allocating IDs."""
     if not legs:
         raise ValueError("trade group must contain at least one leg")
     allowed = {
@@ -3288,6 +3281,19 @@ def create_trade_group(con, legs: list[dict]) -> str:
     }:
         raise ValueError("standalone trade group must contain one cash event leg")
 
+    return normalized
+
+
+def create_trade_group(con, legs: list[dict]) -> str:
+    """한 매매를 구성하는 leg 들(자산 + 자동현금 [+ 신규입금])을 **같은 group_id** 로
+    원자 저장. 3-leg(자산+자동현금+외부입금)도 지원. **commit 안 함**(호출부가
+    mark_portfolio_snapshot_dirty + commit). 반환: group_id.
+
+    legs[i]: {date, ticker, action, quantity, price, amount_krw, memo, leg_type}
+             leg_type ∈ {ASSET, AUTO_CASH, EXTERNAL_CASH, RECONCILIATION,
+                         RECONCILIATION_EXTERNAL}.
+    """
+    normalized = validated_trade_legs(legs)
     group_id = uuid.uuid4().hex
     for lg in normalized:
         con.execute(
@@ -3460,7 +3466,8 @@ def upsert_satellite_asset_metadata(
     group_is_evidence = is_concentration_group_evidence(group)
     status = str(classification_status or (
         "CONFIRMED" if group_is_evidence else "UNCLASSIFIED")).upper()
-    if status not in {"CONFIRMED", "UNCLASSIFIED", "RETIRED"}:
+    from record_taxonomy import SATELLITE_STATUSES
+    if status not in SATELLITE_STATUSES:
         raise ValueError("지원하지 않는 위성 분류 상태입니다.")
     if status == "CONFIRMED" and not group_is_evidence:
         raise ValueError("확인 완료 위성에는 실제 주 집중그룹이 필요합니다.")

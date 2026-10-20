@@ -179,15 +179,15 @@ def _memo(value):
     return value.strip()
 
 
-def _trade(con, body):
-    from database import create_trade_group, validate_kst_iso_date, mark_portfolio_snapshot_dirty
+def trade_legs(body, *, satellite=False):
+    from database import validate_kst_iso_date
     from record_taxonomy import TRADE_TYPES
     _fields(body, ("date","ticker","action","quantity","price_usd","fee_usd","fx_rate","trade_type","new_deposit"), ("memo",))
     day = validate_kst_iso_date(body["date"], field_name="trade date")
     ticker = body["ticker"]
     if not isinstance(ticker, str) or not re.fullmatch(r"[A-Z][A-Z0-9.-]{0,11}", ticker) or ticker == "CASH":
         raise ValueError("자산 티커를 확인하세요.")
-    if body["action"] not in ("BUY", "SELL") or body["trade_type"] not in TRADE_TYPES:
+    if body["action"] not in ("BUY", "SELL") or body["trade_type"] not in ({"SATELLITE"} if satellite else TRADE_TYPES):
         raise ValueError("정본 매매 분류를 선택하세요.")
     if type(body["new_deposit"]) is not bool or (body["new_deposit"] and (body["action"]!="BUY" or body["trade_type"]!="INVEST")):
         raise ValueError("신규 입금은 신규투자 매수에서만 명시 확인하세요.")
@@ -205,9 +205,15 @@ def _trade(con, body):
     if body["new_deposit"]:
         legs.append(dict(date=day,ticker="CASH",action="BUY",quantity=cash,price=1.0,
             amount_krw=cash*fx,memo=f"[현금]입금 | 신규투자 자동생성 ({ticker})",leg_type="EXTERNAL_CASH"))
+    return legs, day, {ticker: (price, day)}
+
+
+def _trade(con, body):
+    from database import create_trade_group, mark_portfolio_snapshot_dirty
+    legs, day, prices = trade_legs(body)
     group = create_trade_group(con, legs)
     mark_portfolio_snapshot_dirty(con=con)
-    return {"trade_group_id": group}, day, {ticker: (price, day)}
+    return {"trade_group_id": group}, day, prices
 
 
 def _cash(con, body):

@@ -1,7 +1,7 @@
 # 기존 입력 보존과 공통 명령 설계 (W02)
 
-2026-10-20 · W02 전체 입력 계약과 W03 진행 범위다. 현금 3개의 구현은 `PLATFORM_CASH_COMMANDS.md`를 따른다.
-기계 목록 `PLATFORM_INPUT_CONTRACTS.json`은 기존 v12 3개·신규 v13 3개·후속 17개와 실제 UI 호출을 구분한다.
+2026-10-20 · W02 전체 입력 계약과 W03 진행 범위다. 현금 첫 3개는 `PLATFORM_CASH_COMMANDS.md`, 추가 관리 6개는 `PLATFORM_PORTFOLIO_COMMANDS.md`를 따른다.
+기계 목록 `PLATFORM_INPUT_CONTRACTS.json`은 기존 v12 3개·신규 v13 9개·후속 11개와 실제 UI 호출을 구분한다.
 운영 schema/금융 기록 활성화는 변경하지 않는다. 아래 전체 대상 계약 중 미구현 부분은 계속 후속 설계다.
 기존 계산·회계·분류 정본을 재사용하며 전략/전술/ASK 의미·수치·승인·주문 권한은 바꾸지 않는다.
 
@@ -48,7 +48,7 @@ API_ONLY 전환 전에 보존 대상 입력은 App 또는 **PC 관리 화면**�
 
 ## 공통 envelope와 검증
 
-새 `/api/v1/commands`는 현금 3개/NEW에 구현했고 나머지 target 유형은 후속 계약이다.
+새 `/api/v1/commands`는 현금 3개와 관리 6개에 구현했다. 관리 대상/RO preview와 CAS는 `PLATFORM_PORTFOLIO_COMMANDS.md`를 따른다. 나머지 11개는 후속 계약이다.
 기존 `/api/v1/records` v12 envelope/오류/receipt를 바꾸지 않는다.
 
 | 필드 | 계약 |

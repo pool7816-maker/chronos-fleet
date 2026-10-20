@@ -70,65 +70,67 @@ def load_checkpoints(con=None) -> dict:
     return out
 
 
+def set_checkpoint_in_transaction(con, ticker, as_of_date, quantity, cost_krw=None,
+                                  cost_usd=None, source="manual", note=""):
+    """Join the owning writer transaction; no connection, commit or refresh."""
+    from database import _now_kst, mark_portfolio_snapshot_dirty
+    if not con.in_transaction:
+        raise ValueError("owning transaction required")
+    ticker, as_of_date, quantity, cost_krw, cost_usd = _validated_checkpoint_values(
+        ticker, as_of_date, quantity, cost_krw, cost_usd)
+    con.execute("""
+        INSERT INTO position_checkpoint
+            (ticker, as_of_date, quantity, cost_krw, cost_usd, source, note, created_at)
+        VALUES (?,?,?,?,?,?,?,?)
+        ON CONFLICT(ticker, as_of_date) DO UPDATE SET
+            quantity=excluded.quantity, cost_krw=excluded.cost_krw,
+            cost_usd=excluded.cost_usd, source=excluded.source, note=excluded.note
+    """, (ticker, as_of_date, quantity, cost_krw, cost_usd, source, note, _now_kst()))
+    mark_portfolio_snapshot_dirty(con=con)
+    if con.execute("UPDATE trades_revision SET rev=rev+1 WHERE id=1").rowcount != 1:
+        raise RuntimeError("portfolio input revision unavailable")
+    return True
+
+
+def delete_checkpoint_in_transaction(con, ticker, as_of_date):
+    from database import mark_portfolio_snapshot_dirty, validate_kst_iso_date
+    if not con.in_transaction:
+        raise ValueError("owning transaction required")
+    ticker = str(ticker or "").strip().upper()
+    if not ticker or ticker in {"CASH", "CASH_EQUIV"}:
+        raise ValueError("position checkpoint requires a security ticker")
+    as_of_date = validate_kst_iso_date(as_of_date, field_name="position checkpoint date")
+    if not con.execute("DELETE FROM position_checkpoint WHERE ticker=? AND as_of_date=?",
+                       (ticker, as_of_date)).rowcount:
+        return False
+    mark_portfolio_snapshot_dirty(con=con)
+    if con.execute("UPDATE trades_revision SET rev=rev+1 WHERE id=1").rowcount != 1:
+        raise RuntimeError("portfolio input revision unavailable")
+    return True
+
+
 def set_checkpoint(ticker: str, as_of_date: str, quantity: float,
                    cost_krw: float | None = None, cost_usd: float | None = None,
                    source: str = "manual", note: str = "") -> bool:
-    """기준점 upsert (P2 통합 — 보유+세금).
-    quantity=0 이면 zero(오염 종료), >0 이면 opening(cost_usd=보유 평단/세금 cost_krw 권장)."""
-    from database import (
-        _now_kst,
-        db_session,
-        mark_portfolio_snapshot_dirty,
-    )
+    """기준점 upsert. USD는 주당 보유 평단, KRW는 총 세금 원가다."""
+    from database import db_session
     try:
-        (
-            ticker_key, as_of_date, parsed_quantity,
-            parsed_cost_krw, parsed_cost_usd,
-        ) = _validated_checkpoint_values(
+        ticker, as_of_date, quantity, cost_krw, cost_usd = _validated_checkpoint_values(
             ticker, as_of_date, quantity, cost_krw, cost_usd)
         with db_session(write=True) as con:
-            con.execute("""
-                INSERT INTO position_checkpoint
-                    (ticker, as_of_date, quantity, cost_krw, cost_usd, source, note, created_at)
-                VALUES (?,?,?,?,?,?,?,?)
-                ON CONFLICT(ticker, as_of_date) DO UPDATE SET
-                    quantity=excluded.quantity, cost_krw=excluded.cost_krw,
-                    cost_usd=excluded.cost_usd, source=excluded.source, note=excluded.note
-            """, (ticker_key, as_of_date, parsed_quantity,
-                  parsed_cost_krw, parsed_cost_usd,
-                  source, note, _now_kst()))
-            mark_portfolio_snapshot_dirty(con=con)
-            # Same input revision as trades: an in-flight older snapshot must
-            # not clear dirty after a holdings/cost-basis checkpoint mutation.
-            if con.execute("UPDATE trades_revision SET rev=rev+1 WHERE id=1").rowcount != 1:
-                raise RuntimeError("portfolio input revision unavailable")
-        return True
+            return set_checkpoint_in_transaction(con, ticker, as_of_date, quantity,
+                                                 cost_krw, cost_usd, source, note)
     except Exception as e:
         print(f"[position_checkpoint] set 실패: {e}")
         return False
 
 
 def delete_checkpoint(ticker: str, as_of_date: str) -> bool:
-    from database import (
-        db_session, mark_portfolio_snapshot_dirty, validate_kst_iso_date,
-    )
+    from database import db_session
     try:
-        ticker_key = str(ticker or "").strip().upper()
-        if not ticker_key or ticker_key in {"CASH", "CASH_EQUIV"}:
-            return False
-        as_of_date = validate_kst_iso_date(
-            as_of_date, field_name="position checkpoint date")
+        ticker, as_of_date, _, _, _ = _validated_checkpoint_values(ticker, as_of_date, 0, None, None)
         with db_session(write=True) as con:
-            cur = con.execute(
-                "DELETE FROM position_checkpoint WHERE ticker=? AND as_of_date=?",
-                (ticker_key, as_of_date),
-            )
-            if cur.rowcount == 0:
-                return False
-            mark_portfolio_snapshot_dirty(con=con)
-            if con.execute("UPDATE trades_revision SET rev=rev+1 WHERE id=1").rowcount != 1:
-                raise RuntimeError("portfolio input revision unavailable")
-        return True
+            return delete_checkpoint_in_transaction(con, ticker, as_of_date)
     except Exception as e:
         print(f"[position_checkpoint] delete 실패: {e}")
         return False

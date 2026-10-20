@@ -64,9 +64,10 @@
     {
       "code": "TRADE_GROUP_REVISE",
       "label": "거래 그룹 정정",
-      "state": "PLANNED",
+      "state": "IMPLEMENTED_V13",
       "services": [
-        "database:update_trade"
+        "database:update_trade",
+        "platform_portfolio_commands:apply"
       ],
       "target": "TRADE_GROUP",
       "required_body": [
@@ -87,9 +88,10 @@
     {
       "code": "TRADE_GROUP_VOID",
       "label": "거래 그룹 취소",
-      "state": "PLANNED",
+      "state": "IMPLEMENTED_V13",
       "services": [
-        "database:delete_trade"
+        "database:delete_trade",
+        "platform_portfolio_commands:apply"
       ],
       "target": "TRADE_GROUP",
       "required_body": [
@@ -168,15 +170,17 @@
     {
       "code": "SATELLITE_METADATA_SET",
       "label": "위성 자산 분류",
-      "state": "PLANNED",
+      "state": "IMPLEMENTED_V13",
       "services": [
-        "database:upsert_satellite_asset_metadata"
+        "database:upsert_satellite_asset_metadata",
+        "platform_portfolio_commands:apply"
       ],
       "target": "TICKER",
       "required_body": [
         "ticker",
         "concentration_group",
-        "risk_exposure_tags"
+        "risk_exposure_tags",
+        "classification_status"
       ],
       "surface": "APP",
       "derivative": "POLICY"
@@ -184,15 +188,17 @@
     {
       "code": "SATELLITE_TRADE_RECORD",
       "label": "위성 거래·분류 동시 기록",
-      "state": "PLANNED",
+      "state": "IMPLEMENTED_V13",
       "services": [
         "database:create_trade_group",
-        "database:upsert_satellite_asset_metadata"
+        "database:upsert_satellite_asset_metadata",
+        "platform_portfolio_commands:apply"
       ],
       "target": "NEW",
       "required_body": [
         "trade",
-        "metadata"
+        "metadata",
+        "expected_metadata_sha256"
       ],
       "surface": "PC_ADMIN",
       "derivative": "PORTFOLIO"
@@ -200,9 +206,11 @@
     {
       "code": "CHECKPOINT_SET",
       "label": "보유·원가 기준점 설정",
-      "state": "PLANNED",
+      "state": "IMPLEMENTED_V13",
       "services": [
-        "analyzers.position_checkpoint:set_checkpoint"
+        "analyzers.position_checkpoint:set_checkpoint",
+        "platform_portfolio_commands:apply",
+        "analyzers.position_checkpoint:set_checkpoint_in_transaction"
       ],
       "target": "TICKER_DATE",
       "required_body": [
@@ -216,9 +224,11 @@
     {
       "code": "CHECKPOINT_REMOVE",
       "label": "보유·원가 기준점 삭제",
-      "state": "PLANNED",
+      "state": "IMPLEMENTED_V13",
       "services": [
-        "analyzers.position_checkpoint:delete_checkpoint"
+        "analyzers.position_checkpoint:delete_checkpoint",
+        "platform_portfolio_commands:apply",
+        "analyzers.position_checkpoint:delete_checkpoint_in_transaction"
       ],
       "target": "TICKER_DATE",
       "required_body": [

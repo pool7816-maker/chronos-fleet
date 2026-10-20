@@ -23,15 +23,19 @@ def form_options():
     from analyzers.performance_periods import PERIOD_OPTIONS
     from config import ADAPTIVE_GROWTH_POLICY
     from decision_journal import INTENTIONS, TIMINGS
-    from record_taxonomy import TRADE_TYPES, CASH_ADJUSTMENTS, COMMAND_TYPES, EXTERNAL_CASH_DIRECTIONS
+    from record_taxonomy import TRADE_TYPES, CASH_ADJUSTMENTS, COMMAND_TYPES, EXTERNAL_CASH_DIRECTIONS, SATELLITE_STATUSES, TRADE_LEG_LABELS
     from research_topics import topic_options
     from database import kst_today
+    from satellite_taxonomy import concentration_group_options, concentration_group_option_label, risk_tag_options, risk_tag_option_label
     pairs = lambda values: [{"code":code,"label":label} for code,label in values.items()]
     return {"strategy_name":ADAPTIVE_GROWTH_POLICY["display_name_kr"],"today":kst_today().isoformat(),
         "periods":pairs(dict(PERIOD_OPTIONS)),"trade_types":pairs(TRADE_TYPES),
         "cash_adjustments":pairs(CASH_ADJUSTMENTS),"intentions":pairs(INTENTIONS),"timings":pairs(TIMINGS),
         "topics":topic_options(),"actions":pairs({"BUY":"매수","SELL":"매도"}),
-        "command_types":pairs(COMMAND_TYPES),"cash_directions":pairs(EXTERNAL_CASH_DIRECTIONS)}
+        "command_types":pairs(COMMAND_TYPES),"cash_directions":pairs(EXTERNAL_CASH_DIRECTIONS),
+        "satellite_statuses":pairs(SATELLITE_STATUSES),"trade_legs":pairs(TRADE_LEG_LABELS),
+        "satellite_groups":[{"code":v,"label":concentration_group_option_label(v)} for v in concentration_group_options()],
+        "satellite_risk_tags":[{"code":v,"label":risk_tag_option_label(v)} for v in risk_tag_options()]}
 
 
 def briefing_view(snapshot):
