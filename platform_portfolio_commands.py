@@ -8,10 +8,11 @@ import platform_ammo_commands as ammo
 import platform_decision_commands as decisions
 import platform_observation_commands as observations
 import platform_period_commands as periods
+import platform_external_commands as external
 
 PORTFOLIO_COMMANDS = frozenset({"TRADE_GROUP_REVISE", "TRADE_GROUP_VOID", "SATELLITE_METADATA_SET",
                                 "SATELLITE_TRADE_RECORD", "CHECKPOINT_SET", "CHECKPOINT_REMOVE"})
-COMMANDS = PORTFOLIO_COMMANDS | ammo.COMMANDS | decisions.COMMANDS | observations.COMMANDS | periods.COMMANDS
+COMMANDS = PORTFOLIO_COMMANDS | ammo.COMMANDS | decisions.COMMANDS | observations.COMMANDS | periods.COMMANDS | external.COMMANDS
 TRADE_COLUMNS = "id,date,ticker,action,quantity,price,amount_krw,memo,trade_group_id,leg_type"
 
 
@@ -150,6 +151,8 @@ def metadata_values(con, body):
 
 
 def prepare(con, command, target, body):
+    if command in external.COMMANDS:
+        return external.prepare(con, command, target, body)
     if command in periods.COMMANDS:
         return periods.prepare(con, command, target, body)
     if command in observations.COMMANDS:
@@ -235,6 +238,8 @@ def prepare(con, command, target, body):
 
 
 def apply(con, command, target, plan):
+    if command in external.COMMANDS:
+        return external.apply(con, command, target, plan)
     if command in periods.COMMANDS:
         return periods.apply(con, command, target, plan)
     if command in observations.COMMANDS:
@@ -363,7 +368,8 @@ def preview(value):
             if value["expected_target_sha256"] != expected:
                 raise core.APIError("STALE_TARGET", "선택한 대상이 변경됐습니다. 다시 조회·확인하세요.")
             plan = prepare(con, value["command"], value["target"], value["body"])
-            notice = ("자동 결산은 저장 자료의 참고 회고이며 현재 전략 판단·계좌 전체 성과 인증이 아닙니다. 사용자 메모와 자동 영역은 서로 보존하고 이전 이력은 변경하지 않습니다."
+            notice = (external.NOTICE if value["command"] in external.COMMANDS else
+                      "자동 결산은 저장 자료의 참고 회고이며 현재 전략 판단·계좌 전체 성과 인증이 아닙니다. 사용자 메모와 자동 영역은 서로 보존하고 이전 이력은 변경하지 않습니다."
                       if value["command"] in periods.COMMANDS else
                       "수동 관측 근거와 개인 비용·제약을 명시적으로 저장합니다. 원천 진위·과거 공개시각 인증이나 전략 승격·주문 승인은 아닙니다. 정책 파생 갱신 결과는 저장 확인과 구분합니다."
                       if value["command"] in observations.COMMANDS else

@@ -1859,6 +1859,26 @@ def save_action_log(date_str: str, suggested_action: str,
         return False
 
 
+def save_external_intelligence_in_transaction(
+    con, date_str, source, report_type, raw_text, summary, conflict_flag, regime_snapshot,
+):
+    """Join the caller's transaction; never commit, collect, infer or call AI."""
+    from external_intelligence import MAX_REPORT_CHARS, MAX_CONTEXT_CHARS
+    raw_text, summary = str(raw_text or ""), str(summary or "")
+    source, report_type = str(source or ""), str(report_type or "")
+    regime_snapshot = str(regime_snapshot or "")
+    if (not raw_text.strip() or len(raw_text) > MAX_REPORT_CHARS or
+            len(summary) > MAX_REPORT_CHARS or len(regime_snapshot) > MAX_CONTEXT_CHARS or
+            len(source) > 200 or len(report_type) > 80):
+        raise ValueError("외부 자료의 원문과 보관 한도를 확인하세요.")
+    date_str = validate_kst_iso_date(date_str, field_name="external intelligence date")
+    cursor = con.execute(
+        "INSERT INTO external_intelligence "
+        "(date,source,report_type,raw_text,claude_summary,conflict_flag,regime_snapshot) VALUES(?,?,?,?,?,?,?)",
+        (date_str, source, report_type, raw_text, summary, 1 if conflict_flag else 0, regime_snapshot))
+    return cursor.lastrowid
+
+
 def save_external_intelligence(
     date_str: str,
     source: str,
@@ -1873,29 +1893,9 @@ def save_external_intelligence(
     UI가 성공을 추측하지 않도록 commit 여부를 bool로 반환한다.
     """
     try:
-        from external_intelligence import MAX_REPORT_CHARS, MAX_CONTEXT_CHARS
-        raw_text, summary = str(raw_text or ""), str(summary or "")
-        source, report_type = str(source or ""), str(report_type or "")
-        regime_snapshot = str(regime_snapshot or "")
-        if (not raw_text.strip() or len(raw_text) > MAX_REPORT_CHARS or
-                len(summary) > MAX_REPORT_CHARS or len(regime_snapshot) > MAX_CONTEXT_CHARS or
-                len(source) > 200 or len(report_type) > 80):
-            return False
-        date_str = validate_kst_iso_date(
-            date_str, field_name="external intelligence date")
         with db_session(write=True) as con:
-            con.execute(
-                """
-                INSERT INTO external_intelligence
-                (date, source, report_type, raw_text,
-                 claude_summary, conflict_flag, regime_snapshot)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    str(date_str), source, report_type, raw_text, summary,
-                    1 if conflict_flag else 0, regime_snapshot,
-                ),
-            )
+            save_external_intelligence_in_transaction(con, date_str, source, report_type, raw_text,
+                                                     summary, conflict_flag, regime_snapshot)
         return True
     except Exception as exc:
         print(f"[database] 외부 지성 아카이브 저장 실패: {exc}")

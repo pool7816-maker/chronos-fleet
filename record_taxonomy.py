@@ -13,6 +13,7 @@ EXTERNAL_CASH_DIRECTIONS = {
     "WITHDRAWAL": "달러 매도 후 계좌 외부로 출금",
 }
 COMMAND_TYPES = {
+    "EXTERNAL_TEXT_ARCHIVE": "외부 원문 보관",
     "PERIOD_DOCUMENT_BUILD": "기간 결산 생성·재생성",
     "COMMANDER_NOTE_SET": "결산 사용자 메모",
     "MANUAL_OBSERVATION_SET": "수동 관측값·근거",

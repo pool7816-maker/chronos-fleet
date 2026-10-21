@@ -1,7 +1,7 @@
 # 기존 입력 보존과 공통 명령 설계 (W02)
 
-2026-10-21 · W02 전체 입력 계약과 W03 진행 범위다. 현금 첫 3개는 `PLATFORM_CASH_COMMANDS.md`, 추가 관리 6개는 `PLATFORM_PORTFOLIO_COMMANDS.md`, 자금·실행 메모 4개는 `PLATFORM_AMMO_COMMANDS.md`, 판단 연결·평가 2개는 `PLATFORM_DECISION_COMMANDS.md`, 수동 관측/개인 제약 2개는 `PLATFORM_OBSERVATION_COMMANDS.md`, 기간 결산/사용자 메모 2개는 `PLATFORM_PERIOD_COMMANDS.md`를 따른다.
-기계 목록 `PLATFORM_INPUT_CONTRACTS.json`은 기존 v12 3개·신규 v13 19개·후속 1개와 실제 UI 호출을 구분한다.
+2026-10-21 · W02 전체 입력 계약과 W03 진행 범위다. 현금 첫 3개는 `PLATFORM_CASH_COMMANDS.md`, 추가 관리 6개는 `PLATFORM_PORTFOLIO_COMMANDS.md`, 자금·실행 메모 4개는 `PLATFORM_AMMO_COMMANDS.md`, 판단 연결·평가 2개는 `PLATFORM_DECISION_COMMANDS.md`, 수동 관측/개인 제약 2개는 `PLATFORM_OBSERVATION_COMMANDS.md`, 기간 결산/사용자 메모 2개는 `PLATFORM_PERIOD_COMMANDS.md`, 외부 원문 보관 1개는 `PLATFORM_EXTERNAL_ARCHIVE.md`를 따른다.
+기계 목록 `PLATFORM_INPUT_CONTRACTS.json`은 기존 v12 3개·신규 v13 20개·후속 일반 입력 0개와 실제 UI 호출을 구분한다.
 운영 schema/금융 기록 활성화는 변경하지 않는다. 아래 전체 대상 계약 중 미구현 부분은 계속 후속 설계다.
 기존 계산·회계·분류 정본을 재사용하며 전략/전술/ASK 의미·수치·승인·주문 권한은 바꾸지 않는다.
 
@@ -48,7 +48,7 @@ API_ONLY 전환 전에 보존 대상 입력은 App 또는 **PC 관리 화면**�
 
 ## 공통 envelope와 검증
 
-새 `/api/v1/commands`는 현금 3개·관리 6개·자금 사이클/실행 메모 4개·판단 연결/평가 2개·수동 관측/개인 제약 2개·기간 결산/사용자 메모 2개에 구현했다. 관리 대상/RO preview와 CAS는 `PLATFORM_PORTFOLIO_COMMANDS.md`를 따른다. 외부 원문 보관 1개는 후속 계약이다.
+새 `/api/v1/commands`는 현금 3개·관리 6개·자금 사이클/실행 메모 4개·판단 연결/평가 2개·수동 관측/개인 제약 2개·기간 결산/사용자 메모 2개·외부 원문 1개에 구현했다. 관리 대상/RO preview와 CAS는 `PLATFORM_PORTFOLIO_COMMANDS.md`를 따른다. 일반 입력 23개 구현이며 실제 운영 전환 완료는 아니다.
 기존 `/api/v1/records` v12 envelope/오류/receipt를 바꾸지 않는다.
 
 | 필드 | 계약 |
@@ -109,7 +109,7 @@ API_ONLY 전환 전에 보존 대상 입력은 App 또는 **PC 관리 화면**�
   regenerate bool. 기존 build 함수는 save=False/선택 as_of_date로 같은 snapshot에서 계산한다. 소비 입력/코드와 후보 내용 hash를 다시 확인한 뒤 같은 commit으로 저장한다.
   COMMANDER_NOTE_SET은 PERIOD_NOTE 대상의 note와 expected_target_sha256로 사용자 메모 영역만 대조한다. 자동 생성 변경은 사용자 메모를 덮어쓰지 않는다.
 - EXTERNAL_TEXT_ARCHIVE: external_intelligence.REPORT_SOURCES/REPORT_TYPES/MAX_REPORT_CHARS 재사용.
-  stored_date는 발표일이 아니다. 선택 publication_at/source_ref는 별도 근거이며 AI 요약을 생성하지 않는다.
+  stored_date는 발표일이 아니다. 선택 publication_at/source_ref는 별도 사용자 진술이며 AI 요약을 생성하지 않는다. 기존 v13 불변 receipt의 원문 전문/감사 결속과 원본 비교 조회를 사용한다.
 
 새 사전은 W03에서 정본에 추가하고 소비자/별칭/입력 정적 감사를 함께 검증한다.
 이번 설계 JSON은 런타임의 분류 사전이나 서버 측 validation 구현을 대신하지 않는다.
@@ -152,10 +152,10 @@ v12의 SQL/서명/TRADE·CASH·DECISION CHECK/append-only trigger/기존 respons
 파생 재개는 별도 UUID·원래 receipt ID를 가진 명시 관리 명령으로 설계하며 금융 사실을 다시 쓰지 않는다.
 여러 파생 scope의 부분 성공도 각각 기록한다. 응답 유실/종료로 pending이면 상태를 보존하고 확인 대상으로 남긴다.
 
-문서/원문/첨부의 큰 본문은 durable private staging·내용 hash/길이를 먼저 확인한다.
-DB 참조와 감사에 결속한 뒤 백업 대상으로 포함한다. rollback 후 고아 staging은 별도 점검하며 자동 삭제하지 않는다.
-수동 provenance와 배당 추가 근거는 기존 v13 감사/receipt에 결속했다. 생성 결산은 기존 v13 감사에 길이/hash/손실 없는 압축 원문으로 보존한다. 큰 외부 원문/첨부 저장소는 후속 설계다.
-그 저장소의 정확한 SQL/한도/자료 변환·백업 검증은 W03 리뷰 항목이며 아직 구현/인증된 schema가 아니다.
+현재 결산과 외부 텍스트는 기존 v13 안에 길이/hash/전문을 보관하므로 별도 파일 staging이 없다.
+향후 첨부 파일은 durable private staging·DB 결속/백업·고아 점검을 별도로 설계하며 자동 삭제하지 않는다.
+수동 provenance와 배당 추가 근거는 기존 v13 감사/receipt에 결속했다. 생성 결산은 기존 v13 감사에 길이/hash/손실 없는 압축 원문으로 보존한다. 외부 원문은 기존 v13 불변 확인서에 전문 보존하며 별도 첨부 저장소는 후속 설계다.
+첨부 저장소의 정확한 SQL/한도/자료 변환·백업은 아직 후속 설계다. 일반 입력 구현과 운영 무인/전체 복구 인증을 구분한다.
 
 ## W03 검증·운영 전환 조건
 

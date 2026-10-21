@@ -138,7 +138,9 @@ def execute(principal, envelope, *, writes_enabled=False, new_record_guard=None)
                 or (target_kind != "NEW" and (not isinstance(target_hash, str) or not re.fullmatch(r"[0-9a-f]{64}", target_hash)))
                 or (command not in management.COMMANDS and target_kind != "NEW")):
             raise ValueError("명령 대상의 확인 hash가 필요합니다.")
-        if len(core.canonical(envelope).encode("utf-8")) > 65536:
+        from platform_external_commands import MAX_REQUEST_BYTES
+        request_limit = MAX_REQUEST_BYTES if command == "EXTERNAL_TEXT_ARCHIVE" else 65536
+        if len(core.canonical(envelope).encode("utf-8")) > request_limit:
             raise ValueError("기록 요청 크기를 줄이세요.")
         request_hash = core.digest(envelope)
     except (ValueError, TypeError, OverflowError) as exc:
@@ -184,6 +186,8 @@ def execute(principal, envelope, *, writes_enabled=False, new_record_guard=None)
                 "recorded_at": datetime.now(timezone.utc).isoformat(), "facts": facts,
                 "record_state_after": core.record_state(con), "audit_sha256": core.digest(audit),
                 "derived_state_at_commit": "NOT_REQUIRED" if scope == "NONE" else "PENDING_REFRESH"}
+            if len(core.canonical(receipt)) > 262144:
+                raise ValueError("원문을 포함한 저장 확인서가 한도를 넘습니다. 일부만 저장하지 않습니다.")
             con.execute("INSERT INTO platform_command_receipt VALUES(?,?,?,?,?,?,?,?,?,?)",
                 (principal, request_id, command, request_hash, receipt["recorded_at"], core.canonical(envelope["target"]),
                  envelope["expected_state_token"], core.canonical(receipt), core.digest(receipt), core.digest(admission)))

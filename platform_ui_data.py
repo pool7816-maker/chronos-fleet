@@ -20,6 +20,8 @@ def record_writer_available():
 
 
 def form_options():
+    from external_intelligence import REPORT_SOURCES, REPORT_TYPES, MAX_REPORT_CHARS
+    from platform_external_commands import ARCHIVE_VIEWS
     from period_document_store import PERIOD_TYPES
     from manual_observations import INDICATORS
     from analyzers.user_constraints import (
@@ -35,6 +37,8 @@ def form_options():
     from satellite_taxonomy import concentration_group_options, concentration_group_option_label, risk_tag_options, risk_tag_option_label
     pairs = lambda values: [{"code":code,"label":label} for code,label in values.items()]
     return {"strategy_name":ADAPTIVE_GROWTH_POLICY["display_name_kr"],"today":kst_today().isoformat(),
+        "external_archive":{"sources":pairs(REPORT_SOURCES),"types":pairs(REPORT_TYPES),
+                            "views":pairs(ARCHIVE_VIEWS),"max_chars":MAX_REPORT_CHARS},
         "document_periods":pairs(PERIOD_TYPES),
         "manual_indicators":[{"code":code,**spec} for code,spec in INDICATORS.items()],
         "constraint_fields":{"costs":[{"code":k,"label":COST_LABELS[k],"minimum":VALUE_RANGES[k][0],"maximum":VALUE_RANGES[k][1]} for k in COST_FIELDS],

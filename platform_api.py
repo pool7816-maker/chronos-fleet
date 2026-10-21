@@ -113,6 +113,14 @@ def create_app(access=None, *, writes_enabled=False, web_directory=None, backup_
         except (ValueError, TypeError) as exc:
             raise APIError("INVALID_QUERY", str(exc), 422) from exc
 
+    async def external_archive(request):
+        from platform_external_commands import listing, detail
+        try:
+            handler = detail if request.url.path.endswith("external-entry") else listing
+            return response(await run_in_threadpool(handler, access.owner_login, query(request)))
+        except (ValueError, TypeError) as exc:
+            raise APIError("INVALID_QUERY", str(exc), 422) from exc
+
     async def management_trades(request):
         from platform_portfolio_commands import list_trades
         return response(await run_in_threadpool(list_trades, query(request)))
@@ -149,12 +157,14 @@ def create_app(access=None, *, writes_enabled=False, web_directory=None, backup_
         return FileResponse(path,media_type=media[path.suffix])
 
     async def save(request, *, command=False, preview=False):
+        from platform_external_commands import MAX_REQUEST_BYTES
+        stream_limit = MAX_REQUEST_BYTES if command or preview else 65536
         try:
             async with asyncio.timeout(10):
                 raw = bytearray()
                 async for chunk in request.stream():
                     raw.extend(chunk)
-                    if len(raw)>65536:
+                    if len(raw)>stream_limit:
                         raise APIError("REQUEST_TOO_LARGE","기록 요청 크기를 줄이세요.",413)
             def pairs(items):
                 result = {}
@@ -166,6 +176,8 @@ def create_app(access=None, *, writes_enabled=False, web_directory=None, backup_
             def constant(_):
                 raise ValueError("non-finite JSON number")
             body = json.loads(raw.decode("utf-8"),object_pairs_hook=pairs,parse_constant=constant)
+            if len(raw) > 65536 and (not isinstance(body, dict) or body.get("command") != "EXTERNAL_TEXT_ARCHIVE"):
+                raise APIError("REQUEST_TOO_LARGE", "일반 기록 요청의 크기를 줄이세요.", 413)
         except TimeoutError:
             raise APIError("REQUEST_TIMEOUT","입력 수신이 지연되었습니다. 같은 요청 ID로 확인하세요.",408)
         except (ValueError,UnicodeError,RecursionError):
@@ -202,6 +214,8 @@ def create_app(access=None, *, writes_enabled=False, web_directory=None, backup_
         Route("/api/v1/manage/target",management_target,methods=["GET"]),
         Route("/api/v1/manage/period-history",period_history,methods=["GET"]),
         Route("/api/v1/manage/period-history-entry",period_history_entry,methods=["GET"]),
+        Route("/api/v1/manage/external-archive",external_archive,methods=["GET"]),
+        Route("/api/v1/manage/external-entry",external_archive,methods=["GET"]),
         Route("/api/v1/manage/trades",management_trades,methods=["GET"]),
         Route("/api/v1/manage/decisions",management_decisions,methods=["GET"]),
         Route("/api/v1/manage/decision-trades",decision_trades,methods=["GET"]),

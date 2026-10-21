@@ -429,7 +429,7 @@
     {
       "code": "EXTERNAL_TEXT_ARCHIVE",
       "label": "외부 원문 보관",
-      "state": "PLANNED",
+      "state": "IMPLEMENTED_V13",
       "services": [
         "database:save_external_intelligence"
       ],
