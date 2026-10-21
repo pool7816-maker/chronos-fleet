@@ -103,6 +103,14 @@ def create_app(access=None, *, writes_enabled=False, web_directory=None, backup_
         from platform_portfolio_commands import list_trades
         return response(await run_in_threadpool(list_trades, query(request)))
 
+    async def management_decisions(request):
+        from platform_decision_commands import list_records
+        return response(await run_in_threadpool(list_records, query(request)))
+
+    async def decision_trades(request):
+        from platform_decision_commands import list_records
+        return response(await run_in_threadpool(list_records, query(request), trades=True))
+
     async def management_ammo(request):
         from platform_ammo_commands import read_ammo
         return response(await run_in_threadpool(read_ammo, query(request)))
@@ -179,6 +187,8 @@ def create_app(access=None, *, writes_enabled=False, web_directory=None, backup_
         Route("/api/v1/command-preview",command_preview,methods=["POST"]),
         Route("/api/v1/manage/target",management_target,methods=["GET"]),
         Route("/api/v1/manage/trades",management_trades,methods=["GET"]),
+        Route("/api/v1/manage/decisions",management_decisions,methods=["GET"]),
+        Route("/api/v1/manage/decision-trades",decision_trades,methods=["GET"]),
         Route("/api/v1/manage/ammo",management_ammo,methods=["GET"]),
         Route("/app/",web_file,methods=["GET"]),Route("/app/{file_path:path}",web_file,methods=["GET"])],
         exception_handlers={APIError:known_error,Exception:unexpected_error})

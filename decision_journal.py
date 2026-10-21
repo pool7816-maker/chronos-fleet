@@ -19,6 +19,7 @@ from research_topics import normalize_topic
 
 INTENTIONS = {"BUY": "매수", "SELL": "매도", "HOLD": "유지", "DEFER": "보류",
               "REBALANCE": "재배분", "REPLACE": "교체"}
+LINK_OPERATIONS = {"LINK": "연결", "UNLINK": "연결 해제"}
 TIMINGS = {"CONTEMPORANEOUS": "지금 기록", "RETROSPECTIVE": "과거 판단 복기"}
 GRADES = {"UNRATED": "미평가", "GOOD": "좋음", "BAD": "나쁨"}
 METRICS = {"NONE": "정량값 없음", "RETURN_PCT": "참고 수익률 (%)",
@@ -289,50 +290,82 @@ def _links(con, event_id):
 
 def change_trade_link(*, event_id, trade_id, operation, expected_trade_sha256=None,
                       expected_link_id=None, memo=""):
-    operation = _code(operation, {"LINK": "연결", "UNLINK": "연결 해제"})
     with _write_session() as con:
-        _require(con)
-        event = _event(con, event_id)
-        history, _ = _links(con, event_id)
-        previous = next((row for row in reversed(history) if row["trade_id"] == trade_id), None)
-        if (previous["id"] if previous else None) != expected_link_id:
-            raise StaleSelection("거래 연결 기록이 바뀌었습니다. 다시 조회하세요.")
-        if operation == "LINK":
-            if previous and previous["operation"] == "LINK":
-                raise ValueError("이미 연결된 거래입니다. 정정은 해제 후 재연결하세요.")
-            trade = _trade(con, trade_id)
-            if (not trade or str(trade["ticker"]).upper() == "CASH" or trade["leg_type"] not in (None, "", "ASSET")
-                    or trade["action"] not in ("BUY", "SELL")):
-                raise ValueError("자산 거래만 연결할 수 있습니다.")
-            _date(trade["date"], _clock().date())
-            if digest(trade) != expected_trade_sha256:
-                raise StaleSelection("거래 원장이 바뀌었습니다. 다시 조회하세요.")
-            if event["ticker"] and event["ticker"] != trade["ticker"]:
-                raise ValueError("판단 티커와 거래 티커가 다릅니다.")
-            if event["intention"] in ("BUY", "SELL") and event["intention"] != trade["action"]:
-                raise ValueError("판단 방향과 거래 방향이 다릅니다.")
-            if event["intention"] in ("HOLD", "DEFER"):
-                raise ValueError("유지·보류 판단에는 실행 거래를 연결할 수 없습니다.")
-            if event["timing"] == "CONTEMPORANEOUS" and trade["date"] < event["decision_date"]:
-                raise ValueError("지금 기록한 판단에 과거 거래를 소급 연결할 수 없습니다.")
-            chronology = ("RETROSPECTIVE_NOT_PRIOR_KNOWLEDGE" if event["timing"] == "RETROSPECTIVE"
-                          else "SAME_DAY_ORDER_UNKNOWN" if trade["date"] == event["decision_date"]
-                          else "TRADE_DATE_AFTER_RECORD_DATE_TIME_NOT_CERTIFIED")
-        else:
-            if not previous or previous["operation"] != "LINK":
-                raise ValueError("연결된 거래만 해제할 수 있습니다.")
-            trade = previous["trade_snapshot"]
-            chronology = previous["chronology"]
-        payload = {"event_id": event_id, "trade_id": trade_id, "operation": operation,
-                   "recorded_at": _clock().isoformat(), "previous_link_id": previous["id"] if previous else None,
-                   "trade_snapshot": trade, "trade_sha256": digest(trade), "chronology": chronology,
-                   "trade_revision_at_linking": _revision(con), "memo": _text(memo, required=operation == "UNLINK"),
-                   "execution_proof": "USER_TRADE_LEDGER_NOT_BROKER_FILL", "execution_authority": False}
-        return _insert(con, "decision_trade_link", {k: payload[k] for k in
-                       ("event_id", "trade_id", "operation", "recorded_at")}, payload)
+        return change_trade_link_in_transaction(
+            con,
+            event_id=event_id, trade_id=trade_id, operation=operation,
+            expected_trade_sha256=expected_trade_sha256, expected_link_id=expected_link_id, memo=memo,
+        )
+
+
+def prepare_trade_link(con, *, event_id, trade_id, operation, expected_trade_sha256=None,
+                      expected_link_id=None, memo=""):
+    operation = _code(operation, LINK_OPERATIONS)
+    _require(con)
+    event = _event(con, event_id)
+    history, _ = _links(con, event_id)
+    previous = next((row for row in reversed(history) if row["trade_id"] == trade_id), None)
+    if (previous["id"] if previous else None) != expected_link_id:
+        raise StaleSelection("거래 연결 기록이 바뀌었습니다. 다시 조회하세요.")
+    if operation == "LINK":
+        if previous and previous["operation"] == "LINK":
+            raise ValueError("이미 연결된 거래입니다. 정정은 해제 후 재연결하세요.")
+        trade = _trade(con, trade_id)
+        if (not trade or str(trade["ticker"]).upper() == "CASH" or trade["leg_type"] not in (None, "", "ASSET")
+                or trade["action"] not in ("BUY", "SELL")):
+            raise ValueError("자산 거래만 연결할 수 있습니다.")
+        _date(trade["date"], _clock().date())
+        if digest(trade) != expected_trade_sha256:
+            raise StaleSelection("거래 원장이 바뀌었습니다. 다시 조회하세요.")
+        if event["ticker"] and event["ticker"] != trade["ticker"]:
+            raise ValueError("판단 티커와 거래 티커가 다릅니다.")
+        if event["intention"] in ("BUY", "SELL") and event["intention"] != trade["action"]:
+            raise ValueError("판단 방향과 거래 방향이 다릅니다.")
+        if event["intention"] in ("HOLD", "DEFER"):
+            raise ValueError("유지·보류 판단에는 실행 거래를 연결할 수 없습니다.")
+        if event["timing"] == "CONTEMPORANEOUS" and trade["date"] < event["decision_date"]:
+            raise ValueError("지금 기록한 판단에 과거 거래를 소급 연결할 수 없습니다.")
+        chronology = ("RETROSPECTIVE_NOT_PRIOR_KNOWLEDGE" if event["timing"] == "RETROSPECTIVE"
+                      else "SAME_DAY_ORDER_UNKNOWN" if trade["date"] == event["decision_date"]
+                      else "TRADE_DATE_AFTER_RECORD_DATE_TIME_NOT_CERTIFIED")
+    else:
+        if not previous or previous["operation"] != "LINK":
+            raise ValueError("연결된 거래만 해제할 수 있습니다.")
+        trade = previous["trade_snapshot"]
+        chronology = previous["chronology"]
+    payload = {"event_id": event_id, "trade_id": trade_id, "operation": operation,
+               "recorded_at": _clock().isoformat(), "previous_link_id": previous["id"] if previous else None,
+               "trade_snapshot": trade, "trade_sha256": digest(trade), "chronology": chronology,
+               "trade_revision_at_linking": _revision(con), "memo": _text(memo, required=operation == "UNLINK"),
+               "execution_proof": "USER_TRADE_LEDGER_NOT_BROKER_FILL", "execution_authority": False}
+    return payload
+
+
+def change_trade_link_in_transaction(con, *, event_id, trade_id, operation, expected_trade_sha256=None,
+                      expected_link_id=None, memo=""):
+    if not con.in_transaction:
+        raise JournalUnavailable("판단 연결 transaction이 필요합니다.")
+    payload = prepare_trade_link(con, event_id=event_id, trade_id=trade_id, operation=operation, expected_trade_sha256=expected_trade_sha256, expected_link_id=expected_link_id, memo=memo)
+    return _insert(con, "decision_trade_link", {k: payload[k] for k in
+                   ("event_id", "trade_id", "operation", "recorded_at")}, payload)
 
 
 def record_review(*, event_id, review_date, process_grade="UNRATED", outcome_grade="UNRATED",
+                  process_note="", outcome_note="", metric="NONE", metric_value=None,
+                  measurement_start=None, measurement_end=None, source_ref="", expected_review_id=None,
+                  expected_links_sha256=None):
+    with _write_session() as con:
+        return record_review_in_transaction(
+            con,
+            event_id=event_id, review_date=review_date, process_grade=process_grade,
+            outcome_grade=outcome_grade, process_note=process_note, outcome_note=outcome_note,
+            metric=metric, metric_value=metric_value, measurement_start=measurement_start,
+            measurement_end=measurement_end, source_ref=source_ref, expected_review_id=expected_review_id,
+            expected_links_sha256=expected_links_sha256,
+        )
+
+
+def prepare_review(con, *, event_id, review_date, process_grade="UNRATED", outcome_grade="UNRATED",
                   process_note="", outcome_note="", metric="NONE", metric_value=None,
                   measurement_start=None, measurement_end=None, source_ref="", expected_review_id=None,
                   expected_links_sha256=None):
@@ -352,28 +385,56 @@ def record_review(*, event_id, review_date, process_grade="UNRATED", outcome_gra
             raise ValueError("측정 기간은 평가일을 넘을 수 없습니다.")
     elif metric_value is not None or measurement_start is not None or measurement_end is not None:
         raise ValueError("정량값 없음에는 측정값·기간을 입력하지 않습니다.")
-    with _write_session() as con:
-        _require(con)
-        event = _event(con, event_id)
-        if review_date < event["decision_date"] or (measurement_start and measurement_start < event["decision_date"]):
-            raise ValueError("평가·측정은 판단일보다 앞설 수 없습니다.")
-        reviews = _children(con, "decision_review", event_id)
-        latest = reviews[-1]["id"] if reviews else None
-        if latest != expected_review_id:
-            raise StaleSelection("평가 기록이 바뀌었습니다. 다시 조회하세요.")
-        _, links = _links(con, event_id)
-        if digest(links) != expected_links_sha256:
-            raise StaleSelection("평가 대상 거래가 바뀌었습니다. 다시 조회하세요.")
-        payload = {"event_id": event_id, "review_date": review_date, "recorded_at": _clock().isoformat(),
-                   "process_grade": process_grade, "outcome_grade": outcome_grade,
-                   "process_note": process_note, "outcome_note": outcome_note, "supersedes_review_id": latest,
-                   "quadrant": f"{process_grade}_{outcome_grade}" if "UNRATED" not in (process_grade, outcome_grade) else "UNRATED",
-                   "measurement": {"metric": metric, "value": metric_value, "start": measurement_start,
-                                   "end": measurement_end, "source_ref": source_ref,
-                                   "authority": "USER_DECLARED_NOT_CALCULATED_OR_ATTRIBUTED"},
-                   "trade_links_at_review": links, "execution_authority": False}
-        return _insert(con, "decision_review", {k: payload[k] for k in
-                       ("event_id", "review_date", "recorded_at", "process_grade", "outcome_grade")}, payload)
+    _require(con)
+    event = _event(con, event_id)
+    if review_date < event["decision_date"] or (measurement_start and measurement_start < event["decision_date"]):
+        raise ValueError("평가·측정은 판단일보다 앞설 수 없습니다.")
+    reviews = _children(con, "decision_review", event_id)
+    latest = reviews[-1]["id"] if reviews else None
+    if latest != expected_review_id:
+        raise StaleSelection("평가 기록이 바뀌었습니다. 다시 조회하세요.")
+    _, links = _links(con, event_id)
+    if digest(links) != expected_links_sha256:
+        raise StaleSelection("평가 대상 거래가 바뀌었습니다. 다시 조회하세요.")
+    payload = {"event_id": event_id, "review_date": review_date, "recorded_at": _clock().isoformat(),
+               "process_grade": process_grade, "outcome_grade": outcome_grade,
+               "process_note": process_note, "outcome_note": outcome_note, "supersedes_review_id": latest,
+               "quadrant": f"{process_grade}_{outcome_grade}" if "UNRATED" not in (process_grade, outcome_grade) else "UNRATED",
+               "measurement": {"metric": metric, "value": metric_value, "start": measurement_start,
+                               "end": measurement_end, "source_ref": source_ref,
+                               "authority": "USER_DECLARED_NOT_CALCULATED_OR_ATTRIBUTED"},
+               "trade_links_at_review": links, "execution_authority": False}
+    return payload
+
+
+def record_review_in_transaction(con, *, event_id, review_date, process_grade="UNRATED", outcome_grade="UNRATED",
+                  process_note="", outcome_note="", metric="NONE", metric_value=None,
+                  measurement_start=None, measurement_end=None, source_ref="", expected_review_id=None,
+                  expected_links_sha256=None):
+    if not con.in_transaction:
+        raise JournalUnavailable("판단 평가 transaction이 필요합니다.")
+    payload = prepare_review(
+        con,
+        event_id=event_id, review_date=review_date, process_grade=process_grade,
+        outcome_grade=outcome_grade, process_note=process_note, outcome_note=outcome_note,
+        metric=metric, metric_value=metric_value, measurement_start=measurement_start,
+        measurement_end=measurement_end, source_ref=source_ref, expected_review_id=expected_review_id,
+        expected_links_sha256=expected_links_sha256,
+    )
+    return _insert(con, "decision_review", {k: payload[k] for k in
+                   ("event_id", "review_date", "recorded_at", "process_grade", "outcome_grade")}, payload)
+
+
+def project_event(con, event):
+    history, active = _links(con, event["event_id"])
+    reviews = _children(con, "decision_review", event["event_id"])
+    return {**event, "trade_link_history": history, "active_trade_links": active,
+            "review_history": reviews, "latest_review": reviews[-1] if reviews else None}
+
+
+def read_event(con, event_id):
+    _require(con)
+    return project_event(con, _event(con, event_id))
 
 
 def read_events(con, *, date_from=None, date_to=None, ticker="", limit=100):
@@ -397,11 +458,7 @@ def read_events(con, *, date_from=None, date_to=None, ticker="", limit=100):
                  (*args, limit))
     events, consumed = [], 0
     for row in rows:
-        event = _decode(row)
-        history, active = _links(con, event["event_id"])
-        reviews = _children(con, "decision_review", event["event_id"])
-        event.update(trade_link_history=history, active_trade_links=active, review_history=reviews,
-                     latest_review=reviews[-1] if reviews else None)
+        event = project_event(con, _decode(row))
         consumed += len(_json(event))
         if consumed > MAX_EXPORT_CHARS:
             raise JournalUnavailable("판단 자료 크기 한도를 초과했습니다. 조회 기간을 줄이세요.")

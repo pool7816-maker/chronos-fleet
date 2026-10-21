@@ -2,7 +2,7 @@
   "contract": "chronos.input_porting_design.v1",
   "runtime_routes_added": true,
   "operating_schema_changed": false,
-  "as_of": "2026-10-20",
+  "as_of": "2026-10-21",
   "commands": [
     {
       "code": "TRADE",
@@ -315,9 +315,11 @@
     {
       "code": "DECISION_TRADE_LINK",
       "label": "판단·체결 연결 변경",
-      "state": "PLANNED",
+      "state": "IMPLEMENTED_V13",
       "services": [
-        "decision_journal:change_trade_link"
+        "decision_journal:change_trade_link",
+        "platform_decision_commands:apply",
+        "decision_journal:change_trade_link_in_transaction"
       ],
       "target": "DECISION_EVENT",
       "required_body": [
@@ -332,9 +334,11 @@
     {
       "code": "DECISION_REVIEW_RECORD",
       "label": "판단 과정·결과 평가",
-      "state": "PLANNED",
+      "state": "IMPLEMENTED_V13",
       "services": [
-        "decision_journal:record_review"
+        "decision_journal:record_review",
+        "platform_decision_commands:apply",
+        "decision_journal:record_review_in_transaction"
       ],
       "target": "DECISION_EVENT",
       "required_body": [

@@ -25,6 +25,8 @@ COMMAND_TYPES = {
     "AMMO_CYCLE_OPEN": "딥바이 자금 사이클 생성",
     "AMMO_CYCLE_SUPPLEMENT": "딥바이 자금 보충 기록",
     "AMMO_CYCLE_CLOSE": "딥바이 자금 사이클 종료",
+    "DECISION_TRADE_LINK": "판단·체결 연결 변경",
+    "DECISION_REVIEW_RECORD": "판단 과정·결과 평가",
     "ACTION_NOTE_RECORD": "실행 여부·메모",
 }
 AMMO_CLOSE_REASONS = {"CYCLE_COMPLETED": "계획한 사이클 완료", "CYCLE_CANCELLED": "사이클 취소", "POLICY_RESET": "정책 검토로 사이클 종료"}

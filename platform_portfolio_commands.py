@@ -5,10 +5,11 @@ import re
 
 import platform_api_core as core
 import platform_ammo_commands as ammo
+import platform_decision_commands as decisions
 
 PORTFOLIO_COMMANDS = frozenset({"TRADE_GROUP_REVISE", "TRADE_GROUP_VOID", "SATELLITE_METADATA_SET",
                                 "SATELLITE_TRADE_RECORD", "CHECKPOINT_SET", "CHECKPOINT_REMOVE"})
-COMMANDS = PORTFOLIO_COMMANDS | ammo.COMMANDS
+COMMANDS = PORTFOLIO_COMMANDS | ammo.COMMANDS | decisions.COMMANDS
 TRADE_COLUMNS = "id,date,ticker,action,quantity,price,amount_krw,memo,trade_group_id,leg_type"
 
 
@@ -29,7 +30,7 @@ def validate_target(target):
         raise ValueError("관리 대상을 선택하세요.")
     kind = target.get("kind")
     fields = {"NEW": (), "TRADE_GROUP": ("trade_group_id",), "LEGACY_TRADE": ("trade_id",),
-              "TICKER": ("ticker",), "TICKER_DATE": ("ticker", "as_of_date"), "AMMO_CYCLE": ("cycle_id",)}
+              "TICKER": ("ticker",), "TICKER_DATE": ("ticker", "as_of_date"), "AMMO_CYCLE": ("cycle_id",), "DECISION_EVENT": ("event_id",)}
     if not isinstance(kind, str) or kind not in fields:
         raise ValueError("지원하는 관리 대상을 선택하세요.")
     core._fields(target, ("kind", *fields[kind]))
@@ -40,6 +41,8 @@ def validate_target(target):
         raise ValueError("기존 거래를 선택하세요.")
     if kind == "AMMO_CYCLE" and (not isinstance(target["cycle_id"], str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", target["cycle_id"])):
         raise ValueError("자금 사이클을 선택하세요.")
+    if kind == "DECISION_EVENT":
+        decisions.event_id(target["event_id"])
     if "ticker" in target:
         ticker(target["ticker"])
     if kind == "TICKER_DATE":
@@ -52,6 +55,8 @@ def snapshot(con, target):
     kind = validate_target(target)
     if kind == "NEW":
         return None
+    if kind == "DECISION_EVENT":
+        return decisions.detail(con, target["event_id"])
     if kind == "AMMO_CYCLE":
         value = ammo.cycle_state(con, target["cycle_id"])
         if value["cycle"] is None:
@@ -135,6 +140,8 @@ def metadata_values(con, body):
 
 
 def prepare(con, command, target, body):
+    if command in decisions.COMMANDS:
+        return decisions.prepare(con, command, target, body)
     """Read/validate a plan without mutation; used by preview and the final writer."""
     kind = validate_target(target)
     if command in ammo.COMMANDS:
@@ -214,6 +221,8 @@ def prepare(con, command, target, body):
 
 
 def apply(con, command, target, plan):
+    if command in decisions.COMMANDS:
+        return decisions.apply(con, command, target, plan)
     if command in ammo.COMMANDS:
         return ammo.apply(con, command, target, plan)
     from database import create_trade_group, mark_portfolio_snapshot_dirty, upsert_satellite_asset_metadata
@@ -269,6 +278,8 @@ def read_target(target):
         core._capability(con)
         value = snapshot(con, target)
         result = {"target": target, "value": value, "target_sha256": core.digest(value), "record_state": core.record_state(con)}
+        if target["kind"] == "DECISION_EVENT":
+            result["active_links_sha256"] = decisions.journal.digest(value["active_trade_links"])
         if target["kind"] == "TICKER":
             from satellite_taxonomy import concentration_group_options, concentration_group_option_label, risk_tag_options, risk_tag_option_label
             current = value["metadata"] or {}
@@ -332,7 +343,9 @@ def preview(value):
             if value["expected_target_sha256"] != expected:
                 raise core.APIError("STALE_TARGET", "선택한 대상이 변경됐습니다. 다시 조회·확인하세요.")
             plan = prepare(con, value["command"], value["target"], value["body"])
-            notice = ("사용자 실행 메모만 기록합니다. 주문·체결 인증이나 투자 허가를 만들지 않습니다."
+            notice = ("판단·연결·평가 이력을 추가합니다. 과거 원문과 당시 거래를 보존하며 주문·체결·성과 인증은 아닙니다."
+                      if value["command"] in decisions.COMMANDS else
+                      "사용자 실행 메모만 기록합니다. 주문·체결 인증이나 투자 허가를 만들지 않습니다."
                       if plan["scope"] == "NONE" else
                       "자금 사이클 기록만 변경합니다. 실제 입출금·최초 분모·주문 권한과 구분하세요."
                       if value["command"] in ammo.COMMANDS else
