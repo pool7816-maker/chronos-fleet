@@ -23,6 +23,7 @@ from database import (
     save_manual,
 )
 from config import SENTIMENT_THRESHOLDS
+from manual_observations import INDICATORS as MANUAL_INDICATORS, validate_value as validate_manual_value
 from analyzers.strategy_transition import (
     build_structure_transition_plan,
     resolve_strategy_authority,
@@ -40,6 +41,11 @@ if "_manual_input_toast" in st.session_state:
 def _save_manual_value(date_str: str, keyword: str, value: float,
                        memo: str, success_message: str) -> None:
     """실제 DB 성공일 때만 성공을 표시하고 모든 읽기 캐시를 폐기한다."""
+    try:
+        value = validate_manual_value(keyword, value)
+    except ValueError as exc:
+        st.error(str(exc))
+        return
     if not save_manual(date_str, keyword, value, memo):
         st.error("저장에 실패했습니다. 기존 값은 보존됩니다. DB 상태를 확인하세요.")
         return
@@ -392,7 +398,7 @@ with st.form("form_bull_bear"):
     with col2:
         bb_val = st.number_input(
             "Bull% - Bear% (예: -15.3)",
-            min_value=-100.0, max_value=100.0,
+            min_value=float(MANUAL_INDICATORS["Bull-Bear Spread"]["minimum"]), max_value=float(MANUAL_INDICATORS["Bull-Bear Spread"]["maximum"]),
             value=float(prev_val) if prev_val else 0.0,
             step=0.1, key="bb_val"
         )
@@ -433,7 +439,7 @@ with st.form("form_ism_mfg"):
     with col2:
         ism_m_val = st.number_input(
             "PMI 수치 (기준선 50)",
-            min_value=0.0, max_value=100.0,
+            min_value=float(MANUAL_INDICATORS["ISM_MANUFACTURING"]["minimum"]), max_value=float(MANUAL_INDICATORS["ISM_MANUFACTURING"]["maximum"]),
             value=float(prev_ism_m) if prev_ism_m else 50.0,
             step=0.1, key="ism_m_val"
         )
@@ -479,7 +485,7 @@ with st.form("form_ism_svc"):
     with col2:
         ism_s_val = st.number_input(
             "PMI 수치 (기준선 50)",
-            min_value=0.0, max_value=100.0,
+            min_value=float(MANUAL_INDICATORS["ISM_SERVICES"]["minimum"]), max_value=float(MANUAL_INDICATORS["ISM_SERVICES"]["maximum"]),
             value=float(prev_ism_s) if prev_ism_s else 50.0,
             step=0.1, key="ism_s_val"
         )
@@ -520,7 +526,7 @@ with st.form("form_fms"):
     with col2:
         fms_val = st.number_input(
             "현금 비중 % (예: 4.8)",
-            min_value=0.0, max_value=20.0,
+            min_value=float(MANUAL_INDICATORS["BofA_FMS_CASH"]["minimum"]), max_value=float(MANUAL_INDICATORS["BofA_FMS_CASH"]["maximum"]),
             value=float(prev_fms) if prev_fms else 4.5,
             step=0.1, key="fms_val"
         )

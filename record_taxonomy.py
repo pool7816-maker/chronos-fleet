@@ -13,6 +13,8 @@ EXTERNAL_CASH_DIRECTIONS = {
     "WITHDRAWAL": "달러 매도 후 계좌 외부로 출금",
 }
 COMMAND_TYPES = {
+    "MANUAL_OBSERVATION_SET": "수동 관측값·근거",
+    "USER_CONSTRAINTS_SET": "개인 비용·위험 제약",
     "EXTERNAL_CASH_RECORD": "입금·출금",
     "AVAILABLE_CASH_CONFIRM": "사용 가능 현금 확인",
     "DIVIDEND_RECORD": "배당·분배금 입금",

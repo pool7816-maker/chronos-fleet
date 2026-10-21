@@ -1,7 +1,7 @@
 # 기존 입력 보존과 공통 명령 설계 (W02)
 
-2026-10-21 · W02 전체 입력 계약과 W03 진행 범위다. 현금 첫 3개는 `PLATFORM_CASH_COMMANDS.md`, 추가 관리 6개는 `PLATFORM_PORTFOLIO_COMMANDS.md`, 자금·실행 메모 4개는 `PLATFORM_AMMO_COMMANDS.md`, 판단 연결·평가 2개는 `PLATFORM_DECISION_COMMANDS.md`를 따른다.
-기계 목록 `PLATFORM_INPUT_CONTRACTS.json`은 기존 v12 3개·신규 v13 15개·후속 5개와 실제 UI 호출을 구분한다.
+2026-10-21 · W02 전체 입력 계약과 W03 진행 범위다. 현금 첫 3개는 `PLATFORM_CASH_COMMANDS.md`, 추가 관리 6개는 `PLATFORM_PORTFOLIO_COMMANDS.md`, 자금·실행 메모 4개는 `PLATFORM_AMMO_COMMANDS.md`, 판단 연결·평가 2개는 `PLATFORM_DECISION_COMMANDS.md`, 수동 관측/개인 제약 2개는 `PLATFORM_OBSERVATION_COMMANDS.md`를 따른다.
+기계 목록 `PLATFORM_INPUT_CONTRACTS.json`은 기존 v12 3개·신규 v13 17개·후속 3개와 실제 UI 호출을 구분한다.
 운영 schema/금융 기록 활성화는 변경하지 않는다. 아래 전체 대상 계약 중 미구현 부분은 계속 후속 설계다.
 기존 계산·회계·분류 정본을 재사용하며 전략/전술/ASK 의미·수치·승인·주문 권한은 바꾸지 않는다.
 
@@ -27,7 +27,7 @@
 | ACTION_NOTE_RECORD | save_action_log | PC 관리, 실행 여부의 사용자 기록, 주문 증거 아님 |
 | DECISION_TRADE_LINK | change_trade_link | App 상세, 연결/해제 이력과 당시 trade snapshot |
 | DECISION_REVIEW_RECORD | record_review | App 상세, 과정·결과 평가와 근거 기간 |
-| MANUAL_OBSERVATION_SET | save_manual | PC 자료 관리, provenance 보강 adapter 필요 |
+| MANUAL_OBSERVATION_SET | save_manual | PC/App 자료 관리, v13 불변 감사의 구조화 근거 adapter |
 | USER_CONSTRAINTS_SET | save_user_investment_constraints | PC 관리, 사용자 비용·제약의 명시 확인 |
 | PERIOD_DOCUMENT_BUILD | snapshot_engine.build_*_document | PC 관리, 자동 영역 생성/재생성·메모 보존 |
 | COMMANDER_NOTE_SET | update_commander_note | App, 문서 자동 영역과 별도 CAS |
@@ -48,7 +48,7 @@ API_ONLY 전환 전에 보존 대상 입력은 App 또는 **PC 관리 화면**�
 
 ## 공통 envelope와 검증
 
-새 `/api/v1/commands`는 현금 3개·관리 6개·자금 사이클/실행 메모 4개·판단 연결/평가 2개에 구현했다. 관리 대상/RO preview와 CAS는 `PLATFORM_PORTFOLIO_COMMANDS.md`를 따른다. 나머지 5개는 후속 계약이다.
+새 `/api/v1/commands`는 현금 3개·관리 6개·자금 사이클/실행 메모 4개·판단 연결/평가 2개·수동 관측/개인 제약 2개에 구현했다. 관리 대상/RO preview와 CAS는 `PLATFORM_PORTFOLIO_COMMANDS.md`를 따른다. 나머지 3개는 후속 계약이다.
 기존 `/api/v1/records` v12 envelope/오류/receipt를 바꾸지 않는다.
 
 | 필드 | 계약 |
@@ -102,7 +102,7 @@ API_ONLY 전환 전에 보존 대상 입력은 App 또는 **PC 관리 화면**�
   measurement_start/end, source_ref. NONE일 때 정량값 없음, 측정 범위와 링크 hash CAS 유지.
 - MANUAL_OBSERVATION_SET: keyword는 현재 수동 4개 폼의 정본 사전에 모은다. provenance는
   observation_date/publication_at/retrieved_at/source_ref/unknown_reason의 구조화 객체다.
-  불명 시 null을 보존한다. 현행 save_manual에는 lineage 인자가 없어 새 근거 저장 adapter가 필요하다.
+  불명 시 null을 보존한다. 기존 값과 근거를 공통 transaction adapter/v13 감사에 묶는다. legacy 날짜를 관측일·발표/확보 시각으로 추정하지 않는다.
 - USER_CONSTRAINTS_SET: user_constraints의 COST_FIELDS/RISK_FIELDS/RISK_MODE_OPTIONS 재사용.
   선택 memo. UNSET은 그대로 유지하며 개인 위험한도 확정과 전략 acceptance 개정을 혼동하지 않는다.
 - PERIOD_DOCUMENT_BUILD: weekly/monthly/quarterly/yearly 안정 코드와 유효 period_key,
@@ -154,7 +154,7 @@ v12의 SQL/서명/TRADE·CASH·DECISION CHECK/append-only trigger/기존 respons
 
 문서/원문/첨부의 큰 본문은 durable private staging·내용 hash/길이를 먼저 확인한다.
 DB 참조와 감사에 결속한 뒤 백업 대상으로 포함한다. rollback 후 고아 staging은 별도 점검하며 자동 삭제하지 않는다.
-manual provenance, 배당 원천세·문서, 생성 결산 이력 보존도 같은 후속 이관 설계에 포함한다.
+수동 provenance와 배당 추가 근거는 기존 v13 감사/receipt에 결속했다. 큰 생성 결산·원문 이력/첨부 저장소는 후속 설계다.
 그 저장소의 정확한 SQL/한도/자료 변환·백업 검증은 W03 리뷰 항목이며 아직 구현/인증된 schema가 아니다.
 
 ## W03 검증·운영 전환 조건

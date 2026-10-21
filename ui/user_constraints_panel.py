@@ -11,39 +11,14 @@ from analyzers.user_constraints import (
     RISK_MODE_OPTIONS,
     constraint_readiness,
     load_effective_user_constraints,
+    RISK_LABELS as _RISK_LABELS,
+    MODE_LABELS as _MODE_LABELS,
+    MODE_ORDER as _MODE_ORDER,
+    NUMERIC_REQUIRED_MODES as _NUMERIC_MODES,
+    MODE_EMPTY_VALUES,
 )
 from analyzers.mutation_sync import synchronize_policy_dependents
 from database import save_user_investment_constraints
-
-
-_RISK_LABELS = {
-    "max_equity_beta": "최대 주식 베타",
-    "max_gross_exposure": "최대 총노출 (배)",
-    "max_portfolio_mdd_pct": "허용 최대 낙폭 (%)",
-    "max_nasdaq_equivalent_pct": "최대 나스닥 환산노출 (%)",
-    "min_krw_emergency_months": "원화 비상자금 최소 개월",
-    "annual_net_contribution_krw": "연간 신규 적립 예정액 (원)",
-    "annual_withdrawal_krw": "연간 인출 예정액 (원)",
-}
-
-_MODE_LABELS = {
-    "UNSET": "미정",
-    "FIXED_LIMIT": "고정 한도",
-    "OBSERVATION_ONLY": "관찰 전용",
-    "TACTICAL_LADDER": "MDD 전술 사다리 우선",
-    "INTERNAL_ACCOUNT": "계좌 안에 확보",
-    "EXTERNAL_RESERVE": "계좌 밖에 별도 확보",
-    "FIXED_PLAN": "고정 계획",
-    "FLEXIBLE": "유동적",
-    "NONE_PLANNED": "없음",
-}
-
-_MODE_ORDER = (
-    "UNSET", "FIXED_LIMIT", "OBSERVATION_ONLY", "TACTICAL_LADDER",
-    "INTERNAL_ACCOUNT", "EXTERNAL_RESERVE", "FIXED_PLAN", "FLEXIBLE", "NONE_PLANNED",
-)
-
-_NUMERIC_MODES = {"FIXED_LIMIT", "INTERNAL_ACCOUNT", "FIXED_PLAN"}
 
 
 def _display(value: object, *, mdd: bool = False) -> str:
@@ -160,8 +135,8 @@ def render_user_constraints_panel(*, key_prefix: str = "constraints") -> None:
                             raw[field], _RISK_LABELS[field],
                             mdd=field == "max_portfolio_mdd_pct",
                         )
-                    elif mode in {"EXTERNAL_RESERVE", "NONE_PLANNED"}:
-                        risk_policy[field] = 0.0
+                    elif mode in MODE_EMPTY_VALUES:
+                        risk_policy[field] = MODE_EMPTY_VALUES[mode]
                     else:
                         risk_policy[field] = None
                 save_user_investment_constraints(

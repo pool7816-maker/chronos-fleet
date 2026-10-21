@@ -20,6 +20,11 @@ def record_writer_available():
 
 
 def form_options():
+    from manual_observations import INDICATORS
+    from analyzers.user_constraints import (
+        COST_FIELDS, RISK_FIELDS, RISK_MODE_OPTIONS, COST_LABELS, RISK_LABELS, MODE_LABELS,
+        MODE_ORDER, default_user_constraints, NUMERIC_REQUIRED_MODES, MODE_EMPTY_VALUES, VALUE_RANGES,
+    )
     from analyzers.performance_periods import PERIOD_OPTIONS
     from config import ADAPTIVE_GROWTH_POLICY
     from decision_journal import INTENTIONS, TIMINGS, GRADES, METRICS, LINK_OPERATIONS
@@ -29,6 +34,10 @@ def form_options():
     from satellite_taxonomy import concentration_group_options, concentration_group_option_label, risk_tag_options, risk_tag_option_label
     pairs = lambda values: [{"code":code,"label":label} for code,label in values.items()]
     return {"strategy_name":ADAPTIVE_GROWTH_POLICY["display_name_kr"],"today":kst_today().isoformat(),
+        "manual_indicators":[{"code":code,**spec} for code,spec in INDICATORS.items()],
+        "constraint_fields":{"costs":[{"code":k,"label":COST_LABELS[k],"minimum":VALUE_RANGES[k][0],"maximum":VALUE_RANGES[k][1]} for k in COST_FIELDS],
+            "risks":[{"code":k,"label":RISK_LABELS[k],"minimum":VALUE_RANGES[k][0],"maximum":VALUE_RANGES[k][1],"modes":[{"code":m,"label":MODE_LABELS[m],"requires_number":m in NUMERIC_REQUIRED_MODES,"empty_value":MODE_EMPTY_VALUES.get(m)} for m in MODE_ORDER if m in RISK_MODE_OPTIONS[k]]} for k in RISK_FIELDS],
+            "defaults":default_user_constraints()},
         "review_grades":pairs(GRADES),"review_metrics":pairs(METRICS),"link_operations":pairs(LINK_OPERATIONS),
         "periods":pairs(dict(PERIOD_OPTIONS)),"trade_types":pairs(TRADE_TYPES),
         "cash_adjustments":pairs(CASH_ADJUSTMENTS),"intentions":pairs(INTENTIONS),"timings":pairs(TIMINGS),

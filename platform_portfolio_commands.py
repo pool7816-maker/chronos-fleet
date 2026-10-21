@@ -6,10 +6,11 @@ import re
 import platform_api_core as core
 import platform_ammo_commands as ammo
 import platform_decision_commands as decisions
+import platform_observation_commands as observations
 
 PORTFOLIO_COMMANDS = frozenset({"TRADE_GROUP_REVISE", "TRADE_GROUP_VOID", "SATELLITE_METADATA_SET",
                                 "SATELLITE_TRADE_RECORD", "CHECKPOINT_SET", "CHECKPOINT_REMOVE"})
-COMMANDS = PORTFOLIO_COMMANDS | ammo.COMMANDS | decisions.COMMANDS
+COMMANDS = PORTFOLIO_COMMANDS | ammo.COMMANDS | decisions.COMMANDS | observations.COMMANDS
 TRADE_COLUMNS = "id,date,ticker,action,quantity,price,amount_krw,memo,trade_group_id,leg_type"
 
 
@@ -29,6 +30,8 @@ def validate_target(target):
     if not isinstance(target, dict):
         raise ValueError("관리 대상을 선택하세요.")
     kind = target.get("kind")
+    if isinstance(kind, str) and kind in observations.TARGETS:
+        return observations.validate_target(target)
     fields = {"NEW": (), "TRADE_GROUP": ("trade_group_id",), "LEGACY_TRADE": ("trade_id",),
               "TICKER": ("ticker",), "TICKER_DATE": ("ticker", "as_of_date"), "AMMO_CYCLE": ("cycle_id",), "DECISION_EVENT": ("event_id",)}
     if not isinstance(kind, str) or kind not in fields:
@@ -55,6 +58,8 @@ def snapshot(con, target):
     kind = validate_target(target)
     if kind == "NEW":
         return None
+    if kind in observations.TARGETS:
+        return observations.snapshot(con, target)
     if kind == "DECISION_EVENT":
         return decisions.detail(con, target["event_id"])
     if kind == "AMMO_CYCLE":
@@ -140,6 +145,8 @@ def metadata_values(con, body):
 
 
 def prepare(con, command, target, body):
+    if command in observations.COMMANDS:
+        return observations.prepare(con, command, target, body)
     if command in decisions.COMMANDS:
         return decisions.prepare(con, command, target, body)
     """Read/validate a plan without mutation; used by preview and the final writer."""
@@ -221,6 +228,8 @@ def prepare(con, command, target, body):
 
 
 def apply(con, command, target, plan):
+    if command in observations.COMMANDS:
+        return observations.apply(con, command, target, plan)
     if command in decisions.COMMANDS:
         return decisions.apply(con, command, target, plan)
     if command in ammo.COMMANDS:
@@ -343,7 +352,9 @@ def preview(value):
             if value["expected_target_sha256"] != expected:
                 raise core.APIError("STALE_TARGET", "선택한 대상이 변경됐습니다. 다시 조회·확인하세요.")
             plan = prepare(con, value["command"], value["target"], value["body"])
-            notice = ("판단·연결·평가 이력을 추가합니다. 과거 원문과 당시 거래를 보존하며 주문·체결·성과 인증은 아닙니다."
+            notice = ("수동 관측 근거와 개인 비용·제약을 명시적으로 저장합니다. 원천 진위·과거 공개시각 인증이나 전략 승격·주문 승인은 아닙니다. 정책 파생 갱신 결과는 저장 확인과 구분합니다."
+                      if value["command"] in observations.COMMANDS else
+                      "판단·연결·평가 이력을 추가합니다. 과거 원문과 당시 거래를 보존하며 주문·체결·성과 인증은 아닙니다."
                       if value["command"] in decisions.COMMANDS else
                       "사용자 실행 메모만 기록합니다. 주문·체결 인증이나 투자 허가를 만들지 않습니다."
                       if plan["scope"] == "NONE" else

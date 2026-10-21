@@ -46,6 +46,35 @@ RISK_MODE_OPTIONS = {
 
 _NUMERIC_REQUIRED_MODES = {"FIXED_LIMIT", "INTERNAL_ACCOUNT", "FIXED_PLAN"}
 
+# Presentation labels are shared by the legacy PC panel and the common API.
+COST_LABELS = {"commission_bps": "매매 수수료 (bp)", "minimum_commission_usd": "최소 수수료 (USD)", "fx_spread_bps": "환전 스프레드 (bp)"}
+RISK_LABELS = {
+    "max_equity_beta": "최대 주식 베타", "max_gross_exposure": "최대 총노출 (배)",
+    "max_portfolio_mdd_pct": "허용 최대 낙폭 (%)", "max_nasdaq_equivalent_pct": "최대 나스닥 환산노출 (%)",
+    "min_krw_emergency_months": "원화 비상자금 최소 개월", "annual_net_contribution_krw": "연간 신규 적립 예정액 (원)",
+    "annual_withdrawal_krw": "연간 인출 예정액 (원)",
+}
+MODE_LABELS = {"UNSET": "미정", "FIXED_LIMIT": "고정 한도", "OBSERVATION_ONLY": "관찰 전용",
+    "TACTICAL_LADDER": "MDD 전술 사다리 우선", "INTERNAL_ACCOUNT": "계좌 안에 확보", "EXTERNAL_RESERVE": "계좌 밖에 별도 확보",
+    "FIXED_PLAN": "고정 계획", "FLEXIBLE": "유동적", "NONE_PLANNED": "없음"}
+MODE_ORDER = tuple(MODE_LABELS)
+
+
+NUMERIC_REQUIRED_MODES = frozenset(_NUMERIC_REQUIRED_MODES)
+MODE_EMPTY_VALUES = {"EXTERNAL_RESERVE": 0.0, "NONE_PLANNED": 0.0}
+VALUE_RANGES = {
+    "commission_bps": (0.0, 500.0),
+    "minimum_commission_usd": (0.0, 100.0),
+    "fx_spread_bps": (0.0, 1000.0),
+    "max_equity_beta": (0.01, 5.0),
+    "max_gross_exposure": (0.01, 10.0),
+    "max_portfolio_mdd_pct": (-100.0, -0.01),
+    "max_nasdaq_equivalent_pct": (0.01, 300.0),
+    "min_krw_emergency_months": (0.0, 120.0),
+    "annual_net_contribution_krw": (0.0, 100_000_000_000.0),
+    "annual_withdrawal_krw": (0.0, 100_000_000_000.0),
+}
+
 
 def _number(value: Any) -> float | None:
     parsed = finite_or_none(value)
@@ -120,18 +149,7 @@ def validate_user_constraints(bundle: Mapping[str, Any]) -> None:
     risks = bundle.get("risk_policy") or {}
     modes = bundle.get("risk_modes") or {}
     errors: list[str] = []
-    ranges = {
-        "commission_bps": (0.0, 500.0),
-        "minimum_commission_usd": (0.0, 100.0),
-        "fx_spread_bps": (0.0, 1000.0),
-        "max_equity_beta": (0.01, 5.0),
-        "max_gross_exposure": (0.01, 10.0),
-        "max_portfolio_mdd_pct": (-100.0, -0.01),
-        "max_nasdaq_equivalent_pct": (0.01, 300.0),
-        "min_krw_emergency_months": (0.0, 120.0),
-        "annual_net_contribution_krw": (0.0, 100_000_000_000.0),
-        "annual_withdrawal_krw": (0.0, 100_000_000_000.0),
-    }
+    ranges = VALUE_RANGES
     for key in COST_FIELDS:
         value = _number(costs.get(key))
         low, high = ranges[key]

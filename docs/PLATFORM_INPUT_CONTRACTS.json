@@ -353,9 +353,10 @@
     {
       "code": "MANUAL_OBSERVATION_SET",
       "label": "수동 관측값·근거",
-      "state": "PLANNED",
+      "state": "IMPLEMENTED_V13",
       "services": [
-        "database:save_manual"
+        "database:save_manual",
+        "database:save_manual_in_transaction"
       ],
       "target": "INDICATOR_DATE",
       "required_body": [
@@ -370,9 +371,10 @@
     {
       "code": "USER_CONSTRAINTS_SET",
       "label": "사용자 비용·제약 확인",
-      "state": "PLANNED",
+      "state": "IMPLEMENTED_V13",
       "services": [
-        "database:save_user_investment_constraints"
+        "database:save_user_investment_constraints",
+        "database:save_user_investment_constraints_in_transaction"
       ],
       "target": "AS_OF_DATE",
       "required_body": [

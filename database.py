@@ -767,6 +767,18 @@ def save_qqq_sma(date_str, sma_data):
         conn.close()
 
 
+def save_manual_in_transaction(con, date_str, keyword, value, memo=""):
+    """Join the caller's transaction without committing or creating schema."""
+    if not con.in_transaction:
+        raise ValueError("owning transaction required")
+    date_str = validate_kst_iso_date(date_str, field_name="manual indicator date")
+    con.execute("""
+        INSERT INTO manual_indicators(date, keyword, value, memo) VALUES (?, ?, ?, ?)
+        ON CONFLICT(date, keyword) DO UPDATE SET value=excluded.value, memo=excluded.memo,
+            created_at=datetime('now')
+    """, (date_str, keyword, value, memo))
+
+
 def save_manual(date_str, keyword, value, memo="") -> bool:
     """수동 입력 지표 저장 (Bull-Bear, ISM, FMS)"""
     try:
@@ -777,10 +789,8 @@ def save_manual(date_str, keyword, value, memo="") -> bool:
     # (v4.7 Phase3③) 트랜잭션 보호
     conn = get_connection()
     try:
-        conn.execute("""
-            INSERT OR REPLACE INTO manual_indicators (date, keyword, value, memo)
-            VALUES (?, ?, ?, ?)
-        """, (date_str, keyword, value, memo))
+        conn.execute("BEGIN IMMEDIATE")
+        save_manual_in_transaction(conn, date_str, keyword, value, memo)
         conn.commit()
         print(f"✅ 수동 입력 저장: {keyword} = {value} ({date_str})")
         return True
@@ -850,7 +860,8 @@ _USER_CONSTRAINT_CODE_MODES = {
 }
 
 
-def save_user_investment_constraints(
+def save_user_investment_constraints_in_transaction(
+    con,
     as_of_date: str,
     *,
     execution_costs: dict,
@@ -860,6 +871,8 @@ def save_user_investment_constraints(
 ) -> dict:
     """주문 비용과 사용자 위험헌법을 한 날짜의 원자적 묶음으로 저장한다."""
     from analyzers.user_constraints import normalize_user_constraints
+    if not con.in_transaction:
+        raise ValueError("owning transaction required")
 
     as_of_date = validate_kst_iso_date(
         as_of_date, field_name="user constraints date")
@@ -883,14 +896,13 @@ def save_user_investment_constraints(
             str(as_of_date), keyword,
             _USER_CONSTRAINT_MODE_CODES[mode], str(memo or ""),
         ))
-    with db_session(write=True) as con:
-        con.executemany("""
-            INSERT INTO manual_indicators(date, keyword, value, memo)
-            VALUES (?, ?, ?, ?)
-            ON CONFLICT(date, keyword) DO UPDATE SET
-                value=excluded.value, memo=excluded.memo,
-                created_at=datetime('now')
-        """, rows)
+    con.executemany("""
+        INSERT INTO manual_indicators(date, keyword, value, memo)
+        VALUES (?, ?, ?, ?)
+        ON CONFLICT(date, keyword) DO UPDATE SET
+            value=excluded.value, memo=excluded.memo,
+            created_at=datetime('now')
+    """, rows)
     return {
         **bundle,
         "saved": True,
@@ -898,9 +910,18 @@ def save_user_investment_constraints(
     }
 
 
-def load_latest_user_investment_constraints(connection=None) -> dict:
+def save_user_investment_constraints(as_of_date, *, execution_costs, risk_policy, risk_modes=None, memo=""):
+    """Legacy explicit save shares the transaction-joining adapter."""
+    with db_session(write=True) as con:
+        return save_user_investment_constraints_in_transaction(
+            con, as_of_date, execution_costs=execution_costs, risk_policy=risk_policy,
+            risk_modes=risk_modes, memo=memo)
+
+
+def load_latest_user_investment_constraints(connection=None, *, as_of_date=None) -> dict:
     """비용·위험헌법 전 필드가 함께 저장된 최신 묶음을 읽는다."""
     from contextlib import nullcontext
+    cutoff = validate_kst_iso_date(as_of_date, field_name="constraints query date") if as_of_date is not None else kst_today().isoformat()
     keywords = tuple(_USER_CONSTRAINT_KEYS)
     all_keywords = keywords + tuple(_USER_CONSTRAINT_MODE_KEYS)
     placeholders = ",".join("?" for _ in keywords)
@@ -912,7 +933,7 @@ def load_latest_user_investment_constraints(connection=None) -> dict:
             GROUP BY date
             HAVING COUNT(DISTINCT keyword)=?
             ORDER BY date DESC, MAX(created_at) DESC LIMIT 1
-        """, (*keywords, kst_today().isoformat(), len(keywords))).fetchone()
+        """, (*keywords, cutoff, len(keywords))).fetchone()
         if not row:
             return {"found": False, "as_of_date": None}
         as_of_date = str(row[0])
