@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([ValidateSet('SERVER','COLLECTOR','BACKUP')][string]$Role='SERVER',[switch]$Apply)
+param([ValidateSet('SERVER','COLLECTOR','BACKUP','MONITOR')][string]$Role='SERVER',[switch]$Apply)
 $ErrorActionPreference='Stop'
 $repoRoot=[IO.Path]::GetFullPath($PSScriptRoot)
 $taskName='ChronosFleet_Unattended_'+$Role
@@ -7,7 +7,7 @@ $shellPath=Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell
 $arguments='-NoProfile -NonInteractive -WindowStyle Hidden -File "'+(Join-Path $repoRoot 'run_unattended.ps1')+'" -Role '+$Role
 if (-not $Apply) {
     @{task=$taskName;role=$Role;userSid='S-1-5-19';logon='ServiceAccount';runLevel='Limited';register=$false;
-        start=$false;collectorSchedule='09:00 / 15:00 KST';backupMinutes=2;unattendedCertified=$false} | ConvertTo-Json
+        start=$false;collectorSchedule='09:00 / 15:00 KST';backupMinutes=2;monitorMinutes=1;startupWaitSeconds=300;unattendedCertified=$false} | ConvertTo-Json
     exit 0
 }
 if ((Get-TimeZone).Id -ne 'Korea Standard Time') { throw 'KST Windows timezone required.' }
@@ -29,7 +29,9 @@ $python=Join-Path $repoRoot 'venv\Scripts\python.exe'
 $server=Get-Content -LiteralPath (Join-Path $repoRoot 'chronos.server.local.json') -Raw | ConvertFrom-Json
 $preflightArguments=@('-B','-X','utf8',(Join-Path $repoRoot 'server_runtime.py'))
 if ($server.writes_enabled -eq $true) { $preflightArguments+='--enable-writes' }
-& $python @preflightArguments
+if ($Role -eq 'MONITOR') {
+    & $python -B -X utf8 (Join-Path $repoRoot 'server_monitor.py') --check
+} else { & $python @preflightArguments }
 if ($LASTEXITCODE -ne 0) { throw 'Server runtime preflight failed.' }
 if ($Role -eq 'BACKUP') {
     $backupConfig=Join-Path ([IO.Path]::GetDirectoryName($hostConfig.db_path)) 'backup-cycle.json'
@@ -42,7 +44,10 @@ switch ($Role) {
     'SERVER' { $triggers=@((New-ScheduledTaskTrigger -AtStartup),(New-ScheduledTaskTrigger -Daily -At '00:01')) }
     'COLLECTOR' { $triggers=@((New-ScheduledTaskTrigger -Daily -At '09:00'),(New-ScheduledTaskTrigger -Daily -At '15:00')) }
     'BACKUP' {
-        $triggers=@(New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(2) -RepetitionInterval (New-TimeSpan -Minutes 2))
+        $triggers=@((New-ScheduledTaskTrigger -AtStartup),(New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(2) -RepetitionInterval (New-TimeSpan -Minutes 2)))
+    }
+    'MONITOR' {
+        $triggers=@((New-ScheduledTaskTrigger -AtStartup),(New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 1)))
     }
 }
 $settings=New-ScheduledTaskSettingsSet -StartWhenAvailable -MultipleInstances IgnoreNew -AllowStartIfOnBatteries `

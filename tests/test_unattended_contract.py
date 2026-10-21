@@ -19,7 +19,7 @@ def invoke(script,*arguments):
                           creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
 
 
-@pytest.mark.parametrize('role',['SERVER','COLLECTOR','BACKUP'])
+@pytest.mark.parametrize('role',['SERVER','COLLECTOR','BACKUP','MONITOR'])
 def test_default_task_plan_never_registers_or_starts(role):
     result=invoke(ROOT/'setup_server_unattended.ps1','-Role',role)
     assert result.returncode==0,result.stderr
@@ -48,3 +48,11 @@ def test_frozen_collection_is_rejected_before_runtime_or_registration(tmp_path):
     result=invoke(script,'-Role','COLLECTOR','-Apply')
     assert result.returncode!=0 and 'FROZEN' in result.stderr
     assert not (tmp_path/'absent.db').exists()
+
+
+def test_startup_monitor_powershell_parses_without_actions():
+    names=['run_server_pilot.ps1','run_unattended.ps1','setup_server_unattended.ps1','inspect_server_environment.ps1']
+    paths=','.join("'"+str(ROOT/name).replace("'","''")+"'" for name in names)
+    code="$ErrorActionPreference='Stop'; foreach($path in @("+paths+")) { $tokens=$null; $errors=$null; [System.Management.Automation.Language.Parser]::ParseFile($path,[ref]$tokens,[ref]$errors) | Out-Null; if($errors.Count){throw 'PowerShell parse failed'} }; 'PARSED'"
+    result=subprocess.run(['powershell.exe','-NoProfile','-NonInteractive','-Command',code],capture_output=True,text=True,timeout=20,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
+    assert result.returncode==0 and 'PARSED' in result.stdout,result.stderr

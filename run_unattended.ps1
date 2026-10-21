@@ -1,4 +1,4 @@
-param([Parameter(Mandatory=$true)][ValidateSet('SERVER','COLLECTOR','BACKUP')][string]$Role)
+param([Parameter(Mandatory=$true)][ValidateSet('SERVER','COLLECTOR','BACKUP','MONITOR')][string]$Role)
 $ErrorActionPreference='Stop'
 $repoRoot=[IO.Path]::GetFullPath($PSScriptRoot)
 $pythonPath=Join-Path $repoRoot 'venv\Scripts\python.exe'
@@ -12,7 +12,7 @@ New-Item -ItemType Directory -Path $directory -Force | Out-Null
 $stamp=$Role+'-'+(Get-Date).ToUniversalTime().ToString('yyyyMMddTHHmmssfffZ')+'-'+[guid]::NewGuid().ToString('N')
 switch ($Role) {
     'SERVER' {
-        $arguments='-B -X utf8 "'+(Join-Path $repoRoot 'server_runtime.py')+'" --serve'
+        $arguments='-B -X utf8 "'+(Join-Path $repoRoot 'server_runtime.py')+'" --serve --startup-wait-seconds 300'
         $server=Get-Content -LiteralPath (Join-Path $repoRoot 'chronos.server.local.json') -Raw | ConvertFrom-Json
         if ($server.writes_enabled -eq $true) { $arguments+=' --enable-writes' }
     }
@@ -21,6 +21,7 @@ switch ($Role) {
         $backupConfig=Join-Path ([IO.Path]::GetDirectoryName($config.db_path)) 'backup-cycle.json'
         $arguments='-B -X utf8 "'+(Join-Path $repoRoot 'backup_cycle.py')+'" --config "'+$backupConfig+'" --apply'
     }
+    'MONITOR' { $arguments='-B -X utf8 "'+(Join-Path $repoRoot 'server_monitor.py')+'" --apply' }
 }
 $process=Start-Process -FilePath $pythonPath -ArgumentList $arguments -WorkingDirectory $repoRoot -WindowStyle Hidden `
     -RedirectStandardOutput (Join-Path $directory ($stamp+'.out.log')) `

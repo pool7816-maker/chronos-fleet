@@ -27,7 +27,7 @@
   새 private root의 Admins/System/LocalService 권한과 해당 서비스의 코드 쓰기 차단/별도 logs 쓰기를
   준비한다. 실제 권한·Python runtime·profile·네트워크 검증을 해야 하며 기존 저장소 전체의 다른
   사용자 권한을 지우지 않는다. LOCAL SERVICE는 공유 Windows 계정이지 전용 앱 보안 신원이 아니다.
-- 새 작업은 LOCAL SERVICE(S-1-5-19)/ServiceAccount/Limited로 준비한다. SERVER는 startup/일별 재시작,
+- 새 작업은 LOCAL SERVICE(S-1-5-19)/ServiceAccount/Limited로 준비한다. SERVER는 startup/일별 기동 기회(IgnoreNew는 실행 중 서버를 재시작하지 않음),
   COLLECTOR는 09:00/15:00 KST, BACKUP은 2분 간격이다. 기존 예약이 Disabled인지 확인하고 새 작업을
   덮어쓰거나 등록 즉시 시작하지 않는다. FROZEN에서 수집은 거부하고 SERVER/백업만 허용한다.
   BACKUP은 전용 인증/경로 preflight 실패 시 등록하지 않아 실패 재시도 예약을 만들지 않는다.
@@ -121,3 +121,5 @@ Windows PowerShell 5.1 ACL 검사는 상위 PowerShell 버전의 모듈을 상�
 [Google refresh token 만료/Testing 제한](https://developers.google.com/identity/protocols/oauth2/),
 [내장 브라우저의 별도 프로필](https://learn.chatgpt.com/docs/browser),
 [Windows 서비스 실행 신원](https://learn.microsoft.com/en-us/powershell/module/scheduledtasks/new-scheduledtaskprincipal).
+
+최신 W04 기동 대기·MONITOR 역할/백업 startup·별도 로컬 감시/실제 적용 경계는 `PLATFORM_STARTUP_MONITOR.md`를 따른다.

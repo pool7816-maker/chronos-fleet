@@ -104,9 +104,24 @@ def main(argv=None):
     parser.add_argument("--config", type=Path)
     parser.add_argument("--serve", action="store_true")
     parser.add_argument("--enable-writes", action="store_true")
+    parser.add_argument("--startup-wait-seconds", type=int, default=0)
     args = parser.parse_args(argv)
+    status_path = ROOT / 'logs' / 'server_runtime_status.json'
+    def report(value):
+        from server_lifecycle import atomic_json
+        atomic_json(status_path, value)
     try:
         value = load(args.config)
+        if args.enable_writes is not value['writes_enabled']:
+            raise ValueError('Writer requires reviewed configuration AND explicit --enable-writes')
+        if args.startup_wait_seconds and not args.serve:
+            raise ValueError('Startup waiting requires explicit --serve')
+        if args.serve:
+            from server_lifecycle import new_identity, wait_for_storage, now_iso
+            identity = new_identity(ROOT, value)
+            report({'phase': 'STARTING', 'recorded_at': now_iso(), 'instance': identity})
+            wait_for_storage(value, args.startup_wait_seconds,
+                             report=lambda status: report({**status, 'instance': identity}))
         evidence = preflight(value, enable_writes=args.enable_writes)
         if not args.serve:
             print(json.dumps(evidence, ensure_ascii=False, indent=2))
@@ -115,14 +130,23 @@ def main(argv=None):
         if not args.enable_writes:
             os.environ["CHRONOS_FORCE_READ_ONLY"] = "1"
         import uvicorn
+        from server_lifecycle import expected_identity
+        expected = expected_identity(ROOT, value)
+        if any(identity[key] != expected[key] for key in expected):
+            raise ValueError('Runtime source changed during startup')
         from platform_api import AccessPolicy, create_app
         uvicorn.run(create_app(AccessPolicy(value["owner_login"], value["origin"]),
                               writes_enabled=args.enable_writes,
+                              runtime_identity=identity,
                               backup_gate=writer_gate(value) if args.enable_writes else None),
                     host="127.0.0.1", port=value["port"], workers=1,
                     proxy_headers=False, access_log=False)
+        report({'phase': 'STOPPED', 'recorded_at': now_iso(), 'instance': identity})
         return 0
-    except (OSError, ValueError, RuntimeError) as exc:
+    except (OSError, ValueError, RuntimeError, ImportError, SystemExit) as exc:
+        if args.serve:
+            from server_lifecycle import now_iso
+            report({'phase': 'FAILED', 'recorded_at': now_iso(), 'reason': 'STORAGE_UNAVAILABLE' if isinstance(exc, TimeoutError) else 'STARTUP_FAILED'})
         print(json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False))
         return 1
 

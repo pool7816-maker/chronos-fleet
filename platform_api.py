@@ -30,7 +30,7 @@ class AccessPolicy:
             raise ValueError("본인 로그인과 정확한 HTTPS origin을 명시하세요.")
 
 
-def create_app(access=None, *, writes_enabled=False, web_directory=None, backup_gate=None):
+def create_app(access=None, *, writes_enabled=False, web_directory=None, backup_gate=None, runtime_identity=None):
     from starlette.applications import Starlette
     from starlette.concurrency import run_in_threadpool
     from starlette.requests import Request
@@ -69,7 +69,12 @@ def create_app(access=None, *, writes_enabled=False, web_directory=None, backup_
         admission = (await run_in_threadpool(backup_gate.status) if writes_enabled is True and backup_gate is not None
                      else state("NOT_CONFIGURED" if writes_enabled is True else "DISABLED"))
         return response({"service":"chronos.platform.api.v1","writes_enabled":writes_enabled is True,
+            "runtime":runtime_identity,
             "database_verified":False,"write_admission":admission})
+
+    async def operations(request):
+        from server_monitor import read_status
+        return response(await run_in_threadpool(read_status))
 
     async def briefing(request):
         return response(await run_in_threadpool(core.read_briefing))
@@ -204,6 +209,7 @@ def create_app(access=None, *, writes_enabled=False, web_directory=None, backup_
         return response({"code":"SERVICE_UNAVAILABLE","message":"저장 여부는 요청 ID로 확인하고 자료를 새로 조회하세요."},503)
 
     app = Starlette(debug=False,routes=[Route("/api/v1/health",health,methods=["GET"]),
+        Route("/api/v1/operations",operations,methods=["GET"]),
         Route("/api/v1/briefing",briefing,methods=["GET"]),
         Route("/api/v1/performance",performance,methods=["GET"]),
         Route("/api/v1/receipts/{request_id}",receipt,methods=["GET"]),
