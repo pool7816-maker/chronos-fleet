@@ -7,10 +7,11 @@ import platform_api_core as core
 import platform_ammo_commands as ammo
 import platform_decision_commands as decisions
 import platform_observation_commands as observations
+import platform_period_commands as periods
 
 PORTFOLIO_COMMANDS = frozenset({"TRADE_GROUP_REVISE", "TRADE_GROUP_VOID", "SATELLITE_METADATA_SET",
                                 "SATELLITE_TRADE_RECORD", "CHECKPOINT_SET", "CHECKPOINT_REMOVE"})
-COMMANDS = PORTFOLIO_COMMANDS | ammo.COMMANDS | decisions.COMMANDS | observations.COMMANDS
+COMMANDS = PORTFOLIO_COMMANDS | ammo.COMMANDS | decisions.COMMANDS | observations.COMMANDS | periods.COMMANDS
 TRADE_COLUMNS = "id,date,ticker,action,quantity,price,amount_krw,memo,trade_group_id,leg_type"
 
 
@@ -30,6 +31,8 @@ def validate_target(target):
     if not isinstance(target, dict):
         raise ValueError("관리 대상을 선택하세요.")
     kind = target.get("kind")
+    if isinstance(kind, str) and kind in periods.TARGETS:
+        return periods.validate_target(target)
     if isinstance(kind, str) and kind in observations.TARGETS:
         return observations.validate_target(target)
     fields = {"NEW": (), "TRADE_GROUP": ("trade_group_id",), "LEGACY_TRADE": ("trade_id",),
@@ -58,6 +61,8 @@ def snapshot(con, target):
     kind = validate_target(target)
     if kind == "NEW":
         return None
+    if kind in periods.TARGETS:
+        return periods.snapshot(con, target)
     if kind in observations.TARGETS:
         return observations.snapshot(con, target)
     if kind == "DECISION_EVENT":
@@ -145,6 +150,8 @@ def metadata_values(con, body):
 
 
 def prepare(con, command, target, body):
+    if command in periods.COMMANDS:
+        return periods.prepare(con, command, target, body)
     if command in observations.COMMANDS:
         return observations.prepare(con, command, target, body)
     if command in decisions.COMMANDS:
@@ -228,6 +235,8 @@ def prepare(con, command, target, body):
 
 
 def apply(con, command, target, plan):
+    if command in periods.COMMANDS:
+        return periods.apply(con, command, target, plan)
     if command in observations.COMMANDS:
         return observations.apply(con, command, target, plan)
     if command in decisions.COMMANDS:
@@ -287,6 +296,8 @@ def read_target(target):
         core._capability(con)
         value = snapshot(con, target)
         result = {"target": target, "value": value, "target_sha256": core.digest(value), "record_state": core.record_state(con)}
+        if target["kind"] in periods.TARGETS:
+            result.update(periods.read_context(con, target))
         if target["kind"] == "DECISION_EVENT":
             result["active_links_sha256"] = decisions.journal.digest(value["active_trade_links"])
         if target["kind"] == "TICKER":
@@ -352,7 +363,9 @@ def preview(value):
             if value["expected_target_sha256"] != expected:
                 raise core.APIError("STALE_TARGET", "선택한 대상이 변경됐습니다. 다시 조회·확인하세요.")
             plan = prepare(con, value["command"], value["target"], value["body"])
-            notice = ("수동 관측 근거와 개인 비용·제약을 명시적으로 저장합니다. 원천 진위·과거 공개시각 인증이나 전략 승격·주문 승인은 아닙니다. 정책 파생 갱신 결과는 저장 확인과 구분합니다."
+            notice = ("자동 결산은 저장 자료의 참고 회고이며 현재 전략 판단·계좌 전체 성과 인증이 아닙니다. 사용자 메모와 자동 영역은 서로 보존하고 이전 이력은 변경하지 않습니다."
+                      if value["command"] in periods.COMMANDS else
+                      "수동 관측 근거와 개인 비용·제약을 명시적으로 저장합니다. 원천 진위·과거 공개시각 인증이나 전략 승격·주문 승인은 아닙니다. 정책 파생 갱신 결과는 저장 확인과 구분합니다."
                       if value["command"] in observations.COMMANDS else
                       "판단·연결·평가 이력을 추가합니다. 과거 원문과 당시 거래를 보존하며 주문·체결·성과 인증은 아닙니다."
                       if value["command"] in decisions.COMMANDS else
@@ -361,7 +374,7 @@ def preview(value):
                       "자금 사이클 기록만 변경합니다. 실제 입출금·최초 분모·주문 권한과 구분하세요."
                       if value["command"] in ammo.COMMANDS else
                       "거래·현금·보유·세금·성과 계산에 영향을 줍니다. 과거 판단 연결 원문은 보존됩니다.")
-            return {"request": value, "before": plan["before"], "after": plan["after"], "scope": plan["scope"],
+            return {"request": value, "before": plan.get("preview_before", plan["before"]), "after": plan.get("preview_after", plan["after"]), "scope": plan["scope"],
                     "notice": notice}
     except (ValueError, TypeError, OverflowError) as exc:
         raise core.APIError("INVALID_COMMAND", str(exc), 422) from exc

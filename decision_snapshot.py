@@ -172,6 +172,24 @@ def capture_reads(con):
 
 
 @contextmanager
+def capture_read_segment(connection):
+    """Capture a consumer's reads within the same owner transaction and authorizer."""
+    scope = _ACTIVE.get()
+    if scope is not None:
+        if connection is not scope.connection and connection is not scope.raw:
+            raise SnapshotError("SEGMENT_REQUIRES_OWNER_CONNECTION")
+        start = len(scope.queries)
+        segment = []
+        yield segment
+        if scope.failed:
+            raise SnapshotError("CAPTURE_READ_FAILED_OR_FORBIDDEN")
+        segment.extend(scope.queries[start:])
+    else:
+        with capture_reads(connection) as owner:
+            yield owner.queries
+
+
+@contextmanager
 def verified_history_reader(connection):
     """Same owner snapshot, unchanged read authorizer, compact history capture.
 

@@ -99,6 +99,20 @@ def create_app(access=None, *, writes_enabled=False, web_directory=None, backup_
         except (ValueError, TypeError) as exc:
             raise APIError("INVALID_QUERY", str(exc), 422) from exc
 
+    async def period_history(request):
+        from platform_period_commands import history
+        try:
+            return response(await run_in_threadpool(history, access.owner_login, query(request)))
+        except (ValueError, TypeError) as exc:
+            raise APIError("INVALID_QUERY", str(exc), 422) from exc
+
+    async def period_history_entry(request):
+        from platform_period_commands import history_entry
+        try:
+            return response(await run_in_threadpool(history_entry, access.owner_login, query(request)))
+        except (ValueError, TypeError) as exc:
+            raise APIError("INVALID_QUERY", str(exc), 422) from exc
+
     async def management_trades(request):
         from platform_portfolio_commands import list_trades
         return response(await run_in_threadpool(list_trades, query(request)))
@@ -186,6 +200,8 @@ def create_app(access=None, *, writes_enabled=False, web_directory=None, backup_
         Route("/api/v1/commands",save_command,methods=["POST"]),
         Route("/api/v1/command-preview",command_preview,methods=["POST"]),
         Route("/api/v1/manage/target",management_target,methods=["GET"]),
+        Route("/api/v1/manage/period-history",period_history,methods=["GET"]),
+        Route("/api/v1/manage/period-history-entry",period_history_entry,methods=["GET"]),
         Route("/api/v1/manage/trades",management_trades,methods=["GET"]),
         Route("/api/v1/manage/decisions",management_decisions,methods=["GET"]),
         Route("/api/v1/manage/decision-trades",decision_trades,methods=["GET"]),

@@ -389,32 +389,35 @@
     {
       "code": "PERIOD_DOCUMENT_BUILD",
       "label": "기간 결산 생성·재생성",
-      "state": "PLANNED",
+      "state": "IMPLEMENTED_V13",
       "services": [
         "analyzers.snapshot_engine:build_weekly_document",
         "analyzers.snapshot_engine:build_monthly_document",
         "analyzers.snapshot_engine:build_quarterly_document",
         "analyzers.snapshot_engine:build_yearly_document",
-        "database:save_period_document"
+        "database:save_period_document",
+        "database:save_period_document_in_transaction"
       ],
       "target": "PERIOD",
       "required_body": [
         "period_type",
         "period_key",
         "expected_input_revision",
-        "regenerate"
+        "regenerate",
+        "expected_document_sha256"
       ],
       "surface": "PC_ADMIN",
-      "derivative": "PERIOD_DOCUMENT"
+      "derivative": "NONE"
     },
     {
       "code": "COMMANDER_NOTE_SET",
       "label": "결산 사용자 메모",
-      "state": "PLANNED",
+      "state": "IMPLEMENTED_V13",
       "services": [
-        "database:update_commander_note"
+        "database:update_commander_note",
+        "database:update_commander_note_in_transaction"
       ],
-      "target": "PERIOD",
+      "target": "PERIOD_NOTE",
       "required_body": [
         "period_type",
         "period_key",

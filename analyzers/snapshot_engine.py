@@ -1224,13 +1224,23 @@ def _build_summary_markdown(doc: dict) -> str:
 # 빌더 함수 — 주/월/분기/연간
 # ──────────────────────────────────────────────────────────────────────
 
+def _document_end(start: date, end: date, as_of_date: str | None) -> str:
+    if as_of_date is None:
+        return end.isoformat()
+    from database import validate_kst_iso_date
+    as_of = date.fromisoformat(validate_kst_iso_date(as_of_date, field_name="document as-of date"))
+    if as_of < start:
+        raise ValueError("아직 시작하지 않은 기간입니다.")
+    return min(end, as_of).isoformat()
+
+
 def build_weekly_document(year: int, week: int,
-                            save: bool = True) -> dict:
+                            save: bool = True, *, as_of_date: str | None = None) -> dict:
     """ISO (year, week) 주간 문서 생성."""
     monday, sunday = get_week_range(year, week)
     period_key = f"{year}-W{week:02d}"
     doc = compute_period_aggregate(
-        monday.isoformat(), sunday.isoformat(),
+        monday.isoformat(), _document_end(monday, sunday, as_of_date),
         period_type="weekly", period_key=period_key,
     )
     if save:
@@ -1241,12 +1251,12 @@ def build_weekly_document(year: int, week: int,
 
 
 def build_monthly_document(year: int, month: int,
-                            save: bool = True) -> dict:
+                            save: bool = True, *, as_of_date: str | None = None) -> dict:
     """월간 문서 생성."""
     first, last = get_month_range(year, month)
     period_key = f"{year}-{month:02d}"
     doc = compute_period_aggregate(
-        first.isoformat(), last.isoformat(),
+        first.isoformat(), _document_end(first, last, as_of_date),
         period_type="monthly", period_key=period_key,
     )
     if save:
@@ -1257,12 +1267,12 @@ def build_monthly_document(year: int, month: int,
 
 
 def build_quarterly_document(year: int, quarter: int,
-                              save: bool = True) -> dict:
+                              save: bool = True, *, as_of_date: str | None = None) -> dict:
     """분기 문서 생성."""
     first, last = get_quarter_range(year, quarter)
     period_key = f"{year}-Q{quarter}"
     doc = compute_period_aggregate(
-        first.isoformat(), last.isoformat(),
+        first.isoformat(), _document_end(first, last, as_of_date),
         period_type="quarterly", period_key=period_key,
     )
     if save:
@@ -1272,12 +1282,12 @@ def build_quarterly_document(year: int, quarter: int,
     return doc
 
 
-def build_yearly_document(year: int, save: bool = True) -> dict:
+def build_yearly_document(year: int, save: bool = True, *, as_of_date: str | None = None) -> dict:
     """연간 문서 생성."""
     first, last = get_year_range(year)
     period_key = f"{year}"
     doc = compute_period_aggregate(
-        first.isoformat(), last.isoformat(),
+        first.isoformat(), _document_end(first, last, as_of_date),
         period_type="yearly", period_key=period_key,
     )
     if save:

@@ -4453,7 +4453,7 @@ _DOC_AUTO_FIELDS = (
 )
 
 
-def save_period_document(period_type: str,
+def save_period_document_in_transaction(con, period_type: str,
                           period_key: str,
                           doc: dict,
                           touch_commander_note: bool = False) -> bool:
@@ -4473,6 +4473,8 @@ def save_period_document(period_type: str,
         True / False
     """
     import json as _json
+    if not con.in_transaction:
+        raise ValueError("owning transaction required")
 
     if period_type not in ("daily", "weekly", "monthly", "quarterly", "yearly"):
         print(f"[database] period_document: 잘못된 period_type={period_type}")
@@ -4522,41 +4524,38 @@ def save_period_document(period_type: str,
               updated_at = datetime('now','localtime')
     """
 
-    con = get_connection()
-    try:
-        con.execute(sql, vals)
-        con.commit()
-        return True
-    except Exception as e:
-        try: con.rollback()
-        except Exception: pass
-        print(f"[database] period_document 저장 실패: {e}")
-        return False
-    finally:
-        con.close()
+    con.execute(sql, vals)
+    return True
 
 
-def update_commander_note(period_type: str,
-                           period_key: str,
-                           note: str) -> bool:
-    """commander_note 만 단독 갱신 (자동 생성 필드 보존)."""
-    con = get_connection()
+def save_period_document(period_type: str, period_key: str, doc: dict, touch_commander_note: bool = False) -> bool:
+    """Legacy explicit save shares the atomic transaction adapter."""
     try:
-        con.execute("""
-            UPDATE period_document
-               SET commander_note = ?,
-                   updated_at = datetime('now','localtime')
-             WHERE period_type = ? AND period_key = ?
-        """, (note, period_type, period_key))
-        con.commit()
-        return True
-    except Exception as e:
-        try: con.rollback()
-        except Exception: pass
-        print(f"[database] commander_note 갱신 실패: {e}")
+        with db_session(write=True) as con:
+            return save_period_document_in_transaction(con, period_type, period_key, doc, touch_commander_note)
+    except Exception as exc:
+        print(f"[database] period_document 저장 실패: {exc}")
         return False
-    finally:
-        con.close()
+
+
+def update_commander_note_in_transaction(con, period_type: str, period_key: str, note: str) -> bool:
+    """Change only the note; a nonexistent document is not a successful save."""
+    if not con.in_transaction:
+        raise ValueError("owning transaction required")
+    row = con.execute("UPDATE period_document SET commander_note=?,updated_at=datetime('now','localtime') "
+                      "WHERE period_type=? AND period_key=?", (note, period_type, period_key))
+    if row.rowcount != 1:
+        raise ValueError("메모를 저장할 결산이 없습니다. 먼저 결산을 생성하세요.")
+    return True
+
+
+def update_commander_note(period_type: str, period_key: str, note: str) -> bool:
+    try:
+        with db_session(write=True) as con:
+            return update_commander_note_in_transaction(con, period_type, period_key, note)
+    except Exception as exc:
+        print(f"[database] commander_note 갱신 실패: {exc}")
+        return False
 
 
 def _row_to_document(r: tuple, columns: list[str]) -> dict:
