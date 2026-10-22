@@ -16,5 +16,6 @@ fix_action.py
 logs/
 chronos.local.json
 chronos.server.local.json
+chronos.notifications.local.json
 node_modules/
 web/.vite/

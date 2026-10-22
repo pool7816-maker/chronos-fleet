@@ -74,7 +74,9 @@ def create_app(access=None, *, writes_enabled=False, web_directory=None, backup_
 
     async def operations(request):
         from server_monitor import read_status
-        return response(await run_in_threadpool(read_status))
+        from server_notifications import read_status as notification_status
+        value = await run_in_threadpool(read_status)
+        return response({**value, 'notifications': await run_in_threadpool(notification_status)})
 
     async def briefing(request):
         return response(await run_in_threadpool(core.read_briefing))
@@ -85,6 +87,10 @@ def create_app(access=None, *, writes_enabled=False, web_directory=None, backup_
     async def command_effect(request):
         from platform_commands import get_effect
         return response(await run_in_threadpool(get_effect,access.owner_login,request.path_params["request_id"]))
+
+    async def retry_status(request):
+        from platform_effects import get_retry
+        return response(await run_in_threadpool(get_retry, access.owner_login, request.path_params['request_id'], request.path_params['retry_id']))
 
     def query(request):
         value = dict(request.query_params)
@@ -161,7 +167,7 @@ def create_app(access=None, *, writes_enabled=False, web_directory=None, backup_
                ".svg":"image/svg+xml",".html":"text/html",".png":"image/png"}
         return FileResponse(path,media_type=media[path.suffix])
 
-    async def save(request, *, command=False, preview=False):
+    async def save(request, *, command=False, preview=False, derived=False):
         from platform_external_commands import MAX_REQUEST_BYTES
         stream_limit = MAX_REQUEST_BYTES if command or preview else 65536
         try:
@@ -192,6 +198,10 @@ def create_app(access=None, *, writes_enabled=False, web_directory=None, backup_
             return response(await run_in_threadpool(prepare_preview, body))
         from record_admission import deny_new_record
         guard = backup_gate.require_ready if backup_gate is not None else deny_new_record
+        if derived:
+            from platform_effects import retry
+            return response(await run_in_threadpool(retry, access.owner_login, request.path_params['request_id'], body,
+                            writes_enabled=writes_enabled, new_record_guard=guard))
         from platform_commands import execute
         return response(await run_in_threadpool(execute if command else core.record,access.owner_login,body,
                         writes_enabled=writes_enabled,new_record_guard=guard))
@@ -201,6 +211,9 @@ def create_app(access=None, *, writes_enabled=False, web_directory=None, backup_
 
     async def command_preview(request):
         return await save(request, preview=True)
+
+    async def retry_effect(request):
+        return await save(request, derived=True)
 
     async def known_error(request, exc):
         return response({"code":exc.code,"message":str(exc)},exc.status)
@@ -214,6 +227,8 @@ def create_app(access=None, *, writes_enabled=False, web_directory=None, backup_
         Route("/api/v1/performance",performance,methods=["GET"]),
         Route("/api/v1/receipts/{request_id}",receipt,methods=["GET"]),
         Route("/api/v1/receipts/{request_id}/effects",command_effect,methods=["GET"]),
+        Route("/api/v1/receipts/{request_id}/effects/retry",retry_effect,methods=["POST"]),
+        Route("/api/v1/receipts/{request_id}/effects/retries/{retry_id}",retry_status,methods=["GET"]),
         Route("/api/v1/records",save,methods=["POST"]),
         Route("/api/v1/commands",save_command,methods=["POST"]),
         Route("/api/v1/command-preview",command_preview,methods=["POST"]),

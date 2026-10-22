@@ -12,6 +12,7 @@ import {ObservationCommands,observationCodes} from './ObservationCommands';
 import {PeriodCommands,periodCodes} from './PeriodCommands';
 import {ExternalArchive} from './ExternalArchive';
 import {OperationsMonitor} from './OperationsMonitor';
+import {DerivedRecovery} from './DerivedRecovery';
 import {externalCodes} from './external-command-input.mjs';
 import {cashCommandBody} from './cash-command-input.mjs';
 import type {Holding,Snapshot,Performance,Option} from './types';
@@ -107,6 +108,7 @@ function Records({snapshot,enabled,canRetry,admissionMessage,kind,setKind,refres
   return <>{isCommand&&!snapshot.capability.command_receipts_available&&<div className="notice subtle">공통 기록 연결을 준비 중입니다. 입력 내용을 미리 확인할 수 있습니다.</div>}{!enabled&&<div className="notice subtle">{admissionMessage}</div>}
     {pending&&<section className="panel unresolved" role="status"><span className="pill">저장 여부 미확인</span><h2>먼저 이 요청을 확인하세요</h2><p>새 요청을 만들거나 자동 재저장하지 않습니다. 동일 요청으로 저장 여부를 확인합니다.</p><code>{pending.request_id}</code><details><summary>미확인 요청 내용</summary><dl>{pendingRows(pending.body).map(([label,value])=><div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl></details><div className="button-row"><button disabled={busy||!connected} onClick={()=>act('check')}>저장 여부 확인</button><button className="secondary" disabled={busy||!canRetry} onClick={()=>act('retry')}>같은 요청 재시도</button></div></section>}
     {message&&<div className={'notice '+(success?'ok':'warn')} role="status">{message}</div>}
+    <DerivedRecovery snapshot={snapshot} enabled={enabled} blocked={busy||!!pending||!connected} refreshed={refreshed}/>
     <PortfolioCommands snapshot={snapshot} enabled={enabled} blocked={busy||!!pending||!connected||!!client.current.storageFailure} onOpen={setManagementOpen} save={r=>act('management',r).then(Boolean)}/>
     <DecisionCommands snapshot={snapshot} enabled={enabled} blocked={busy||!!pending||!connected||!!client.current.storageFailure} onOpen={setDecisionOpen} save={r=>act('management',r).then(Boolean)}/>
     <ObservationCommands snapshot={snapshot} enabled={enabled} blocked={busy||!!pending||!connected||!!client.current.storageFailure} onOpen={setObservationOpen} save={r=>act('management',r).then(Boolean)}/>

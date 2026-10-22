@@ -102,16 +102,11 @@ def get_effect(principal, request_id):
         if not core._capability(con)["command_receipts_available"]:
             raise core.APIError("OPTIONAL_MIGRATION_REQUIRED", "명령 확인서용 선택 이관이 필요합니다.", 503)
         if find(con, principal, request_id) is None:
+            if core._receipt(con, principal, request_id) is not None:
+                raise core.APIError('DERIVED_RECOVERY_UNSUPPORTED', '원래 기록은 저장되어 있습니다. 이 확인서 형식의 계산 재개는 아직 지원하지 않습니다.')
             raise core.APIError("RECEIPT_NOT_FOUND", "이 요청의 명령 확인서가 없습니다.", 404)
-        row = con.execute("SELECT status,recorded_at,result_json,result_sha256 FROM platform_command_effect "
-                          "WHERE principal=? AND request_id=? ORDER BY attempt_no DESC LIMIT 1",
-                          (principal, request_id)).fetchone()
-        if row is None:
-            raise core.APIError("RECEIPT_INTEGRITY", "파생 갱신 상태를 확인할 수 없습니다.", 503)
-        result = json.loads(row[2])
-        if core.digest(result) != row[3] or result.get("status") != row[0]:
-            raise core.APIError("RECEIPT_INTEGRITY", "파생 갱신 상태 검증이 필요합니다.", 503)
-        return {"request_id": request_id, "recorded_at": row[1], **result}
+        from platform_effects import latest
+        return latest(con, principal, request_id)
 
 
 @service_writer("API")
@@ -205,24 +200,17 @@ def execute(principal, envelope, *, writes_enabled=False, new_record_guard=None)
         raise core.APIError("INVALID_COMMAND", str(exc), 422) from exc
     if scope == "NONE":
         return {"receipt": receipt, "replayed": False, "refresh": pending_effect}
+    from platform_effects import refresh_lock, refresh as refresh_derived
     try:
-        from analyzers.mutation_sync import synchronize_portfolio_dependents, synchronize_policy_dependents
-        if scope == "POLICY":
-            result = synchronize_policy_dependents()
-        elif prices is not None:
-            result = synchronize_portfolio_dependents(day, executed_prices=prices)
-        else:
-            result = synchronize_portfolio_dependents(day)
-        complete = result.get("status") == "complete"
-        refresh = {"status": "complete" if complete else "partial",
-                   "reason": "DERIVED_REFRESH_COMPLETE" if complete else "DERIVED_REFRESH_INCOMPLETE"}
-    except Exception:
-        refresh = {"status": "partial", "reason": "DERIVED_REFRESH_FAILED"}
-    if scope != "PORTFOLIO":
-        refresh["scope"] = scope
-    try:
-        with _write_session() as con:
-            _effect(con, principal, request_id, refresh["status"], refresh)
+        with refresh_lock(principal, request_id):
+            from platform_effects import latest
+            with core.readonly_snapshot() as snapshot_scope:
+                current_effect = latest(snapshot_scope.connection, principal, request_id)
+            if current_effect.get('retry_request_id'):
+                return {'receipt': receipt, 'replayed': False, 'refresh': current_effect}
+            refresh = refresh_derived(scope, day=day, prices=prices)
+            with _write_session() as con:
+                _effect(con, principal, request_id, refresh["status"], refresh)
     except Exception:
         refresh = {"status": "partial", "reason": "EFFECT_STATUS_UNAVAILABLE"}
     return {"receipt": receipt, "replayed": False, "refresh": refresh}

@@ -1,0 +1,399 @@
+"""Explicit phone delivery worker; default is offline plan. No DB or task mutation.
+
+Provider acceptance is not phone receipt. Uncertain delivery never auto-retries.
+Only fixed diagnostic codes/timestamps leave the PC, never raw diagnostics/data.
+"""
+from datetime import datetime, timedelta, timezone
+import argparse
+import hashlib
+import http.client
+import json
+import os
+from pathlib import Path
+import re
+import uuid
+
+from collect_runtime import _file_lock
+from server_lifecycle import atomic_json
+import server_monitor as monitor
+
+ROOT = Path(__file__).resolve().parent
+CONTRACT = 'chronos.notifications.v1'
+MAX_ENTRIES = 10000
+MAX_BYTES = 8 * 1024 * 1024
+STATUSES = {'WAITING', 'INFLIGHT', 'ACCEPTED', 'RETRY', 'REJECTED', 'UNKNOWN', 'ACKNOWLEDGED', 'FILTERED'}
+LABELS = {**monitor.LABELS, 'MONITOR_UNAVAILABLE': '정기 감시 기록이 없거나 읽을 수 없음',
+          'MONITOR_STALE': '정기 감시 기록 갱신이 중단됨'}
+
+
+def instant(value):
+    result = datetime.fromisoformat(value)
+    if result.utcoffset() is None:
+        raise ValueError('Aware time required')
+    return result.astimezone(timezone.utc)
+
+
+def now_utc():
+    return datetime.now(timezone.utc)
+
+
+def digest(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True, ensure_ascii=False,
+                                    separators=(',', ':'), allow_nan=False).encode()).hexdigest()
+
+
+def validate_config(value):
+    fields = {'schema_version', 'enabled', 'telegram_token', 'telegram_chat_id', 'include_warnings', 'heartbeat_uuid'}
+    if (not isinstance(value, dict) or set(value) != fields or type(value['schema_version']) is not int
+            or value['schema_version'] != 1 or type(value['enabled']) is not bool
+            or type(value['include_warnings']) is not bool
+            or not isinstance(value['telegram_token'], str)
+            or not re.fullmatch(r'[0-9]{5,20}:[A-Za-z0-9_-]{20,100}', value['telegram_token'])
+            or type(value['telegram_chat_id']) is not int or not 0 < value['telegram_chat_id'] < 2**52):
+        raise ValueError('Private bot and positive private-chat ID required')
+    identifier = value['heartbeat_uuid']
+    if identifier is not None and (not isinstance(identifier, str) or str(uuid.UUID(identifier)) != identifier):
+        raise ValueError('Canonical external heartbeat UUID required')
+    return value
+
+
+def load_config(path):
+    path = Path(path)
+    if not path.is_absolute() or any(p.is_symlink() or p.is_junction() for p in (path, *path.parents)):
+        raise ValueError('Existing absolute private file required')
+    # Check both directory and file. A protected parent alone does not prove
+    # that a pre-existing child's DACL was not widened independently.
+    from setup_drive_credentials import private_directory
+    private_directory(path.parent)
+    private_directory(path)
+    return validate_config(monitor._read(path, 16384))
+
+
+def render(event):
+    validate_event(event)
+    phase = '장애·확인 필요' if event['event'] == 'OPEN' else '복구'
+    stamp = instant(event['observed_at']).astimezone(timezone(timedelta(hours=9))).strftime('%Y-%m-%d %H:%M:%S KST')
+    return f"크로노스 {phase}\n{LABELS[event['code']]}\n{stamp}\n사건 {event['event_id']}"
+
+
+def validate_event(event):
+    if (not isinstance(event, dict) or set(event) != {'event_id', 'code', 'severity', 'event', 'observed_at'}
+            or event['code'] not in LABELS or event['event'] not in {'OPEN', 'RECOVERED'}
+            or event['severity'] not in {'warning', 'critical'}
+            or str(uuid.UUID(event['event_id'])) != event['event_id']):
+        raise ValueError('Invalid diagnostic event')
+    instant(event['observed_at'])
+
+
+def request(host, path, body=None):
+    """Pinned hosts, ordinary TLS verification, no proxy/redirect/retry/log body."""
+    if host not in {'api.telegram.org', 'hc-ping.com'}:
+        raise ValueError('Unsupported notification host')
+    connection = http.client.HTTPSConnection(host, timeout=5)
+    try:
+        connection.request('POST' if body is not None else 'GET', path, body=body,
+                           headers={'Content-Type': 'application/json'} if body is not None else {})
+        response = connection.getresponse()
+        raw = response.read(65537)
+        if len(raw) > 65536:
+            return 0, b''
+        return response.status, raw
+    finally:
+        connection.close()
+
+
+def telegram(config, event, *, transport=request):
+    body = json.dumps({'chat_id': config['telegram_chat_id'], 'text': render(event),
+                       'protect_content': True, 'link_preview_options': {'is_disabled': True},
+                       'allow_paid_broadcast': False}, ensure_ascii=False).encode()
+    try:
+        status, raw = transport('api.telegram.org', '/bot'+config['telegram_token']+'/sendMessage', body)
+        value = json.loads(raw)
+        result = value.get('result', {})
+        if (status == 200 and value.get('ok') is True and isinstance(result, dict)
+                and type(result.get('message_id')) is int and result['message_id'] > 0
+                and type(result.get('chat', {}).get('id')) is int
+                and result.get('chat', {}).get('id') == config['telegram_chat_id']
+                and result.get('chat', {}).get('type') == 'private'):
+            return {'status': 'ACCEPTED', 'message_id': result['message_id'], 'retry_seconds': None}
+        if status == 429 and value.get('ok') is False and value.get('error_code') == 429:
+            delay = value.get('parameters', {}).get('retry_after')
+            if type(delay) is int and 1 <= delay <= 86400:
+                return {'status': 'RETRY', 'message_id': None, 'retry_seconds': max(60, delay)}
+        if status in {400, 401, 403, 404} and value.get('ok') is False and value.get('error_code') == status:
+            return {'status': 'REJECTED', 'message_id': None, 'retry_seconds': None}
+    except Exception:
+        pass  # Exception/provider descriptions may contain token or message data.
+    return {'status': 'UNKNOWN', 'message_id': None, 'retry_seconds': None}
+
+
+def heartbeat(config, *, transport=request):
+    try:
+        status, raw = transport('hc-ping.com', '/'+config['heartbeat_uuid'])
+        # Healthchecks also returns HTTP 200 for unknown/rate-limited UUIDs.
+        return status == 200 and raw == b'OK'
+    except Exception:
+        return False
+
+
+def _paths(root):
+    root = Path(root).resolve()
+    directory = root/'logs/server_notifications'
+    if any(p.is_symlink() or p.is_junction() for p in (directory, directory.parent)):
+        raise ValueError('Linked notification diagnostics')
+    return directory, directory/'state.json'
+
+
+def validate_state(value):
+    if (not isinstance(value, dict) or set(value) != {'contract', 'binding', 'updated_at', 'entries', 'monitor_problem', 'heartbeat', 'last_attempt_at'}
+            or value['contract'] != CONTRACT or not re.fullmatch('[0-9a-f]{64}', value['binding'])
+            or not isinstance(value['entries'], dict) or len(value['entries']) > MAX_ENTRIES
+            or value['monitor_problem'] not in {None, 'MONITOR_UNAVAILABLE', 'MONITOR_STALE'}):
+        raise ValueError('Invalid notification evidence')
+    checked = instant(value['updated_at'])
+    if value['last_attempt_at'] is not None and instant(value['last_attempt_at']) > checked:
+        raise ValueError('Future network attempt')
+    sequences = set()
+    for identifier, entry in value['entries'].items():
+        if (not isinstance(entry, dict) or set(entry) != {'event', 'status', 'attempts', 'next_at', 'message_id', 'resolved_at', 'sequence'}
+                or entry['status'] not in STATUSES or type(entry['attempts']) is not int or not 0 <= entry['attempts'] <= 10000):
+            raise ValueError('Invalid delivery evidence')
+        if type(entry['sequence']) is not int or not 0 <= entry['sequence'] < len(value['entries']) or entry['sequence'] in sequences:
+            raise ValueError('Invalid delivery sequence')
+        sequences.add(entry['sequence'])
+        if entry['status'] in {'INFLIGHT', 'ACCEPTED', 'RETRY', 'REJECTED', 'UNKNOWN'} and entry['attempts'] == 0:
+            raise ValueError('Missing delivery attempt')
+        if entry['status'] == 'FILTERED' and entry['attempts'] != 0:
+            raise ValueError('Conflicting filter evidence')
+        validate_event(entry['event'])
+        if identifier != entry['event']['event_id'] or instant(entry['event']['observed_at']) > checked:
+            raise ValueError('Conflicting delivery event')
+        if entry['status'] == 'ACCEPTED' and (type(entry['message_id']) is not int or entry['message_id'] <= 0):
+            raise ValueError('Missing provider acceptance')
+        if entry['status'] != 'ACCEPTED' and entry['message_id'] is not None:
+            raise ValueError('Conflicting provider acceptance')
+        if (entry['status'] == 'RETRY') != (entry['next_at'] is not None):
+            raise ValueError('Conflicting retry evidence')
+        if entry['next_at'] is not None: instant(entry['next_at'])
+        if (entry['status'] == 'ACKNOWLEDGED') != (entry['resolved_at'] is not None):
+            raise ValueError('Missing operator acknowledgement')
+        if entry['resolved_at'] is not None and instant(entry['resolved_at']) > checked:
+            raise ValueError('Future operator acknowledgement')
+    hb = value['heartbeat']
+    if (not isinstance(hb, dict) or set(hb) != {'status', 'checked_at'}
+            or hb['status'] not in {'NOT_CONFIGURED', 'WITHHELD', 'ACCEPTED', 'FAILED'}):
+        raise ValueError('Invalid heartbeat evidence')
+    if hb['checked_at'] is not None and instant(hb['checked_at']) > checked:
+        raise ValueError('Future heartbeat')
+
+
+def _save(path, state):
+    validate_state(state)
+    if len(json.dumps(state, ensure_ascii=False).encode()) > MAX_BYTES:
+        raise ValueError('Notification evidence full; preserve original')
+    atomic_json(path, state)
+
+
+def _entry(event, sequence, status='WAITING'):
+    return {'event': event, 'sequence': sequence, 'status': status, 'attempts': 0, 'next_at': None, 'message_id': None, 'resolved_at': None}
+
+
+def ingest(state, observation, problem, config, now):
+    for event in observation.get('events', []):
+        validate_event(event)
+        if instant(event['observed_at']) > now: raise ValueError('Future monitor event')
+        identifier = event['event_id']
+        if identifier in state['entries']:
+            if state['entries'][identifier]['event'] != event: raise ValueError('Event ID changed')
+        else:
+            filtered = event['severity'] == 'warning' and not config['include_warnings']
+            state['entries'][identifier] = _entry(event, len(state['entries']), 'FILTERED' if filtered else 'WAITING')
+    if problem != state['monitor_problem']:
+        for code, phase in ((state['monitor_problem'], 'RECOVERED'), (problem, 'OPEN')):
+            if code:
+                event = {'event_id': str(uuid.uuid4()), 'code': code, 'severity': 'critical', 'event': phase,
+                         'observed_at': now.isoformat()}
+                state['entries'][event['event_id']] = _entry(event, len(state['entries']))
+        state['monitor_problem'] = problem
+
+
+def observation(root, now):
+    try:
+        value = monitor._read(Path(root)/'logs/server_monitor/state.json')
+        monitor.validate_state(value)
+        age = (now-instant(value['observed_at'])).total_seconds()
+        return value, None if 0 <= age <= monitor.MAX_AGE_SECONDS else 'MONITOR_STALE'
+    except (OSError, ValueError, TypeError, KeyError):
+        return {}, 'MONITOR_UNAVAILABLE'
+
+
+def run(config, *, root=ROOT, now=None, sender=telegram, pinger=heartbeat):
+    validate_config(config)
+    if config['enabled'] is not True:
+        raise ValueError('Notification delivery disabled')
+    now = now or now_utc()
+    directory, path = _paths(root)
+    with _file_lock(directory/'delivery.lock', wait=False):
+        previous = monitor._read(path, MAX_BYTES) if path.exists() else None
+        if previous is not None:
+            validate_state(previous)
+            if previous['binding'] != digest(config): raise ValueError('Reviewed recipient/config changed')
+            if now < instant(previous['updated_at']): raise ValueError('Notification clock moved backwards')
+        state = previous or {'contract': CONTRACT, 'binding': digest(config), 'updated_at': now.isoformat(),
+                            'entries': {}, 'monitor_problem': None,
+                            'heartbeat': {'status': 'NOT_CONFIGURED', 'checked_at': None}, 'last_attempt_at': None}
+        # Persisted INFLIGHT means a crash could have happened after send.
+        for entry in state['entries'].values():
+            if entry['status'] == 'INFLIGHT': entry['status'] = 'UNKNOWN'
+        value, problem = observation(root, now)
+        ingest(state, value, problem, config, now)
+        state['updated_at'] = now.isoformat()
+        eligible = sorted((entry for entry in state['entries'].values()
+                           if entry['status'] == 'WAITING' or (entry['status'] == 'RETRY' and instant(entry['next_at']) <= now)),
+                          key=lambda e: e['sequence'])
+        # Max one message per invocation and 60s between attempts, even after restart.
+        recent = state['last_attempt_at'] is not None and (now-instant(state['last_attempt_at'])).total_seconds() < 60
+        if eligible and not recent:
+            entry = eligible[0]
+            if entry['attempts'] >= 10000: raise ValueError('Delivery attempt limit')
+            entry.update(status='INFLIGHT', attempts=entry['attempts']+1, next_at=None)
+            state['last_attempt_at'] = now.isoformat()
+            _save(path, state)  # Must succeed before any egress.
+            try:
+                result = sender(config, entry['event'])
+                if (not isinstance(result, dict) or set(result) != {'status', 'message_id', 'retry_seconds'}
+                        or result['status'] not in {'ACCEPTED', 'RETRY', 'REJECTED', 'UNKNOWN'}):
+                    raise ValueError('Invalid sender result')
+                if result['status'] == 'ACCEPTED' and (type(result['message_id']) is not int or result['message_id'] <= 0):
+                    raise ValueError('Invalid provider ID')
+                delay = result['retry_seconds']
+                if result['status'] == 'RETRY' and (type(delay) is not int or not 60 <= delay <= 86400):
+                    raise ValueError('Invalid retry delay')
+                entry.update(status=result['status'], message_id=result['message_id'],
+                             next_at=(now+timedelta(seconds=delay)).isoformat() if result['status'] == 'RETRY' else None)
+            except Exception:
+                entry.update(status='UNKNOWN', message_id=None, next_at=None)
+            _save(path, state)
+        # No success ping for stale/missing monitor, critical issues or delivery backlog.
+        blocked = any(e['status'] not in {'ACCEPTED', 'ACKNOWLEDGED', 'FILTERED'} for e in state['entries'].values())
+        ready = not problem and not value.get('pending') and not any(i['severity'] == 'critical' for i in value.get('active', {}).values()) and not blocked
+        state['heartbeat'] = {'status': 'NOT_CONFIGURED' if config['heartbeat_uuid'] is None else 'WITHHELD', 'checked_at': None}
+        if config['heartbeat_uuid'] is not None and ready and not recent:
+            # Bound the service independently; never send a diagnostic body.
+            state['last_attempt_at'] = now.isoformat()
+            _save(path, state)
+            try:
+                accepted = pinger(config) is True
+            except Exception:
+                accepted = False
+            state['heartbeat'] = {'status': 'ACCEPTED' if accepted else 'FAILED', 'checked_at': now.isoformat()}
+        _save(path, state)
+    return summary(state, now)
+
+
+def summary(state, now):
+    counts = {status: sum(e['status'] == status for e in state['entries'].values()) for status in sorted(STATUSES)}
+    return {'state': 'OBSERVED', 'updated_at': state['updated_at'], 'age_seconds': round((now-instant(state['updated_at'])).total_seconds(), 1),
+            'counts': counts, 'heartbeat': state['heartbeat'], 'phone_delivery_verified': False}
+
+
+def read_status(root=ROOT, *, now=None):
+    try:
+        _, path = _paths(root)
+        state = monitor._read(path, MAX_BYTES)
+        validate_state(state)
+        result = summary(state, now or now_utc())
+        if not 0 <= result['age_seconds'] <= 180: result['state'] = 'STALE'
+        return result
+    except FileNotFoundError:
+        return {'state': 'UNAVAILABLE', 'phone_delivery_verified': False}
+    except (OSError, ValueError, TypeError, KeyError):
+        return {'state': 'INVALID', 'phone_delivery_verified': False}
+
+
+def resolve(identifier, resolution, *, root=ROOT, now=None):
+    """Offline explicit acknowledgement/retry decision; never sends a message."""
+    if str(uuid.UUID(identifier)) != identifier or resolution not in {'ACKNOWLEDGE', 'RETRY'}:
+        raise ValueError('Explicit event and resolution required')
+    now = now or now_utc()
+    directory, path = _paths(root)
+    with _file_lock(directory/'delivery.lock', wait=False):
+        state = monitor._read(path, MAX_BYTES)
+        validate_state(state)
+        if now < instant(state['updated_at']): raise ValueError('Clock moved backwards')
+        entry = state['entries'][identifier]
+        if entry['status'] not in {'UNKNOWN', 'REJECTED'}: raise ValueError('Event is not awaiting an operator decision')
+        entry.update(status='ACKNOWLEDGED' if resolution == 'ACKNOWLEDGE' else 'WAITING',
+                     message_id=None, next_at=None, resolved_at=now.isoformat() if resolution == 'ACKNOWLEDGE' else None)
+        state['updated_at'] = now.isoformat()
+        _save(path, state)
+    return {'resolved': True, 'network_executed': False}
+
+
+def archive_delivered(*, root=ROOT):
+    """Preserve immutable full observer snapshot before compacting only acknowledged events."""
+    directory, delivery_path = _paths(root)
+    observer_dir = Path(root)/'logs/server_monitor'
+    with _file_lock(observer_dir/'observer.lock', wait=False), _file_lock(directory/'delivery.lock', wait=False):
+        state = monitor._read(delivery_path, MAX_BYTES)
+        validate_state(state)
+        path = observer_dir/'state.json'
+        value = monitor._read(path)
+        monitor.validate_state(value)
+        remaining = []
+        for event in value['events']:
+            entry = state['entries'].get(event['event_id'])
+            if entry is not None and entry['event'] != event: raise ValueError('Event identity conflict')
+            if entry is None or entry['status'] not in {'ACCEPTED', 'ACKNOWLEDGED', 'FILTERED'}:
+                remaining.append(event)
+        if len(remaining) == len(value['events']): return {'archived_events': 0}
+        archive = observer_dir/'archive'/('events_'+uuid.uuid4().hex+'.json')
+        # Exclusive create, fsync and readback before replacement. Never unlink history.
+        archive.parent.mkdir(parents=True, exist_ok=True)
+        if archive.parent.is_symlink() or archive.parent.is_junction(): raise ValueError('Linked event archive')
+        record = {'contract': 'chronos.monitor_archive.v1', 'state': value, 'state_sha256': digest(value)}
+        with archive.open('x', encoding='utf-8') as stream:
+            json.dump(record, stream, ensure_ascii=False); stream.flush(); os.fsync(stream.fileno())
+        if monitor._read(archive) != record: raise ValueError('Event archive verification failed')
+        atomic_json(path, {**value, 'events': remaining})
+    return {'archived_events': len(value['events'])-len(remaining), 'archive_sha256': digest(record)}
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--config', type=Path)
+    parser.add_argument('--apply', action='store_true')
+    parser.add_argument('--enable-network', action='store_true')
+    parser.add_argument('--resolve-event')
+    parser.add_argument('--resolution', choices=['ACKNOWLEDGE', 'RETRY'])
+    parser.add_argument('--accept-duplicate-risk', action='store_true')
+    parser.add_argument('--archive-delivered', action='store_true')
+    args = parser.parse_args(argv)
+    try:
+        if args.enable_network and (not args.apply or args.resolve_event or args.archive_delivered):
+            raise ValueError('Network is only for explicit delivery')
+        if args.resolve_event and args.archive_delivered: raise ValueError('Choose one operation')
+        if args.apply and args.resolve_event:
+            if args.resolution == 'RETRY' and not args.accept_duplicate_risk: raise ValueError('Duplicate-risk confirmation required')
+            result = resolve(args.resolve_event, args.resolution)
+        elif args.apply and args.archive_delivered:
+            result = archive_delivered()
+        elif args.apply:
+            if not args.enable_network or args.config is None: raise ValueError('Reviewed config and network gate required')
+            result = run(load_config(args.config))
+        else:
+            if args.config is not None: load_config(args.config)
+            result = {'plan': 'fixed diagnostic Telegram + optional external heartbeat', 'network_executed': False,
+                      'writes': False, 'delivery': read_status(), 'phone_delivery_verified': False}
+        print(json.dumps(result, ensure_ascii=False))
+        if args.apply and args.enable_network and (result.get('counts', {}).get('UNKNOWN', 0)
+                or result.get('counts', {}).get('REJECTED', 0) or result.get('heartbeat', {}).get('status') == 'FAILED'):
+            return 2
+        return 0
+    except Exception:
+        print(json.dumps({'ok': False, 'reason': 'NOTIFICATION_ACTION_FAILED', 'phone_delivery_verified': False}))
+        return 1
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

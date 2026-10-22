@@ -51,8 +51,17 @@ def test_frozen_collection_is_rejected_before_runtime_or_registration(tmp_path):
 
 
 def test_startup_monitor_powershell_parses_without_actions():
-    names=['run_server_pilot.ps1','run_unattended.ps1','setup_server_unattended.ps1','inspect_server_environment.ps1']
+    names=['run_server_pilot.ps1','run_unattended.ps1','setup_server_unattended.ps1','inspect_server_environment.ps1',
+           'run_server_notifications.ps1','setup_server_notifications.ps1']
     paths=','.join("'"+str(ROOT/name).replace("'","''")+"'" for name in names)
     code="$ErrorActionPreference='Stop'; foreach($path in @("+paths+")) { $tokens=$null; $errors=$null; [System.Management.Automation.Language.Parser]::ParseFile($path,[ref]$tokens,[ref]$errors) | Out-Null; if($errors.Count){throw 'PowerShell parse failed'} }; 'PARSED'"
     result=subprocess.run(['powershell.exe','-NoProfile','-NonInteractive','-Command',code],capture_output=True,text=True,timeout=20,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
     assert result.returncode==0 and 'PARSED' in result.stdout,result.stderr
+
+
+def test_default_notification_plan_never_registers_sends_or_starts():
+    result=invoke(ROOT/'setup_server_notifications.ps1')
+    assert result.returncode==0,result.stderr
+    value=json.loads(result.stdout)
+    assert not value['register'] and not value['start'] and not value['networkExecuted']
+    assert value['userSid']=='S-1-5-19' and value['repeatMinutes']==1 and value['startup']
