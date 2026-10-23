@@ -79,7 +79,9 @@ ACK/최종 이력 저장 실패면 claim은 pending으로 남고 원 금융 사�
 7개 정본 역할을 모두 명시해야 한다. 각 역할은 하나 이상의 별도 파일/폴더로 지정하며 역할만 붙였다고 전체 목록 완전성이 인증되지는 않는다.
 링크/junction/hardlink·경로 중첩·누락·일반 자산으로 선택한 SQLite 파일은 거절한다. 별도 SQLite 자산에는 일관 백업 계약이 필요하다.
 
-config는 schema_version=1, database_manifest=검증된 백업 manifest 절대 경로, assets=[{role,path},...]다.
+기존 config는 schema_version=1, database_manifest=검증된 백업 manifest 절대 경로, assets=[{role,path},...]다.
+2026-10-23 새 schema 2의 DB 원문 역할/내용 고정과 과거 v1 보존은
+`docs/PLATFORM_RECOVERY_REHEARSAL.md`를 따른다. 실제 DB 보관 원문을 별도 빈 폴더로 대신하지 않는다.
 role은 RESEARCH/ORIGINAL_TEXT/RUNTIME_ARCHIVE/PRICE_CACHE/CONFIG/CREDENTIALS/ADVISOR 안정 코드다.
 개인 config/실제 경로 목록과 kit는 Git 밖 보호 저장소에 둔다. 전체 kit에는 복호화된 인증이 포함될 수 있어
 현재 도구는 **로컬 전용**이다. 외부 보관은 별도 암호화·키 분리·복구 검증을 준비한 뒤 연결한다.

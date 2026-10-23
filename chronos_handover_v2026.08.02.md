@@ -1,5 +1,19 @@
 # 크로노스 — 새 창용 전체 시스템 인수인계
 
+### 실제 자료 복구 준비 · DB 원문/파일 내용 고정 (2026-10-23)
+
+`31fd2bf`의 사용자 승인 GitHub·Drive 동기화와 이번 시작 MATCH를 확인했다.
+전날 새 전용 텔레그램 봇 인증·본인 대화·승인한 시험 1회·삼성 메시지/푸시 수신은 개인 운영 기록으로 완료됐다.
+아래 token/휴대폰 시험 미실행 문구는 당시 기록이며 반복 요구하지 않는다. 정기 발송/예약·외부 PC 꺼짐 감시는 아직 OFF다.
+복구 kit schema 2는 검증 DB의 external_intelligence.raw_text 역할을 명시하고 실제 테이블/열·typed inventory를 확인한다.
+원문이 DB에 있는데 빈 폴더로 역할을 채우지 않는다. 선택 파일과 DB manifest bytes/DB SHA·원본 경로 fingerprint를
+plan에 결속해 같은 경로의 내용 변경을 막고 복원본의 DB/파일/역할도 재대조한다. 기존 v1 형식/과거 hash는 보존한다.
+실제 Drive/로컬 목록과 새 사본·복원 증거는 Git 제외 logs/recovery_rehearsal/을 따른다. 자세한 경계는
+`docs/PLATFORM_RECOVERY_REHEARSAL.md`. 선택 자료의 로컬 복원과 외부/새 PC 전체 복구 인증은 다르다.
+운영 DB·설정/예약·서버 재시작·이관/기록 활성화·전략/주문/생산 세대/shadow는 변경하지 않는다.
+다음은 정확한 SSD/Advisor·단독 writer 전환 검토, 무인 감시/알림·정기 ACK, 과거 SQLite/Google native·외부 암호화와
+전체 새 PC/재부팅/삼성 기록·5분/1시간 리허설이다. 새 코드 push는 이번 커밋의 별도 사용자 승인 범위다.
+
 ### 휴대폰 알림·계산 재개·전체 개인 자료 복구 준비 (2026-10-21~22)
 
 `694fcef` 기동/감시의 승인 GitHub·Drive 동기화와 이번 시작 검사 MATCH를 확인했다. 사용자는 지금 가능한 개발과
