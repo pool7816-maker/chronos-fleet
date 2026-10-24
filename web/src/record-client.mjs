@@ -60,7 +60,7 @@ export class RecordClient {
     finally { this.busy=false; }
   }
   async withEffects(result) {
-    if(!result.receipt.command) return result;
+    if(!result.receipt.command&&!['TRADE','CASH','DECISION'].includes(result.receipt.operation)) return result;
     try {
       const effect=await this.transport('/api/v1/receipts/'+result.receipt.request_id+'/effects');
       if(effect.request_id!==result.receipt.request_id || !['pending','partial','complete'].includes(effect.status)) throw new Error('effect mismatch');

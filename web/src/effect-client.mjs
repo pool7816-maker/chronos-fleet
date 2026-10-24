@@ -10,7 +10,9 @@ export class EffectClient{
   async inspect(source){
     if(!uuidPattern.test(source))throw new Error('저장 확인서 ID를 확인하세요.');
     const [receipt,effect]=await Promise.all([this.transport('/api/v1/receipts/'+source),this.transport('/api/v1/receipts/'+source+'/effects')]);
-    if(receipt.request_id!==source||receipt.saved!==true||!receipt.command||effect.request_id!==source||!/^[0-9a-f]{64}$/.test(effect.effect_token))throw new Error('명령 확인서와 계산 상태를 대조할 수 없습니다.');
+    const supported=(receipt.contract==='chronos.platform.command.v1'&&typeof receipt.command==='string')||
+      (receipt.contract==='chronos.platform.record.v1'&&['TRADE','CASH','DECISION'].includes(receipt.operation));
+    if(receipt.request_id!==source||receipt.saved!==true||!supported||effect.request_id!==source||!/^[0-9a-f]{64}$/.test(effect.effect_token))throw new Error('저장 확인서와 계산 상태를 대조할 수 없습니다.');
     return {receipt,effect};
   }
   async start(source,stateToken,effectToken){

@@ -19,6 +19,12 @@ test('mismatched reply keeps request and storage failure prevents POST',async()=
  await assert.rejects(blocked.start(source,'a'.repeat(64),'b'.repeat(64)));
 });
 test('inspect reads receipt and effect only; existing complete requests do not auto-run',async()=>{
- let calls=0;const client=new EffectClient(async path=>{calls++;return path.endsWith('/effects')?{request_id:source,status:'complete',effect_token:'c'.repeat(64)}:{request_id:source,saved:true,command:'DIVIDEND_RECORD'}},storage());
+ let calls=0;const client=new EffectClient(async path=>{calls++;return path.endsWith('/effects')?{request_id:source,status:'complete',effect_token:'c'.repeat(64)}:{contract:'chronos.platform.command.v1',request_id:source,saved:true,command:'DIVIDEND_RECORD'}},storage());
  assert.equal((await client.inspect(source)).effect.status,'complete');assert.equal(calls,2);
+});
+test('original trade/cash/decision receipts can be inspected without replaying facts',async()=>{
+ for(const operation of ['TRADE','CASH','DECISION']){
+   const client=new EffectClient(async path=>path.endsWith('/effects')?{request_id:source,status:'pending',effect_token:'c'.repeat(64)}:{contract:'chronos.platform.record.v1',request_id:source,saved:true,operation},storage());
+   assert.equal((await client.inspect(source)).receipt.operation,operation);
+ }
 });

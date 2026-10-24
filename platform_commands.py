@@ -99,12 +99,6 @@ def get_effect(principal, request_id):
     principal, request_id = core._principal(principal), core._request_id(request_id)
     with core.readonly_snapshot() as scope:
         con = scope.connection
-        if not core._capability(con)["command_receipts_available"]:
-            raise core.APIError("OPTIONAL_MIGRATION_REQUIRED", "명령 확인서용 선택 이관이 필요합니다.", 503)
-        if find(con, principal, request_id) is None:
-            if core._receipt(con, principal, request_id) is not None:
-                raise core.APIError('DERIVED_RECOVERY_UNSUPPORTED', '원래 기록은 저장되어 있습니다. 이 확인서 형식의 계산 재개는 아직 지원하지 않습니다.')
-            raise core.APIError("RECEIPT_NOT_FOUND", "이 요청의 명령 확인서가 없습니다.", 404)
         from platform_effects import latest
         return latest(con, principal, request_id)
 

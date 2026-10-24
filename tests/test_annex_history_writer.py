@@ -155,7 +155,7 @@ def test_migration_10_is_optional_v9_unchanged_and_explicit(temp_db,monkeypatch,
     before=path.read_bytes()
     con=sqlite3.connect(path)
     status=inspect_schema(con)
-    assert status.compatible and status.current_version==9 and status.pending_versions==(10,11,12,13)
+    assert status.compatible and status.current_version==9 and status.pending_versions==(10,11,12,13,14)
     assert not schema.installed(con)
     old=con.execute('SELECT * FROM schema_migrations ORDER BY version').fetchall()
     con.close();assert path.read_bytes()==before
@@ -361,7 +361,7 @@ def test_registry_ddl_failure_rolls_back_and_v9_stays_compatible(temp_db,monkeyp
     with pytest.raises(RuntimeError,match='injected migration failure'):
         apply_migrations(backup=False,migrations=(*MIGRATIONS[:9],bad))
     con=sqlite3.connect(path)
-    assert inspect_schema(con).compatible and inspect_schema(con).pending_versions==(10,11,12,13)
+    assert inspect_schema(con).compatible and inspect_schema(con).pending_versions==(10,11,12,13,14)
     assert not schema.installed(con)
     assert con.execute('PRAGMA integrity_check').fetchone()[0]=='ok'
     con.close();assert path.read_bytes()==before

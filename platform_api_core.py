@@ -81,6 +81,7 @@ def _capability(con):
     return {"schema_version": status.current_version,
             "record_receipts_available": 12 not in status.pending_versions,
             "command_receipts_available": 13 not in status.pending_versions,
+            "record_effects_available": 14 not in status.pending_versions,
             "pending_versions": list(status.pending_versions)}
 
 
@@ -304,6 +305,12 @@ def record(principal, envelope, *, writes_enabled=False, new_record_guard=None):
                 "derived_state_at_commit":"NOT_REQUIRED" if operation=="DECISION" else "PENDING_REFRESH"}
             con.execute("INSERT INTO platform_record_receipt VALUES(?,?,?,?,?,?,?)",
                 (principal,request_id,operation,request_hash,receipt["recorded_at"],canonical(receipt),digest(receipt)))
+            track_effect = _capability(con)['record_effects_available']
+            if track_effect:
+                from platform_effects import record_effect
+                initial = ({'status': 'complete', 'scope': 'NONE', 'reason': 'NOT_REQUIRED'} if operation == 'DECISION'
+                           else {'status': 'pending', 'scope': 'PORTFOLIO', 'reason': 'DERIVED_REFRESH_PENDING'})
+                record_effect(con, principal, request_id, initial['status'], initial)
             if guard is not None:
                 guard(con)  # Expiry/failure during the mutation rolls back facts AND receipt.
     except (ValueError, TypeError, OverflowError) as exc:
@@ -311,6 +318,10 @@ def record(principal, envelope, *, writes_enabled=False, new_record_guard=None):
     # No refresh until ledger + receipt COMMIT succeeds. Never turn this into a failed save.
     refresh = {"status":"NOT_REQUIRED"}
     if changed_day:
+        if track_effect:
+            from platform_effects import automatic_record_refresh
+            return {'receipt': receipt, 'replayed': False,
+                    'refresh': automatic_record_refresh(principal, request_id, changed_day, prices)}
         try:
             from analyzers.mutation_sync import synchronize_portfolio_dependents
             refreshed = synchronize_portfolio_dependents(changed_day, executed_prices=prices)

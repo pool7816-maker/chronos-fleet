@@ -158,12 +158,11 @@ def test_policy_partial_scopes_and_nothing_to_retry(saved, monkeypatch):
     assert error.value.code=='REFRESH_NOT_REQUIRED'
 
 
-def test_legacy_record_is_reported_saved_and_unsupported_not_missing(temp_db):
+def test_original_record_has_own_effect_history_without_a_fake_command(temp_db):
     receipt=core.record(OWNER,envelope(),writes_enabled=True,new_record_guard=admitted)['receipt']
     source=receipt['request_id']
-    with pytest.raises(core.APIError) as error:commands.get_effect(OWNER,source)
-    assert error.value.code=='DERIVED_RECOVERY_UNSUPPORTED'
-    body=dict(retry_request_id=str(uuid.uuid4()),expected_state_token=token(),expected_effect_token='0'*64,confirmed=True)
-    with pytest.raises(core.APIError) as error:retry(source,body)
-    assert error.value.code=='DERIVED_RECOVERY_UNSUPPORTED'
+    effect=commands.get_effect(OWNER,source)
+    assert effect['status']=='partial'
+    body=retry_body(source)
+    assert retry(source,body)['refresh']['status']=='partial'
     assert core.get_receipt(OWNER,source)==receipt and temp_db.count('platform_command_receipt')==0

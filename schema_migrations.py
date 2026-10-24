@@ -28,6 +28,7 @@ from annex_history_schema import (SQL as _ANNEX_HISTORY_SQL, apply as _apply_ann
 from annex_generation_schema import (SQL as _AGOP_SQL, apply as _apply_agop, validate as _validate_agop)
 from api_receipt_schema import (SQL as _API_RECEIPT_SQL, apply as _apply_api_receipt, validate as _validate_api_receipt)
 from command_receipt_schema import (SQL as _COMMAND_SQL, apply as _apply_commands, validate as _validate_commands)
+from record_effect_schema import (SQL as _RECORD_EFFECT_SQL, apply as _apply_record_effects, validate as _validate_record_effects)
 
 APP_SCHEMA_VERSION = "v2026.08.24-Phase68"
 
@@ -701,6 +702,8 @@ MIGRATIONS = (
               apply=_apply_api_receipt, validate=_validate_api_receipt, required_for_runtime=False),
     Migration(version=13, name="platform_command_audit", signature=_COMMAND_SQL,
               apply=_apply_commands, validate=_validate_commands, required_for_runtime=False),
+    Migration(version=14, name="platform_record_effects", signature=_RECORD_EFFECT_SQL,
+              apply=_apply_record_effects, validate=_validate_record_effects, required_for_runtime=False),
 )
 EXPECTED_SCHEMA_VERSION = MIGRATIONS[-1].version
 

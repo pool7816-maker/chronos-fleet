@@ -14,6 +14,12 @@
 
 ## 실행 환경
 
+- 2026-10-25 운영 전환 준비 묶음 1: `docs/PLATFORM_RELEASE_READINESS.md`.
+  v12 원 확인서의 별도 선택 14 파생 재개·PC 특수 도구의 명시 plan/정비 경계,
+  age 암호화/USB 비밀키·서버 공개키 분리/전용 Drive 왕복과 KEEP_ALL을 준비한다.
+  b36cf42 승인 동기화는 완료됐다. 실제 개인 증거와 무인/SSD/선택 이관/기록 활성화를 구분한다.
+  아래 옛 v12 재개 미지원·암호화 미구현은 당시 기록이다. 이번 새 변경 push는 별도 승인 범위다.
+
 - 2026-10-23 실제 자료 복구 준비: `docs/PLATFORM_RECOVERY_REHEARSAL.md`.
   새 kit schema 2의 검증 DB 원문 역할과 파일 내용/DB manifest에 결속한 plan·복원 대조를 추가한다.
   과거 v1 형식/hash는 유지한다. 전날 개인 텔레그램 시험/삼성 수신은 완료 기록이며 정기 발송은 OFF다.

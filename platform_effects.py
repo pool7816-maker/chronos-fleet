@@ -21,9 +21,47 @@ def refresh_lock(principal, source_id):
         raise core.APIError('REFRESH_IN_PROGRESS', '같은 기록의 계산 갱신이 진행 중입니다. 상태를 먼저 확인하세요.') from None
 
 
+def _source(con, principal, source_id):
+    capability = core._capability(con)
+    if not capability['record_receipts_available']:
+        raise core.APIError('OPTIONAL_MIGRATION_REQUIRED', '기록 확인서용 선택 이관이 필요합니다.', 503)
+    receipt = core._receipt(con, principal, source_id)
+    if receipt is None:
+        raise core.APIError('RECEIPT_NOT_FOUND', '이 요청의 저장 확인서가 없습니다.', 404)
+    if receipt[2].get('contract') == 'chronos.platform.command.v1':
+        return 'platform_command_effect', receipt
+    if not capability['record_effects_available']:
+        raise core.APIError('OPTIONAL_MIGRATION_REQUIRED', '원래 기록은 저장돼 있습니다. 계산 재개에는 선택 이관 14가 필요합니다.', 503)
+    return 'platform_record_effect', receipt
+
+
+def record_effect(con, principal, source_id, status, result):
+    attempt = con.execute('SELECT COALESCE(MAX(attempt_no),-1)+1 FROM platform_record_effect '
+                          'WHERE principal=? AND request_id=?', (principal, source_id)).fetchone()[0]
+    con.execute('INSERT INTO platform_record_effect VALUES(?,?,?,?,?,?,?,?)',
+                (principal, source_id, attempt, result['scope'], status, datetime.now(timezone.utc).isoformat(),
+                 core.canonical(result), core.digest(result)))
+
+
+def _append(con, principal, source_id, status, result):
+    table, _ = _source(con, principal, source_id)
+    if table == 'platform_record_effect':
+        return record_effect(con, principal, source_id, status, result)
+    import platform_commands as commands
+    return commands._effect(con, principal, source_id, status, result)
+
+
 def latest(con, principal, source_id):
-    row = con.execute('SELECT attempt_no,scope,status,recorded_at,result_json,result_sha256 FROM platform_command_effect '
+    table, receipt = _source(con, principal, source_id)
+    row = con.execute('SELECT attempt_no,scope,status,recorded_at,result_json,result_sha256 FROM '+table+' '
                       'WHERE principal=? AND request_id=? ORDER BY attempt_no DESC LIMIT 1', (principal, source_id)).fetchone()
+    if row is None and table == 'platform_record_effect':
+        # Historical v12 outcomes were never durable. Do not infer success, insert
+        # history during a GET, or migrate a v12 receipt into the command namespace.
+        value = ({'status': 'complete', 'scope': 'NONE', 'reason': 'NOT_REQUIRED'} if receipt[0] == 'DECISION' else
+                 {'status': 'pending', 'scope': 'PORTFOLIO', 'reason': 'ORIGINAL_REFRESH_NOT_RECORDED'})
+        return {'request_id': source_id, 'recorded_at': receipt[2]['recorded_at'], **value,
+                'effect_token': core.digest(['UNOBSERVED_V12', receipt, input_token(con)])}
     try:
         value = json.loads(row[4])
         if (core.digest(value) != row[5] or value.get('status') != row[2]
@@ -64,9 +102,12 @@ def refresh(scope, *, day=None, prices=None):
 
 
 def _previous(con, principal, retry_id, source_id, request_hash):
-    rows = con.execute("SELECT request_id,result_json,result_sha256 FROM platform_command_effect WHERE principal=? "
-                       "AND json_extract(result_json,'$.retry_request_id')=? ORDER BY recorded_at,attempt_no",
-                       (principal, retry_id)).fetchall()
+    rows = []
+    for table in ('platform_command_effect', 'platform_record_effect'):
+        if con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)).fetchone():
+            rows.extend(con.execute('SELECT request_id,result_json,result_sha256 FROM '+table+' WHERE principal=? '
+                         "AND json_extract(result_json,'$.retry_request_id')=? ORDER BY attempt_no",
+                         (principal, retry_id)).fetchall())
     for source, raw, checksum in rows:
         value = json.loads(raw)
         if core.digest(value) != checksum:
@@ -80,16 +121,10 @@ def _previous(con, principal, retry_id, source_id, request_hash):
 
 def get_retry(principal, source_id, retry_id):
     principal, source_id, retry_id = core._principal(principal), core._request_id(source_id), core._request_id(retry_id)
-    import platform_commands as commands
     with core.readonly_snapshot() as snapshot:
         con = snapshot.connection
-        if not core._capability(con)['command_receipts_available']:
-            raise core.APIError('OPTIONAL_MIGRATION_REQUIRED', '계산 재개용 선택 이관이 필요합니다.', 503)
-        if commands.find(con, principal, source_id) is None:
-            if core._receipt(con, principal, source_id) is not None:
-                raise core.APIError('DERIVED_RECOVERY_UNSUPPORTED', '원래 기록은 저장되어 있습니다. 이 확인서 형식의 계산 재개는 아직 지원하지 않습니다.')
-            raise core.APIError('RECEIPT_NOT_FOUND', '이 명령의 확인서가 없습니다.', 404)
-        row = con.execute("SELECT result_json FROM platform_command_effect WHERE principal=? AND request_id=? "
+        table, _ = _source(con, principal, source_id)
+        row = con.execute('SELECT result_json FROM '+table+' WHERE principal=? AND request_id=? '
                           "AND json_extract(result_json,'$.retry_request_id')=? ORDER BY attempt_no DESC LIMIT 1",
                           (principal, source_id, retry_id)).fetchone()
         if row is None: raise core.APIError('RETRY_NOT_FOUND', '계산 요청 근거가 아직 없습니다. 처리 중일 수 있습니다.', 404)
@@ -114,18 +149,13 @@ def retry(principal, source_id, body, *, writes_enabled=False, new_record_guard=
     except (TypeError, ValueError) as exc:
         raise core.APIError('INVALID_COMMAND', str(exc), 422) from None
     from decision_journal import _write_session
-    import platform_commands as commands
     from record_admission import deny_new_record
     guard = new_record_guard or deny_new_record
-    with refresh_lock(principal, source_id):
+    # Retry IDs are one namespace across both receipt formats and source records.
+    # A separate OS lock prevents simultaneous claims for different sources.
+    with refresh_lock(principal, 'retry:'+retry_id), refresh_lock(principal, source_id):
         with _write_session() as con:
-            if not core._capability(con)['command_receipts_available']:
-                raise core.APIError('OPTIONAL_MIGRATION_REQUIRED', '계산 재개용 선택 이관이 필요합니다.', 503)
-            receipt = commands.find(con, principal, source_id)
-            if receipt is None:
-                if core._receipt(con, principal, source_id) is not None:
-                    raise core.APIError('DERIVED_RECOVERY_UNSUPPORTED', '원래 기록은 저장되어 있습니다. 이 확인서 형식의 계산 재개는 아직 지원하지 않습니다.')
-                raise core.APIError('RECEIPT_NOT_FOUND', '이 명령의 확인서가 없습니다.', 404)
+            _source(con, principal, source_id)
             previous = _previous(con, principal, retry_id, source_id, request_hash)
             if previous is not None:
                 return {'request_id': source_id, 'retry_request_id': retry_id, 'replayed': True, 'refresh': previous}
@@ -143,7 +173,7 @@ def retry(principal, source_id, body, *, writes_enabled=False, new_record_guard=
                      'retry_request_id': retry_id, 'retry_request_sha256': request_hash,
                      'retry_request': body,
                      'source_state_token': body['expected_state_token'], 'personal_inputs_sha256': input_token(con)}
-            commands._effect(con, principal, source_id, 'pending', claim)
+            _append(con, principal, source_id, 'pending', claim)
             if not isinstance(guard(con), dict):
                 raise core.APIError('BACKUP_NOT_READY', '마지막 백업 확인 근거가 필요합니다.', 503)
         # Rebuild from CURRENT authoritative ledger/prices. Do not reseed with a
@@ -160,7 +190,7 @@ def retry(principal, source_id, body, *, writes_enabled=False, new_record_guard=
                 final = {**claim, **result}
                 if not isinstance(guard(con), dict):
                     raise core.APIError('BACKUP_NOT_READY', '백업 확인 근거가 필요합니다.', 503)
-                commands._effect(con, principal, source_id, final['status'], final)
+                _append(con, principal, source_id, final['status'], final)
                 if not isinstance(guard(con), dict):
                     raise core.APIError('BACKUP_NOT_READY', '마지막 백업 확인 근거가 필요합니다.', 503)
         except Exception:
@@ -168,3 +198,20 @@ def retry(principal, source_id, body, *, writes_enabled=False, new_record_guard=
             # bookkeeping/ACK fails. Same retry ID never runs work again.
             final = {**claim, 'reason': 'EFFECT_STATUS_UNAVAILABLE'}
         return {'request_id': source_id, 'retry_request_id': retry_id, 'replayed': False, 'refresh': final}
+
+
+def automatic_record_refresh(principal, source_id, day, prices):
+    """After the fact commits, share the original source lock with explicit recovery."""
+    from decision_journal import _write_session
+    try:
+        with refresh_lock(principal, source_id):
+            with core.readonly_snapshot() as snapshot:
+                current = latest(snapshot.connection, principal, source_id)
+            if current.get('retry_request_id'):
+                return current
+            result = refresh('PORTFOLIO', day=day, prices=prices)
+            with _write_session() as con:
+                record_effect(con, principal, source_id, result['status'], result)
+            return result
+    except Exception:
+        return {'status': 'partial', 'scope': 'PORTFOLIO', 'reason': 'EFFECT_STATUS_UNAVAILABLE'}

@@ -266,7 +266,7 @@ def test_optional_13_preserves_existing_tables_receipts_and_migrations(temp_db, 
     with database.db_session() as con:
         before = server_backup.inventory(con)["tables"]
         migrations = con.execute("SELECT * FROM schema_migrations ORDER BY version").fetchall()
-    apply_migrations(backup=False)
+    apply_migrations(backup=False, migrations=MIGRATIONS[:13])
     with database.db_session() as con:
         after = server_backup.inventory(con)["tables"]
         assert {name: value for name, value in before.items() if name != "schema_migrations"} == {
