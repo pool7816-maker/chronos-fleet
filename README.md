@@ -162,11 +162,13 @@ venv\Scripts\python.exe -X utf8 health_check.py
 ## 7. DB 백업
 
 ```bat
-venv\Scripts\python.exe -X utf8 backup_db.py        :: 최근 60개 유지
+venv\Scripts\python.exe -X utf8 backup_db.py        :: KEEP_ALL, 삭제 없이 보관
 ```
 
-- 저장 위치: `G:\내 드라이브\chronos-fleet-db\backups\chronos_YYYYMMDD_HHMMSS.db`
-- 수동·자동 백업 모두 최근 **60개**를 유지한다(09/15 수집 기준 약 30일).
+- 저장 위치: 현재 지정 DB 옆 `backups\chronos_YYYYMMDD_HHMMSS_ffffff_UUID.db`.
+- 수동·수집·이관·정비의 기본은 **KEEP_ALL(삭제 없이 보관)**이다. 과거 최근 60개 정책은 종료했다.
+  양수 `keep`는 삭제가 있는 과거 명시 정비 인터페이스이므로 별도 삭제 승인 없이 호출하지 않는다.
+  같은 시각에도 새 파일만 만들며 이전 백업을 덮어쓰지 않는다. 새 정기 외부 백업은 별도 보호 디렉터리다.
 - **마이그레이션·대량 변경 전 1회 실행 필수**. 파일 복사 대신 SQLite backup
   API를 사용하므로 일관된 스냅샷을 만든다.
 

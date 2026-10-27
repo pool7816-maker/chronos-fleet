@@ -95,8 +95,8 @@ def test_explicit_read_only_process_forces_query_only_on_local_db(
         con.close()
 
 
-def test_backup_retention_is_sixty_generations():
-    assert backup_db.DEFAULT_KEEP == 60
+def test_backup_retention_is_user_selected_keep_all():
+    assert backup_db.DEFAULT_KEEP == 0
 
 
 def test_operator_docs_pin_phase31_contract():
@@ -108,7 +108,7 @@ def test_operator_docs_pin_phase31_contract():
     for text in (readme, claude, emergency, handover):
         assert "로컬 자동 폴백" in text
         assert "migrate_db.py --plan" in text
-        assert "60개" in text
+        assert "KEEP_ALL" in text
 
     assert "DESKTOP-M39QKF4" in readme
     assert "CHRONOS_WRITER_HOST" in readme

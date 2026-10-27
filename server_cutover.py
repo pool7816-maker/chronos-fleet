@@ -46,7 +46,10 @@ def research_manifest(directory):
     return result
 
 
-def make_plan(source, target, *, root=ROOT, research_source, research_target, advisor_root):
+def make_plan(source, target, *, root=ROOT, research_source, research_target, advisor_root,
+              research_mode="COPY_TO_TARGET"):
+    if research_mode not in {"COPY_TO_TARGET", "KEEP_SOURCE"}:
+        raise ValueError("Unknown research transfer mode")
     root, source, target = absolute(root), absolute(source), absolute(target)
     if not source.is_file() or target.exists() or source == target:
         raise ValueError("Existing source and absent NEW operating target required")
@@ -93,7 +96,8 @@ def make_plan(source, target, *, root=ROOT, research_source, research_target, ad
     frozen = host_config.validate({"schema_version": 3, "database_role": "PRODUCTION",
         "host_role": "PRIMARY", "writer_host": socket.gethostname(), "write_policy": "FROZEN",
         "db_path": str(source), "research_root": str(source_research), "advisor_root": str(advisor)})
-    destination = {**frozen, "db_path": str(target), "research_root": str(dest_research)}
+    destination = {**frozen, "db_path": str(target),
+                   "research_root": str(source_research if research_mode == "KEEP_SOURCE" else dest_research)}
     payload = {"contract": "chronos.ssd_transfer.plan.v1", "root": str(root), "writer_host": socket.gethostname(),
         "source_db": str(source), "target_db": str(target), "advisor_root": str(advisor),
         "research_source": str(source_research), "research_target": str(dest_research),
@@ -103,13 +107,23 @@ def make_plan(source, target, *, root=ROOT, research_source, research_target, ad
         "source_version": schema.current_version, "source_migrations": migrations,
         "frozen_source_settings": frozen, "frozen_target_settings": destination,
         "automatic_migration": False, "financial_writes_enabled": False, "activated": False}
+    if research_mode == "KEEP_SOURCE":
+        # Version 1 plans keep their original meaning and hash. The new mode
+        # archives a reviewed copy while continuing to read the live source.
+        payload.update(contract="chronos.ssd_transfer.plan.v2", research_mode=research_mode)
     return {**payload, "plan_sha256": digest(payload)}
 
 
 def validate_plan(plan, expected_hash):
     payload = {key: value for key, value in plan.items() if key != "plan_sha256"}
-    if plan.get("contract") != "chronos.ssd_transfer.plan.v1" or digest(payload) != expected_hash or plan.get("plan_sha256") != expected_hash:
+    if plan.get("contract") not in {"chronos.ssd_transfer.plan.v1", "chronos.ssd_transfer.plan.v2"} or digest(payload) != expected_hash or plan.get("plan_sha256") != expected_hash:
         raise ValueError("Approved plan hash differs")
+    if plan["contract"] == "chronos.ssd_transfer.plan.v2":
+        if (plan.get("research_mode") != "KEEP_SOURCE"
+                or plan["frozen_target_settings"]["research_root"] != plan["research_source"]):
+            raise ValueError("Live research source must remain unchanged")
+    elif "research_mode" in plan:
+        raise ValueError("Version 1 research meaning cannot be changed")
     if plan["writer_host"].casefold() != socket.gethostname().casefold():
         raise ValueError("Transfer host differs; make a new host-specific plan")
     if plan["automatic_migration"] is not False or plan["financial_writes_enabled"] is not False or plan["activated"] is not False:
@@ -182,6 +196,9 @@ def prepare(plan, expected_hash, *, backup_directory):
               "backup_manifest": str(manifest), "restore": restored, "research_sha256": research_hashes,
               "source_modified": False, "activated": False, "migration_applied": False,
               "next": "review host/pilot/Advisor config and explicit retirement/migration before activation"}
+    if plan["contract"] == "chronos.ssd_transfer.plan.v2":
+        result.update(contract="chronos.ssd_transfer.prepared.v2", research_mode="KEEP_SOURCE",
+                      live_research_root=plan["research_source"], research_copy_role="RECOVERY_ARCHIVE")
     _new_json(target.parent / "transfer-prepared.json", result)
     return result
 
@@ -191,6 +208,8 @@ def main(argv=None):
     parser.add_argument("--target-db", type=Path)
     parser.add_argument("--research-source", type=Path)
     parser.add_argument("--research-target", type=Path)
+    parser.add_argument("--research-mode", choices=("COPY_TO_TARGET", "KEEP_SOURCE"),
+                        default="COPY_TO_TARGET", help="KEEP_SOURCE retains the live research folder; target is archive only")
     parser.add_argument("--advisor-root", type=Path)
     parser.add_argument("--plan-file", type=Path)
     parser.add_argument("--approved-plan-sha256")
@@ -208,7 +227,8 @@ def main(argv=None):
                 raise ValueError("Explicit target DB/research/Advisor paths required")
             from database import require_database_path
             result = make_plan(require_database_path(), args.target_db,
-                research_source=args.research_source, research_target=args.research_target, advisor_root=args.advisor_root)
+                research_source=args.research_source, research_target=args.research_target,
+                advisor_root=args.advisor_root, research_mode=args.research_mode)
             if args.plan_file:
                 _new_json(absolute(args.plan_file), result)
         print(json.dumps(result, ensure_ascii=False, indent=2))

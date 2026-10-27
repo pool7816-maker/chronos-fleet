@@ -3,12 +3,12 @@
 # ──────────────────────────────────────────────
 # G드라이브 단일 SQLite 를 마이그/수집 전 안전하게 백업한다.
 # - sqlite3 backup API 사용 → 동시 쓰기 중에도 일관된 스냅샷 보장
-# - backups/chronos_YYYYMMDD_HHMMSS.db 로 저장, 최근 KEEP 개만 유지
+# - backups/ 에 새 이름으로 저장, 기본 KEEP_ALL(삭제 없이 보관)
 #
 # 사용:
-#   python -X utf8 backup_db.py            # 기본 60개 유지
-#   python -X utf8 backup_db.py 90         # 90개 유지
-#   from backup_db import backup_db; backup_db(keep=60)
+#   python -X utf8 backup_db.py            # 삭제 없이 모두 보관
+#   from backup_db import backup_db; backup_db()
+#   양수 keep는 과거 정비 호환용이며 삭제 범위의 별도 승인 때만 사용한다.
 # ══════════════════════════════════════════════
 
 import os
@@ -16,10 +16,12 @@ import sys
 import glob
 import sqlite3
 from datetime import datetime
+from pathlib import Path
+import uuid
 
 from database import get_connection, require_database_path
 
-DEFAULT_KEEP = 60
+DEFAULT_KEEP = 0  # 사용자 선택 KEEP_ALL; 수집/이관/정비가 공유하는 기본값
 
 
 def _backup_dir() -> str:
@@ -43,18 +45,23 @@ def backup_db(keep: int = DEFAULT_KEEP) -> str:
     """현재 DB 를 backups/ 로 백업하고 백업 파일 경로를 반환한다.
 
     DB 경로가 확정되지 않으면 fail-closed. sqlite3 backup API 로 일관성 보장.
+    keep=0은 삭제 없음이다. 양수 keep는 삭제를 포함하는 명시 정비 호출이다.
+    실패한 새 파일은 증거로 남기며 기존 백업을 교체하지 않는다.
     """
     db_path = require_database_path()
 
     backup_dir = _backup_dir()
     os.makedirs(backup_dir, exist_ok=True)
 
-    ts = datetime.now().strftime("%Y%m%d_%H%M%S")
-    dest = os.path.join(backup_dir, f"chronos_{ts}.db")
+    ts = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+    dest = os.path.join(backup_dir, f"chronos_{ts}_{uuid.uuid4().hex}.db")
 
     src = get_connection()
     try:
-        dst = sqlite3.connect(dest)
+        # Even a forced name collision must never open an existing backup for write.
+        with open(dest, "xb"):
+            pass
+        dst = sqlite3.connect(Path(dest).as_uri() + "?mode=rw", uri=True)
         try:
             with dst:
                 src.backup(dst)

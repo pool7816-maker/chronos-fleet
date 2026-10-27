@@ -1,5 +1,18 @@
 # 크로노스 — 새 창용 전체 시스템 인수인계
 
+### 실제 전환 사전 점검 · 백업 보존/Drive 연구 경로 (2026-10-27)
+
+5519e40의 사용자 승인 GitHub·Drive 동기화는 완료됐고 이번 시작도 MATCH였다. 상세 `docs/PLATFORM_TRANSITION_PREFLIGHT.md`.
+실제 RO snapshot에서 운영 v11/53테이블·선택 12/13/14 대기·조회 preflight 통과와 현재 로그인 의존 예약을 확인했다.
+이는 해당 점검 시점이며 다음 실행 때 현재 lease/설정/자료·예약을 다시 대조한다. 실제 SSD/이관/무인 전환 인증이 아니다.
+기존 수집/이관/정비 백업의 고정 60개 자동 삭제를 제거해 사용자 KEEP_ALL 선택을 공통 기본으로 적용한다.
+백업 이름은 세밀한 시각+UUID이며 배타 새 파일 생성/기존 파일 mode=rw로 덮어쓰기·암묵 재생성을 막는다.
+사용자는 새 연구 자료를 계속 Drive에 저장한다고 확인했다. 새 v2 KEEP_SOURCE plan은 live 연구 폴더를 유지하고
+SSD 사본은 복구 archive로만 보존한다. 과거 v1/hash·COPY_TO_TARGET 의미는 바꾸지 않는다.
+Drive 연구 폴더가 안 보이면 미연결로 처리하며 낡은 SSD 사본을 최신 자료로 자동 대체하지 않는다.
+운영 DB/설정·예약·서버 중단/재시작·정기 알림·금융 기록 활성화와 새 세대/shadow/주문은 미실행이다.
+새 코드의 검증/로컬 반영은 source receipt, 원격 push는 새 커밋의 명시 승인 후 sync 실행 결과를 따른다.
+
 ### 운영 전환 준비 묶음 1 · 원 확인서 재개/특수 도구/암호화 복구 (2026-10-25)
 
 `b36cf42`의 승인 GitHub·Drive 동기화와 이번 시작 MATCH를 확인했다.
@@ -1090,7 +1103,7 @@ venv\Scripts\python.exe -X utf8 check_chronos_mcp_scope.py
 
 migration은 자동 실행하지 않는다:
 `migrate_db.py --status` → `migrate_db.py --plan` → 승인 후 `--apply`.
-백업은 SQLite backup API, 최근 60개 보존.
+백업은 SQLite backup API, 현재 기본 KEEP_ALL(삭제 없이 보관)이다. 과거 최근 60개 정책은 종료했다.
 `backup_db.py` 실행·복원은 명시 운영 작업이며 `docs/EMERGENCY_PROTOCOL.md`를 따른다.
 사용 중 DB 파일을 탐색기로 덮어써 복구하지 않는다.
 

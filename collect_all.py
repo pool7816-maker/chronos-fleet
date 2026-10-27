@@ -312,9 +312,9 @@ def _backup_db(today: str) -> None:
     """
     from backup_db import backup_db as _backup_api
 
-    # 1) sqlite backup API (backups/ 통일, ~30일분 보관 = 60개 ≈ 2회/일×30일)
+    # 1) sqlite backup API (backups/ 통일, 기본 KEEP_ALL/자동 삭제 없음)
     try:
-        dest = _backup_api(keep=60)
+        dest = _backup_api()
         if dest:
             print(f"  [백업] {dest} (sqlite backup API)")
     except Exception as e:

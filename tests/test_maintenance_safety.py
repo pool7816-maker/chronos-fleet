@@ -170,14 +170,14 @@ def test_preflight_orders_writer_schema_then_backup(monkeypatch):
     )
     monkeypatch.setattr(
         maintenance_guard, "backup_db",
-        lambda **kwargs: events.append(("backup", kwargs["keep"]))
+        lambda: events.append(("backup", "KEEP_ALL_DEFAULT"))
         or "X:/backups/preflight.db",
     )
 
     result = maintenance_guard.prepare_maintenance_apply("repair_test")
 
     assert events == [
-        ("target", True), ("writer", True), ("schema", True), ("backup", 60)]
+        ("target", True), ("writer", True), ("schema", True), ("backup", "KEEP_ALL_DEFAULT")]
     assert result.db_path == "X:/chronos.db"
     assert result.backup_path.endswith("preflight.db")
 

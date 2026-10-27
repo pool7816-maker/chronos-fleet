@@ -1,5 +1,16 @@
 # 크로노스 — 현재 남은 작업
 
+## 실제 전환 사전 점검과 두 운영 경계 보완 (2026-10-27)
+
+5519e40 승인 GitHub·Drive 동기화는 완료됐고 시작 MATCH를 확인했다. 상세 `PLATFORM_TRANSITION_PREFLIGHT.md`.
+기존 백업 경로의 60개 자동 삭제를 공통 KEEP_ALL 기본으로 바꾸고 이름 충돌 시 기존 백업 보존을 보강한다.
+사용자는 Drive에 새 연구 자료를 계속 저장한다. v2 KEEP_SOURCE plan으로 Drive live 경로/복구용 SSD 사본을 분리한다.
+v1/hash는 보존하고 미연결 때 archive를 최신으로 자동 대체하지 않는다. 실제 개인 경로/시각/자료 delta는 Git 제외
+logs/server_transition/20261027-preflight/의 검토안·plan을 따른다. 현재 main/실제 원격 적용은 receipt/sync 상태다.
+다음은 기록·조회 중단 시간 확정 → 최신 plan 재대조 → 기존 writer 중지/FROZEN·SSD/Advisor·구 경로 보호 →
+명시 12/13/14·읽기 서버/직접 백업부터 무인 적용 → 단독 수집/감시·폰 알림 → 실제 장애/복구 후 금융 기록 활성화다.
+외부 PC 꺼짐 감시 계정·실제 재부팅/로그아웃은 해당 단계에서 준비한다. 기존 폰/봇 연결·소스 검증을 반복하지 않는다.
+
 ## 운영 전환 준비 묶음 1 (2026-10-25)
 
 `b36cf42` 승인 GitHub·Drive 동기화와 시작 MATCH를 확인했다. 상세 `PLATFORM_RELEASE_READINESS.md`.

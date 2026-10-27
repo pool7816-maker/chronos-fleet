@@ -825,7 +825,7 @@ def apply_migrations(
         if not result or result[0] != "ok":
             raise SchemaMigrationError(f"integrity_check failed: {result}")
         from backup_db import backup_db
-        backup_path = backup_db(keep=60)
+        backup_path = backup_db()
         if not backup_path:
             raise SchemaMigrationError("pre-migration backup failed")
 

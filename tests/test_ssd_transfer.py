@@ -47,6 +47,63 @@ def test_plan_does_not_modify_or_activate(environment,tmp_path):
     assert plan['activated'] is False and plan['automatic_migration'] is False
     assert plan['research_files']['empty']['kind']=='directory'
     assert 'fixture' not in json.dumps(plan)
+    assert plan['contract']=='chronos.ssd_transfer.plan.v1'
+    assert 'research_mode' not in plan
+    assert plan['frozen_target_settings']['research_root']==str(new_research)
+
+
+def _keep_source(plan):
+    return transfer.make_plan(plan['source_db'],plan['target_db'],root=plan['root'],
+        research_source=plan['research_source'],research_target=plan['research_target'],
+        advisor_root=plan['advisor_root'],research_mode='KEEP_SOURCE')
+
+
+def test_keep_source_archives_copy_without_forking_live_research(environment,tmp_path):
+    old,freeze,source,target,research,archive=environment
+    plan=_keep_source(old)
+    assert plan['contract']=='chronos.ssd_transfer.plan.v2'
+    assert plan['plan_sha256']!=old['plan_sha256']
+    assert plan['frozen_target_settings']['research_root']==str(research)
+    freeze()
+    prepared=transfer.prepare(plan,plan['plan_sha256'],backup_directory=tmp_path/'backups')
+    assert prepared['research_copy_role']=='RECOVERY_ARCHIVE'
+    assert prepared['live_research_root']==str(research)
+    assert not prepared['activated'] and not prepared['migration_applied']
+    preserved=(archive/'note.txt').read_bytes()
+    (research/'note.txt').write_text('new Drive revision',encoding='utf-8')
+    # New source material is still selected by the actual installed host loader;
+    # the recovery archive remains at the reviewed version.
+    (host_config.ROOT/'chronos.local.json').write_text(json.dumps(plan['frozen_target_settings']),encoding='utf-8')
+    assert host_config.configured('research_root','CHRONOS_RESEARCH_ROOT')==str(research)
+    from chronos_mcp.research import ResearchCatalog,ResearchUnavailable
+    assert ResearchCatalog().root()==research
+    assert (archive/'note.txt').read_bytes()==preserved
+    research.rename(research.with_name('disconnected-source'))
+    with pytest.raises(ResearchUnavailable):
+        ResearchCatalog().root()
+
+
+def test_keep_source_rejects_silent_archive_promotion(environment):
+    old,*_=environment
+    plan=_keep_source(old)
+    plan['frozen_target_settings']['research_root']=plan['research_target']
+    payload={k:v for k,v in plan.items() if k!='plan_sha256'}
+    plan['plan_sha256']=transfer.digest(payload)
+    with pytest.raises(ValueError,match='Live research source'):
+        transfer.validate_plan(plan,plan['plan_sha256'])
+
+
+def test_research_mode_requires_v2_and_stable_choice(environment):
+    plan,*_=environment
+    with pytest.raises(ValueError,match='Unknown research'):
+        transfer.make_plan(plan['source_db'],plan['target_db'],root=plan['root'],
+            research_source=plan['research_source'],research_target=plan['research_target'],
+            advisor_root=plan['advisor_root'],research_mode='GUESS')
+    plan['research_mode']='KEEP_SOURCE'
+    payload={k:v for k,v in plan.items() if k!='plan_sha256'}
+    plan['plan_sha256']=transfer.digest(payload)
+    with pytest.raises(ValueError,match='Version 1 research'):
+        transfer.validate_plan(plan,plan['plan_sha256'])
 
 
 def test_prepare_requires_frozen_and_preserves_original_everything(environment,tmp_path):

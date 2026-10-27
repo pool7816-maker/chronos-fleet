@@ -41,7 +41,7 @@
    `chronos.db-journal/-wal/-shm`가 있으면 사라질 때까지 기다린다.
 2. **공용 원장 확인**: Google Drive 동기화를 완료한다. 공용 DB를 찾지 못하면
    중단한다. 로컬 자동 폴백이나 `CHRONOS_ALLOW_LOCAL_DB=1`로 계속 운용하지 않는다.
-3. **백업 검증**: `backups\` 최근 **60개** 중 복구 시점 직전 후보를 고르고,
+3. **백업 검증**: `backups\`의 KEEP_ALL 보존 자료 중 복구 시점 직전 후보를 고르고,
    **백업본 자체를 먼저 검증**한다. 후보 파일을 `CHRONOS_DB_PATH`로 지정해
    `health_check.py`의 `quick_check`·스키마·최신일을 확인한다.
 4. **원본 보존 후 복원**: 현재 `chronos.db`를 삭제하지 말고 시각이 붙은

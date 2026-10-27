@@ -14,6 +14,12 @@
 
 ## 실행 환경
 
+- 2026-10-27 전환 사전 점검: `docs/PLATFORM_TRANSITION_PREFLIGHT.md`.
+  5519e40 승인 GitHub·Drive 일치를 재확인했다. KEEP_ALL을 기존 수집/이관/정비 백업까지 통일하고
+  새 이름·배타 생성으로 이전 백업 덮어쓰기를 막는다. 사용자는 새 연구 자료를 계속 Drive에 저장한다.
+  새 v2 KEEP_SOURCE 전환 계획은 연구 원본 경로를 유지하고 SSD 사본은 복구용으로만 보존한다.
+  실제 설정/DB/예약·서버와 금융 기록 활성화는 별도 중단 시간·실행 계획의 적용 결과를 따른다.
+
 - 2026-10-25 운영 전환 준비 묶음 1: `docs/PLATFORM_RELEASE_READINESS.md`.
   v12 원 확인서의 별도 선택 14 파생 재개·PC 특수 도구의 명시 plan/정비 경계,
   age 암호화/USB 비밀키·서버 공개키 분리/전용 Drive 왕복과 KEEP_ALL을 준비한다.
@@ -160,7 +166,8 @@
 - 앱/수집 런타임에서 migration 금지. 지정 기록자에서
   `migrate_db.py --status` → `migrate_db.py --plan` →
   `migrate_db.py --apply` 순서로만 수행한다.
-- 수동/자동 sqlite 백업은 모두 최근 **60개** 보관. DB 복원은
+- 수동/자동 sqlite 백업의 현재 기본은 **KEEP_ALL(삭제 없이 보관)**이다. 과거 최근 **60개** 정책은 종료했다.
+  수집/이관/정비도 같은 기본을 쓰며 양수 keep의 삭제 정비는 별도 승인이 필요하다. DB 복원은
   `docs/EMERGENCY_PROTOCOL.md`의 검증 절차를 따른다.
 - 운영 DB를 직접 수정하는 일회성 스크립트는 기본 dry-run +
   `--apply` + writer/schema/backup preflight 계약이 필수다.

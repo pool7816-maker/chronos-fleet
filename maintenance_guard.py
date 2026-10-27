@@ -25,7 +25,7 @@ def prepare_maintenance_apply(tool_name: str) -> MaintenancePreflight:
     if target.mode == "shared":
         assert_primary_writer()
     require_schema_compatible()
-    backup_path = backup_db(keep=60)
+    backup_path = backup_db()
     if not backup_path:
         raise RuntimeError(f"{tool_name}: 사전 DB 백업 실패")
     return MaintenancePreflight(

@@ -21,7 +21,7 @@ def apply_initial(expected_source_sha256):
     if before["sequence"] != 1 or before["market_state"] != "BLOCKED_DATA":
         raise ResearchError("ANNEX_DIAGNOSTIC_INITIAL_BLOCKED_ONLY")
     # Backup preflight precedes the diagnostic write; never auto-migrate here.
-    backup = backup_db(keep=60)
+    backup = backup_db()
     if not backup:
         raise ResearchError("ANNEX_SHADOW_BACKUP_FAILED")
     source = "test" if require_database_target().mode == "local_dev" else "cli_manual"
