@@ -15,6 +15,12 @@
 
 ## 실행 환경
 
+- 2026-10-27 운영 후속 확인·격리 기록 리허설: `docs/PLATFORM_RECORD_REHEARSAL.md`.
+  실제 14:31 재부팅 후 자동 서버/백업/감시 기동, 15시 첫 SSD 수집·lease 반납/최신 ACK를 확인했다.
+  선택 원천 증거의 기존 degraded는 유지한다. 새 보호 사본의 실제 API/모바일 화면에서
+  응답 유실/중복 방지·파생 재개·백업 만료 차단을 검증한다. 실제 금융 저장·알림 활성화,
+  삼성 실기기 기록·로그아웃/회선 장애·5분/1시간 전체 복구와 새 물리 PC 인증은 별도다.
+
 - 2026-10-27 실제 SSD/선택 12~14 초기 적용과 무인 시작 수정: `docs/PLATFORM_UNATTENDED_EXECUTION_POLICY.md`.
   기존 53테이블/이관 1~11 보존·새 5테이블 0행, Drive 연구 root 유지와 구 DB retirement를 확인했다.
   무인 신원의 기본 Restricted로 파일 실행이 막혀 보호된 고정 runner/inspector의 세션 옵션을 명시한다.
@@ -96,7 +102,8 @@
 - Python venv: `D:\chronos-fleet\venv\Scripts\`
 - 앱 실행: `cd D:\chronos-fleet && venv\Scripts\activate && streamlit run app.py`
 - py_compile 검증: `D:/chronos-fleet/venv/Scripts/python.exe -X utf8 -m py_compile <file>`
-- 매일 자동 수집: Windows 작업 스케줄러 `ChronosFleet_Collect` (09:00 + 15:00 KST + AtLogOn + StartWhenAvailable)
+- 매일 자동 수집: Windows 작업 스케줄러 `ChronosFleet_Unattended_COLLECTOR` (09:00 + 15:00 KST + StartWhenAvailable).
+  구 `ChronosFleet_Collect`/`ChronosFleet_ServerPilot`은 2026-10-27 전환 후 Disabled다.
 
 ## 2026-10-14 SSD·무인 백업 준비
 
