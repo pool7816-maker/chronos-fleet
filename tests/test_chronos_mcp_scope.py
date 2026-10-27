@@ -1,10 +1,22 @@
 from pathlib import Path
 import tomllib
+import pytest
 
 from check_chronos_mcp_scope import EXPECTED_TOOLS, check_scope
 
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+@pytest.fixture(autouse=True)
+def uninstalled_template_profile(monkeypatch):
+    # The bundled TOML's example cwd names the user's real main PC checkout.
+    # Isolate uninstalled-template metadata tests from that live profile.
+    # test_installation.py covers installed profiles in temporary storage.
+    def absent_example_profile(root):
+        assert root == Path(r"D:\chronos-fleet")
+        return None
+    monkeypatch.setattr("host_config.load", absent_example_profile)
 
 
 def test_bundled_advisor_project_config_is_exact_and_explicit(tmp_path):

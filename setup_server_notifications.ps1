@@ -4,9 +4,10 @@ $ErrorActionPreference='Stop'
 $repoRoot=[IO.Path]::GetFullPath($PSScriptRoot)
 $taskName='ChronosFleet_Notifications'
 $shellPath=Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-$arguments='-NoProfile -NonInteractive -WindowStyle Hidden -File "'+(Join-Path $repoRoot 'run_server_notifications.ps1')+'"'
+$arguments='-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File "'+(Join-Path $repoRoot 'run_server_notifications.ps1')+'"'
 if (-not $Apply) {
-    @{task=$taskName;register=$false;start=$false;networkExecuted=$false;userSid='S-1-5-19';repeatMinutes=1;startup=$true;phoneDeliveryVerified=$false}|ConvertTo-Json
+    @{task=$taskName;register=$false;start=$false;networkExecuted=$false;userSid='S-1-5-19';repeatMinutes=1;startup=$true;
+      executionPolicy='Bypass';executionPolicyScope='Process';arguments=$arguments;phoneDeliveryVerified=$false}|ConvertTo-Json
     exit 0
 }
 if ((Get-TimeZone).Id -ne 'Korea Standard Time') { throw 'KST Windows timezone required.' }

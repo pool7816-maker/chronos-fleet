@@ -6,6 +6,7 @@ import shutil
 import socket
 import subprocess
 import tempfile
+import shlex
 
 import pytest
 
@@ -65,3 +66,45 @@ def test_default_notification_plan_never_registers_sends_or_starts():
     value=json.loads(result.stdout)
     assert not value['register'] and not value['start'] and not value['networkExecuted']
     assert value['userSid']=='S-1-5-19' and value['repeatMinutes']==1 and value['startup']
+
+
+@pytest.mark.parametrize('installer,role',[
+    ('setup_server_unattended.ps1','SERVER'),('setup_server_notifications.ps1',None)])
+def test_planned_bootstrap_runs_only_fixture_with_inherited_restricted_policy(tmp_path,installer,role):
+    extra=('-Role',role) if role else ()
+    plan=invoke(ROOT/installer,*extra)
+    assert plan.returncode==0,plan.stderr
+    value=json.loads(plan.stdout)
+    assert value['executionPolicy']=='Bypass' and value['executionPolicyScope']=='Process'
+    fixture=tmp_path/'local fixture.ps1'
+    fixture.write_text('param([string]$Role)\n$ErrorActionPreference="Stop"\n@{policy=[string](Get-ExecutionPolicy);role=$Role;fixture=$true}|ConvertTo-Json|Set-Content -LiteralPath (Join-Path $PSScriptRoot "bootstrap-result.json") -Encoding utf8\n',encoding='utf-8')
+    arguments=[part[1:-1] if part.startswith('"') and part.endswith('"') else part
+               for part in shlex.split(value['arguments'],posix=False)]
+    # Substitute only the file; retain the actual installer's remaining launch
+    # arguments. No real runner, registry policy, task or database is touched.
+    arguments[arguments.index('-File')+1]=str(fixture)
+    environment=dict(os.environ,PSExecutionPolicyPreference='Restricted')
+    # The service starts Windows PowerShell 5.1 with its own modules; do not
+    # inherit the development parent's PowerShell 7 module search path.
+    environment['PSModulePath']=str(Path(os.environ.get('SystemRoot',r'C:\Windows'))/'System32/WindowsPowerShell/v1.0/Modules')
+    blocked=subprocess.run(['powershell.exe','-NoProfile','-NonInteractive','-File',str(fixture)],
+        env=environment,capture_output=True,timeout=20,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
+    assert blocked.returncode!=0
+    result=subprocess.run(['powershell.exe',*arguments],env=environment,capture_output=True,
+        text=True,encoding='utf-8',errors='replace',timeout=20,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
+    assert result.returncode==0,result.stderr
+    # Verify durable execution as well as exit status; a nonterminating
+    # PowerShell error must never be accepted as successful execution.
+    observed=json.loads((tmp_path/'bootstrap-result.json').read_text(encoding='utf-8-sig'))
+    assert observed['fixture'] and observed['policy']=='Bypass' and observed['role']==(role or '')
+    assert environment['PSExecutionPolicyPreference']=='Restricted'
+
+
+def test_monitor_inspector_runs_under_inherited_restricted_policy(tmp_path,monkeypatch):
+    import server_monitor
+    fixture=tmp_path/'inspect_server_environment.ps1'
+    fixture.write_text('@{contract="chronos.server_environment.v1";policy=[string](Get-ExecutionPolicy);fixture=$true}|ConvertTo-Json\n',encoding='utf-8')
+    monkeypatch.setenv('PSExecutionPolicyPreference','Restricted')
+    observed=server_monitor.inspect_environment(tmp_path)
+    assert observed['fixture'] and observed['policy']=='Bypass'
+    assert os.environ['PSExecutionPolicyPreference']=='Restricted'

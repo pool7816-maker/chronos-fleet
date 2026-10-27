@@ -4,10 +4,13 @@ $ErrorActionPreference='Stop'
 $repoRoot=[IO.Path]::GetFullPath($PSScriptRoot)
 $taskName='ChronosFleet_Unattended_'+$Role
 $shellPath=Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-$arguments='-NoProfile -NonInteractive -WindowStyle Hidden -File "'+(Join-Path $repoRoot 'run_unattended.ps1')+'" -Role '+$Role
+# Process-only bootstrap for protected local code. LocalService may default to
+# Restricted; never change a user/machine policy or rely on the desktop shell.
+$arguments='-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File "'+(Join-Path $repoRoot 'run_unattended.ps1')+'" -Role '+$Role
 if (-not $Apply) {
     @{task=$taskName;role=$Role;userSid='S-1-5-19';logon='ServiceAccount';runLevel='Limited';register=$false;
-        start=$false;collectorSchedule='09:00 / 15:00 KST';backupMinutes=2;monitorMinutes=1;startupWaitSeconds=300;unattendedCertified=$false} | ConvertTo-Json
+        start=$false;collectorSchedule='09:00 / 15:00 KST';backupMinutes=2;monitorMinutes=1;startupWaitSeconds=300;
+        executionPolicy='Bypass';executionPolicyScope='Process';arguments=$arguments;unattendedCertified=$false} | ConvertTo-Json
     exit 0
 }
 if ((Get-TimeZone).Id -ne 'Korea Standard Time') { throw 'KST Windows timezone required.' }

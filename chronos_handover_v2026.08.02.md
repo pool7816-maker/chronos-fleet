@@ -1,5 +1,19 @@
 # 크로노스 — 새 창용 전체 시스템 인수인계
 
+### 실제 SSD/v14 초기 적용 · 무인 실행 정책 수정 (2026-10-27)
+
+805f140의 승인 GitHub·Drive 동기화는 완료됐고 사용자는 설명을 확인한 뒤 실제 이전 시작을 지시했다.
+최신 연구의 추가/이동과 사라진 원문의 기존 복구 묶음 보존·lease 자연 종료를 확인하고 단독 중지/FROZEN으로 준비했다.
+DB는 D:\chronos-data\db\chronos.db로 이전하고 원 G: DB는 bytes 보존/retirement 표식으로 재접속을 막았다.
+본체/서버/Advisor 경로·명시 RO를 반영했고 Drive 연구 root는 유지한다. 기존 53테이블 내용/구조·이관 1~11을 보존한
+선택 12/13/14 적용과 새 5개 빈 테이블/전체 integrity/FK를 확인했다. 과거 G: 운영/v11 미이관은 당시 기록이다.
+무인 신원의 기본 Restricted로 새 SERVER/BACKUP이 스크립트 진입 전 실패해 자동 재시도를 멈추고 안전한 fixture로 원인을 확인했다.
+보호된 고정 runner/inspector의 세션 Bypass를 명시하며 등록/관측 인수도 일치시킨다. OS 전체 정책은 변경하지 않는다.
+상세 `docs/PLATFORM_UNATTENDED_EXECUTION_POLICY.md`, 실제 private 증거 `logs/server_transition/20261027-live/`.
+수정 검증/로컬 반영·실제 무인 가동/주기 백업/수집·감시·외부 복구 결과는 각각 source/운영 receipt를 따른다.
+금융 저장·정기 알림·실제 재부팅/로그아웃·생산 세대/shadow·주문은 이번 초기 적용에서 활성화하지 않는다.
+새 소스 원격 push는 새 커밋의 명시 승인 범위다. 805f140 승인 동기화는 완료 상태다.
+
 ### 실제 전환 사전 점검 · 백업 보존/Drive 연구 경로 (2026-10-27)
 
 5519e40의 사용자 승인 GitHub·Drive 동기화는 완료됐고 이번 시작도 MATCH였다. 상세 `docs/PLATFORM_TRANSITION_PREFLIGHT.md`.

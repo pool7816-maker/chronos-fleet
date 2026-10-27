@@ -77,9 +77,12 @@ def probe_api(config):
 def inspect_environment(root):
     if os.name != 'nt': return None
     environment = dict(os.environ)
-    environment.pop('PSModulePath', None)
     shell = Path(os.environ.get('SystemRoot', r'C:\Windows'))/'System32/WindowsPowerShell/v1.0/powershell.exe'
-    result = subprocess.run([str(shell), '-NoProfile', '-NonInteractive', '-File', str(Path(root)/'inspect_server_environment.ps1')],
+    # Match the 5.1 helper's built-ins; inherited/registry PowerShell 7 modules
+    # can prevent Security/CIM/ScheduledTasks auto-loading in this child.
+    environment['PSModulePath'] = str(shell.parent/'Modules')
+    result = subprocess.run([str(shell), '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
+                             '-File', str(Path(root)/'inspect_server_environment.ps1')],
         capture_output=True, timeout=15, env=environment, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
     if result.returncode or len(result.stdout) > 65536: return None
     value = json.loads(result.stdout.decode('utf-8-sig'))

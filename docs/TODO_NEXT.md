@@ -1,5 +1,15 @@
 # 크로노스 — 현재 남은 작업
 
+## 실제 SSD/v14 초기 적용과 무인 실행 수정 (2026-10-27)
+
+805f140 승인 동기화 뒤 사용자가 실제 이전을 시작하라고 지시했다. DB/설정은 D:\chronos-data\db\chronos.db로 이전,
+원 G: DB 보존/retirement·Advisor RO/Drive 연구 root 유지, 선택 12~14의 기존 53테이블·이관 1~11 보존/새 5테이블 0을 확인했다.
+무인 계정의 기본 Restricted 실행 거부를 안전한 fixture로 확인해 고정 runner/inspector의 프로세스 정책을 명시한다.
+상세 `PLATFORM_UNATTENDED_EXECUTION_POLICY.md`. 실제 SERVER/BACKUP 실패 정의·원 로그를 보존하고 동일 실패를 반복하지 않는다.
+검증된 수정 후 무인 조회/주기 백업·단독 수집/감시의 실제 가동·외부 복구를 확인한다. 결과는 Git 제외 운영 receipt다.
+실제 로그아웃/재부팅·삼성 저장/단절과 손실 5분/복구 1시간 실측·금융 저장·정기 알림/외부 PC 꺼짐 감시는 후속이다.
+새 물리 PC 인증·계좌 전체 QQQ 성과·구 코드 정리·원천/장기 OOS·새 세대/선택 자료는 별도 후속으로 유지한다.
+
 ## 실제 전환 사전 점검과 두 운영 경계 보완 (2026-10-27)
 
 5519e40 승인 GitHub·Drive 동기화는 완료됐고 시작 MATCH를 확인했다. 상세 `PLATFORM_TRANSITION_PREFLIGHT.md`.

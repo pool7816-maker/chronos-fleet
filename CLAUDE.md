@@ -10,9 +10,15 @@
   Phase127 실제 DB v11·미발행 새 세대·전략 수치 보존·문서 해시/과거 동결 보관 경계를 구분한다.
 - 신전략 투자 논리·전략·전술 상세 정본:
   `docs/INVESTMENT_METHODOLOGY_ADAPTIVE_GROWTH_V2.md`
-- DB (공용): `G:\내 드라이브\chronos-fleet-db\chronos.db`
+- DB (운영): `D:\chronos-data\db\chronos.db` (2026-10-27 SSD 이전·v14).
+  구 `G:\내 드라이브\chronos-fleet-db\chronos.db`는 원본 보존/retired이며 운영 경로로 재접속하지 않는다.
 
 ## 실행 환경
+
+- 2026-10-27 실제 SSD/선택 12~14 초기 적용과 무인 시작 수정: `docs/PLATFORM_UNATTENDED_EXECUTION_POLICY.md`.
+  기존 53테이블/이관 1~11 보존·새 5테이블 0행, Drive 연구 root 유지와 구 DB retirement를 확인했다.
+  무인 신원의 기본 Restricted로 파일 실행이 막혀 보호된 고정 runner/inspector의 세션 옵션을 명시한다.
+  OS 정책·금융 기록·정기 알림/재부팅·주문은 변경하지 않는다. 실제 무인 후속 결과는 개인 운영 receipt를 따른다.
 
 - 2026-10-27 전환 사전 점검: `docs/PLATFORM_TRANSITION_PREFLIGHT.md`.
   5519e40 승인 GitHub·Drive 일치를 재확인했다. KEEP_ALL을 기존 수집/이관/정비 백업까지 통일하고

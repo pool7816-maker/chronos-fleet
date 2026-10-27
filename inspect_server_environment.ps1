@@ -9,7 +9,7 @@ foreach($role in $roles) {
     if (-not $task) { $tasks+=@{role=$role;present=$false}; continue }
     $info=Get-ScheduledTaskInfo -InputObject $task
     $shellPath=Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-    $arguments='-NoProfile -NonInteractive -WindowStyle Hidden -File "'+(Join-Path $repoRoot 'run_unattended.ps1')+'" -Role '+$role
+    $arguments='-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File "'+(Join-Path $repoRoot 'run_unattended.ps1')+'" -Role '+$role
     $bound=(@($task.Actions).Count -eq 1 -and $task.Actions[0].Execute -ieq $shellPath -and
         $task.Actions[0].Arguments -ceq $arguments -and $task.Actions[0].WorkingDirectory -ieq $repoRoot -and
         $task.Principal.UserId -in @('S-1-5-19','LOCAL SERVICE','NT AUTHORITY\LOCAL SERVICE') -and
