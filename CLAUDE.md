@@ -15,6 +15,13 @@
 
 ## 실행 환경
 
+- 2026-10-27 승인 운영 적용: `docs/PLATFORM_APPROVED_OPERATIONS.md`.
+  금융 기록 ON/schema 2·실제 LOCAL SERVICE 서버/최근 ACK READY와 정기 Telegram을 적용했다.
+  실제 backup 중단/300초 경과의 gate 503·복구 및 장애/복구 전송을 확인했고 삼성 기록 화면은 사용자 정상 확인이다.
+  지금 실제 저장할 사실은 없어 운영 시험 입력을 하지 않았다. 자동 주문/새 세대·전략 수치는 그대로다.
+  외부 감시 계정 연결과 실제 로그아웃은 사용자 선택으로 다음 PC 접속 때 진행한다.
+  코드·인계 문서의 Google Drive 승인은 해당 GitHub push+Drive 반영/검사를 포함한다.
+
 - 2026-10-27 운영 후속 확인·격리 기록 리허설: `docs/PLATFORM_RECORD_REHEARSAL.md`.
   실제 14:31 재부팅 후 자동 서버/백업/감시 기동, 15시 첫 SSD 수집·lease 반납/최신 ACK를 확인했다.
   선택 원천 증거의 기존 degraded는 유지한다. 새 보호 사본의 실제 API/모바일 화면에서

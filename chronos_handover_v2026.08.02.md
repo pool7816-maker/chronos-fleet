@@ -1,5 +1,18 @@
 # 크로노스 — 새 창용 전체 시스템 인수인계
 
+### 금융 기록·정기 알림 승인 적용 (2026-10-27)
+
+사용자는 남은 운영 적용을 승인했고 Google Drive 동기화 승인은 해당 GitHub push와 Drive 반영까지 한 세트라고 명확히 했다.
+20213ae의 승인 GitHub/Drive 동기화는 완료했다. 같은 작업에서 GitHub 승인을 다시 묻지 않는다.
+LOCAL SERVICE의 정기 Telegram을 켰고 실제 한정 backup 중단/300초 경과의 운영 gate 503·새 ACK 후 복구,
+장애/복구 provider 전송을 확인했다. 명시 복구 guard를 먼저 준비했고 검증 후 두 guard는 Disabled로 보존한다.
+server schema 2/writes_enabled=true와 기존 SERVER 재시작·실행 식별/본인 HTTPS/v14/ACK READY를 확인했다.
+사용자가 삼성폰 기록 화면 정상을 확인했다. 실제 저장할 사실은 없어서 가짜 기록·금융 POST를 하지 않았다.
+자동 주문/새 세대·전략 수치/UNSET은 유지한다. 이전 금융 저장·정기 알림 OFF는 해당 시점의 기록이다.
+상세 `docs/PLATFORM_APPROVED_OPERATIONS.md`. 새 private 복구 묶음/암호화·클라우드 왕복 결과는 개인 receipt를 따른다.
+외부 감시 계정 없음/자동 브라우저 미연결과 실제 로그아웃은 사용자 선택으로 다음 PC 접속 때 연결·검증한다.
+실제 삼성 저장/전체 5분·1시간 인증·새 물리 PC 복구는 남는다. 이번 새 문서 변경의 원격 상태는 sync 결과를 따른다.
+
 ### 실제 재부팅·첫 수집 확인과 격리 기록 리허설 (2026-10-27)
 
 8309873의 승인 GitHub·Drive 동기화는 완료됐고 실제 서버/백업/감시는 LOCAL SERVICE로 정상 동작한다.
