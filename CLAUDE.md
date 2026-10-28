@@ -5,7 +5,7 @@
 ## 프로젝트 개요
 - Python/Streamlit 1.55 기반 투자 포트폴리오 관리 시스템
 - 구현 상태·운용 인수인계: 저장소 `chronos_handover_v2026.08.02.md`
-- 새 개발 채팅 붙여넣기 시작문: `docs/START_NEW_CHAT.md` (2026-10-05 정비)
+- 새 개발 채팅 붙여넣기 시작문: `docs/START_NEW_CHAT.md` (2026-10-28 정비)
 - 최신 방법론/인계 정비: `docs/PHASE128_METHODOLOGY_AND_NEW_CHAT_HANDOVER.md`.
   Phase127 실제 DB v11·미발행 새 세대·전략 수치 보존·문서 해시/과거 동결 보관 경계를 구분한다.
 - 신전략 투자 논리·전략·전술 상세 정본:
@@ -14,6 +14,15 @@
   구 `G:\내 드라이브\chronos-fleet-db\chronos.db`는 원본 보존/retired이며 운영 경로로 재접속하지 않는다.
 
 ## 실행 환경
+
+- 2026-10-28 최신 운영/새 채팅 인계: docs/PLATFORM_HANDOVER_20261028.md.
+  Healthchecks 60초/180초 유예·공식 봇 DOWN/UP 폰 수신, 같은 Advisor 프로젝트의 새 상담 채팅 RO 도구 14개 노출,
+  새 1,922파일 암호화 Drive 왕복/USB 키 복원과 실제 재부팅 후 삼성 메뉴 정상을 확인했다.
+  Advisor 자료 조회는 하지 않았다. 서버/백업 사본은 로그인 전, 첫 cloud ACK는 로그인 직후다.
+  순수 로그아웃은 사용자 선택으로 보류했고 임시 관측/한정 복구 작업은 Disabled다.
+  USB 물리 분리·실제 금융 사실 저장·전체 RPO/RTO/새 물리 PC는 남는다.
+  private 대용량 전송은 성공했으나 정식 도구 개선·구 코드 참조/삭제 후보 조사가 다음 개발이다.
+  아래 문서의 외부 계정/Advisor 재연결·복구 갱신 대기는 당시 기록으로 구분한다.
 
 - 2026-10-27 승인 운영 적용: `docs/PLATFORM_APPROVED_OPERATIONS.md`.
   금융 기록 ON/schema 2·실제 LOCAL SERVICE 서버/최근 ACK READY와 정기 Telegram을 적용했다.

@@ -1,5 +1,32 @@
 # 크로노스 — 새 창용 전체 시스템 인수인계
 
+### 최신 운영·새 개발 채팅 인계 (2026-10-28)
+
+상세 정본 docs/PLATFORM_HANDOVER_20261028.md, 새 채팅 시작문 docs/START_NEW_CHAT.md를 먼저 따른다.
+운영 DB는 D:\chronos-data\db\chronos.db/v14, host PRODUCTION/PRIMARY/API_ONLY,
+server schema 2/금융 기록 ON이다. PC·삼성은 같은 개인 HTTPS 앱을 사용하며 자동 주문 OFF다.
+구 G: DB는 보존/retired다. 완료한 SSD 이전/이관·금융 활성화를 다시 하지 않는다.
+기존 LOCAL SERVICE 운영 5개와 정기 cloud 백업·감시/Telegram을 유지한다.
+
+Healthchecks 1분 주기/3분 유예와 공식 봇 개인 연결 및 실제 신호 중단/복구의 DOWN/UP 폰 수신을 완료했다.
+기존 봇/수신자·전송 이력은 보존했다. 같은 계정/봇 연결을 다시 요청하지 않는다.
+기존 Advisor 프로젝트의 새 상담 채팅에서 RO 도구 14개 노출/설정 일치만 확인했고 투자 자료·DB 호출은 하지 않았다.
+현재 설정·이력/작업 정의를 포함한 1,922파일의 암호화 Drive 왕복/USB 키 복원을 완료했다.
+이는 같은 PC 선택 자료 복원이며 전체 5분/1시간·다른 물리 PC 인증이 아니다.
+
+14:07 실제 다시 시작 → 14:08 OS/LOCAL SERVICE 서버 자동 기동 → 14:09 첫 사용자 로그인,
+복귀 후 삼성 브리핑·기록 메뉴 정상을 확인했다. 서버/백업 사본은 로그인 전, 첫 cloud ACK는 로그인 직후다.
+사전 30분/90표본은 실제 동작 전에 끝났고 사용자 부재 0이므로 로그아웃 성공 증거로 쓰지 않는다.
+사용자는 오늘 재부팅 확인으로 마무리를 선택했다. 순수 로그아웃은 보류하며 임시 관측/복구 guard는 Disabled다.
+USB 물리 분리와 실제 새 금융 사실 저장 확인은 남는다. 시험용 운영 원장 입력으로 대체하지 않는다.
+
+개인 증거는 D:\chronos-data\record-rehearsals\20261028-pc-verification 및 20261028-monitor-recovery다.
+GitHub만으로 개인 자료·인증/키가 복원된다고 안내하지 않는다. 과거 ZIP/capsule/source-at-capture/hash는 보존한다.
+다음 개발은 대용량 전송 정식 profile/안전 진단·불명 원격 대조와 구 코드 사용처/삭제 후보 조사다.
+일회성 1Mi/idle 120초/600초 상한의 성공을 정식 기본 도구가 이미 개선된 것으로 표현하지 않는다.
+전략·UNSET/새 세대·주문 권한은 유지한다. 아래 옛 OFF·계정 없음·승인 대기는 당시 기록이다.
+이번 문서의 최종 검증·로컬 반영·원격 동기화 상태는 실제 receipt와 sync 결과를 따른다.
+
 ### 금융 기록·정기 알림 승인 적용 (2026-10-27)
 
 사용자는 남은 운영 적용을 승인했고 Google Drive 동기화 승인은 해당 GitHub push와 Drive 반영까지 한 세트라고 명확히 했다.
@@ -143,7 +170,6 @@ RO preview/본인·Origin·원장 CAS/최종 ACK·원자 rollback·공통 미확
 최종 source receipt와 합성 화면 증거를 따르며 실제 서버/삼성 운영 인증은 아니다.
 이번 새 커밋의 원격 반영은 별도 승인 범위다. 아래 이전 승인 대기는 당시 기록이다.
 
-
 ### W03 수동 관측·개인 비용/위험 제약 2개 (2026-10-21)
 
 `defd772` 판단 연결/복기 평가의 사용자 승인 GitHub·Drive 동기화는 완료됐고 이번 시작 sync도 MATCH였다.
@@ -159,7 +185,6 @@ RO preview/본인·Origin·원장 CAS/최종 ACK·원자 rollback·공통 미확
 기동/휴대폰 알림·전체 private 복구/정기 ACK·5분/1시간 인증·SSD 운영 전환도 별도 후속이다.
 검증은 최종 source receipt와 합성 화면 증거를 따르며 실제 서버/삼성 운영 인증이 아니다.
 이번 새 커밋의 원격 반영은 별도 승인 범위다. 아래 이전 승인 대기는 당시 기록이다.
-
 
 ### W03 판단·체결 연결과 복기 평가 2개 (2026-10-21)
 
@@ -177,7 +202,6 @@ RO preview/본인·Origin·원장 CAS/최종 ACK·원자 rollback·공통 미확
 최종 compile/비 live pytest는 해당 source receipt, 화면 검증은 합성 QA 증거를 따른다.
 이번 새 커밋의 원격 반영은 별도 승인 범위다. 아래 이전 승인 대기는 당시 기록이다.
 
-
 ### W03 자금 사이클·실행 메모 4개 (2026-10-20)
 
 `d9d9e43` 관리 6개의 사용자 승인 GitHub·Drive 동기화는 완료됐고 이번 시작 sync도 MATCH였다.
@@ -193,7 +217,6 @@ OPEN은 같은 transaction의 권위 보유/원장 현금 근거·revision·사�
 기동/휴대폰 알림·전체 private 복구/정기 ACK·5분/1시간 인증·SSD 운영 전환은 후속이다.
 최종 소스 검증은 해당 validation receipt를 따른다. 이번 새 코드 원격 반영은 별도 승인 범위다.
 아래 이전 승인 대기는 당시 기록이며 완료된 동기화를 다시 남은 작업으로 잡지 않는다.
-
 
 ### W03 원장·위성·보유 기준점 관리 6개 (2026-10-20)
 
@@ -562,7 +585,6 @@ annex_writer.py는 동일 DB·PRIMARY·완료 run의 기록자 정보·기존 le
 거절함을 확인했으므로 코드/프로세스 갱신을 먼저 한다. 실제 DB/수집/설정/코드는 변경하지 않았다.
 상세 docs/PHASE118_APPLICATION_READINESS_REVIEW.md.
 
-
 ### Phase 119 결함 수정·운영 연결·좁은 shadow — 승인 적용 완료
 
 2026-10-03 코드 `4a514fa`를 master fast-forward·GitHub push·Drive apply/check로 배포했다.
@@ -582,7 +604,6 @@ annex_writer.py는 동일 DB·PRIMARY·완료 run의 기록자 정보·기존 le
 다음 자연 예약 run의 aware/lineage 확인·주간 신선도 결정/가격 원천 품질 보완은 남는다. 실제 OOS/장기 성능·producer 전환,
 새 앱/상담 UI 로드·Drive 클라우드 동기화 완료·다른 PC 상태는 인증하지 않았다.
 생산 latch/regime 활성화·자동 지속 기록 선택은 후속 범위다. 생산/수량/주문/외부 AI 권한은 바꾸지 않았다.
-
 
 ### Phase 120 원천 품질·생산 비교·장기 판단 참조 — 승인 배포 완료
 
@@ -1289,7 +1310,6 @@ Phase 문서의 당시 승인/미완료/시험 숫자는 현재 상태보다 우
 - **RESEARCH_ONLY/PARTIAL_REFERENCE**: 참고 가능하나 생산/주문·완전성 권한 없음.
 - **정본 미러**: 배포된 인수인계 복사본. Drive 전체 동기화나 DB 백업을 뜻하지 않는다.
 
-
 ## Phase127 통합 실사용 연결 — 승인 배포·DB v11 완료, 새 발행/활성화 전
 
 2026-10-05, codex/system-readiness에서 Phase125·126을 잇는 통합 개발.
@@ -1322,7 +1342,6 @@ NFCI/Indeed/HY는 같은 run의 값과 연결됐다. 발표 근거 대조는 신
 새 이력은0건이므로 UNAVAILABLE/NO_CURRENT_GENERATION이다. 새 발행/자동 shadow/생산 활성화는 실행하지 않았다.
 비공개 QQQ4파일과 현재68파일 runtime20a21725… capsule을 main에 별도 보존했다. 기능 코드의 추가 변경은 없다.
 실제 결과·증거 경로·남은 결정은 Phase127 §7과 TODO_NEXT를 따른다.
-
 
 ## Phase128 — 방법론·새 창 인계 정비
 
