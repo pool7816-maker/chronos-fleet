@@ -2,12 +2,9 @@
 import math
 from datetime import datetime, timezone
 
-INDICATORS = {
-    "Bull-Bear Spread": {"label": "AAII Bull-Bear Spread", "unit": "%", "minimum": -100, "maximum": 100},
-    "ISM_MANUFACTURING": {"label": "ISM 제조업 PMI", "unit": "지수", "minimum": 0, "maximum": 100},
-    "ISM_SERVICES": {"label": "ISM 서비스업 PMI", "unit": "지수", "minimum": 0, "maximum": 100},
-    "BofA_FMS_CASH": {"label": "BofA FMS 현금 비중", "unit": "%", "minimum": 0, "maximum": 20},
-}
+from indicator_registry import manual_validation_specs
+
+INDICATORS = manual_validation_specs()
 
 
 def validate_value(keyword, value):

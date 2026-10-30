@@ -21,6 +21,8 @@
 # 시간대 설정
 # ──────────────────────────────────────────────
 
+from indicator_registry import existing_wage_config, legacy_manual_config
+
 TIMEZONE = "Asia/Seoul"
 
 # ──────────────────────────────────────────────
@@ -96,7 +98,7 @@ FRED_INDICATORS = [
     # ── v4.7 Phase 7① 임금 인플레 (월간) ────────
     # FRBATLWGT3MMAUMHWGO = Atlanta Fed Wage Growth Tracker, 3M MA, Unweighted Median Hourly Wage Growth, Overall
     # 인플레-임금 나선 감지(MANUAL_RADAR_THRESHOLDS["ATLANTA_WAGE"].inflation_spiral=4.5) 자동 판정용
-    {"keyword": "ATLANTA_WAGE", "series": "FRBATLWGT3MMAUMHWGO", "limit": 1, "label_kr": "애틀란타 임금 추적기"},
+    existing_wage_config(),
     # P28-M4 (2026-07-05): Fed 순유동성 원천 3종 — NET_LIQUIDITY 파생용 (정보성)
     {"keyword": "FED_WALCL", "series": "WALCL", "limit": 1, "label_kr": "Fed 총자산 (백만$)"},
     {"keyword": "FED_TGA", "series": "WTREGEN", "limit": 1, "label_kr": "재무부 TGA (백만$)"},
@@ -963,32 +965,7 @@ BUFFER_INDICATORS = [
 # 수동 입력 지표 정의
 # ──────────────────────────────────────────────
 
-MANUAL_INDICATORS = [
-    {
-        "keyword": "Bull-Bear Spread",
-        "label_kr": "AAII 투자자 심리 (Bull-Bear)",
-        "frequency": "weekly",
-        "description": "AAII.com → Sentiment Survey → Bullish% - Bearish%",
-    },
-    {
-        "keyword": "ISM_MANUFACTURING",
-        "label_kr": "ISM 제조업 PMI",
-        "frequency": "monthly",
-        "description": "매월 첫째 주 수요일 발표. ismworld.org",
-    },
-    {
-        "keyword": "ISM_SERVICES",
-        "label_kr": "ISM 서비스업 PMI",
-        "frequency": "monthly",
-        "description": "매월 첫째 주 금요일 발표. ismworld.org",
-    },
-    {
-        "keyword": "BofA_FMS_CASH",
-        "label_kr": "BofA FMS 현금 비중",
-        "frequency": "monthly",
-        "description": "매월 셋째 주 화요일 발표. BofA Global Research",
-    },
-]
+MANUAL_INDICATORS = legacy_manual_config()
 
 # ──────────────────────────────────────────────
 # QQQ SMA 격발 판정 설정

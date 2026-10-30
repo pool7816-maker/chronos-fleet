@@ -255,6 +255,14 @@ def _get_manual(keyword: str) -> float | None:
     """
     try:
         con = get_connection()
+        from indicator_registry import HISTORICAL_MANUAL_KEYS
+        if keyword in HISTORICAL_MANUAL_KEYS:
+            from indicator_observations import read_effective_observation
+            try:
+                observation = read_effective_observation(con, keyword, as_of=kst_today().isoformat(), purpose="DECISION")
+                return observation["value"] if observation["usable"] else None
+            finally:
+                con.close()
         cur = con.execute(
             "SELECT value FROM manual_indicators "
             "WHERE keyword=? AND date <= ? ORDER BY date DESC LIMIT 1",

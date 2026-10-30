@@ -1,5 +1,12 @@
 # 크로노스 — 현재 남은 작업
 
+## 2026-10-30 W04/IA2 후보 기반 — 운영 전환 전
+
+[중앙 사전·공통 읽기·AAII 후보 기반](MACRO_CANDIDATE_FOUNDATION_20261030.md)을 구현했다.
+네 수동 지표는 MANUAL이며 폼/새 수동 쓰기를 유지한다. 후보는 private 파일에만 보관한다.
+실제 원본/기간·연도 확인, 자연 발표 대조·freshness·COLLECTOR 발행·자동 소비 전환과
+같은 배포의 Streamlit/PC·모바일/API 폼 종료는 IA3/IA4 잔여다. 운영 수집·배포는 미실행이다.
+
 ## 2026-10-30 첫 구현 묶음 — 운영 미적용
 
 W01 복귀 trigger/점검·hash 결속 갱신, W02 대용량 profile·불명 원격 대조를 별도 worktree에 구현했다.
