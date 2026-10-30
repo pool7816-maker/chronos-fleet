@@ -14,6 +14,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import time
 
 from server_backup import absolute, verify, sha256, _new_json
 
@@ -21,7 +22,11 @@ FIELDS = {"schema_version", "rclone_exe", "rclone_sha256", "rclone_config", "rem
 
 
 class DeliveryError(RuntimeError):
-    pass
+    """Only allowlisted diagnostics; never retain helper output or locators."""
+
+    def __init__(self, message, *, diagnostic=None):
+        super().__init__(message)
+        self.diagnostic = diagnostic
 
 
 def load(path):
@@ -63,18 +68,93 @@ def md5(path):
         return hashlib.file_digest(stream, "md5").hexdigest()
 
 
-def _run(config, arguments):
+TRANSFER_PROFILES = ("periodic", "recovery_large")
+
+
+def runner_for(profile="periodic"):
+    """Finite profiles, no caller-supplied flags or unbounded timeouts."""
+    if profile not in TRANSFER_PROFILES:
+        raise DeliveryError("Unknown Drive transfer profile")
+
+    def run(config, arguments):
+        return _run(config, arguments, profile=profile)
+    return run
+
+
+def _run(config, arguments, *, profile="periodic"):
+    if profile not in TRANSFER_PROFILES:
+        raise DeliveryError("Unknown Drive transfer profile")
+    # Metadata/envelope commands keep the short budget, even in a large transfer.
+    large_copy = profile == "recovery_large" and arguments[0] == "copyto"
+    idle, wall = (120, 600) if large_copy else (30, 90)
+    if any(name.startswith("RCLONE_") for name in os.environ):
+        raise DeliveryError("Remove rclone environment overrides; values are not printed")
+    if sha256(config["rclone_exe"]) != config["rclone_sha256"]:
+        raise DeliveryError("Rclone binary changed; review the replacement")
     command = [config["rclone_exe"], "--config", config["rclone_config"],
-               "--retries", "1", "--low-level-retries", "1", "--contimeout", "10s", "--timeout", "30s", *arguments]
+               "--retries", "1", "--low-level-retries", "1", "--contimeout", "10s", "--timeout", f"{idle}s"]
+    if large_copy:
+        command += ["--drive-chunk-size", "1Mi"]
+    command += arguments
+    started = time.monotonic()
+    size = None
+    if arguments[0] == "copyto":
+        # Local upload size only. A download's expected size is checked by its caller.
+        candidate = Path(arguments[1])
+        if candidate.is_file():
+            size = candidate.stat().st_size
+
+    def failed(code, returncode=None, timeout_kind=None):
+        return DeliveryError("Drive helper failed; preserve local assets and reconcile remote objects",
+                             diagnostic={"code": code, "stage": "copy" if arguments[0] == "copyto" else "metadata",
+                                         "profile": profile, "timeout_kind": timeout_kind,
+                                         "returncode": returncode, "bytes": size,
+                                         "elapsed_seconds": round(time.monotonic() - started, 3)})
     try:
         result = subprocess.run(command, capture_output=True, text=True, encoding="utf-8",
-                                timeout=90, check=False, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        raise DeliveryError("Drive helper unavailable or timed out; preserve local backup") from exc
+                                errors="replace", timeout=wall, check=False,
+                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except subprocess.TimeoutExpired:
+        raise failed("PROCESS_TIMEOUT", timeout_kind="PROCESS") from None
+    except OSError:
+        raise failed("HELPER_UNAVAILABLE") from None
     if result.returncode:
-        # Helper stderr can include account/credential fields; never pass it to UI/logs.
-        raise DeliveryError("Drive operation failed; preserve local backup and previous ACK")
+        # A text diagnostic cannot reliably distinguish connect/idle timeouts.
+        # Inspect only for classification; never attach stderr or the command.
+        network_timeout = any(word in result.stderr.lower() for word in ("i/o timeout", "timed out", "timeout exceeded"))
+        raise failed("NETWORK_TIMEOUT" if network_timeout else "HELPER_FAILED", result.returncode,
+                     "CONNECT_OR_IDLE" if network_timeout else None) from None
     return result.stdout
+
+
+def exact_object(config, name, *, runner=_run):
+    """List an exact root child, detecting duplicate Drive names. No stat fallback.
+
+    Empty success means absent; a failed list means UNKNOWN and must stop writes.
+    """
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+", name) or name in (".", ".."):
+        raise DeliveryError("Plain immutable object filename required")
+    try:
+        items = json.loads(runner(config, ["lsjson", config["remote_name"] + ":", "--max-depth", "1",
+                                           "--hash", "--include", "/" + name]))
+    except (ValueError, TypeError):
+        raise DeliveryError("Invalid provider listing; remote state UNKNOWN") from None
+    if (not isinstance(items, list) or any(not isinstance(item, dict) or item.get("Name") != name
+                                         or item.get("Path") != name for item in items)):
+        raise DeliveryError("Unexpected provider listing; remote state UNKNOWN")
+    if len(items) > 1:
+        raise DeliveryError("Ambiguous duplicate provider objects; preserve all evidence")
+    return items[0] if items else None
+
+
+def verify_object(metadata, *, size, checksum, expected_id=None):
+    if (not isinstance(metadata, dict) or metadata.get("IsDir") is not False
+            or type(metadata.get("Size")) is not int or metadata["Size"] != size
+            or not isinstance(metadata.get("Hashes"), dict) or metadata["Hashes"].get("md5") != checksum
+            or not isinstance(metadata.get("ID"), str) or not metadata["ID"]
+            or (expected_id is not None and metadata["ID"] != expected_id)):
+        raise DeliveryError("Provider ID/size/MD5 read-back mismatch; preserve existing objects")
+    return {"id": metadata["ID"], "size": size, "md5": checksum}
 
 
 def upload(manifest_path, config, *, runner=_run):
@@ -188,9 +268,10 @@ def main(argv=None):
                       "network_executed": False, "cloud_verified": False}
         print(json.dumps(result, ensure_ascii=False, indent=2))
         return 0
-    except (DeliveryError, OSError, ValueError, KeyError, TypeError, RuntimeError, configparser.Error):
+    except (DeliveryError, OSError, ValueError, KeyError, TypeError, RuntimeError, configparser.Error) as exc:
         # Malformed INI diagnostics may contain the offending token line.
-        print(json.dumps({"ok": False, "error": "Drive operation failed; preserve local assets and previous ACK"}))
+        print(json.dumps({"ok": False, "error": "Drive operation failed; preserve local assets and previous ACK",
+                          "diagnostic": exc.diagnostic if isinstance(exc, DeliveryError) else None}))
         return 1
 
 

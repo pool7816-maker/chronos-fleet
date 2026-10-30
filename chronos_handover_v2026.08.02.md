@@ -1,5 +1,13 @@
 # 크로노스 — 새 창용 전체 시스템 인수인계
 
+### 2026-10-30 첫 개발 묶음 — 운영 적용과 구분
+
+W01 복귀 trigger/점검·갱신과 W02 대용량 profile/불명 원격 대조를 구현했다.
+상세 docs/PLATFORM_RESUME_AND_LARGE_TRANSFER_20261030.md, 조사는 docs/LEGACY_DEPENDENCY_INVENTORY_20261030.md.
+예약·전원·DB/수집·실자료 전송·삭제·원격 배포는 미실행이다. 기존 운영은 아래 10/28 인계를 따른다.
+실제 resume·전체 복구·지표 자동화/폼 종료와 다른 잔여는 docs/TODO_NEXT.md의 통합 설계를 따른다.
+검증·커밋·동기화는 실제 Git/receipt로 재확인하며 이 문장만으로 운영 반영을 주장하지 않는다.
+
 ### 최신 운영·새 개발 채팅 인계 (2026-10-28)
 
 상세 정본 docs/PLATFORM_HANDOVER_20261028.md, 새 채팅 시작문 docs/START_NEW_CHAT.md를 먼저 따른다.

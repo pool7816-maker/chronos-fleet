@@ -43,6 +43,7 @@ def test_storage_plan_creates_no_directory_and_rejects_checkout_target(tmp_path)
 def test_frozen_collection_is_rejected_before_runtime_or_registration(tmp_path):
     script=tmp_path/'setup_server_unattended.ps1'
     shutil.copyfile(ROOT/script.name,script)
+    shutil.copyfile(ROOT/'unattended_task_contract.ps1',tmp_path/'unattended_task_contract.ps1')
     settings={'schema_version':3,'database_role':'PRODUCTION','host_role':'PRIMARY','writer_host':socket.gethostname(),
               'write_policy':'FROZEN','db_path':str(tmp_path/'absent.db')}
     (tmp_path/'chronos.local.json').write_text(json.dumps(settings),encoding='utf-8')
@@ -53,7 +54,7 @@ def test_frozen_collection_is_rejected_before_runtime_or_registration(tmp_path):
 
 def test_startup_monitor_powershell_parses_without_actions():
     names=['run_server_pilot.ps1','run_unattended.ps1','setup_server_unattended.ps1','inspect_server_environment.ps1',
-           'run_server_notifications.ps1','setup_server_notifications.ps1']
+           'run_server_notifications.ps1','setup_server_notifications.ps1','unattended_task_contract.ps1']
     paths=','.join("'"+str(ROOT/name).replace("'","''")+"'" for name in names)
     code="$ErrorActionPreference='Stop'; foreach($path in @("+paths+")) { $tokens=$null; $errors=$null; [System.Management.Automation.Language.Parser]::ParseFile($path,[ref]$tokens,[ref]$errors) | Out-Null; if($errors.Count){throw 'PowerShell parse failed'} }; 'PARSED'"
     result=subprocess.run(['powershell.exe','-NoProfile','-NonInteractive','-Command',code],capture_output=True,text=True,timeout=20,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))

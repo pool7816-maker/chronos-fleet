@@ -218,44 +218,85 @@ def restore(envelope_path, identity_file, tool, target, *, expected_envelope_sha
     return {**proof, 'decrypted_verified': True}
 
 
-def deliver(envelope_path, config, *, expected_envelope_sha256, runner=None):
+def deliver(envelope_path, config, *, expected_envelope_sha256, runner=None, profile='periodic'):
     """Upload exactly ciphertext+minimal envelope; never key/plaintext assets."""
-    from drive_backup import _run as drive_run, md5
-    runner = runner or drive_run
+    from drive_backup import runner_for, md5, exact_object, verify_object
+    selected = runner_for(profile)  # Validate even with an injected fixture runner.
+    runner = runner or selected
+    small_runner = runner if runner is not selected else runner_for('periodic')
     value, cipher = inspect_envelope(envelope_path, expected_envelope_sha256)
     envelope_path = kit.absolute(envelope_path)
     objects = []
     remote_envelope = value['cipher_file']+'.json'
-    for local, remote_name in ((cipher, cipher.name), (envelope_path, remote_envelope)):
+    assets = ((cipher, cipher.name, value['cipher_sha256']),
+              (envelope_path, remote_envelope, expected_envelope_sha256))
+    before = []
+    # Review BOTH objects before any upload: never hide an old envelope conflict
+    # by uploading the ciphertext first. Failure to list is not absence.
+    for local, remote_name, expected_sha in assets:
+        checksum, size = md5(local), local.stat().st_size
+        metadata = exact_object(config, remote_name, runner=runner)
+        if metadata is not None:
+            verify_object(metadata, size=size, checksum=checksum)
+        before.append((local, remote_name, expected_sha, checksum, size, metadata))
+    for local, remote_name, expected_sha, checksum, size, metadata in before:
+        if sha256(local) != expected_sha:
+            raise ValueError('Reviewed encrypted bundle changed before delivery')
         remote = config['remote_name']+':'+remote_name
-        runner(config, ['copyto', str(local), remote, '--immutable', '--checksum'])
-        metadata = json.loads(runner(config, ['lsjson', remote, '--stat', '--hash']))
-        if (metadata.get('IsDir') is not False or not metadata.get('ID') or metadata.get('Size') != local.stat().st_size
-                or metadata.get('Hashes', {}).get('md5') != md5(local)):
-            raise ValueError('Encrypted provider read-back mismatch')
-        objects.append({'name': remote_name, 'id': metadata['ID'], 'size': metadata['Size'], 'md5': md5(local)})
+        if metadata is None:
+            (runner if local == cipher else small_runner)(config, ['copyto', str(local), remote, '--immutable', '--checksum'])
+        readback = exact_object(config, remote_name, runner=runner)
+        verified = verify_object(readback, size=size, checksum=checksum,
+                                 expected_id=metadata['ID'] if metadata else None)
+        objects.append({'name': remote_name, **verified, 'reused': metadata is not None})
+    inspect_envelope(envelope_path, expected_envelope_sha256)
+    for item in objects:
+        verify_object(exact_object(config, item['name'], runner=runner), size=item['size'],
+                      checksum=item['md5'], expected_id=item['id'])
     inspect_envelope(envelope_path, expected_envelope_sha256)
     return {'contract': CONTRACT+'.delivery', 'envelope_sha256': expected_envelope_sha256,
             'root_folder_id': config['root_folder_id'], 'provider_objects': objects, 'ciphertext_only': True,
-            'retention': 'KEEP_ALL', 'activated': False, 'full_restore_certified': False}
+            'transfer_profile': profile, 'retention': 'KEEP_ALL', 'activated': False, 'full_restore_certified': False}
 
 
-def retrieve(remote_name, config, target, *, expected_envelope_sha256, acl_check=kit._default_acl, runner=None):
-    from drive_backup import _run as drive_run, md5
-    runner = runner or drive_run
+def retrieve(remote_name, config, target, *, expected_envelope_sha256, acl_check=kit._default_acl,
+             runner=None, profile='periodic'):
+    from drive_backup import runner_for, md5, exact_object, verify_object
+    selected = runner_for(profile)
+    runner = runner or selected
+    small_runner = runner if runner is not selected else runner_for('periodic')
     if not re.fullmatch(r'chronos_private_[0-9a-f]{32}\.zip\.age\.json', remote_name):
         raise ValueError('Exact encrypted envelope filename required')
+    if not isinstance(expected_envelope_sha256, str) or not re.fullmatch('[0-9a-f]{64}', expected_envelope_sha256):
+        raise ValueError('Independent envelope SHA required')
     target = kit._new_target(target, [], acl_check)
+    objects = []
     for remote_file, local in ((remote_name, target/'vault.json'), (remote_name[:-5], target/remote_name[:-5])):
+        metadata = exact_object(config, remote_file, runner=runner)
+        if (not isinstance(metadata, dict) or type(metadata.get('Size')) is not int
+                or not 0 < metadata['Size'] <= (2*1024**2 if local.name == 'vault.json' else MAX_BYTES+1024**3)):
+            raise ValueError('Missing or invalid encrypted provider object')
+        checksum = metadata.get('Hashes', {}).get('md5') if isinstance(metadata.get('Hashes'), dict) else None
+        if not isinstance(checksum, str) or not re.fullmatch('[0-9a-f]{32}', checksum):
+            raise ValueError('Provider MD5 required')
+        verify_object(metadata, size=metadata['Size'], checksum=checksum)
         remote = config['remote_name']+':'+remote_file
-        runner(config, ['copyto', remote, str(local), '--immutable', '--checksum'])
-        metadata = json.loads(runner(config, ['lsjson', remote, '--stat', '--hash']))
-        if (metadata.get('IsDir') is not False or not metadata.get('ID') or metadata.get('Size') != local.stat().st_size
-                or metadata.get('Hashes', {}).get('md5') != md5(local)):
-            raise ValueError('Encrypted download read-back mismatch')
+        (small_runner if local.name == 'vault.json' else runner)(config, ['copyto', remote, str(local), '--immutable', '--checksum'])
+        verify_object(exact_object(config, remote_file, runner=runner), size=local.stat().st_size,
+                      checksum=md5(local), expected_id=metadata['ID'])
+        if local.stat().st_size != metadata['Size'] or md5(local) != checksum:
+            raise ValueError('Provider object changed during download')
+        objects.append((remote_file, metadata))
+        if local.name == 'vault.json' and sha256(local) != expected_envelope_sha256:
+            raise ValueError('Independent downloaded envelope SHA mismatch')
     value, _ = inspect_envelope(target/'vault.json', expected_envelope_sha256)
     if value['cipher_file'] != remote_name[:-5]: raise ValueError('Downloaded envelope filename mismatch')
-    return {'download_verified': True, 'envelope_sha256': expected_envelope_sha256, 'activated': False}
+    for name, item in objects:
+        verify_object(exact_object(config, name, runner=runner), size=item['Size'],
+                      checksum=item['Hashes']['md5'], expected_id=item['ID'])
+    inspect_envelope(target/'vault.json', expected_envelope_sha256)
+    return {'download_verified': True, 'envelope_sha256': expected_envelope_sha256,
+            'transfer_profile': profile, 'activated': False, 'full_restore_certified': False}
 
 
 def main(argv=None):
@@ -271,6 +312,7 @@ def main(argv=None):
     parser.add_argument('--target', type=Path)
     parser.add_argument('--expected-sha256', required=True)
     parser.add_argument('--expected-plan-sha256')
+    parser.add_argument('--transfer-profile', choices=('periodic', 'recovery_large'), default='periodic')
     parser.add_argument('--apply', action='store_true')
     args = parser.parse_args(argv)
     try:
@@ -287,12 +329,15 @@ def main(argv=None):
         else:
             from drive_backup import load
             config = load(args.drive_config)
-            result = (deliver(args.envelope,config,expected_envelope_sha256=args.expected_sha256)
+            result = (deliver(args.envelope,config,expected_envelope_sha256=args.expected_sha256,profile=args.transfer_profile)
                       if args.operation == 'upload' else
-                      retrieve(args.remote_name,config,args.target,expected_envelope_sha256=args.expected_sha256))
+                      retrieve(args.remote_name,config,args.target,expected_envelope_sha256=args.expected_sha256,profile=args.transfer_profile))
         print(json.dumps(result,ensure_ascii=False)); return 0
-    except Exception:
-        print(json.dumps({'ok':False,'reason':'ENCRYPTED_RECOVERY_FAILED','activated':False})); return 1
+    except Exception as exc:
+        from drive_backup import DeliveryError
+        diagnostic = exc.diagnostic if isinstance(exc, DeliveryError) else None
+        print(json.dumps({'ok':False,'reason':'ENCRYPTED_RECOVERY_FAILED','activated':False,
+                          'diagnostic':diagnostic})); return 1
 
 
 if __name__ == '__main__':

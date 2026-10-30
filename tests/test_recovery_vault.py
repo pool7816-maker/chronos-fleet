@@ -76,15 +76,11 @@ def test_review_change_and_private_key_instead_of_recipient_rejected(sealed,tmp_
 def test_delivery_uploads_only_cipher_and_minimal_envelope_then_reads_provider(sealed):
     _,target,proof,recipient,tool=sealed
     config={'remote_name':'private','root_folder_id':'abcdefghijk'}
-    uploaded={};calls=[]
-    def runner(config,args):
-        calls.append(args[0])
-        if args[0]=='copyto':uploaded[args[2]]=Path(args[1]).read_bytes();return ''
-        data=uploaded[args[1]]
-        import hashlib
-        return json.dumps({'IsDir':False,'ID':'object-'+str(len(calls)),'Size':len(data),'Hashes':{'md5':hashlib.md5(data).hexdigest()}})
+    runner,uploaded,calls=provider()
     result=vault.deliver(target/'vault.json',config,expected_envelope_sha256=proof['envelope_sha256'],runner=runner)
-    assert result['ciphertext_only'] and len(uploaded)==2 and calls==['copyto','lsjson','copyto','lsjson']
+    assert result['ciphertext_only'] and len(uploaded)==2
+    assert [args[0] for args in calls].count('copyto')==2
+    assert all(not item['reused'] for item in result['provider_objects'])
     assert result['retention']=='KEEP_ALL'
 
 
@@ -93,3 +89,129 @@ def test_changed_helper_and_non_public_recipient_are_refused(tmp_path):
             'keygen_exe':str(tmp_path/'keygen'),'keygen_sha256':'0'*64}
     path=tmp_path/'tool.json';path.write_text(json.dumps(config))
     with pytest.raises(ValueError):vault.load_tool(path)
+
+
+def provider():
+    """Stable IDs, exact-name listing and immutable transfers, including duplicates."""
+    import hashlib
+    uploaded={};calls=[]
+    def runner(config,args):
+        calls.append(args)
+        if args[0]=='copyto':
+            if args[1].startswith(config['remote_name']+':'):
+                Path(args[2]).write_bytes(uploaded[args[1].split(':',1)[1]])
+            else:
+                name=args[2].split(':',1)[1]
+                assert name not in uploaded, 'Must reconcile, never overwrite'
+                uploaded[name]=Path(args[1]).read_bytes()
+            return ''
+        assert args[0]=='lsjson' and '--include' in args and '--stat' not in args
+        name=args[args.index('--include')+1][1:]
+        if name not in uploaded:return '[]'
+        data=uploaded[name]
+        return json.dumps([{'Name':name,'Path':name,'IsDir':False,'ID':'object-'+name,
+                            'Size':len(data),'Hashes':{'md5':hashlib.md5(data).hexdigest()}}])
+    return runner,uploaded,calls
+
+
+def test_reentry_after_unknown_upload_reuses_exact_ciphertext(sealed):
+    from drive_backup import DeliveryError
+    _,target,proof,_,_=sealed
+    runner,uploaded,calls=provider()
+    config={'remote_name':'private','root_folder_id':'abcdefghijk'}
+    def interrupted(config,args):
+        result=runner(config,args)
+        if args[0]=='copyto':raise DeliveryError('lost response')
+        return result
+    with pytest.raises(DeliveryError):
+        vault.deliver(target/'vault.json',config,expected_envelope_sha256=proof['envelope_sha256'],runner=interrupted)
+    assert len(uploaded)==1 and sum(args[0]=='copyto' for args in calls)==1
+    result=vault.deliver(target/'vault.json',config,expected_envelope_sha256=proof['envelope_sha256'],runner=runner)
+    assert [item['reused'] for item in result['provider_objects']]==[True,False]
+    assert sum(args[0]=='copyto' for args in calls)==2
+    again=vault.deliver(target/'vault.json',config,expected_envelope_sha256=proof['envelope_sha256'],runner=runner)
+    assert all(item['reused'] for item in again['provider_objects'])
+    assert sum(args[0]=='copyto' for args in calls)==2
+
+
+@pytest.mark.parametrize('failure',['partial','duplicate','unknown','envelope_conflict'])
+def test_preexisting_conflict_or_unknown_never_uploads(sealed,failure):
+    from drive_backup import DeliveryError
+    _,target,proof,_,_=sealed
+    runner,uploaded,calls=provider()
+    name=json.loads((target/'vault.json').read_text())['cipher_file']
+    if failure=='envelope_conflict':uploaded[name+'.json']=b'old conflicting envelope'
+    else:uploaded[name]=b'partial upload'
+    def broken(config,args):
+        if failure=='unknown':raise DeliveryError('list failed')
+        result=runner(config,args)
+        if failure=='duplicate' and name in args[-1]:
+            items=json.loads(result);return json.dumps(items+items)
+        return result
+    with pytest.raises(DeliveryError):
+        vault.deliver(target/'vault.json',{'remote_name':'private'},expected_envelope_sha256=proof['envelope_sha256'],runner=broken)
+    assert not any(args[0]=='copyto' for args in calls)
+
+
+@pytest.mark.parametrize('change',['local','envelope','id','hash'])
+def test_changes_during_upload_cannot_certify_delivery(sealed,change):
+    from drive_backup import DeliveryError
+    _,target,proof,_,_=sealed
+    runner,uploaded,calls=provider()
+    def changed(config,args):
+        result=runner(config,args)
+        if args[0]=='copyto' and change in ('local','envelope'):
+            path=Path(args[1]) if change=='local' else target/'vault.json'
+            path.write_bytes(path.read_bytes()+b'changed')
+        if args[0]=='lsjson' and len(uploaded)==2 and change in ('id','hash'):
+            items=json.loads(result)
+            if items:
+                if change=='id':items[0]['ID']+='changed'
+                else:items[0]['Hashes']['md5']='0'*32
+            return json.dumps(items)
+        return result
+    with pytest.raises((ValueError,DeliveryError)):
+        vault.deliver(target/'vault.json',{'remote_name':'private'},expected_envelope_sha256=proof['envelope_sha256'],runner=changed)
+
+
+def test_large_delivery_download_roundtrip_preserves_independent_sha(sealed,tmp_path):
+    _,target,proof,_,_=sealed
+    runner,uploaded,calls=provider()
+    config={'remote_name':'private','root_folder_id':'abcdefghijk'}
+    delivery=vault.deliver(target/'vault.json',config,expected_envelope_sha256=proof['envelope_sha256'],runner=runner,profile='recovery_large')
+    name=delivery['provider_objects'][1]['name']
+    result=vault.retrieve(name,config,tmp_path/'download',expected_envelope_sha256=proof['envelope_sha256'],
+                          runner=runner,acl_check=lambda _:None,profile='recovery_large')
+    assert result['download_verified'] and not result['full_restore_certified'] and not result['activated']
+    assert sha256(tmp_path/'download/vault.json')==proof['envelope_sha256']
+    uploaded[name]+=b'wrong independent SHA'
+    before=len(calls)
+    with pytest.raises(ValueError,match='envelope SHA'):
+        vault.retrieve(name,config,tmp_path/'wrong',expected_envelope_sha256=proof['envelope_sha256'],
+                       runner=runner,acl_check=lambda _:None)
+    assert sum(args[0]=='copyto' for args in calls[before:])==1
+
+
+def test_large_budget_only_used_for_cipher_copy(sealed,tmp_path,monkeypatch):
+    import drive_backup
+    _,target,proof,_,_=sealed
+    runner,uploaded,calls=provider();profiles=[]
+    def profiled(config,args,*,profile='periodic'):
+        profiles.append((args,profile));return runner(config,args)
+    monkeypatch.setattr(drive_backup,'_run',profiled)
+    config={'remote_name':'private','root_folder_id':'abcdefghijk'}
+    delivery=vault.deliver(target/'vault.json',config,expected_envelope_sha256=proof['envelope_sha256'],profile='recovery_large')
+    vault.retrieve(delivery['provider_objects'][1]['name'],config,tmp_path/'download',
+                   expected_envelope_sha256=proof['envelope_sha256'],acl_check=lambda _:None,profile='recovery_large')
+    copies=[(args,profile) for args,profile in profiles if args[0]=='copyto']
+    assert [profile for args,profile in copies]==['recovery_large','periodic','periodic','recovery_large']
+
+
+@pytest.mark.parametrize('profile',['unbounded',None,600])
+def test_unknown_profiles_rejected_before_remote_or_target_creation(tmp_path,profile):
+    from drive_backup import DeliveryError
+    def forbidden(*_):raise AssertionError('network forbidden')
+    with pytest.raises(DeliveryError,match='profile'):
+        vault.retrieve('unused',{},tmp_path/'absent',expected_envelope_sha256='a'*64,
+                       runner=forbidden,acl_check=lambda _:None,profile=profile)
+    assert not (tmp_path/'absent').exists()
