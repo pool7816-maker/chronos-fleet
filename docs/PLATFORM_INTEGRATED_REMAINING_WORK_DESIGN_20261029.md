@@ -216,6 +216,8 @@ Google native 문서의 metadata/shortcut을 내용 백업으로 세지 않고 �
 
 2026-10-30 첫 coverage 구현/실제 RO 재고는 [별도 기록](ACCOUNT_PERFORMANCE_COVERAGE_20261030.md)을 따른다.
 세 화면/상담의 공통 근거 점검은 구현했으며 전체 계좌 엔진·동일 흐름 QQQ·운영 반영은 후속이다.
+같은 날 후속 [현금 검토/순수 USD 재생](USD_ACCOUNT_REPLAY_20261030.md)을 구현했다.
+명시 입력의 비용·미결제·일말 흐름 계산과 실제 원장/원본 정상화·QQQ/운영 연결은 구분한다.
 
 ### 10.1 현재 계산과 신규 범위
 

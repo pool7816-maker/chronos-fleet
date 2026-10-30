@@ -11,7 +11,6 @@
 #        python -X utf8 link_legacy_cash.py --apply    # 실제 적용
 # ══════════════════════════════════════════════════════════════════════
 
-import re
 import sys
 import uuid
 
@@ -19,9 +18,7 @@ from database import get_connection
 from schema_migrations import require_schema_compatible
 
 
-_AUTO_RE = re.compile(r"\[자동현금동기화\]")
-_INTERNAL_RE = re.compile(r"\[자동현금동기화\]|\[REBAL\]|\[REPLACE\]")
-_DEPOSIT_RE = re.compile(r"\[현금\]")
+from legacy_cash_rules import AUTO_RE as _AUTO_RE, INTERNAL_RE as _INTERNAL_RE, DEPOSIT_RE as _DEPOSIT_RE
 
 
 def _classify(con):

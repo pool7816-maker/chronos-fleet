@@ -18,7 +18,7 @@
 | 옛 dashboard/comparison 페이지 | 메뉴 제외. comparison은 integration/future-event/trade-panel/UI-write 감사 대상 | 격리 보존·조건부 정리 후보. 시험 의도 이전·private capsule/역사 복원 확인 필요 |
 | `pages/06_backtest.py` | 메뉴 제외. backtest/current-authority/dynamic-policy/nav 시험 | 자본/현금/체결/cycle 검증 전 재노출 금지. W09 이후에도 삭제 영향 별도 검토 |
 | `legacy_v5` 참조 | config/policy_adapter 설명·옛 비교/백테스트·수집 누출 방지 주석 | 역사 replay·회귀 비교 보존. 문자열 일괄 삭제·현재 fallback 재연결 금지 |
-| `link_legacy_cash.py` | 독립 dry/apply CLI·trade_grouping 함수 시험·maintenance 시험 | 거래 그룹 복원/정비 필요성 감사 전 유지·실행 금지 |
+| `link_legacy_cash.py` / `legacy_cash_rules.py` | 독립 dry/apply CLI·trade_grouping/maintenance 시험·새 account_ledger_review의 공통 regex | 실제 적용 없이 규칙만 공통 사용. 거래 그룹 복원/정비 필요성 감사 전 유지·실행 금지 |
 | `cleanup_orphan_keywords.py` | CLI·phase28/maintenance 시험 | 미래 자동 키와 중첩 가능. 새 원본 경로 충돌 조사 전 유지·자동 실행 금지 |
 | `reconcile_local_fallback.py` | 독립 대조 CLI·db_resolution 시험 | 비교/복구 지원 필요성 확인 전 유지. retired DB 재연결 허가 아님 |
 | annex runtime registry/generation runtime·archived runners | import closure·manifest 파일 집합 검증 | source-at-capture/frozen 코드·SHA 보존. 옛 bundle/pin/hash 불변 |

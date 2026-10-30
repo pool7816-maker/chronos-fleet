@@ -1,0 +1,41 @@
+{
+  "contract": "chronos.usd_account_replay.v1",
+  "currency": "USD",
+  "price_basis": "UNADJUSTED_CLOSE_WITH_EXPLICIT_ACTIONS",
+  "flow_timing": "END_OF_DAY_AFTER_INTERNAL_EVENTS",
+  "initial": {
+    "date": "2026-09-30",
+    "cash_usd": 2000,
+    "positions": {"QQQ": 10},
+    "prices": {"QQQ": 100},
+    "pending": [],
+    "source_sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "sessions": [
+    {
+      "date": "2026-10-01",
+      "prices": {"QQQ": 101},
+      "price_source_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "events": [
+        {"id": "synthetic-sale", "kind": "SELL", "ticker": "QQQ", "quantity": 2, "price_usd": 101, "fee_usd": 1, "settlement_date": "2026-10-02", "source_sha256": "0000000000000000000000000000000000000000000000000000000000000000"},
+        {"id": "synthetic-deposit", "kind": "DEPOSIT", "amount_usd": 500, "source_sha256": "0000000000000000000000000000000000000000000000000000000000000000"}
+      ]
+    },
+    {
+      "date": "2026-10-02",
+      "prices": {"QQQ": 102},
+      "price_source_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "events": [
+        {"id": "synthetic-dividend", "kind": "DIVIDEND", "ticker": "QQQ", "gross_usd": 8, "withholding_usd": 1.2, "pay_date": "2026-10-05", "source_sha256": "0000000000000000000000000000000000000000000000000000000000000000"}
+      ]
+    },
+    {
+      "date": "2026-10-05",
+      "prices": {"QQQ": 51},
+      "price_source_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "events": [
+        {"id": "synthetic-split", "kind": "SPLIT", "ticker": "QQQ", "ratio": 2, "source_sha256": "0000000000000000000000000000000000000000000000000000000000000000"}
+      ]
+    }
+  ]
+}
