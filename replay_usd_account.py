@@ -22,6 +22,7 @@ def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("input")
     p.add_argument("--write-report")
+    p.add_argument("--compare-qqq", action="store_true")
     args = p.parse_args(argv)
     try:
         path = Path(args.input).resolve(strict=True)
@@ -30,7 +31,12 @@ def main(argv=None):
             raise ResearchError("USD_CLI_INPUT_SIZE")
         with path.open("rb") as stream:
             raw = stream.read(4_000_001)
-        result = replay(read_json(raw))
+        spec = read_json(raw)
+        if args.compare_qqq:
+            from analyzers.usd_account_comparison import compare
+            result = compare(spec)
+        else:
+            result = replay(spec)
         if args.write_report:
             write_private_report(args.write_report, result)
         print(json.dumps({"status": result["payload"]["state"], "result_sha256": result["sha256"],

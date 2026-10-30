@@ -2,6 +2,7 @@ from copy import deepcopy
 import sqlite3
 import pytest
 from analyzers import account_ledger_review as review
+from legacy_cash_rules import RECONSTRUCTED_BUY_MEMO
 
 
 def row(rid, ticker="CASH", action="SELL", memo="[REBAL]", group=None, leg=None):
@@ -24,6 +25,15 @@ def test_same_direction_funding_hint_does_not_make_unknown_cash_an_external_flow
     p = result["proposals"][0]
     assert p["hint"] == "UNKNOWN" and p["same_direction_asset_count"] == 1
     assert p["pair_state"] == "NO_PAIR_EVIDENCE" and not result["normalization_authorized"]
+
+
+def test_reconstructed_funding_declaration_is_not_external_deposit_evidence():
+    result = review.review([row(1, action="BUY", memo=RECONSTRUCTED_BUY_MEMO),
+                            row(2, action="BUY", memo=RECONSTRUCTED_BUY_MEMO, leg="EXTERNAL_CASH")], "2026-10-02")
+    assert result["proposals"][0]["hint"] == "DERIVED_BUY_FUNDING_MARKER"
+    assert result["reconstructed_cash_marker_rows"] == 2
+    assert result["reconstructed_marker_on_explicit_external_rows"] == 1
+    assert not result["normalization_authorized"]
 
 
 @pytest.mark.parametrize("memo,hint", [("[현금] 입금", "EXTERNAL_MARKER"),

@@ -5,7 +5,7 @@ import hashlib
 import json
 import math
 
-from legacy_cash_rules import AUTO_RE, INTERNAL_RE, DEPOSIT_RE
+from legacy_cash_rules import AUTO_RE, INTERNAL_RE, DEPOSIT_RE, RECONSTRUCTED_BUY_MEMO
 from record_taxonomy import TRADE_LEG_LABELS
 
 CONTRACT = "chronos.account_ledger_review.v1"
@@ -13,6 +13,7 @@ MAX_ROWS = 50_000
 MAX_BYTES = 8_000_000
 COLUMNS = ("rowid", "date", "ticker", "action", "quantity", "price", "amount_krw", "trade_group_id", "leg_type", "memo")
 HINTS = {"INTERNAL_AUTO_MARKER": "자동 현금 표식", "INTERNAL_MARKER": "내부 이동 표식",
+         "DERIVED_BUY_FUNDING_MARKER": "매수분 역산 기록 표식",
          "EXTERNAL_MARKER": "외부 입출금 표식", "CONFLICTING_MARKERS": "서로 충돌하는 표식",
          "UNKNOWN": "분류 근거 미확인"}
 
@@ -34,6 +35,8 @@ def _positive(value):
 
 
 def memo_hint(memo):
+    if memo == RECONSTRUCTED_BUY_MEMO:
+        return "DERIVED_BUY_FUNDING_MARKER"
     internal, external = bool(INTERNAL_RE.search(memo)), bool(DEPOSIT_RE.search(memo))
     if internal and external:
         return "CONFLICTING_MARKERS"
@@ -125,15 +128,19 @@ def review(rows, end):
             "hint_counts": dict(sorted(Counter(p["hint"] for p in proposals).items())),
             "pair_counts": dict(sorted(Counter(p["pair_state"] for p in proposals).items())),
             "empty_legacy_cash_memos": sum(not (r["memo"] or "").strip() for r in cash),
+            "reconstructed_cash_marker_rows": sum(r["ticker"] == "CASH" and r["memo"] == RECONSTRUCTED_BUY_MEMO for r in items),
+            "reconstructed_marker_on_explicit_external_rows": sum(r["ticker"] == "CASH" and r["memo"] == RECONSTRUCTED_BUY_MEMO and r["leg_type"] in ("EXTERNAL_CASH", "RECONCILIATION_EXTERNAL") for r in items),
             "economic_match_summary": {"same_direction_only": sum(p["same_direction_asset_count"] > 0 and not p["opposite_direction_asset_count"] for p in proposals),
                                        "opposite_direction_only": sum(p["opposite_direction_asset_count"] > 0 and not p["same_direction_asset_count"] for p in proposals),
                                        "both_directions": sum(p["same_direction_asset_count"] > 0 and p["opposite_direction_asset_count"] > 0 for p in proposals),
                                        "neither_direction": sum(not p["same_direction_asset_count"] and not p["opposite_direction_asset_count"] for p in proposals)},
             "unrecognized_explicit_leg_rows": sum(r["leg_type"] not in (None, "") and r["leg_type"] not in TRADE_LEG_LABELS for r in items),
             "invalid_row_ids": invalid, "proposals": proposals,
-            "source_rules": {"auto": AUTO_RE.pattern, "internal": INTERNAL_RE.pattern, "external": DEPOSIT_RE.pattern},
+            "source_rules": {"auto": AUTO_RE.pattern, "internal": INTERNAL_RE.pattern, "external": DEPOSIT_RE.pattern,
+                             "derived_buy_funding_exact_memo": RECONSTRUCTED_BUY_MEMO},
             "db_writes": False, "normalization_authorized": False, "account_return_certified": False,
             "limitations": ["메모 표식은 원문 근거 검토 후보이며 실제 입출금·내부 정산을 확정하지 않습니다.",
+                            "매수분 역산 기록 표식은 실제 외부 입금 증빙이 아닙니다. 생성 코드·실행 이력·원래 입금일도 별도 확인 전입니다.",
                             "같은 날짜·원화 금액·반대 방향의 유일 후보도 수수료·결제·생성 이력 대사 전입니다.",
                             "같은 방향/반대 방향의 금액 일치는 메모와 독립된 대조 단서이며 입출금·내부 정산 역할을 확정하지 않습니다.",
                             "기존 그룹과 명시 leg를 수정하지 않으며 초기 잔고나 누락 사건을 합성하지 않습니다."]}

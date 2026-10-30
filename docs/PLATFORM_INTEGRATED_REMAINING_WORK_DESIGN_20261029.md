@@ -218,6 +218,8 @@ Google native 문서의 metadata/shortcut을 내용 백업으로 세지 않고 �
 세 화면/상담의 공통 근거 점검은 구현했으며 전체 계좌 엔진·동일 흐름 QQQ·운영 반영은 후속이다.
 같은 날 후속 [현금 검토/순수 USD 재생](USD_ACCOUNT_REPLAY_20261030.md)을 구현했다.
 명시 입력의 비용·미결제·일말 흐름 계산과 실제 원장/원본 정상화·QQQ/운영 연결은 구분한다.
+이어 [자본 출처·QQQ 선언 원장 대조](FUNDING_ORIGIN_AND_QQQ_COMPARISON_20261030.md)를 추가했다.
+역산 현금 표식·Git literal 일치와 실제 입금/초기 자본 인증을 구분하며 실제 연결은 BLOCKED다.
 
 ### 10.1 현재 계산과 신규 범위
 

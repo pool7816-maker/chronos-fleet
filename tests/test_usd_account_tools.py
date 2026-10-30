@@ -1,6 +1,7 @@
 import json
 from pathlib import Path
 import sqlite3
+import hashlib
 import pytest
 import database
 import inspect_account_ledger as inspect
@@ -8,6 +9,7 @@ import replay_usd_account as cli
 from research_observations import ResearchError
 from tests.test_usd_account_replay import spec
 from tests.test_account_ledger_review import row
+from tests.test_historical_trade_origin import source as import_source
 
 
 def test_offline_cli_safe_summary_new_report_and_no_overwrite(tmp_path, capsys):
@@ -40,6 +42,33 @@ def test_supplied_example_is_synthetic_and_capital_is_conserved():
     assert result["net_investment_pnl_usd"] == pytest.approx(23.8)
     assert result["external_flow_total_usd"] == 500 and result["rows"][-1]["positions"]["QQQ"] == 16
     assert result["ending_pending"] == [] and not result["source_authenticity_verified"]
+
+
+def test_paired_example_cli_keeps_comparison_and_certification_separate(tmp_path, capsys):
+    example = cli.ROOT/"examples/usd_account_pair_synthetic.json"
+    report = tmp_path/"paired-report.json"
+    assert cli.main([str(example), "--compare-qqq", "--write-report", str(report)]) == 0
+    summary = json.loads(capsys.readouterr().out)
+    assert summary["status"] == "CALCULATED_DECLARED_PAIRED_BOOKS"
+    result = json.loads(report.read_text(encoding="utf-8"))["payload"]
+    assert result["ending_nav_difference_usd"] == pytest.approx(-64.1)
+    assert not result["equal_cost_policy_certified"] and not result["benchmark_buy_hold_certified"]
+
+
+def test_inspector_reads_source_as_literals_and_never_runs_it(tmp_path):
+    path, source = tmp_path/"ledger.db", tmp_path/"import-noexecute.py"
+    with sqlite3.connect(path) as con:
+        con.execute("CREATE TABLE trades(date,ticker,action,quantity,price,amount_krw,trade_group_id,leg_type,memo)")
+        con.execute("INSERT INTO trades VALUES(?,?,?,?,?,?,?,?,?)", row(1)[1:])
+    raw = import_source(); source.write_bytes(raw)
+    original = path.read_bytes()
+    result = inspect.run(str(path), "2026-10-02", import_source=source,
+                         expected_import_sha256=hashlib.sha256(raw).hexdigest())
+    assert result["historical_origin"]["historical_rows"] == 1
+    assert not result["historical_origin"]["broker_original_verified"]
+    assert path.read_bytes() == original
+    with pytest.raises(ValueError, match="TOGETHER"):
+        inspect.run(str(path), "2026-10-02", import_source=source)
 
 
 def test_inspector_owns_ro_connection_and_retired_path_never_reaches_resolver(tmp_path, monkeypatch, capsys):
