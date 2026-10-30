@@ -214,6 +214,9 @@ Google native 문서의 metadata/shortcut을 내용 백업으로 세지 않고 �
 
 ## 10. W06 — 전체 계좌·종목 성과와 QQQ 비교
 
+2026-10-30 첫 coverage 구현/실제 RO 재고는 [별도 기록](ACCOUNT_PERFORMANCE_COVERAGE_20261030.md)을 따른다.
+세 화면/상담의 공통 근거 점검은 구현했으며 전체 계좌 엔진·동일 흐름 QQQ·운영 반영은 후속이다.
+
 ### 10.1 현재 계산과 신규 범위
 
 `analyzers/performance.calculate_trade_twr`는 미배치 현금·세금·수수료를 제외하는 투자자산 재생이다.

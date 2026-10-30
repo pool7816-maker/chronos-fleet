@@ -104,6 +104,7 @@ def test_performance_page_empty_custom_period_does_not_show_zero_return(monkeypa
     monkeypatch.setattr(budget, "rule_review_readiness", lambda *args, **kwargs: {"rules": []})
     app = AppTest.from_file(Path(__file__).resolve().parents[1] / "pages/05_performance.py").run()
     assert not app.exception
+    assert any("이번 근거 점검을 완료하지 못했습니다" in item.value for item in app.warning)
     app.get("button_group")[1].set_value("CUSTOM").run()
     app.date_input[0].set_value(date(2025, 1, 1)).run()
     app.date_input[1].set_value(date(2025, 12, 31)).run()

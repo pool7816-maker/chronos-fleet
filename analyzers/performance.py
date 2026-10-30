@@ -132,7 +132,7 @@ def load_fleet_returns(
     return daily.sort_index()
 
 
-def load_benchmark_returns(ticker: str) -> pd.Series:
+def load_benchmark_returns(ticker: str, *, con=None) -> pd.Series:
     """portfolio_etf 종가 → 벤치마크 일별 수익률 (decimal).
 
     Args:
@@ -141,7 +141,9 @@ def load_benchmark_returns(ticker: str) -> pd.Series:
     Returns:
         pd.Series (index=DatetimeIndex, name=ticker). 데이터 부족 시 빈 Series.
     """
-    con = get_connection()
+    own = con is None
+    if own:
+        con = get_connection()
     try:
         rows = con.execute(
             "SELECT date, price FROM portfolio_etf "
@@ -151,7 +153,8 @@ def load_benchmark_returns(ticker: str) -> pd.Series:
     except Exception:
         return pd.Series(dtype=float, name=ticker)
     finally:
-        con.close()
+        if own:
+            con.close()
 
     if len(rows) < 2:
         return pd.Series(dtype=float, name=ticker)

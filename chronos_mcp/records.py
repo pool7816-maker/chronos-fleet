@@ -58,6 +58,7 @@ def _bounded_report_input(con, table, columns):
 
 def _performance_record(con, filters):
     from analyzers.performance import load_fleet_returns, cumulative
+    from analyzers.account_performance_coverage import read_coverage
     _bounded_report_input(con, "portfolio_daily_state", "date,weight_pct,daily_ret_pct")
     inputs = [list(row) for row in con.execute(
         "SELECT date,weight_pct,daily_ret_pct FROM portfolio_daily_state ORDER BY date,rowid")]
@@ -75,11 +76,12 @@ def _performance_record(con, filters):
                "limitations": ["WEIGHT_NORMALIZED", "ZERO_RETURN_DAYS_REMOVED_BY_EXISTING_ENGINE",
                                "MISSING_COMPONENTS_NOT_FULLY_CERTIFIED", "NOT_BROKER_ACCOUNT_RETURN",
                                "LONG_TERM_ADJUSTED_PRICES_NOT_LOADED", "NO_NETWORK_REQUEST"]}
+    payload["account_coverage"] = read_coverage(con, filters["date_from"], filters["date_to"])
     content = _json(payload)
     meta = {"record_id": "snapshot_performance", "kind": "SNAPSHOT_PERFORMANCE",
-            "title": "저장 스냅샷 성과", "source_table": "portfolio_daily_state", "status": payload["state"],
+            "title": "저장 스냅샷 성과", "source_table": "portfolio_daily_state+trades+position_checkpoint+portfolio_etf", "status": payload["state"],
             "authority": "INTERNAL_SNAPSHOT_PERFORMANCE_NOT_ACCOUNT_RETURN_OR_ORDER_AUTHORITY",
-            "sha256": _hash(payload), "hash_basis": "ENGINE_RESULT_AND_ALL_INPUT_ROWS",
+            "sha256": _hash(payload), "hash_basis": "ENGINE_RESULT_ALL_INPUT_ROWS_AND_COVERAGE_SOURCE_HASH",
             "body_read": False, "total_chars": len(content)}
     return [StoredRecord(meta)], 1, content
 
@@ -89,6 +91,7 @@ def _trade_performance_record(con, filters):
     from analyzers.adjusted_price_snapshot import load_snapshot, PriceSnapshotError
     from analyzers.performance import calculate_trade_twr, required_price_tickers
     from analyzers.position_checkpoint import load_checkpoints
+    from analyzers.account_performance_coverage import read_coverage
 
     _bounded_report_input(con, "trades", TRADE_COLUMNS)
     _bounded_report_input(con, "position_checkpoint", "ticker,as_of_date,quantity,cost_krw,cost_usd")
@@ -128,11 +131,12 @@ def _trade_performance_record(con, filters):
                            curve=[{"date": str(day.date()), "index_base_100": float(value)} for day, value in curve.items()])
         else:
             payload["reason"] = result["reason"]
+    payload["account_coverage"] = read_coverage(con, start, end)
     content = _json(payload)
     meta = {"record_id": "trade_performance", "kind": "TRADE_PERFORMANCE", "title": "조정가격 기반 투자자산 원장 재생",
-            "source_table": "trades+position_checkpoint+local_adjusted_price_file",
+            "source_table": "trades+position_checkpoint+portfolio_etf+local_adjusted_price_file",
             "status": payload["state"], "authority": "RESEARCH_ONLY_NOT_ACCOUNT_RETURN_OR_ORDER_AUTHORITY",
-            "sha256": _hash(payload), "hash_basis": "ENGINE_RESULT_ALL_INPUT_ROWS_AND_PRICE_FILE",
+            "sha256": _hash(payload), "hash_basis": "ENGINE_RESULT_ALL_INPUT_ROWS_PRICE_FILE_AND_COVERAGE_SOURCE_HASH",
             "body_read": False, "total_chars": len(content)}
     return [StoredRecord(meta)], 1, content
 

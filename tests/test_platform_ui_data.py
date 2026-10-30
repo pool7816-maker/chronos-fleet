@@ -40,6 +40,26 @@ def test_empty_and_missing_qqq_do_not_certify_or_drop_missing_comparator(temp_db
     assert not result['points'] and result['qqq_reference_return_pct'] is None
 
 
+def test_performance_coverage_parity_with_advisor_and_owned_benchmark_connection(temp_db):
+    from analyzers.account_performance_coverage import capture
+    from analyzers.performance import load_benchmark_returns
+    from chronos_mcp.records import _performance_record
+    with database.db_session(write=True) as con:
+        con.execute("INSERT INTO trades(date,ticker,action,quantity,price,leg_type) VALUES(?,?,?,?,?,?)",
+                    ('2026-10-01','CASH','BUY',100,1,'EXTERNAL_CASH'))
+    result=ui.read_performance({'period':'CUSTOM','start':'2026-10-01','end':'2026-10-02'})
+    with sqlite3.connect(temp_db.path) as con:
+        con.execute('PRAGMA query_only=ON')
+        con.execute('BEGIN')
+        expected=capture(con,'2026-10-01','2026-10-02')
+        records,_,body=_performance_record(con,{'date_from':'2026-10-01','date_to':'2026-10-02'})
+        assert json.loads(body)['account_coverage']==result['account_coverage']==expected
+        load_benchmark_returns('QQQ',con=con)
+        assert con.execute('SELECT 1').fetchone()[0]==1
+        assert records[0].metadata['authority']=='INTERNAL_SNAPSHOT_PERFORMANCE_NOT_ACCOUNT_RETURN_OR_ORDER_AUTHORITY'
+    assert result['account_comparison_state']=='UNVERIFIED'
+
+
 def test_ui_projection_uses_current_engine_and_hides_dirty_evidence(temp_db,monkeypatch):
     import analyzers.portfolio_policy_view as policy
     monkeypatch.setattr(policy,'build_portfolio_policy_evidence',lambda *a,**k:{'status':'OK','total_value_usd':100,

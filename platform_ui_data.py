@@ -107,6 +107,7 @@ def read_performance(query):
     """Same-snapshot stored-date reference. Account comparison remains uncertified."""
     from platform_api_core import readonly_snapshot, APIError, digest, _capability
     from analyzers.performance import load_fleet_returns, load_benchmark_returns, cumulative
+    from analyzers.account_performance_coverage import read_coverage
     from analyzers.performance_periods import resolve_period, performance_years, slice_date_range
     from database import kst_today
     import pandas as pd
@@ -131,7 +132,7 @@ def read_performance(query):
         except (ValueError,TypeError,OverflowError) as exc:
             raise APIError("INVALID_PERIOD",str(exc),422) from exc
         fleet=load_fleet_returns(con=con)
-        benchmark=load_benchmark_returns("QQQ")
+        benchmark=load_benchmark_returns("QQQ", con=con)
         common=pd.concat([fleet,benchmark],axis=1,join="inner").dropna().sort_index()
         common=slice_date_range(common,start,end)
         if len(common)>20000:
@@ -140,13 +141,14 @@ def read_performance(query):
         curves=cumulative(common) if valid else common
         observations=[{"date":d.date().isoformat(),"fleet":float(row["fleet"]),"qqq":float(row["QQQ"])}
             for d,row in curves.iterrows()]
+        account_coverage=read_coverage(con,start.isoformat(),end.isoformat())
         result={"contract":"chronos.platform.performance.v1","period":code,
             "requested_start":start.isoformat(),"requested_end":end.isoformat(),"anchor":anchor.isoformat(),
             "years":performance_years(coverage_start,anchor),"available_start":bounds[0],"available_end":bounds[1],
             "observed_start":common.index.min().date().isoformat() if valid else None,
             "observed_end":common.index.max().date().isoformat() if valid else None,
             "observation_count":len(common),"reference_state":"AVAILABLE" if valid else "EMPTY",
-            "account_comparison_state":"UNVERIFIED","points":observations,
+            "account_comparison_state":"UNVERIFIED","account_coverage":account_coverage,"points":observations,
             "reference_return_pct":float((curves["fleet"].iloc[-1]/100-1)*100) if valid else None,
             "qqq_reference_return_pct":float((curves["QQQ"].iloc[-1]/100-1)*100) if valid else None,
             "basis":"STORED_DATE_WEIGHT_RETURN_REFERENCE_NOT_ACCOUNT_TWR",

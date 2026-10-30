@@ -538,6 +538,16 @@ def test_snapshot_performance_reuses_engine_and_detects_input_changes(db):
         RecordCatalog(db).read(selection, selection.records[0].metadata["record_id"])
 
 
+def test_snapshot_performance_selection_binds_new_coverage_inputs(db):
+    selection, body = report(db, "SNAPSHOT_PERFORMANCE", "2026-08-01", "2026-08-31")
+    assert body["account_coverage"]["state"] == "BLOCKED"
+    assert body["account_coverage"]["source_schemas"]["portfolio_etf"] == "UNAVAILABLE_SCHEMA"
+    with sqlite3.connect(db) as con:
+        con.execute("UPDATE trades SET leg_type='EXTERNAL_CASH' WHERE ticker='CASH'")
+    with pytest.raises(RecordChanged):
+        RecordCatalog(db).read(selection, selection.records[0].metadata["record_id"])
+
+
 @pytest.mark.parametrize("kind", ["ANNUAL_TAX","SNAPSHOT_PERFORMANCE"])
 def test_reports_require_dates_and_reject_ticker_filters(db, kind):
     with pytest.raises(ValueError):

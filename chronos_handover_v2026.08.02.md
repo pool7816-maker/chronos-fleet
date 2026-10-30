@@ -1,5 +1,15 @@
 # 크로노스 — 새 창용 전체 시스템 인수인계
 
+### 2026-10-30 W06/W07 첫 묶음 — 성과 근거 점검/운영 미배포
+
+상세 docs/ACCOUNT_PERFORMANCE_COVERAGE_20261030.md. 같은 RO snapshot의 투영 자료로 metric별
+요구 근거·legacy 현금·기준점·가격일 재고를 점검하고 Streamlit·API/모바일·상담에 연결했다.
+계좌 전체 TWR/MWR·동일 입출금 QQQ·KRW·기여는 BLOCKED다. 기존 참고 성과는 유지한다.
+실제 미분류 현금/가격일 미확인·충돌은 원본 대사 전이며 원장·날짜를 추정 수정하지 않았다.
+W07 기존 수집 연결/QQQ inventory도 재확인했지만 freshness UNSET·원본/vintage 미검증을 유지한다.
+다음은 현금 분류 제안·초기 잔고/비용/기업행사 입력 계약과 순수 USD 재생이다.
+운영 DB/설정/수집/예약/알림·생산 권한/주문·master/원격 배포는 변경하지 않았다.
+
 ### 2026-10-30 IA3 실제 원본 부분 대조 — 접근 차단
 
 상세 docs/AAII_SOURCE_REVIEW_20261030.md. PC 공식 결과 페이지/Excel 각 1회는 HTTP 403이었다.

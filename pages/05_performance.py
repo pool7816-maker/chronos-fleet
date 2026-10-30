@@ -158,6 +158,47 @@ inject_console_css()
 st.title("📊 성과·벤치마크")
 st.caption("장기 거래원장 성과와 최근 일별 스냅샷 위험지표를 서로 다른 근거로 분리해 봅니다.")
 
+with st.expander("계좌 전체 성과 · 계산 근거 점검", expanded=False):
+    from platform_api_core import readonly_snapshot
+    from analyzers.account_performance_coverage import read_coverage
+    from database import DatabaseUnavailable, kst_today
+    from decision_snapshot import SnapshotError
+    import sqlite3
+
+    today, first = kst_today().isoformat(), None
+    try:
+        with readonly_snapshot() as evidence_scope:
+            first = evidence_scope.connection.execute(
+                "SELECT MIN(date) FROM trades WHERE date<=?", (today,)).fetchone()[0]
+            account_coverage = read_coverage(evidence_scope.connection, first or today, today)
+    except (DatabaseUnavailable, SnapshotError, sqlite3.Error, OSError):
+        account_coverage = {"state": "UNAVAILABLE", "limitations": [
+            "원장 근거를 조회하지 못했습니다. 계좌 전체 성과는 미검증입니다."]}
+    st.caption(f"원장 전체 요청 구간 {first or today} ~ {today} · 현재 표는 자료 재고 점검입니다.")
+    st.info("계좌 전체 수익률과 동일 입출금 QQQ 비교는 검증 대기입니다. 아래 참고 성과는 계속 볼 수 있습니다.")
+    if account_coverage["state"] == "UNAVAILABLE":
+        st.warning("이번 근거 점검을 완료하지 못했습니다. 조회 한도와 자료 상태를 확인해야 합니다.")
+    else:
+        st.dataframe([
+            {"성과 지표": item["label"], "계산 상태": "근거 검증 대기"}
+            for item in account_coverage["metrics"]
+        ], hide_index=True, width="stretch")
+        for item in account_coverage["requirements"]:
+            st.markdown(f"**{item['label']}** · {item['detail']}")
+        observed = {item["code"]: item["observed"] for item in account_coverage["requirements"]}
+        ledger = observed["LEDGER"]
+        if ledger:
+            st.caption(f"원장 {ledger['rows_through_end']:,}행 · 미분류 {ledger['leg_counts'].get('UNCLASSIFIED', 0):,}행 · "
+                       f"분류·수량·가격 기본 점검 이상 {ledger['invalid_trade_rows']:,}행. 원장 누락 여부는 별도 대사 전입니다.")
+        st.dataframe([
+            {"종목": p["ticker"], "저장 가격": p["stored_rows"], "가격일 확인": p["unique_known_sessions"],
+             "요청 기간 가격일 공백": p["missing_window_sessions"], "같은 가격일 중복": p["duplicate_price_dates"],
+             "같은 가격일 값 충돌": p["conflicting_price_dates"]}
+            for p in observed["PRICES"].get("ticker_coverage", [])
+        ], hide_index=True, width="stretch")
+    for limitation in account_coverage["limitations"]:
+        st.caption(limitation)
+
 tab_long, tab_snapshot, tab_observation = st.tabs([
     "장기 운용 성과 · 거래원장",
     "최근 위험·수익 · 일별 스냅샷",
