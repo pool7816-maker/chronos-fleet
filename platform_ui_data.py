@@ -24,6 +24,7 @@ def form_options():
     from platform_external_commands import ARCHIVE_VIEWS
     from period_document_store import PERIOD_TYPES
     from manual_observations import INDICATORS
+    from manual_source_review import MAX_TEXT_BYTES, supported_indicators
     from analyzers.user_constraints import (
         COST_FIELDS, RISK_FIELDS, RISK_MODE_OPTIONS, COST_LABELS, RISK_LABELS, MODE_LABELS,
         MODE_ORDER, default_user_constraints, NUMERIC_REQUIRED_MODES, MODE_EMPTY_VALUES, VALUE_RANGES,
@@ -41,6 +42,7 @@ def form_options():
                             "views":pairs(ARCHIVE_VIEWS),"max_chars":MAX_REPORT_CHARS},
         "document_periods":pairs(PERIOD_TYPES),
         "manual_indicators":[{"code":code,**spec} for code,spec in INDICATORS.items()],
+        "manual_source_review":{"indicators":[s.keyword for s in supported_indicators()],"max_text_bytes":MAX_TEXT_BYTES},
         "constraint_fields":{"costs":[{"code":k,"label":COST_LABELS[k],"minimum":VALUE_RANGES[k][0],"maximum":VALUE_RANGES[k][1]} for k in COST_FIELDS],
             "risks":[{"code":k,"label":RISK_LABELS[k],"minimum":VALUE_RANGES[k][0],"maximum":VALUE_RANGES[k][1],"modes":[{"code":m,"label":MODE_LABELS[m],"requires_number":m in NUMERIC_REQUIRED_MODES,"empty_value":MODE_EMPTY_VALUES.get(m)} for m in MODE_ORDER if m in RISK_MODE_OPTIONS[k]]} for k in RISK_FIELDS],
             "defaults":default_user_constraints()},

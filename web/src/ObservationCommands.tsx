@@ -3,6 +3,8 @@ import {api} from './record-client.mjs';
 import {observationCommandBody,evidenceTimeInput} from './observation-command-input.mjs';
 import {Field} from './FormField';
 import type {Snapshot,Option} from './types';
+import {ManualSourceReview} from './ManualSourceReview';
+import {sourceCandidateForm} from './manual-source-input.mjs';
 
 export const observationCodes=new Set(['MANUAL_OBSERVATION_SET','USER_CONSTRAINTS_SET']);
 const show=(value:any)=>value==null||value===''?'미확인':typeof value==='number'?value.toLocaleString('ko-KR',{maximumFractionDigits:8}):String(value);
@@ -64,6 +66,7 @@ export function ObservationCommands({snapshot,enabled,blocked,save,onOpen}:{snap
     <fieldset disabled={blocked||busy}><Field label="관리할 자료"><select value={kind} onChange={e=>{clear();setKind(e.target.value);setLoaded(null);setForm({});}}><option value="">입력 종류를 선택하세요</option>{(opts.command_types||[]).filter(o=>observationCodes.has(o.code)).map(o=><option key={o.code} value={o.code}>{o.label}</option>)}</select></Field>
       {kind&&<form className="tools" onSubmit={load}>{manual&&<Field label="수동 지표"><select required value={keyword} onChange={e=>{clear();setKeyword(e.target.value);setLoaded(null);}}><option value="">지표를 선택하세요</option>{indicators.map(i=><option key={i.code} value={i.code}>{i.label}</option>)}</select></Field>}<Field label={manual?'기록 기준일 · 기존 원장 날짜':'개인 제약 기준일'}><input type="date" max={opts.today} required value={day} onChange={e=>{clear();setDay(e.target.value);setLoaded(null);}}/></Field><button type="submit">현재 자료 조회</button></form>}
       {loaded&&<><section className="current-management-state"><h3>현재 저장 자료</h3>{manual?<EvidenceView value={loaded.value} indicators={indicators}/>:<><ConstraintsView value={loaded.value.selected_constraints} fields={fields}/><p className="caption">현재 유효한 최근 묶음: {loaded.value.effective_constraints?.as_of_date||'없음'}. 선택일에 저장값이 없으면 최근 묶음 또는 미확정 기본값을 참고로 표시합니다. 저장 전 다시 확인하세요.</p></>}<p className="caption">이 대상의 공통 API 변경 이력 {loaded.value.history_head[0]}건</p></section>
+        {manual&&opts.manual_source_review?.indicators.includes(keyword)&&<ManualSourceReview key={keyword+day+snapshot.captured_at} keyword={keyword} today={day} maxBytes={opts.manual_source_review.max_text_bytes} onChange={clear} onApply={(result,request)=>{clear();setForm(f=>sourceCandidateForm(result,request,f));}}/>}
         <form onSubmit={preview}><div className="form-grid">{manual?<>
           <Field label={'관측 수치 · '+(spec?.unit||'')}><input type="number" step="any" required min={spec?.minimum} max={spec?.maximum} value={form.value??''} onChange={e=>update('value',e.target.value)}/></Field>
           <Field label="원천 관측일 · 미확인 시 비워두세요"><input type="date" max={day} value={form.observation_date||''} onChange={e=>update('observation_date',e.target.value)}/></Field>

@@ -32,6 +32,7 @@ from analyzers.user_constraints import load_effective_user_constraints
 from ui.cash_reconciliation_panel import render_cash_balance_summary
 from ui.console_components import render_page_link
 from ui.user_constraints_panel import render_user_constraints_panel
+from ui.manual_source_review_panel import render_manual_source_review
 
 
 if "_manual_input_toast" in st.session_state:
@@ -223,6 +224,7 @@ def _render_dday_caption(last_input_date, next_release_date, cycle_days, label):
 
 st.title("🔧 입력·대사 센터")
 st.caption("자동 수집이 안 되는 지표만 수동 입력. 자동 수집 지표는 상단 패널 참조.")
+render_manual_source_review(kst_today())
 
 st.markdown("---")
 
@@ -377,7 +379,7 @@ st.markdown("---")
 # ══════════════════════════════════════════════════════════════════════
 
 st.subheader("📊 AAII Bull-Bear Spread (주간)")
-st.caption("매주 목요일 발표 | aaii.com/sentiment-survey | 수동 영구 유지")
+st.caption("매주 목요일 발표 | aaii.com/sentiment-survey | 원본 자동화 검증 전 수동 유지")
 
 prev_val, prev_date = _latest("Bull-Bear Spread")
 _render_dday_caption(
@@ -418,7 +420,7 @@ st.markdown("---")
 # ══════════════════════════════════════════════════════════════════════
 
 st.subheader("🏭 ISM 제조업 PMI (월간)")
-st.caption("매월 첫째 영업일 발표 | ismworld.org | 수동 영구 유지")
+st.caption("매월 첫째 영업일 발표 | ismworld.org | 원본 자동화 검증 전 수동 유지")
 
 prev_ism_m, prev_ism_m_date = _latest("ISM_MANUFACTURING")
 _render_dday_caption(
@@ -464,7 +466,7 @@ st.markdown("---")
 # ══════════════════════════════════════════════════════════════════════
 
 st.subheader("🏢 ISM 서비스업 PMI (월간)")
-st.caption("매월 셋째 영업일 발표 | ismworld.org | 수동 영구 유지")
+st.caption("매월 셋째 영업일 발표 | ismworld.org | 원본 자동화 검증 전 수동 유지")
 
 prev_ism_s, prev_ism_s_date = _latest("ISM_SERVICES")
 _render_dday_caption(
@@ -505,7 +507,7 @@ st.markdown("---")
 # ══════════════════════════════════════════════════════════════════════
 
 st.subheader("💵 BofA FMS 현금 비중 (월간)")
-st.caption("매월 둘째 화요일 발표 | BofA Global Research | 자동화 불가 — 수동 영구 유지")
+st.caption("매월 둘째 화요일 발표 | BofA Global Research | 원본 자동화 검증 전 수동 유지")
 
 prev_fms, prev_fms_date = _latest("BofA_FMS_CASH")
 _render_dday_caption(

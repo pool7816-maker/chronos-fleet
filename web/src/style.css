@@ -14,3 +14,5 @@
 .external-management .form-grid>label:has(textarea){grid-column:1/-1}
 /* Receipt identifiers are allowed narrative identifiers, never taxonomy input. */
 .derived-recovery code{overflow-wrap:anywhere}.derived-recovery button{margin-top:10px}.derived-recovery .form-grid{margin:16px 0}
+
+.source-excerpt{white-space:pre-wrap;overflow-wrap:anywhere;margin:1rem 0;padding:1rem;border-left:3px solid #b8c7c4;background:#f3f6f5}

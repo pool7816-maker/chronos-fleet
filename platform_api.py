@@ -167,9 +167,7 @@ def create_app(access=None, *, writes_enabled=False, web_directory=None, backup_
                ".svg":"image/svg+xml",".html":"text/html",".png":"image/png"}
         return FileResponse(path,media_type=media[path.suffix])
 
-    async def save(request, *, command=False, preview=False, derived=False):
-        from platform_external_commands import MAX_REQUEST_BYTES
-        stream_limit = MAX_REQUEST_BYTES if command or preview else 65536
+    async def read_json(request, stream_limit=65536):
         try:
             async with asyncio.timeout(10):
                 raw = bytearray()
@@ -193,6 +191,22 @@ def create_app(access=None, *, writes_enabled=False, web_directory=None, backup_
             raise APIError("REQUEST_TIMEOUT","입력 수신이 지연되었습니다. 같은 요청 ID로 확인하세요.",408)
         except (ValueError,UnicodeError,RecursionError):
             raise APIError("INVALID_JSON","기록 입력 형식을 확인하세요.",422)
+        return body
+
+    async def manual_source_preview(request):
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+        from manual_source_review import review_excerpt
+        body = await read_json(request)
+        try:
+            value = await run_in_threadpool(review_excerpt, body, as_of=datetime.now(ZoneInfo("Asia/Seoul")).date())
+        except ValueError as exc:
+            raise APIError("INVALID_SOURCE_EXCERPT", str(exc), 422) from exc
+        return response(value)
+
+    async def save(request, *, command=False, preview=False, derived=False):
+        from platform_external_commands import MAX_REQUEST_BYTES
+        body = await read_json(request, MAX_REQUEST_BYTES if command or preview else 65536)
         if preview:
             from platform_portfolio_commands import preview as prepare_preview
             return response(await run_in_threadpool(prepare_preview, body))
@@ -232,6 +246,7 @@ def create_app(access=None, *, writes_enabled=False, web_directory=None, backup_
         Route("/api/v1/records",save,methods=["POST"]),
         Route("/api/v1/commands",save_command,methods=["POST"]),
         Route("/api/v1/command-preview",command_preview,methods=["POST"]),
+        Route("/api/v1/manual-source-preview",manual_source_preview,methods=["POST"]),
         Route("/api/v1/manage/target",management_target,methods=["GET"]),
         Route("/api/v1/manage/period-history",period_history,methods=["GET"]),
         Route("/api/v1/manage/period-history-entry",period_history_entry,methods=["GET"]),
@@ -256,7 +271,8 @@ def create_app(access=None, *, writes_enabled=False, web_directory=None, backup_
         started = False
         try:
             authorize(request,write=request.method not in ("GET","HEAD","OPTIONS"),
-                      preview=request.method == "POST" and scope.get("path") == "/api/v1/command-preview")
+                      preview=request.method == "POST" and scope.get("path") in
+                      {"/api/v1/command-preview", "/api/v1/manual-source-preview"})
             # All response paths, including router 404/405, prohibit private-data caching.
             async def secure_send(message):
                 nonlocal started

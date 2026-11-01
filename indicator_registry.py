@@ -23,6 +23,7 @@ class Indicator:
     source_policy_revision: str = POLICY_REVISION
     freshness_max_days: int | None = None  # No new consumption TTL approved.
     release_policy: str | None = None  # No inferred calendar or release clock.
+    local_excerpt_supported: bool = False
 
     def __post_init__(self):
         if self.input_mode not in INPUT_MODES:
@@ -37,11 +38,14 @@ _SPECS = MappingProxyType({s.keyword: s for s in (
     Indicator("Bull-Bear Spread", "AAII 투자자 심리 (Bull-Bear)", "%p", "weekly", "AAII", "AAII_SENTIMENT",
               -100, 100, "AAII Bull-Bear Spread", "%", "AAII.com → Sentiment Survey → Bullish% - Bearish%"),
     Indicator("ISM_MANUFACTURING", "ISM 제조업 PMI", "지수", "monthly", "ISM", "MANUFACTURING_PMI",
-              0, 100, "ISM 제조업 PMI", "지수", "ISM 공식 제조업 PMI 발표 일정·원본 확인. ismworld.org"),
+              0, 100, "ISM 제조업 PMI", "지수", "ISM 공식 제조업 PMI 발표 일정·원본 확인. ismworld.org",
+              local_excerpt_supported=True),
     Indicator("ISM_SERVICES", "ISM 서비스업 PMI", "지수", "monthly", "ISM", "SERVICES_PMI",
-              0, 100, "ISM 서비스업 PMI", "지수", "ISM 공식 서비스업 PMI 발표 일정·원본 확인. ismworld.org"),
+              0, 100, "ISM 서비스업 PMI", "지수", "ISM 공식 서비스업 PMI 발표 일정·원본 확인. ismworld.org",
+              local_excerpt_supported=True),
     Indicator("BofA_FMS_CASH", "BofA FMS 현금 비중", "%", "monthly", "BOFA", "FMS_CASH",
-              0, 20, "BofA FMS 현금 비중", "%", "BofA Global Research 원본의 발표일·대상월 확인"),
+              0, 20, "BofA FMS 현금 비중", "%", "BofA Global Research 원본의 발표일·대상월 확인",
+              local_excerpt_supported=True),
     Indicator("ATLANTA_WAGE", "애틀란타 임금 추적기", "%", "monthly", "FRED", "FRBATLWGT3MMAUMHWGO",
               -100, 100, "애틀란타 임금 추적기", "%", "3개월 평균·비가중 중앙값·전체 근로자 임금 증가율",
               input_mode="AUTO_PRIMARY"),
