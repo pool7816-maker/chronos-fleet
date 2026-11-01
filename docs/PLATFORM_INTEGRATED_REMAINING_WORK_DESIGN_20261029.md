@@ -262,6 +262,10 @@ Google native 문서의 metadata/shortcut을 내용 백업으로 세지 않고 �
 
 ## 11. W07 — 원천·신선도·가격과 당시 공개 근거
 
+2026-11-01 [가격·원천과 기존 연구 후보의 상세 대조](SOURCE_QUALITY_AND_PRICE_CANDIDATES_20261101.md)를 구현했다.
+같은 RO snapshot의 행/가격일·공백·충돌, 기존 소급 후보와 정확/둘째 자리 수치 진단을 제공한다.
+75행 날짜·4일 충돌/원본 의미는 미해결이며 실제 가격 보정·새 수집·freshness 정책 채택은 없다.
+
 ### 11.1 기존 자료부터 감사
 
 `source_delivery_review.py`, 발표 일정 검토, 가격 provenance 감사, 이미 확보한 QQQ 연구 파일과
