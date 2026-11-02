@@ -23,6 +23,7 @@ REVIEW_SECONDS = 3600
 WORKER_SECONDS = 30
 META_FIELDS = ("symbol", "currency", "instrumentType", "exchangeTimezoneName", "dataGranularity")
 DATA_FILES = ("frame.json", "metadata.json", "normalized.json", "prices.csv")
+ARTIFACT_FILES = ("request.json", *DATA_FILES, "receipt.json", "complete.json")
 CODE_FILES = ("research_session_acquisition.py", "research_session_worker.py", "research_observations.py",
               "analyzers/execution_lineage.py", "advisor/contracts.py", "config.py", "indicator_registry.py")
 ROOT = Path(__file__).resolve().parent
@@ -190,11 +191,21 @@ def inspect_artifact(directory, expected_plan_sha256, *, expected_receipt_sha256
     path = _path(directory)
     expected_plan_sha256 = _hash(expected_plan_sha256)
     if path.name != expected_plan_sha256: raise ResearchError("SESSION_ARTIFACT_IDENTITY")
-    request_bytes = _read(path/"request.json"); request = _artifact_json(request_bytes)
+    return inspect_files({name: _read(path/name) for name in ARTIFACT_FILES}, expected_plan_sha256,
+                         expected_receipt_sha256=expected_receipt_sha256, read_at=read_at)
+
+
+def inspect_files(files, expected_plan_sha256, *, expected_receipt_sha256=None, read_at=None):
+    """Pure byte-level replay, shared by directory and offline packet readers."""
+    keys(files, ARTIFACT_FILES)
+    if any(not isinstance(v, bytes) or len(v) > MAX_BYTES for v in files.values()):
+        raise ResearchError("SESSION_ARTIFACT_SIZE")
+    expected_plan_sha256 = _hash(expected_plan_sha256)
+    request_bytes = files["request.json"]; request = _artifact_json(request_bytes)
     keys(request, ("plan", "producer"))
     p = validate_plan(request["plan"])
     if request["plan"]["sha256"] != expected_plan_sha256: raise ResearchError("SESSION_ARTIFACT_IDENTITY")
-    receipt = _artifact_json(_read(path/"receipt.json")); complete = _artifact_json(_read(path/"complete.json"))
+    receipt = _artifact_json(files["receipt.json"]); complete = _artifact_json(files["complete.json"])
     keys(complete, ("receipt_sha256",))
     keys(receipt, ("contract", "plan_sha256", "request_sha256", "producer", "library_version",
           "started_at", "frame_returned_at", "retrieved_at", "file_sha256", "history_calls", "metadata_accesses", "metadata_source", "worker_retries",
@@ -219,8 +230,7 @@ def inspect_artifact(directory, expected_plan_sha256, *, expected_receipt_sha256
             or not isinstance(receipt["file_sha256"], dict) or set(receipt["file_sha256"]) != set(DATA_FILES)
             or any(_hash(v) != v for v in receipt["file_sha256"].values())):
         raise ResearchError("SESSION_RECEIPT_CONTRACT")
-    files = {name: _read(path/name) for name in DATA_FILES}
-    if any(hashlib.sha256(data).hexdigest() != receipt["file_sha256"][name] for name, data in files.items()):
+    if any(hashlib.sha256(files[name]).hexdigest() != receipt["file_sha256"][name] for name in DATA_FILES):
         raise ResearchError("SESSION_ARTIFACT_HASH")
     row = normalize_snapshot(_artifact_json(files["frame.json"]), _artifact_json(files["metadata.json"]), p)
     if _artifact_json(files["normalized.json"]) != row or files["prices.csv"] != _csv(row):
