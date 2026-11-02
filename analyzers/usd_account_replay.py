@@ -77,24 +77,10 @@ def _due(value, earliest):
     return value
 
 
-def replay(spec):
-    """Daily NAV/net P&L and EOD-flow-assumption linked return, declared facts only.
-
-    Initial holdings and pending items are explicit closing balances. No FIFO,
-    realized/unrealized attribution, IRR, KRW return or QQQ equivalence is claimed.
-    """
-    keys(spec, ("contract", "currency", "price_basis", "flow_timing", "initial", "sessions"))
-    if (spec["contract"] != CONTRACT or spec["currency"] != "USD"
-            or spec["price_basis"] != "UNADJUSTED_CLOSE_WITH_EXPLICIT_ACTIONS"
-            or spec["flow_timing"] != "END_OF_DAY_AFTER_INTERNAL_EVENTS"):
-        raise ResearchError("USD_REPLAY_ASSUMPTIONS")
-    try:
-        input_size = len(encode(spec))
-    except (ValueError, TypeError):
-        raise ResearchError("USD_REPLAY_NONFINITE_OR_TYPE") from None
-    if input_size > MAX_BYTES:
+def prepare_opening(initial):
+    """Validate a declared closing balance without inventing a future session."""
+    if len(encode(initial)) > MAX_BYTES:
         raise ResearchError("USD_REPLAY_SIZE")
-    initial, sessions = spec["initial"], spec["sessions"]
     keys(initial, ("date", "cash_usd", "positions", "prices", "pending", "source_sha256"))
     _ref(initial["source_sha256"])
     opening_day = day(initial["date"])
@@ -116,9 +102,37 @@ def replay(spec):
         number(p["amount_usd"], 1e-12, 1e15)
         pending.append(deepcopy(p))
     cash = _cash_check(cash, pending)
-    opening = _nav(cash, positions, _prices(initial["prices"]), pending)
+    prices = _prices(initial["prices"])
+    opening = _nav(cash, positions, prices, pending)
     if opening["nav_usd"] <= EPS:
         raise ResearchError("USD_POSITIVE_OPENING_NAV_REQUIRED")
+    return {"initial": {"date":initial["date"], "cash_usd":cash, "positions":positions,
+                        "prices":prices, "pending":pending, "source_sha256":initial["source_sha256"]},
+            "valuation":opening}
+
+
+def replay(spec):
+    """Daily NAV/net P&L and EOD-flow-assumption linked return, declared facts only.
+
+    Initial holdings and pending items are explicit closing balances. No FIFO,
+    realized/unrealized attribution, IRR, KRW return or QQQ equivalence is claimed.
+    """
+    keys(spec, ("contract", "currency", "price_basis", "flow_timing", "initial", "sessions"))
+    if (spec["contract"] != CONTRACT or spec["currency"] != "USD"
+            or spec["price_basis"] != "UNADJUSTED_CLOSE_WITH_EXPLICIT_ACTIONS"
+            or spec["flow_timing"] != "END_OF_DAY_AFTER_INTERNAL_EVENTS"):
+        raise ResearchError("USD_REPLAY_ASSUMPTIONS")
+    try:
+        input_size = len(encode(spec))
+    except (ValueError, TypeError):
+        raise ResearchError("USD_REPLAY_NONFINITE_OR_TYPE") from None
+    if input_size > MAX_BYTES:
+        raise ResearchError("USD_REPLAY_SIZE")
+    initial, sessions = spec["initial"], spec["sessions"]
+    prepared = prepare_opening(initial)
+    opening_day = day(initial["date"])
+    cash, positions, pending = (prepared["initial"][k] for k in ("cash_usd", "positions", "pending"))
+    seen, opening = {p["id"] for p in pending}, prepared["valuation"]
     if not isinstance(sessions, list) or not 1 <= len(sessions) <= MAX_SESSIONS:
         raise ResearchError("USD_SESSION_LIMIT")
     previous_date, previous_nav = opening_day, opening["nav_usd"]

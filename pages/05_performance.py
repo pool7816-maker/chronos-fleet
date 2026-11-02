@@ -22,6 +22,7 @@ from analyzers.performance import (
 )
 from analyzers.performance_periods import common_curve_window, slice_date_range
 from ui.performance_period_panel import render_performance_period
+from ui.account_startpoint_panel import render_account_startpoint_panel
 from config import BENCHMARKS
 from strategy_registry import benchmark_primary_tickers
 from ui.console_components import inject_console_css
@@ -476,3 +477,5 @@ with tab_observation:
                 st.info("집행 대조 가능한 BUY/SELL 에피소드가 없습니다.")
     except Exception as exc:
         st.warning(f"전략 효과 관찰 데이터를 읽지 못했습니다: {exc}")
+
+render_account_startpoint_panel(st)
