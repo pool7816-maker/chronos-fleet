@@ -37,6 +37,8 @@ from database import (
     add_deep_buy_ammo_event, close_deep_buy_ammo_cycle,
 )
 from config import PORTFOLIO_TICKERS
+from write_authority import policy as write_policy
+from ui.streamlit_recording_panel import (render_api_dividend_panel, render_api_trade_editor, render_recording_recovery)
 from record_taxonomy import EXTERNAL_CASH_DIRECTIONS
 from analyzers.cash_accounting import build_live_cash_accounting_view
 from analyzers.deep_buy_ammo import (
@@ -94,6 +96,8 @@ if not _schema.compatible:
     st.stop()
 
 render_tax_review_panel()
+if write_policy() != "LEGACY":
+    render_recording_recovery(st)
 
 try:
     _live_accounting_view = build_live_cash_accounting_view()
@@ -851,45 +855,48 @@ if is_tab1:
                 st.rerun()
 
     with st.expander("💸 배당·분배금 입금 기록", expanded=False):
-        st.caption(
-            "배당은 외부 신규자금이 아닌 계좌 성과로 기록합니다. "
-            "저장 후 CASH 원장·포트폴리오·ASK에 즉시 반영됩니다."
-        )
-        with st.form("form_dividend"):
-            dv1, dv2, dv3 = st.columns(3)
-            dv_date = dv1.date_input(
-                "입금일", value=kst_today(), max_value=kst_today(),
-                key="dividend_date")
-            dv_ticker = dv2.text_input("배당 원천 티커", key="dividend_ticker")
-            dv_amount = dv3.number_input(
-                "실수령 금액 (USD)", min_value=0.0, step=0.01,
-                value=0.0, format="%.2f", key="dividend_amount")
-            dv_fx = st.number_input(
-                "입금일 환율", min_value=0.01, step=1.0,
-                value=_fx_for_date(dv_date), key=f"dividend_fx_{dv_date.isoformat()}")
-            dv_memo = st.text_input("메모 (선택)", key="dividend_memo")
-            submitted_dividend = st.form_submit_button("💾 배당 입금 저장")
-        if submitted_dividend:
-            clean_ticker = dv_ticker.strip().upper()
-            if not clean_ticker:
-                st.error("배당 원천 티커를 입력하세요.")
-            elif dv_amount <= 0:
-                st.error("실수령 금액을 입력하세요.")
-            elif not save_dividend(
-                dv_date.isoformat(), clean_ticker, dv_amount, dv_fx, dv_memo
-            ):
-                st.error("배당 입금 저장에 실패했습니다. 기존 원장은 보존됩니다.")
-            else:
-                sync = _sync_portfolio_after_ledger_change(dv_date)
-                suffix = (
-                    " · 포트폴리오 즉시 반영"
-                    if sync.get("status") == "complete" else " · 파생 화면 반영 대기"
-                )
-                _notify(
-                    f"✅ 배당 입금 저장: {clean_ticker} ${dv_amount:,.2f}{suffix}",
-                    icon="✅",
-                )
-                st.rerun()
+        if write_policy() != "LEGACY":
+            render_api_dividend_panel(st)
+        else:
+            st.caption(
+                "배당은 외부 신규자금이 아닌 계좌 성과로 기록합니다. "
+                "저장 후 CASH 원장·포트폴리오·ASK에 즉시 반영됩니다."
+            )
+            with st.form("form_dividend"):
+                dv1, dv2, dv3 = st.columns(3)
+                dv_date = dv1.date_input(
+                    "입금일", value=kst_today(), max_value=kst_today(),
+                    key="dividend_date")
+                dv_ticker = dv2.text_input("배당 원천 티커", key="dividend_ticker")
+                dv_amount = dv3.number_input(
+                    "실수령 금액 (USD)", min_value=0.0, step=0.01,
+                    value=0.0, format="%.2f", key="dividend_amount")
+                dv_fx = st.number_input(
+                    "입금일 환율", min_value=0.01, step=1.0,
+                    value=_fx_for_date(dv_date), key=f"dividend_fx_{dv_date.isoformat()}")
+                dv_memo = st.text_input("메모 (선택)", key="dividend_memo")
+                submitted_dividend = st.form_submit_button("💾 배당 입금 저장")
+            if submitted_dividend:
+                clean_ticker = dv_ticker.strip().upper()
+                if not clean_ticker:
+                    st.error("배당 원천 티커를 입력하세요.")
+                elif dv_amount <= 0:
+                    st.error("실수령 금액을 입력하세요.")
+                elif not save_dividend(
+                    dv_date.isoformat(), clean_ticker, dv_amount, dv_fx, dv_memo
+                ):
+                    st.error("배당 입금 저장에 실패했습니다. 기존 원장은 보존됩니다.")
+                else:
+                    sync = _sync_portfolio_after_ledger_change(dv_date)
+                    suffix = (
+                        " · 포트폴리오 즉시 반영"
+                        if sync.get("status") == "complete" else " · 파생 화면 반영 대기"
+                    )
+                    _notify(
+                        f"✅ 배당 입금 저장: {clean_ticker} ${dv_amount:,.2f}{suffix}",
+                        icon="✅",
+                    )
+                    st.rerun()
 
     with st.expander("🎯 딥바이 고정 탄약 사이클 · v2", expanded=False):
         st.caption(
@@ -1361,190 +1368,196 @@ if is_tab1:
                 ).tolist()
 
                 selected_trade = st.selectbox("🎯 수정 또는 삭제할 기록을 선택하세요", options)
-                
+
                 # ✅ 버그 완벽 해결: [123] 형태에서 123만 정확히 추출 (리스트 에러 방지)
                 target_rowid = int(selected_trade.split("]")[0].replace("[", ""))
-                
+
                 # ✅ 버그 완벽 해결: .iloc 뒤에 [0] 추가하여 정확한 1개 행 추출
                 target_data = df_for_edit[df_for_edit['trade_id'] == target_rowid].iloc[0]
-                
-                st.markdown("##### 📝 데이터 수정")
-                
-                # ✅ CASH(현금) 여부 판별
-                is_cash = (str(target_data['ticker']).upper() == "CASH")
-                # F: 자동현금 leg 직접 편집 잠금 — 짝 주식 거래에서만 수정/삭제
-                _raw_leg_type = target_data.get('leg_type')
-                _raw_group_id = target_data.get('trade_group_id')
-                _selected_leg_type = (
-                    str(_raw_leg_type) if pd.notna(_raw_leg_type) else "")
-                _selected_group_id = (
-                    str(_raw_group_id).strip() if pd.notna(_raw_group_id) else "")
-                is_auto_cash = _selected_leg_type == "AUTO_CASH"
-                is_linked_external_cash = bool(
-                    _selected_group_id
-                    and _selected_leg_type == "EXTERNAL_CASH"
-                    and int(target_data.get('has_linked_asset') or 0) == 1)
-                is_grouped_asset = bool(
-                    _selected_group_id and _selected_leg_type == "ASSET")
-                is_reconciliation = _selected_leg_type in {
-                    "RECONCILIATION", "RECONCILIATION_EXTERNAL"}
-                is_locked_cash = (
-                    is_auto_cash or is_linked_external_cash or is_reconciliation)
-                if is_auto_cash:
-                    st.warning("⚠️ 이 행은 **[자동현금동기화] leg** 입니다. 짝 주식 거래를 "
-                               "수정/삭제하면 자동으로 함께 처리됩니다. (직접 편집·삭제 잠금)")
-                elif is_linked_external_cash:
-                    st.warning(
-                        "⚠️ 이 행은 자산 매수와 연결된 **외부입금 leg**라 직접 수정·삭제할 수 "
-                        "없습니다. 구조를 바꾸려면 같은 그룹의 자산 행을 삭제해 전체 그룹을 "
-                        "함께 제거한 뒤, 올바른 자산 거래·입금을 새로 등록하세요.")
-                elif is_reconciliation:
-                    st.info("이 행은 사용 가능 현금 확정으로 생성된 **잔액 조정 감사 행**입니다. "
-                            "직접 수정·삭제하지 않고 실제 사용 가능 USD를 다시 저장하면 반대 조정이 자동 기록됩니다.")
-                elif is_grouped_asset:
-                    st.warning(
-                        "이 자산 행은 현금 leg와 한 그룹입니다. 수정 시 연결 현금이 함께 "
-                        "재계산되고, 삭제 시 그룹 전체가 함께 삭제됩니다. 매수·매도 구조를 "
-                        "바꾸려면 전체 삭제 후 올바른 거래 묶음으로 다시 등록하세요.")
 
-                col1, col2, col3 = st.columns(3)
-                
-                with col1:
-                    _edit_trade_date, _edit_trade_date_legacy = parse_optional_iso_date(
-                        target_data['date'])
-                    _edit_trade_date, _edit_trade_date_was_future = _bounded_date_default(
-                        _edit_trade_date)
-                    if _edit_trade_date is None:
-                        st.error(
-                            f"기존 거래일 `{_edit_trade_date_legacy or target_data['date']}`이 "
-                            "표준 날짜가 아닙니다. 저장 전 날짜를 선택하세요.")
-                    elif _edit_trade_date_was_future:
+                if write_policy() != "LEGACY":
+                    raw_group = target_data.get("trade_group_id")
+                    group_id = str(raw_group).strip() if pd.notna(raw_group) else ""
+                    render_api_trade_editor(st, target_rowid, group_id)
+                    st.caption("삭제·거래 구조 변경은 공통 브리핑의 원장 관리에서 확인하세요.")
+                else:
+                    st.markdown("##### 📝 데이터 수정")
+
+                    # ✅ CASH(현금) 여부 판별
+                    is_cash = (str(target_data['ticker']).upper() == "CASH")
+                    # F: 자동현금 leg 직접 편집 잠금 — 짝 주식 거래에서만 수정/삭제
+                    _raw_leg_type = target_data.get('leg_type')
+                    _raw_group_id = target_data.get('trade_group_id')
+                    _selected_leg_type = (
+                        str(_raw_leg_type) if pd.notna(_raw_leg_type) else "")
+                    _selected_group_id = (
+                        str(_raw_group_id).strip() if pd.notna(_raw_group_id) else "")
+                    is_auto_cash = _selected_leg_type == "AUTO_CASH"
+                    is_linked_external_cash = bool(
+                        _selected_group_id
+                        and _selected_leg_type == "EXTERNAL_CASH"
+                        and int(target_data.get('has_linked_asset') or 0) == 1)
+                    is_grouped_asset = bool(
+                        _selected_group_id and _selected_leg_type == "ASSET")
+                    is_reconciliation = _selected_leg_type in {
+                        "RECONCILIATION", "RECONCILIATION_EXTERNAL"}
+                    is_locked_cash = (
+                        is_auto_cash or is_linked_external_cash or is_reconciliation)
+                    if is_auto_cash:
+                        st.warning("⚠️ 이 행은 **[자동현금동기화] leg** 입니다. 짝 주식 거래를 "
+                                   "수정/삭제하면 자동으로 함께 처리됩니다. (직접 편집·삭제 잠금)")
+                    elif is_linked_external_cash:
                         st.warning(
-                            "기존 거래일이 미래여서 KST 오늘로 임시 표시했습니다. "
-                            "저장하면 선택한 정상 날짜로 교정됩니다.")
-                    edit_date = st.date_input(
-                        "날짜", value=_edit_trade_date or kst_today(),
-                        max_value=kst_today(),
-                        key=f"edit_trade_date_{target_rowid}")
-                    if is_cash:
-                        action_list_cash = ["입금 (BUY)", "출금 (SELL)"]
-                        idx = 0 if str(target_data['action']) == "BUY" else 1
-                        sel_action = st.selectbox("구분", action_list_cash, index=idx)
-                        edit_action = "BUY" if "입금" in sel_action else "SELL"
-                    else:
-                        action_list = ["BUY", "SELL"]
-                        idx = action_list.index(str(target_data['action'])) if str(target_data['action']) in action_list else 0
-                        edit_action = st.selectbox("구분 (Action)", action_list, index=idx)
-                        
-                with col2:
-                    edit_ticker = st.text_input("티커", str(target_data['ticker']), disabled=is_cash)
-                    if is_cash:
-                        edit_quantity = st.number_input("달러 금액 ($)", value=float(target_data['quantity']), step=10.0, format="%.2f")
-                    else:
-                        edit_quantity = st.number_input("수량 (주)", value=float(target_data['quantity']), step=0.0001, format="%.4f")
-                        
-                with col3:
-                    if is_cash:
-                        edit_price = 1.0  # 현금은 단가 1.0 고정
-                        qty_c = float(target_data['quantity'])
-                        amt_c = (
-                            float(target_data['amount_krw'])
-                            if pd.notna(target_data['amount_krw']) else 0.0)
-                        ex_rate = (amt_c / qty_c) if qty_c > 0 else 1500.0
-                        st.text_input("당시 적용 환율 (참고용)", value=f"{ex_rate:,.2f} 원/$", disabled=True)
-                        edit_amount = st.number_input(
-                            "투입된 원화 총액 (원)", value=amt_c, step=1000.0,
-                            disabled=is_reconciliation)
-                    else:
-                        edit_price = st.number_input("체결 단가 ($)", value=float(target_data['price']), step=1.0, format="%.2f")
-                        edit_amount = st.number_input("투입 원화 금액 (원)", value=float(target_data['amount_krw']), step=1000.0)
+                            "⚠️ 이 행은 자산 매수와 연결된 **외부입금 leg**라 직접 수정·삭제할 수 "
+                            "없습니다. 구조를 바꾸려면 같은 그룹의 자산 행을 삭제해 전체 그룹을 "
+                            "함께 제거한 뒤, 올바른 자산 거래·입금을 새로 등록하세요.")
+                    elif is_reconciliation:
+                        st.info("이 행은 사용 가능 현금 확정으로 생성된 **잔액 조정 감사 행**입니다. "
+                                "직접 수정·삭제하지 않고 실제 사용 가능 USD를 다시 저장하면 반대 조정이 자동 기록됩니다.")
+                    elif is_grouped_asset:
+                        st.warning(
+                            "이 자산 행은 현금 leg와 한 그룹입니다. 수정 시 연결 현금이 함께 "
+                            "재계산되고, 삭제 시 그룹 전체가 함께 삭제됩니다. 매수·매도 구조를 "
+                            "바꾸려면 전체 삭제 후 올바른 거래 묶음으로 다시 등록하세요.")
 
-                # --- v4.31: 매매 유형 및 메모 수정 필드 추가 ---
-                st.markdown("---")
-                con_m = get_connection()
-                # rowid를 사용하여 정확한 메모 조회
-                existing_memo = con_m.execute("SELECT memo FROM trades WHERE rowid=?", (target_rowid,)).fetchone()[0] or ""
-                con_m.close()
+                    col1, col2, col3 = st.columns(3)
 
-                col_m1, col_m2 = st.columns([1, 2])
-                with col_m1:
-                    edit_type = st.selectbox("매매 유형", ["INVEST", "REBAL", "REPLACE"], 
-                                             index=2 if "REPLACE" in existing_memo else (1 if "REBAL" in existing_memo else 0))
-                with col_m2:
-                    edit_memo_text = st.text_input("메모 내용", value=existing_memo.replace("[INVEST]","").replace("[REBAL]","").replace("[REPLACE]","").strip())
-
-                st.markdown("<br>", unsafe_allow_html=True)
-                
-                col_btn1, col_btn2 = st.columns(2)
-                
-                with col_btn1:
-                    if st.button("💾 위 내용으로 덮어쓰기 (수정)", width='stretch',
-                                 disabled=is_locked_cash):
-                        # 최종 메모 생성 (유형 태그 결합)
-                        final_memo = f"[{edit_type}] {edit_memo_text}".strip()
-
-                        # database.py의 update_trade 함수에 final_memo 전달
-                        if update_trade(target_rowid, edit_date.isoformat(), edit_action, edit_ticker, edit_quantity, edit_price, edit_amount, final_memo):
-                            _portfolio_sync = _sync_portfolio_after_ledger_change(
-                                edit_date,
-                                executed_prices=(
-                                    {}
-                                    if is_cash
-                                    else {str(edit_ticker).upper(): (
-                                        edit_price, edit_date.isoformat())}
-                                ),
-                            )
-                            _sync_suffix = (
-                                " · 포트폴리오 즉시 반영"
-                                if _portfolio_sync.get("status") == "complete"
-                                else " · 포트폴리오 반영 대기"
-                            )
-                            _notify(
-                                f"✅ ID {target_rowid} 수정 완료{_sync_suffix}", icon="✅")
-                            st.rerun()
+                    with col1:
+                        _edit_trade_date, _edit_trade_date_legacy = parse_optional_iso_date(
+                            target_data['date'])
+                        _edit_trade_date, _edit_trade_date_was_future = _bounded_date_default(
+                            _edit_trade_date)
+                        if _edit_trade_date is None:
+                            st.error(
+                                f"기존 거래일 `{_edit_trade_date_legacy or target_data['date']}`이 "
+                                "표준 날짜가 아닙니다. 저장 전 날짜를 선택하세요.")
+                        elif _edit_trade_date_was_future:
+                            st.warning(
+                                "기존 거래일이 미래여서 KST 오늘로 임시 표시했습니다. "
+                                "저장하면 선택한 정상 날짜로 교정됩니다.")
+                        edit_date = st.date_input(
+                            "날짜", value=_edit_trade_date or kst_today(),
+                            max_value=kst_today(),
+                            key=f"edit_trade_date_{target_rowid}")
+                        if is_cash:
+                            action_list_cash = ["입금 (BUY)", "출금 (SELL)"]
+                            idx = 0 if str(target_data['action']) == "BUY" else 1
+                            sel_action = st.selectbox("구분", action_list_cash, index=idx)
+                            edit_action = "BUY" if "입금" in sel_action else "SELL"
                         else:
-                            st.error("수정에 실패했습니다.")
+                            action_list = ["BUY", "SELL"]
+                            idx = action_list.index(str(target_data['action'])) if str(target_data['action']) in action_list else 0
+                            edit_action = st.selectbox("구분 (Action)", action_list, index=idx)
 
-                with col_btn2:
-                    del_chk = st.checkbox(
-                        "삭제 확인 (되돌릴 수 없음)",
-                        key=f"del_trade_confirm_{target_rowid}",
-                        disabled=is_locked_cash,
-                    )
-                    if st.button(
-                        "🗑️ 영구 삭제",
-                        type="primary",
-                        width='stretch',
-                        disabled=(not del_chk) or is_locked_cash,
-                    ):
-                        if delete_trade(target_rowid):
-                            _portfolio_sync = _sync_portfolio_after_ledger_change(
-                                str(target_data["date"]))
-                            _sync_suffix = (
-                                " · 포트폴리오 즉시 반영"
-                                if _portfolio_sync.get("status") == "complete"
-                                else " · 포트폴리오 반영 대기"
-                            )
-                            _notify(
-                                f"🗑️ ID {target_rowid} 삭제 완료{_sync_suffix}", icon="⚠️")
-                            st.rerun()
+                    with col2:
+                        edit_ticker = st.text_input("티커", str(target_data['ticker']), disabled=is_cash)
+                        if is_cash:
+                            edit_quantity = st.number_input("달러 금액 ($)", value=float(target_data['quantity']), step=10.0, format="%.2f")
                         else:
-                            st.error("삭제에 실패했습니다.")
-                    
-                    # --- v4.31 신규: 일지 작성 및 탭 강제 이동 ---
+                            edit_quantity = st.number_input("수량 (주)", value=float(target_data['quantity']), step=0.0001, format="%.4f")
+
+                    with col3:
+                        if is_cash:
+                            edit_price = 1.0  # 현금은 단가 1.0 고정
+                            qty_c = float(target_data['quantity'])
+                            amt_c = (
+                                float(target_data['amount_krw'])
+                                if pd.notna(target_data['amount_krw']) else 0.0)
+                            ex_rate = (amt_c / qty_c) if qty_c > 0 else 1500.0
+                            st.text_input("당시 적용 환율 (참고용)", value=f"{ex_rate:,.2f} 원/$", disabled=True)
+                            edit_amount = st.number_input(
+                                "투입된 원화 총액 (원)", value=amt_c, step=1000.0,
+                                disabled=is_reconciliation)
+                        else:
+                            edit_price = st.number_input("체결 단가 ($)", value=float(target_data['price']), step=1.0, format="%.2f")
+                            edit_amount = st.number_input("투입 원화 금액 (원)", value=float(target_data['amount_krw']), step=1000.0)
+
+                    # --- v4.31: 매매 유형 및 메모 수정 필드 추가 ---
                     st.markdown("---")
-                    render_page_link(
-                        "pages/08_review_journal.py",
-                        label="📓 투자 일지·리뷰 열기",
-                        icon="📓",
-                    )
-                        # 1. 일지 탭으로 넘길 데이터 세팅
-                        
-                        # ✅ v4.31 핵심 수정: 위젯의 고유 키값을 직접 변경하여 조종간을 강제로 꺾음
-                        
-                        # 2. 앱 재실행하여 화면 전환
+                    con_m = get_connection()
+                    # rowid를 사용하여 정확한 메모 조회
+                    existing_memo = con_m.execute("SELECT memo FROM trades WHERE rowid=?", (target_rowid,)).fetchone()[0] or ""
+                    con_m.close()
+
+                    col_m1, col_m2 = st.columns([1, 2])
+                    with col_m1:
+                        edit_type = st.selectbox("매매 유형", ["INVEST", "REBAL", "REPLACE"],
+                                                 index=2 if "REPLACE" in existing_memo else (1 if "REBAL" in existing_memo else 0))
+                    with col_m2:
+                        edit_memo_text = st.text_input("메모 내용", value=existing_memo.replace("[INVEST]","").replace("[REBAL]","").replace("[REPLACE]","").strip())
+
+                    st.markdown("<br>", unsafe_allow_html=True)
+
+                    col_btn1, col_btn2 = st.columns(2)
+
+                    with col_btn1:
+                        if st.button("💾 위 내용으로 덮어쓰기 (수정)", width='stretch',
+                                     disabled=is_locked_cash):
+                            # 최종 메모 생성 (유형 태그 결합)
+                            final_memo = f"[{edit_type}] {edit_memo_text}".strip()
+
+                            # database.py의 update_trade 함수에 final_memo 전달
+                            if update_trade(target_rowid, edit_date.isoformat(), edit_action, edit_ticker, edit_quantity, edit_price, edit_amount, final_memo):
+                                _portfolio_sync = _sync_portfolio_after_ledger_change(
+                                    edit_date,
+                                    executed_prices=(
+                                        {}
+                                        if is_cash
+                                        else {str(edit_ticker).upper(): (
+                                            edit_price, edit_date.isoformat())}
+                                    ),
+                                )
+                                _sync_suffix = (
+                                    " · 포트폴리오 즉시 반영"
+                                    if _portfolio_sync.get("status") == "complete"
+                                    else " · 포트폴리오 반영 대기"
+                                )
+                                _notify(
+                                    f"✅ ID {target_rowid} 수정 완료{_sync_suffix}", icon="✅")
+                                st.rerun()
+                            else:
+                                st.error("수정에 실패했습니다.")
+
+                    with col_btn2:
+                        del_chk = st.checkbox(
+                            "삭제 확인 (되돌릴 수 없음)",
+                            key=f"del_trade_confirm_{target_rowid}",
+                            disabled=is_locked_cash,
+                        )
+                        if st.button(
+                            "🗑️ 영구 삭제",
+                            type="primary",
+                            width='stretch',
+                            disabled=(not del_chk) or is_locked_cash,
+                        ):
+                            if delete_trade(target_rowid):
+                                _portfolio_sync = _sync_portfolio_after_ledger_change(
+                                    str(target_data["date"]))
+                                _sync_suffix = (
+                                    " · 포트폴리오 즉시 반영"
+                                    if _portfolio_sync.get("status") == "complete"
+                                    else " · 포트폴리오 반영 대기"
+                                )
+                                _notify(
+                                    f"🗑️ ID {target_rowid} 삭제 완료{_sync_suffix}", icon="⚠️")
+                                st.rerun()
+                            else:
+                                st.error("삭제에 실패했습니다.")
+
+                        # --- v4.31 신규: 일지 작성 및 탭 강제 이동 ---
+                        st.markdown("---")
+                        render_page_link(
+                            "pages/08_review_journal.py",
+                            label="📓 투자 일지·리뷰 열기",
+                            icon="📓",
+                        )
+                            # 1. 일지 탭으로 넘길 데이터 세팅
+
+                            # ✅ v4.31 핵심 수정: 위젯의 고유 키값을 직접 변경하여 조종간을 강제로 꺾음
+
+                            # 2. 앱 재실행하여 화면 전환
             else:
                 st.info("조회된 매매 기록이 없습니다.")
-                
+
         except Exception as e:
             st.error(f"일지 로드 실패: {e}")

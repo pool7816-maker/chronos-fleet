@@ -47,6 +47,29 @@ def _cash_snapshot(con):
     return {"cash": load_cash_ledger_evidence(connection=con), "today_confirmation_rows": rows}
 
 
+def dividend_values(body):
+    """Shared, pure validation for the dividend preview and final transaction."""
+    from database import validate_kst_iso_date
+    core._fields(body, ("date", "source_ticker", "net_cash_usd", "fx_rate"),
+                 ("gross_usd", "withholding_usd", "source_ref", "memo"))
+    day = validate_kst_iso_date(body["date"], field_name="dividend date")
+    ticker = body["source_ticker"]
+    if not isinstance(ticker, str) or not re.fullmatch(r"[A-Z][A-Z0-9.-]{0,11}", ticker) or ticker == "CASH":
+        raise ValueError("배당 원천 티커를 확인하세요.")
+    net, fx = core._number(body["net_cash_usd"]), core._number(body["fx_rate"])
+    krw = core._number(net * fx)
+    gross, tax = body.get("gross_usd"), body.get("withholding_usd")
+    if (gross is None) != (tax is None):
+        raise ValueError("총배당과 원천세는 함께 입력하거나 모두 미확인으로 남겨주세요.")
+    if gross is not None:
+        gross, tax = core._number(gross), core._number(tax, zero=True)
+        if abs(gross - tax - net) > 0.00000001:
+            raise ValueError("총배당에서 원천세를 뺀 금액이 실제 순입금과 다릅니다.")
+    return {"date": day, "source_ticker": ticker, "net_cash_usd": net, "fx_rate": fx,
+            "amount_krw": krw, "gross_usd": gross, "withholding_usd": tax,
+            "source_ref": core._memo(body.get("source_ref", "")), "memo": core._memo(body.get("memo", ""))}
+
+
 def _apply(con, command, body):
     from database import (save_external_cash_in_transaction, save_available_cash_balance_in_transaction,
                           save_dividend_in_transaction)
@@ -69,21 +92,10 @@ def _apply(con, command, body):
         return facts, facts["as_of_date"]
     if command != "DIVIDEND_RECORD":
         raise ValueError("이 명령의 저장 처리는 아직 구현되지 않았습니다.")
-    core._fields(body, ("date", "source_ticker", "net_cash_usd", "fx_rate"),
-                 ("gross_usd", "withholding_usd", "source_ref", "memo"))
-    ticker = body["source_ticker"]
-    if not isinstance(ticker, str) or not re.fullmatch(r"[A-Z][A-Z0-9.-]{0,11}", ticker) or ticker == "CASH":
-        raise ValueError("배당 원천 티커를 확인하세요.")
-    net, fx = core._number(body["net_cash_usd"]), core._number(body["fx_rate"])
-    gross, tax = body.get("gross_usd"), body.get("withholding_usd")
-    if (gross is None) != (tax is None):
-        raise ValueError("총배당과 원천세는 함께 입력하거나 모두 미확인으로 남겨주세요.")
-    if gross is not None:
-        gross, tax = core._number(gross), core._number(tax, zero=True)
-        if abs(gross - tax - net) > 0.00000001:
-            raise ValueError("총배당에서 원천세를 뺀 금액이 실제 순입금과 다릅니다.")
-    facts = save_dividend_in_transaction(con, body["date"], ticker, net, fx, memo)
-    facts.update(gross_usd=gross, withholding_usd=tax, source_ref=core._memo(body.get("source_ref", "")))
+    value = dividend_values(body)
+    facts = save_dividend_in_transaction(con, value["date"], value["source_ticker"],
+                                         value["net_cash_usd"], value["fx_rate"], value["memo"])
+    facts.update(gross_usd=value["gross_usd"], withholding_usd=value["withholding_usd"], source_ref=value["source_ref"])
     return facts, body["date"]
 
 

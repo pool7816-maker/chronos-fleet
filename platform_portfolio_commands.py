@@ -150,6 +150,44 @@ def metadata_values(con, body):
             "external_evaluation_asof": asof, "change_note": core._memo(body.get("change_note") if body.get("change_note") is not None else "")}
 
 
+def _field_correction(rows, kind, body):
+    """Explicit field correction. No implied FX, fee, deposit or memo association."""
+    core._fields(body, ("changes", "reason"), ("cash_changes",))
+    changes = body["changes"]
+    core._fields(changes, (), ("quantity", "price", "amount_krw", "memo"))
+    cash_changes = body.get("cash_changes", {})
+    core._fields(cash_changes, (), ("AUTO_CASH", "EXTERNAL_CASH"))
+    if not changes and not cash_changes:
+        raise ValueError("정정할 값을 선택하세요.")
+    result = [dict(row) for row in rows]
+    asset = next(row for row in result if row["ticker"] != "CASH")
+    for key, value in changes.items():
+        asset[key] = core._memo(value) if key == "memo" else core._number(value, zero=key == "amount_krw")
+    if kind == "LEGACY_TRADE" and cash_changes:
+        raise ValueError("그룹 없는 기존 거래에 현금을 추정 연결할 수 없습니다.")
+    for leg_type, values in cash_changes.items():
+        core._fields(values, ("quantity", "amount_krw"))
+        row = next((r for r in result if r["leg_type"] == leg_type), None)
+        if row is None:
+            raise ValueError("존재하는 연결 현금만 명시 정정할 수 있습니다.")
+        row.update(quantity=core._number(values["quantity"]), amount_krw=core._number(values["amount_krw"], zero=True))
+    from database import validate_kst_iso_date
+    validate_kst_iso_date(asset["date"], field_name="trade date")
+    ticker(asset["ticker"])
+    if asset["action"] not in {"BUY", "SELL"}:
+        raise ValueError("기존 매수·매도 구분을 확인하세요.")
+    core._number(asset["quantity"])
+    core._number(asset["price"])
+    if asset["amount_krw"] is not None:
+        core._number(asset["amount_krw"], zero=True)
+    if kind == "TRADE_GROUP":
+        from database import validated_trade_legs
+        validated_trade_legs(result)  # Validate without normalizing untouched raw fields.
+    if core.canonical(result) == core.canonical(rows):
+        raise ValueError("변경된 값이 없습니다.")
+    return result, {asset["ticker"]: (asset["price"], asset["date"])}
+
+
 def prepare(con, command, target, body):
     if command in external.COMMANDS:
         return external.prepare(con, command, target, body)
@@ -178,6 +216,9 @@ def prepare(con, command, target, body):
         if command == "TRADE_GROUP_VOID":
             core._fields(body, ("reason",))
             plan["after"] = {"rows": []}
+        elif "changes" in body:
+            corrected, prices = _field_correction(rows, kind, body)
+            plan.update(after={"rows": corrected}, prices=prices)
         else:
             trade = {k: v for k, v in body.items() if k != "reason"}
             asset = next((r for r in rows if r["ticker"] != "CASH"), rows[0])
@@ -367,6 +408,13 @@ def preview(value):
             expected = None if value["target"] == {"kind": "NEW"} else core.digest(current)
             if value["expected_target_sha256"] != expected:
                 raise core.APIError("STALE_TARGET", "선택한 대상이 변경됐습니다. 다시 조회·확인하세요.")
+            if value["command"] == "DIVIDEND_RECORD":
+                if value["target"] != {"kind": "NEW"}:
+                    raise ValueError("배당은 새 현금 사건으로 기록하세요.")
+                from platform_commands import dividend_values
+                dividend = dividend_values(value["body"])
+                return {"request": value, "before": None, "after": dividend, "scope": "PORTFOLIO",
+                        "notice": "실수령 배당을 CASH에 한 번 기록합니다. 미확인 세전 배당·원천세는 미확인으로 보존합니다."}
             plan = prepare(con, value["command"], value["target"], value["body"])
             notice = (external.NOTICE if value["command"] in external.COMMANDS else
                       "자동 결산은 저장 자료의 참고 회고이며 현재 전략 판단·계좌 전체 성과 인증이 아닙니다. 사용자 메모와 자동 영역은 서로 보존하고 이전 이력은 변경하지 않습니다."

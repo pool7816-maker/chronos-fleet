@@ -32,7 +32,7 @@ pages = {
 
 navigation = st.navigation(pages)
 if write_policy() != "LEGACY":
-    st.sidebar.info("기존 본체는 조회 전용입니다. 새 크로노스 브리핑에서 기록 가능 상태를 확인하세요.")
+    st.sidebar.info("DB 직접 쓰기는 잠겨 있습니다. 거래 화면의 매매 정정·배당은 공통 기록 서버로 저장합니다. 다른 기록은 새 크로노스 브리핑에서 확인하세요.")
 with legacy_interface():
     render_sidebar_health()
     navigation.run()
