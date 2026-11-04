@@ -1,5 +1,14 @@
 # 크로노스 — 현재 남은 작업
 
+## 2026-11-05 오프라인 대량 이력 검증
+
+[불변 사본의 대량 generation 재생](OFFLINE_GENERATION_CAPACITY_AUDIT_20261105.md)을 별도 도구로 추가했다.
+원본·manifest·외부 pin·plan SHA를 결속해 새 private 사본에서 frozen 전체 재생을 검사한다.
+운영 read 8초/write 3초·기존 archive 호출 상한 30초는 그대로이며 새 오프라인 사본 작업만 유한 예산을 갖는다.
+합성 100k 구조/사본 검사의 실제 건수·결과와 전체 소스 검증은 private `20261105-generation-capacity-f4d8c5b1`을 따른다.
+이를 실제 유효 관측·운영 write/용량 인증·새 세대 발행으로 올리지 않는다. 실제 기록자 계측/발행은 계속 별도다.
+아래 성과 묶음 a3c41a5는 587 compile/3887 passed·실제 화면·master/GitHub/Drive 반영을 완료했다.
+
 ## 2026-11-05 확인한 시작점 이후의 성과 검토 연결
 
 [시작점·후속 사실·달러 성과/QQQ 검토](DECLARED_ACCOUNT_PERIOD_REPORT_20261105.md)를 추가했다.

@@ -1,5 +1,15 @@
 # 크로노스 — 새 창용 전체 시스템 인수인계
 
+### 2026-11-05 불변 사본 대량 재생 검사·추가 독립 후속
+
+상세 docs/OFFLINE_GENERATION_CAPACITY_AUDIT_20261105.md. 운영/retired 경로를 거절하고 별도 source SHA·
+manifest·외부 pin·plan을 결속한 새 사본에서 frozen 전체 사건 재생을 수행한다. 디스크 prefix/cursor 생략은 없다.
+운영 read8/write3·기존 archive30초는 그대로이며 명시 오프라인 사본 작업만 별도 유한 예산이다.
+100k 합성 검사·실제 시간/bytes·소스 전체 검증과 최종 동기화는 새 private
+D:\chronos-data\record-rehearsals\20261105-generation-capacity-f4d8c5b1의 FINAL_RESULT.json/manifest.json을 따른다.
+이전 a3c41a5 성과 묶음은 587 compile/3887 passed·실제 화면·master/GitHub/Drive 반영을 완료했다.
+실제 원장/기록자 성능·유효 관측·새 세대/승격·주문은 이 사본 시험으로 인증하지 않는다.
+
 ### 2026-11-05 시작점 이후 성과 검토 연결·사용자 부재 중 후속
 
 상세 docs/DECLARED_ACCOUNT_PERIOD_REPORT_20261105.md. 보관한 특정 시작점 버전/원래 receipt 또는 검토 파일을

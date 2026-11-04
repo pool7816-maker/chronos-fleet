@@ -329,6 +329,10 @@ Streamlit/명시 CLI의 검토 후보일 뿐 실제 기준점 저장·계좌 성
 
 ## 12. W08 — 새 generation 한정 기록과 3초 예산
 
+2026-11-05 [불변 사본의 대량 검증 도구](OFFLINE_GENERATION_CAPACITY_AUDIT_20261105.md)를 추가했다.
+외부 manifest/pin·사본 bytes에 결속해 frozen 전체 재생을 별도 유한 작업으로 검사한다.
+운영 read/write·기존 archive 예산은 그대로이며 합성 100k 결과는 실제 운영 용량/3초 쓰기 인증과 구분한다.
+
 기존 `annex_generation*`, 같은 snapshot 참조·읽기 연결, schema 확장/캡처 기반을 재사용한다.
 역사 문서의 v11 pending/0행을 현재 상태로 복사하지 않는다. 시작 시 현재 v14 호환성·실제 이력,
 현재 코드/descriptor/capsule·v1 외부 pin·source 상태를 읽기 대조한다.
