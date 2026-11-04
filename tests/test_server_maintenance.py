@@ -1,5 +1,11 @@
 """Synthetic process handles/tasks. No real restart, network or operating DB."""
 from copy import deepcopy
+import base64
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
 
 import pytest
 import server_maintenance as maintenance
@@ -98,3 +104,40 @@ def test_other_process_after_exit_blocks_a_duplicate_writer():
     with pytest.raises(ValueError,match="second writer"):
         maintenance.apply(plan(value),backend,now=AT,evidence=lambda *x:None,sleep=lambda _:None)
     assert backend.actions==["stop",("terminate",100)]
+
+
+@pytest.mark.skipif(os.name != "nt",reason="Windows CIM adapter")
+@pytest.mark.parametrize("query_fails",[False,True])
+def test_tcp_owner_query_preserves_raw_states_and_never_treats_query_failure_as_absence(tmp_path,query_fails):
+    root=Path(__file__).resolve().parents[1]
+    shutil.copyfile(root/"server_maintenance_windows.ps1",tmp_path/"server_maintenance_windows.ps1")
+    (tmp_path/"unattended_task_contract.ps1").write_text("function Get-ChronosTaskBinding { @{bound=$true} }\nfunction Get-ChronosTaskXmlHash { '"+'a'*64+"' }",encoding="utf-8")
+    request=base64.b64encode(json.dumps({"action":"inspect","root":str(tmp_path),"port":8765}).encode()).decode()
+    script=r'''
+$ErrorActionPreference='Stop'
+function Get-CimInstance { param($ClassName) @() }
+function Get-ScheduledTask { param($TaskName,$TaskPath) @{State='Running'} }
+function Export-ScheduledTask { param($TaskName,$TaskPath) '<Task />' }
+function Start-ScheduledTask { throw 'No task start allowed' }
+function Stop-ScheduledTask { throw 'No task stop allowed' }
+function Get-NetTCPConnection {
+    param($ErrorAction,$State,$LocalPort)
+    if($PSBoundParameters.ContainsKey('State') -or $PSBoundParameters.ContainsKey('LocalPort')){throw 'No filtered-state absence inference'}
+    if($global:queryFails){throw 'Synthetic provider failure'}
+    @([pscustomobject]@{State=1;LocalAddress='127.0.0.1';LocalPort=8765;OwningProcess=123},
+      [pscustomobject]@{State=5;LocalAddress='127.0.0.1';LocalPort=8765;OwningProcess=123},
+      [pscustomobject]@{State=11;LocalAddress='127.0.0.1';LocalPort=8765;OwningProcess=0})
+}
+'''
+    script += '$global:queryFails=$'+str(query_fails).lower()+"\n"
+    script += "& (Join-Path $PSScriptRoot 'server_maintenance_windows.ps1') -RequestBase64 '"+request+"'\n"
+    path=tmp_path/"fixture.ps1";path.write_text(script,encoding="utf-8")
+    run=subprocess.run(["powershell.exe","-NoProfile","-NonInteractive","-ExecutionPolicy","Bypass","-File",str(path)],
+                       capture_output=True,encoding="utf-8",errors="replace",timeout=30)
+    if query_fails:
+        assert run.returncode != 0 and not run.stdout.strip()
+    else:
+        assert run.returncode==0,run.stderr
+        value=json.loads(run.stdout)
+        assert len(value["listeners"])==1 and value["listeners"][0]["OwningProcess"]==123
+        assert [v["State"] for v in value["tcp_owner_observations"]]==[1,5]

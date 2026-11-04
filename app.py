@@ -32,7 +32,7 @@ pages = {
 
 navigation = st.navigation(pages)
 if write_policy() != "LEGACY":
-    st.sidebar.info("DB 직접 쓰기는 잠겨 있습니다. 거래 화면의 매매 정정·배당은 공통 기록 서버로 저장합니다. 다른 기록은 새 크로노스 브리핑에서 확인하세요.")
+    st.sidebar.info("매매·현금·배당·수동 지표는 각 화면에서 미리보기 후 기록할 수 있습니다. 위성·판단·결산 등은 안내된 공통 기록 화면에서 진행하세요.")
 with legacy_interface():
     render_sidebar_health()
     navigation.run()

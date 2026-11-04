@@ -1,5 +1,14 @@
 # 크로노스 — 현재 남은 작업
 
+## 2026-11-04 분할 재생과 실제 운영 후속
+
+[제공 입력 회계의 분할·재개](ACCOUNT_STREAM_REPLAY_20261104.md)를 추가했다. FIFO·현금·미결제·보류 주문·
+고정 탄약/기어·누적 성과·prefix/row hash를 보존한다. 기존 단일 500 상한·결과와 원천/생산 경계는 유지한다.
+합성 501세션과 동일 짧은 입력의 분할 hash를 대조하며 raw 전술/latch·실제 장기 ETF/OOS는 남는다.
+P1 b154ec0의 source 전체 검증·master/GitHub/Drive·실제 runtime/화면과 BACKUP/MONITOR 복귀 정의 갱신은 완료했다.
+정확 source/결과는 새 private 폴더의 phase1-result.json 및 후속 최종 결과를 따른다. 원래 TCP enum 불일치도 보존한다.
+실제 BAC/배당·시작 잔고, 원본4지표 자동화·폼 종료·물리 시험·UNSET/생산 승격과 삭제 관문은 미해결이다.
+
 ## 2026-11-04 부재 중 독립 후속
 
 [후속 기록 경로·시작점/성과·운영/복구 준비](AUTONOMOUS_FOLLOWUP_20261104.md)를 구현했다.

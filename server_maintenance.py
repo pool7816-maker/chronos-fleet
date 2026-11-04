@@ -49,7 +49,7 @@ def runtime(view, expected, *, running_code):
             and value.get("code_sha256") == running_code, "Server identity changed")
     require(type(value.get("pid")) is int and value["pid"] > 0 and isinstance(value.get("instance_id"), str), "Server PID/instance required")
     listeners, processes = view["listeners"], view["processes"]
-    require(len(listeners) == 1 and listeners[0] == {"address":"127.0.0.1", "port":view["port"], "pid":value["pid"]}, "Exactly one localhost listener required")
+    require(len(listeners) == 1 and listeners[0] == {"address":"127.0.0.1", "port":view["port"], "pid":value["pid"]}, "One localhost port owner plus authenticated service required")
     matches = [p for p in processes if p["pid"] == value["pid"]]
     require(len(matches) == 1 and len(processes) in (1,2), "One runtime and optional exact venv launcher required")
     process = matches[0]
@@ -204,7 +204,8 @@ class WindowsBackend:
             try: health = HTTPSAPI(self.config["origin"], expected_config_sha256=self.expected["config_sha256"])("/api/v1/health")
             except RecordingError as exc: health_error=exc.code
         return {"root":str(self.root),"port":self.port,"task":raw["task"],"task_xml":raw["task_xml"],
-                "listeners":listeners,"processes":self.processes(raw["processes"]),"health":health,"health_error":health_error,
+                "listeners":listeners,"tcp_owner_observations":raw["tcp_owner_observations"],
+                "processes":self.processes(raw["processes"]),"health":health,"health_error":health_error,
                 "config_sha256":{name:hashlib.sha256((self.root/name).read_bytes()).hexdigest() for name in CONFIGS},
                 "tool_sha256":{name:hashlib.sha256(Path(__file__).with_name(name).read_bytes().replace(b'\r\n',b'\n')).hexdigest() for name in TOOLS},
                 "target_identity":expected_identity(self.root, self.config)}

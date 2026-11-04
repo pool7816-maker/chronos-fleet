@@ -16,7 +16,12 @@ if ($req.action -eq 'process') { @{processes=$processes}|ConvertTo-Json -Depth 6
 . (Join-Path $req.root 'unattended_task_contract.ps1')
 $task=Get-ScheduledTask -TaskName $taskName -TaskPath '\'
 $xml=Export-ScheduledTask -TaskName $taskName -TaskPath '\'
-$listeners=@(Get-NetTCPConnection -State Listen -LocalPort $req.port -ErrorAction SilentlyContinue | Select-Object LocalAddress,LocalPort,OwningProcess)
+# A filtered State query can omit a responding socket on the installed provider.
+# Keep raw states as evidence; combine unique port ownership with authenticated
+# health/PID identity. A query failure is UNKNOWN, never an empty/free port.
+$owners=@(Get-NetTCPConnection -ErrorAction Stop | Where-Object { $_.LocalPort -eq $req.port -and $_.OwningProcess -gt 0 })
+$listeners=@($owners | Select-Object LocalAddress,LocalPort,OwningProcess -Unique)
 @{task=@{name=$taskName;state=[string]$task.State;sha256=(Get-ChronosTaskXmlHash $xml);
     bound=(Get-ChronosTaskBinding $task 'SERVER' $req.root).bound};task_xml=$xml;
-    listeners=$listeners;processes=$processes}|ConvertTo-Json -Depth 8 -Compress
+    listeners=$listeners;tcp_owner_observations=@($owners|Select-Object State,LocalAddress,LocalPort,OwningProcess);
+    processes=$processes}|ConvertTo-Json -Depth 8 -Compress

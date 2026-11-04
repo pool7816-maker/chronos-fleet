@@ -179,7 +179,7 @@ def _next_release_ism_svc(today=None):
 
 
 def _next_release_bofa_fms(today=None):
-    """BofA FMS 다음 발표일 — 매월 둘째 화요일"""
+    """기존 둘째 화요일 규칙의 참고 예상일. 공식 발표 일정 인증이 아니다."""
     today = today or kst_today()
     this_month = _nth_weekday_of_month(today.year, today.month, 1, 2)  # 화=1, 둘째
     if this_month and this_month >= today:
@@ -200,11 +200,11 @@ def _render_dday_caption(last_input_date, next_release_date, cycle_days, label):
     if next_release_date:
         if days_until is not None:
             if days_until == 0:
-                parts.append(f"📅 다음 발표: **오늘** ({next_release_date})")
+                parts.append(f"📅 규칙 기반 예상 발표: **오늘** ({next_release_date})")
             elif days_until > 0:
-                parts.append(f"📅 다음 발표: {next_release_date} (D-{days_until})")
+                parts.append(f"📅 규칙 기반 예상 발표: {next_release_date} (D-{days_until})")
             else:
-                parts.append(f"📅 직전 발표: {next_release_date} (D+{abs(days_until)} 경과)")
+                parts.append(f"📅 규칙 기반 예상일: {next_release_date} (D+{abs(days_until)} 경과)")
     if last_input_date and days_since is not None:
         parts.append(f"마지막 입력: {last_input_date} (D+{days_since})")
     else:
@@ -521,7 +521,7 @@ st.markdown("---")
 # ══════════════════════════════════════════════════════════════════════
 
 st.subheader("💵 BofA FMS 현금 비중 (월간)")
-st.caption("매월 둘째 화요일 발표 | BofA Global Research | 원본 자동화 검증 전 수동 유지")
+st.caption("월간 발표 · 공식 일정은 원출처 확인 | BofA Global Research | 원본 자동화 검증 전 수동 유지")
 
 prev_fms, prev_fms_date = _latest("BofA_FMS_CASH")
 _render_dday_caption(

@@ -11,7 +11,7 @@ def common_app_url():
 
 
 def render_common_recording_link(st, label):
-    st.info(label + "은 공통 기록 화면에서 입력·미리보기·저장 확인을 진행하세요.")
+    st.info(label + " 입력은 공통 기록 화면에서 미리보기·저장 확인을 진행하세요.")
     try:
         st.link_button("공통 기록 화면 열기", common_app_url())
     except (OSError, KeyError, ValueError, RuntimeError):

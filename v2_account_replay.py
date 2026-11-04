@@ -204,7 +204,7 @@ def _weighted_plan(frame,cash,lots,tickers,pending,weights,costs,mode):
             orders.append(_order(t,-delta,prices[t],"SELL",mode,sha))
     return plan,orders
 
-def replay(spec):
+def _run(spec, *, carry=None, seed_sha256=None):
     spec=deepcopy(spec)
     required={"contract","foundation","events","initial_lots","settlement_sessions","fx_spread_bps"}
     if not required<=set(spec) or set(spec)-required-{"strategy_mode","target_weights","execution_delay_sessions","slippage_bps"}:
@@ -255,9 +255,28 @@ def replay(spec):
     previous=digest(spec);total_flow=total_fee=0.;previous_nav=None
     initial_nav=cash+sum(q*base["frames"][0]["decision_prices"][t]["value"] for t,q in _positions(lots,tickers).items())
     lots.sort(key=lambda l:(instant(l["acquired_at"]),l["id"]))
+    offset=0
+    if carry is not None:
+        # Only the separate hash/prefix-bound research stream adapter uses this
+        # internal continuation. The original public replay starts from its
+        # declared initial book and keeps its original v1/v2 result contract.
+        carry=deepcopy(carry)
+        keys(carry,("next_index","cash","lots","pending","deferred","ammo","gear","completed","cycles","actions",
+                    "previous_sha256","total_flow","total_fee","previous_nav","initial_nav","last_execution_at"))
+        offset=carry["next_index"]
+        foundation._integer(offset,1,10000)
+        if instant(base["frames"][0]["decision_at"]) <= instant(carry["last_execution_at"]):
+            raise ResearchError("ACCOUNT_CONTINUATION_TIMELINE")
+        cash,lots,pending,deferred=(carry[k] for k in ("cash","lots","pending","deferred"))
+        ammo,gear,completed=(carry[k] for k in ("ammo","gear","completed"))
+        cycles,actions=set(carry["cycles"]),set(carry["actions"])
+        previous,total_flow,total_fee=(carry[k] for k in ("previous_sha256","total_flow","total_fee"))
+        previous_nav,initial_nav=carry["previous_nav"],carry["initial_nav"]
+    elif seed_sha256 is not None:
+        previous=seed_sha256
     def nav(prices):
         return cash+math.fsum(r["amount"] for r in pending)+math.fsum(q*prices[t] for t,q in _positions(lots,tickers).items())
-    for index,(frame,event) in enumerate(zip(base["frames"],spec["events"])):
+    for index,(frame,event) in enumerate(zip(base["frames"],spec["events"]),start=offset):
         e=_event(event);prices={t:p["value"] for t,p in frame["decision_prices"].items()}
         decision_session=latest_completed_xnys_session(frame["decision_at"])["latest_completed_session_date"]
         execution_session=instant(frame["execution_at"]).astimezone(XNYS_TIMEZONE).date().isoformat()
@@ -451,7 +470,19 @@ def replay(spec):
         payload["delay_model"]="FIXED_ORDER_LIMIT_QUANTITY_CURRENT_CONTROL_RECHECK_ACTUAL_FILL_SETTLEMENT"
     if len(encode(payload))>4_000_000:raise ResearchError("ACCOUNT_RESULT_LIMIT")
     if base["engine_identity"]!=foundation.engine_identity():raise ResearchError("ACCOUNT_ENGINE_CHANGED")
-    return {"payload":payload,"sha256":digest(payload)}
+    result={"payload":payload,"sha256":digest(payload)}
+    if carry is not None or seed_sha256 is not None:
+        continuation={"next_index":offset+len(rows),"cash":cash,"lots":deepcopy(lots),"pending":deepcopy(pending),
+            "deferred":deepcopy(deferred),"ammo":deepcopy(ammo),"gear":gear,"completed":list(completed),
+            "cycles":sorted(cycles),"actions":sorted(actions),"previous_sha256":previous,"total_flow":total_flow,
+            "total_fee":total_fee,"previous_nav":previous_nav,"initial_nav":initial_nav,
+            "last_execution_at":base["frames"][-1]["execution_at"]}
+        return {"result":result,"carry":continuation}
+    return result
+
+
+def replay(spec):
+    return _run(spec)
 
 
 def verify_result(spec,result):

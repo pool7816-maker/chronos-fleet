@@ -1,5 +1,14 @@
 # 크로노스 — 새 창용 전체 시스템 인수인계
 
+### 2026-11-04 제공 입력 분할 재생·실제 운영 후속
+
+상세 docs/ACCOUNT_STREAM_REPLAY_20261104.md. 기존 단일 재생의 상한/결과를 보존하며 회계·FIFO·현금·미결제·
+보류 주문·고정 탄약/기어·성과/prefix를 구간 사이에 이어받는 별도 연구 계약을 추가했다. raw 전술 원천/latch 재구성은 남는다.
+P1 b154ec0의 570 compile/3766 non-live와 master/GitHub/Drive, 새 runtime/실제 화면, 복귀 event만 추가한
+BACKUP/MONITOR 정의를 확인했다. 실제 절전·로그아웃/폰 시험·금융 저장·새 세대/주문은 하지 않았다.
+최신 실제 결과는 private `20261104-autonomous-followup-9fdc1a63`의 단계별 result/manifest로 대조한다.
+본 묶음 source 검증/원격 반영은 별도 새 receipt·Git/sync가 정본이다. 아래 옛 예정/미적용을 현재값으로 읽지 않는다.
+
 ### 2026-11-04 부재 중 독립 후속
 
 최신 독립 후속은 docs/AUTONOMOUS_FOLLOWUP_20261104.md와 docs/TODO_NEXT.md 맨 위를 따른다.
