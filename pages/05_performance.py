@@ -483,3 +483,5 @@ if not legacy_writes_allowed():
     from ui.streamlit_recording_panel import render_recording_recovery
     render_recording_recovery(st)
 render_account_startpoint_panel(st, enable_storage=not legacy_writes_allowed())
+from ui.declared_account_report_panel import render_declared_account_report_panel
+render_declared_account_report_panel(st)

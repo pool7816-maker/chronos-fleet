@@ -1,5 +1,15 @@
 # 크로노스 — 새 창용 전체 시스템 인수인계
 
+### 2026-11-05 시작점 이후 성과 검토 연결·사용자 부재 중 후속
+
+상세 docs/DECLARED_ACCOUNT_PERIOD_REPORT_20261105.md. 보관한 특정 시작점 버전/원래 receipt 또는 검토 파일을
+이후 선언 사건·가격과 결속해 USD 연결 수익률·금액가중 수익률·종목별 기간 달러 손익과 선택 QQQ 경로를 검토한다.
+미확인·입력 변경·미래/공백·가격/비용/결제 누락을 추정하지 않는다. FIFO/실계좌 인증·자동 추적/원장 정상화는 아니다.
+실제 BAC/배당·시작 잔고는 미확정으로 보존하고 사용자 판단/PC 실측 항목은 private 목록으로 모은다.
+최종 source 검증·실제 화면/GitHub/Drive와 현재 상태는 새 private
+D:\chronos-data\record-rehearsals\20261105-performance-followup-4c81d6e2의 FINAL_RESULT.json/AUTONOMOUS_RESULT.md/manifest.json을 따른다.
+이전 20261104-autonomous-followup-9fdc1a63의 최종·실패/연구·복구/과거 hash는 보존한다.
+
 ### 2026-11-05 자동 지표 날짜 보완·최종 통합
 
 상세 docs/INDICATOR_OBSERVATION_DISPLAY_20261105.md. 입력 센터 자동 4지표의 관측월·기록된 확보 시각·
