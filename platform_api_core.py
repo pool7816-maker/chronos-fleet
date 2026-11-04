@@ -230,6 +230,31 @@ def record_trade_note(con, note, day):
     return save_action_log_in_transaction(con, day, value["suggested_action"], True, value["reason"], value["memo"], record_source="USER_NOTE")
 
 
+def preview_record(value):
+    """Read-only preview for the unchanged v12 TRADE envelope."""
+    try:
+        _fields(value, ("operation", "body", "expected_state_token"))
+        if value["operation"] != "TRADE":
+            raise ValueError("지원하는 매매 입력을 선택하세요.")
+        with readonly_snapshot() as scope:
+            _capability(scope.connection)
+            if record_state(scope.connection)["state_token"] != value["expected_state_token"]:
+                raise APIError("STALE_RECORD_STATE", "원장이 변경됐습니다. 다시 미리보기하세요.")
+            body = value["body"]
+            if not isinstance(body, dict):
+                raise ValueError("매매 입력 내용을 확인하세요.")
+            legs, _, _ = trade_legs({k:v for k,v in body.items() if k != "action_note"})
+            if "action_note" in body:
+                from platform_ammo_commands import action_values
+                note = action_values(body["action_note"], attached=True)
+                if note["date"] != body["date"]:
+                    raise ValueError("거래와 실행 메모의 날짜가 다릅니다.")
+            return {"request": value, "before": None, "after": {"rows": legs}, "scope": "PORTFOLIO",
+                    "notice": "체결 수량·실제 수수료·환율과 현금 변화를 확인합니다. 주문을 실행하지 않습니다."}
+    except (ValueError, TypeError, OverflowError) as exc:
+        raise APIError("INVALID_RECORD", str(exc), 422) from exc
+
+
 def _cash(con, body):
     from database import save_strategy_cash_reconciliation_in_transaction, mark_portfolio_snapshot_dirty
     from record_taxonomy import CASH_ADJUSTMENTS

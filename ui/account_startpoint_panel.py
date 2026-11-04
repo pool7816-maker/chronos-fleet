@@ -1,7 +1,7 @@
-"""Structured candidate review only; no DB, network or financial persistence."""
+"""Pure review; optional explicit-click storage uses the common writer only."""
 
 
-def render_account_startpoint_panel(st, *, reviewed_at=None):
+def render_account_startpoint_panel(st, *, reviewed_at=None, enable_storage=False):
     from datetime import datetime, timezone
     import hashlib
     from account_startpoint import (CONTRACT, CURRENCY, PRICE_BASIS, HOLDING_STATES, PENDING_STATES, SOURCE_KINDS,
@@ -9,7 +9,10 @@ def render_account_startpoint_panel(st, *, reviewed_at=None):
     from research_observations import digest, encode
 
     with st.expander("계좌 성과 시작점 검토", expanded=False):
-        st.caption("확인 가능한 기준일의 달러 계좌 한 개를 검토합니다. 보유·원가 보정과 별도이며, 입력한 잔고를 저장하거나 성과 기록을 시작하지 않습니다.")
+        st.caption("확인 가능한 기준일의 달러 계좌 한 개를 검토합니다. 후보 보관은 거래·현금·보유·세금 원장을 바꾸지 않으며, 과거 성과를 복원하거나 성과 추적을 시작하지 않습니다.")
+        if enable_storage:
+            from ui.streamlit_recording_panel import render_startpoint_history
+            render_startpoint_history(st)
         as_of = st.date_input("잔고 기준일", value=None, key="startpoint_date")
         cash = st.number_input("결제된 현금 (USD, 미결제 대금과 분리)", min_value=0., max_value=1e15,
                                value=None, step=1., key="startpoint_cash")
@@ -65,8 +68,9 @@ def render_account_startpoint_panel(st, *, reviewed_at=None):
         selection = digest(candidate)
         if st.button("시작점 검토", key="startpoint_review"):
             try:
-                result = review(candidate, reviewed_at or datetime.now(timezone.utc).isoformat(timespec="microseconds"))
-                st.session_state["startpoint_output"] = {"selection":selection,"candidate":candidate,"result":result}
+                at = reviewed_at or datetime.now(timezone.utc).isoformat(timespec="microseconds")
+                result = review(candidate, at)
+                st.session_state["startpoint_output"] = {"selection":selection,"candidate":candidate,"result":result,"reviewed_at":at}
             except (ValueError, TypeError, KeyError, OverflowError):
                 st.session_state.pop("startpoint_output", None)
                 st.error("기준일·티커·수량·금액·결제일을 확인해 주세요. 완료 거래일의 양수 잔고와 지원하는 미결제 내역만 검토할 수 있습니다.")
@@ -85,3 +89,9 @@ def render_account_startpoint_panel(st, *, reviewed_at=None):
         st.caption("이 기준일 이전의 원금·수익률을 복원한 결과는 아닙니다. 이후 실제 거래·입출금·비용·가격을 확인해 연결해야 성과를 계산할 수 있습니다.")
         st.download_button("시작점 검토 자료 받기", encode({"candidate":saved["candidate"],"review":saved["result"]}),
                            "account_startpoint_review.json", mime="application/json", key="startpoint_download")
+        if enable_storage:
+            from ui.streamlit_recording_panel import _review_and_save
+            memo = st.text_input("시작점 보관 메모 (선택)", key="api_startpoint_memo")
+            body = {"candidate":saved["candidate"], "reviewed_at":saved["reviewed_at"],
+                    "review_sha256":saved["result"]["sha256"], "memo":memo}
+            _review_and_save(st, "api_startpoint", "ACCOUNT_STARTPOINT_DECLARE", body, {"kind":"ACCOUNT_STARTPOINT"})

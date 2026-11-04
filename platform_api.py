@@ -226,6 +226,9 @@ def create_app(access=None, *, writes_enabled=False, web_directory=None, backup_
     async def command_preview(request):
         return await save(request, preview=True)
 
+    async def record_preview(request):
+        return response(await run_in_threadpool(core.preview_record, await read_json(request)))
+
     async def retry_effect(request):
         return await save(request, derived=True)
 
@@ -246,6 +249,7 @@ def create_app(access=None, *, writes_enabled=False, web_directory=None, backup_
         Route("/api/v1/records",save,methods=["POST"]),
         Route("/api/v1/commands",save_command,methods=["POST"]),
         Route("/api/v1/command-preview",command_preview,methods=["POST"]),
+        Route("/api/v1/record-preview",record_preview,methods=["POST"]),
         Route("/api/v1/manual-source-preview",manual_source_preview,methods=["POST"]),
         Route("/api/v1/manage/target",management_target,methods=["GET"]),
         Route("/api/v1/manage/period-history",period_history,methods=["GET"]),
@@ -272,7 +276,7 @@ def create_app(access=None, *, writes_enabled=False, web_directory=None, backup_
         try:
             authorize(request,write=request.method not in ("GET","HEAD","OPTIONS"),
                       preview=request.method == "POST" and scope.get("path") in
-                      {"/api/v1/command-preview", "/api/v1/manual-source-preview"})
+                      {"/api/v1/command-preview", "/api/v1/record-preview", "/api/v1/manual-source-preview"})
             # All response paths, including router 404/405, prohibit private-data caching.
             async def secure_send(message):
                 nonlocal started

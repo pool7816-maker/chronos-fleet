@@ -22,6 +22,7 @@ import streamlit as st
 from datetime import date, datetime, timedelta
 from uuid import uuid4
 
+from ui.recording_routes import legacy_writes_allowed
 from database import get_connection, kst_today, save_market_indicator_rows
 from config import (
     BUFFER_INDICATORS,
@@ -524,6 +525,9 @@ with tab4:
         "저장 시 수동 보정 lineage를 함께 남기며, 현재 시점 값은 수집 화면을 우선하세요."
     )
 
+    if not legacy_writes_allowed():
+        st.info("과거 지표 보정·CSV 반영은 PC 정비 도구에서 계획과 원본을 대조한 뒤 진행하세요. 이 조회 화면에서는 저장하지 않습니다.")
+
     input_method = st.radio(
         "입력 방식",
         ["직접 입력", "CSV 파일 업로드"],
@@ -550,7 +554,7 @@ with tab4:
                 m_value = st.number_input("값", step=0.01, key="t4_value")
 
             m_memo = st.text_input("메모", key="t4_memo")
-            submitted4 = st.form_submit_button("💾 저장")
+            submitted4 = st.form_submit_button("💾 저장", disabled=not legacy_writes_allowed())
 
             if submitted4:
                 try:
@@ -575,7 +579,7 @@ with tab4:
                 st.dataframe(df_csv.head(10), width='stretch')
                 st.markdown(f"총 {len(df_csv)}행 감지")
 
-                if st.button("💾 전체 저장", key="t4_save_csv"):
+                if st.button("💾 전체 저장", key="t4_save_csv", disabled=not legacy_writes_allowed()):
                     required = {"date", "keyword", "value"}
                     if not required.issubset(df_csv.columns):
                         raise ValueError("CSV에 date, keyword, value 헤더가 모두 필요합니다.")

@@ -30,6 +30,17 @@ def render_decision_journal_panel(st):
         events = catalog["events"]
         if catalog["truncated"]:
             st.caption("화면에는 최근 기록 100개를 표시합니다. 전체 자료는 기간을 좁혀 상담 읽기 도구로 조회할 수 있습니다.")
+        from ui.recording_routes import legacy_writes_allowed, render_common_recording_link
+        if not legacy_writes_allowed():
+            render_common_recording_link(st, "판단 원문·거래 연결·과정과 결과 평가")
+            if events:
+                choices = {e["event_id"]: f'{e["decision_date"]} · {e["ticker"] or "전체"} · {INTENTIONS[e["intention"]]}' for e in events}
+                selected = st.selectbox("저장된 판단 보기", list(choices), format_func=choices.get, key="api_decision_read")
+                st.json(next(e for e in events if e["event_id"] == selected))
+            else:
+                st.info("저장된 판단이 없습니다.")
+            return
+
         today = kst_today()
         topics = {item["code"]: item["label"] for item in topic_options()}
         labels = {event["event_id"]: f"{event['decision_date']} · {event['ticker'] or '전체'} · {INTENTIONS[event['intention']]} · {event['event_id'][-8:]}"

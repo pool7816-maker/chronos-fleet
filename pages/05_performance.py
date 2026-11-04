@@ -478,4 +478,8 @@ with tab_observation:
     except Exception as exc:
         st.warning(f"전략 효과 관찰 데이터를 읽지 못했습니다: {exc}")
 
-render_account_startpoint_panel(st)
+from ui.recording_routes import legacy_writes_allowed
+if not legacy_writes_allowed():
+    from ui.streamlit_recording_panel import render_recording_recovery
+    render_recording_recovery(st)
+render_account_startpoint_panel(st, enable_storage=not legacy_writes_allowed())

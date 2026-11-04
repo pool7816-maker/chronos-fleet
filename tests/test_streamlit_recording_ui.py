@@ -62,7 +62,7 @@ def test_dividend_confirmation_is_bound_to_exact_preview_and_saved_once(monkeypa
     assert not confirm.value
     confirm.check().run()
     app.button(key="api_dividend_save").click().run()
-    assert not app.exception and "원장 저장 완료" in app.success[0].value and "계산 반영 대기" in app.success[0].value
+    assert not app.exception and "기록 저장 완료" in app.success[0].value and "계산 반영 대기" in app.success[0].value
     assert app.button(key="api_dividend_preview").disabled
     app.run()
     assert sum(path == "/api/v1/commands" for path, _ in api.calls) == 1

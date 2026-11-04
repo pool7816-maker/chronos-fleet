@@ -1,11 +1,15 @@
-# Pure contract helpers, except the explicit client-only CIM trigger factory.
+# Pure helpers except the explicit local-schema/client-only trigger factory.
 # Dot-sourcing this file never queries, registers, starts or changes a task.
 function Get-ChronosResumeSubscription {
     return '<QueryList><Query Id="0" Path="System"><Select Path="System">*[System[Provider[@Name=''Microsoft-Windows-Power-Troubleshooter''] and EventID=1]]</Select></Query></QueryList>'
 }
 
 function New-ChronosResumeTrigger {
-    New-CimInstance -Namespace 'Root/Microsoft/Windows/TaskScheduler' -ClassName 'MSFT_TaskEventTrigger' -ClientOnly `
+    # Resolve inheritance from the real local schema. A class-name-only client
+    # instance lacks MSFT_TaskTrigger's PSTypeName and Set-ScheduledTask rejects
+    # it before updating anything. Do not forge a base-type tag on an object.
+    $triggerClass=Get-CimClass -Namespace 'Root/Microsoft/Windows/TaskScheduler' -ClassName 'MSFT_TaskEventTrigger'
+    New-CimInstance -CimClass $triggerClass -ClientOnly `
         -Property @{Enabled=$true;Subscription=(Get-ChronosResumeSubscription);Delay='PT10S'}
 }
 

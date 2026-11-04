@@ -63,6 +63,11 @@ def render_user_constraints_panel(*, key_prefix: str = "constraints") -> None:
             "저장해도 주문이나 전략 단계가 자동 승인되지 않습니다."
         )
 
+        from ui.recording_routes import legacy_writes_allowed, render_common_recording_link
+        if not legacy_writes_allowed():
+            render_common_recording_link(st, "개인 비용·위험 제약")
+            return
+
         with st.form(f"{key_prefix}_user_constraints_form"):
             as_of = st.date_input(
                 "기준일", value=date.fromisoformat(bundle["as_of_date"])

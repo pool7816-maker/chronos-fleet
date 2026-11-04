@@ -209,10 +209,14 @@ def _render_quarterly_view(year: int):
 def _render_settle_block(period_type: str, period_key: str,
                           regen_fn, review_fn):
     """단일 결산 블록 — 시스템 계산 회고 + 사령관 리뷰/메모."""
+    from ui.recording_routes import legacy_writes_allowed, render_common_recording_link
+    legacy_write = legacy_writes_allowed()
+    if not legacy_write:
+        render_common_recording_link(st, "기간 결산 생성·재생성과 사용자 메모")
     doc = load_period_document(period_type, period_key)
     if not doc:
         st.info(f"{period_key} 문서가 아직 없습니다.")
-        if st.button("🔄 문서 생성", key=f"rs_init_{period_key}",
+        if st.button("🔄 문서 생성", key=f"rs_init_{period_key}", disabled=not legacy_write,
                       type="primary"):
             try:
                 regen_fn()
@@ -230,7 +234,7 @@ def _render_settle_block(period_type: str, period_key: str,
             f"({doc.get('start_date')} ~ {doc.get('end_date')})"
         )
     with h2:
-        if st.button("🔄 재생성", key=f"rs_regen_{period_key}",
+        if st.button("🔄 재생성", key=f"rs_regen_{period_key}", disabled=not legacy_write,
                       type="primary", use_container_width=True):
             try:
                 regen_fn()
@@ -275,7 +279,7 @@ def _render_settle_block(period_type: str, period_key: str,
             height=120,
             placeholder="시스템 회고 + 사령관 작성 리뷰 종합 메모",
         )
-        if st.button(f"💾 메모 저장", key=f"rs_save_{period_key}"):
+        if st.button(f"💾 메모 저장", key=f"rs_save_{period_key}", disabled=not legacy_write):
             if update_commander_note(period_type, period_key, new_note):
                 st.success("저장 완료")
                 st.rerun()

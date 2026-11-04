@@ -1,4 +1,4 @@
-"""Local Streamlit adapters for two common commands. No implicit HTTP or writes."""
+"""Explicit-click local adapters. Loading widgets never sends requests or writes."""
 from streamlit_recording import RecordingClient, RecordingError, digest, require_local_ui
 
 
@@ -16,7 +16,9 @@ def _error(st, exc):
 
 
 def _saved(st, result):
-    st.success("원장 저장 완료 · " + ("계산 반영 완료" if result["refresh"].get("status") == "complete" else "계산 반영 대기"))
+    status = ("별도 계산 없음" if result["receipt"].get("derived_state_at_commit") == "NOT_REQUIRED" else
+              "계산 반영 완료" if result["refresh"].get("status") == "complete" else "계산 반영 대기")
+    st.success("기록 저장 완료 · " + status)
     st.caption("요청 번호: " + result["receipt"]["request_id"])
     if result.get("journal_warning"):
         st.warning("원장 저장은 확인했습니다. 이 PC의 복구 기록 마무리가 지연되어 새 저장 전에 같은 요청을 다시 확인해야 합니다.")
@@ -26,7 +28,7 @@ def _saved(st, result):
 
 def render_recording_recovery(st):
     with st.expander("공통 기록 연결 · 미확인 요청 복구"):
-        st.caption("매매 정정·배당은 본인 HTTPS 기록 서버를 사용합니다. 응답이 끊기면 새 기록 전에 원래 요청을 확인하세요.")
+        st.caption("이 PC의 공통 기록 요청을 확인합니다. 응답이 끊기면 새 기록 전에 원래 요청을 확인하세요.")
         if st.button("미확인 요청 조회", key="recording_pending_load"):
             try:
                 st.session_state["recording_pending"] = _client(st).journal.pending()
@@ -41,6 +43,7 @@ def render_recording_recovery(st):
             if st.button("원래 요청의 저장 확인서 조회", key="recording_receipt_check"):
                 try:
                     result = _client(st).recover(expected_request=pending)
+                    st.cache_data.clear()
                     st.session_state["recording_recovered"] = result
                     st.session_state["recording_pending"] = None
                 except (RecordingError, OSError, ValueError) as exc:
@@ -49,6 +52,7 @@ def render_recording_recovery(st):
             if st.button("같은 요청 재전송", key="recording_resend", disabled=not consent):
                 try:
                     st.session_state["recording_recovered"] = _client(st).recover(resend=True, expected_request=pending)
+                    st.cache_data.clear()
                     st.session_state["recording_pending"] = None
                 except (RecordingError, OSError, ValueError) as exc:
                     _error(st, exc)
@@ -56,7 +60,32 @@ def render_recording_recovery(st):
             _saved(st, st.session_state["recording_recovered"])
 
 
-def _review_and_save(st, key, command, body, target, *, context=None, invalid=False):
+def render_startpoint_history(st):
+    if st.button("보관된 시작점 버전 조회", key="api_startpoint_history_load"):
+        try:
+            st.session_state["api_startpoint_history"] = _client(st).target({"kind":"ACCOUNT_STARTPOINT"})["value"]
+        except (RecordingError, OSError, ValueError) as exc:
+            _error(st, exc)
+    history = st.session_state.get("api_startpoint_history")
+    if history is not None:
+        versions = {v["request_id"]:v for v in history["recent_versions"]}
+        if not versions:
+            st.info("보관된 시작점 후보가 없습니다. 미확인 잔고로 시작점을 만들지 않습니다.")
+            return
+        selected = st.selectbox("보관된 시작점 버전", list(versions), key="api_startpoint_history_id",
+                                format_func=lambda k: f"{versions[k]['version']} · {versions[k]['as_of_date']} · {versions[k]['recorded_at']}")
+        st.caption("최근 25개 버전입니다. 이전 버전은 원래 요청 번호의 저장 확인서로 보존됩니다." if history["truncated"] else "이전 버전과 근거를 보존합니다. 보관만으로 성과 계산에 적용되지 않습니다.")
+        if st.button("선택 버전의 원래 저장 확인서 조회", key="api_startpoint_receipt_load"):
+            try:
+                receipt = _client(st).transport("/api/v1/receipts/" + selected)
+                if receipt.get("request_id") != selected or receipt.get("command") != "ACCOUNT_STARTPOINT_DECLARE":
+                    raise RecordingError("RECEIPT_MISMATCH")
+                st.json(receipt)
+            except (RecordingError, OSError, ValueError) as exc:
+                _error(st, exc)
+
+
+def _review_and_save(st, key, command, body, target, *, context=None, invalid=False, operation=False):
     signature = digest({"command": command, "target": target, "body": body,
                         "target_sha256": None if context is None else context["target_sha256"]})
     review_key = key + "_review"
@@ -66,11 +95,16 @@ def _review_and_save(st, key, command, body, target, *, context=None, invalid=Fa
         current = None
     last = st.session_state.get(key + "_saved")
     repeated = bool(last and last["signature"] == signature)
-    if st.button("변경 전후 미리보기" if command == "TRADE_GROUP_REVISE" else "배당 입금 미리보기",
+    from record_taxonomy import COMMAND_TYPES
+    label = "매매 기록" if operation else COMMAND_TYPES[command]
+    preview_label = ("변경 전후 미리보기" if command == "TRADE_GROUP_REVISE" else
+                     "배당 입금 미리보기" if command == "DIVIDEND_RECORD" else label + " 미리보기")
+    if st.button(preview_label,
                  key=key + "_preview", disabled=invalid or repeated):
         try:
             import uuid
-            preview = _client(st).preview(command, body, target, context=context)
+            client = _client(st)
+            preview = client.preview_trade(body) if operation else client.preview(command, body, target, context=context)
             current = {"signature": signature, "preview": preview, "nonce": uuid.uuid4().hex}
             st.session_state[review_key] = current
         except (RecordingError, OSError, ValueError) as exc:
@@ -92,6 +126,7 @@ def _review_and_save(st, key, command, body, target, *, context=None, invalid=Fa
         if st.button("확인한 내용 한 번 저장", key=key + "_save", disabled=not confirmed or invalid):
             try:
                 result = _client(st).submit(preview)
+                st.cache_data.clear()
                 st.session_state[key + "_saved"] = {"signature": signature, "result": result}
                 st.session_state.pop(review_key, None)
                 st.rerun()
@@ -101,11 +136,99 @@ def _review_and_save(st, key, command, body, target, *, context=None, invalid=Fa
                 _error(st, exc)
     if last:
         _saved(st, last["result"])
-        if repeated and command == "DIVIDEND_RECORD":
-            st.info("이 입력은 이미 저장했습니다. 별개의 실제 배당만 새로 기록하세요.")
-            if st.button("별개의 새 배당 입력 시작", key=key + "_new"):
+        if repeated and command != "TRADE_GROUP_REVISE":
+            st.info("이 입력은 이미 저장했습니다. 별개의 실제 사실만 새로 기록하세요.")
+            if st.button("별개의 새 배당 입력 시작" if command == "DIVIDEND_RECORD" else "별개의 새 기록 시작", key=key + "_new"):
                 st.session_state.pop(key + "_saved", None)
                 st.rerun()
+
+
+def render_api_trade_panel(st):
+    from database import kst_today
+    from record_taxonomy import TRADE_ACTIONS, TRADE_TYPES
+    st.caption("실제 체결만 기록합니다. 수수료·환율은 직접 확인한 값을 입력하고, 수수료가 없으면 0을 입력하세요.")
+    cols = st.columns(3)
+    day = cols[0].date_input("매매일", value=kst_today(), max_value=kst_today(), key="api_new_trade_date")
+    ticker = cols[1].text_input("체결 티커", key="api_new_trade_ticker").strip().upper()
+    action = cols[2].selectbox("매수/매도", list(TRADE_ACTIONS), index=None, format_func=TRADE_ACTIONS.get, key="api_new_trade_action")
+    trade_type = st.selectbox("매매 유형", list(TRADE_TYPES), index=None, format_func=TRADE_TYPES.get, key="api_new_trade_type")
+    cols = st.columns(4)
+    quantity = cols[0].number_input("체결 수량 (주)", min_value=0., value=None, step=.01, format="%.8f", key="api_new_trade_quantity")
+    price = cols[1].number_input("실제 체결가 (USD)", min_value=0., value=None, step=.01, format="%.8f", key="api_new_trade_price")
+    fee = cols[2].number_input("실제 수수료 (USD)", min_value=0., value=None, step=.01, format="%.8f", key="api_new_trade_fee")
+    fx = cols[3].number_input("실제 적용 환율", min_value=0., value=None, step=1., key="api_new_trade_fx")
+    deposit = False
+    if trade_type == "INVEST" and action == "BUY":
+        deposit = st.checkbox("이 매수 대금 전부가 새 외부 입금이며 별도로 입금 기록하지 않았습니다", value=False, key="api_new_trade_deposit")
+    memo = st.text_input("체결 메모 (선택)", key="api_new_trade_memo")
+    body = dict(date=day.isoformat(), ticker=ticker, action=action, trade_type=trade_type,
+                quantity=quantity, price_usd=price, fee_usd=fee, fx_rate=fx, new_deposit=deposit, memo=memo)
+    invalid = (not ticker or action is None or trade_type is None or fee is None
+               or any(value is None or value <= 0 for value in (quantity, price, fx)))
+    _review_and_save(st, "api_new_trade", "TRADE", body, {"kind": "NEW"}, invalid=invalid, operation=True)
+
+
+def render_api_external_cash_panel(st):
+    from database import kst_today
+    from record_taxonomy import EXTERNAL_CASH_DIRECTIONS
+    st.caption("계좌 밖 입출금을 기록합니다. 매매 대금·배당·이미 자동 생성된 신규 입금은 중복 입력하지 마세요.")
+    day = st.date_input("입출금일", value=kst_today(), max_value=kst_today(), key="api_external_cash_date")
+    direction = st.selectbox("입출금 유형", list(EXTERNAL_CASH_DIRECTIONS), index=None,
+                             format_func=EXTERNAL_CASH_DIRECTIONS.get, key="api_external_cash_direction")
+    cols = st.columns(2)
+    usd = cols[0].number_input("실제 입출금 (USD)", min_value=0., value=None, step=.01, key="api_external_cash_usd")
+    fx = cols[1].number_input("입출금 적용 환율", min_value=0., value=None, step=1., key="api_external_cash_fx")
+    body = {"date":day.isoformat(), "direction":direction, "amount_usd":usd, "fx_rate":fx}
+    if st.checkbox("실제 원화 금액도 별도 확인했습니다", value=False, key="api_external_cash_krw_known"):
+        body["amount_krw"] = st.number_input("실제 입출금 원화 금액", min_value=0., value=None, step=1., key="api_external_cash_krw")
+    body["memo"] = st.text_input("입출금 메모 (선택)", key="api_external_cash_memo")
+    invalid = direction is None or any(v is None or v <= 0 for v in (usd, fx, body.get("amount_krw", 1)))
+    _review_and_save(st, "api_external_cash", "EXTERNAL_CASH_RECORD", body, {"kind":"NEW"}, invalid=invalid)
+
+
+def render_api_available_cash_panel(st, key_prefix):
+    from database import kst_today
+    from record_taxonomy import CASH_ADJUSTMENTS
+    prefix = key_prefix + "_api_cash"
+    st.caption("한국시간 오늘의 실제 사용 가능 USD를 확인합니다. 원장과의 차이와 대사 유형은 저장 전에 확인하세요.")
+    cash = st.number_input("실제 사용 가능 USD", min_value=0., value=None, step=.01, format="%.8f", key=prefix + "_value")
+    adjustment = st.selectbox("현금 대사 유형", list(CASH_ADJUSTMENTS), index=None, format_func=CASH_ADJUSTMENTS.get, key=prefix + "_type")
+    memo = st.text_input("현금 대사 메모 (선택)", key=prefix + "_memo")
+    body = {"as_of_date":kst_today().isoformat(), "available_cash_usd":cash, "adjustment_type":adjustment, "memo":memo}
+    _review_and_save(st, prefix, "AVAILABLE_CASH_CONFIRM", body, {"kind":"NEW"}, invalid=cash is None or adjustment is None)
+
+
+def render_api_manual_panel(st, keyword):
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    from database import kst_today
+    from manual_observations import INDICATORS
+    spec = INDICATORS[keyword]
+    prefix = "api_manual_" + digest(keyword)[:12]
+    cols = st.columns(2)
+    day = cols[0].date_input("기록 기준일", value=kst_today(), max_value=kst_today(), key=prefix + "_date")
+    value = cols[1].number_input(spec["label"] + " (" + spec["unit"] + ")", min_value=float(spec["minimum"]),
+                                max_value=float(spec["maximum"]), value=None, step=.1, key=prefix + "_value")
+    st.caption("수치의 조사·관측일과 발표·확보 시각을 구분합니다. 모르는 근거는 비워 두고 이유를 남기세요.")
+    observation = st.date_input("조사·관측일 (미확인 시 비움)", value=None, max_value=day, key=prefix + "_observation")
+    evidence = {"observation_date":observation.isoformat() if observation else None}
+    partial_time = False
+    for field, label in (("publication_at", "발표"), ("retrieved_at", "자료 확보")):
+        cols = st.columns(2)
+        d = cols[0].date_input(label + "일 (한국시간, 미확인 시 비움)", value=None, max_value=kst_today(), key=prefix + "_" + field + "_date")
+        t = cols[1].time_input(label + " 시각 (한국시간, 미확인 시 비움)", value=None, key=prefix + "_" + field + "_time")
+        partial_time = partial_time or bool(d) != bool(t)
+        evidence[field] = datetime.combine(d, t, tzinfo=ZoneInfo("Asia/Seoul")).isoformat() if d and t else None
+    if partial_time:
+        st.warning("발표·확보 시각은 날짜와 시간을 함께 입력하거나 함께 비워 두세요.")
+    evidence["source_ref"] = st.text_input("출처 URL·외부 문서 ID (선택)", key=prefix + "_source") or None
+    evidence["unknown_reason"] = st.text_input("미확인 근거 사유 메모 (해당 시 필수)", key=prefix + "_unknown") or None
+    memo = st.text_input("관측 메모 (선택)", key=prefix + "_memo")
+    body = {"date":day.isoformat(), "keyword":keyword, "value":value, "provenance":evidence, "memo":memo}
+    incomplete = any(evidence[field] is None for field in ("observation_date", "publication_at", "retrieved_at", "source_ref"))
+    target = {"kind":"INDICATOR_DATE", "keyword":keyword, "date":day.isoformat()}
+    _review_and_save(st, prefix, "MANUAL_OBSERVATION_SET", body, target,
+                     invalid=value is None or partial_time or (incomplete and not evidence["unknown_reason"]))
 
 
 def render_api_dividend_panel(st):

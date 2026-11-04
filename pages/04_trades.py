@@ -38,7 +38,9 @@ from database import (
 )
 from config import PORTFOLIO_TICKERS
 from write_authority import policy as write_policy
-from ui.streamlit_recording_panel import (render_api_dividend_panel, render_api_trade_editor, render_recording_recovery)
+from ui.streamlit_recording_panel import (render_api_dividend_panel, render_api_trade_editor, render_recording_recovery,
+    render_api_trade_panel, render_api_external_cash_panel)
+from ui.recording_routes import render_common_recording_link
 from record_taxonomy import EXTERNAL_CASH_DIRECTIONS
 from analyzers.cash_accounting import build_live_cash_accounting_view
 from analyzers.deep_buy_ammo import (
@@ -282,499 +284,507 @@ if is_tab1:
     # ① 매매 입력 (포트폴리오 ETF)
     # ══════════════════════════════════════════
 
-    st.subheader("➕ 포트폴리오 매매 입력")
+    if write_policy() != "LEGACY":
+        st.subheader("➕ 포트폴리오 매매 입력")
+        render_api_trade_panel(st)
+    else:
+        st.subheader("➕ 포트폴리오 매매 입력")
 
-    ACTIVE_TICKERS = [p["ticker"] for p in PORTFOLIO_TICKERS if p["weight"] > 0]
-    ALL_TICKERS    = [p["ticker"] for p in PORTFOLIO_TICKERS]
-    # 직접 입력 옵션 추가
-    TICKER_OPTIONS = ALL_TICKERS + ["✏️ 직접 입력"]
+        ACTIVE_TICKERS = [p["ticker"] for p in PORTFOLIO_TICKERS if p["weight"] > 0]
+        ALL_TICKERS    = [p["ticker"] for p in PORTFOLIO_TICKERS]
+        # 직접 입력 옵션 추가
+        TICKER_OPTIONS = ALL_TICKERS + ["✏️ 직접 입력"]
 
-    from record_taxonomy import TRADE_TYPES
-    TRADE_TYPE_OPTIONS = ["선택 (필수)", *TRADE_TYPES.values()]
-    TRADE_TYPE_MAP = {label: code for code, label in TRADE_TYPES.items()}
-    trade_type = st.selectbox("매매 유형 (필수)", TRADE_TYPE_OPTIONS)
+        from record_taxonomy import TRADE_TYPES
+        TRADE_TYPE_OPTIONS = ["선택 (필수)", *TRADE_TYPES.values()]
+        TRADE_TYPE_MAP = {label: code for code, label in TRADE_TYPES.items()}
+        trade_type = st.selectbox("매매 유형 (필수)", TRADE_TYPE_OPTIONS)
 
-    # 신규투자 선택 시만 즉시 표시 (form 밖이므로 선택 즉시 반응)
-    is_new_deposit = False
-    if trade_type == "신규투자 — 입금한 돈 운용 (INVEST)":
-        is_new_deposit = st.checkbox(
-            "💰 이 매수가 외부 신규 입금 자금입니다 (BM 미러링용 현금입금 자동 생성)",
-            value=True,
-            help="체크 시 별도 현금 입금 기록 없이 BM이 자동으로 같은 금액을 매수합니다. "
-                 "기존 SGOV/현금 재배치라면 체크 해제.",
-        )
-
-    # T4: 매매일은 폼 밖 — 날짜 바꾸면 환율 기본값이 거래일 기준으로 자동 갱신
-    trade_date = st.date_input(
-        "매매일", value=kst_today(), max_value=kst_today(),
-        key="trade_date_main")
-    _fx_main = _fx_for_date(trade_date)
-    with st.form("form_trade"):
-        col1, col2, col3 = st.columns(3)
-
-        with col1:
-            st.caption(f"📅 {trade_date} · 환율 기본값 {_fx_main:,.0f}원/$ (거래일 기준, 수정 가능)")
-
-            default_ticker = prefill.get("ticker", ACTIVE_TICKERS[0])
-            if default_ticker not in ALL_TICKERS:
-                default_ticker = ACTIVE_TICKERS[0]
-            ticker_select = st.selectbox(
-                "티커",
-                TICKER_OPTIONS,
-                index=ALL_TICKERS.index(default_ticker) if default_ticker in ALL_TICKERS else 0
+        # 신규투자 선택 시만 즉시 표시 (form 밖이므로 선택 즉시 반응)
+        is_new_deposit = False
+        if trade_type == "신규투자 — 입금한 돈 운용 (INVEST)":
+            is_new_deposit = st.checkbox(
+                "💰 이 매수가 외부 신규 입금 자금입니다 (BM 미러링용 현금입금 자동 생성)",
+                value=True,
+                help="체크 시 별도 현금 입금 기록 없이 BM이 자동으로 같은 금액을 매수합니다. "
+                     "기존 SGOV/현금 재배치라면 체크 해제.",
             )
 
-        with col2:
-            default_action = prefill.get("action", "BUY")
-            action = st.selectbox(
-                "매수/매도",
-                ["BUY", "SELL"],
-                index=0 if default_action == "BUY" else 1
-            )
-            quantity = st.number_input("수량 (주)", min_value=0.0, step=1.0, value=0.0)
+        # T4: 매매일은 폼 밖 — 날짜 바꾸면 환율 기본값이 거래일 기준으로 자동 갱신
+        trade_date = st.date_input(
+            "매매일", value=kst_today(), max_value=kst_today(),
+            key="trade_date_main")
+        _fx_main = _fx_for_date(trade_date)
+        with st.form("form_trade"):
+            col1, col2, col3 = st.columns(3)
 
-        with col3:
-            price_usd = st.number_input("체결가 (USD)", min_value=0.0, step=0.01, value=0.0)
-            fx_rate   = st.number_input("환율 (원/달러)", min_value=0.0, step=1.0,
-                                        value=_fx_main, key=f"fx_main_{trade_date.isoformat()}")
-            actual_fee_usd = st.number_input(
-                "실제 수수료 (USD, 0이면 설정값 추정)", min_value=0.0,
-                step=0.01, value=0.0, key="main_actual_fee_usd")
+            with col1:
+                st.caption(f"📅 {trade_date} · 환율 기본값 {_fx_main:,.0f}원/$ (거래일 기준, 수정 가능)")
 
-        # 직접 입력 처리
-        ticker_custom = ""
-        if ticker_select == "✏️ 직접 입력":
-            ticker_custom = st.text_input("티커 직접 입력 (예: AAPL, AVDV)")
-
-        amount_krw = quantity * price_usd * fx_rate
-        estimated_fee_usd = (
-            actual_fee_usd if actual_fee_usd > 0
-            else estimate_commission_usd(quantity * price_usd, _execution_costs)
-        )
-        st.markdown(
-            f"**체결금액: {amount_krw:,.0f}원 · 반영 수수료 ${estimated_fee_usd:,.2f}**")
-
-        memo = st.text_input(
-            "메모",
-            value=prefill.get("regime_label", "") + (
-                f" | VIX:{prefill.get('vix')} MDD:{prefill.get('qqq_mdd')}"
-                if prefill else ""
-            )
-        )
-
-        submitted = st.form_submit_button("💾 매매 저장")
-        if submitted:
-            final_ticker = ticker_custom.strip().upper() if ticker_select == "✏️ 직접 입력" else ticker_select
-            if not final_ticker:
-                st.error("티커를 입력해주세요.")
-            elif quantity <= 0 or price_usd <= 0:
-                st.error("수량과 체결가를 입력해주세요.")
-            elif trade_type == "선택 (필수)":
-                st.error("매매 유형을 선택해주세요.")
-            else:
-                type_tag = TRADE_TYPE_MAP.get(trade_type, "")
-                final_memo = f"[{type_tag}] {memo}".strip() if type_tag else memo
-                con = get_connection()
-                try:
-                    # F: 주식 본거래 + 자동현금(+신규입금)을 한 그룹으로 원자 저장
-                    _d = trade_date.isoformat()
-                    cash_action = "SELL" if action == "BUY" else "BUY"
-                    gross_usd = quantity * price_usd
-                    fee_usd = estimated_fee_usd
-                    cash_qty_usd = (
-                        gross_usd + fee_usd if action == "BUY"
-                        else max(0.0, gross_usd - fee_usd)
-                    )
-                    cash_amount_krw = cash_qty_usd * fx_rate
-                    fee_label = "실제" if actual_fee_usd > 0 else "설정값 추정"
-                    _legs = [
-                        {"date": _d, "ticker": final_ticker, "action": action,
-                         "quantity": quantity, "price": price_usd,
-                         "amount_krw": amount_krw, "memo": final_memo, "leg_type": "ASSET"},
-                        {"date": _d, "ticker": "CASH", "action": cash_action,
-                         "quantity": cash_qty_usd, "price": 1.0,
-                         "amount_krw": cash_amount_krw,
-                         "memo": (f"[자동현금동기화] {final_ticker} {action} ({type_tag}) "
-                                  f"| 수수료 ${fee_usd:.2f} ({fee_label})"),
-                         "leg_type": "AUTO_CASH"},
-                    ]
-                    # 신규 입금 체크 시 → 외부 현금흐름(EXTERNAL_CASH, TWR 입출금)
-                    if is_new_deposit and action == "BUY":
-                        _legs.append(
-                            {"date": _d, "ticker": "CASH", "action": "BUY",
-                             "quantity": cash_qty_usd, "price": 1.0,
-                              "amount_krw": cash_amount_krw,
-                             "memo": f"[현금]입금 | 신규투자 자동생성 ({final_ticker} {quantity}주)",
-                             "leg_type": "EXTERNAL_CASH"})
-                    create_trade_group(con, _legs)
-                    if prefill:
-                        save_action_log_in_transaction(
-                            con, trade_date.isoformat(), f"{action} {final_ticker}",
-                            executed=True, memo=prefill.get("gear_memo", memo),
-                        )
-
-                    # Phase A: 거래 변경 → 권위 스냅샷 dirty (같은 트랜잭션 — 롤백 동반)
-                    mark_portfolio_snapshot_dirty(con=con)
-                    con.commit()
-                except Exception as _e:
-                    con.rollback()
-                    st.error(f"❌ 저장 실패 (롤백됨): {_e}")
-                    con.close()
-                    st.stop()
-                finally:
-                    con.close()
-
-                _portfolio_sync = _sync_portfolio_after_ledger_change(
-                    trade_date,
-                    executed_prices={final_ticker: (price_usd, trade_date.isoformat())},
-                )
-                _sync_suffix = (
-                    " · 포트폴리오 즉시 반영"
-                    if _portfolio_sync.get("status") == "complete"
-                    else " · 포트폴리오 반영 대기"
+                default_ticker = prefill.get("ticker", ACTIVE_TICKERS[0])
+                if default_ticker not in ALL_TICKERS:
+                    default_ticker = ACTIVE_TICKERS[0]
+                ticker_select = st.selectbox(
+                    "티커",
+                    TICKER_OPTIONS,
+                    index=ALL_TICKERS.index(default_ticker) if default_ticker in ALL_TICKERS else 0
                 )
 
-                if prefill:
-                    st.session_state.pop("trade_prefill", None)
-                    _notify(
-                        f"✅ 저장 완료 + 기어 업데이트: {action} {final_ticker} "
-                        f"{quantity}주 @ ${price_usd}{_sync_suffix}", icon="✅")
+            with col2:
+                default_action = prefill.get("action", "BUY")
+                action = st.selectbox(
+                    "매수/매도",
+                    ["BUY", "SELL"],
+                    index=0 if default_action == "BUY" else 1
+                )
+                quantity = st.number_input("수량 (주)", min_value=0.0, step=1.0, value=0.0)
+
+            with col3:
+                price_usd = st.number_input("체결가 (USD)", min_value=0.0, step=0.01, value=0.0)
+                fx_rate   = st.number_input("환율 (원/달러)", min_value=0.0, step=1.0,
+                                            value=_fx_main, key=f"fx_main_{trade_date.isoformat()}")
+                actual_fee_usd = st.number_input(
+                    "실제 수수료 (USD, 0이면 설정값 추정)", min_value=0.0,
+                    step=0.01, value=0.0, key="main_actual_fee_usd")
+
+            # 직접 입력 처리
+            ticker_custom = ""
+            if ticker_select == "✏️ 직접 입력":
+                ticker_custom = st.text_input("티커 직접 입력 (예: AAPL, AVDV)")
+
+            amount_krw = quantity * price_usd * fx_rate
+            estimated_fee_usd = (
+                actual_fee_usd if actual_fee_usd > 0
+                else estimate_commission_usd(quantity * price_usd, _execution_costs)
+            )
+            st.markdown(
+                f"**체결금액: {amount_krw:,.0f}원 · 반영 수수료 ${estimated_fee_usd:,.2f}**")
+
+            memo = st.text_input(
+                "메모",
+                value=prefill.get("regime_label", "") + (
+                    f" | VIX:{prefill.get('vix')} MDD:{prefill.get('qqq_mdd')}"
+                    if prefill else ""
+                )
+            )
+
+            submitted = st.form_submit_button("💾 매매 저장")
+            if submitted:
+                final_ticker = ticker_custom.strip().upper() if ticker_select == "✏️ 직접 입력" else ticker_select
+                if not final_ticker:
+                    st.error("티커를 입력해주세요.")
+                elif quantity <= 0 or price_usd <= 0:
+                    st.error("수량과 체결가를 입력해주세요.")
+                elif trade_type == "선택 (필수)":
+                    st.error("매매 유형을 선택해주세요.")
                 else:
-                    _notify(
-                        f"✅ 저장 완료: {action} {final_ticker} {quantity}주 "
-                        f"@ ${price_usd} ({trade_date}){_sync_suffix}", icon="✅")
-                st.rerun()
-
-    st.markdown("---")
-
-    # ══════════════════════════════════════════
-    # ② 위성 계좌 매매
-    # ══════════════════════════════════════════
-
-    st.subheader("🛸 위성 매매")
-    st.caption(
-        "위성은 QQQM과 상태별 통합 성장 버킷을 1:1로 공유합니다. "
-        "별도 총량 상한은 없고 개별 2%·동일 집중그룹 4%를 적용합니다. "
-        "기업 적합성은 별도 평가 시스템에서 확인합니다.")
-    st.caption(
-        "분류 방법: 매출·이익을 가장 크게 움직이는 산업 하나를 주 집중그룹으로 "
-        "고르고, 여러 사업·지역·시장 위험은 보조 태그로 남깁니다.")
-    # PHASE30-T1 — 위성 1등 원칙 체크 (정성 2줄, 입력 강제 아님 — 메모 기록 권장)
-    st.caption("🥇 편입 전 체크: ① 그 테마의 **대장(1등)**인가 — 아니라면 왜 차선인가? "
-               "② 유동성·수수료·추적 구조는 확인했는가? → 답을 매수 메모에 한 줄 기록")
-
-    sat_date = st.date_input(
-        "날짜", value=kst_today(), max_value=kst_today(),
-        key="sat_date")    # T4: 폼 밖
-    sat_ticker = st.text_input(
-        "위성 티커 (예: CRWD, ISRG, BTC)", key="sat_ticker").strip().upper()
-    _existing_sat_meta = _satellite_metadata.get(sat_ticker) or {}
-    _sat_recommended = recommended_classification(sat_ticker)
-    _sat_group_default = canonical_group_code(
-        _existing_sat_meta.get("concentration_group"))
-    _sat_tag_default = canonical_risk_tags(
-        _existing_sat_meta.get("risk_exposure_tags") or [])
-    _sat_group_widget_key = metadata_widget_key("sat_group", sat_ticker, _existing_sat_meta)
-    _sat_tag_widget_key = metadata_widget_key("sat_tags", sat_ticker, _existing_sat_meta)
-    if sat_ticker:
-        _render_satellite_recommendation(
-            ticker=sat_ticker,
-            current_group=_sat_group_default,
-            current_tags=_sat_tag_default,
-            recommendation=_sat_recommended,
-            group_widget_key=_sat_group_widget_key,
-            tag_widget_key=_sat_tag_widget_key,
-            button_key=f"sat_apply_recommendation_{sat_ticker}",
-        )
-    _sat_group_options = concentration_group_options(
-        _existing_sat_meta.get("concentration_group"),
-        _sat_recommended.get("group"),
-    )
-    _sat_tag_options = risk_tag_options(
-        _existing_sat_meta.get("risk_exposure_tags") or [],
-        _sat_recommended.get("risk_tags") or [],
-    )
-    _sat_asof_default, _sat_asof_legacy = parse_optional_iso_date(
-        _existing_sat_meta.get("external_evaluation_asof"))
-    _sat_asof_default, _sat_asof_was_future = _bounded_date_default(
-        _sat_asof_default)
-    _fx_sat = _fx_for_date(sat_date)
-    with st.form("form_satellite"):
-        col1, col2, col3 = st.columns(3)
-        with col1:
-            st.caption(f"📅 {sat_date} · 환율 기본값 {_fx_sat:,.0f}원/$ (거래일 기준)")
-            sat_group = st.selectbox(
-                "1) 주 집중그룹 · 하나 선택 · 4% 판정",
-                options=_sat_group_options,
-                index=_sat_group_options.index(_sat_group_default),
-                format_func=lambda value: _group_option_label(
-                    value, _sat_recommended.get("group")),
-                key=_sat_group_widget_key,
-                help=(
-                    "동일 집중그룹 4% 계산에 사용하는 하나의 표준 산업군입니다. "
-                    "여러 사업이 있어도 주 수익원 하나를 고릅니다."
-                ))
-            st.caption(f"선택 설명: {concentration_group_description(sat_group)}")
-            if not is_concentration_group_evidence(sat_group):
-                st.warning(
-                    "집중그룹 확인 전 상태입니다. 실제 체결은 저장되지만 4% 한도 "
-                    "검사와 신규 매수 판정은 완료되지 않습니다."
-                )
-            sat_risk_tags = st.multiselect(
-                "2) 겹치는 위험 노출 · 복수 선택 · 설명용",
-                options=_sat_tag_options,
-                default=_sat_tag_default,
-                format_func=lambda value: _risk_option_label(
-                    value, list(_sat_recommended.get("risk_tags") or [])),
-                key=_sat_tag_widget_key,
-                help=(
-                    "주 집중그룹과 별개인 보조 노출입니다. 사업·수요·지역·시장 위험 "
-                    "중 실제로 중요한 것만 여러 개 고릅니다."
-                ))
-            st.caption("위험 태그는 4% 집중그룹을 대신하거나 별도 한도를 만들지 않습니다.")
-        with col2:
-            sat_action   = st.selectbox("매수/매도", ["BUY", "SELL"], key="sat_action")
-            sat_quantity = st.number_input("수량", min_value=0.0, step=0.01, value=0.0, key="sat_qty")
-            sat_eval_ref = st.text_input(
-                "외부 기업평가 문서·ID (선택)",
-                value=str(_existing_sat_meta.get("external_evaluation_ref") or ""),
-                key=metadata_widget_key("sat_eval_ref", sat_ticker, _existing_sat_meta))
-            sat_eval_asof_date = st.date_input(
-                "외부 평가 기준일 (선택)",
-                value=_sat_asof_default,
-                max_value=kst_today(),
-                key=metadata_widget_key("sat_eval_asof", sat_ticker, _existing_sat_meta))
-            if _sat_asof_was_future:
-                st.warning(
-                    "기존 외부 평가 기준일이 미래여서 KST 오늘로 임시 표시했습니다. "
-                    "저장하면 선택한 정상 날짜로 교정됩니다.")
-            if _sat_asof_legacy:
-                st.caption(
-                    f"기존 비표준 값 `{_sat_asof_legacy}`을 보존 중입니다. "
-                    "날짜를 선택하면 ISO 기준일로 표준화합니다.")
-        with col3:
-            sat_price = st.number_input("체결가 (USD)", min_value=0.0, step=0.01, value=0.0, key="sat_price")
-            sat_fx    = st.number_input("환율", min_value=0.0, step=1.0,
-                                        value=_fx_sat, key=f"sat_fx_{sat_date.isoformat()}")
-            sat_actual_fee_usd = st.number_input(
-                "실제 수수료 (USD, 0이면 설정값 추정)", min_value=0.0,
-                step=0.01, value=0.0, key="sat_actual_fee_usd")
-            sat_memo  = st.text_input("메모", key="sat_memo")
-
-        sat_amount_krw = sat_quantity * sat_price * sat_fx
-        sat_fee_usd = (
-            sat_actual_fee_usd if sat_actual_fee_usd > 0
-            else estimate_commission_usd(sat_quantity * sat_price, _execution_costs)
-        )
-        st.markdown(
-            f"**체결금액: {sat_amount_krw:,.0f}원 · 반영 수수료 ${sat_fee_usd:,.2f}**")
-        st.caption(
-            "체결과 현재 선택한 분류를 함께 저장합니다. 추천안을 불러오기만 한 "
-            "상태에서는 DB가 바뀌지 않습니다."
-        )
-
-        submitted_sat = st.form_submit_button("💾 위성 매매·선택한 분류 저장")
-        if submitted_sat:
-            if not sat_ticker:
-                st.error("티커를 입력해주세요.")
-            elif sat_quantity <= 0 or sat_price <= 0:
-                st.error("수량과 체결가를 입력해주세요.")
-            else:
-                con = get_connection()
-                sat_clean_ticker = sat_ticker
-                sat_cash_action  = "SELL" if sat_action == "BUY" else "BUY"
-                sat_gross_usd = sat_quantity * sat_price
-                sat_cash_qty_usd = (
-                    sat_gross_usd + sat_fee_usd if sat_action == "BUY"
-                    else max(0.0, sat_gross_usd - sat_fee_usd)
-                )
-                sat_cash_amount_krw = sat_cash_qty_usd * sat_fx
-                _sd = sat_date.isoformat()
-                try:
-                    # 실제 체결은 분류 미완료·정책 이탈이어도 원장에 반드시 저장한다.
-                    upsert_satellite_asset_metadata(
-                        con,
-                        ticker=sat_clean_ticker,
-                        concentration_group=sat_group,
-                        risk_exposure_tags=sat_risk_tags,
-                        external_evaluation_ref=sat_eval_ref,
-                        external_evaluation_asof=serialize_optional_iso_date(
-                            sat_eval_asof_date, _sat_asof_legacy),
-                        change_note=f"거래 기록 {sat_action} {_sd}",
-                    )
-                    fee_label = "실제" if sat_actual_fee_usd > 0 else "설정값 추정"
-                    # F: 위성 매매 + 수수료 반영 자동현금을 한 그룹으로 원자 저장
-                    create_trade_group(con, [
-                        {"date": _sd, "ticker": sat_clean_ticker, "action": sat_action,
-                         "quantity": sat_quantity, "price": sat_price,
-                         "amount_krw": sat_amount_krw, "memo": f"[SATELLITE] {sat_memo}",
-                         "leg_type": "ASSET"},
-                        {"date": _sd, "ticker": "CASH", "action": sat_cash_action,
-                         "quantity": sat_cash_qty_usd, "price": 1.0,
-                         "amount_krw": sat_cash_amount_krw,
-                         "memo": (f"[자동현금동기화] 위성({sat_clean_ticker}) {sat_action} "
-                                  f"| 수수료 ${sat_fee_usd:.2f} ({fee_label})"),
-                         "leg_type": "AUTO_CASH"}])
-                    mark_portfolio_snapshot_dirty(con=con)   # Phase A
-                    con.commit()
-                except Exception as exc:
-                    con.rollback()
-                    st.error(f"❌ 위성 거래 저장 실패 (롤백됨): {exc}")
-                    st.stop()
-                finally:
-                    con.close()
-                _portfolio_sync = _sync_portfolio_after_ledger_change(
-                    sat_date,
-                    executed_prices={sat_clean_ticker: (sat_price, sat_date.isoformat())},
-                )
-                _sync_suffix = (
-                    " · 포트폴리오 즉시 반영"
-                    if _portfolio_sync.get("status") == "complete"
-                    else " · 포트폴리오 반영 대기"
-                )
-                suffix = (
-                    "" if is_concentration_group_evidence(sat_group)
-                    else " · 집중그룹 확인 필요"
-                )
-                _notify(
-                    f"✅ 위성 매매 저장: {sat_action} {sat_ticker} {sat_quantity}주 "
-                    f"@ ${sat_price}{suffix}{_sync_suffix}", icon="✅")
-                st.rerun()
-
-    with st.expander("🏷️ 위성 집중그룹·외부 평가 참조 관리"):
-        st.caption(
-            "기존 위성의 주 집중그룹을 한 번 확인하면 이후 동일 테마 4%를 자동 "
-            "검사합니다. 기업 분석 내용은 가져오지 않고 문서 위치만 선택적으로 저장합니다.")
-        _metadata_ticker_set = set(_satellite_metadata)
-        _accounting_weights = {
-            str(key).upper(): float(value)
-            for key, value in (
-                ((_live_accounting_view.get("accounting") or {}).get(
-                    "weights_pct") or {}).items()
-            )
-        }
-        _strategic_tickers = destination_strategic_tickers()
-        # 마이그레이션은 명시적인 [SATELLITE] 거래만 보수적으로 시드한다.
-        # 현재 보유 중이지만 과거 메모가 없는 종목도 가짜 거래 없이 분류할 수 있어야 한다.
-        _metadata_ticker_set.update(
-            ticker for ticker, weight in _accounting_weights.items()
-            if weight > 1e-9 and ticker not in _strategic_tickers
-        )
-        _metadata_tickers = sorted(_metadata_ticker_set)
-        if not _metadata_tickers:
-            st.info("등록된 위성이 없습니다. 첫 위성 거래를 기록하면 자동 등록됩니다.")
-        else:
-            _edit_ticker = st.selectbox(
-                "분류할 위성", _metadata_tickers, key="sat_meta_edit_ticker")
-            _edit_meta = _satellite_metadata.get(_edit_ticker) or {}
-            _edit_recommended = recommended_classification(_edit_ticker)
-            _edit_group_default = canonical_group_code(
-                _edit_meta.get("concentration_group"))
-            _edit_tag_default = canonical_risk_tags(
-                _edit_meta.get("risk_exposure_tags") or [])
-            _edit_group_widget_key = metadata_widget_key("sat_meta_group", _edit_ticker, _edit_meta)
-            _edit_tag_widget_key = metadata_widget_key("sat_meta_tags", _edit_ticker, _edit_meta)
-            _render_satellite_recommendation(
-                ticker=_edit_ticker,
-                current_group=_edit_group_default,
-                current_tags=_edit_tag_default,
-                recommendation=_edit_recommended,
-                group_widget_key=_edit_group_widget_key,
-                tag_widget_key=_edit_tag_widget_key,
-                button_key=f"sat_meta_apply_recommendation_{_edit_ticker}",
-            )
-            _edit_group_options = concentration_group_options(
-                _edit_meta.get("concentration_group"),
-                _edit_recommended.get("group"),
-            )
-            _edit_tag_options = risk_tag_options(
-                _edit_meta.get("risk_exposure_tags") or [],
-                _edit_recommended.get("risk_tags") or [],
-            )
-            _edit_asof_default, _edit_asof_legacy = parse_optional_iso_date(
-                _edit_meta.get("external_evaluation_asof"))
-            _edit_asof_default, _edit_asof_was_future = _bounded_date_default(
-                _edit_asof_default)
-            with st.form("form_satellite_metadata"):
-                _mc1, _mc2 = st.columns(2)
-                with _mc1:
-                    _edit_group = st.selectbox(
-                        "1) 주 집중그룹 · 하나 선택 · 4% 판정",
-                        options=_edit_group_options,
-                        index=_edit_group_options.index(_edit_group_default),
-                        format_func=lambda value: _group_option_label(
-                            value, _edit_recommended.get("group")),
-                        key=_edit_group_widget_key,
-                    )
-                    st.caption(
-                        f"선택 설명: {concentration_group_description(_edit_group)}")
-                    if not is_concentration_group_evidence(_edit_group):
-                        st.warning(
-                            "실제 산업군을 선택해야 동일 집중그룹 4% 검사가 완료됩니다."
-                        )
-                    _edit_tags = st.multiselect(
-                        "2) 겹치는 위험 노출 · 복수 선택 · 설명용",
-                        options=_edit_tag_options,
-                        default=_edit_tag_default,
-                        format_func=lambda value: _risk_option_label(
-                            value, list(_edit_recommended.get("risk_tags") or [])),
-                        key=_edit_tag_widget_key,
-                    )
-                    st.caption(
-                        "태그는 보조 노출이며 주 집중그룹과 4% 한도를 대신하지 않습니다."
-                    )
-                with _mc2:
-                    _edit_ref = st.text_input(
-                        "외부 기업평가 문서·ID", value=str(
-                            _edit_meta.get("external_evaluation_ref") or ""),
-                        key=metadata_widget_key("sat_meta_ref", _edit_ticker, _edit_meta))
-                    _edit_asof_date = st.date_input(
-                        "외부 평가 기준일 (선택)", value=_edit_asof_default,
-                        max_value=kst_today(),
-                        key=metadata_widget_key("sat_meta_asof", _edit_ticker, _edit_meta))
-                    if _edit_asof_was_future:
-                        st.warning(
-                            "기존 외부 평가 기준일이 미래여서 KST 오늘로 임시 표시했습니다. "
-                            "저장하면 선택한 정상 날짜로 교정됩니다.")
-                    if _edit_asof_legacy:
-                        st.caption(
-                            f"기존 비표준 값 `{_edit_asof_legacy}`을 보존 중입니다. "
-                            "날짜를 선택하면 ISO 기준일로 표준화합니다.")
-                if st.form_submit_button("💾 위성 분류 저장"):
+                    type_tag = TRADE_TYPE_MAP.get(trade_type, "")
+                    final_memo = f"[{type_tag}] {memo}".strip() if type_tag else memo
                     con = get_connection()
                     try:
-                        upsert_satellite_asset_metadata(
-                            con,
-                            ticker=_edit_ticker,
-                            concentration_group=_edit_group,
-                            risk_exposure_tags=_edit_tags,
-                            external_evaluation_ref=_edit_ref,
-                            external_evaluation_asof=serialize_optional_iso_date(
-                                _edit_asof_date, _edit_asof_legacy),
-                            change_note="거래·현금 기록 화면에서 분류 수정",
+                        # F: 주식 본거래 + 자동현금(+신규입금)을 한 그룹으로 원자 저장
+                        _d = trade_date.isoformat()
+                        cash_action = "SELL" if action == "BUY" else "BUY"
+                        gross_usd = quantity * price_usd
+                        fee_usd = estimated_fee_usd
+                        cash_qty_usd = (
+                            gross_usd + fee_usd if action == "BUY"
+                            else max(0.0, gross_usd - fee_usd)
                         )
+                        cash_amount_krw = cash_qty_usd * fx_rate
+                        fee_label = "실제" if actual_fee_usd > 0 else "설정값 추정"
+                        _legs = [
+                            {"date": _d, "ticker": final_ticker, "action": action,
+                             "quantity": quantity, "price": price_usd,
+                             "amount_krw": amount_krw, "memo": final_memo, "leg_type": "ASSET"},
+                            {"date": _d, "ticker": "CASH", "action": cash_action,
+                             "quantity": cash_qty_usd, "price": 1.0,
+                             "amount_krw": cash_amount_krw,
+                             "memo": (f"[자동현금동기화] {final_ticker} {action} ({type_tag}) "
+                                      f"| 수수료 ${fee_usd:.2f} ({fee_label})"),
+                             "leg_type": "AUTO_CASH"},
+                        ]
+                        # 신규 입금 체크 시 → 외부 현금흐름(EXTERNAL_CASH, TWR 입출금)
+                        if is_new_deposit and action == "BUY":
+                            _legs.append(
+                                {"date": _d, "ticker": "CASH", "action": "BUY",
+                                 "quantity": cash_qty_usd, "price": 1.0,
+                                  "amount_krw": cash_amount_krw,
+                                 "memo": f"[현금]입금 | 신규투자 자동생성 ({final_ticker} {quantity}주)",
+                                 "leg_type": "EXTERNAL_CASH"})
+                        create_trade_group(con, _legs)
+                        if prefill:
+                            save_action_log_in_transaction(
+                                con, trade_date.isoformat(), f"{action} {final_ticker}",
+                                executed=True, memo=prefill.get("gear_memo", memo),
+                            )
+
+                        # Phase A: 거래 변경 → 권위 스냅샷 dirty (같은 트랜잭션 — 롤백 동반)
+                        mark_portfolio_snapshot_dirty(con=con)
                         con.commit()
-                    except Exception as exc:
+                    except Exception as _e:
                         con.rollback()
-                        st.error(f"❌ 위성 분류 저장 실패: {exc}")
+                        st.error(f"❌ 저장 실패 (롤백됨): {_e}")
+                        con.close()
                         st.stop()
                     finally:
                         con.close()
-                    st.cache_data.clear()
-                    metadata_sync = synchronize_policy_dependents()
-                    if metadata_sync["status"] != "complete":
-                        st.session_state["_pending_portfolio_sync_warning"] = (
-                            "위성 분류는 저장됐지만 통합 성장 버킷·전환안 갱신은 "
-                            f"완료되지 않았습니다: {metadata_sync['reason']}"
-                        )
-                    _notify(f"✅ {_edit_ticker} 위성 분류 저장 완료")
+
+                    _portfolio_sync = _sync_portfolio_after_ledger_change(
+                        trade_date,
+                        executed_prices={final_ticker: (price_usd, trade_date.isoformat())},
+                    )
+                    _sync_suffix = (
+                        " · 포트폴리오 즉시 반영"
+                        if _portfolio_sync.get("status") == "complete"
+                        else " · 포트폴리오 반영 대기"
+                    )
+
+                    if prefill:
+                        st.session_state.pop("trade_prefill", None)
+                        _notify(
+                            f"✅ 저장 완료 + 기어 업데이트: {action} {final_ticker} "
+                            f"{quantity}주 @ ${price_usd}{_sync_suffix}", icon="✅")
+                    else:
+                        _notify(
+                            f"✅ 저장 완료: {action} {final_ticker} {quantity}주 "
+                            f"@ ${price_usd} ({trade_date}){_sync_suffix}", icon="✅")
                     st.rerun()
 
-    st.markdown("---")
+        st.markdown("---")
 
-    # ══════════════════════════════════════════
-    # ③ 현금 입출금
-    # ══════════════════════════════════════════
+        # ══════════════════════════════════════════
+        # ② 위성 계좌 매매
+        # ══════════════════════════════════════════
+
+    if write_policy() != "LEGACY":
+        with st.expander("🛸 위성 거래·분류"):
+            render_common_recording_link(st, "위성 거래·집중그룹·외부 평가 참조")
+    else:
+        st.subheader("🛸 위성 매매")
+        st.caption(
+            "위성은 QQQM과 상태별 통합 성장 버킷을 1:1로 공유합니다. "
+            "별도 총량 상한은 없고 개별 2%·동일 집중그룹 4%를 적용합니다. "
+            "기업 적합성은 별도 평가 시스템에서 확인합니다.")
+        st.caption(
+            "분류 방법: 매출·이익을 가장 크게 움직이는 산업 하나를 주 집중그룹으로 "
+            "고르고, 여러 사업·지역·시장 위험은 보조 태그로 남깁니다.")
+        # PHASE30-T1 — 위성 1등 원칙 체크 (정성 2줄, 입력 강제 아님 — 메모 기록 권장)
+        st.caption("🥇 편입 전 체크: ① 그 테마의 **대장(1등)**인가 — 아니라면 왜 차선인가? "
+                   "② 유동성·수수료·추적 구조는 확인했는가? → 답을 매수 메모에 한 줄 기록")
+
+        sat_date = st.date_input(
+            "날짜", value=kst_today(), max_value=kst_today(),
+            key="sat_date")    # T4: 폼 밖
+        sat_ticker = st.text_input(
+            "위성 티커 (예: CRWD, ISRG, BTC)", key="sat_ticker").strip().upper()
+        _existing_sat_meta = _satellite_metadata.get(sat_ticker) or {}
+        _sat_recommended = recommended_classification(sat_ticker)
+        _sat_group_default = canonical_group_code(
+            _existing_sat_meta.get("concentration_group"))
+        _sat_tag_default = canonical_risk_tags(
+            _existing_sat_meta.get("risk_exposure_tags") or [])
+        _sat_group_widget_key = metadata_widget_key("sat_group", sat_ticker, _existing_sat_meta)
+        _sat_tag_widget_key = metadata_widget_key("sat_tags", sat_ticker, _existing_sat_meta)
+        if sat_ticker:
+            _render_satellite_recommendation(
+                ticker=sat_ticker,
+                current_group=_sat_group_default,
+                current_tags=_sat_tag_default,
+                recommendation=_sat_recommended,
+                group_widget_key=_sat_group_widget_key,
+                tag_widget_key=_sat_tag_widget_key,
+                button_key=f"sat_apply_recommendation_{sat_ticker}",
+            )
+        _sat_group_options = concentration_group_options(
+            _existing_sat_meta.get("concentration_group"),
+            _sat_recommended.get("group"),
+        )
+        _sat_tag_options = risk_tag_options(
+            _existing_sat_meta.get("risk_exposure_tags") or [],
+            _sat_recommended.get("risk_tags") or [],
+        )
+        _sat_asof_default, _sat_asof_legacy = parse_optional_iso_date(
+            _existing_sat_meta.get("external_evaluation_asof"))
+        _sat_asof_default, _sat_asof_was_future = _bounded_date_default(
+            _sat_asof_default)
+        _fx_sat = _fx_for_date(sat_date)
+        with st.form("form_satellite"):
+            col1, col2, col3 = st.columns(3)
+            with col1:
+                st.caption(f"📅 {sat_date} · 환율 기본값 {_fx_sat:,.0f}원/$ (거래일 기준)")
+                sat_group = st.selectbox(
+                    "1) 주 집중그룹 · 하나 선택 · 4% 판정",
+                    options=_sat_group_options,
+                    index=_sat_group_options.index(_sat_group_default),
+                    format_func=lambda value: _group_option_label(
+                        value, _sat_recommended.get("group")),
+                    key=_sat_group_widget_key,
+                    help=(
+                        "동일 집중그룹 4% 계산에 사용하는 하나의 표준 산업군입니다. "
+                        "여러 사업이 있어도 주 수익원 하나를 고릅니다."
+                    ))
+                st.caption(f"선택 설명: {concentration_group_description(sat_group)}")
+                if not is_concentration_group_evidence(sat_group):
+                    st.warning(
+                        "집중그룹 확인 전 상태입니다. 실제 체결은 저장되지만 4% 한도 "
+                        "검사와 신규 매수 판정은 완료되지 않습니다."
+                    )
+                sat_risk_tags = st.multiselect(
+                    "2) 겹치는 위험 노출 · 복수 선택 · 설명용",
+                    options=_sat_tag_options,
+                    default=_sat_tag_default,
+                    format_func=lambda value: _risk_option_label(
+                        value, list(_sat_recommended.get("risk_tags") or [])),
+                    key=_sat_tag_widget_key,
+                    help=(
+                        "주 집중그룹과 별개인 보조 노출입니다. 사업·수요·지역·시장 위험 "
+                        "중 실제로 중요한 것만 여러 개 고릅니다."
+                    ))
+                st.caption("위험 태그는 4% 집중그룹을 대신하거나 별도 한도를 만들지 않습니다.")
+            with col2:
+                sat_action   = st.selectbox("매수/매도", ["BUY", "SELL"], key="sat_action")
+                sat_quantity = st.number_input("수량", min_value=0.0, step=0.01, value=0.0, key="sat_qty")
+                sat_eval_ref = st.text_input(
+                    "외부 기업평가 문서·ID (선택)",
+                    value=str(_existing_sat_meta.get("external_evaluation_ref") or ""),
+                    key=metadata_widget_key("sat_eval_ref", sat_ticker, _existing_sat_meta))
+                sat_eval_asof_date = st.date_input(
+                    "외부 평가 기준일 (선택)",
+                    value=_sat_asof_default,
+                    max_value=kst_today(),
+                    key=metadata_widget_key("sat_eval_asof", sat_ticker, _existing_sat_meta))
+                if _sat_asof_was_future:
+                    st.warning(
+                        "기존 외부 평가 기준일이 미래여서 KST 오늘로 임시 표시했습니다. "
+                        "저장하면 선택한 정상 날짜로 교정됩니다.")
+                if _sat_asof_legacy:
+                    st.caption(
+                        f"기존 비표준 값 `{_sat_asof_legacy}`을 보존 중입니다. "
+                        "날짜를 선택하면 ISO 기준일로 표준화합니다.")
+            with col3:
+                sat_price = st.number_input("체결가 (USD)", min_value=0.0, step=0.01, value=0.0, key="sat_price")
+                sat_fx    = st.number_input("환율", min_value=0.0, step=1.0,
+                                            value=_fx_sat, key=f"sat_fx_{sat_date.isoformat()}")
+                sat_actual_fee_usd = st.number_input(
+                    "실제 수수료 (USD, 0이면 설정값 추정)", min_value=0.0,
+                    step=0.01, value=0.0, key="sat_actual_fee_usd")
+                sat_memo  = st.text_input("메모", key="sat_memo")
+
+            sat_amount_krw = sat_quantity * sat_price * sat_fx
+            sat_fee_usd = (
+                sat_actual_fee_usd if sat_actual_fee_usd > 0
+                else estimate_commission_usd(sat_quantity * sat_price, _execution_costs)
+            )
+            st.markdown(
+                f"**체결금액: {sat_amount_krw:,.0f}원 · 반영 수수료 ${sat_fee_usd:,.2f}**")
+            st.caption(
+                "체결과 현재 선택한 분류를 함께 저장합니다. 추천안을 불러오기만 한 "
+                "상태에서는 DB가 바뀌지 않습니다."
+            )
+
+            submitted_sat = st.form_submit_button("💾 위성 매매·선택한 분류 저장")
+            if submitted_sat:
+                if not sat_ticker:
+                    st.error("티커를 입력해주세요.")
+                elif sat_quantity <= 0 or sat_price <= 0:
+                    st.error("수량과 체결가를 입력해주세요.")
+                else:
+                    con = get_connection()
+                    sat_clean_ticker = sat_ticker
+                    sat_cash_action  = "SELL" if sat_action == "BUY" else "BUY"
+                    sat_gross_usd = sat_quantity * sat_price
+                    sat_cash_qty_usd = (
+                        sat_gross_usd + sat_fee_usd if sat_action == "BUY"
+                        else max(0.0, sat_gross_usd - sat_fee_usd)
+                    )
+                    sat_cash_amount_krw = sat_cash_qty_usd * sat_fx
+                    _sd = sat_date.isoformat()
+                    try:
+                        # 실제 체결은 분류 미완료·정책 이탈이어도 원장에 반드시 저장한다.
+                        upsert_satellite_asset_metadata(
+                            con,
+                            ticker=sat_clean_ticker,
+                            concentration_group=sat_group,
+                            risk_exposure_tags=sat_risk_tags,
+                            external_evaluation_ref=sat_eval_ref,
+                            external_evaluation_asof=serialize_optional_iso_date(
+                                sat_eval_asof_date, _sat_asof_legacy),
+                            change_note=f"거래 기록 {sat_action} {_sd}",
+                        )
+                        fee_label = "실제" if sat_actual_fee_usd > 0 else "설정값 추정"
+                        # F: 위성 매매 + 수수료 반영 자동현금을 한 그룹으로 원자 저장
+                        create_trade_group(con, [
+                            {"date": _sd, "ticker": sat_clean_ticker, "action": sat_action,
+                             "quantity": sat_quantity, "price": sat_price,
+                             "amount_krw": sat_amount_krw, "memo": f"[SATELLITE] {sat_memo}",
+                             "leg_type": "ASSET"},
+                            {"date": _sd, "ticker": "CASH", "action": sat_cash_action,
+                             "quantity": sat_cash_qty_usd, "price": 1.0,
+                             "amount_krw": sat_cash_amount_krw,
+                             "memo": (f"[자동현금동기화] 위성({sat_clean_ticker}) {sat_action} "
+                                      f"| 수수료 ${sat_fee_usd:.2f} ({fee_label})"),
+                             "leg_type": "AUTO_CASH"}])
+                        mark_portfolio_snapshot_dirty(con=con)   # Phase A
+                        con.commit()
+                    except Exception as exc:
+                        con.rollback()
+                        st.error(f"❌ 위성 거래 저장 실패 (롤백됨): {exc}")
+                        st.stop()
+                    finally:
+                        con.close()
+                    _portfolio_sync = _sync_portfolio_after_ledger_change(
+                        sat_date,
+                        executed_prices={sat_clean_ticker: (sat_price, sat_date.isoformat())},
+                    )
+                    _sync_suffix = (
+                        " · 포트폴리오 즉시 반영"
+                        if _portfolio_sync.get("status") == "complete"
+                        else " · 포트폴리오 반영 대기"
+                    )
+                    suffix = (
+                        "" if is_concentration_group_evidence(sat_group)
+                        else " · 집중그룹 확인 필요"
+                    )
+                    _notify(
+                        f"✅ 위성 매매 저장: {sat_action} {sat_ticker} {sat_quantity}주 "
+                        f"@ ${sat_price}{suffix}{_sync_suffix}", icon="✅")
+                    st.rerun()
+
+        with st.expander("🏷️ 위성 집중그룹·외부 평가 참조 관리"):
+            st.caption(
+                "기존 위성의 주 집중그룹을 한 번 확인하면 이후 동일 테마 4%를 자동 "
+                "검사합니다. 기업 분석 내용은 가져오지 않고 문서 위치만 선택적으로 저장합니다.")
+            _metadata_ticker_set = set(_satellite_metadata)
+            _accounting_weights = {
+                str(key).upper(): float(value)
+                for key, value in (
+                    ((_live_accounting_view.get("accounting") or {}).get(
+                        "weights_pct") or {}).items()
+                )
+            }
+            _strategic_tickers = destination_strategic_tickers()
+            # 마이그레이션은 명시적인 [SATELLITE] 거래만 보수적으로 시드한다.
+            # 현재 보유 중이지만 과거 메모가 없는 종목도 가짜 거래 없이 분류할 수 있어야 한다.
+            _metadata_ticker_set.update(
+                ticker for ticker, weight in _accounting_weights.items()
+                if weight > 1e-9 and ticker not in _strategic_tickers
+            )
+            _metadata_tickers = sorted(_metadata_ticker_set)
+            if not _metadata_tickers:
+                st.info("등록된 위성이 없습니다. 첫 위성 거래를 기록하면 자동 등록됩니다.")
+            else:
+                _edit_ticker = st.selectbox(
+                    "분류할 위성", _metadata_tickers, key="sat_meta_edit_ticker")
+                _edit_meta = _satellite_metadata.get(_edit_ticker) or {}
+                _edit_recommended = recommended_classification(_edit_ticker)
+                _edit_group_default = canonical_group_code(
+                    _edit_meta.get("concentration_group"))
+                _edit_tag_default = canonical_risk_tags(
+                    _edit_meta.get("risk_exposure_tags") or [])
+                _edit_group_widget_key = metadata_widget_key("sat_meta_group", _edit_ticker, _edit_meta)
+                _edit_tag_widget_key = metadata_widget_key("sat_meta_tags", _edit_ticker, _edit_meta)
+                _render_satellite_recommendation(
+                    ticker=_edit_ticker,
+                    current_group=_edit_group_default,
+                    current_tags=_edit_tag_default,
+                    recommendation=_edit_recommended,
+                    group_widget_key=_edit_group_widget_key,
+                    tag_widget_key=_edit_tag_widget_key,
+                    button_key=f"sat_meta_apply_recommendation_{_edit_ticker}",
+                )
+                _edit_group_options = concentration_group_options(
+                    _edit_meta.get("concentration_group"),
+                    _edit_recommended.get("group"),
+                )
+                _edit_tag_options = risk_tag_options(
+                    _edit_meta.get("risk_exposure_tags") or [],
+                    _edit_recommended.get("risk_tags") or [],
+                )
+                _edit_asof_default, _edit_asof_legacy = parse_optional_iso_date(
+                    _edit_meta.get("external_evaluation_asof"))
+                _edit_asof_default, _edit_asof_was_future = _bounded_date_default(
+                    _edit_asof_default)
+                with st.form("form_satellite_metadata"):
+                    _mc1, _mc2 = st.columns(2)
+                    with _mc1:
+                        _edit_group = st.selectbox(
+                            "1) 주 집중그룹 · 하나 선택 · 4% 판정",
+                            options=_edit_group_options,
+                            index=_edit_group_options.index(_edit_group_default),
+                            format_func=lambda value: _group_option_label(
+                                value, _edit_recommended.get("group")),
+                            key=_edit_group_widget_key,
+                        )
+                        st.caption(
+                            f"선택 설명: {concentration_group_description(_edit_group)}")
+                        if not is_concentration_group_evidence(_edit_group):
+                            st.warning(
+                                "실제 산업군을 선택해야 동일 집중그룹 4% 검사가 완료됩니다."
+                            )
+                        _edit_tags = st.multiselect(
+                            "2) 겹치는 위험 노출 · 복수 선택 · 설명용",
+                            options=_edit_tag_options,
+                            default=_edit_tag_default,
+                            format_func=lambda value: _risk_option_label(
+                                value, list(_edit_recommended.get("risk_tags") or [])),
+                            key=_edit_tag_widget_key,
+                        )
+                        st.caption(
+                            "태그는 보조 노출이며 주 집중그룹과 4% 한도를 대신하지 않습니다."
+                        )
+                    with _mc2:
+                        _edit_ref = st.text_input(
+                            "외부 기업평가 문서·ID", value=str(
+                                _edit_meta.get("external_evaluation_ref") or ""),
+                            key=metadata_widget_key("sat_meta_ref", _edit_ticker, _edit_meta))
+                        _edit_asof_date = st.date_input(
+                            "외부 평가 기준일 (선택)", value=_edit_asof_default,
+                            max_value=kst_today(),
+                            key=metadata_widget_key("sat_meta_asof", _edit_ticker, _edit_meta))
+                        if _edit_asof_was_future:
+                            st.warning(
+                                "기존 외부 평가 기준일이 미래여서 KST 오늘로 임시 표시했습니다. "
+                                "저장하면 선택한 정상 날짜로 교정됩니다.")
+                        if _edit_asof_legacy:
+                            st.caption(
+                                f"기존 비표준 값 `{_edit_asof_legacy}`을 보존 중입니다. "
+                                "날짜를 선택하면 ISO 기준일로 표준화합니다.")
+                    if st.form_submit_button("💾 위성 분류 저장"):
+                        con = get_connection()
+                        try:
+                            upsert_satellite_asset_metadata(
+                                con,
+                                ticker=_edit_ticker,
+                                concentration_group=_edit_group,
+                                risk_exposure_tags=_edit_tags,
+                                external_evaluation_ref=_edit_ref,
+                                external_evaluation_asof=serialize_optional_iso_date(
+                                    _edit_asof_date, _edit_asof_legacy),
+                                change_note="거래·현금 기록 화면에서 분류 수정",
+                            )
+                            con.commit()
+                        except Exception as exc:
+                            con.rollback()
+                            st.error(f"❌ 위성 분류 저장 실패: {exc}")
+                            st.stop()
+                        finally:
+                            con.close()
+                        st.cache_data.clear()
+                        metadata_sync = synchronize_policy_dependents()
+                        if metadata_sync["status"] != "complete":
+                            st.session_state["_pending_portfolio_sync_warning"] = (
+                                "위성 분류는 저장됐지만 통합 성장 버킷·전환안 갱신은 "
+                                f"완료되지 않았습니다: {metadata_sync['reason']}"
+                            )
+                        _notify(f"✅ {_edit_ticker} 위성 분류 저장 완료")
+                        st.rerun()
+
+        st.markdown("---")
+
+        # ══════════════════════════════════════════
+        # ③ 현금 입출금
+        # ══════════════════════════════════════════
 
     st.subheader("💵 현금 입출금")
     st.caption(
@@ -785,74 +795,77 @@ if is_tab1:
     _cash_reconciliation_view = render_cash_reconciliation_panel(
         key_prefix="trades", heading=False, show_summary=True)
 
-    cash_date = st.date_input(
-        "날짜", value=kst_today(), max_value=kst_today(),
-        key="cash_date")  # T4: 폼 밖
-    _fx_cash = _fx_for_date(cash_date)
-    with st.form("form_cash"):
-        col1, col2, col3 = st.columns(3)
-        with col1:
-            st.caption(f"📅 {cash_date} · 환율 기본값 {_fx_cash:,.0f}원/$ (거래일 기준)")
-            cash_type = st.selectbox(
-                "유형", list(EXTERNAL_CASH_DIRECTIONS), format_func=EXTERNAL_CASH_DIRECTIONS.get,
-                index=None, placeholder="선택해주세요")
-        with col2:
-            cash_amount_krw = st.number_input(
-                "원화 금액 (원)", min_value=0, step=10000, value=0)
-            cash_fx = st.number_input(
-                "환율", min_value=0.0, step=1.0,
-                value=_fx_cash, key=f"cash_fx_{cash_date.isoformat()}")
-        with col3:
-            cash_amount_usd = st.number_input(
-                "달러 금액 (USD)", min_value=0.0, step=1.0, value=0.0)
-            cash_memo = st.text_input("메모", key="cash_memo")
+    if write_policy() != "LEGACY":
+        render_api_external_cash_panel(st)
+    else:
+        cash_date = st.date_input(
+            "날짜", value=kst_today(), max_value=kst_today(),
+            key="cash_date")  # T4: 폼 밖
+        _fx_cash = _fx_for_date(cash_date)
+        with st.form("form_cash"):
+            col1, col2, col3 = st.columns(3)
+            with col1:
+                st.caption(f"📅 {cash_date} · 환율 기본값 {_fx_cash:,.0f}원/$ (거래일 기준)")
+                cash_type = st.selectbox(
+                    "유형", list(EXTERNAL_CASH_DIRECTIONS), format_func=EXTERNAL_CASH_DIRECTIONS.get,
+                    index=None, placeholder="선택해주세요")
+            with col2:
+                cash_amount_krw = st.number_input(
+                    "원화 금액 (원)", min_value=0, step=10000, value=0)
+                cash_fx = st.number_input(
+                    "환율", min_value=0.0, step=1.0,
+                    value=_fx_cash, key=f"cash_fx_{cash_date.isoformat()}")
+            with col3:
+                cash_amount_usd = st.number_input(
+                    "달러 금액 (USD)", min_value=0.0, step=1.0, value=0.0)
+                cash_memo = st.text_input("메모", key="cash_memo")
 
-        submitted_cash = st.form_submit_button("💾 현금 기록 저장")
-        if submitted_cash:
-            if cash_type not in EXTERNAL_CASH_DIRECTIONS:
-                st.error("입금/출금 유형을 선택해주세요.")
-            elif cash_amount_krw == 0 and cash_amount_usd == 0:
-                st.error("금액을 입력해주세요.")
-            elif cash_fx <= 0:
-                st.error("환율은 0보다 커야 합니다.")
-            elif (
-                cash_amount_krw > 0
-                and cash_amount_usd > 0
-                and abs(cash_amount_krw / cash_fx - cash_amount_usd)
-                > max(0.01, cash_amount_usd * 0.01)
-            ):
-                st.error(
-                    "원화·달러 금액이 입력 환율 기준으로 1% 이상 다릅니다. "
-                    "한 금액만 입력하거나 실제 환전 결과와 환율을 맞추세요."
-                )
-            else:
-                # 원화 금액 우선, 없으면 달러×환율
-                krw_val = cash_amount_krw if cash_amount_krw > 0 else cash_amount_usd * cash_fx
-                usd_val = cash_amount_usd if cash_amount_usd > 0 else cash_amount_krw / cash_fx
-                con = get_connection()
-                try:
-                    # 순수 입출금 = 외부 현금흐름(EXTERNAL_CASH) — TWR이 입출금으로 인식
-                    con.execute("BEGIN IMMEDIATE")
-                    save_external_cash_in_transaction(con, date_str=cash_date.isoformat(),
-                        direction=cash_type, amount_usd=usd_val, fx_rate=cash_fx,
-                        amount_krw=krw_val, memo=cash_memo)
-                    con.commit()
-                except Exception as exc:
-                    con.rollback()
-                    st.error(f"❌ 현금 기록 저장 실패 (롤백됨): {exc}")
-                    st.stop()
-                finally:
-                    con.close()
-                _portfolio_sync = _sync_portfolio_after_ledger_change(cash_date)
-                _sync_suffix = (
-                    " · 포트폴리오 즉시 반영"
-                    if _portfolio_sync.get("status") == "complete"
-                    else " · 포트폴리오 반영 대기"
-                )
-                _notify(
-                    f"✅ 현금 기록 완료: {cash_type} {krw_val:,.0f}원{_sync_suffix}",
-                    icon="✅")
-                st.rerun()
+            submitted_cash = st.form_submit_button("💾 현금 기록 저장")
+            if submitted_cash:
+                if cash_type not in EXTERNAL_CASH_DIRECTIONS:
+                    st.error("입금/출금 유형을 선택해주세요.")
+                elif cash_amount_krw == 0 and cash_amount_usd == 0:
+                    st.error("금액을 입력해주세요.")
+                elif cash_fx <= 0:
+                    st.error("환율은 0보다 커야 합니다.")
+                elif (
+                    cash_amount_krw > 0
+                    and cash_amount_usd > 0
+                    and abs(cash_amount_krw / cash_fx - cash_amount_usd)
+                    > max(0.01, cash_amount_usd * 0.01)
+                ):
+                    st.error(
+                        "원화·달러 금액이 입력 환율 기준으로 1% 이상 다릅니다. "
+                        "한 금액만 입력하거나 실제 환전 결과와 환율을 맞추세요."
+                    )
+                else:
+                    # 원화 금액 우선, 없으면 달러×환율
+                    krw_val = cash_amount_krw if cash_amount_krw > 0 else cash_amount_usd * cash_fx
+                    usd_val = cash_amount_usd if cash_amount_usd > 0 else cash_amount_krw / cash_fx
+                    con = get_connection()
+                    try:
+                        # 순수 입출금 = 외부 현금흐름(EXTERNAL_CASH) — TWR이 입출금으로 인식
+                        con.execute("BEGIN IMMEDIATE")
+                        save_external_cash_in_transaction(con, date_str=cash_date.isoformat(),
+                            direction=cash_type, amount_usd=usd_val, fx_rate=cash_fx,
+                            amount_krw=krw_val, memo=cash_memo)
+                        con.commit()
+                    except Exception as exc:
+                        con.rollback()
+                        st.error(f"❌ 현금 기록 저장 실패 (롤백됨): {exc}")
+                        st.stop()
+                    finally:
+                        con.close()
+                    _portfolio_sync = _sync_portfolio_after_ledger_change(cash_date)
+                    _sync_suffix = (
+                        " · 포트폴리오 즉시 반영"
+                        if _portfolio_sync.get("status") == "complete"
+                        else " · 포트폴리오 반영 대기"
+                    )
+                    _notify(
+                        f"✅ 현금 기록 완료: {cash_type} {krw_val:,.0f}원{_sync_suffix}",
+                        icon="✅")
+                    st.rerun()
 
     with st.expander("💸 배당·분배금 입금 기록", expanded=False):
         if write_policy() != "LEGACY":
@@ -898,287 +911,295 @@ if is_tab1:
                     )
                     st.rerun()
 
-    with st.expander("🎯 딥바이 고정 탄약 사이클 · v2", expanded=False):
-        st.caption(
-            "교전 승인 시점의 검증된 CASH_EQUIV와 같은 canonical plan에서 "
-            "승인된 방어자산 매도 순대금만 최초 탄약으로 고정합니다. "
-            "사용 가능 USD는 CASH_EQUIV에 이미 포함되므로 두 번 더하지 않습니다."
-        )
-        _active_ammo = load_active_deep_buy_ammo_cycle()
-        if _active_ammo:
-            _ammo_verified = verify_ammo_snapshot(_active_ammo)
-            _active_revision_valid = is_valid_portfolio_revision(
-                _active_ammo.get("portfolio_revision"))
-            _am = st.columns(4)
-            _am[0].metric("최초 고정 탄약", f"${float(_active_ammo['initial_ammo_usd']):,.2f}")
-            _am[1].metric("CASH_EQUIV", f"${float(_active_ammo['cash_equiv_usd']):,.2f}")
-            _am[2].metric("승인 매도 순대금", f"${float(_active_ammo['defensive_sale_net_usd']):,.2f}")
-            _am[3].metric("보충 탄약(별도)", f"${float(_active_ammo.get('supplemental_ammo_usd') or 0):,.2f}")
-            st.write(
-                f"`{_active_ammo['cycle_id']}` · 기준 {_active_ammo['as_of_date']} · "
-                f"해시 `{_active_ammo['snapshot_hash'][:16]}…` · "
-                f"{_ammo_verified['status']}"
-            )
+    if write_policy() != "LEGACY":
+        with st.expander("🎯 딥바이 자금 사이클"):
+            render_common_recording_link(st, "자금 사이클 생성·보충·종료")
+    else:
+        with st.expander("🎯 딥바이 고정 탄약 사이클 · v2", expanded=False):
             st.caption(
-                "SCOUT 40%·MAIN1 30%·MAIN2 30%는 이 최초 분모를 계속 씁니다. "
-                "보충 탄약은 최초 분모를 키우지 않으며 별도 승인 근거로만 남습니다."
+                "교전 승인 시점의 검증된 CASH_EQUIV와 같은 canonical plan에서 "
+                "승인된 방어자산 매도 순대금만 최초 탄약으로 고정합니다. "
+                "사용 가능 USD는 CASH_EQUIV에 이미 포함되므로 두 번 더하지 않습니다."
             )
-            if not _active_revision_valid:
-                st.error(
-                    "기존 탄약 사이클의 포트폴리오 revision 근거가 없어 현재 수량 "
-                    "권위로 사용할 수 없습니다. 이 사이클을 종료한 뒤 최신 권위 "
-                    "포트폴리오로 탄약 사이클을 다시 승인하세요."
+            _active_ammo = load_active_deep_buy_ammo_cycle()
+            if _active_ammo:
+                _ammo_verified = verify_ammo_snapshot(_active_ammo)
+                _active_revision_valid = is_valid_portfolio_revision(
+                    _active_ammo.get("portfolio_revision"))
+                _am = st.columns(4)
+                _am[0].metric("최초 고정 탄약", f"${float(_active_ammo['initial_ammo_usd']):,.2f}")
+                _am[1].metric("CASH_EQUIV", f"${float(_active_ammo['cash_equiv_usd']):,.2f}")
+                _am[2].metric("승인 매도 순대금", f"${float(_active_ammo['defensive_sale_net_usd']):,.2f}")
+                _am[3].metric("보충 탄약(별도)", f"${float(_active_ammo.get('supplemental_ammo_usd') or 0):,.2f}")
+                st.write(
+                    f"`{_active_ammo['cycle_id']}` · 기준 {_active_ammo['as_of_date']} · "
+                    f"해시 `{_active_ammo['snapshot_hash'][:16]}…` · "
+                    f"{_ammo_verified['status']}"
                 )
-            elif not _ammo_verified["valid"]:
-                st.error(
-                    "기존 탄약 사이클의 무결성 검증에 실패했습니다. 이 사이클을 "
-                    "종료한 뒤 최신 근거로 다시 승인하세요."
+                st.caption(
+                    "SCOUT 40%·MAIN1 30%·MAIN2 30%는 이 최초 분모를 계속 씁니다. "
+                    "보충 탄약은 최초 분모를 키우지 않으며 별도 승인 근거로만 남습니다."
                 )
-            with st.form("form_deep_buy_supplement"):
-                _sup1, _sup2, _sup3 = st.columns(3)
-                _sup_amount = _sup1.number_input(
-                    "보충 탄약 (USD)", min_value=0.0, step=10.0,
-                    value=0.0, format="%.2f")
-                # input-governance: allow-free-text — 외부 canonical 계획 식별자.
-                _sup_plan_id = _sup2.text_input("canonical plan_id (선택)")
-                # input-governance: allow-free-text — 외부 canonical 계획 해시.
-                _sup_plan_hash = _sup3.text_input("canonical plan_hash (선택)")
-                _sup_approved = st.checkbox(
-                    "보충 탄약을 최초 40·30·30 분모와 분리해 기록함을 승인")
-                _sup_submit = st.form_submit_button("➕ 보충 탄약 기록")
-            if _sup_submit:
-                if not _ammo_verified["valid"]:
-                    st.error("무효한 기존 사이클에는 보충 탄약을 추가할 수 없습니다.")
-                elif _sup_amount <= 0:
-                    st.error("보충 탄약 금액을 입력하세요.")
-                elif bool(_sup_plan_id.strip()) != bool(_sup_plan_hash.strip()):
-                    st.error("plan_id와 plan_hash는 함께 입력해야 합니다.")
-                elif not _sup_approved:
-                    st.error("분리 기록 승인을 확인하세요.")
-                else:
-                    con = get_connection()
-                    try:
-                        add_deep_buy_ammo_event(
-                            con, cycle_id=_active_ammo["cycle_id"],
-                            event_type="SUPPLEMENTAL_AMMO",
-                            amount_usd=_sup_amount,
-                            source_plan_id=_sup_plan_id,
-                            source_plan_hash=_sup_plan_hash,
-                            evidence={"approved_in": "trades_ui"},
-                        )
-                        con.commit()
-                    except Exception as exc:
-                        con.rollback()
-                        st.error(f"보충 탄약 기록 실패: {exc}")
-                        st.stop()
-                    finally:
-                        con.close()
-                    _notify("보충 탄약을 최초 분모와 분리해 기록했습니다.")
-                    st.rerun()
-
-            with st.form("form_deep_buy_cycle_close"):
-                from record_taxonomy import AMMO_CLOSE_REASONS
-                _close_reason = st.selectbox("사이클 종료 사유", tuple(AMMO_CLOSE_REASONS),
-                                             format_func=AMMO_CLOSE_REASONS.get, index=None)
-                _close_confirm = st.checkbox("활성 탄약 사이클 종료를 확인")
-                _close_submit = st.form_submit_button("🔒 사이클 종료")
-            if _close_submit:
-                if not _close_confirm or _close_reason is None:
-                    st.error("사이클 종료를 확인하세요.")
-                else:
-                    con = get_connection()
-                    try:
-                        closed = close_deep_buy_ammo_cycle(
-                            con, cycle_id=_active_ammo["cycle_id"],
-                            reason=_close_reason)
-                        con.commit()
-                    except Exception as exc:
-                        con.rollback()
-                        st.error(f"사이클 종료 실패: {exc}")
-                        st.stop()
-                    finally:
-                        con.close()
-                    if closed:
-                        _notify("딥바이 탄약 사이클을 종료했습니다.")
-                        st.rerun()
-                    st.error("활성 사이클을 종료하지 못했습니다.")
-        else:
-            _cash_equiv = (_live_accounting_view.get("cash_equiv") or {})
-            _cash_status = (_live_accounting_view.get("status") or {})
-            _portfolio_evidence = (_live_accounting_view.get("portfolio") or {})
-            _cash_equiv_usd = _cash_equiv.get("cash_equiv_value_usd")
-            _portfolio_revision_ready = is_valid_portfolio_revision(
-                _portfolio_evidence.get("source_revision"))
-            _snapshot_ready = bool(
-                _cash_equiv.get("valid")
-                and _cash_status.get("accounting_ready")
-                and _portfolio_evidence.get("found")
-                and not _portfolio_evidence.get("dirty")
-                and _portfolio_evidence.get("integrity_ok")
-                and _portfolio_revision_ready
-                and _cash_equiv_usd is not None
-            )
-            st.metric("승인 후 고정할 현재 CASH_EQUIV",
-                      f"${float(_cash_equiv_usd or 0):,.2f}")
-            if not _portfolio_revision_ready:
-                st.error(
-                    "권위 포트폴리오 revision 근거가 없어 탄약 사이클을 만들 수 "
-                    "없습니다. 포트폴리오 재발행을 완료한 뒤 다시 승인하세요."
-                )
-            elif not _snapshot_ready:
-                st.error(
-                    "현재 CASH_EQUIV·보유·현금 회계 근거가 완전하지 않아 "
-                    "탄약 스냅샷을 만들 수 없습니다."
-                )
-            with st.form("form_deep_buy_cycle_create"):
-                _ammo1, _ammo2, _ammo3 = st.columns(3)
-                _defense_net = _ammo1.number_input(
-                    "승인된 방어자산 매도 순대금 (USD)",
-                    min_value=0.0, step=10.0, value=0.0, format="%.2f")
-                # input-governance: allow-free-text — 매도 순대금을 산출한 canonical plan ID.
-                _ammo_plan_id = _ammo2.text_input("canonical plan_id (매도 포함 시 필수)")
-                # input-governance: allow-free-text — 매도 순대금을 산출한 canonical plan hash.
-                _ammo_plan_hash = _ammo3.text_input("canonical plan_hash (매도 포함 시 필수)")
-                _ammo_approved = st.checkbox(
-                    "표시된 CASH_EQUIV와 승인 매도 순대금을 이 사이클의 "
-                    "불변 40·30·30 분모로 고정")
-                _ammo_submit = st.form_submit_button("🎯 탄약 사이클 승인·생성")
-            if _ammo_submit:
-                if not _portfolio_revision_ready:
-                    st.error("권위 포트폴리오를 재발행한 뒤 탄약 사이클을 승인하세요.")
-                elif not _snapshot_ready:
-                    st.error("회계·보유 근거를 먼저 복구하세요.")
-                elif _defense_net > 0 and (
-                    not _ammo_plan_id.strip() or not _ammo_plan_hash.strip()
-                ):
-                    st.error("방어자산 매도 순대금은 plan_id/hash와 같이 승인해야 합니다.")
-                elif not _ammo_approved:
-                    st.error("고정 분모 승인을 확인하세요.")
-                else:
-                    try:
-                        _portfolio_date = str(_portfolio_evidence.get("date") or "")
-                        _snapshot = build_ammo_snapshot(
-                            cash_equiv_usd=float(_cash_equiv_usd),
-                            defensive_sale_net_usd=_defense_net,
-                            as_of_date=_portfolio_date,
-                            portfolio_revision=_portfolio_evidence.get("source_revision"),
-                            cash_reconciliation_date=(
-                                _cash_status.get("latest_cash_event_date")
-                                or _portfolio_date
-                            ),
-                            source_plan_id=_ammo_plan_id,
-                            source_plan_hash=_ammo_plan_hash,
-                            evidence={
-                                "cash_status": _cash_status.get("status"),
-                                "cash_equiv_valid": _cash_equiv.get("valid"),
-                                "portfolio_integrity_ok": _portfolio_evidence.get(
-                                    "integrity_ok"),
-                                "settled_cash_added_separately": False,
-                            },
-                        )
+                if not _active_revision_valid:
+                    st.error(
+                        "기존 탄약 사이클의 포트폴리오 revision 근거가 없어 현재 수량 "
+                        "권위로 사용할 수 없습니다. 이 사이클을 종료한 뒤 최신 권위 "
+                        "포트폴리오로 탄약 사이클을 다시 승인하세요."
+                    )
+                elif not _ammo_verified["valid"]:
+                    st.error(
+                        "기존 탄약 사이클의 무결성 검증에 실패했습니다. 이 사이클을 "
+                        "종료한 뒤 최신 근거로 다시 승인하세요."
+                    )
+                with st.form("form_deep_buy_supplement"):
+                    _sup1, _sup2, _sup3 = st.columns(3)
+                    _sup_amount = _sup1.number_input(
+                        "보충 탄약 (USD)", min_value=0.0, step=10.0,
+                        value=0.0, format="%.2f")
+                    # input-governance: allow-free-text — 외부 canonical 계획 식별자.
+                    _sup_plan_id = _sup2.text_input("canonical plan_id (선택)")
+                    # input-governance: allow-free-text — 외부 canonical 계획 해시.
+                    _sup_plan_hash = _sup3.text_input("canonical plan_hash (선택)")
+                    _sup_approved = st.checkbox(
+                        "보충 탄약을 최초 40·30·30 분모와 분리해 기록함을 승인")
+                    _sup_submit = st.form_submit_button("➕ 보충 탄약 기록")
+                if _sup_submit:
+                    if not _ammo_verified["valid"]:
+                        st.error("무효한 기존 사이클에는 보충 탄약을 추가할 수 없습니다.")
+                    elif _sup_amount <= 0:
+                        st.error("보충 탄약 금액을 입력하세요.")
+                    elif bool(_sup_plan_id.strip()) != bool(_sup_plan_hash.strip()):
+                        st.error("plan_id와 plan_hash는 함께 입력해야 합니다.")
+                    elif not _sup_approved:
+                        st.error("분리 기록 승인을 확인하세요.")
+                    else:
                         con = get_connection()
                         try:
-                            save_deep_buy_ammo_cycle(con, _snapshot)
+                            add_deep_buy_ammo_event(
+                                con, cycle_id=_active_ammo["cycle_id"],
+                                event_type="SUPPLEMENTAL_AMMO",
+                                amount_usd=_sup_amount,
+                                source_plan_id=_sup_plan_id,
+                                source_plan_hash=_sup_plan_hash,
+                                evidence={"approved_in": "trades_ui"},
+                            )
                             con.commit()
-                        except Exception:
+                        except Exception as exc:
                             con.rollback()
-                            raise
+                            st.error(f"보충 탄약 기록 실패: {exc}")
+                            st.stop()
                         finally:
                             con.close()
-                    except Exception as exc:
-                        st.error(f"탄약 사이클 생성 실패: {exc}")
-                        st.stop()
-                    _notify("딥바이 40·30·30 고정 탄약 사이클을 생성했습니다.")
-                    st.rerun()
+                        _notify("보충 탄약을 최초 분모와 분리해 기록했습니다.")
+                        st.rerun()
 
-    st.markdown("---")
-
-    # ══════════════════════════════════════════
-    # ③-b 보유 기준점 (증권사 보정) — T3
-    # ══════════════════════════════════════════
-    with st.expander("📋 보유 기준점 (증권사 보정) — 보유·평단·세금 한 번에 교정"):
-        st.markdown(
-            "증권사 명세 기준으로 **실제 보유를 직접 맞추는** 곳입니다. "
-            "입력하면 그 종목의 **보유 수량·평단·비중·over_sell·세금이 한 번에 교정**됩니다."
-        )
-        st.markdown(
-            "- **N주 보유** : 실제로 그 종목을 보유 중일 때. "
-            "`평단(USD/주)`=현재 보유 교정용 · `취득원가₩`=세금용(선택). "
-            "→ 누락 매수·**주식 분할/합병** 보정에 사용.\n"
-            "- **보유 0** : 실제로 안 갖고 있을 때(전량 매도). 그 이전 누락분·over_sell 정리.\n"
-            "- **잘못 입력했으면** : 아래 *등록된 기준점* 목록에서 **🗑 삭제** → 원래 거래 기반 "
-            "계산으로 복귀. (\"보유 0\" 재입력은 삭제가 아니라 \"0주 보유\" 선언이니 주의)"
-        )
-        from analyzers.position_checkpoint import (
-            set_checkpoint as _set_cp, delete_checkpoint as _del_cp,
-            list_checkpoints as _list_cp)
-
-        cpc1, cpc2, cpc3 = st.columns(3)
-        with cpc1:
-            cp_ticker = st.text_input("티커", key="cp_ticker_in", placeholder="예: TQQQ")
-            cp_date = st.date_input(
-                "기준일", value=kst_today(), max_value=kst_today(),
-                key="cp_date_in")
-        with cpc2:
-            cp_kind   = st.radio("유형", ["보유 0 (오염 종료)", "N주 보유 (평단 입력)"],
-                                 key="cp_kind_in")
-            cp_qty    = st.number_input("보유 수량", min_value=0.0, step=1.0, value=0.0,
-                                        key="cp_qty_in")
-            cp_cost_usd = st.number_input("평단 (USD/주) — 현재 보유", min_value=0.0,
-                                          step=0.01, value=0.0, key="cp_cost_usd_in")
-        with cpc3:
-            cp_cost   = st.number_input("취득원가 총액 (원) — 세금용(선택)", min_value=0.0,
-                                        step=10000.0, value=0.0, key="cp_cost_in")
-            cp_note   = st.text_input("메모", key="cp_note_in")
-
-        if st.button("💾 기준점 저장", key="cp_save"):
-            _is_zero = cp_kind.startswith("보유 0")
-            if not cp_ticker.strip():
-                st.error("티커를 입력하세요.")
-            elif (not _is_zero) and (cp_qty <= 0 or cp_cost_usd <= 0):
-                st.error("N주 보유는 수량과 평단($)을 입력하세요. (취득원가₩는 선택)")
+                with st.form("form_deep_buy_cycle_close"):
+                    from record_taxonomy import AMMO_CLOSE_REASONS
+                    _close_reason = st.selectbox("사이클 종료 사유", tuple(AMMO_CLOSE_REASONS),
+                                                 format_func=AMMO_CLOSE_REASONS.get, index=None)
+                    _close_confirm = st.checkbox("활성 탄약 사이클 종료를 확인")
+                    _close_submit = st.form_submit_button("🔒 사이클 종료")
+                if _close_submit:
+                    if not _close_confirm or _close_reason is None:
+                        st.error("사이클 종료를 확인하세요.")
+                    else:
+                        con = get_connection()
+                        try:
+                            closed = close_deep_buy_ammo_cycle(
+                                con, cycle_id=_active_ammo["cycle_id"],
+                                reason=_close_reason)
+                            con.commit()
+                        except Exception as exc:
+                            con.rollback()
+                            st.error(f"사이클 종료 실패: {exc}")
+                            st.stop()
+                        finally:
+                            con.close()
+                        if closed:
+                            _notify("딥바이 탄약 사이클을 종료했습니다.")
+                            st.rerun()
+                        st.error("활성 사이클을 종료하지 못했습니다.")
             else:
-                ok = _set_cp(cp_ticker, cp_date.isoformat(),
-                             0.0 if _is_zero else cp_qty,
-                             cost_krw=(None if _is_zero else (cp_cost or None)),
-                             cost_usd=(None if _is_zero else cp_cost_usd),
-                             source="manual_broker", note=cp_note)
-                if ok:
-                    _portfolio_sync = _sync_portfolio_after_ledger_change(cp_date)
-                    _sync_suffix = (
-                        " · 포트폴리오 즉시 반영"
-                        if _portfolio_sync.get("status") == "complete"
-                        else " · 포트폴리오 반영 대기"
+                _cash_equiv = (_live_accounting_view.get("cash_equiv") or {})
+                _cash_status = (_live_accounting_view.get("status") or {})
+                _portfolio_evidence = (_live_accounting_view.get("portfolio") or {})
+                _cash_equiv_usd = _cash_equiv.get("cash_equiv_value_usd")
+                _portfolio_revision_ready = is_valid_portfolio_revision(
+                    _portfolio_evidence.get("source_revision"))
+                _snapshot_ready = bool(
+                    _cash_equiv.get("valid")
+                    and _cash_status.get("accounting_ready")
+                    and _portfolio_evidence.get("found")
+                    and not _portfolio_evidence.get("dirty")
+                    and _portfolio_evidence.get("integrity_ok")
+                    and _portfolio_revision_ready
+                    and _cash_equiv_usd is not None
+                )
+                st.metric("승인 후 고정할 현재 CASH_EQUIV",
+                          f"${float(_cash_equiv_usd or 0):,.2f}")
+                if not _portfolio_revision_ready:
+                    st.error(
+                        "권위 포트폴리오 revision 근거가 없어 탄약 사이클을 만들 수 "
+                        "없습니다. 포트폴리오 재발행을 완료한 뒤 다시 승인하세요."
                     )
-                    _notify(
-                        f"✅ 기준점 저장: {cp_ticker.upper()} {cp_date}{_sync_suffix}",
-                        icon="✅")
-                    st.rerun()
-                else:
-                    st.error("저장 실패")
+                elif not _snapshot_ready:
+                    st.error(
+                        "현재 CASH_EQUIV·보유·현금 회계 근거가 완전하지 않아 "
+                        "탄약 스냅샷을 만들 수 없습니다."
+                    )
+                with st.form("form_deep_buy_cycle_create"):
+                    _ammo1, _ammo2, _ammo3 = st.columns(3)
+                    _defense_net = _ammo1.number_input(
+                        "승인된 방어자산 매도 순대금 (USD)",
+                        min_value=0.0, step=10.0, value=0.0, format="%.2f")
+                    # input-governance: allow-free-text — 매도 순대금을 산출한 canonical plan ID.
+                    _ammo_plan_id = _ammo2.text_input("canonical plan_id (매도 포함 시 필수)")
+                    # input-governance: allow-free-text — 매도 순대금을 산출한 canonical plan hash.
+                    _ammo_plan_hash = _ammo3.text_input("canonical plan_hash (매도 포함 시 필수)")
+                    _ammo_approved = st.checkbox(
+                        "표시된 CASH_EQUIV와 승인 매도 순대금을 이 사이클의 "
+                        "불변 40·30·30 분모로 고정")
+                    _ammo_submit = st.form_submit_button("🎯 탄약 사이클 승인·생성")
+                if _ammo_submit:
+                    if not _portfolio_revision_ready:
+                        st.error("권위 포트폴리오를 재발행한 뒤 탄약 사이클을 승인하세요.")
+                    elif not _snapshot_ready:
+                        st.error("회계·보유 근거를 먼저 복구하세요.")
+                    elif _defense_net > 0 and (
+                        not _ammo_plan_id.strip() or not _ammo_plan_hash.strip()
+                    ):
+                        st.error("방어자산 매도 순대금은 plan_id/hash와 같이 승인해야 합니다.")
+                    elif not _ammo_approved:
+                        st.error("고정 분모 승인을 확인하세요.")
+                    else:
+                        try:
+                            _portfolio_date = str(_portfolio_evidence.get("date") or "")
+                            _snapshot = build_ammo_snapshot(
+                                cash_equiv_usd=float(_cash_equiv_usd),
+                                defensive_sale_net_usd=_defense_net,
+                                as_of_date=_portfolio_date,
+                                portfolio_revision=_portfolio_evidence.get("source_revision"),
+                                cash_reconciliation_date=(
+                                    _cash_status.get("latest_cash_event_date")
+                                    or _portfolio_date
+                                ),
+                                source_plan_id=_ammo_plan_id,
+                                source_plan_hash=_ammo_plan_hash,
+                                evidence={
+                                    "cash_status": _cash_status.get("status"),
+                                    "cash_equiv_valid": _cash_equiv.get("valid"),
+                                    "portfolio_integrity_ok": _portfolio_evidence.get(
+                                        "integrity_ok"),
+                                    "settled_cash_added_separately": False,
+                                },
+                            )
+                            con = get_connection()
+                            try:
+                                save_deep_buy_ammo_cycle(con, _snapshot)
+                                con.commit()
+                            except Exception:
+                                con.rollback()
+                                raise
+                            finally:
+                                con.close()
+                        except Exception as exc:
+                            st.error(f"탄약 사이클 생성 실패: {exc}")
+                            st.stop()
+                        _notify("딥바이 40·30·30 고정 탄약 사이클을 생성했습니다.")
+                        st.rerun()
 
-        _cps = _list_cp()
-        if _cps:
-            st.markdown("##### 등록된 기준점")
-            for _cp in _cps:
-                _c1, _c2 = st.columns([5, 1])
-                _kind = "보유 0" if (_cp["quantity"] or 0) == 0 else (
-                    f"{_cp['quantity']:g}주 @ ${(_cp.get('cost_usd') or 0):,.2f}"
-                    + (f" / ₩{_cp['cost_krw']:,.0f}" if _cp.get('cost_krw') else ""))
-                _c1.write(f"**{_cp['ticker']}** · {_cp['as_of_date']} · {_kind}"
-                          f"{(' · ' + _cp['note']) if _cp.get('note') else ''}")
-                if _c2.button("🗑 삭제", key=f"cp_del_{_cp['ticker']}_{_cp['as_of_date']}"):
-                    if _del_cp(_cp["ticker"], _cp["as_of_date"]):
-                        _sync_portfolio_after_ledger_change(_cp["as_of_date"])
+        st.markdown("---")
+
+        # ══════════════════════════════════════════
+        # ③-b 보유 기준점 (증권사 보정) — T3
+        # ══════════════════════════════════════════
+    if write_policy() != "LEGACY":
+        with st.expander("📋 보유·원가 기준점"):
+            render_common_recording_link(st, "보유·원가 기준점 설정·해제")
+    else:
+        with st.expander("📋 보유 기준점 (증권사 보정) — 보유·평단·세금 한 번에 교정"):
+            st.markdown(
+                "증권사 명세 기준으로 **실제 보유를 직접 맞추는** 곳입니다. "
+                "입력하면 그 종목의 **보유 수량·평단·비중·over_sell·세금이 한 번에 교정**됩니다."
+            )
+            st.markdown(
+                "- **N주 보유** : 실제로 그 종목을 보유 중일 때. "
+                "`평단(USD/주)`=현재 보유 교정용 · `취득원가₩`=세금용(선택). "
+                "→ 누락 매수·**주식 분할/합병** 보정에 사용.\n"
+                "- **보유 0** : 실제로 안 갖고 있을 때(전량 매도). 그 이전 누락분·over_sell 정리.\n"
+                "- **잘못 입력했으면** : 아래 *등록된 기준점* 목록에서 **🗑 삭제** → 원래 거래 기반 "
+                "계산으로 복귀. (\"보유 0\" 재입력은 삭제가 아니라 \"0주 보유\" 선언이니 주의)"
+            )
+            from analyzers.position_checkpoint import (
+                set_checkpoint as _set_cp, delete_checkpoint as _del_cp,
+                list_checkpoints as _list_cp)
+
+            cpc1, cpc2, cpc3 = st.columns(3)
+            with cpc1:
+                cp_ticker = st.text_input("티커", key="cp_ticker_in", placeholder="예: TQQQ")
+                cp_date = st.date_input(
+                    "기준일", value=kst_today(), max_value=kst_today(),
+                    key="cp_date_in")
+            with cpc2:
+                cp_kind   = st.radio("유형", ["보유 0 (오염 종료)", "N주 보유 (평단 입력)"],
+                                     key="cp_kind_in")
+                cp_qty    = st.number_input("보유 수량", min_value=0.0, step=1.0, value=0.0,
+                                            key="cp_qty_in")
+                cp_cost_usd = st.number_input("평단 (USD/주) — 현재 보유", min_value=0.0,
+                                              step=0.01, value=0.0, key="cp_cost_usd_in")
+            with cpc3:
+                cp_cost   = st.number_input("취득원가 총액 (원) — 세금용(선택)", min_value=0.0,
+                                            step=10000.0, value=0.0, key="cp_cost_in")
+                cp_note   = st.text_input("메모", key="cp_note_in")
+
+            if st.button("💾 기준점 저장", key="cp_save"):
+                _is_zero = cp_kind.startswith("보유 0")
+                if not cp_ticker.strip():
+                    st.error("티커를 입력하세요.")
+                elif (not _is_zero) and (cp_qty <= 0 or cp_cost_usd <= 0):
+                    st.error("N주 보유는 수량과 평단($)을 입력하세요. (취득원가₩는 선택)")
+                else:
+                    ok = _set_cp(cp_ticker, cp_date.isoformat(),
+                                 0.0 if _is_zero else cp_qty,
+                                 cost_krw=(None if _is_zero else (cp_cost or None)),
+                                 cost_usd=(None if _is_zero else cp_cost_usd),
+                                 source="manual_broker", note=cp_note)
+                    if ok:
+                        _portfolio_sync = _sync_portfolio_after_ledger_change(cp_date)
+                        _sync_suffix = (
+                            " · 포트폴리오 즉시 반영"
+                            if _portfolio_sync.get("status") == "complete"
+                            else " · 포트폴리오 반영 대기"
+                        )
+                        _notify(
+                            f"✅ 기준점 저장: {cp_ticker.upper()} {cp_date}{_sync_suffix}",
+                            icon="✅")
                         st.rerun()
                     else:
-                        st.error("기준점 삭제에 실패했습니다. 기존 기록은 보존됩니다.")
+                        st.error("저장 실패")
 
-    st.markdown("---")
+            _cps = _list_cp()
+            if _cps:
+                st.markdown("##### 등록된 기준점")
+                for _cp in _cps:
+                    _c1, _c2 = st.columns([5, 1])
+                    _kind = "보유 0" if (_cp["quantity"] or 0) == 0 else (
+                        f"{_cp['quantity']:g}주 @ ${(_cp.get('cost_usd') or 0):,.2f}"
+                        + (f" / ₩{_cp['cost_krw']:,.0f}" if _cp.get('cost_krw') else ""))
+                    _c1.write(f"**{_cp['ticker']}** · {_cp['as_of_date']} · {_kind}"
+                              f"{(' · ' + _cp['note']) if _cp.get('note') else ''}")
+                    if _c2.button("🗑 삭제", key=f"cp_del_{_cp['ticker']}_{_cp['as_of_date']}"):
+                        if _del_cp(_cp["ticker"], _cp["as_of_date"]):
+                            _sync_portfolio_after_ledger_change(_cp["as_of_date"])
+                            st.rerun()
+                        else:
+                            st.error("기준점 삭제에 실패했습니다. 기존 기록은 보존됩니다.")
 
-    # ══════════════════════════════════════════
-    # ④ 매매 기록 테이블
-    # ══════════════════════════════════════════
+        st.markdown("---")
+
+        # ══════════════════════════════════════════
+        # ④ 매매 기록 테이블
+        # ══════════════════════════════════════════
 
     st.subheader("📋 매매 기록")
 

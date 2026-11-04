@@ -33,7 +33,7 @@ class APITransport:
         status, _, raw = Context().run(lambda: asgi(query_app, path, "GET" if body is None else "POST",
                                                   self.headers, b"" if body is None else canonical(body).encode()))
         value = json.loads(raw)
-        if (self.lose_response and path == "/api/v1/commands") or (self.fail_effect and path.endswith("/effects")):
+        if (self.lose_response and path in {"/api/v1/commands", "/api/v1/records"}) or (self.fail_effect and path.endswith("/effects")):
             raise RecordingError("CONNECTION_UNCERTAIN")
         if status != 200:
             raise RecordingError(value["code"], value["message"])

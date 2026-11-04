@@ -9,10 +9,11 @@ import platform_decision_commands as decisions
 import platform_observation_commands as observations
 import platform_period_commands as periods
 import platform_external_commands as external
+import platform_startpoint_commands as startpoints
 
 PORTFOLIO_COMMANDS = frozenset({"TRADE_GROUP_REVISE", "TRADE_GROUP_VOID", "SATELLITE_METADATA_SET",
                                 "SATELLITE_TRADE_RECORD", "CHECKPOINT_SET", "CHECKPOINT_REMOVE"})
-COMMANDS = PORTFOLIO_COMMANDS | ammo.COMMANDS | decisions.COMMANDS | observations.COMMANDS | periods.COMMANDS | external.COMMANDS
+COMMANDS = PORTFOLIO_COMMANDS | ammo.COMMANDS | decisions.COMMANDS | observations.COMMANDS | periods.COMMANDS | external.COMMANDS | startpoints.COMMANDS
 TRADE_COLUMNS = "id,date,ticker,action,quantity,price,amount_krw,memo,trade_group_id,leg_type"
 
 
@@ -32,6 +33,8 @@ def validate_target(target):
     if not isinstance(target, dict):
         raise ValueError("관리 대상을 선택하세요.")
     kind = target.get("kind")
+    if isinstance(kind, str) and kind in startpoints.TARGETS:
+        return startpoints.validate_target(target)
     if isinstance(kind, str) and kind in periods.TARGETS:
         return periods.validate_target(target)
     if isinstance(kind, str) and kind in observations.TARGETS:
@@ -62,6 +65,8 @@ def snapshot(con, target):
     kind = validate_target(target)
     if kind == "NEW":
         return None
+    if kind in startpoints.TARGETS:
+        return startpoints.snapshot(con, target)
     if kind in periods.TARGETS:
         return periods.snapshot(con, target)
     if kind in observations.TARGETS:
@@ -189,6 +194,8 @@ def _field_correction(rows, kind, body):
 
 
 def prepare(con, command, target, body):
+    if command in startpoints.COMMANDS:
+        return startpoints.prepare(con, command, target, body)
     if command in external.COMMANDS:
         return external.prepare(con, command, target, body)
     if command in periods.COMMANDS:
@@ -279,6 +286,8 @@ def prepare(con, command, target, body):
 
 
 def apply(con, command, target, plan):
+    if command in startpoints.COMMANDS:
+        return startpoints.apply(con, command, target, plan)
     if command in external.COMMANDS:
         return external.apply(con, command, target, plan)
     if command in periods.COMMANDS:
@@ -408,6 +417,11 @@ def preview(value):
             expected = None if value["target"] == {"kind": "NEW"} else core.digest(current)
             if value["expected_target_sha256"] != expected:
                 raise core.APIError("STALE_TARGET", "선택한 대상이 변경됐습니다. 다시 조회·확인하세요.")
+            if value["command"] in {"EXTERNAL_CASH_RECORD", "AVAILABLE_CASH_CONFIRM"}:
+                if value["target"] != {"kind": "NEW"}:
+                    raise ValueError("현금 입력 대상을 확인하세요.")
+                from platform_commands import cash_preview
+                return {"request": value, **cash_preview(con, value["command"], value["body"])}
             if value["command"] == "DIVIDEND_RECORD":
                 if value["target"] != {"kind": "NEW"}:
                     raise ValueError("배당은 새 현금 사건으로 기록하세요.")
@@ -416,7 +430,8 @@ def preview(value):
                 return {"request": value, "before": None, "after": dividend, "scope": "PORTFOLIO",
                         "notice": "실수령 배당을 CASH에 한 번 기록합니다. 미확인 세전 배당·원천세는 미확인으로 보존합니다."}
             plan = prepare(con, value["command"], value["target"], value["body"])
-            notice = (external.NOTICE if value["command"] in external.COMMANDS else
+            notice = (startpoints.NOTICE if value["command"] in startpoints.COMMANDS else
+                      external.NOTICE if value["command"] in external.COMMANDS else
                       "자동 결산은 저장 자료의 참고 회고이며 현재 전략 판단·계좌 전체 성과 인증이 아닙니다. 사용자 메모와 자동 영역은 서로 보존하고 이전 이력은 변경하지 않습니다."
                       if value["command"] in periods.COMMANDS else
                       "수동 관측 근거와 개인 비용·제약을 명시적으로 저장합니다. 원천 진위·과거 공개시각 인증이나 전략 승격·주문 승인은 아닙니다. 정책 파생 갱신 결과는 저장 확인과 구분합니다."

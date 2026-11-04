@@ -70,25 +70,57 @@ def dividend_values(body):
             "source_ref": core._memo(body.get("source_ref", "")), "memo": core._memo(body.get("memo", ""))}
 
 
+def cash_values(command, body):
+    """Pure shared cash validation; preview never calls a transaction writer."""
+    from database import validate_kst_iso_date, kst_today
+    from record_taxonomy import EXTERNAL_CASH_DIRECTIONS, CASH_ADJUSTMENTS
+    if command == "EXTERNAL_CASH_RECORD":
+        core._fields(body, ("date", "direction", "amount_usd", "fx_rate"), ("amount_krw", "memo"))
+        day = validate_kst_iso_date(body["date"], field_name="cash event date")
+        if not isinstance(body["direction"], str) or body["direction"] not in EXTERNAL_CASH_DIRECTIONS:
+            raise ValueError("입금·출금 유형을 선택하세요.")
+        usd, fx = core._number(body["amount_usd"]), core._number(body["fx_rate"])
+        krw = core._number(body["amount_krw"]) if "amount_krw" in body else core._number(usd * fx)
+        if abs(krw / fx - usd) > max(0.01, usd * 0.01):
+            raise ValueError("실제 USD·원화 금액·환율을 확인하세요.")
+        return {"date": day, "direction": body["direction"], "amount_usd": usd, "fx_rate": fx,
+                "amount_krw": krw, "memo": core._memo(body.get("memo", ""))}
+    if command != "AVAILABLE_CASH_CONFIRM":
+        raise ValueError("지원하지 않는 현금 입력입니다.")
+    core._fields(body, ("as_of_date", "available_cash_usd", "adjustment_type"), ("memo",))
+    if body["as_of_date"] != kst_today().isoformat():
+        raise ValueError("사용 가능 현금은 한국시간 오늘의 실제 금액을 확인하세요.")
+    if not isinstance(body["adjustment_type"], str) or body["adjustment_type"] not in CASH_ADJUSTMENTS:
+        raise ValueError("정본 현금 대사 유형을 선택하세요.")
+    return {"as_of_date": body["as_of_date"], "available_cash_usd": core._number(body["available_cash_usd"], zero=True),
+            "adjustment_type": body["adjustment_type"], "memo": core._memo(body.get("memo", ""))}
+
+
+def cash_preview(con, command, body):
+    values = cash_values(command, body)
+    before = _cash_snapshot(con)
+    after = dict(values)
+    if command == "AVAILABLE_CASH_CONFIRM":
+        ledger = before["cash"].get("ledger_cash_usd")
+        if ledger is None:
+            raise ValueError("현재 현금 원장 근거를 먼저 확인하세요.")
+        after["ledger_adjustment_usd"] = values["available_cash_usd"] - ledger
+    return {"before": before, "after": after, "scope": "PORTFOLIO",
+            "notice": "실제 입출금과 사용 가능 잔고 확인을 구분합니다. 변경 전후 현금과 날짜를 확인하세요."}
+
+
 def _apply(con, command, body):
     from database import (save_external_cash_in_transaction, save_available_cash_balance_in_transaction,
                           save_dividend_in_transaction)
     memo = core._memo(body.get("memo", ""))
     if command == "EXTERNAL_CASH_RECORD":
-        core._fields(body, ("date", "direction", "amount_usd", "fx_rate"), ("amount_krw", "memo"))
-        amount, fx = core._number(body["amount_usd"]), core._number(body["fx_rate"])
-        krw = core._number(body["amount_krw"]) if "amount_krw" in body else None
-        facts = save_external_cash_in_transaction(con, date_str=body["date"], direction=body["direction"],
-            amount_usd=amount, fx_rate=fx, amount_krw=krw, memo=memo)
+        value = cash_values(command, body)
+        facts = save_external_cash_in_transaction(con, date_str=value["date"], direction=value["direction"],
+            amount_usd=value["amount_usd"], fx_rate=value["fx_rate"], amount_krw=value["amount_krw"], memo=value["memo"])
         return facts, body["date"]
     if command == "AVAILABLE_CASH_CONFIRM":
-        core._fields(body, ("as_of_date", "available_cash_usd", "adjustment_type"), ("memo",))
-        from record_taxonomy import CASH_ADJUSTMENTS
-        if not isinstance(body["adjustment_type"], str) or body["adjustment_type"] not in CASH_ADJUSTMENTS:
-            raise ValueError("정본 현금 대사 유형을 선택하세요.")
-        facts = save_available_cash_balance_in_transaction(con, as_of_date=body["as_of_date"],
-            available_cash_usd=core._number(body["available_cash_usd"], zero=True),
-            adjustment_type=body["adjustment_type"], memo=memo)
+        value = cash_values(command, body)
+        facts = save_available_cash_balance_in_transaction(con, **value)
         return facts, facts["as_of_date"]
     if command != "DIVIDEND_RECORD":
         raise ValueError("이 명령의 저장 처리는 아직 구현되지 않았습니다.")

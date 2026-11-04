@@ -32,7 +32,7 @@ def form_options():
     from analyzers.performance_periods import PERIOD_OPTIONS
     from config import ADAPTIVE_GROWTH_POLICY
     from decision_journal import INTENTIONS, TIMINGS, GRADES, METRICS, LINK_OPERATIONS
-    from record_taxonomy import TRADE_TYPES, CASH_ADJUSTMENTS, COMMAND_TYPES, EXTERNAL_CASH_DIRECTIONS, SATELLITE_STATUSES, TRADE_LEG_LABELS, AMMO_CLOSE_REASONS
+    from record_taxonomy import TRADE_TYPES, TRADE_ACTIONS, CASH_ADJUSTMENTS, COMMAND_TYPES, EXTERNAL_CASH_DIRECTIONS, SATELLITE_STATUSES, TRADE_LEG_LABELS, AMMO_CLOSE_REASONS
     from research_topics import topic_options
     from database import kst_today
     from satellite_taxonomy import concentration_group_options, concentration_group_option_label, risk_tag_options, risk_tag_option_label
@@ -49,7 +49,7 @@ def form_options():
         "review_grades":pairs(GRADES),"review_metrics":pairs(METRICS),"link_operations":pairs(LINK_OPERATIONS),
         "periods":pairs(dict(PERIOD_OPTIONS)),"trade_types":pairs(TRADE_TYPES),
         "cash_adjustments":pairs(CASH_ADJUSTMENTS),"intentions":pairs(INTENTIONS),"timings":pairs(TIMINGS),
-        "topics":topic_options(),"actions":pairs({"BUY":"매수","SELL":"매도"}),
+        "topics":topic_options(),"actions":pairs(TRADE_ACTIONS),
         "command_types":pairs(COMMAND_TYPES),"cash_directions":pairs(EXTERNAL_CASH_DIRECTIONS),
         "satellite_statuses":pairs(SATELLITE_STATUSES),"trade_legs":pairs(TRADE_LEG_LABELS),"ammo_close_reasons":pairs(AMMO_CLOSE_REASONS),
         "satellite_groups":[{"code":v,"label":concentration_group_option_label(v)} for v in concentration_group_options()],

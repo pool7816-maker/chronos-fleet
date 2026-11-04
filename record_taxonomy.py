@@ -1,4 +1,5 @@
 """Shared stable classifications for legacy UI and the platform recorder."""
+TRADE_ACTIONS = {"BUY": "매수", "SELL": "매도"}
 TRADE_TYPES = {
     "INVEST": "신규투자 — 입금한 돈 운용 (INVEST)",
     "REBAL": "비중조절 — 기존 자산 간 이동 (REBAL)",
@@ -13,6 +14,7 @@ EXTERNAL_CASH_DIRECTIONS = {
     "WITHDRAWAL": "달러 매도 후 계좌 외부로 출금",
 }
 COMMAND_TYPES = {
+    "ACCOUNT_STARTPOINT_DECLARE": "계좌 성과 시작점 후보 보관",
     "EXTERNAL_TEXT_ARCHIVE": "외부 원문 보관",
     "PERIOD_DOCUMENT_BUILD": "기간 결산 생성·재생성",
     "COMMANDER_NOTE_SET": "결산 사용자 메모",

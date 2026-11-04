@@ -10,22 +10,26 @@ from external_intelligence import (
 
 def render_external_intelligence_panel():
     st.caption("기존 외부 자료 DB에 원문만 보관합니다. AI 분석·현재 시장 대조는 실행하지 않습니다.")
-    with st.form("external_raw_save"):
-        stored_date = st.date_input("보관일", value=kst_today(), max_value=kst_today(), key="external_stored_date")
-        st.caption("보관일은 원출처 발표일이 아닙니다. 발표일·제목·링크는 원문에 포함해 주세요.")
-        source = st.selectbox("출처", options=list(REPORT_SOURCES), format_func=source_label, key="external_source")
-        kind = st.selectbox("유형", options=list(REPORT_TYPES), format_func=report_type_label, key="external_type")
-        raw = st.text_area("리포트 원문", height=250, key="external_raw")
-        st.caption(f"최대 {MAX_REPORT_CHARS:,}자. 한도를 넘으면 일부만 저장하지 않고 저장을 거부합니다.")
-        if st.form_submit_button("원문만 저장", key="external_save"):
-            if not raw.strip():
-                st.error("저장할 원문을 입력해 주세요.")
-            elif len(raw) > MAX_REPORT_CHARS:
-                st.error(f"원문이 {len(raw):,}자로 보관 한도를 넘었습니다. 저장하지 않았습니다.")
-            elif save_external_intelligence(stored_date.isoformat(), source, kind, raw, "", 0, ""):
-                st.success("원문을 저장했습니다. AI 분석·충돌 검증은 수행하지 않았습니다.")
-            else:
-                st.error("원문 저장에 실패했습니다. 입력은 남겨두었습니다. DB 상태와 저장 권한을 확인하세요.")
+    from ui.recording_routes import legacy_writes_allowed, render_common_recording_link
+    if not legacy_writes_allowed():
+        render_common_recording_link(st, "외부 원문 보관")
+    else:
+        with st.form("external_raw_save"):
+            stored_date = st.date_input("보관일", value=kst_today(), max_value=kst_today(), key="external_stored_date")
+            st.caption("보관일은 원출처 발표일이 아닙니다. 발표일·제목·링크는 원문에 포함해 주세요.")
+            source = st.selectbox("출처", options=list(REPORT_SOURCES), format_func=source_label, key="external_source")
+            kind = st.selectbox("유형", options=list(REPORT_TYPES), format_func=report_type_label, key="external_type")
+            raw = st.text_area("리포트 원문", height=250, key="external_raw")
+            st.caption(f"최대 {MAX_REPORT_CHARS:,}자. 한도를 넘으면 일부만 저장하지 않고 저장을 거부합니다.")
+            if st.form_submit_button("원문만 저장", key="external_save"):
+                if not raw.strip():
+                    st.error("저장할 원문을 입력해 주세요.")
+                elif len(raw) > MAX_REPORT_CHARS:
+                    st.error(f"원문이 {len(raw):,}자로 보관 한도를 넘었습니다. 저장하지 않았습니다.")
+                elif save_external_intelligence(stored_date.isoformat(), source, kind, raw, "", 0, ""):
+                    st.success("원문을 저장했습니다. AI 분석·충돌 검증은 수행하지 않았습니다.")
+                else:
+                    st.error("원문 저장에 실패했습니다. 입력은 남겨두었습니다. DB 상태와 저장 권한을 확인하세요.")
 
     st.subheader("외부 자료 보관함")
     page = int(st.number_input("목록 페이지", min_value=1, value=1, step=1, key="external_archive_page"))

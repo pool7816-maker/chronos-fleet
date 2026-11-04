@@ -103,3 +103,18 @@ $matches=@($events | ForEach-Object { [xml]$event=$_; $null -ne $event.SelectSin
     result = prepare(tmp_path, code)
     assert result.returncode == 0, result.stderr
     assert json.loads(result.stdout) == {'matches': [True, False, False], 'path': 'System', 'sets': 0}
+
+
+def test_real_cim_inheritance_satisfies_scheduler_parameter_binding_without_registration(tmp_path):
+    code = r'''
+function Assert-TypedTrigger {
+    param([PSTypeName('Microsoft.Management.Infrastructure.CimInstance#MSFT_TaskTrigger')]
+          [Microsoft.Management.Infrastructure.CimInstance[]]$Trigger)
+    if(@($Trigger).Count -ne 1 -or $Trigger[0].CimClass.CimClassName -cne 'MSFT_TaskEventTrigger'){throw 'Wrong trigger'}
+    @{typed=$true;sets=$global:fixtureSets}|ConvertTo-Json -Compress
+}
+Assert-TypedTrigger -Trigger (New-ChronosResumeTrigger)
+'''
+    result = prepare(tmp_path, code)
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout) == {'typed': True, 'sets': 0}

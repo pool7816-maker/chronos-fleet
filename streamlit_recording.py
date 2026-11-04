@@ -107,7 +107,7 @@ class HTTPSAPI:
             raise RecordingError("CONNECTION_UNCERTAIN", "연결 응답을 확인할 수 없습니다. 미확인 요청을 먼저 조회하세요.") from None
 
 
-DEFINITE_FAILURES = frozenset({"INVALID_COMMAND", "STALE_TARGET", "TARGET_NOT_FOUND", "STALE_RECORD_STATE",
+DEFINITE_FAILURES = frozenset({"INVALID_COMMAND", "INVALID_RECORD", "STALE_TARGET", "TARGET_NOT_FOUND", "STALE_RECORD_STATE",
     "WRITES_DISABLED", "UNAUTHORIZED", "WRITE_ORIGIN_REQUIRED", "OPTIONAL_MIGRATION_REQUIRED", "INVALID_JSON",
     "REQUEST_TOO_LARGE", "REQUEST_TIMEOUT", "BACKUP_NOT_READY"})
 STALE_FAILURES = frozenset({"STALE_TARGET", "TARGET_NOT_FOUND", "STALE_RECORD_STATE"})
@@ -269,10 +269,22 @@ class RecordingClient:
     def target(self, target):
         return {**self.transport("/api/v1/manage/target?" + urlencode(target)), "_client_binding": self.journal.binding}
 
+    def preview_trade(self, body):
+        if self.journal.pending() is not None:
+            raise RecordingError("PENDING_REQUEST", "미확인 요청을 먼저 조회하세요.")
+        state = self.target({"kind": "NEW"})
+        request = {"operation": "TRADE", "body": body, "expected_state_token": state["record_state"]["state_token"]}
+        result = self.transport("/api/v1/record-preview", request)
+        if canonical(result.get("request")) != canonical(request):
+            raise RecordingError("PREVIEW_MISMATCH")
+        return {**result, "_client_binding": self.journal.binding}
+
     def submit(self, preview):
         if preview.get("_client_binding") != self.journal.binding:
             raise RecordingError("PREVIEW_BINDING_MISMATCH", "설치의 기록 연결이 바뀌었습니다. 미리보기부터 다시 확인하세요.")
-        request = {**preview["request"], "contract_version": 1, "request_id": str(uuid.uuid4()), "confirmed": True}
+        request = {**preview["request"], "request_id": str(uuid.uuid4()), "confirmed": True}
+        if "command" in request:
+            request["contract_version"] = 1
         self.journal.stage(request)  # Must survive response loss before any financial POST.
         return self._send(request, uncertain=False)
 
@@ -298,7 +310,7 @@ class RecordingClient:
 
     def _send(self, request, *, uncertain):
         try:
-            result = self.transport("/api/v1/commands", request)
+            result = self.transport("/api/v1/commands" if "command" in request else "/api/v1/records", request)
             return self._complete(request, result.get("receipt", {}))
         except RecordingError as exc:
             if (not uncertain and exc.code in DEFINITE_FAILURES) or exc.code in STALE_FAILURES:

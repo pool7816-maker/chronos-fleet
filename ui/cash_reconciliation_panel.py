@@ -106,6 +106,13 @@ def render_cash_reconciliation_panel(
     if show_summary:
         render_cash_balance_summary(view)
 
+    from ui.recording_routes import legacy_writes_allowed
+    if not legacy_writes_allowed():
+        from ui.streamlit_recording_panel import render_api_available_cash_panel
+        with st.expander("현재 사용 가능 USD 확인·수정", expanded=not force_collapsed):
+            render_api_available_cash_panel(st, key_prefix)
+        return view
+
     evidence = view["evidence"]
     ledger = float(evidence.get("ledger_cash_usd") or 0.0)
     expanded = not force_collapsed

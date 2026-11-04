@@ -2,7 +2,7 @@
   "contract": "chronos.input_porting_design.v1",
   "runtime_routes_added": true,
   "operating_schema_changed": false,
-  "as_of": "2026-10-21",
+  "as_of": "2026-11-04",
   "commands": [
     {
       "code": "TRADE",
@@ -441,6 +441,25 @@
         "raw_text"
       ],
       "surface": "PC_ADMIN",
+      "derivative": "NONE"
+    },
+    {
+      "code": "ACCOUNT_STARTPOINT_DECLARE",
+      "label": "계좌 성과 시작점 후보 보관",
+      "state": "IMPLEMENTED_V13",
+      "services": [
+        "platform_startpoint_commands:apply"
+      ],
+      "target": "ACCOUNT_STARTPOINT",
+      "required_body": [
+        "candidate",
+        "reviewed_at",
+        "review_sha256"
+      ],
+      "optional_body": [
+        "memo"
+      ],
+      "surface": "PC_STREAMLIT",
       "derivative": "NONE"
     }
   ],

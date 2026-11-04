@@ -204,7 +204,10 @@ if live_lease:
         f"만료 {lease.get('expires_at')}"
     )
 
-collect_disabled = (not writer) or live_lease
+from ui.recording_routes import legacy_writes_allowed
+collect_disabled = (not writer) or live_lease or not legacy_writes_allowed()
+if not legacy_writes_allowed():
+    st.caption("수집 수동 실행은 지정 PC 정비 절차에서 진행합니다. 현재 화면은 상태 조회만 합니다.")
 if st.button("🔄 지금 다시 수집", disabled=collect_disabled, type="primary"):
     try:
         from collect_all import CollectionFatalError, collect_all
