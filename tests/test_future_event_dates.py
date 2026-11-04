@@ -219,10 +219,44 @@ def test_event_date_widgets_declare_kst_today_as_maximum(path, key_tokens):
         assert "max_value=kst_today()" in window, key_token
 
 
-def test_manual_latest_reads_ignore_future_rows_in_ui_source():
-    source = Path("pages/02_manual_input.py").read_text(encoding="utf-8")
-    assert source.count("WHERE keyword=? AND date<=?") >= 2
-    assert "(keyword, kst_today().isoformat())" in source
+def test_manual_latest_reads_ignore_future_rows_in_ui_source(temp_db):
+    """Exercise the actual page helpers, including their real query delegate.
+
+    Loading just these AST function nodes avoids running the Streamlit page.
+    Moving SQL to a shared reader must retain the page's KST cutoff behavior.
+    """
+    import ast
+    from contextlib import closing
+    from indicator_display import read_market_indicator, empty_reading
+
+    today = db.kst_today().isoformat()
+    future = (db.kst_today() + timedelta(days=1)).isoformat()
+    with temp_db.conn() as con:
+        con.executemany(
+            "INSERT INTO manual_indicators(date,keyword,value,memo) VALUES(?,?,?,?)",
+            [(today,"DISPLAY_TEST",1.0,"today"),(future,"DISPLAY_TEST",99.0,"future")],
+        )
+        con.executemany(
+            "INSERT INTO market_indicators(date,keyword,value) VALUES(?,?,?)",
+            [(today,"DISPLAY_TEST",2.0),(future,"DISPLAY_TEST",99.0)],
+        )
+        con.execute(
+            "INSERT INTO indicator_meta(date,keyword,source,observation_date,retrieved_at,run_id,fetch_status) "
+            "VALUES(?,?,?,?,?,?,?)",
+            (today,"DISPLAY_TEST","synthetic",today,f"{today}T00:00:00+09:00","future-ui-test","ok"),
+        )
+    source = ast.parse(Path("pages/02_manual_input.py").read_text(encoding="utf-8"))
+    functions = [node for node in source.body if isinstance(node,ast.FunctionDef)
+                 and node.name in {"_latest","_market_latest"}]
+    assert len(functions)==2
+    namespace = {"get_connection":db.get_connection,"kst_today":db.kst_today,
+                 "closing":closing,"read_market_indicator":read_market_indicator,
+                 "empty_reading":empty_reading}
+    exec(compile(ast.Module(body=functions,type_ignores=[]),"manual_page_helpers","exec"),namespace)
+    assert tuple(namespace["_latest"]("DISPLAY_TEST"))==(1.0,today)
+    automatic=namespace["_market_latest"]("DISPLAY_TEST")
+    assert automatic["value"]==2.0 and automatic["materialized_on"]==today
+    assert automatic["observation_on"]==today
 
 
 def test_current_portfolio_pages_bound_operational_reads_to_kst_today():

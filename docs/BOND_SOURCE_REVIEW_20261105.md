@@ -23,15 +23,35 @@ MA는 표시 분기를 제외한 이전 12분기의 평균이다. 표시 raw 값
 따라서 기존 PHASE61의 ‘공식 재현식’이라는 제목을 exact 재현 완료 근거로 사용하지 않는다.
 기존 계산/threshold/생산 목표는 변경하지 않았다. 진행 중 분기 제외라는 원칙을 단순히 한 분기 이동시키지 않는다.
 
-저자 공식 replication ZIP은 ZIP 형식 검사를 통과하지 못했고 헤더 진단 최종 응답은 JSON이었다.
+저자 공식 replication ZIP 확보는 보호 검사 중 AssertionError로 중단됐으나 메시지가 비어 있다.
+어느 조건에서 중단됐는지, ZIP magic 검사에 도달했는지는 미확인이다. 파일 형식 불일치를 원인으로 단정하지 않는다.
+별도 HEAD 진단의 최종 응답은 JSON이었지만 GET 본문 형식을 증명하지 않는다.
 ZIP/raw_data/Methodology/실행 코드 내용은 읽지 못했으며 미확인이다. 재시도·우회 실행하지 않았다.
 독립 daily raw 재현·기관/원천 진위·당시 공개 vintage·장기 비용/OOS·독립 위기·252거래일 관찰은 남는다.
 공식 논문: [2026-05-29 원본](https://cpflueger.github.io/carolinpflueger_repository/CampbellPfluegerViceira_ARFE_20260529.pdf).
+
+### 11/5 후속 제한 확보
+
+첫 1KB/중앙 디렉터리의 Range 응답으로 공개 ZIP 297,434,584 bytes·108개 항목을 확인했다.
+전체를 받지 않고 같은 ETag/크기와 local header·member CRC를 대조해 README와
+2a_smoothing_us.do·3_construct_US_BS_data.do·4b_plots.do 네 파일(총 35,412 bytes)만 보존했다.
+프로그램은 실행하지 않았다. 초회 실패의 정확한 guard 위치는 여전히 미확인이다.
+앞 단락의 미열람은 초회 확보 시점 기록이며 후속 네 텍스트에만 읽기 범위를 넓혔다.
+
+원본은 tsset date 뒤 window(90) rolling과 calendar lag·이전 12분기 MA를 사용한다.
+[Stata 공식 설명](https://www.stata.com/manuals/tsrolling.pdf)의 window는 달력 기간이며 관측수와 다를 수 있다.
+따라서 현재 코드의 공통 관측 90개를 공식 90일 창과 동일하게 인증하지 않는다.
+README는 Bloomberg·GFD·연준 등의 raw 원천 확보와 paper_mode 설정을 구분한다.
+raw 전체·자료 사용권/원천 진위·정확한 vintage·독립 daily 회귀/OOS는 여전히 미검증이다.
+ZIP 전체 SHA를 만들거나 부분 파일을 전체 ZIP 확보/복원 성공으로 표시하지 않는다.
 
 ## 실제 증거
 
 G:\내 드라이브\시장 상황 분석\chronos-bond-reproduction-20261104-6baf20d9의
 acquisition-receipt.json·official-workbook-review.json·inspect_official_workbook.py·W12_SOURCE_REVIEW.md를 따른다.
 검토 script는 고정 SHA·원본 bytes와 source/script identity를 보존하며 DB/네트워크를 사용하지 않는다.
+ZIP 실패 해석은 replication-acquisition-interpretation.json/W12_REVIEW_CORRECTION_20261105.md가 정본이다.
+후속 제한 확보는 replication-directory-range-review.json/replication-selected-text-receipt.json과
+selected-replication-sources의 네 원본을 따른다. 필요한 부분만 정적으로 읽으며 실행/일괄 추출하지 않았다.
 처음 현재 분기를 포함한 비교는 기각한 가설 진단으로 따로 보존했다. 이전 12분기 검사와 혼합하지 않는다.
 이번 원본 내부 검사를 기존 overlay exact 재현·생산 수용·승격으로 판정하지 않는다.

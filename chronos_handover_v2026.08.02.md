@@ -1,5 +1,16 @@
 # 크로노스 — 새 창용 전체 시스템 인수인계
 
+### 2026-11-05 자동 지표 날짜 보완·최종 통합
+
+상세 docs/INDICATOR_OBSERVATION_DISPLAY_20261105.md. 입력 센터 자동 4지표의 관측월·기록된 확보 시각·
+DB 반영일을 나눠 표시하며 같은 날짜/키의 meta만 읽는다. 모르는 날짜는 현재/반영일로 바꾸지 않는다.
+값·임계·생산 소비/신선도·예약/수집은 그대로이며 실제 표시·배포와 이번 새 source 전체 검증은 최종 receipt로 확인한다.
+W11 묶음 8d0d6fb는 576 compile/3835 non-live를 통과했다. ZIP 확보 실패는 빈 AssertionError여서
+어느 보호 조건에서 중단됐는지 미확인이다. magic 검사 실패/파일 형식 불일치나 GET 본문을 단정하지 않는다.
+11/5 후속 Range에서 공개 297MB ZIP의 목록과 설명/계산 코드 네 파일만 확인·보존했다. 실행/raw 일별 재현은 하지 않았다.
+공식 Stata 달력 90일 창과 현재 공통 관측 90개의 차이를 확인했다. 전체 ZIP hash/실자료 사용권 인증은 없다.
+private FINAL_RESULT.json/AUTONOMOUS_RESULT.md/manifest.json을 최신 실제 결과로 읽고 앞 단계 finalization.json은 보존한다.
+
 ### 2026-11-05 부재 중 계속 — 코어 후보 근거 검사·채권 원본 대조
 
 docs/CORE_CANDIDATE_EVIDENCE_REVIEW_20261105.md와 docs/BOND_SOURCE_REVIEW_20261105.md를 따른다.

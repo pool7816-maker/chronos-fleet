@@ -13,7 +13,9 @@
 import streamlit as st
 from strategy_registry import production_policy_display_name
 
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
+from contextlib import closing
+from indicator_display import read_market_indicator, empty_reading, display_dates
 from database import (
     get_connection,
     kst_today,
@@ -78,19 +80,12 @@ def _latest(keyword):
 
 
 def _market_latest(keyword):
-    """market_indicators 테이블에서 keyword의 최신값/날짜 반환 (자동 수집)"""
+    """원천 관측일·확보 시각과 DB 반영일을 같은 읽기에서 구분한다."""
     try:
-        con = get_connection()
-        cur = con.execute(
-            "SELECT value, date FROM market_indicators "
-            "WHERE keyword=? AND date<=? ORDER BY date DESC LIMIT 1",
-            (keyword, kst_today().isoformat())
-        )
-        row = cur.fetchone()
-        con.close()
-        return row if row else (None, None)
+        with closing(get_connection()) as con:
+            return read_market_indicator(con, keyword, kst_today().isoformat())
     except Exception:
-        return (None, None)
+        return empty_reading(keyword,"ERROR")
 
 
 def _days_since(date_str):
@@ -302,7 +297,8 @@ st.markdown("---")
 # ══════════════════════════════════════════════════════════════════════
 
 st.subheader("🤖 자동 수집 지표 현황")
-st.caption("FRED API 매일 09:00 KST `collect_all.py` 실행 시 자동 갱신")
+st.caption("정기 수집 때 DB에 반영합니다. 관측월·원천 확보 시각·DB 반영일은 서로 다른 정보입니다.")
+st.caption("DB 반영일은 공식 발표일이나 원천 최신성 판정이 아닙니다.")
 
 auto_keys = [
     ("ATLANTA_WAGE",   "임금 추적기",            "%",   "monthly"),
@@ -313,8 +309,9 @@ auto_keys = [
 
 auto_cols = st.columns(4)
 for col, (kw, label_kr, unit, freq) in zip(auto_cols, auto_keys):
-    val, dt = _market_latest(kw)
-    days = _days_since(dt) if dt else None
+    reading = _market_latest(kw)
+    val = reading["value"]
+    dates = display_dates(reading, freq, now=datetime.now(timezone.utc))
 
     # 임계 판정
     thr = SENTIMENT_THRESHOLDS.get(kw, {})
@@ -358,20 +355,20 @@ for col, (kw, label_kr, unit, freq) in zip(auto_cols, auto_keys):
     with col:
         if val is None:
             st.metric(label=f"{label_kr}", value="N/A", delta=None)
-            st.caption("⚪ 수집 실패 — collect_all 점검 필요")
+            st.caption("⚪ 자료 조회 실패 — 시스템 상태 확인" if reading["read_state"]=="ERROR" else "⚪ 저장된 값 없음")
         else:
             disp_val = f"{val:+.1f}" if kw in ("NY_FED_EMPIRE", "PHILLY_FED_MFG") else (
                 f"{val:+.2f}" if kw == "CFNAI" else f"{val:.1f}{unit}"
             )
             st.metric(label=f"{label_kr}", value=disp_val)
             st.caption(f"{state_emoji} {state_text}")
-            if dt and days is not None:
-                # 자동 수집은 매일 collect_all에서 같은 값 갱신.
-                # 마지막 수집 날짜가 7일 이상 지났으면 collect_all 멈춘 것
-                if days > 7:
-                    st.caption(f"⚠️ 최종 수집 D+{days} (collect_all 점검 필요)")
-                else:
-                    st.caption(f"📅 {dt} (D+{days})")
+            st.caption(dates["observation"])
+            st.caption(dates["retrieval"])
+            st.caption(dates["materialization"])
+            if dates["metadata_notice"]:
+                st.caption(dates["metadata_notice"])
+            if dates["materialization_notice"]:
+                st.caption(dates["materialization_notice"])
 
 st.markdown("---")
 
