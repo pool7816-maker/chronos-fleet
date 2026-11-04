@@ -1,5 +1,16 @@
 # 크로노스 — 새 창용 전체 시스템 인수인계
 
+### 2026-11-05 원천 공개·주간 상태와 계좌 구간 연결
+
+상세 docs/SOURCE_ACCOUNT_STREAM_REPLAY_20261105.md. 기존 단일 500판단/결과·지표/방법론 수치를 유지하며,
+별도 연구 스트림에서 원천 가용 이벤트/vintage·UNKNOWN/지속·해제·cursor와 계좌 상태를 구간 사이에 연결한다.
+정확 Friday·신선도/자료 보류·broader gate를 유지하고 여섯 코어 항목만 파생한다. 전체 전술 원천 인증은 아니다.
+변경 전 합성 hash·분할/미래 독립성·501 경로·외부 pin 재개와 private 파일 보호를 검증한다.
+새 소스 전체 검사·합성 CLI 재생·동기화/현재 읽기는 private
+D:\chronos-data\record-rehearsals\20261105-source-signal-stream-72de3a19의 FINAL_RESULT.json/manifest.json이 정본이다.
+앞 W08 9a085ef는 590 compile/3916 passed·합성100k frozen 전체 재생 82.33초와 master/GitHub/Drive 일치를 확인했다.
+실제 BAC/배당·시작점/4원본 지표·전체 원천/실 ETF·실제 관측/OOS·물리 시험·UNSET/삭제 경계는 그대로 남는다.
+
 ### 2026-11-05 불변 사본 대량 재생 검사·추가 독립 후속
 
 상세 docs/OFFLINE_GENERATION_CAPACITY_AUDIT_20261105.md. 운영/retired 경로를 거절하고 별도 source SHA·

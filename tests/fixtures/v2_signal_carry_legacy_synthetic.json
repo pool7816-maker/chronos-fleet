@@ -1,0 +1,34 @@
+{
+  "bridge": {
+    "METHODOLOGY_PERSISTENCE": "82ae3bd864eee64a3dfd2690b047da642c91f03b06398e7d807b70f53f5c177e",
+    "RUNTIME_CORE": "5519cb3acc2e2c50413ea7c365fd30f0c9fb14e2b1015b4e849fd5a2cfa11d02"
+  },
+  "path_engine_identity": {
+    "mdd_levels_sha256": "9f968c3592ac553430460e270736871ae1cd3b5baceb3f92417bf89cec05146b",
+    "policy_revision": "satellite_bucket_v2.1",
+    "policy_sha256": "cc9a0304775dd64ee3d1b029a893bb3cc84d6daad95d31748bc311c7198a9aca",
+    "policy_version": "adaptive_growth_v2",
+    "runtime_sha256": "523e430c34654c30089260552a64a971ae4b3b7be82f0a79392f719723ded7d8",
+    "source_sha256": "996559f0f16dbc2608d66621340b9899ac0fd1181d161b9b2100bcbe9a3d3482"
+  },
+  "preserved_sources": {
+    "v2_account_sources.py": "2abeb5bd0a6337e88076f965426687df8a1248c9273a131198e9c5e1b51a82a3",
+    "v2_signal_replay.py": "ec5433170527a1ca06a76a79bcf4e52dd3fd0d247215a04036ace02c0715d46d"
+  },
+  "signal_engine_identity": {
+    "annex_rules_sha256": "5b7b47a9913a32a38f777740057a7afc9b79442a2c4f46979f0e9e19238eb06a",
+    "mdd_levels_sha256": "9f968c3592ac553430460e270736871ae1cd3b5baceb3f92417bf89cec05146b",
+    "policy_revision": "satellite_bucket_v2.1",
+    "policy_sha256": "cc9a0304775dd64ee3d1b029a893bb3cc84d6daad95d31748bc311c7198a9aca",
+    "policy_version": "adaptive_growth_v2",
+    "runtime_sha256": "523e430c34654c30089260552a64a971ae4b3b7be82f0a79392f719723ded7d8",
+    "signal_thresholds_sha256": "8b3e54fc897eb117f09064aa236f140c5ae56392340262c8c079bb9c0a6d51be",
+    "source_sha256": "996559f0f16dbc2608d66621340b9899ac0fd1181d161b9b2100bcbe9a3d3482"
+  },
+  "signals": {
+    "green": "17c4b206ac7175639b62f5af572a4d8aea3cc6fc6d7451ff88500ffb2a432f6d",
+    "missing": "4906e3b215cd86d4bca5056c9dd77bb7edc04a6072639129cdcad3f7a78df8ee",
+    "revisions": "4d3e113c94810d9753ad99429a090f9f764b8069ce5a175e92fe9d697b844a3d"
+  },
+  "synthetic_only": true
+}

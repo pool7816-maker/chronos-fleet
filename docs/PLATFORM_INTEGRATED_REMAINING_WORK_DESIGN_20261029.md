@@ -1,5 +1,10 @@
 # 크로노스 전체 잔여 과제 통합 실행 설계
 
+2026-11-05 [W09 원천 공개·주간 상태/계좌 분할 연결](SOURCE_ACCOUNT_STREAM_REPLAY_20261105.md)을 추가했다.
+기존 500/결과·정책을 유지하고 여섯 코어 원천과 계좌 상태를 이어받는다. 나머지 전술/실 ETF·실제 OOS/UNSET은 별도다.
+앞 W08 9a085ef는 590 compile/3916 passed·합성100k frozen 재생·master/GitHub/Drive 반영을 완료했다.
+실제 새 원천/운영 결과와 미검증은 각 private 최종 result/manifest로 구분한다.
+
 2026-11-05 [자동 4지표 관측월·확보·반영일 표시](INDICATOR_OBSERVATION_DISPLAY_20261105.md)를 보완했다.
 DB D+0을 원천 관측/공식 발표로 읽지 않는다. 날짜 미확인은 보존하며 소비/수집/예약 정책은 변경하지 않는다.
 

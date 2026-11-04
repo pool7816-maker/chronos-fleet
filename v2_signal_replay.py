@@ -256,12 +256,42 @@ def _tier(active, score, mdd, ready):
 
 
 def replay(spec):
+    return _run(spec)["result"]
+
+
+def _run(spec, *, carry=None):
+    """Bounded private step; the public v1 contract/500 limit remain unchanged."""
     cutoffs = _validate(spec)
     events = defaultdict(list)
     for record in spec["records"]:
         events[instant(record["retrieved_at"])].append(record)
     groups = sorted(events.items())
     selected, states, cursor, rows, previous_hash = {}, dict.fromkeys(LATCHES, "UNKNOWN"), 0, [], None
+    source_spec_sha256 = digest({key: value for key, value in spec.items() if key != "decision_at"})
+    count = 0
+    if carry is not None:
+        keys(carry, ("source_spec_sha256", "count", "states", "cursor", "previous_sha256", "last_decision_at"))
+        from analyzers.annex_state import _hash
+        _hash(carry["previous_sha256"])
+        if (carry["source_spec_sha256"] != source_spec_sha256 or type(carry["count"]) is not int or carry["count"] < 1
+                or type(carry["cursor"]) is not int or not 0 <= carry["cursor"] <= len(groups)):
+            raise ResearchError("V2_SIGNAL_CARRY_BINDING")
+        last = instant(carry["last_decision_at"])
+        if cutoffs[0] <= last or carry["cursor"] != sum(available <= last for available, _ in groups):
+            raise ResearchError("V2_SIGNAL_CARRY_TIMELINE")
+        states = _reduce(carry["states"], {})
+        cursor, previous_hash, count = carry["cursor"], carry["previous_sha256"], carry["count"]
+        if cursor == 0 and any(value != "UNKNOWN" for value in states.values()):
+            raise ResearchError("V2_SIGNAL_CARRY_UNINITIALIZED")
+        # Reconstruct selected vintages from the same sealed input. Only the
+        # declared latch state crosses a chunk; no source rows are duplicated.
+        for _, records in groups[:cursor]:
+            for record in records:
+                key = (record["series"], record["observation_date"])
+                previous = selected.get(key)
+                rank = lambda value: (instant(value["released_at"]), instant(value["retrieved_at"]))
+                if previous is None or rank(record) > rank(previous):
+                    selected[key] = record
     identity = deepcopy(spec["engine_identity"])
     for cutoff_text, cutoff in zip(spec["decision_at"], cutoffs):
         transitions = []
@@ -333,7 +363,10 @@ def replay(spec):
               "execution_authority": False, "rows": rows}
     if len(encode(result)) > MAX_BYTES:
         raise ResearchError("V2_SIGNAL_RESULT_SIZE")
-    return {"payload": result, "sha256": digest(result)}
+    return {"result": {"payload": result, "sha256": digest(result)},
+            "carry": {"source_spec_sha256": source_spec_sha256, "count": count + len(rows),
+                      "states": dict(states), "cursor": cursor, "previous_sha256": previous_hash,
+                      "last_decision_at": spec["decision_at"][-1]}}
 
 
 def verify_result(spec, result):

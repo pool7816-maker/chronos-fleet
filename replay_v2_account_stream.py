@@ -23,15 +23,20 @@ def write_new(path,value):
     return {"file":path.name,"bytes":len(raw),"sha256":hashlib.sha256(raw).hexdigest()}
 
 
-def line(source):
-    raw=source.readline(stream.MAX_BYTES+2)
+def line(source,maximum=stream.MAX_BYTES):
+    raw=source.readline(maximum+2)
     if not raw: return None
-    if len(raw)>stream.MAX_BYTES:
+    if len(raw)>maximum:
         raise ResearchError("ACCOUNT_STREAM_LINE_LIMIT")
     return read_json(raw)
 
 
 def run(input_path,output_directory,*,resume_checkpoint=None,expected_checkpoint_sha256=None,expected_prefix_sha256=None):
+    return _run_with_engine(input_path,output_directory,engine=stream,artifact_contract="chronos.v2_account_stream_artifacts.v1",
+        resume_checkpoint=resume_checkpoint,expected_checkpoint_sha256=expected_checkpoint_sha256,expected_prefix_sha256=expected_prefix_sha256)
+
+
+def _run_with_engine(input_path,output_directory,*,engine,artifact_contract,resume_checkpoint=None,expected_checkpoint_sha256=None,expected_prefix_sha256=None,verify_input=None):
     input_path=Path(input_path).resolve(strict=True)
     destination=Path(output_directory).resolve()
     if destination.is_relative_to(ROOT) or destination.exists() or not destination.parent.is_dir():
@@ -41,37 +46,38 @@ def run(input_path,output_directory,*,resume_checkpoint=None,expected_checkpoint
     if resume_checkpoint is not None and (expected_checkpoint_sha256 is None or expected_prefix_sha256 is None):
         raise ResearchError("ACCOUNT_STREAM_EXACT_RESUME_BINDINGS_REQUIRED")
     checkpoint=None; files=[]; last=None
-    destination.mkdir(exist_ok=False)
+    destination.mkdir(mode=0o700,exist_ok=False)
     try:
         with input_path.open("rb") as source:
-            header=line(source)
+            header=line(source,engine.MAX_BYTES)
             if resume_checkpoint is not None:
                 path=Path(resume_checkpoint).resolve(strict=True)
-                if path.stat().st_size>stream.MAX_BYTES:
+                if path.stat().st_size>engine.MAX_BYTES:
                     raise ResearchError("ACCOUNT_STREAM_CHECKPOINT_LIMIT")
                 checkpoint=read_json(path.read_bytes())
-                p=stream.validate_checkpoint(checkpoint,expected_checkpoint_sha256)
+                p=engine.validate_checkpoint(checkpoint,expected_checkpoint_sha256)
                 if p["input_prefix_sha256"] != expected_prefix_sha256 or digest(header) != p["header_sha256"]:
                     raise ResearchError("ACCOUNT_STREAM_RESUME_PREFIX_OR_HEADER_CHANGED")
             else:
-                checkpoint=stream.begin(header)
+                checkpoint=engine.begin(header)
             files.append(write_new(destination/"header.json",header))
             resumed_from=checkpoint["sha256"] if resume_checkpoint is not None else None
             starting_count=checkpoint["payload"]["count"]
             while True:
-                chunk=line(source)
+                chunk=line(source,engine.MAX_BYTES)
                 if chunk is None: break
                 before=checkpoint["payload"]["count"]
-                output=stream.advance(checkpoint,chunk,expected_checkpoint_sha256=checkpoint["sha256"])
+                output=engine.advance(checkpoint,chunk,expected_checkpoint_sha256=checkpoint["sha256"])
                 checkpoint=output["checkpoint"]; count=checkpoint["payload"]["count"]
                 files.append(write_new(destination/f"rows-{before:08d}-{count:08d}.json",
                     {"start_index":before,"input_sha256":output["chunk_input_sha256"],"rows":output["rows"]}))
                 name=f"checkpoint-{count:08d}.json"
                 files.append(write_new(destination/name,checkpoint))
                 last={"file":name,"sha256":checkpoint["sha256"],"input_prefix_sha256":checkpoint["payload"]["input_prefix_sha256"],"count":count}
-            result=stream.finish(checkpoint,expected_checkpoint_sha256=checkpoint["sha256"])
+            if verify_input is not None:verify_input()
+            result=engine.finish(checkpoint,expected_checkpoint_sha256=checkpoint["sha256"])
             files.append(write_new(destination/"result.json",result))
-            manifest={"contract":"chronos.v2_account_stream_artifacts.v1","completed":True,"header_sha256":digest(header),
+            manifest={"contract":artifact_contract,"completed":True,"header_sha256":digest(header),
                       "resumed_from_checkpoint_sha256":resumed_from,"last_checkpoint":last,"result_sha256":result["sha256"],
                       "starting_frame_count":starting_count,"processed_frame_count":checkpoint["payload"]["count"]-starting_count,
                       "total_frame_count":checkpoint["payload"]["count"],
