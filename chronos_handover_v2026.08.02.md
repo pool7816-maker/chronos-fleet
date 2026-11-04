@@ -1,5 +1,14 @@
 # 크로노스 — 새 창용 전체 시스템 인수인계
 
+### 2026-11-04 코드 반영·원격 동기화 승인과 실제 결과 위치
+
+사용자가 직전 복구 작업 시작과 원격 동기화를 승인했다. 상세 docs/APPROVED_STREAMLIT_ROLLOUT_20261104.md.
+546ccb4부터 17f1a91까지의 기존 12개 커밋과 이번 인계를 검증하고 master --ff-only → GitHub push → Drive 반영/검사를 수행한다.
+서버/Streamlit에는 같은 정본 코드를 실행 적용하며, 운영 설정/다섯 예약 정의·전략/주문·수동 4지표의 의미는 유지한다.
+실제 적용과 저장 여부의 최종 정본은 D:\chronos-data\record-rehearsals\20261104-streamlit-release-7eac2c91의
+RELEASE_RESULT.md·finalization.json·manifest.json이다. completed와 실제 Git/runtime을 확인하며 파일 부재를 완료로 추정하지 않는다.
+실제 거래 대상·배당 사실은 사용자 확인 값만 한 번 기록한다. 아래 11/03 ‘미적용’은 당시 개발 상태다.
+
 ### 2026-11-03 Streamlit 매매 정정·배당 복구 — 운영 미적용
 
 상세 docs/STREAMLIT_RECORDING_REPAIR_20261103.md. 사용자 readonly 오류에 따라 두 입력 복구를 우선했다.

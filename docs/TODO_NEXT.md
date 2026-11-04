@@ -1,5 +1,12 @@
 # 크로노스 — 현재 남은 작업
 
+## 2026-11-04 승인 반영의 실제 결과 확인
+
+[승인된 배포 범위·검증/실행 순서](APPROVED_STREAMLIT_ROLLOUT_20261104.md)를 따른다.
+사용자는 작업 시작과 원격 동기화를 승인했다. 기능 코드와 실제 서버/Streamlit의 버전 일치를 함께 확인한다.
+최종 적용·실제 기록·미확인은 새 private `20261104-streamlit-release-7eac2c91`의 RELEASE_RESULT.md/finalization.json이 정본이다.
+파일/완료 근거가 없으면 계획만으로 완료라고 판정하지 않는다. 아래 11/03 설명은 당시 개발 결과다.
+
 ## 2026-11-03 최우선 — Streamlit 매매 정정·배당 복구 코드
 
 [두 입력의 공통 기록 연결](STREAMLIT_RECORDING_REPAIR_20261103.md)을 별도 worktree에 구현했다.
