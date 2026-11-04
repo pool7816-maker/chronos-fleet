@@ -1,5 +1,17 @@
 # 크로노스 — 현재 남은 작업
 
+## 2026-11-05 부재 중 계속 — 코어 후보 근거·채권 원본 대조
+
+[코어 후보 근거 결속/필수조건 검토](CORE_CANDIDATE_EVIDENCE_REVIEW_20261105.md)를 추가했다.
+원본 bytes/시각·정본 역할과 14개 선언 조건을 검사하며 unknown/0/false를 구분한다.
+모든 선언 충족도 PRELIMINARY다. 세부 배점 없는 자동 점수·순위·후보 등록/승인/정책 변경은 만들지 않는다.
+[채권 공식 workbook 원본 대조](BOND_SOURCE_REVIEW_20261105.md)로 기존 proxy의 원천/수익률/lag 차이를 확인했다.
+원본 내부 MA 1,213개 대조를 daily 회귀/기존 overlay exact 재현 성공으로 올리지 않는다.
+11/4 당시 실제 수집 경고는 과거 거품 입력의 관측일 근거 부족이었다. RSP 3개월 기준의 8월 원본 run에도
+관측일이 없어 임의 날짜 보정/재수집/경고 숨김을 하지 않았다. 상세는 private collection-warning-* snapshot이다.
+이번 세 번째 묶음의 실제 전체 검사/원격 반영과 남은 범위는 private FINAL_RESULT.json/AUTONOMOUS_RESULT.md가 정본이다.
+앞 두 묶음 b154ec0/08fcf6e의 반영·운영 점검은 완료했으며, 현재 동적 상태는 새 확인 시각과 구분한다.
+
 ## 2026-11-04 분할 재생과 실제 운영 후속
 
 [제공 입력 회계의 분할·재개](ACCOUNT_STREAM_REPLAY_20261104.md)를 추가했다. FIFO·현금·미결제·보류 주문·

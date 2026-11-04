@@ -1,5 +1,9 @@
 # 크로노스 전체 잔여 과제 통합 실행 설계
 
+2026-11-05 [W11 원본 결속·선언 필수조건 검토](CORE_CANDIDATE_EVIDENCE_REVIEW_20261105.md),
+[W12 공식 workbook 대조/기존 proxy 차이](BOND_SOURCE_REVIEW_20261105.md)를 추가했다.
+자동 세부 채점·동일 비용 비교·실제 후보 승인과 daily raw 재현/OOS는 남는다. 과거 거품 근거 부족 경고도 보존한다.
+
 2026-11-04 W09의 [제공 입력 회계 분할·재개](ACCOUNT_STREAM_REPLAY_20261104.md)를 구현했다.
 단일 500 상한을 유지하고 별도 스트림 계약으로 FIFO/미결제/탄약/주문/성과 상태와 prefix를 보존한다.
 raw 전술 원천/latch·공통 실 ETF·실제 관측/OOS·승격은 잔여다. P1 실제 runtime/복귀 정의 결과도 같은 문서에서 구분한다.
@@ -397,7 +401,8 @@ W06의 실제 계좌 성과와 W09의 연구 집행 경로는 가정을 구분�
 ### W12 채권 방어 연구
 
 `analyzers/bond_stock_comovement.py`, `docs/PHASE61_BOND_STOCK_COMOVEMENT_DESIGN.md`의
-기존 overlay/공식 재현식을 유지한다. 공식 workbook 역사 시점의 재현 오차,
+기존 overlay/근사 계산 정책을 유지한다. exact 재현 미인증 범위는 BOND_SOURCE_REVIEW_20261105.md를 따른다.
+공식 workbook 역사 시점의 재현 오차,
 inner join/no ffill·완료 분기와 nowcast, 자료 실패 표시를 먼저 대조한다.
 
 이후 정적 v2와 기존 corr63/MOVE를 상대로 no-lookahead walk-forward/OOS,

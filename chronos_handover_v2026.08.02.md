@@ -1,5 +1,16 @@
 # 크로노스 — 새 창용 전체 시스템 인수인계
 
+### 2026-11-05 부재 중 계속 — 코어 후보 근거 검사·채권 원본 대조
+
+docs/CORE_CANDIDATE_EVIDENCE_REVIEW_20261105.md와 docs/BOND_SOURCE_REVIEW_20261105.md를 따른다.
+W11은 원본 bytes/시각·정본 필수조건의 선언 검토이며 자동 세부 채점/순위/실제 후보 등록·승인으로 연결하지 않는다.
+W12 공식 workbook 내부 1,213개 MA 대조와 기존 proxy의 차이를 확인했고 exact daily 재현 관문은 미통과다.
+앞 b154ec0/08fcf6e 묶음은 master/GitHub/Drive 반영과 runtime/화면·READY를 확인했다. 이 묶음은 별도 새 receipt로 검증한다.
+11/4 수집 경고의 실제 원인은 과거 거품 자료의 관측일 근거 부족이며 8월 anchor의 당시 run도 날짜 미확인이었다.
+이는 당시 읽기 snapshot이다. 날짜 추정/경고 숨김·재수집·실제 금융 저장·새 세대/주문·물리 시험은 하지 않는다.
+최종 정본은 D:\chronos-data\record-rehearsals\20261104-autonomous-followup-9fdc1a63의
+FINAL_RESULT.json/AUTONOMOUS_RESULT.md/manifest.json이며 기존 finalization.json은 앞 두 묶음 시점 증거로 보존한다.
+
 ### 2026-11-04 제공 입력 분할 재생·실제 운영 후속
 
 상세 docs/ACCOUNT_STREAM_REPLAY_20261104.md. 기존 단일 재생의 상한/결과를 보존하며 회계·FIFO·현금·미결제·

@@ -1,5 +1,9 @@
 # Phase 61 — 채권 방어 레짐 연구·연동 설계
 
+2026-11-05 원본 대조: [W12 공식 원본/기존 proxy 차이](BOND_SOURCE_REVIEW_20261105.md).
+아래는 구현 당시 설계/이력이며 현재 SPY·FRED 근사 계산을 공식 exact 재현으로 인증하지 않는다.
+공식 일별 원천/lag·수익률/분기 라벨 대조가 남고, 이번 조사로 정책/목표/권한을 바꾸지 않는다.
+
 > 상태: 구현된 연구 그림자 · 실제 주문 권한 없음
 >
 > 정책: `bond_defense_overlay_v1` / `RESEARCH_SHADOW` / `orders_enabled=false`
@@ -46,7 +50,7 @@ beta만으로 EDV 비중을 결정하는 것도 위험하다. beta가 음수인 
 - 팬데믹 뒤에는 먼저 실질 구성요소가 양으로 바뀌고, 기대인플레 구성요소의 지속적
   양전환은 더 늦게 나타났다. 따라서 `실질 훼손`과 `완전 무력화`를 구분해야 한다.
 
-## 3. 공식 재현식
+## 3. 현재 proxy 계산식 — 공식 exact 재현 미인증
 
 ### 3.1 일별 수익률
 
@@ -72,7 +76,7 @@ bond_return_pct = alpha + beta × stock_return_pct + error
 - 현재 미완료 분기 값은 구조 평균에 넣지 않고 nowcast로만 사용
 - 구조와 nowcast 부호가 완충대 밖에서 충돌하면 `BASE_MIXED`로 보수화
 
-공식 그림과 같은 실질 구성요소는 다음 식이다.
+계산에 사용하는 실질 구성요소 분해는 다음 식이다.
 
 ```text
 real_component_beta = nominal_beta - inflation_expectation_beta
