@@ -1,7 +1,8 @@
-# 새 개발 채팅 시작문 — 2026-10-28 정비
+# 새 개발 채팅 시작문 — 2026-11-05 현재 상태 보완
 
 아래 구분선 아래를 기존 본체 프로젝트의 새 채팅에 붙여 넣는다. 프로젝트·DB를 새로 만드는 요청이 아니다.
-일반 투자 상담이 아닌 시스템 개발·운영 인수인계다. 자세한 최신 기록은 docs/PLATFORM_HANDOVER_20261028.md다.
+일반 투자 상담이 아닌 시스템 개발·운영 인수인계다. 10/28 운영 기준과 이후 handover/TODO 맨 위를 함께 읽는다.
+11/5 실측·시작점/후속 자료 준비는 docs/ACCOUNT_FOLLOWUP_PREPARATION_20261105.md다.
 
 ---
 
@@ -19,6 +20,7 @@
 3. chronos_handover_v2026.08.02.md — 호환 파일명. 맨 위 최신 기록과 과거 Phase를 구분
 4. docs/TODO_NEXT.md
 5. docs/PLATFORM_HANDOVER_20261028.md
+6. docs/START_NEW_CHAT.md
 
 전략·전술 평가/변경이 필요하면 먼저 docs/INVESTMENT_METHODOLOGY_ADAPTIVE_GROWTH_V2.md와
 config.py·docs/METHODOLOGY_DIGEST.md·docs/THRESHOLDS.md를 대조해.
@@ -34,21 +36,34 @@ adaptive_transition_live야. 자동 주문 OFF, 새 generation/자동 shadow/생
   임시 검증·복구 작업은 Disabled야.
 - 외부 감시 설정을 포함한 1,922개 파일의 암호화 Drive 왕복/USB 키 복원 완료.
   전체 손실 5분·복구 1시간이나 다른 물리 PC 인증은 아직이야.
-- H: USB 안전 제거·물리 분리, 실제 새 금융 사실 저장 확인은 남아 있어. 가짜 거래·현금·판단은 넣지 마.
+- 11/5 사용자 확인: H: USB 안전 제거·물리 분리 완료. 실제 BAC/연결 현금 정정과 두 배당 저장·파생/백업 대조 완료.
+  사용자 확인의 11/4 마감 시작점 버전 1 보관·실제 화면/백업 완료. 증권사 원본 인증·자동 추적 시작은 아니야.
+  다음 완료 세션이 없을 때는 실제 후속 성과를 만들지 마. 개인 값은 Git 밖의 실제 결과를 확인해.
+  가짜 거래·현금·판단은 넣지 마.
   CRWD/TMF 역사 원가와 기존 상담 종결 시험은 완료 항목이야.
+- 11/5 S3 절전 복귀 때 Fanxiang S790 SSD 장치와 D:가 사라졌고 사용자 다시 시작 후 복구됐어.
+  disk 51/157·실제 자동 서버/백업 재기동을 확인했으나 절전 원인은 미해결이야. 절전 통과로 부르지 마.
+  자동 절전/최대 절전 없음·PCIe ASPM 꺼짐은 이미 설정돼 있었어. firmware/BIOS/전원 설정 변경이나
+  사용자가 없는 추가 S3 시험은 하지 마. 순수 로그아웃 보류와 다른 PC/전체 RPO/RTO는 그대로야.
 
 Git 밖의 실제 증거도 필요한 부분만 읽어줘.
 - D:\chronos-data\record-rehearsals\20261028-pc-verification\PC동석_운영검증_결과.md
 - 같은 폴더의 reboot-followup-complete.json, external-monitor-complete.json, advisor-client-verified.json
 - D:\chronos-data\record-rehearsals\20261028-monitor-recovery\private-cloud-recovery-verified.json
 - 같은 폴더의 recovery-config.json, source-at-capture.json, usb-reference-verified.json
+- 11/5 실제 동석 결과: D:\chronos-data\record-rehearsals\20261105-attended-20min-9e34ac80의 FINAL_RESULT.json/manifest.json
+- 11/5 후속 자료 준비: D:\chronos-data\record-rehearsals\20261105-account-followup-preparation-13f2a9d6의 최종 결과
 
 비밀키·토큰·대화 ID·heartbeat UUID·인증 JSON 원문을 출력·Git/일반 Drive에 복사하지 마.
 이전 ZIP/capsule/복구본/실패 증거와 hash는 보존해. 새 문서 커밋에 맞춰 과거 source-at-capture를 덮어쓰지 마.
 비공개 자료는 GitHub만으로 복원되지 않아. 읽지 못한 항목은 미확인으로 밝혀줘.
 
-인수인계 문서 정비는 완료 내역으로 확인하고, 다음 개발 후보는 **대용량 복구 전송 정식 개선 + 구 코드 사용처/삭제 후보 조사**야.
-대용량 전송은 일회성 1Mi 청크/120초 idle/600초 상한으로 복원까지 성공했지만 정식 도구 반영은 아직이야.
+인수인계 문서 정비와 아래 10/28 후보는 과거 기준이야. 현재 다음 작업은 docs/TODO_NEXT.md 맨 위와
+최근 private 결과의 미해결 범위를 먼저 대조해. 대용량 전송 도구 개선·구 코드 참조 재고의 진행을
+초기 계획으로 되돌리지 말고 실제 왕복 대상/동적·복구 의존성 인증·삭제 허가를 구분해.
+10/28 일회성 성공 뒤 정식 유한 profile·원격 객체 대조/검사를 구현했어. 상세는
+docs/PLATFORM_RESUME_AND_LARGE_TRANSFER_20261030.md와 그 이후 private 실제 결과를 대조해.
+특정 private 자료의 새 실제 왕복·전체 복구 인증은 도구 구현만으로 완료하지 마.
 같은 실패를 반복하거나 정기 DB 백업·300초 ACK 기준을 일괄 완화하지 마.
 코드 정리는 CLI/설치/복구/동적 경로·과거 replay까지 확인한 목록부터 만들고 실제 삭제는 별도로 검토해.
 현재 v14/기록 활성화 상태에서 초기 v11/v12용 SSD 이전 계획을 그대로 재실행하지 마.

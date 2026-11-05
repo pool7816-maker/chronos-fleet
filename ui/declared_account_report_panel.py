@@ -1,6 +1,7 @@
 """Explicit read-only review of a pinned opening and subsequent declared facts."""
 OPENING_SOURCES = {"UNSELECTED": "시작점 선택 전", "REVIEW_FILE": "내려받은 시작점 검토 파일",
                    "STORED_VERSION": "보관한 시작점의 특정 버전"}
+FOLLOWUP_SOURCES = {"JSON_FILE": "이후 사건·가격 JSON", "LOCAL_DATABASE": "기존 자료로 후보 준비"}
 
 
 def _read_upload(upload):
@@ -91,14 +92,31 @@ def render_declared_account_report_panel(st, *, reviewed_at=None):
         st.download_button("이후 사건·가격 자료 양식 받기", encode(blank), "account_followup_template.json",
                            mime="application/json", key="declared_report_template_download")
         st.caption("양식은 날짜·수수료·사건을 채우지 않은 미완성 자료입니다. 자동으로 원장을 변환하거나 가격을 받지 않습니다.")
-        uploaded = st.file_uploader("이후 사건·가격 JSON", type=["json"], key="declared_report_followup_upload")
-        if uploaded is None:
-            st.session_state.pop("declared_report_output", None)
-            st.info("시작점 다음 거래일부터 선택 종료일까지의 가격·사건 자료가 필요합니다.")
-            return
+        followup_source = st.radio("이후 자료 준비 방법", list(FOLLOWUP_SOURCES), format_func=FOLLOWUP_SOURCES.get,
+                                   key="declared_report_followup_source")
+        prepared = None
+        if followup_source == "LOCAL_DATABASE":
+            from ui.account_followup_preparation_panel import render as render_preparation
+            local = render_preparation(st, document, storage, now)
+            if local is None:
+                st.session_state.pop("declared_report_output", None)
+                return
+            followup, prepared = local
+        else:
+            st.session_state.pop("declared_report_preparation", None)
+            uploaded = st.file_uploader("이후 사건·가격 JSON", type=["json"], key="declared_report_followup_upload")
+            if uploaded is None:
+                st.session_state.pop("declared_report_output", None)
+                st.info("시작점 다음 거래일부터 선택 종료일까지의 가격·사건 자료가 필요합니다.")
+                return
+            try:
+                followup = _read_upload(uploaded)
+            except (ValueError, TypeError, OSError):
+                st.session_state.pop("declared_report_output", None)
+                st.error("이후 자료는 4MB 이하의 유효한 JSON으로 선택해 주세요.")
+                return
         try:
-            followup = _read_upload(uploaded)
-            selection = digest([document, followup, storage])
+            selection = digest([document, followup, storage, prepared])
         except (ValueError, TypeError, OSError):
             st.session_state.pop("declared_report_output", None)
             st.error("이후 자료는 4MB 이하의 유효한 JSON으로 선택해 주세요.")
@@ -106,6 +124,13 @@ def render_declared_account_report_panel(st, *, reviewed_at=None):
         confirmed = st.checkbox("선택한 시작점과 이후 자료를 검토용으로 계산합니다", value=False, key="declared_report_confirm")
         if st.button("시작점 이후 성과 검토", key="declared_report_calculate", disabled=not confirmed):
             st.session_state.pop("declared_report_output", None)
+            if prepared is not None:
+                from ui.account_followup_preparation_panel import revalidate
+                try:
+                    revalidate(document, storage, prepared, now)
+                except Exception:
+                    st.error("기존 자료가 바뀌었거나 다시 확인할 수 없습니다. 후속 후보를 새로 준비하고 확인해 주세요.")
+                    return
             try:
                 st.session_state["declared_report_output"] = {"selection": selection, "result": review(document, followup, now)}
             except (ValueError, TypeError, KeyError, OverflowError):
@@ -157,6 +182,8 @@ def render_declared_account_report_panel(st, *, reviewed_at=None):
                 st.info("QQQ 비교 자료가 없어 비교 수익률은 계산하지 않았습니다.")
         portable = {"contract": "chronos.declared_account_report_artifact.v1", "opening": document,
                     "followup": followup, "storage_reference": storage, "result": result}
+        if prepared is not None:
+            portable["preparation"] = prepared
         st.download_button("검토 결과·입력 받기", encode(portable), "declared_account_report_" + result["sha256"][:12] + ".json",
                            mime="application/json", key="declared_report_download")
         for limitation in body["limitations"]:
