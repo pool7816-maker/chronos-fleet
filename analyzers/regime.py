@@ -1185,16 +1185,18 @@ def _qqq_sma200_consec_below_days() -> int:
     """
     try:
         con = get_connection()
-        cur = con.execute("""
-            SELECT date, sma200_st FROM portfolio_etf
-            WHERE ticker='QQQ'
-              AND date <= ?
-              AND strftime('%w', date) NOT IN ('0','6')
-            ORDER BY date DESC
-            LIMIT 260
-        """, (kst_today().isoformat(),))
-        rows = cur.fetchall()
-        con.close()
+        try:
+            cur = con.execute("""
+                SELECT date, sma200_st FROM portfolio_etf
+                WHERE ticker='QQQ'
+                  AND date <= ?
+                  AND strftime('%w', date) NOT IN ('0','6')
+                ORDER BY date DESC
+                LIMIT 260
+            """, (kst_today().isoformat(),))
+            rows = cur.fetchall()
+        finally:
+            con.close()
         count = 0
         for _d, sma200_st in rows:
             if "붕괴" in (sma200_st or ""):
@@ -1202,9 +1204,11 @@ def _qqq_sma200_consec_below_days() -> int:
             else:
                 break
         return count
-    except Exception as e:
-        print(f"[DB Error] QQQ SMA200 연속일 조회 실패: {e}")
-        return 0
+    except Exception:
+        # Zero is a valid release input for an ACTIVE hourglass. An unreadable
+        # counter must instead reach the existing N3 action/save refusal.
+        print("[DB Error] QQQ SMA200 연속일 조회 실패 — 판정 대기")
+        raise RuntimeError("HOURGLASS_COUNTER_UNAVAILABLE") from None
 
 
 def _judge_hourglass(qqq_mdd: float | None, holdings: dict) -> dict:
@@ -4530,7 +4534,10 @@ def run_regime(
     hysteresis["MOVE_BAND"] = "ACTIVE" if move_active else "INACTIVE"
 
     # ── ★ v4.7: Yellow 스냅샷 판정 (§2-B) ─────
-    ammo_snap = _judge_ammo_snapshot(macro_light, qqq_mdd, today, save=save)
+    # A judge already known to have failed cannot authorize partial legacy state
+    # writes. This does not roll back writes before a later judge failure.
+    ammo_save = save and not any(grade == "action_affecting" for _, grade in _degraded)
+    ammo_snap = _judge_ammo_snapshot(macro_light, qqq_mdd, today, save=ammo_save)
 
     # ── ★ v4.8 옵션 B-③: 인플레 특수 기동 자동 판정 (§INFLATION_SPECIAL) ──
     # 데이터 조달:
@@ -4608,10 +4615,10 @@ def run_regime(
     factor_rotation = _safe("factor_rotation", "action_affecting",
                             lambda: _judge_factor_rotation(priority, today),
                             _fc_factor_rotation)
-    _fr_degraded = any(n == "factor_rotation" for n, _g in _degraded)
+    _known_action_failure = any(grade == "action_affecting" for _, grade in _degraded)
     # 스위칭 발동 시 factor_position 테이블 갱신 (switched_at = 오늘; save=False 면 생략).
-    # N3: 판정 실패 시 추측 포지션을 영속화하지 않음(fail-closed) — 저장 건너뜀.
-    if save and not _fr_degraded:
+    # N3: 이미 알려진 action_affecting 실패가 있으면 부분 포지션 저장도 보류.
+    if save and not _known_action_failure:
         if factor_rotation["switch_needed"]:
             save_factor_position(
                 today,

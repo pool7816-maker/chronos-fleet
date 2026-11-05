@@ -15,8 +15,8 @@ ISSUE_LABELS = {"EVENT_COUNT_UNREVIEWED": "구간 사건 수를 직접 확인해
     "ADDITIONAL_PRICE_REQUIRED": "새 보유 종목의 해당 거래일 비조정 종가와 문서 ID를 확인해 주세요."}
 
 
-def render(st, document, prepared, serial, reviewed_at):
-    """No IO. Return confirmed followup + auditable event review, or None."""
+def render(st, document, prepared, serial, reviewed_at, storage=None):
+    """Only an explicit receipt-hint click reads; other rendering is in memory."""
     body = prepared["payload"]
     if any(item["code"] not in RESOLVABLE_ISSUES for item in body["issues"]):
         st.info("먼저 기존 가격·날짜·원장 구조 문제를 확인해 주세요. 사건 입력으로 자료 공백을 추정하지 않습니다.")
@@ -38,6 +38,9 @@ def render(st, document, prepared, serial, reviewed_at):
     count = st.number_input("검토 구간의 실제 사건 수 (없으면 직접 0 입력)", value=None,
         min_value=0, max_value=MAX_EVENTS, step=1, key=prefix + "_count")
     inputs["event_count"] = count
+    from ui.account_followup_receipt_hints_panel import render as render_hints, wrap_if_used
+    if not render_hints(st, document, storage, prepared, prefix, reviewed_at, count):
+        return None
     start = day(body["from_date"]) + timedelta(days=1)
     end = day(body["through_date"])
     for index in range(count or 0):
@@ -58,7 +61,8 @@ def render(st, document, prepared, serial, reviewed_at):
                     # input-governance: allow-free-text — 티커는 열린 증권 식별자이며 분류 코드를 대신하지 않는다.
                     facts[field] = st.text_input(FIELD_LABELS[field], value="", max_chars=12, key=key).strip().upper()
                 elif field in ("settlement_date", "pay_date"):
-                    selected = st.date_input(FIELD_LABELS[field], value=None, min_value=on or start, key=key)
+                    minimum = min(on or start, st.session_state.get(key) or on or start)
+                    selected = st.date_input(FIELD_LABELS[field], value=None, min_value=minimum, key=key)
                     facts[field] = selected.isoformat() if selected is not None else None
                 else:
                     facts[field] = st.number_input(FIELD_LABELS[field], value=None, min_value=0.0, format="%.8f", key=key)
@@ -96,11 +100,12 @@ def render(st, document, prepared, serial, reviewed_at):
             previous = {"sha256": context, "reviewed_at": reviewed_at}
             st.session_state[prefix + "_review_context"] = previous
         reviewed = review(document, prepared, inputs, previous["reviewed_at"])
+        auditable = wrap_if_used(st.session_state, prefix, reviewed)
     except (ValueError, TypeError, KeyError, OverflowError):
         st.session_state.pop("declared_report_output", None)
         st.error("사건의 중복 연결·실제 수량·수급권/지급/결제일·비용을 확인해 주세요. 빈 값·모르는 값은 0이나 추정일로 바꾸지 않습니다.")
         return None
-    st.download_button("사건 검토 입력·원래 근거 받기", encode({"opening": document, "event_review": reviewed}),
+    st.download_button("사건 검토 입력·원래 근거 받기", encode({"opening": document, "event_review": auditable}),
                        "account_followup_event_review.json", mime="application/json", key=prefix + "_download")
     if reviewed["payload"]["issues"]:
         for code in sorted({item["code"] for item in reviewed["payload"]["issues"]}):
@@ -114,4 +119,4 @@ def render(st, document, prepared, serial, reviewed_at):
               for key, label in CONFIRMATIONS.items()}
     if not all(checks.values()):
         return None
-    return confirm_draft(document, reviewed, checks, reviewed_at), reviewed
+    return confirm_draft(document, reviewed, checks, reviewed_at), auditable

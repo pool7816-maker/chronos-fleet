@@ -23,6 +23,11 @@ def revalidate(document, storage, prepared, reviewed_at):
     """A fresh read on calculation only. Never silently swap the user's input."""
     from account_followup_events import CONTRACT as EVENTS_CONTRACT, review as review_events
     try:
+        from account_followup_receipt_hints import BUNDLE_CONTRACT
+        if prepared["payload"]["contract"] == BUNDLE_CONTRACT:
+            from ui.account_followup_receipt_hints_panel import revalidate as revalidate_hints
+            revalidate_hints(document, storage, prepared, reviewed_at)
+            return
         if prepared["payload"]["contract"] == EVENTS_CONTRACT:
             body = prepared["payload"]
             if review_events(document, body["preparation"], body["inputs"], body["reviewed_at"]) != prepared:
@@ -105,11 +110,11 @@ def render(st, document, storage, reviewed_at):
                 "PRICE_CONFLICT": "같은 거래일·종목에 서로 다른 가격이 있습니다."}
             st.caption(labels[code])
         from ui.account_followup_events_panel import render as render_events
-        return render_events(st, document, prepared, saved["serial"], reviewed_at)
+        return render_events(st, document, prepared, saved["serial"], reviewed_at, storage=storage)
     # Absence of observed records is not event completeness: the same structured
     # path also accepts actual events absent from this bounded capture.
     from ui.account_followup_events_panel import render as render_events
-    declared = render_events(st, document, prepared, saved["serial"], reviewed_at)
+    declared = render_events(st, document, prepared, saved["serial"], reviewed_at, storage=storage)
     if st.session_state.get(f"declared_event_{saved['serial']}_opened"):
         return declared
     st.warning("이 후보의 사건 목록은 비어 있지만 사건이 없었다는 증거는 아닙니다. 실제 거래·입출금·배당·분할·비용이 있었다면 이 후보를 계산하지 말고 사건 자료를 검토해 주세요. 저장 가격의 조정 방식도 아직 미확인입니다.")
