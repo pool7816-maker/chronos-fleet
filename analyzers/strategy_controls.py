@@ -7,7 +7,7 @@ DB 읽기·쓰기와 주문 실행은 하지 않는다.
 
 from __future__ import annotations
 
-from config import MDD_LEVELS, PORTFOLIO_TICKERS
+from config import ADAPTIVE_GROWTH_POLICY, MDD_LEVELS, PORTFOLIO_TICKERS
 from numeric_utils import finite_or_none
 
 
@@ -39,6 +39,11 @@ def build_strategy_controls(regime_result: dict) -> dict:
 
     blocked_buy_tickers: set[str] = set()
     reasons: list[str] = []
+    # Methodology §11/11.1: the brake's QLD gate is independent of divergence.
+    # Use the adopted policy flag; do not infer permission from parking alone.
+    if skew_brake and ADAPTIVE_GROWTH_POLICY["tactical_overrides"]["skew"]["block_qld_buys"]:
+        blocked_buy_tickers.add("QLD")
+        reasons.append("§2-B SKEW 감속: QLD 신규 매수 중단")
     if skew_divergence:
         blocked_buy_tickers.add("QLD")
         reasons.append("§4-2 SKEW 다이버전스: QLD 신규 매수 중단")

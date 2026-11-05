@@ -21,10 +21,24 @@ def _read(document, storage, through_date, reviewed_at):
 
 def revalidate(document, storage, prepared, reviewed_at):
     """A fresh read on calculation only. Never silently swap the user's input."""
-    current = _read(document, storage, prepared["payload"]["through_date"], reviewed_at)
-    old, new = prepared["payload"], current["payload"]
-    if any(old[key] != new[key] for key in ("source_sha256", "draft", "state", "startpoint_document_sha256")):
-        raise ResearchError("FOLLOWUP_PREPARATION_STALE_SOURCE")
+    from account_followup_events import CONTRACT as EVENTS_CONTRACT, review as review_events
+    try:
+        if prepared["payload"]["contract"] == EVENTS_CONTRACT:
+            body = prepared["payload"]
+            if review_events(document, body["preparation"], body["inputs"], body["reviewed_at"]) != prepared:
+                raise ResearchError("FOLLOWUP_PREPARATION_EVENT_REVIEW_CHANGED")
+            prepared = body["preparation"]
+        current = _read(document, storage, prepared["payload"]["through_date"], reviewed_at)
+        old, new = prepared["payload"], current["payload"]
+        if any(old[key] != new[key] for key in ("source_sha256", "draft", "state", "startpoint_document_sha256")):
+            raise ResearchError("FOLLOWUP_PREPARATION_STALE_SOURCE")
+    except Exception:
+        # The parent hides results; discard this capture as well so an old set
+        # of confirmations cannot be retried after a failed or changed read.
+        from streamlit import session_state
+        session_state.pop("declared_report_preparation", None)
+        session_state.pop("declared_report_output", None)
+        raise
 
 
 def render(st, document, storage, reviewed_at):
@@ -78,7 +92,7 @@ def render(st, document, storage, reviewed_at):
     st.download_button("후속 후보·근거 받기", encode(artifact), "account_followup_preparation.json",
                        mime="application/json", key="declared_report_preparation_download")
     if body["state"] != "UNCONFIRMED_NO_RECORDED_EVENT_DRAFT":
-        st.info("누락·충돌 가격 또는 검토할 기록이 있습니다. 자동으로 사건·비용을 바꾸지 않습니다. 근거를 확인하고 기존 사건·가격 JSON 방식으로 검토해 주세요.")
+        st.info("누락·충돌 가격 또는 검토할 기록이 있습니다. 원래 근거를 보존하고 사건·비용·날짜를 직접 검토합니다.")
         for code in sorted({item["code"] for item in body["issues"]}):
             labels = {"UNAVAILABLE_SCHEMA": "필요한 원장·확인서 구조가 없습니다.",
                 "PERIOD_RECORDS_NEED_EVENT_REVIEW": "구간에 기록된 거래·현금 행의 사건·비용·날짜 검토가 필요합니다.",
@@ -90,7 +104,14 @@ def render(st, document, storage, reviewed_at):
                 "PRICE_MISSING": "필요 거래일·보유 종목의 가격이 없습니다.",
                 "PRICE_CONFLICT": "같은 거래일·종목에 서로 다른 가격이 있습니다."}
             st.caption(labels[code])
-        return None
+        from ui.account_followup_events_panel import render as render_events
+        return render_events(st, document, prepared, saved["serial"], reviewed_at)
+    # Absence of observed records is not event completeness: the same structured
+    # path also accepts actual events absent from this bounded capture.
+    from ui.account_followup_events_panel import render as render_events
+    declared = render_events(st, document, prepared, saved["serial"], reviewed_at)
+    if st.session_state.get(f"declared_event_{saved['serial']}_opened"):
+        return declared
     st.warning("이 후보의 사건 목록은 비어 있지만 사건이 없었다는 증거는 아닙니다. 실제 거래·입출금·배당·분할·비용이 있었다면 이 후보를 계산하지 말고 사건 자료를 검토해 주세요. 저장 가격의 조정 방식도 아직 미확인입니다.")
     checks = {key: st.checkbox(label, value=False,
               key=f"declared_report_local_{saved['serial']}_{key}") for key, label in CONFIRMATIONS.items()}

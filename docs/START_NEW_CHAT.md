@@ -3,6 +3,8 @@
 아래 구분선 아래를 기존 본체 프로젝트의 새 채팅에 붙여 넣는다. 프로젝트·DB를 새로 만드는 요청이 아니다.
 일반 투자 상담이 아닌 시스템 개발·운영 인수인계다. 10/28 운영 기준과 이후 handover/TODO 맨 위를 함께 읽는다.
 11/5 실측·시작점/후속 자료 준비는 docs/ACCOUNT_FOLLOWUP_PREPARATION_20261105.md다.
+이후 부재 중 사건 입력·SKEW 연구/정본 제한 전달 수정·의존성 재고는
+docs/AUTONOMOUS_EVIDENCE_FOLLOWUP_20261105.md와 private `20261105-autonomous-independent-6d8a52f1`의 최종 결과를 먼저 대조해.
 
 ---
 
