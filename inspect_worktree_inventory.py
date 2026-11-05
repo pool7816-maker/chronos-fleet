@@ -1,6 +1,6 @@
 """Explicit bounded read-only inventory of D:\\chronos-fleet's registered worktrees.
 
-Only D:\\chronos-fleet and registered paths under the fixed Codex worktree base
+Only D:\\chronos-fleet and registered paths under the fixed four worktree bases
 are allowed. Writes metadata to a NEW selected private evidence directory.
 Does not open tracked source/configuration contents or traverse capsule members.
 """
@@ -24,11 +24,16 @@ def run(source_root, output_dir):
         raise InventoryError("FIXED_MAIN_SOURCE_ROOT_REQUIRED")
     output_dir = plain_path(output_dir)
     base = plain_path(WORKTREE_BASE)
+    # These are the project's registered storage roots, not a drive-wide search.
+    extra = (source_root / ".worktrees", source_root / ".claude" / "worktrees",
+             source_root.parent / (source_root.name + "-worktrees"))
+    bases = (base, *extra)
     if (output_dir.exists() or not output_dir.parent.is_dir() or output_dir == source_root
             or output_dir.is_relative_to(source_root) or source_root.is_relative_to(output_dir)
-            or output_dir == base or output_dir.is_relative_to(base) or base.is_relative_to(output_dir)):
+            or any(output_dir == value or output_dir.is_relative_to(value) or value.is_relative_to(output_dir)
+                   for value in bases)):
         raise InventoryError("NEW_EXTERNAL_OUTPUT_DIRECTORY_REQUIRED")
-    report = inventory(source_root, base)
+    report = inventory(source_root, base, additional_worktree_bases=extra)
     tool_hashes = {}
     for name in ("worktree_inventory_review.py", "inspect_worktree_inventory.py"):
         # These two tool sources, never inspected worktree sources, bind the

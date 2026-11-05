@@ -290,3 +290,36 @@ def test_ambient_global_attributes_filters_and_git_overrides_are_not_inherited(r
     assert review.parse_status(raw)["tracked_changes"] >= 1
     assert not marker.exists()
     assert "PRIVATE_AMBIENT" not in json.dumps(reader.commands)
+
+
+@pytest.mark.parametrize("which", ["main", "merged"])
+def test_enabled_worktree_config_without_a_file_is_an_empty_scope(repositories, which):
+    main, base = repositories
+    path = main if which == "main" else base / "merged"
+    before = review.parse_status(review.GitReader().read(path, review.STATUS_ARGS)[1])
+    git(main, "config", "extensions.worktreeConfig", "true")
+    reader = review.GitReader()
+    code, raw = reader.read(path, review.STATUS_ARGS)
+    assert code == 0 and review.parse_status(raw) == before
+    assert sum(item["exit_code"] == 1 for item in reader.commands) == 2
+
+
+def test_malformed_worktree_config_remains_blocked(repositories):
+    main, _ = repositories
+    git(main, "config", "extensions.worktreeConfig", "true")
+    (main / ".git" / "config.worktree").write_text("[invalid\n", encoding="utf-8")
+    with pytest.raises(review.InventoryError, match="GIT_COMMAND_FAILED"):
+        review.GitReader().read(main, review.STATUS_ARGS)
+
+
+def test_explicit_additional_base_only_reviews_registered_paths(repositories, tmp_path):
+    main, base = repositories
+    extra = tmp_path / "additional-worktrees"
+    git(main, "worktree", "add", "-b", "additional", str(extra / "one"))
+    old = review.inventory(main, base)
+    assert old["result"] == "PARTIAL_METADATA_REVIEW"
+    assert any(item["review_state"] == "REGISTERED_PATH_OUTSIDE_ALLOWLIST" for item in old["worktrees"])
+    current = review.inventory(main, base, additional_worktree_bases=(extra,))
+    assert current["result"] == "COMPLETE_METADATA_REVIEW"
+    assert len(current["worktrees"]) == 4
+    assert current["allowed_worktree_bases"] == [str(base), str(extra)]

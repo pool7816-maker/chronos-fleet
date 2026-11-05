@@ -28,8 +28,8 @@ TOTAL_SECONDS = 120.0
 MAX_COMMANDS = 1000
 _SHA = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
 STATUS_ARGS = ["status", "--porcelain=v1", "-z", "--untracked-files=normal", "--ignore-submodules=all"]
-CONFIG_LOCAL_ARGS = ["config", "--local", "--no-includes", "--name-only", "--list"]
-CONFIG_WORKTREE_ARGS = ["config", "--worktree", "--no-includes", "--name-only", "--list"]
+CONFIG_LOCAL_ARGS = ["config", "--local", "--no-includes", "--name-only", "--get-regexp", "."]
+CONFIG_WORKTREE_ARGS = ["config", "--worktree", "--no-includes", "--name-only", "--get-regexp", "."]
 
 
 class InventoryError(ValueError):
@@ -207,7 +207,11 @@ class GitReader:
                 # Without this extension Git ignores config.worktree, and
                 # --worktree can itself be refused in multi-worktree repos.
                 continue
-            raw = self.read(root, args)[1]
+            # --list fails on a valid missing config.worktree file. A names-only
+            # query returns 1 for an empty scope; other failures stay blocked.
+            code, raw = self.read(root, args, accepted=(0, 1))
+            if code == 1 and raw:
+                raise InventoryError("CONFIG_EMPTY_SCOPE_OUTPUT")
             keys = [_text(line).casefold() for line in raw.splitlines()]
             if args == CONFIG_LOCAL_ARGS:
                 local_keys = keys
@@ -340,9 +344,14 @@ def _locks(common, gitdir, branch):
     return dict(sorted(result.items()))
 
 
-def inventory(root, worktree_base, *, reader=None):
+def inventory(root, worktree_base, *, reader=None, additional_worktree_bases=()):
     """Read only this root's registered paths under explicit allowed locations."""
     root, worktree_base = plain_path(root), plain_path(worktree_base)
+    bases = (worktree_base, *(Path(value) for value in additional_worktree_bases))
+    if (len(bases) > 4 or len(set(bases)) != len(bases)
+            or any(not value.is_absolute() or ".." in value.parts or str(value).startswith("\\\\")
+                   or any(ord(char) < 32 for char in str(value)) for value in bases)):
+        raise InventoryError("ADDITIONAL_ALLOWLIST_INVALID")
     reader = reader or GitReader()
     common = root / ".git"
     plain_path(common)
@@ -371,7 +380,7 @@ def inventory(root, worktree_base, *, reader=None):
             reviewed.append(item)
             try:
                 path = Path(record["path"])
-                if path != root and (path == worktree_base or not path.is_relative_to(worktree_base)):
+                if path != root and not any(path != base and path.is_relative_to(base) for base in bases):
                     raise InventoryError("REGISTERED_PATH_OUTSIDE_ALLOWLIST")
                 path = plain_path(path)
                 state = presence(path)
@@ -417,7 +426,7 @@ def inventory(root, worktree_base, *, reader=None):
     complete = stable and len(reviewed) == len(records) and all(item["review_state"] == "REVIEWED_METADATA_ONLY" for item in reviewed)
     return {"contract": CONTRACT, "scope": "REGISTERED_WORKTREE_GIT_METADATA_ONLY",
             "captured_at": datetime.now(timezone.utc).isoformat(), "source_root": str(root),
-            "allowed_worktree_base": str(worktree_base), "master": master,
+            "allowed_worktree_base": str(worktree_base), "allowed_worktree_bases": [str(value) for value in bases], "master": master,
             "worktree_list_sha256": hashlib.sha256(initial_list).hexdigest() if initial_list is not None else None,
             "branch_state_sha256": digest(initial_refs) if initial_refs is not None else None,
             "stable_registration_heads_and_branch_refs": stable,
