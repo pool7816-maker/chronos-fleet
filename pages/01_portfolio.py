@@ -314,6 +314,9 @@ with tab_structure:
             render_band_card(row)
 
 with tab_perf:
+    from broker_review_store import load_latest_review
+    from ui.broker_review_panel import render_broker_review_panel
+    render_broker_review_panel(load_review=load_latest_review)
     show = []
     for row in daily_rows:
         show.append({

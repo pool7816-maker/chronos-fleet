@@ -7,7 +7,7 @@ module is imported. Only the returned/public summary may be printed.
 from __future__ import annotations
 
 import argparse
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 import json
 import os
 from pathlib import Path, PureWindowsPath
@@ -18,6 +18,7 @@ import sys
 
 import broker_credentials
 import broker_meritz_readonly as meritz
+import broker_meritz_history as meritz_history
 import broker_toss_readonly as toss
 from broker_readonly_transport import BrokerReadError, ReadOnlySession, SAFE_ERROR_CODES
 
@@ -35,6 +36,8 @@ _PROBE_CODES = {
     "PROBE_WORKER_TIMEOUT", "PROBE_WORKER_FAILED", "INTERNAL_FAILURE",
 }
 _SAFE_CODES = _PROBE_CODES | {
+    "BROKER_CREDENTIAL_PRIVATE_ACL_REQUIRED", "BROKER_REVIEW_REGISTRATION_FAILED",
+    "MERITZ_HISTORY_RANGE", "MERITZ_HISTORY_LIMITS",
     "BROKER_CREDENTIAL_FIELDS", "BROKER_CREDENTIAL_FORMAT", "BROKER_CREDENTIAL_DUPLICATE_FIELD",
     "BROKER_CREDENTIAL_JSON", "BROKER_CREDENTIAL_WINDOWS_REQUIRED", "BROKER_CREDENTIAL_PROTECT_FAILED",
     "BROKER_CREDENTIAL_DECRYPT_FAILED", "BROKER_CREDENTIAL_TIMESTAMP", "BROKER_CREDENTIAL_CIPHERTEXT",
@@ -55,6 +58,7 @@ _SAFE_CODES = _PROBE_CODES | {
     "READ_TIME_REGRESSION",
     "FUTURE_SETTLEMENT_UNQUERIED",
 }
+_SAFE_CODES |= meritz_history.REASON_CODES
 
 
 class ProbeError(ValueError):
@@ -72,7 +76,7 @@ def _code(value):
 
 
 def _exception_code(exc):
-    if isinstance(exc, (ProbeError, BrokerReadError, broker_credentials.CredentialError, toss.TossReadonlyError)):
+    if isinstance(exc, (ProbeError, BrokerReadError, broker_credentials.CredentialError, toss.TossReadonlyError, meritz_history.MeritzHistoryError)):
         return _code(str(exc))
     return "INTERNAL_FAILURE"
 
@@ -182,7 +186,7 @@ def _provider_summary():
     return {"status": "NOT_ATTEMPTED", "read_access_observed": False, "error_codes": [],
             "request_count": 0, "resource_counts": {}, "account_count": 0,
             "selected_account_count": 0, "snapshots_written": 0, "holdings_count": 0,
-            "transaction_count": 0, "order_count": 0, "account_selection_required": False}
+            "transaction_count": 0, "order_count": 0, "account_selection_required": False, "history_counts": {}}
 
 
 def _summary(start, end):
@@ -230,6 +234,14 @@ def _public(value, start, end):
                     clean["resource_counts"][name] = {
                         "row_count": _count(row.get("row_count")), "page_count": _count(row.get("page_count")),
                         "status": row.get("status") if row.get("status") in {"COMPLETE", "PARTIAL", "FAILED"} else "FAILED"}
+        history = item.get("history_counts", {})
+        if isinstance(history, dict):
+            for name in ("orders", "transactions", "details"):
+                row = history.get(name)
+                if isinstance(row, dict):
+                    clean["history_counts"][name] = {"row_count": _count(row.get("row_count")),
+                        "page_count": _count(row.get("page_count")),
+                        "status": row.get("status") if row.get("status") in {"COMPLETE", "PARTIAL", "FAILED"} else "FAILED"}
     observed = any(item["read_access_observed"] for item in result["providers"].values())
     failed = any(item["status"] in {"PARTIAL", "FAILED"} for item in result["providers"].values())
     result["status"] = "PARTIAL" if observed and (failed or result["error_codes"]) else (
@@ -263,7 +275,8 @@ class _Recorder:
 
 
 def run_probe(output_dir, *, from_date=DEFAULT_FROM, to_date=DEFAULT_TO,
-              all_toss_accounts=False, load=None, session_factory=None, write=None):
+              all_toss_accounts=False, include_meritz_history=False, history_to_date=None,
+              load=None, session_factory=None, write=None):
     """Explicit worker operation with injectable, synthetic-only test boundaries.
 
     ``load(path)`` returns in-memory credentials; ``write(dir, name, payload)``
@@ -285,8 +298,11 @@ def run_probe(output_dir, *, from_date=DEFAULT_FROM, to_date=DEFAULT_TO,
     try:
         directory = _output_path(output_dir)
         _range(from_date, to_date)
-        if type(all_toss_accounts) is not bool:
+        if type(all_toss_accounts) is not bool or type(include_meritz_history) is not bool:
             raise ProbeError("PROBE_ARGUMENTS_INVALID")
+        if include_meritz_history:
+            history_end = history_to_date or min(to_date, datetime.now(timezone(timedelta(hours=9))).date().isoformat())
+            _range(from_date, history_end)
         write(directory, "probe_started.json", {"contract": CONTRACT, "read_only": True,
               "started_at": datetime.now(timezone.utc).isoformat(), "complete": False,
               "limits_per_provider": {"seconds": 90, "calls": 20, "response_bytes": 4_000_000}})
@@ -307,6 +323,15 @@ def run_probe(output_dir, *, from_date=DEFAULT_FROM, to_date=DEFAULT_TO,
                     for name, item in source["resources"].items():
                         summary["resource_counts"][name] = {key: item[key] for key in ("row_count", "page_count", "status")}
                         summary["error_codes"].extend(item["reason_codes"])
+                    if include_meritz_history:
+                        history = meritz_history.collect_history(recorder, from_date=from_date,
+                            to_date=history_end, max_pages=5, max_details=5)
+                        write(directory, "meritz_history.json", history)
+                        for name, item in history["summary"]["resources"].items():
+                            summary["history_counts"][name] = {key: item[key] for key in ("row_count", "page_count", "status")}
+                            summary["error_codes"].extend(item["reason_codes"])
+                        if history["summary"]["status"] != "COMPLETE":
+                            summary["status"] = "PARTIAL" if summary["read_access_observed"] else "FAILED"
                 else:
                     discovery = toss.discover_accounts(recorder, max_seconds=30.0)
                     write(directory, "toss_discovery.json", discovery)
@@ -372,24 +397,38 @@ class _Parser(argparse.ArgumentParser):
 def main(argv=None):
     """Supervisor entry; no credentials are passed through argv or environment."""
     start, end = DEFAULT_FROM, DEFAULT_TO
+    attempt = None
     try:
         parser = _Parser(description="Read broker evidence into a new protected rehearsal child.")
         parser.add_argument("--output-dir", required=True)
         parser.add_argument("--from-date", default=DEFAULT_FROM)
         parser.add_argument("--to-date", default=DEFAULT_TO)
         parser.add_argument("--all-toss-accounts", action="store_true")
+        parser.add_argument("--include-meritz-history", action="store_true")
+        parser.add_argument("--history-to-date")
+        parser.add_argument("--register-review", action="store_true")
         parser.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
         args = parser.parse_args(argv)
+        if args.history_to_date and not args.include_meritz_history:
+            raise ProbeError("PROBE_ARGUMENTS_INVALID")
         directory = _output_path(args.output_dir)
         _range(args.from_date, args.to_date)
         start, end = args.from_date, args.to_date
         if args.worker:
-            result = run_probe(directory, from_date=start, to_date=end, all_toss_accounts=args.all_toss_accounts)
+            result = run_probe(directory, from_date=start, to_date=end, all_toss_accounts=args.all_toss_accounts,
+                include_meritz_history=args.include_meritz_history, history_to_date=args.history_to_date)
         else:
+            if args.register_review:
+                from broker_review_store import begin_attempt
+                attempt = begin_attempt(directory)
             command = [sys.executable, "-X", "utf8", str(Path(__file__).resolve()), "--worker",
                        "--output-dir", directory, "--from-date", start, "--to-date", end]
             if args.all_toss_accounts:
                 command.append("--all-toss-accounts")
+            if args.include_meritz_history:
+                command.append("--include-meritz-history")
+            if args.history_to_date:
+                command.extend(("--history-to-date", args.history_to_date))
             env_names = {"SYSTEMROOT", "WINDIR", "TEMP", "TMP", "PATH", "PATHEXT", "COMSPEC", "USERPROFILE"}
             environment = {key: value for key, value in os.environ.items() if key.upper() in env_names}
             try:
@@ -410,6 +449,12 @@ def main(argv=None):
     except Exception as exc:
         result = _summary(start, end)
         result["error_codes"] = [_exception_code(exc)]
+    if attempt is not None:
+        try:
+            from broker_review_store import finish_attempt
+            finish_attempt(attempt, result)
+        except Exception:
+            result["error_codes"].append("BROKER_REVIEW_REGISTRATION_FAILED")
     result = _public(result, start, end)
     print(json.dumps(result, ensure_ascii=True, sort_keys=True))
     return 2 if result["status"] == "FAILED" else (1 if result["status"] == "PARTIAL" else 0)
