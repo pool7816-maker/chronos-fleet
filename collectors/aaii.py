@@ -71,15 +71,20 @@ def _percentage(text, scale):
 
 
 def parse_candidate(raw, *, schema, scale, retrieved_at, reported_year=None):
-    """HTML official table or explicit CSV export, not native sentiment.xls.
+    """Explicit HTML/CSV/native-XLS source, always a non-publishing candidate.
 
     All results are CANDIDATE_ONLY, including data fetched from the official
     origin. Caller-supplied years are marked; no year rollover is guessed.
     """
     if not isinstance(raw, bytes) or not 0 < len(raw) <= MAX_BYTES:
         raise AAIIError("SOURCE_SIZE_LIMIT")
-    if schema not in ("HTML_REPORTED_V1", "CSV_EXPORT_V1") or scale not in ("percent", "fraction"):
+    if schema not in ("HTML_REPORTED_V1", "CSV_EXPORT_V1", "NATIVE_XLS_REPORTED_V1") or scale not in ("percent", "fraction"):
         raise AAIIError("UNSUPPORTED_SCHEMA_OR_SCALE")
+    if schema == "NATIVE_XLS_REPORTED_V1":
+        if scale != "fraction":
+            raise AAIIError("NATIVE_FRACTION_SCHEMA_REQUIRED")
+        from collectors.aaii_xls import parse_native_candidate
+        return parse_native_candidate(raw, retrieved_at=retrieved_at, reported_year=reported_year)
     if reported_year is not None and (type(reported_year) is not int or not 1900 <= reported_year <= 9999):
         raise AAIIError("INVALID_REPORTED_YEAR")
     instant = _instant(retrieved_at)

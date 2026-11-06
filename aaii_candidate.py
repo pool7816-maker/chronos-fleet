@@ -112,7 +112,7 @@ def main(argv=None):
     parser.add_argument("--expected-source-sha256")
     parser.add_argument("--retrieved-at")
     parser.add_argument("--reported-year", type=int)
-    parser.add_argument("--schema", choices=("HTML_REPORTED_V1", "CSV_EXPORT_V1"), default="HTML_REPORTED_V1")
+    parser.add_argument("--schema", choices=("HTML_REPORTED_V1", "CSV_EXPORT_V1", "NATIVE_XLS_REPORTED_V1"), default="HTML_REPORTED_V1")
     parser.add_argument("--scale", choices=("percent", "fraction"), default="percent")
     parser.add_argument("--output", type=Path)
     parser.add_argument("--apply", action="store_true")

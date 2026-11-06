@@ -37,6 +37,7 @@ from ui.cash_reconciliation_panel import render_cash_balance_summary
 from ui.console_components import render_page_link
 from ui.user_constraints_panel import render_user_constraints_panel
 from ui.manual_source_review_panel import render_manual_source_review
+from ui.aaii_native_review_panel import render_aaii_native_review_panel
 
 
 if "_manual_input_toast" in st.session_state:
@@ -222,6 +223,7 @@ def _render_dday_caption(last_input_date, next_release_date, cycle_days, label):
 st.title("🔧 입력·대사 센터")
 st.caption("자동 수집이 안 되는 지표만 수동 입력. 자동 수집 지표는 상단 패널 참조.")
 render_manual_source_review(kst_today())
+render_aaii_native_review_panel()
 
 st.markdown("---")
 

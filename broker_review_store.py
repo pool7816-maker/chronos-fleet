@@ -219,7 +219,7 @@ def _latest():
                     or _time(finish['finished_at']) < _time(start['started_at'])):
                 _fail()
     newest = sorted(attempts.values(), key=lambda a: _time(a['started']['started_at']), reverse=True)
-    if len(newest) > 1 and newest[0]['started']['started_at'] == newest[1]['started']['started_at']:
+    if len(newest) > 1 and _time(newest[0]['started']['started_at']) == _time(newest[1]['started']['started_at']):
         _fail('BROKER_REVIEW_AMBIGUOUS')
     if _time(newest[0]['started']['started_at']) > datetime.now(timezone.utc):
         _fail()
@@ -244,37 +244,105 @@ def _ledger():
         'error_count': len(errors), 'observed_at': at.isoformat(), 'state_token': state['state_token']}
 
 
+def _read_latest_sources():
+    pin = _latest()
+    folder = _folder(OUTPUT_ROOT / pin['source_folder'])
+    _no_links(folder)
+    _acl(folder)
+    raw = _read(folder / 'review_manifest.json', inherited=True)
+    if hashlib.sha256(raw).hexdigest() != pin['manifest_sha256']:
+        _fail('BROKER_REVIEW_HASH_CHANGED')
+    manifest = _parse(raw)
+    if (set(manifest) != {'contract', 'attempt_id', 'files'} or manifest['contract'] != MANIFEST_CONTRACT
+            or manifest['attempt_id'] != pin['attempt_id'] or not isinstance(manifest['files'], dict)
+            or not 1 <= len(manifest['files']) <= MAX_FILES):
+        _fail()
+    data, total = {}, 0
+    for name, info in manifest['files'].items():
+        if not re.fullmatch(r'[a-z0-9_]+\.json', name) or name == 'review_manifest.json':
+            _fail()
+        raw = _read(folder / name, inherited=True)
+        total += len(raw)
+        if total > MAX_TOTAL:
+            _fail('BROKER_REVIEW_SIZE')
+        if len(raw) != info['bytes'] or hashlib.sha256(raw).hexdigest() != info['sha256']:
+            _fail('BROKER_REVIEW_HASH_CHANGED')
+        data[name] = _parse(raw)
+    return pin, data
+
+
 def load_latest_review(*, ledger_loader=None):
     """Only an explicit UI click calls this. No credential reads or network."""
     try:
-        pin = _latest()
-        folder = _folder(OUTPUT_ROOT / pin['source_folder'])
-        _no_links(folder)
-        _acl(folder)
-        raw = _read(folder / 'review_manifest.json', inherited=True)
-        if hashlib.sha256(raw).hexdigest() != pin['manifest_sha256']:
-            _fail('BROKER_REVIEW_HASH_CHANGED')
-        manifest = _parse(raw)
-        if (set(manifest) != {'contract', 'attempt_id', 'files'} or manifest['contract'] != MANIFEST_CONTRACT
-                or manifest['attempt_id'] != pin['attempt_id'] or not isinstance(manifest['files'], dict)
-                or not 1 <= len(manifest['files']) <= MAX_FILES):
-            _fail()
-        data, total = {}, 0
-        for name, info in manifest['files'].items():
-            if not re.fullmatch(r'[a-z0-9_]+\.json', name) or name == 'review_manifest.json':
-                _fail()
-            raw = _read(folder / name, inherited=True)
-            total += len(raw)
-            if total > MAX_TOTAL:
-                _fail('BROKER_REVIEW_SIZE')
-            if len(raw) != info['bytes'] or hashlib.sha256(raw).hexdigest() != info['sha256']:
-                _fail('BROKER_REVIEW_HASH_CHANGED')
-            data[name] = _parse(raw)
+        pin, data = _read_latest_sources()
         from broker_review import build_review
         return build_review(data['meritz_snapshot.json'],
             [value for name, value in sorted(data.items()) if re.fullmatch(r'toss_t[0-9]{2}_snapshot\.json', name)],
             (ledger_loader or _ledger)(), observed_at=datetime.now(timezone.utc).isoformat(),
             history=data.get('meritz_history.json'), source_refs={'manifest_sha256': pin['manifest_sha256']})
+    except ReviewStoreError:
+        raise
+    except Exception:
+        _fail()
+
+
+def _trade_ledger():
+    from platform_api_core import readonly_snapshot, record_state
+    at = datetime.now(timezone.utc)
+    with readonly_snapshot() as scope:
+        rows = scope.connection.execute(
+            "SELECT id,date,ticker,action,quantity,price FROM trades WHERE ticker<>'CASH' "
+            "AND action IN ('BUY','SELL') AND date<=? ORDER BY id LIMIT 10001",
+            (at.astimezone(timezone(timedelta(hours=9))).date().isoformat(),)).fetchall()
+        if len(rows) > 10000:
+            _fail('BROKER_REVIEW_SIZE')
+        state = record_state(scope.connection)
+        if scope.connection.execute('SELECT total_changes()').fetchone()[0] != 0:
+            _fail()
+    return {'rows': [dict(zip(('id', 'date', 'ticker', 'action', 'quantity', 'price'), row)) for row in rows],
+        'observed_at': at.isoformat(), 'state_token': state['state_token']}
+
+
+def _bound_symbols(snapshot):
+    from broker_meritz_readonly import summarize_snapshot, validate_response, _identity
+    resource = snapshot['resources']['holdings']
+    if summarize_snapshot(snapshot)['resources']['holdings']['status'] != 'COMPLETE':
+        _fail('BROKER_REVIEW_INCOMPLETE_HOLDINGS')
+    pages = resource.get('raw_pages')
+    if not isinstance(pages, list) or not pages or len(pages) != resource['page_count']:
+        _fail('BROKER_REVIEW_MAPPING_UNBOUND')
+    symbols, seen, row_count = {}, set(), 0
+    for index, page in enumerate(pages):
+        raw = page.get('raw_body_utf8')
+        if (not isinstance(raw, str) or hashlib.sha256(raw.encode('utf-8')).hexdigest() != page.get('source_sha256')
+                or _parse(raw.encode('utf-8')) != page.get('data')):
+            _fail('BROKER_REVIEW_MAPPING_UNBOUND')
+        status = validate_response('holdings', page)
+        last = index == len(pages) - 1
+        if (not status['valid'] or status['reason_codes'] or (last and not status['complete'])
+                or (not last and not status['has_more'])):
+            _fail('BROKER_REVIEW_MAPPING_UNBOUND')
+        for row in page['data']['data']:
+            identity = _identity('holdings', row)
+            if identity in seen or row['iscd'] in symbols and symbols[row['iscd']] != row['ovrs_stck_symb_iscd']:
+                _fail('BROKER_REVIEW_MAPPING_UNBOUND')
+            seen.add(identity)
+            symbols[row['iscd']] = row['ovrs_stck_symb_iscd']
+        row_count += status['row_count']
+    if row_count != resource['row_count']:
+        _fail('BROKER_REVIEW_MAPPING_UNBOUND')
+    return symbols
+
+
+def load_latest_trade_candidates(*, ledger_loader=None, fee_confirmation=None):
+    """Read the pinned source and one ledger snapshot only after explicit click."""
+    try:
+        pin, data = _read_latest_sources()
+        symbols = _bound_symbols(data['meritz_snapshot.json'])
+        from broker_trade_candidates import build_candidates
+        return build_candidates(data['meritz_history.json'], (ledger_loader or _trade_ledger)(),
+            reviewed_at=datetime.now(timezone.utc).isoformat(), source_manifest_sha256=pin['manifest_sha256'],
+            fee_confirmation=fee_confirmation, symbols=symbols)
     except ReviewStoreError:
         raise
     except Exception:

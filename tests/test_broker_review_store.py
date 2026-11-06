@@ -84,6 +84,20 @@ def test_begin_records_running_without_creating_worker_output(environment):
         store.load_latest_review(ledger_loader=blocked_ledger)
 
 
+def test_equivalent_utc_text_does_not_break_ambiguous_latest_detection(environment):
+    _, first, _ = prepared(environment)
+    _, second, _ = prepared(environment, name='run_two')
+    index = environment[1]
+    equivalent = first['started_at'].replace('+00:00', 'Z')
+    for suffix in ('started', 'finished'):
+        path = index / (second['attempt_id'] + '_' + suffix + '.json')
+        value = json.loads(path.read_text())
+        value['started_at'] = equivalent
+        write(path, value)
+    with pytest.raises(store.ReviewStoreError, match='AMBIGUOUS'):
+        store._latest()
+
+
 @pytest.mark.parametrize('new_state', ['RUNNING', 'FAILED'])
 def test_new_failed_or_running_attempt_never_falls_back_to_old_success(environment, new_state):
     prepared(environment)
