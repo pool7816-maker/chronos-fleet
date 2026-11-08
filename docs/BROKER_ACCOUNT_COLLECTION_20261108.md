@@ -44,6 +44,22 @@ run_broker_collection.py --seed <보호 seed.json> --expected-seed-sha256 <SHA25
 기존 무인 수집 시간과 겹치지 않는 KST 오전 10시 20분 일 1회가 준비안이다.
 금융 원장 연결은 증거와 정산·원화기장·기존 기록 대조가 끝난 항목의 별도 기록 검토에 해당한다.
 
+## 로그온과 분리된 실행 신원
+
+`--service --run`은 `LOCAL SERVICE` 토큰을 확인하고 다음 두 고정 로컬 저장소만 쓴다.
+
+- `D:\chronos-data\broker-collection-state`의 현재 포인터와 실행 잠금
+- `D:\chronos-data\broker-collection-evidence`의 새 증거 회차
+
+두 루트의 보호 ACL과 상속된 파일의 정확한 권한을 대조한다. 관리자와 SYSTEM은 전체 권한,
+LOCAL SERVICE는 수집 전용 저장소에서만 변경 권한을 가진다. `seed.json`은 보호 읽기 권한을 유지한다.
+기존 DPAPI 키·원장·백업·다른 개인 증거 폴더의 쓰기 권한을 확대하지 않는다.
+
+`setup_broker_collection_task.ps1` 기본 동작은 신규 작업 계획 표시다. 설치된 HEAD와 파일 및 seed SHA를
+결속한 계획을 적용하면 `ChronosFleet_BrokerEvidence_Daily` 하나를 새로 등록한다. 기존 이름은 보존한다.
+실행 계정은 `LOCAL SERVICE`의 제한 권한이며 매일 10:20 KST와 시작 가능 시 재개를 사용한다.
+실제 서비스 계정 시험·등록 결과는 개인 증거로 확인한다. 실제 로그아웃, 절전, 전체 복구 실측은 별도다.
+
 공식 계약은 [메리츠 명세](https://openapi.imeritz.com/api-spec/download/json),
 [해외 종목 파일](https://openapi.imeritz.com/stock-info),
 [토스 명세](https://openapi.tossinvest.com/openapi-docs/latest/openapi.json),

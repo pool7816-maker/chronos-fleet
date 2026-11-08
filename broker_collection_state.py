@@ -12,10 +12,10 @@ import uuid
 
 from broker_collection_plan import COMPLETION, advance_checkpoint, build_plan
 from broker_review_store import OUTPUT_ROOT, _acl, _no_links, _parse, _read, _secure_new
+from broker_service_storage import EVIDENCE_ROOT as SERVICE_EVIDENCE_ROOT, STATE_ROOT, read_private, verify_path
 from research_observations import digest
 
 
-STATE_ROOT = Path(r"D:\chronos-data\broker-collection-state")
 SEED_CONTRACT = "chronos.broker_collection_seed.v1"
 MANIFEST_CONTRACT = "chronos.broker_collection_manifest.v1"
 POINTER_NAME = "current.json"
@@ -47,6 +47,17 @@ def _pin(value):
     return value
 
 
+def _service_path(path):
+    return any(path == root or path.is_relative_to(root) for root in (STATE_ROOT, SERVICE_EVIDENCE_ROOT))
+
+
+def _verify_new_state_file(path):
+    if _service_path(path):
+        verify_path(path, directory=False)
+    else:
+        _secure_new(path, directory=False)
+
+
 def _root(value, *, private):
     path = Path(value)
     if not path.is_absolute() or ".." in path.parts:
@@ -54,7 +65,9 @@ def _root(value, *, private):
     _no_links(path)
     if not path.is_dir():
         _fail()
-    if private:
+    if _service_path(path):
+        verify_path(path, directory=True)
+    elif private:
         _acl(path)
     return path
 
@@ -69,7 +82,7 @@ def _regular_identity(path):
 
 def _read_bound(path, *, limit, inherited=False):
     identity = _regular_identity(path)
-    raw = _read(path, limit=limit, inherited=inherited)
+    raw = read_private(path, limit=limit) if _service_path(path) else _read(path, limit=limit, inherited=inherited)
     if _regular_identity(path) != identity or len(raw) != identity[2]:
         _fail("COLLECTION_FILE_CHANGED")
     return raw
@@ -242,7 +255,7 @@ def collection_lock(*, state_root=STATE_ROOT):
     lock = None
     try:
         with stream:
-            _secure_new(path, directory=False)
+            _verify_new_state_file(path)
             stream.write(token)
             stream.flush()
             os.fsync(stream.fileno())
@@ -341,7 +354,7 @@ def commit_state(state, run_folder, expected_manifest_sha256, *, lock, evidence_
         raw = (json.dumps(pointer, sort_keys=True, allow_nan=False) + "\n").encode("utf-8")
         staging = root / f".current_{uuid.uuid4().hex}.tmp"
         with staging.open("xb") as stream:
-            _secure_new(staging, directory=False)
+            _verify_new_state_file(staging)
             stream.write(raw)
             stream.flush()
             os.fsync(stream.fileno())

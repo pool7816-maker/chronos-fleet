@@ -12,7 +12,8 @@ from broker_collection_plan import build_plan
 from broker_collection_sources import fetch_window
 from broker_collection_state import STATE_ROOT, collection_lock, commit_state, load_state
 from broker_readonly_transport import ReadOnlySession
-from broker_review_store import OUTPUT_ROOT, _read, _secure_new
+from broker_review_store import OUTPUT_ROOT, _read
+from broker_service_storage import EVIDENCE_ROOT as SERVICE_EVIDENCE_ROOT, ServiceEvidenceWriter, read_private
 from broker_toss_readonly import discover_accounts
 from probe_broker_readonly import _Parser, _PrivateWriter, _Recorder, _no_links, _verify_acl
 from research_observations import digest
@@ -35,16 +36,17 @@ def _sha(raw):
     return hashlib.sha256(raw).hexdigest()
 
 
-def _manifest_files(folder):
+def _manifest_files(folder, *, service=False):
     files, total = {}, 0
     for path in sorted(folder.iterdir()):
         _no_links(path)
-        _verify_acl(path)
+        if not service:
+            _verify_acl(path)
         info = path.stat()
         total += info.st_size
         if not path.is_file() or info.st_nlink != 1 or len(files) >= 96 or total > 48_000_000:
             raise ValueError('BROKER_COLLECTION_EVIDENCE_LIMIT')
-        raw = path.read_bytes()
+        raw = read_private(path, limit=16_000_000) if service else path.read_bytes()
         files[path.name] = {'bytes': len(raw), 'sha256': _sha(raw)}
     return files
 
@@ -66,10 +68,15 @@ def run_once(state, lock, *, now, max_window_days=7, evidence_root=OUTPUT_ROOT):
     if _sha(credential_file.read_bytes()) != credential_pin:
         credentials.clear()
         raise ValueError('BROKER_COLLECTION_CREDENTIAL_BINDING_CHANGED')
-    folder = Path(evidence_root) / ('broker-collection-' + now.astimezone(KST).strftime('%Y%m%d') + '-' + uuid.uuid4().hex[:12])
-    writer = _PrivateWriter()
+    evidence_root = Path(evidence_root)
+    service = evidence_root == SERVICE_EVIDENCE_ROOT
+    folder = evidence_root / ('broker-collection-' + now.astimezone(KST).strftime('%Y%m%d') + '-' + uuid.uuid4().hex[:12])
+    writer = ServiceEvidenceWriter() if service else _PrivateWriter()
     sessions, recorders, accounts, blocked = {}, {}, {}, set()
     window_number = 0
+
+    def read_back(path, limit):
+        return read_private(path, limit=limit) if service else _read(path, limit=limit, inherited=True)
 
     def read(provider, path, params, *, headers=None):
         recorder = recorders[provider]
@@ -114,7 +121,7 @@ def run_once(state, lock, *, now, max_window_days=7, evidence_root=OUTPUT_ROOT):
         payload = {'scope_window': window, 'source_reply': reply,
                    'recorded_at': datetime.now(timezone.utc).isoformat(), 'run_id': folder.name}
         writer(str(folder), name, payload)
-        raw = _read(folder / name, limit=16_000_000, inherited=True)
+        raw = read_back(folder / name, 16_000_000)
         if json.loads(raw) != payload:
             raise ValueError('BROKER_COLLECTION_WINDOW_READBACK')
         return _sha(raw)
@@ -124,16 +131,19 @@ def run_once(state, lock, *, now, max_window_days=7, evidence_root=OUTPUT_ROOT):
                'prior_pointer_sha256': state.pointer_sha256, 'planned_at': now.isoformat(),
                'plan_sha256': digest(plan), 'financial_import_allowed': False})
         if state.pointer_raw is not None:
-            path = folder / 'previous_pointer.json'
-            with path.open('xb') as stream:
-                stream.write(state.pointer_raw)
-            _verify_acl(path)
+            if service:
+                writer.write_bytes(str(folder), 'previous_pointer.json', state.pointer_raw)
+            else:
+                path = folder / 'previous_pointer.json'
+                with path.open('xb') as stream:
+                    stream.write(state.pointer_raw)
+                _verify_acl(path)
         result = execute_plan(state.requests, now=now, fetch=fetch, store=store, max_window_days=max_window_days)
         writer(str(folder), 'collection_result.json', {**result, 'seed_sha256': state.seed_sha256,
                'prior_pointer_sha256': state.pointer_sha256, 'finished_at': datetime.now(timezone.utc).isoformat()})
         writer(str(folder), 'collection_manifest.json', {'contract': MANIFEST, 'seed_sha256': state.seed_sha256,
-               'files': _manifest_files(folder), 'financial_import_allowed': False})
-        pin = _sha(_read(folder / 'collection_manifest.json', limit=65536, inherited=True))
+               'files': _manifest_files(folder, service=service), 'financial_import_allowed': False})
+        pin = _sha(read_back(folder / 'collection_manifest.json', 65536))
         commit_state(state, folder, pin, lock=lock, evidence_root=evidence_root)
     finally:
         for session in sessions.values():
@@ -148,21 +158,35 @@ def run_once(state, lock, *, now, max_window_days=7, evidence_root=OUTPUT_ROOT):
             'manifest_sha256': pin, 'financial_import_allowed': False}
 
 
+def _require_service_principal():
+    import win32api
+    import win32con
+    import win32security
+    token = win32security.OpenProcessToken(win32api.GetCurrentProcess(), win32con.TOKEN_QUERY)
+    sid, _ = win32security.GetTokenInformation(token, win32security.TokenUser)
+    if win32security.ConvertSidToStringSid(sid) != 'S-1-5-19':
+        raise ValueError('BROKER_COLLECTION_SERVICE_PRINCIPAL')
+
+
 def main(argv=None):
     parser = _Parser(description=__doc__)
     parser.add_argument('--seed', type=Path, required=True)
     parser.add_argument('--expected-seed-sha256', required=True)
     parser.add_argument('--max-window-days', type=int, default=7)
+    parser.add_argument('--service', action='store_true')
     parser.add_argument('--run', action='store_true')
     try:
         args = parser.parse_args(argv)
         now = datetime.now(KST)
+        evidence_root = SERVICE_EVIDENCE_ROOT if args.service else OUTPUT_ROOT
         if args.run:
+            if args.service:
+                _require_service_principal()
             with collection_lock(state_root=STATE_ROOT) as lock:
-                state = load_state(args.seed, args.expected_seed_sha256)
-                result = run_once(state, lock, now=now, max_window_days=args.max_window_days)
+                state = load_state(args.seed, args.expected_seed_sha256, evidence_root=evidence_root)
+                result = run_once(state, lock, now=now, max_window_days=args.max_window_days, evidence_root=evidence_root)
         else:
-            state = load_state(args.seed, args.expected_seed_sha256)
+            state = load_state(args.seed, args.expected_seed_sha256, evidence_root=evidence_root)
             plan = build_plan(state.requests, now=now, max_window_days=args.max_window_days)
             result = {'status': 'PLAN_ONLY', 'window_count': len(plan['windows']),
                       'blocked_count': len(plan['blocked']), 'financial_import_allowed': False}
