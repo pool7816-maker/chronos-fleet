@@ -17,6 +17,7 @@ READ_PATHS = {
         "/trading/v1/overseas/orders/history": frozenset(("oder_sta_date", "oder_fin_date", "cntg_cls_code", "seln_byov_clcd", "tr_cont", "tr_cont_key")),
         "/trading/v1/overseas/orders/detail": frozenset(("oder_sta_date", "oder_no")),
         "/accounts/v1/me/transactions": frozenset(("from", "to", "sort", "tr_cont", "tr_cont_key")),
+        "/forex/v1/exchanges/history": frozenset(("iqry_sta_date", "iqry_fin_date", "tr_cont", "tr_cont_key")),
     },
     "toss": {
         "/api/v1/accounts": frozenset(),
