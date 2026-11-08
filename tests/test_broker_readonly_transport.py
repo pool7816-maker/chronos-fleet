@@ -1,6 +1,7 @@
 import json
 
 import pytest
+from requests.exceptions import ConnectTimeout, ConnectionError
 
 from broker_readonly_transport import BrokerReadError, ReadOnlySession
 
@@ -140,3 +141,37 @@ def test_failed_auth_does_not_reissue_token_for_each_resource():
         with pytest.raises(BrokerReadError, match="HTTP_401_invalid_client"):
             client.call(path, {})
     assert len(calls) == 1
+
+
+def test_scheduled_retry_waits_once_for_confirmed_connection_failure():
+    now = [0.]
+    calls = []
+
+    def sender(method, url, **kwargs):
+        calls.append((method, now[0]))
+        if len(calls) == 1:
+            raise ConnectTimeout("PRIVATE")
+        return Response({"access_token": "PRIVATE_TOKEN", "expires_in": 3600} if method == "POST" else {})
+
+    def sleep(seconds):
+        now[0] += seconds
+
+    session = ReadOnlySession("toss", CREDS, sender=sender, clock=lambda: now[0], sleep=sleep, retry_connect=True)
+    session.call("/api/v1/accounts", {})
+    assert calls == [("POST", 0.), ("POST", 3.), ("GET", 3.3)]
+
+
+@pytest.mark.parametrize("failure", [ConnectionError("ambiguous dispatch"), Response(status=403), Response(status=429)])
+def test_scheduled_retry_does_not_repeat_auth_denials_or_uncertain_transmission(failure):
+    calls = []
+
+    def sender(method, url, **kwargs):
+        calls.append(method)
+        if isinstance(failure, Exception):
+            raise failure
+        return failure
+
+    session = ReadOnlySession("toss", CREDS, sender=sender, retry_connect=True)
+    with pytest.raises(BrokerReadError):
+        session.call("/api/v1/accounts", {})
+    assert calls == ["POST"]

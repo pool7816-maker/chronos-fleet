@@ -97,11 +97,34 @@ def test_oldest_gap_first_then_overlap_then_snapshot_with_run_cap():
     first, second, third = plan["windows"]
     assert (first["from_day"], first["to_day"]) == ("2026-01-01", "2026-01-31")
     assert first["date_basis"] == "KST_SETTLEMENT_DATE"
-    assert (second["from_day"], second["to_day"]) == ("2026-10-14", "2026-11-07")
+    assert (second["from_day"], second["to_day"]) == ("2026-10-08", "2026-11-07")
     assert (third["mode"], third["from_day"], third["to_day"]) == (
         "OVERLAP", "2026-11-01", "2026-11-07",
     )
     assert plan["blocked"] == [{"scope": snapshot, "reason": "RUN_WINDOW_LIMIT"}]
+
+
+def test_scheduled_window_rechecks_recent_dates_without_sacrificing_new_dates():
+    for last, first in (("2026-11-06", "2026-11-01"), ("2026-10-31", "2026-11-01"),
+                        ("2026-10-30", "2026-10-31")):
+        checkpoint = _seed(last=last)
+        plan = build_plan([_request(checkpoint=checkpoint)], now=NOW, max_window_days=7)
+        window = plan["windows"][0]
+        assert window["from_day"] == first
+        next_checkpoint = _advance(checkpoint, plan, _receipt(plan))
+        assert next_checkpoint["last_covered_day"] == window["to_day"]
+
+
+def test_followup_only_queries_selected_advancing_history():
+    recent = _seed(_scope("toss.transactions"), last="2026-11-07")
+    gap = _seed(_scope("meritz.fx"), last="2026-10-13")
+    requests = [_request(_scope("toss.cash")), _request(checkpoint=recent), _request(checkpoint=gap)]
+    plan = build_plan(requests, now=NOW, max_window_days=7, catchup_scopes=frozenset({digest(gap["scope"])}))
+    assert [row["scope"]["resource"] for row in plan["windows"]] == ["meritz.fx"]
+    assert {row["reason"] for row in plan["blocked"]} == {"FOLLOWUP_NOT_SELECTED"}
+    assert _advance(gap, plan, _receipt(plan))["last_covered_day"] == "2026-10-20"
+    with pytest.raises(BrokerCollectionPlanError, match="FOLLOWUP_SCOPE"):
+        build_plan(requests, now=NOW, catchup_scopes=frozenset({digest(recent["scope"])}))
 
 
 def test_unverified_scope_waits_for_seed_and_snapshots_have_no_range():

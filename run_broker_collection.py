@@ -1,5 +1,6 @@
-"""Run one protected broker collection cycle from a pinned seed and current state."""
-from datetime import datetime, timedelta, timezone
+"""Run bounded protected broker collection from a pinned seed and current state."""
+from contextlib import contextmanager
+from datetime import date, datetime, timedelta, timezone
 import hashlib
 import json
 from pathlib import Path
@@ -9,7 +10,7 @@ import uuid
 import broker_credentials
 from broker_collection_execution import execute_plan
 from broker_collection_plan import build_plan
-from broker_collection_sources import fetch_window
+from broker_collection_sources import fetch_partitioned, fetch_window
 from broker_collection_state import STATE_ROOT, collection_lock, commit_state, load_state
 from broker_readonly_transport import ReadOnlySession
 from broker_review_store import OUTPUT_ROOT, _read
@@ -21,6 +22,9 @@ from research_observations import digest
 
 KST = timezone(timedelta(hours=9))
 MANIFEST = 'chronos.broker_collection_manifest.v1'
+MAX_ROUNDS = 3
+RUN_SECONDS = 480
+MIN_FOLLOWUP_SECONDS = 30
 
 
 def account_scope_pin(provider, credential_pin, *, account_seq=None):
@@ -51,12 +55,8 @@ def _manifest_files(folder, *, service=False):
     return files
 
 
-def run_once(state, lock, *, now, max_window_days=7, evidence_root=OUTPUT_ROOT):
-    plan = build_plan(state.requests, now=now, max_window_days=max_window_days)
-    if not plan['windows']:
-        return {'status': 'NO_READY_WINDOWS', 'window_count': 0, 'financial_import_allowed': False}
-    if any(w['scope']['source_sha256'] != source_scope_pin(w['scope']['resource']) for w in plan['windows']):
-        raise ValueError('BROKER_COLLECTION_SOURCE_POLICY_CHANGED')
+@contextmanager
+def _launch(state):
     credential_file = broker_credentials.credential_path()
     _no_links(credential_file)
     if not credential_file.is_file() or not 0 < credential_file.stat().st_size <= 32768:
@@ -68,11 +68,36 @@ def run_once(state, lock, *, now, max_window_days=7, evidence_root=OUTPUT_ROOT):
     if _sha(credential_file.read_bytes()) != credential_pin:
         credentials.clear()
         raise ValueError('BROKER_COLLECTION_CREDENTIAL_BINDING_CHANGED')
+    sessions = {}
+    try:
+        yield credential_pin, credentials, sessions, {}, set(), {}
+    finally:
+        for session in sessions.values():
+            session.close()
+        credentials.clear()
+
+
+def run_once(state, lock, *, now, max_window_days=7, evidence_root=OUTPUT_ROOT,
+             catchup_scopes=None, deadline=None, launch=None):
+    if deadline is None:
+        deadline = time.monotonic() + RUN_SECONDS
+    plan = build_plan(state.requests, now=now, max_window_days=max_window_days,
+                      catchup_scopes=catchup_scopes)
+    if not plan['windows']:
+        return {'status': 'NO_READY_WINDOWS', 'window_count': 0, 'financial_import_allowed': False}
+    if any(w['scope']['source_sha256'] != source_scope_pin(w['scope']['resource']) for w in plan['windows']):
+        raise ValueError('BROKER_COLLECTION_SOURCE_POLICY_CHANGED')
+    if launch is None:
+        with _launch(state) as owned:
+            return run_once(state, lock, now=now, max_window_days=max_window_days, evidence_root=evidence_root,
+                            catchup_scopes=catchup_scopes, deadline=deadline, launch=owned)
+
+    credential_pin, credentials, sessions, accounts, blocked, last_read = launch
     evidence_root = Path(evidence_root)
     service = evidence_root == SERVICE_EVIDENCE_ROOT
     folder = evidence_root / ('broker-collection-' + now.astimezone(KST).strftime('%Y%m%d') + '-' + uuid.uuid4().hex[:12])
     writer = ServiceEvidenceWriter() if service else _PrivateWriter()
-    sessions, recorders, accounts, blocked = {}, {}, {}, set()
+    recorders = {}
     window_number = 0
 
     def read_back(path, limit):
@@ -80,18 +105,27 @@ def run_once(state, lock, *, now, max_window_days=7, evidence_root=OUTPUT_ROOT):
 
     def read(provider, path, params, *, headers=None):
         recorder = recorders[provider]
-        if recorder.count:
-            time.sleep(1.05)
+        current = time.monotonic()
+        wait = max(0, last_read.get(provider, current - 1.05) + 1.05 - current)
+        if current + wait >= deadline:
+            raise ValueError('COLLECTION_TIME_BUDGET')
+        if wait:
+            time.sleep(wait)
+        last_read[provider] = time.monotonic()
         return recorder(path, params, headers=headers)
 
     def fetch(window):
         resource = window['scope']['resource']
         provider = resource.split('.')[0]
+        remaining = deadline - time.monotonic()
+        if remaining < 2:
+            return {'window': window, 'status': 'FAILED', 'result': {'reason_code': 'COLLECTION_TIME_BUDGET'}}
         if provider in blocked:
             return {'window': window, 'status': 'FAILED', 'result': {'reason_code': 'PROVIDER_DEFERRED'}}
         if provider not in sessions:
-            sessions[provider] = ReadOnlySession(provider, credentials[provider], max_seconds=150,
-                                                max_calls=45, max_total_bytes=8_000_000)
+            sessions[provider] = ReadOnlySession(provider, credentials[provider], max_seconds=min(150, remaining),
+                                                max_calls=45, max_total_bytes=8_000_000, retry_connect=True)
+        if provider not in recorders:
             recorders[provider] = _Recorder(sessions[provider], provider, str(folder), writer)
         def bound_read(path, params, *, headers=None):
             return read(provider, path, params, headers=headers)
@@ -106,7 +140,7 @@ def run_once(state, lock, *, now, max_window_days=7, evidence_root=OUTPUT_ROOT):
             account = accounts.get(provider)
             if window['scope']['account_scope_sha256'] != account_scope_pin(provider, credential_pin, account_seq=account):
                 raise ValueError('ACCOUNT_SCOPE_CHANGED')
-            reply = fetch_window(window, call=bound_read, account_seq=account)
+            reply = fetch_partitioned(window, lambda part: fetch_window(part, call=bound_read, account_seq=account))
         except Exception:
             blocked.add(provider)
             return {'window': window, 'status': 'FAILED', 'result': {'reason_code': 'PROVIDER_SCOPE_OR_READ_FAILED'}}
@@ -126,29 +160,25 @@ def run_once(state, lock, *, now, max_window_days=7, evidence_root=OUTPUT_ROOT):
             raise ValueError('BROKER_COLLECTION_WINDOW_READBACK')
         return _sha(raw)
 
-    try:
-        writer(str(folder), 'collection_started.json', {'seed_sha256': state.seed_sha256,
-               'prior_pointer_sha256': state.pointer_sha256, 'planned_at': now.isoformat(),
-               'plan_sha256': digest(plan), 'financial_import_allowed': False})
-        if state.pointer_raw is not None:
-            if service:
-                writer.write_bytes(str(folder), 'previous_pointer.json', state.pointer_raw)
-            else:
-                path = folder / 'previous_pointer.json'
-                with path.open('xb') as stream:
-                    stream.write(state.pointer_raw)
-                _verify_acl(path)
-        result = execute_plan(state.requests, now=now, fetch=fetch, store=store, max_window_days=max_window_days)
-        writer(str(folder), 'collection_result.json', {**result, 'seed_sha256': state.seed_sha256,
-               'prior_pointer_sha256': state.pointer_sha256, 'finished_at': datetime.now(timezone.utc).isoformat()})
-        writer(str(folder), 'collection_manifest.json', {'contract': MANIFEST, 'seed_sha256': state.seed_sha256,
-               'files': _manifest_files(folder, service=service), 'financial_import_allowed': False})
-        pin = _sha(read_back(folder / 'collection_manifest.json', 65536))
-        commit_state(state, folder, pin, lock=lock, evidence_root=evidence_root)
-    finally:
-        for session in sessions.values():
-            session.close()
-        credentials.clear()
+    writer(str(folder), 'collection_started.json', {'seed_sha256': state.seed_sha256,
+           'prior_pointer_sha256': state.pointer_sha256, 'planned_at': now.isoformat(),
+           'plan_sha256': digest(plan), 'financial_import_allowed': False})
+    if state.pointer_raw is not None:
+        if service:
+            writer.write_bytes(str(folder), 'previous_pointer.json', state.pointer_raw)
+        else:
+            path = folder / 'previous_pointer.json'
+            with path.open('xb') as stream:
+                stream.write(state.pointer_raw)
+            _verify_acl(path)
+    result = execute_plan(state.requests, now=now, fetch=fetch, store=store,
+                          max_window_days=max_window_days, catchup_scopes=catchup_scopes)
+    writer(str(folder), 'collection_result.json', {**result, 'seed_sha256': state.seed_sha256,
+           'prior_pointer_sha256': state.pointer_sha256, 'finished_at': datetime.now(timezone.utc).isoformat()})
+    writer(str(folder), 'collection_manifest.json', {'contract': MANIFEST, 'seed_sha256': state.seed_sha256,
+           'files': _manifest_files(folder, service=service), 'financial_import_allowed': False})
+    pin = _sha(read_back(folder / 'collection_manifest.json', 65536))
+    commit_state(state, folder, pin, lock=lock, evidence_root=evidence_root)
     window_count = len(result['outcomes'])
     complete_count = sum(row['status'] == 'COMPLETE' for row in result['outcomes'])
     status = 'COMPLETE' if complete_count == window_count else 'PARTIAL' if complete_count else 'FAILED'
@@ -156,6 +186,53 @@ def run_once(state, lock, *, now, max_window_days=7, evidence_root=OUTPUT_ROOT):
             'complete_windows': complete_count,
             'advanced_checkpoints': sum(row['checkpoint_advanced'] for row in result['outcomes']),
             'manifest_sha256': pin, 'financial_import_allowed': False}
+
+
+def _history_lag(state, latest):
+    lags = {}
+    for request in state.requests:
+        checkpoint = request['checkpoint']
+        if checkpoint is not None:
+            last = checkpoint['last_covered_day']
+            days = ((latest - date.fromisoformat(last)).days if last else
+                    (latest - date.fromisoformat(checkpoint['coverage_start'])).days + 1)
+            lags[digest(request['scope'])] = max(0, days)
+    return lags
+
+
+def run_bounded(state, lock, *, now, max_window_days=7, evidence_root=OUTPUT_ROOT):
+    """Run the normal collection, then continue only history that made progress."""
+    if not build_plan(state.requests, now=now, max_window_days=max_window_days)['windows']:
+        return {'status': 'NO_READY_WINDOWS', 'window_count': 0, 'financial_import_allowed': False}
+    with _launch(state) as launch:
+        return _run_rounds(state, lock, now, max_window_days, evidence_root, launch)
+
+
+def _run_rounds(state, lock, now, max_window_days, evidence_root, launch):
+    deadline = time.monotonic() + RUN_SECONDS
+    latest = now.astimezone(KST).date() - timedelta(days=1)
+    lags = _history_lag(state, latest)
+    scopes, rounds = None, []
+    for _ in range(MAX_ROUNDS):
+        result = run_once(state, lock, now=now, max_window_days=max_window_days,
+                          evidence_root=evidence_root, catchup_scopes=scopes, deadline=deadline, launch=launch)
+        if not result['window_count']:
+            return result
+        rounds.append(result)
+        state = load_state(state.seed_path, state.seed_sha256, state_root=state.seed_path.parent,
+                           evidence_root=evidence_root)
+        new_lags = _history_lag(state, latest)
+        scopes = frozenset(key for key, days in new_lags.items() if 0 < days < lags[key])
+        lags = new_lags
+        if not scopes or deadline - time.monotonic() < MIN_FOLLOWUP_SECONDS:
+            break
+
+    windows = sum(round_['window_count'] for round_ in rounds)
+    complete = sum(round_['complete_windows'] for round_ in rounds)
+    return {**rounds[-1], 'status': 'COMPLETE' if complete == windows else 'PARTIAL' if complete else 'FAILED',
+            'window_count': windows, 'complete_windows': complete,
+            'advanced_checkpoints': sum(round_['advanced_checkpoints'] for round_ in rounds),
+            'committed_rounds': len(rounds), 'remaining_history_days': max(lags.values(), default=0)}
 
 
 def _require_service_principal():
@@ -184,7 +261,8 @@ def main(argv=None):
                 _require_service_principal()
             with collection_lock(state_root=STATE_ROOT) as lock:
                 state = load_state(args.seed, args.expected_seed_sha256, evidence_root=evidence_root)
-                result = run_once(state, lock, now=now, max_window_days=args.max_window_days, evidence_root=evidence_root)
+                result = run_bounded(state, lock, now=now, max_window_days=args.max_window_days,
+                                     evidence_root=evidence_root)
         else:
             state = load_state(args.seed, args.expected_seed_sha256, evidence_root=evidence_root)
             plan = build_plan(state.requests, now=now, max_window_days=args.max_window_days)

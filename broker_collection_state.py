@@ -225,62 +225,74 @@ def load_state(seed, expected_seed_sha256, *, state_root=STATE_ROOT, evidence_ro
 class _CollectionLock:
     path: Path
     identity: tuple
-    token: bytes
+    handle: object
 
 
 def _assert_lock(lock):
     if not isinstance(lock, _CollectionLock):
         _fail("COLLECTION_LOCK_REQUIRED")
+    import pywintypes
+    import win32file
+
     try:
-        if (_regular_identity(lock.path) != lock.identity
-                or _read_bound(lock.path, limit=128) != lock.token):
+        info = win32file.GetFileInformationByHandle(lock.handle)
+        file_index = (info[8] << 32) | info[9]
+        if (file_index != lock.identity[1] or info[5:8] != (0, 0, 1)
+                or _regular_identity(lock.path) != lock.identity):
             _fail("COLLECTION_LOCK_CHANGED")
-    except (OSError, ValueError):
+        if _service_path(lock.path):
+            verify_path(lock.path, directory=False)
+        else:
+            _acl(lock.path)
+    except (OSError, ValueError, pywintypes.error):
         _fail("COLLECTION_LOCK_CHANGED")
 
 
 @contextmanager
 def collection_lock(*, state_root=STATE_ROOT):
-    """Acquire one exclusive lock. Stale or replaced locks need explicit review."""
+    """Create an exclusive lock removed by Windows when its owner exits."""
+    if os.name != "nt":
+        _fail("COLLECTION_LOCK_WINDOWS_REQUIRED")
+    import pywintypes
+    import win32con
+    import win32file
+    import winerror
+
     try:
         root = _root(state_root, private=True)
         path = root / "collection.lock"
-        stream = path.open("xb")
-    except FileExistsError:
-        _fail("COLLECTION_LOCK_BUSY")
+        # Keep the original path so older workers see the same exclusion.
+        # CREATE_NEW never opens, replaces, or deletes a legacy lock.
+        handle = win32file.CreateFile(
+            str(path), win32con.GENERIC_READ | win32con.DELETE,
+            win32con.FILE_SHARE_READ, None, win32con.CREATE_NEW,
+            win32con.FILE_FLAG_DELETE_ON_CLOSE | win32file.FILE_FLAG_OPEN_REPARSE_POINT, None,
+        )
+    except pywintypes.error as error:
+        if error.winerror in {winerror.ERROR_FILE_EXISTS, winerror.ERROR_ALREADY_EXISTS}:
+            _fail("COLLECTION_LOCK_BUSY")
+        _fail("COLLECTION_LOCK_UNAVAILABLE")
     except (OSError, ValueError, TypeError):
         _fail("COLLECTION_LOCK_UNAVAILABLE")
-    created = os.fstat(stream.fileno())
-    token = (uuid.uuid4().hex + "\n").encode("ascii")
-    lock = None
     try:
-        with stream:
-            _verify_new_state_file(path)
-            stream.write(token)
-            stream.flush()
-            os.fsync(stream.fileno())
-        identity = _regular_identity(path)
-        if identity[:2] != (created.st_dev, created.st_ino):
-            _fail("COLLECTION_LOCK_CHANGED")
-        lock = _CollectionLock(path, identity, token)
+        _verify_new_state_file(path)
+        lock = _CollectionLock(path, _regular_identity(path), handle)
         _assert_lock(lock)
-        yield lock
-    finally:
         try:
-            if lock is not None:
-                _assert_lock(lock)
-            elif _regular_identity(path)[:2] != (created.st_dev, created.st_ino):
-                _fail("COLLECTION_LOCK_CHANGED")
-            path.unlink()
-        except (OSError, ValueError):
-            _fail("COLLECTION_LOCK_CHANGED")
+            yield lock
+        finally:
+            _assert_lock(lock)
+    finally:
+        handle.Close()
 
 
 def _verify_transition(requests, result, raw_files, folder_name):
     plan, plan_sha = result["plan"], _pin(result["plan_sha256"])
     planned = datetime.fromisoformat(plan["planned_at"])
+    followup = any(item["reason"] == "FOLLOWUP_NOT_SELECTED" for item in plan["blocked"])
+    selected = frozenset(digest(window["scope"]) for window in plan["windows"]) if followup else None
     if (digest(plan) != plan_sha or build_plan(requests, now=planned, max_windows=plan["max_windows"],
-                                              max_window_days=plan["max_window_days"]) != plan):
+                                              max_window_days=plan["max_window_days"], catchup_scopes=selected) != plan):
         _fail("COLLECTION_PLAN_CHANGED")
     outcomes = result["outcomes"]
     windows = plan["windows"]
@@ -308,6 +320,8 @@ def _verify_transition(requests, result, raw_files, folder_name):
                     or evidence["source_reply"]["window"] != window
                     or evidence["source_reply"]["status"] != (source_status or "FAILED")):
                 _fail("COLLECTION_WINDOW_BINDING")
+            from broker_collection_sources import verify_partition
+            verify_partition(evidence["source_reply"])
         elif status != "FAILED":
             _fail("COLLECTION_WINDOW_PIN")
         key = digest(window["scope"])

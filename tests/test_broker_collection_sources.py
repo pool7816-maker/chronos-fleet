@@ -5,7 +5,9 @@ import json
 import pytest
 
 from broker_collection_plan import HISTORY_DATE_BASIS
-from broker_collection_sources import BrokerCollectionSourcesError, fetch_window
+from broker_collection_sources import (
+    PARTITION_CONTRACT, BrokerCollectionSourcesError, fetch_partitioned, fetch_window, verify_partition,
+)
 
 
 START, END = "2026-10-08", "2026-11-07"
@@ -53,6 +55,37 @@ class _Feed:
         if isinstance(item, Exception):
             raise item
         return item
+
+
+def test_partition_retries_only_disjoint_dates_after_page_limit():
+    window = {**_window("toss.transactions"), "from_day": "2026-11-04"}
+    feed = _Feed(_toss(more=True, cursor="next"), _toss(), _toss([ROW]))
+    reply = fetch_partitioned(window, lambda part: fetch_window(part, call=feed, account_seq=ACCOUNT, max_pages=1))
+    assert reply["status"] == "COMPLETE" and reply["window"] == window
+    result = reply["result"]
+    assert result["contract"] == PARTITION_CONTRACT and result["summary"]["row_count"] == 1
+    assert [(part["from_day"], part["to_day"]) for part in result["segments"]] == [
+        ("2026-11-04", "2026-11-05"), ("2026-11-06", "2026-11-07"),
+    ]
+    assert [item["status"] for item in result["attempts"]] == ["PARTIAL", "COMPLETE", "COMPLETE"]
+    verify_partition(reply)
+    result["segments"][0]["to_day"] = "2026-11-04"
+    with pytest.raises(BrokerCollectionSourcesError, match="PARTITION_COVERAGE"):
+        verify_partition(reply)
+
+
+def test_partition_preserves_incomplete_day_and_does_not_retry_auth_or_schema_errors():
+    window = {**_window("toss.transactions"), "from_day": "2026-11-06"}
+    full_page = _toss(more=True, cursor="next")
+    feed = _Feed(full_page, _toss(), full_page)
+    reply = fetch_partitioned(window, lambda part: fetch_window(part, call=feed, account_seq=ACCOUNT, max_pages=1))
+    assert reply["status"] == "PARTIAL" and reply["reason_codes"] == ["TOSS_PAGE_LIMIT"]
+    assert len(reply["result"]["segments"]) == 1 and len(feed.calls) == 3
+    verify_partition(reply)
+
+    feed = _Feed(_toss(more=True, cursor=None))
+    reply = fetch_partitioned(window, lambda part: fetch_window(part, call=feed, account_seq=ACCOUNT, max_pages=1))
+    assert reply["status"] == "FAILED" and len(feed.calls) == 1
 
 
 @pytest.mark.parametrize("name,path,query", [

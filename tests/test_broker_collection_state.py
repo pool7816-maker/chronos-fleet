@@ -3,6 +3,9 @@ from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 import os
+from pathlib import Path
+import subprocess
+import sys
 
 import pytest
 
@@ -14,6 +17,7 @@ from research_observations import digest
 
 
 _NOW = datetime(2026, 1, 8, 4, tzinfo=timezone.utc)
+_WINDOWS_LOCK = pytest.mark.skipif(os.name != "nt", reason="Windows collection lock")
 
 
 def _sha(raw):
@@ -54,7 +58,7 @@ def _load(private):
 
 
 def _bundle(private, state, *, name="run1", status="COMPLETE", now=_NOW, alter=None,
-            misbind_window=False):
+            misbind_window=False, max_window_days=31, catchup_scopes=None):
     folder = private[1] / name
     folder.mkdir()
     count = 0
@@ -70,7 +74,8 @@ def _bundle(private, state, *, name="run1", status="COMPLETE", now=_NOW, alter=N
             "run_id": name, "recorded_at": now.isoformat(), "scope_window": bound, "source_reply": reply,
         })
 
-    result = execute_plan(state.requests, now=now, fetch=fetch, store=store)
+    result = execute_plan(state.requests, now=now, fetch=fetch, store=store,
+                          max_window_days=max_window_days, catchup_scopes=catchup_scopes)
     result.update(seed_sha256=state.seed_sha256, prior_pointer_sha256=state.pointer_sha256)
     if alter is not None:
         alter(result)
@@ -103,6 +108,28 @@ def test_initial_load_is_read_only_and_requires_exact_seed_pin(private):
         state_store.load_state(seed, "e" * 64, state_root=root, evidence_root=evidence)
 
 
+@_WINDOWS_LOCK
+def test_followup_round_commits_only_its_selected_scope_and_retains_previous_pointer(private):
+    root, evidence, seed, _ = private
+    data = json.loads(seed.read_bytes())
+    snapshot_scope = {**data["requests"][0]["scope"], "resource": "toss.cash"}
+    data["requests"].append({"scope": snapshot_scope, "checkpoint": None, "expected_checkpoint_sha256": None})
+    private = root, evidence, seed, _save(seed, data)
+    with state_store.collection_lock(state_root=root) as lock:
+        initial = _load(private)
+        _commit(private, initial, _bundle(private, initial, max_window_days=2), lock)
+        first = _load(private)
+        assert first.requests[0]["checkpoint"]["last_covered_day"] == "2026-01-05"
+        scopes = frozenset({digest(first.requests[0]["scope"])})
+        second = _bundle(private, first, name="run2", max_window_days=2, catchup_scopes=scopes)
+        _commit(private, first, second, lock)
+        latest = _load(private)
+        assert latest.requests[0]["checkpoint"]["last_covered_day"] == "2026-01-07"
+        assert latest.requests[1] == first.requests[1]
+        assert (evidence / "run2" / state_store.PREVIOUS_NAME).read_bytes() == first.pointer_raw
+
+
+@_WINDOWS_LOCK
 def test_lock_cas_advances_complete_window_and_preserves_partial_and_old_pointer(private):
     initial = _load(private)
     root = private[0]
@@ -125,6 +152,7 @@ def test_lock_cas_advances_complete_window_and_preserves_partial_and_old_pointer
     assert not (root / "collection.lock").exists()
 
 
+@_WINDOWS_LOCK
 def test_detects_tampered_latest_evidence_without_falling_back_to_seed(private):
     initial = _load(private)
     with state_store.collection_lock(state_root=private[0]) as lock:
@@ -135,6 +163,7 @@ def test_detects_tampered_latest_evidence_without_falling_back_to_seed(private):
         _load(private)
 
 
+@_WINDOWS_LOCK
 def test_verified_bytes_do_not_authorize_misbound_window(private):
     initial = _load(private)
     with state_store.collection_lock(state_root=private[0]) as lock:
@@ -144,6 +173,7 @@ def test_verified_bytes_do_not_authorize_misbound_window(private):
     assert _load(private) == initial
 
 
+@_WINDOWS_LOCK
 def test_forged_advance_with_valid_manifest_and_checkpoint_pin_is_rejected(private):
     initial = _load(private)
 
@@ -159,16 +189,57 @@ def test_forged_advance_with_valid_manifest_and_checkpoint_pin_is_rejected(priva
     assert _load(private) == initial
 
 
-def test_exclusive_lock_never_removes_another_lock(private):
+@_WINDOWS_LOCK
+def test_windows_lock_excludes_other_processes_and_recovers_after_forced_exit(private):
     root = private[0]
+    child = """
+import os
+from pathlib import Path
+import sys
+import broker_collection_state as state_store
+
+state_store._acl = lambda path: None
+state_store._secure_new = lambda path, **kwargs: None
+try:
+    with state_store.collection_lock(state_root=Path(sys.argv[1])):
+        os._exit(47)
+except state_store.CollectionStateError as error:
+    print(error)
+    sys.exit(1)
+"""
+    command = [sys.executable, "-B", "-X", "utf8", "-c", child, str(root)]
+    repo = Path(state_store.__file__).resolve().parent
+    with state_store.collection_lock(state_root=root) as lock:
+        contender = subprocess.run(command, cwd=repo, timeout=15, capture_output=True, text=True)
+        assert contender.returncode == 1
+        assert contender.stdout.strip() == "COLLECTION_LOCK_BUSY"
+        assert lock.path.is_file()
+        with pytest.raises(PermissionError):
+            lock.path.unlink()
+
+    stopped = subprocess.run(command, cwd=repo, timeout=15, capture_output=True, text=True)
+    assert stopped.returncode == 47
+    assert not lock.path.exists()
+    with state_store.collection_lock(state_root=root):
+        pass
+
+
+@_WINDOWS_LOCK
+def test_exclusive_lock_refuses_legacy_lock_and_rejects_linked_current_lock(private):
+    root = private[0]
+    legacy = root / "collection.lock"
+    legacy.write_bytes(b"legacy owner")
+    with pytest.raises(state_store.CollectionStateError, match="COLLECTION_LOCK_BUSY"):
+        with state_store.collection_lock(state_root=root):
+            pytest.fail("Legacy lock unexpectedly acquired")
+    assert legacy.read_bytes() == b"legacy owner"
+    legacy.unlink()
+
+    alias = root / "lock-alias"
     with pytest.raises(state_store.CollectionStateError, match="COLLECTION_LOCK_CHANGED"):
         with state_store.collection_lock(state_root=root) as lock:
-            with pytest.raises(state_store.CollectionStateError, match="COLLECTION_LOCK_BUSY"):
-                with state_store.collection_lock(state_root=root):
-                    pytest.fail("Nested collection lock unexpectedly acquired")
-            lock.path.unlink()
-            lock.path.write_bytes(b"other owner")
-    assert (root / "collection.lock").read_bytes() == b"other owner"
+            os.link(lock.path, alias)
+    assert not legacy.exists() and alias.exists()
 
 
 def test_linked_seed_refused_even_with_correct_hash(private):
@@ -178,6 +249,7 @@ def test_linked_seed_refused_even_with_correct_hash(private):
         _load(private)
 
 
+@_WINDOWS_LOCK
 def test_atomic_replace_failure_retains_previous_pointer_and_run_evidence(private, monkeypatch):
     initial = _load(private)
 

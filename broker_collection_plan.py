@@ -138,9 +138,8 @@ def _history_window(scope, prior_sha, start, last, latest, days):
             mode = "OVERLAP"
             first = last - timedelta(days=min(overlap, days) - 1)
         else:
-            # Make forward progress even when the uncovered range fills the budget.
-            if gap + overlap > days:
-                overlap = 0
+            # Reserve the budget for the uncovered dates before rereading recent dates.
+            overlap = min(overlap, max(0, days - gap))
             first = last + timedelta(days=1 - overlap)
     end = first + timedelta(days=min(days - 1, (latest - first).days))
     return {"scope": scope, "mode": mode, "date_basis": HISTORY_DATE_BASIS[scope["resource"]],
@@ -149,7 +148,7 @@ def _history_window(scope, prior_sha, start, last, latest, days):
 
 
 def build_plan(requests, *, now, max_windows=MAX_WINDOWS_PER_RUN,
-               max_window_days=MAX_WINDOW_DAYS):
+               max_window_days=MAX_WINDOW_DAYS, catchup_scopes=None):
     """Plan one window per resource scope, oldest uncovered date first.
 
     Each request contains a scope, checkpoint (or None) and independently
@@ -162,11 +161,15 @@ def build_plan(requests, *, now, max_windows=MAX_WINDOWS_PER_RUN,
     Dates are inclusive in the resource's date basis. The current KST date
     is still open. Snapshot requests have neither a range nor a checkpoint.
     Narrower limits support a later retry after a source page/byte ceiling.
+    A follow-up round may select only previously advancing history scopes.
     """
     _limit(max_windows, MAX_WINDOWS_PER_RUN)
     _limit(max_window_days, MAX_WINDOW_DAYS)
     if type(requests) not in (list, tuple) or len(requests) > MAX_SCOPES:
         raise BrokerCollectionPlanError("LIMIT")
+    if catchup_scopes is not None and (type(catchup_scopes) is not frozenset
+            or len(catchup_scopes) > MAX_SCOPES):
+        raise BrokerCollectionPlanError("FOLLOWUP_SCOPE")
     now = _kst(now)
     latest = now.date() - timedelta(days=1)
     candidates, blocked, seen = [], [], set()
@@ -200,8 +203,14 @@ def build_plan(requests, *, now, max_windows=MAX_WINDOWS_PER_RUN,
                 gap_start = start if last is None else last + timedelta(days=1)
                 candidates.append(((0, gap_start, key), window))
     windows = []
+    if catchup_scopes is not None:
+        eligible = {digest(window["scope"]) for _, window in candidates if window["mode"] == "CATCH_UP"}
+        if not catchup_scopes <= eligible:
+            raise BrokerCollectionPlanError("FOLLOWUP_SCOPE")
     for (_, _, key), window in sorted(candidates):
-        if len(windows) < max_windows:
+        if catchup_scopes is not None and digest(window["scope"]) not in catchup_scopes:
+            blocked.append((key, {"scope": window["scope"], "reason": "FOLLOWUP_NOT_SELECTED"}))
+        elif len(windows) < max_windows:
             windows.append(window)
         else:
             blocked.append((key, {"scope": window["scope"], "reason": "RUN_WINDOW_LIMIT"}))
@@ -277,7 +286,7 @@ def advance_checkpoint(checkpoint, *, expected_checkpoint_sha256, plan,
         key = _scope(item["scope"])[:2]
         if key in seen:
             raise BrokerCollectionPlanError("DUPLICATE_SCOPE")
-        if item["reason"] not in ("SEED_REQUIRED", "NO_CLOSED_DAY", "RUN_WINDOW_LIMIT"):
+        if item["reason"] not in ("SEED_REQUIRED", "NO_CLOSED_DAY", "RUN_WINDOW_LIMIT", "FOLLOWUP_NOT_SELECTED"):
             raise BrokerCollectionPlanError("PLAN_WINDOWS")
         seen.add(key)
     _pin(plan, expected_plan_sha256)

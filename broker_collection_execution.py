@@ -69,7 +69,7 @@ def _read_window(window, fetch, store):
 
 
 def execute_plan(requests, *, now, fetch, store, max_windows=MAX_WINDOWS_PER_RUN,
-                 max_window_days=MAX_WINDOW_DAYS):
+                 max_window_days=MAX_WINDOW_DAYS, catchup_scopes=None):
     """Execute one query per planned scope, in plan order.
 
     `fetch(window)` returns the exact window, COMPLETE/PARTIAL/FAILED status, and
@@ -84,7 +84,7 @@ def execute_plan(requests, *, now, fetch, store, max_windows=MAX_WINDOWS_PER_RUN
     if not callable(fetch) or not callable(store):
         raise BrokerCollectionPlanError("EXECUTION_CALLBACK")
     plan = build_plan(requests, now=now, max_windows=max_windows,
-                      max_window_days=max_window_days)
+                      max_window_days=max_window_days, catchup_scopes=catchup_scopes)
     plan_sha = digest(plan)
     next_requests = deepcopy(list(requests))
     indexed = {digest(request["scope"]): request for request in next_requests}

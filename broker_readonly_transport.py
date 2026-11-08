@@ -7,6 +7,7 @@ import time
 import uuid
 
 import requests
+from urllib3.exceptions import MaxRetryError, NewConnectionError
 
 BASES = {"meritz": "https://openapi.imeritz.com:9443", "toss": "https://openapi.tossinvest.com"}
 READ_PATHS = {
@@ -56,16 +57,18 @@ class ReadOnlySession:
     worker needs its own reviewed single token manager and credential recovery.
     """
     def __init__(self, provider, credential, *, sender=None, clock=time.monotonic, sleep=time.sleep,
-                 max_seconds=120.0, max_calls=20, max_total_bytes=4_000_000, mac=None):
+                 max_seconds=120.0, max_calls=20, max_total_bytes=4_000_000, mac=None, retry_connect=False):
         if provider not in BASES:
             raise BrokerReadError("BROKER_PROVIDER")
         if (not 0 < max_seconds <= 180 or type(max_calls) is not int or not 1 <= max_calls <= 50
-                or type(max_total_bytes) is not int or not MAX_BYTES <= max_total_bytes <= 16_000_000):
+                or type(max_total_bytes) is not int or not MAX_BYTES <= max_total_bytes <= 16_000_000
+                or type(retry_connect) is not bool):
             raise BrokerReadError("BROKER_BUDGET")
         self.provider = provider
         self._credential = _credential(credential)
         self._clock, self._deadline = clock, clock() + max_seconds
         self._sleep, self._next_request = sleep, 0.
+        self._retry_connect = retry_connect
         self._max_calls, self._calls = max_calls, 0
         self._max_total_bytes, self._total_bytes = max_total_bytes, 0
         self._token, self._token_until = None, 0.
@@ -90,7 +93,20 @@ class ReadOnlySession:
         self._token = None
         self._credential = {}
 
-    def _send(self, method, path, *, headers, params=None, data=None):
+    def _request(self, method, path, *, headers, params, data):
+        try:
+            return self._connect(method, path, headers=headers, params=params, data=data)
+        except requests.exceptions.ConnectionError as error:
+            reason = error.args[0] if error.args else None
+            before_send = (isinstance(error, requests.exceptions.ConnectTimeout)
+                           or isinstance(reason, MaxRetryError) and isinstance(reason.reason, NewConnectionError))
+            if (not self._retry_connect or not before_send or self._calls >= self._max_calls
+                    or self._clock() + 3. >= self._deadline):
+                raise
+            self._next_request = max(self._next_request, self._clock() + 3.)
+            return self._connect(method, path, headers=headers, params=params, data=data)
+
+    def _connect(self, method, path, *, headers, params, data):
         wait = self._next_request - self._clock()
         if wait > 0:
             if self._clock() + wait >= self._deadline:
@@ -102,11 +118,14 @@ class ReadOnlySession:
         self._calls += 1
         # Conservative one-shot pacing. ACCOUNT is the strictest Toss group.
         self._next_request = self._clock() + (1.05 if self.provider == "toss" and path == "/api/v1/accounts" else .3)
+        return self._sender(method, BASES[self.provider] + path, headers=headers,
+            params=params, data=data, timeout=(min(3., remaining), min(5., remaining)),
+            allow_redirects=False, verify=True, stream=True)
+
+    def _send(self, method, path, *, headers, params=None, data=None):
         response = None
         try:
-            response = self._sender(method, BASES[self.provider] + path, headers=headers,
-                params=params, data=data, timeout=(min(3., remaining), min(5., remaining)),
-                allow_redirects=False, verify=True, stream=True)
+            response = self._request(method, path, headers=headers, params=params, data=data)
             status = response.status_code
             if 300 <= status < 400:
                 raise BrokerReadError("BROKER_REDIRECT_REFUSED")

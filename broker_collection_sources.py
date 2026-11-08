@@ -4,7 +4,7 @@ Returned result evidence is private. Status describes the requested endpoint
 and pages only, so the caller separately verifies account and checkpoint pins.
 """
 from copy import deepcopy
-from datetime import datetime
+from datetime import datetime, timedelta
 import re
 import time
 
@@ -23,6 +23,9 @@ from broker_toss_readonly import (
 
 
 MAX_PAGES = 20
+PARTITION_CONTRACT = "chronos.broker_collection_partition.v1"
+_MAX_PARTITION_ATTEMPTS = 13
+_SPLIT_REASONS = {"PAGE_LIMIT", "TOSS_PAGE_LIMIT", "CONTINUATION_LENGTH_CONFLICT"}
 _TOSS_PAGE_SIZE = 100
 _MERITZ_SNAPSHOT_PATHS = dict(RESOURCE_PATHS)
 
@@ -208,3 +211,70 @@ def fetch_window(window, *, call, account_seq=None, max_pages=5):
     summary = result.get("summary", result)
     return {"window": deepcopy(window), "status": summary["status"], "result": result,
             "reason_codes": list(summary["reason_codes"])}
+
+
+def fetch_partitioned(window, fetch):
+    """Retry bounded, disjoint date slices only for known pagination ceilings."""
+    _, start, end = _window(window)
+    first = fetch(window)
+    if (start is None or start == end or first["status"] == "COMPLETE"
+            or not first["reason_codes"] or not set(first["reason_codes"]) <= _SPLIT_REASONS):
+        return first
+
+    segments, attempts = [], []
+
+    def collect(lo, hi, reply=None):
+        if len(attempts) >= _MAX_PARTITION_ATTEMPTS:
+            return ["PARTITION_ATTEMPT_LIMIT"]
+        subwindow = {**window, "from_day": lo.isoformat(), "to_day": hi.isoformat()}
+        reply = fetch(subwindow) if reply is None else reply
+        if reply["window"] != subwindow:
+            raise BrokerCollectionSourcesError("PARTITION_WINDOW_MISMATCH")
+        reasons = reply["reason_codes"]
+        attempts.append({"from_day": subwindow["from_day"], "to_day": subwindow["to_day"],
+                         "status": reply["status"], "reason_codes": reasons})
+        if reply["status"] == "COMPLETE":
+            segments.append({"from_day": subwindow["from_day"], "to_day": subwindow["to_day"],
+                             "result": reply["result"]})
+            return []
+        if lo == hi or not reasons or not set(reasons) <= _SPLIT_REASONS:
+            return reasons or ["PARTITION_SOURCE_INCOMPLETE"]
+        midpoint = lo + (hi - lo) // 2
+        return collect(lo, midpoint) or collect(midpoint + timedelta(days=1), hi)
+
+    reasons = collect(start, end, first)
+    status = "COMPLETE" if not reasons else "PARTIAL" if segments else "FAILED"
+    result = {"contract": PARTITION_CONTRACT, "segments": segments, "attempts": attempts,
+              "summary": {"status": status, "reason_codes": reasons, "row_count": sum(
+                  segment["result"].get("summary", segment["result"])["row_count"] for segment in segments)}}
+    return {"window": window, "status": status, "result": result, "reason_codes": reasons}
+
+
+def verify_partition(reply):
+    """Independently verify that the saved segments certify their claimed window."""
+    result = reply["result"]
+    if not isinstance(result, dict) or result.get("contract") != PARTITION_CONTRACT:
+        return
+    _, start, end = _window(reply["window"])
+    segments, attempts, summary = result["segments"], result["attempts"], result["summary"]
+    if (start is None or not 2 <= len(attempts) <= _MAX_PARTITION_ATTEMPTS
+            or type(segments) is not list or len(segments) > len(attempts)
+            or summary["status"] != reply["status"]):
+        raise BrokerCollectionSourcesError("PARTITION_COVERAGE")
+    accepted = [(attempt["from_day"], attempt["to_day"]) for attempt in attempts
+                if attempt["status"] == "COMPLETE"]
+    if accepted != [(segment["from_day"], segment["to_day"]) for segment in segments]:
+        raise BrokerCollectionSourcesError("PARTITION_COVERAGE")
+    cursor, count = start, 0
+    for segment in segments:
+        lo, hi = _day(segment["from_day"]), _day(segment["to_day"])
+        data = segment["result"].get("summary", segment["result"])
+        rows = data["row_count"]
+        if (lo != cursor or not lo <= hi <= end or data["status"] != "COMPLETE"
+                or type(rows) is not int or rows < 0):
+            raise BrokerCollectionSourcesError("PARTITION_COVERAGE")
+        cursor, count = hi + timedelta(days=1), count + rows
+    expected = "COMPLETE" if cursor > end else "PARTIAL" if segments else "FAILED"
+    if (summary["status"] != expected or summary["row_count"] != count
+            or bool(summary["reason_codes"]) != (expected != "COMPLETE")):
+        raise BrokerCollectionSourcesError("PARTITION_COVERAGE")

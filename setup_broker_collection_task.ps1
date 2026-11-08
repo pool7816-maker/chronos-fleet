@@ -3,6 +3,8 @@ param(
     [string]$ExpectedInstalledHead,
     [string]$ExpectedSeedSha256,
     [string]$ExpectedPlanSha256,
+    [string]$ExpectedExistingDefinitionSha256,
+    [switch]$AddBootTrigger,
     [switch]$Apply
 )
 
@@ -66,7 +68,13 @@ function Test-BrokerRegistration($Task, $Plan) {
     $definition = $Task.Definition
     $principal = $definition.Principal
     $settings = $definition.Settings
-    if ($definition.Actions.Count -ne 1 -or $definition.Triggers.Count -ne 1) { return $false }
+    $triggerCount = if ($Plan.bootDelay) { 2 } else { 1 }
+    if ($definition.Actions.Count -ne 1 -or $definition.Triggers.Count -ne $triggerCount) { return $false }
+    if ($Plan.bootDelay) {
+        $boot = $definition.Triggers.Item(2)
+        if ($boot.Type -ne 8 -or -not $boot.Enabled -or $boot.Delay -cne $Plan.bootDelay -or
+                $boot.StartBoundary -or $boot.EndBoundary -or $boot.Repetition.Interval) { return $false }
+    }
     $action = $definition.Actions.Item(1)
     $trigger = $definition.Triggers.Item(1)
     $actualStart = [DateTimeOffset]::Parse($trigger.StartBoundary, [Globalization.CultureInfo]::InvariantCulture)
@@ -87,6 +95,30 @@ function Test-BrokerRegistration($Task, $Plan) {
     )
 }
 
+function Get-BrokerTaskSnapshot($Task) {
+    $xml = [string]$Task.Xml
+    # OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION
+    $security = [string]$Task.GetSecurityDescriptor(7)
+    if (-not $xml -or -not $security) { throw 'BROKER_TASK_EXISTING_DEFINITION_UNAVAILABLE' }
+    return @{
+        xml = $xml
+        definitionSha256 = Get-BrokerHash ([Text.Encoding]::UTF8.GetBytes($xml))
+        security = $security
+        securitySha256 = Get-BrokerHash ([Text.Encoding]::UTF8.GetBytes($security))
+    }
+}
+
+function Get-BrokerDefinitionWithoutBoot($Definition) {
+    # Compare definitions after COM has expanded the scheduler's omitted defaults.
+    [xml]$xml = $Definition.XmlText
+    $namespace = [Xml.XmlNamespaceManager]::new($xml.NameTable)
+    $namespace.AddNamespace('task', 'http://schemas.microsoft.com/windows/2004/02/mit/task')
+    foreach ($node in $xml.SelectNodes('/task:Task/task:Triggers/task:BootTrigger', $namespace)) {
+        $null = $node.ParentNode.RemoveChild($node)
+    }
+    return $xml.DocumentElement.OuterXml
+}
+
 if ($Apply -and ($ExpectedInstalledHead -cnotmatch '^[0-9a-f]{40}$' -or
         $ExpectedSeedSha256 -cnotmatch '^[0-9a-f]{64}$' -or $ExpectedPlanSha256 -cnotmatch '^[0-9a-f]{64}$')) {
     throw 'BROKER_TASK_REVIEWED_PLAN_REQUIRED'
@@ -96,6 +128,14 @@ if (($ExpectedInstalledHead -or $ExpectedSeedSha256) -and
     throw 'BROKER_TASK_INSTALLATION_PINS_REQUIRED'
 }
 if ($ExpectedPlanSha256 -and -not $Apply) { throw 'BROKER_TASK_APPLY_REQUIRED' }
+if ($AddBootTrigger -and (-not $ExpectedInstalledHead -or -not $ExpectedSeedSha256)) {
+    throw 'BROKER_TASK_BOOT_INSTALLATION_PINS_REQUIRED'
+}
+if (($AddBootTrigger -and $Apply -and -not $ExpectedExistingDefinitionSha256) -or
+        ($ExpectedExistingDefinitionSha256 -and (-not $AddBootTrigger -or
+            $ExpectedExistingDefinitionSha256 -cnotmatch '^[0-9a-f]{64}$'))) {
+    throw 'BROKER_TASK_EXISTING_DEFINITION_PIN_REQUIRED'
+}
 if ($Apply -and [IO.Path]::GetFullPath($PSScriptRoot) -ine $repoRoot) {
     throw 'BROKER_TASK_INSTALLED_SCRIPT_REQUIRED'
 }
@@ -161,6 +201,40 @@ $plan = [ordered]@{
     pythonSha256 = $pythonSha
     expectedSeedSha256 = $ExpectedSeedSha256
 }
+if ($AddBootTrigger) {
+    $scheduler = New-Object -ComObject 'Schedule.Service'
+    $scheduler.Connect()
+    $folder = $scheduler.GetFolder('\')
+    $existing = $folder.GetTask($taskName)
+    $before = Get-BrokerTaskSnapshot $existing
+    if ($ExpectedExistingDefinitionSha256 -and
+            $before.definitionSha256 -cne $ExpectedExistingDefinitionSha256) {
+        throw 'BROKER_TASK_EXISTING_DEFINITION_CHANGED'
+    }
+    $daily = $existing.Definition.Triggers.Item(1)
+    if ($daily.StartBoundary -cnotmatch '^\d{4}-\d{2}-\d{2}T10:20:00\+09:00$') {
+        throw 'BROKER_TASK_EXISTING_DAILY_BOUNDARY'
+    }
+    $plan.startBoundary = $daily.StartBoundary
+    if (-not (Test-BrokerRegistration $existing $plan)) {
+        throw 'BROKER_TASK_EXISTING_DEFINITION_NOT_DAILY'
+    }
+    $definition = $scheduler.NewTask(0)
+    $definition.XmlText = $before.xml
+    $unchangedDefinition = Get-BrokerDefinitionWithoutBoot $definition
+    $plan.contract = 'chronos.broker_collection_task_plan.v2'
+    $plan.registrationMode = 'AddBootTrigger'
+    $plan.bootDelay = 'PT3M'
+    $boot = $definition.Triggers.Create(8)
+    $boot.Delay = $plan.bootDelay
+    $boot.Enabled = $true
+    $plan.existingDefinitionSha256 = $before.definitionSha256
+    $plan.existingSecuritySha256 = $before.securitySha256
+    $plan.proposedDefinitionSha256 = Get-BrokerHash ([Text.Encoding]::UTF8.GetBytes($definition.XmlText))
+    if ((Get-BrokerDefinitionWithoutBoot $definition) -cne $unchangedDefinition) {
+        throw 'BROKER_TASK_BOOT_DELTA_MISMATCH'
+    }
+}
 $planJson = $plan | ConvertTo-Json -Depth 4 -Compress
 $planSha = $null
 if ($ExpectedInstalledHead) { $planSha = Get-BrokerHash ([Text.Encoding]::UTF8.GetBytes($planJson)) }
@@ -179,6 +253,77 @@ try {
     }
 }
 finally { $identity.Dispose() }
+
+if ($AddBootTrigger) {
+    $ready = $folder.GetTask($taskName)
+    $readySnapshot = Get-BrokerTaskSnapshot $ready
+    if ($readySnapshot.definitionSha256 -cne $before.definitionSha256 -or
+            $readySnapshot.securitySha256 -cne $before.securitySha256) {
+        throw 'BROKER_TASK_EXISTING_DEFINITION_CHANGED'
+    }
+    # Leave any in-flight run or imminent natural trigger alone.
+    if ($ready.State -ne 3 -or $ready.GetInstances(0).Count -ne 0 -or
+            $ready.NextRunTime -le (Get-Date).AddMinutes(5) -or
+            (Test-Path -LiteralPath (Join-Path (Split-Path -Parent $seedPath) 'collection.lock'))) {
+        throw 'BROKER_TASK_EXISTING_NOT_QUIET'
+    }
+    # TASK_UPDATE | TASK_DONT_ADD_PRINCIPAL_ACE | TASK_IGNORE_REGISTRATION_TRIGGERS.
+    # An absent task cannot be created by this mode. Pass its exact security descriptor.
+    $updateFlags = 4 -bor 16 -bor 32
+    try {
+        $registered = $folder.RegisterTaskDefinition($taskName, $definition, $updateFlags, $userSid, $null, 5, $before.security)
+        $updated = Get-BrokerTaskSnapshot $registered
+    }
+    catch {
+        $observed = Get-BrokerTaskSnapshot ($folder.GetTask($taskName))
+        if ($observed.definitionSha256 -ceq $before.definitionSha256 -and
+                $observed.securitySha256 -ceq $before.securitySha256) {
+            throw 'BROKER_TASK_BOOT_UPDATE_REJECTED'
+        }
+        throw 'BROKER_TASK_BOOT_UPDATE_REVIEW_REQUIRED'
+    }
+    try {
+        $actual = $folder.GetTask($taskName)
+        $actualSnapshot = Get-BrokerTaskSnapshot $actual
+        if ($actualSnapshot.definitionSha256 -cne $updated.definitionSha256 -or
+                $actualSnapshot.securitySha256 -cne $before.securitySha256 -or
+                -not (Test-BrokerRegistration $actual $plan) -or
+                (Get-BrokerDefinitionWithoutBoot $actual.Definition) -cne $unchangedDefinition) {
+            throw 'BROKER_TASK_BOOT_READBACK_MISMATCH'
+        }
+    }
+    catch {
+        $current = $folder.GetTask($taskName)
+        $currentSnapshot = Get-BrokerTaskSnapshot $current
+        if ($current.State -ne 3 -or $current.GetInstances(0).Count -ne 0 -or
+                $currentSnapshot.definitionSha256 -cne $updated.definitionSha256 -or
+                $currentSnapshot.securitySha256 -cne $updated.securitySha256) {
+            throw 'BROKER_TASK_BOOT_ROLLBACK_REVIEW_REQUIRED'
+        }
+        try {
+            $null = $folder.RegisterTask($taskName, $before.xml, $updateFlags, $userSid, $null, 5, $before.security)
+            $restored = Get-BrokerTaskSnapshot ($folder.GetTask($taskName))
+        }
+        catch { throw 'BROKER_TASK_BOOT_ROLLBACK_REVIEW_REQUIRED' }
+        if ($restored.definitionSha256 -cne $before.definitionSha256 -or
+                $restored.securitySha256 -cne $before.securitySha256) {
+            throw 'BROKER_TASK_BOOT_ROLLBACK_READBACK_FAILED'
+        }
+        throw 'BROKER_TASK_BOOT_READBACK_FAILED_RESTORED'
+    }
+    [ordered]@{
+        status = 'BOOT_TRIGGER_ADDED'
+        taskName = $taskName
+        start = $false
+        planSha256 = $planSha
+        previousDefinitionSha256 = $before.definitionSha256
+        definitionSha256 = $actualSnapshot.definitionSha256
+        securitySha256 = $actualSnapshot.securitySha256
+        nextRunTime = $actual.NextRunTime
+        runtimeVerified = $false
+    } | ConvertTo-Json -Compress
+    return
+}
 
 $scheduler = New-Object -ComObject 'Schedule.Service'
 $scheduler.Connect()
