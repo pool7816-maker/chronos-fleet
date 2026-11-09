@@ -68,11 +68,37 @@ def _detail_rows(resource, rows):
              "취소 관측": "있음" if row["cancellation"] else "—"} for row in rows]
 
 
-def render_broker_collection_panel(*, load_review, key_prefix="broker_collection"):
+def _render_monitor(st, load_monitor, key_prefix):
+    key = key_prefix + "_monitor_cached"
+    if st.button("증권사 운영 감시 확인", key=key_prefix + "_monitor_load"):
+        try:
+            st.session_state[key] = load_monitor()
+        except (OSError, ValueError, TypeError, KeyError):
+            st.session_state[key] = {"state": "INVALID", "issues": []}
+    status = st.session_state.get(key)
+    if status is None:
+        return
+    if status["state"] == "OBSERVED_OK":
+        st.caption("증권사 수집·대조본 감시에서 확인할 문제가 없습니다.")
+    elif status["state"] == "ATTENTION":
+        for issue in status["issues"]:
+            st.warning(issue["label"])
+    else:
+        st.info("현재 증권사 감시 기록을 확인할 수 없습니다.")
+    if status.get("observed_at"):
+        from datetime import datetime
+        from broker_collection_plan import KST
+        observed = datetime.fromisoformat(status["observed_at"]).astimezone(KST)
+        st.caption(f"감시 확인 {observed:%Y-%m-%d %H:%M:%S} KST")
+
+
+def render_broker_collection_panel(*, load_review, load_monitor=None, key_prefix="broker_collection"):
     import streamlit as st
 
     with st.expander("증권사 정기 수집 자료", expanded=False):
         st.caption("버튼을 누르면 로컬에 보관된 최근 수집 자료를 읽습니다. 5년 대조표와 금융 원장은 별도로 관리됩니다.")
+        if load_monitor is not None:
+            _render_monitor(st, load_monitor, key_prefix)
         key = key_prefix + "_cached"
         if st.button("최신 수집 자료 확인", key=key_prefix + "_load"):
             st.session_state.pop(key, None)

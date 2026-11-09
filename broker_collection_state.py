@@ -10,7 +10,7 @@ import re
 import stat
 import uuid
 
-from broker_collection_plan import COMPLETION, advance_checkpoint, build_plan
+from broker_collection_plan import COMPLETION, MAX_WINDOWS_PER_RUN, advance_checkpoint, build_plan
 from broker_review_store import OUTPUT_ROOT, _acl, _no_links, _parse, _read, _secure_new
 from broker_service_storage import EVIDENCE_ROOT as SERVICE_EVIDENCE_ROOT, STATE_ROOT, read_private, verify_path
 from research_observations import digest
@@ -128,7 +128,8 @@ def _load_seed(seed, seed_sha256, root):
     return _pin(seed_data["credential_envelope_sha256"]), _requests(seed_data["requests"])
 
 
-def _bundle(folder, evidence_root, manifest_sha256, seed_sha256):
+def _bundle(folder, evidence_root, manifest_sha256, seed_sha256, *, metadata_only=False):
+    """Verify a full bundle, or only its manifest-bound receipts for monitoring."""
     folder = Path(folder)
     root = _root(evidence_root, private=False)
     if folder.parent != root or not _FOLDER_NAME.fullmatch(folder.name):
@@ -159,8 +160,11 @@ def _bundle(folder, evidence_root, manifest_sha256, seed_sha256):
         total += entry["bytes"]
         if total > _MAX_TOTAL:
             _fail("COLLECTION_BUNDLE_SIZE")
+        pin = _pin(entry["sha256"])
+        if metadata_only and name not in (RESULT_NAME, PREVIOUS_NAME):
+            continue
         raw = _read_bound(folder / name, limit=entry["bytes"], inherited=True)
-        if len(raw) != entry["bytes"] or _hash(raw) != _pin(entry["sha256"]):
+        if len(raw) != entry["bytes"] or _hash(raw) != pin:
             _fail("COLLECTION_FILE_PIN")
         if name in (RESULT_NAME, PREVIOUS_NAME) or re.fullmatch(r"window_[0-9]{2}\.json", name):
             raw_by_name[name] = raw
@@ -180,6 +184,14 @@ def _bundle(folder, evidence_root, manifest_sha256, seed_sha256):
         _fail("COLLECTION_PREVIOUS_POINTER")
     else:
         _parse_pointer(previous, seed_sha256)
+    if metadata_only:
+        outcomes = result.get("outcomes")
+        if not isinstance(outcomes, list) or not 1 <= len(outcomes) <= MAX_WINDOWS_PER_RUN:
+            _fail("COLLECTION_OUTCOMES_INVALID")
+        for index, outcome in enumerate(outcomes, 1):
+            evidence = outcome.get("evidence_sha256") if isinstance(outcome, dict) else None
+            if evidence is not None and _pin(evidence) != files.get(f"window_{index:02d}.json", {}).get("sha256"):
+                _fail("COLLECTION_WINDOW_PIN")
     return result, previous, raw_by_name
 
 

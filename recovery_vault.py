@@ -4,6 +4,7 @@ Only ciphertext and a minimal envelope can be delivered. Private keys are never
 accepted by seal/upload and must be kept outside the selected kit/cloud folder.
 """
 import argparse
+from dataclasses import dataclass
 from datetime import datetime, timezone
 import json
 import hashlib
@@ -22,6 +23,19 @@ from server_backup import sha256, _new_json
 CONTRACT = 'chronos.encrypted_recovery.v1'
 MAX_BYTES = 64 * 1024**3
 INDEX = '__chronos_vault_inventory__.json'
+
+
+@dataclass(frozen=True)
+class VaultFormat:
+    contract: str
+    verify: object
+    max_bytes: int
+    max_members: int
+    archive_overhead: int
+    protect_restored: object = None
+
+
+PRIVATE_KIT = VaultFormat(CONTRACT, kit.verify, MAX_BYTES, kit.MAX_FILES + 302, 1024**3)
 
 
 def load_tool(path):
@@ -65,27 +79,27 @@ def _recipient(path):
     return path, sha256(path)
 
 
-def review(directory, recipient_file, tool, *, expected_manifest_sha256):
+def review(directory, recipient_file, tool, *, expected_manifest_sha256, vault_format=PRIVATE_KIT):
     directory = kit.absolute(directory)
-    proof = kit.verify(directory, expected_manifest_sha256=expected_manifest_sha256)
+    proof = vault_format.verify(directory, expected_manifest_sha256=expected_manifest_sha256)
     recipient, recipient_sha = _recipient(recipient_file)
     if recipient.is_relative_to(directory):
         raise ValueError('Public recipient must be separate from the immutable kit')
     inventory = kit.inventory(directory)
     size = sum(item.get('size', 0) for item in inventory.values())
-    if size > MAX_BYTES:
+    if size > vault_format.max_bytes or len(inventory) > vault_format.max_members:
         raise ValueError('Reviewed private kit size limit')
-    body = {'contract': CONTRACT, 'kit_manifest_sha256': proof['manifest_sha256'],
+    body = {'contract': vault_format.contract, 'kit_manifest_sha256': proof['manifest_sha256'],
             'kit_inventory_sha256': kit.digest(inventory), 'recipient_sha256': recipient_sha,
             'age_sha256': tool['age_sha256'], 'bytes': size, 'retention': 'KEEP_ALL'}
     return body, inventory, kit.digest(body)
 
 
 def seal(directory, recipient_file, tool, target, *, expected_manifest_sha256,
-         expected_plan_sha256, acl_check=kit._default_acl, runner=_run):
+         expected_plan_sha256, acl_check=kit._default_acl, runner=_run, vault_format=PRIVATE_KIT):
     directory = kit.absolute(directory)
     body, inventory, plan_sha = review(directory, recipient_file, tool,
-                                     expected_manifest_sha256=expected_manifest_sha256)
+                                     expected_manifest_sha256=expected_manifest_sha256, vault_format=vault_format)
     if plan_sha != expected_plan_sha256:
         raise ValueError('Reviewed encryption plan differs')
     target = kit._new_target(target, [directory, kit.absolute(recipient_file)], acl_check)
@@ -126,7 +140,7 @@ def seal(directory, recipient_file, tool, target, *, expected_manifest_sha256,
             'encrypted': True, 'retention': 'KEEP_ALL', 'activated': False}
 
 
-def inspect_envelope(path, expected_sha256):
+def inspect_envelope(path, expected_sha256, *, vault_format=PRIVATE_KIT):
     path = kit.absolute(path)
     if sha256(path) != expected_sha256:
         raise ValueError('Independent encrypted envelope SHA required')
@@ -134,13 +148,15 @@ def inspect_envelope(path, expected_sha256):
     fields = {'contract', 'kit_manifest_sha256', 'kit_inventory_sha256', 'recipient_sha256', 'age_sha256',
               'bytes', 'retention', 'created_at', 'plan_sha256', 'cipher_file', 'cipher_sha256', 'cipher_bytes',
               'activated', 'full_restore_certified'}
-    if (not isinstance(value, dict) or set(value) != fields or value['contract'] != CONTRACT
+    if (not isinstance(value, dict) or set(value) != fields or value['contract'] != vault_format.contract
             or value['activated'] is not False or value['full_restore_certified'] is not False
             or value['retention'] != 'KEEP_ALL'
             or not re.fullmatch(r'chronos_private_[0-9a-f]{32}\.zip\.age', value['cipher_file'])
             or any(not isinstance(value[key], str) or not re.fullmatch('[0-9a-f]{64}', value[key]) for key in
                    ('kit_manifest_sha256', 'kit_inventory_sha256', 'recipient_sha256', 'age_sha256', 'plan_sha256', 'cipher_sha256'))
-            or any(type(value[key]) is not int or not 0 < value[key] <= MAX_BYTES+1024**3 for key in ('bytes', 'cipher_bytes'))):
+            or type(value['bytes']) is not int or not 0 < value['bytes'] <= vault_format.max_bytes
+            or type(value['cipher_bytes']) is not int
+            or not 0 < value['cipher_bytes'] <= vault_format.max_bytes + vault_format.archive_overhead):
         raise ValueError('Invalid encrypted envelope')
     cipher = kit.absolute(path.parent/value['cipher_file'])
     if (cipher.stat().st_nlink != 1 or cipher.stat().st_size != value['cipher_bytes']
@@ -160,9 +176,14 @@ def _safe_name(name):
     return path.as_posix()
 
 
+def _protect_restored(target, inventory, protect):
+    for name in sorted(inventory, key=lambda name: (len(PurePosixPath(name).parts), name)):
+        protect(target/name, directory=inventory[name]['kind'] == 'directory')
+
+
 def restore(envelope_path, identity_file, tool, target, *, expected_envelope_sha256,
-            acl_check=kit._default_acl, identity_check=kit.absolute, runner=_run):
-    envelope, cipher = inspect_envelope(envelope_path, expected_envelope_sha256)
+            acl_check=kit._default_acl, identity_check=kit.absolute, runner=_run, vault_format=PRIVATE_KIT):
+    envelope, cipher = inspect_envelope(envelope_path, expected_envelope_sha256, vault_format=vault_format)
     identity = identity_check(identity_file)
     identity = kit.absolute(identity)
     if not identity.is_file() or identity.stat().st_nlink not in (0, 1):
@@ -173,12 +194,13 @@ def restore(envelope_path, identity_file, tool, target, *, expected_envelope_sha
     with tempfile.TemporaryFile(dir=target) as temporary, cipher.open('rb') as source:
         runner(tool, ['--decrypt', '--identity', str(identity)], source=source, destination=temporary)
         # age must authenticate the entire stream BEFORE any archive member is extracted.
-        if temporary.tell() > MAX_BYTES+1024**3:
+        if temporary.tell() > vault_format.max_bytes + vault_format.archive_overhead:
             raise ValueError('Decrypted archive exceeds size limit')
         temporary.seek(0)
         with zipfile.ZipFile(temporary) as archive:
             infos = archive.infolist()
-            if len(infos) > kit.MAX_FILES+302 or sum(i.file_size for i in infos) > MAX_BYTES+64*1024**2:
+            if (len(infos) > vault_format.max_members
+                    or sum(i.file_size for i in infos) > vault_format.max_bytes + min(vault_format.archive_overhead, 64*1024**2)):
                 raise ValueError('Decrypted archive size/count limit')
             names = [_safe_name(i.filename) for i in infos]
             if len(set(n.casefold() for n in names)) != len(names) or names.count(INDEX) != 1:
@@ -210,9 +232,11 @@ def restore(envelope_path, identity_file, tool, target, *, expected_envelope_sha
                 else: raise ValueError('Unsupported inventory entry')
     if sha256(cipher) != envelope['cipher_sha256']:
         raise ValueError('Ciphertext changed during restore')
-    proof = kit.verify(target, expected_manifest_sha256=envelope['kit_manifest_sha256'])
+    proof = vault_format.verify(target, expected_manifest_sha256=envelope['kit_manifest_sha256'])
     if kit.inventory(target) != inventory:
         raise ValueError('Decrypted kit differs from selected inventory')
+    if vault_format.protect_restored is not None:
+        _protect_restored(target, inventory, vault_format.protect_restored)
     _new_json(target.parent/(target.name+'.vault-proof.json'),
               {**proof, 'envelope_sha256': expected_envelope_sha256, 'decrypted_verified': True})
     return {**proof, 'decrypted_verified': True}

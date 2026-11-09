@@ -89,7 +89,21 @@ def inspect_environment(root):
     return value if value.get('contract') == 'chronos.server_environment.v1' else None
 
 
-def observe(root=ROOT, *, api_probe=probe_api, environment_probe=inspect_environment, now=None):
+def _broker_observation(task, now, probe=None):
+    from broker_monitor import LABELS, observe_broker
+
+    try:
+        codes = (probe or observe_broker)(task=task, now=now)
+        if (not isinstance(codes, dict) or any(code not in LABELS or level not in ('warning', 'critical')
+                                               for code, level in codes.items())):
+            raise ValueError('Invalid broker monitor diagnostics')
+    except (OSError, ValueError, TypeError, KeyError):
+        codes = {'BROKER_COLLECTION_UNVERIFIED': 'warning'}
+    return {'issues': [{'code': code, 'severity': level, 'label': LABELS[code]}
+                       for code, level in sorted(codes.items())]}
+
+
+def observe(root=ROOT, *, api_probe=probe_api, environment_probe=inspect_environment, now=None, broker_probe=None):
     import server_runtime
     root = Path(root)
     config = server_runtime.load(root/'chronos.server.local.json')
@@ -140,9 +154,13 @@ def observe(root=ROOT, *, api_probe=probe_api, environment_probe=inspect_environ
             add('TASK_FAILED', 'critical')  # 267011 is "has not yet run"; it is not success certification.
         if installed and any(task.get('state') != 'Disabled' for task in environment.get('legacy', [])):
             add('LEGACY_CONFLICT', 'critical')
-    return {'contract': CONTRACT, 'observed_at': (now or _now()).isoformat(), 'issues': issues, 'startup_mode': mode,
+    stamp = now or _now()
+    result = {'contract': CONTRACT, 'observed_at': stamp.isoformat(), 'issues': issues, 'startup_mode': mode,
             'database_content_verified': False, 'vpn_network_verified': False, 'unattended_certified': False,
             'rpo_certified': False, 'notifications_sent': False}
+    if environment is not None and isinstance(environment.get('broker_task'), dict):
+        result['broker'] = _broker_observation(environment['broker_task'], stamp, broker_probe)
+    return result
 
 
 def advance(previous, observation):
@@ -230,6 +248,33 @@ def read_status(root=None, *, now=None):
         return {'state': 'UNAVAILABLE', 'message': '정기 감시가 아직 연결되지 않았습니다.'}
     except (OSError, ValueError, TypeError, KeyError):
         return {'state': 'INVALID', 'message': '감시 기록의 형식·권한 확인이 필요합니다.'}
+
+
+def read_broker_status(root=None, *, now=None):
+    """Read broker diagnostics without mixing them into general notifications or ACK health."""
+    from broker_monitor import LABELS
+
+    try:
+        value = _read(Path(root or ROOT)/'logs/server_monitor/state.json')
+        validate_state(value)
+        observed = datetime.fromisoformat(value['observed_at'])
+        age = ((now or _now())-observed).total_seconds()
+        if not 0 <= age <= MAX_AGE_SECONDS:
+            return {'state': 'STALE', 'issues': []}
+        broker = value.get('broker')
+        if broker is None:
+            return {'state': 'UNAVAILABLE', 'issues': []}
+        issues = broker['issues']
+        if (type(issues) is not list or len(issues) > len(LABELS)
+                or any(info != {'code': info['code'], 'label': LABELS[info['code']], 'severity': info['severity']}
+                       or info['severity'] not in ('warning', 'critical') for info in issues)):
+            raise ValueError('Invalid broker monitor state')
+        return {'state': 'ATTENTION' if issues else 'OBSERVED_OK', 'issues': issues,
+                'observed_at': observed.isoformat()}
+    except FileNotFoundError:
+        return {'state': 'UNAVAILABLE', 'issues': []}
+    except (OSError, ValueError, TypeError, KeyError):
+        return {'state': 'INVALID', 'issues': []}
 
 
 def main(argv=None):

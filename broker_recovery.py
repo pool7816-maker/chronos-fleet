@@ -1,0 +1,71 @@
+"""Plan, seal and restore a protected broker evidence capsule locally."""
+import json
+from pathlib import Path
+
+import broker_recovery_bundle as bundle
+import broker_recovery_inventory as inventory
+from broker_review_store import _secure_new
+from probe_broker_readonly import _Parser
+import recovery_vault as vault
+
+
+BROKER_VAULT = vault.VaultFormat("chronos.encrypted_broker_recovery.v1", bundle.verify,
+                                inventory.MAX_TOTAL_BYTES + bundle._MAX_MANIFEST,
+                                25_000, 64 * 1024**2, protect_restored=_secure_new)
+
+
+def main(argv=None):
+    parser = _Parser(description=__doc__)
+    parser.add_argument("operation", choices=("inventory", "seal", "restore"))
+    parser.add_argument("--expected-seed-sha256")
+    parser.add_argument("--expected-config-sha256")
+    parser.add_argument("--expected-inventory-sha256")
+    parser.add_argument("--expected-manifest-sha256")
+    parser.add_argument("--expected-plan-sha256")
+    parser.add_argument("--expected-envelope-sha256")
+    parser.add_argument("--kit", type=Path)
+    parser.add_argument("--tool", type=Path)
+    parser.add_argument("--recipient", type=Path)
+    parser.add_argument("--identity", type=Path)
+    parser.add_argument("--envelope", type=Path)
+    parser.add_argument("--target", type=Path)
+    parser.add_argument("--apply", action="store_true")
+    try:
+        args = parser.parse_args(argv)
+        if args.apply and args.target is None:
+            raise ValueError("NEW target required")
+        if args.operation == "inventory":
+            selected = inventory.capture_inventory(expected_seed_sha256=args.expected_seed_sha256,
+                                                   expected_config_sha256=args.expected_config_sha256)
+            result = bundle.plan(selected)
+            if args.apply:
+                result = bundle.pack(selected, args.target, expected_inventory_sha256=args.expected_inventory_sha256)
+        elif args.operation == "seal":
+            tool = vault.load_tool(args.tool)
+            if args.apply:
+                result = vault.seal(args.kit, args.recipient, tool, args.target,
+                                   expected_manifest_sha256=args.expected_manifest_sha256,
+                                   expected_plan_sha256=args.expected_plan_sha256, vault_format=BROKER_VAULT)
+            else:
+                plan, _, pin = vault.review(args.kit, args.recipient, tool,
+                                             expected_manifest_sha256=args.expected_manifest_sha256,
+                                             vault_format=BROKER_VAULT)
+                result = {"plan_sha256": pin, **plan}
+        else:
+            if args.apply:
+                tool = vault.load_tool(args.tool)
+                result = vault.restore(args.envelope, args.identity, tool, args.target,
+                                      expected_envelope_sha256=args.expected_envelope_sha256,
+                                      vault_format=BROKER_VAULT)
+            else:
+                vault.inspect_envelope(args.envelope, args.expected_envelope_sha256, vault_format=BROKER_VAULT)
+                result = {"envelope_verified": True, "decrypted_verified": False}
+    except (OSError, ValueError, TypeError, KeyError, OverflowError):
+        print(json.dumps({"status": "FAILED", "reason_code": "BROKER_RECOVERY_NOT_VERIFIED"}))
+        return 1
+    print(json.dumps(result, sort_keys=True))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

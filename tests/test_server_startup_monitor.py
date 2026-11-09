@@ -86,6 +86,18 @@ def test_monitor_never_opens_database_even_for_readiness(installation, monkeypat
     assert 'STORAGE_UNAVAILABLE' in observation(installation)['issues']
 
 
+def test_broker_issues_are_visible_without_opening_general_alert_or_gate(installation):
+    root, config = installation
+    env = {**environment(), 'broker_task': {'present': True, 'bound': True}}
+    observed = monitor.observe(root, api_probe=lambda _: health(root, config), environment_probe=lambda _: env,
+                               now=NOW, broker_probe=lambda **_: {'BROKER_REVIEW_STALE': 'warning'})
+    value = monitor.persist(observed, root)
+    assert value['issues'] == {} and value['events'] == [] and value['status'] == 'OBSERVED_OK'
+    status = monitor.read_broker_status(root, now=NOW)
+    assert status['state'] == 'ATTENTION' and [row['code'] for row in status['issues']] == ['BROKER_REVIEW_STALE']
+    assert monitor.read_broker_status(root, now=NOW+timedelta(minutes=4))['state'] == 'STALE'
+
+
 def test_missing_storage_and_wrong_authority_do_not_repeat_preflight(installation,monkeypatch):
     root,config=installation
     monkeypatch.setattr(runtime,'ROOT',root)

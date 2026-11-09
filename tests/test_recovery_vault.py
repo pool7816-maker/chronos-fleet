@@ -40,6 +40,28 @@ def test_new_restore_checks_full_kit_and_minimal_envelope(sealed,tmp_path):
     assert sorted(p.name for p in target.iterdir())==sorted(['vault.json',json.loads(raw)['cipher_file']])
 
 
+def test_alternate_vault_requires_exact_format_and_reuses_authenticated_restore(sealed, tmp_path):
+    original, _, _, recipient, tool = sealed
+    manifest = sha256(original/'kit.json')
+    protected = []
+    format = vault.VaultFormat('chronos.test_isolated_recovery.v1', kit.verify, 10_000_000, 100, 65_536,
+                               protect_restored=lambda path, *, directory: protected.append((path, directory)))
+    _, _, plan = vault.review(original, recipient, tool, expected_manifest_sha256=manifest, vault_format=format)
+    target = tmp_path/'separate_format'
+    proof = vault.seal(original, recipient, tool, target, expected_manifest_sha256=manifest,
+                       expected_plan_sha256=plan, acl_check=lambda _:None, runner=fake_helper, vault_format=format)
+    envelope = target/'vault.json'
+    with pytest.raises(ValueError, match='Invalid encrypted envelope'):
+        vault.inspect_envelope(envelope, proof['envelope_sha256'])
+    identity = tmp_path/'identity.txt'
+    identity.write_text('fake only')
+    restored = vault.restore(envelope, identity, tool, tmp_path/'separate_restored',
+                             expected_envelope_sha256=proof['envelope_sha256'], acl_check=lambda _:None,
+                             runner=fake_helper, vault_format=format)
+    assert restored['decrypted_verified'] and kit.inventory(original) == kit.inventory(tmp_path/'separate_restored')
+    assert protected[0] == (tmp_path/'separate_restored', True) and len(protected) == len(kit.inventory(original))
+
+
 def test_corrupt_cipher_or_wrong_independent_hash_blocks_before_restore(sealed,tmp_path):
     _,target,proof,recipient,tool=sealed
     identity=tmp_path/'identity';identity.write_text('fake')

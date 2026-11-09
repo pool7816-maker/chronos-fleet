@@ -326,8 +326,9 @@ with tab_perf:
     from ui.broker_history_reconciliation_panel import render_broker_history_reconciliation_panel
     render_broker_history_reconciliation_panel(load_review=load_latest_history_review)
     from broker_collection_review import load_broker_collection_review
+    from server_monitor import read_broker_status
     from ui.broker_collection_panel import render_broker_collection_panel
-    render_broker_collection_panel(load_review=load_broker_collection_review)
+    render_broker_collection_panel(load_review=load_broker_collection_review, load_monitor=read_broker_status)
     show = []
     for row in daily_rows:
         show.append({
