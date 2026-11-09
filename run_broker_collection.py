@@ -263,6 +263,12 @@ def main(argv=None):
                 state = load_state(args.seed, args.expected_seed_sha256, evidence_root=evidence_root)
                 result = run_bounded(state, lock, now=now, max_window_days=args.max_window_days,
                                      evidence_root=evidence_root)
+                if args.service:
+                    from broker_rollforward_store import publish_rollforward
+                    try:
+                        result['rollforward'] = publish_rollforward(lock, seed_sha256=args.expected_seed_sha256)
+                    except (OSError, ValueError, KeyError, TypeError, OverflowError):
+                        result['rollforward'] = {'status': 'FAILED', 'reason_code': 'ROLLFORWARD_NOT_PUBLISHED'}
         else:
             state = load_state(args.seed, args.expected_seed_sha256, evidence_root=evidence_root)
             plan = build_plan(state.requests, now=now, max_window_days=args.max_window_days)
@@ -272,7 +278,8 @@ def main(argv=None):
         print(json.dumps({'status': 'FAILED', 'reason_code': 'BROKER_COLLECTION_NOT_COMMITTED'}))
         return 1
     print(json.dumps(result, sort_keys=True))
-    return 0 if result['status'] in ('COMPLETE', 'PLAN_ONLY', 'NO_READY_WINDOWS') else 1
+    return 0 if (result['status'] in ('COMPLETE', 'PLAN_ONLY', 'NO_READY_WINDOWS')
+                 and result.get('rollforward', {}).get('status') != 'FAILED') else 1
 
 
 if __name__ == '__main__':

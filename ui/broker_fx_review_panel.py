@@ -1,9 +1,9 @@
 """Explicit read-only display of verified, projected broker FX history."""
-from datetime import date
 import re
 
 from broker_fx_review import CONTRACT, DATE_BASES
 from ui.broker_review_panel import _display_number
+from ui.broker_rollforward_panel import iso_day as _iso_day, project_rollforward, render_rollforward
 
 
 _PROVIDERS = {"meritz": "메리츠", "toss": "토스"}
@@ -30,12 +30,6 @@ _ISSUE = {
     "SOURCE_FAILED": "조회 실패",
     "INVALID_SOURCE": "근거 검증 실패",
 }
-
-
-def _iso_day(value):
-    if not isinstance(value, str) or date.fromisoformat(value).isoformat() != value:
-        raise ValueError()
-    return value
 
 
 def _date_window(window):
@@ -115,6 +109,7 @@ def _project(result):
         "incomplete": status != "COMPLETE",
         "coverage_captions": captions,
         "coverage_ranges": ranges,
+        "rollforward": project_rollforward(result.get("rollforward"), baseline_end=end, only_fx=True),
         "rows": [_project_row(row, start, end) for row in result["rows"]],
     }
 
@@ -139,6 +134,7 @@ def render_broker_fx_review_panel(*, load_review, key_prefix="broker_fx_review")
             return
 
         st.write(review["scope"])
+        render_rollforward(st, review["rollforward"])
         st.caption("조회 완료는 요청한 날짜 구간의 페이지를 모두 확인했다는 뜻입니다.")
         for caption in review["coverage_captions"]:
             st.caption(caption)

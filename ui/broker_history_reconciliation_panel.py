@@ -3,8 +3,9 @@ import re
 
 from broker_history_reconciliation import CONTRACT, KIND_LABELS, STATE_LABELS
 from record_taxonomy import TRADE_ACTIONS
-from ui.broker_fx_review_panel import _date_window, _iso_day, _project_coverage
+from ui.broker_fx_review_panel import _date_window, _project_coverage
 from ui.broker_review_panel import _display_number
+from ui.broker_rollforward_panel import iso_day, project_rollforward, render_rollforward, source_labels
 
 
 _PROVIDERS = {"meritz": "메리츠", "toss": "토스"}
@@ -28,9 +29,13 @@ def _project_row(row, *, ledger):
     if type(count) is not int or count < 0:
         raise ValueError()
     provider = "기존 장부" if ledger else _PROVIDERS.get(row["provider"], "증권사 미확인")
+    source, date_basis, source_day = ("—", "—", "—") if ledger else source_labels(row, row["provider"])
     return kind, state, {
         "자료": provider,
-        "날짜 후보": " · ".join(_iso_day(day) for day in dates) or "미확인",
+        "원천 구분": source,
+        "조회 날짜 기준": date_basis,
+        "조회 기준일": source_day,
+        "날짜 후보": " · ".join(iso_day(day) for day in dates) or "미확인",
         "거래 유형": KIND_LABELS[kind],
         "대조 상태": STATE_LABELS[state],
         "대응 후보": f"{count:,}" if state in ("POSSIBLE_MATCH", "AMBIGUOUS_MATCH") else "—",
@@ -67,6 +72,7 @@ def _project(review):
         ),
         "coverage_captions": captions,
         "coverage_ranges": ranges,
+        "rollforward": project_rollforward(review.get("rollforward"), baseline_end=end, only_fx=False),
         "source_count": len(source),
         "ledger_count": len(ledger),
         "rows": ([_project_row(row, ledger=False) for row in source]
@@ -94,6 +100,7 @@ def render_broker_history_reconciliation_panel(*, load_review, key_prefix="broke
             return
 
         st.write(review["scope"])
+        render_rollforward(st, review["rollforward"])
         for caption in review["coverage_captions"]:
             st.caption(caption)
         if review["incomplete"]:

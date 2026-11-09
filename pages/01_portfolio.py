@@ -320,7 +320,7 @@ with tab_perf:
     from broker_review_store import load_latest_trade_candidates
     from ui.broker_candidate_panel import render_broker_candidate_panel
     render_broker_candidate_panel(load_candidates=load_latest_trade_candidates)
-    from broker_fx_review_store import load_latest_fx_review, load_latest_history_review
+    from broker_rollforward_store import load_latest_fx_review, load_latest_history_review
     from ui.broker_fx_review_panel import render_broker_fx_review_panel
     render_broker_fx_review_panel(load_review=load_latest_fx_review)
     from ui.broker_history_reconciliation_panel import render_broker_history_reconciliation_panel

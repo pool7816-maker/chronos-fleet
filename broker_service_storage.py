@@ -121,8 +121,9 @@ def verify_path(value, *, directory=None):
                 _fail("BROKER_SERVICE_STORAGE_SCOPE")
             if item == path and directory is not None and directory != is_directory:
                 _fail("BROKER_SERVICE_STORAGE_SCOPE")
+            configuration = item.parent == STATE_ROOT and item.name in {"seed.json", "rollforward-config.json"}
             _validate_descriptor(**_descriptor(item), directory=is_directory,
-                                 root=item == root, seed=item == STATE_ROOT / "seed.json")
+                                 root=item == root, seed=configuration)
         return path
     except ServiceStorageError:
         raise

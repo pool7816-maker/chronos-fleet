@@ -1,23 +1,15 @@
 """Explicit-click view of recently committed broker collection evidence."""
-from broker_collection_plan import HISTORY_DATE_BASIS
+from broker_collection_plan import HISTORY_DATE_BASIS, SNAPSHOT_RESOURCES
 from broker_collection_review import DETAIL_LIMIT
 from broker_history_reconciliation import KIND_LABELS
 from broker_review import LABELS
 from record_taxonomy import TRADE_ACTIONS
 from ui.broker_review_panel import _display_number
+from ui.broker_rollforward_panel import RESOURCE_LABELS
 
 
-_RESOURCES = {
-    "meritz.transactions": "메리츠 거래",
-    "meritz.overseas_orders": "메리츠 해외 주문",
-    "meritz.fx": "메리츠 환전",
-    "meritz.holdings": "메리츠 해외 보유",
-    "meritz.cash": "메리츠 외화 잔고",
-    "toss.transactions": "토스 정산 거래",
-    "toss.fx": "토스 환전 통화별 관측",
-    "toss.holdings": "토스 보유",
-    "toss.cash": "토스 주문 가능 금액",
-}
+_RESOURCES = {code: label for code, label in RESOURCE_LABELS.items()
+              if code in HISTORY_DATE_BASIS or code in SNAPSHOT_RESOURCES}
 _FX_DIRECTIONS = {
     "FOREIGN_BUY": "외화 매수", "FOREIGN_SELL": "외화 매도",
     "EXCHANGE_IN": "환전 입금", "EXCHANGE_OUT": "환전 출금", "CANCELLATION": "취소",
