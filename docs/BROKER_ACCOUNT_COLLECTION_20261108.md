@@ -64,6 +64,32 @@ run_broker_collection.py --seed <보호 seed.json> --expected-seed-sha256 <SHA25
 - Streamlit의 기존 거래·환전 버튼은 게시한 자료를 명시 읽기한다. 거래 버튼은 읽기 전용 원장
   스냅샷으로 가능한 일치만 다시 계산한다. 금융 기록이나 브로커 API 호출은 화면과 분리한다.
 
+## 최근 7일보다 오래된 날짜 재확인
+
+관리자 로컬에서 `broker_historical_recheck.py`로 대조본에 완전한 자료가 있는 원천 하나와 과거
+마감일 최대 7일을 지정한다. 날짜는 양 끝을 포함하며 메리츠 거래·주문·환전 및 토스 거래·환전의
+각 날짜 기준을 그대로 사용한다. 예시는 메리츠 해외 주문일 기준이다.
+
+```text
+venv\Scripts\python.exe -B -X utf8 broker_historical_recheck.py plan meritz.overseas_orders 2026-11-01 2026-11-02
+venv\Scripts\python.exe -B -X utf8 broker_historical_recheck.py capture meritz.overseas_orders 2026-11-01 2026-11-02 --expected-plan-sha256 <PLAN_SHA> --folder <새 보호 폴더 이름>
+venv\Scripts\python.exe -B -X utf8 broker_historical_recheck.py compare meritz.overseas_orders 2026-11-01 2026-11-02 --expected-plan-sha256 <PLAN_SHA> --folder <같은 폴더 이름> --expected-evidence-sha256 <EVIDENCE_SHA>
+```
+
+- `plan`과 `compare`는 로컬 자료만 읽는다. `capture`는 검토한 계획 SHA로 해당 원천의
+  조회만 한 번 실행하고 보호된 개인 폴더에 응답과 확인서를 보관한다. 정기 수집과 겹치지 않는
+  시간에 실행한다. 현재 대조본이 바뀌면 이전 계획과 증거는 보존하고 해당 비교를 보류한다.
+  이 개인 증거 폴더는 정기 수집 이력과 정기 복구 목록에서 분리한다.
+- 정규화된 날짜별 목록을 비교한다. 행 순서와 소수점 표기 차이는 제외하고, 값이 같은 정상 체결도
+  개수를 보존한다. 완전 응답에서 새로 0건이 된 날은 별도 검토 대상으로 표시한다. 일부 응답이나
+  실패의 새 건수는 미확인으로 표시한다. 공급자의 조회 보존기간 때문에 0건이 될 수도 있다.
+- 메리츠 해외 주문 응답의 정정·취소 표시 건수를 별도로 보여 준다. 이 건수는 이번 조회에서 관측한
+  값이다. 동일 주문의 새 정정인지 판정하려면 원문 근거가 필요하다. 토스의 같은 날 거래 시각 변화 등
+  정규화에 포함되지 않는 항목은 원문에서 별도로 확인한다.
+- 기본 출력은 날짜별 건수와 근거 해시다. 로컬에서 `compare --details`를 선택하면 검토할 수량·금액
+  행을 방향별 하루 최대 25개까지 보여 준다. 공급자 계좌·주문 식별자는 표시하지 않는다.
+  검토 결과는 후보이며 금융 원장·시작점·정기 수집의 완료일과 발행본은 기존 경로를 사용한다.
+
 ## 증권사 감시와 별도 암호화 복구
 
 기존 운영 감시 회차에서 증권사 예약의 실행 조건, 마지막 저장 확인서, 원천별 실패·공백과

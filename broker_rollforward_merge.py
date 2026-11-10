@@ -116,16 +116,17 @@ def _amount(value):
     _fail("ROLLFORWARD_ROW_AMOUNT")
 
 
+def _row_key(row):
+    comparison = {key: _amount(value) if key in _AMOUNTS else value
+                  for key, value in row.items() if key != "evidence_ref"}
+    if "day_candidates" in comparison:
+        first, *others = comparison["day_candidates"]
+        comparison["day_candidates"] = [first, *sorted(set(others) - {first})]
+    return digest(comparison)
+
+
 def _row_multiset(rows):
-    counts = Counter()
-    for row in rows:
-        comparison = {key: _amount(value) if key in _AMOUNTS else value
-                      for key, value in row.items() if key != "evidence_ref"}
-        if "day_candidates" in comparison:
-            first, *others = comparison["day_candidates"]
-            comparison["day_candidates"] = [first, *sorted(set(others) - {first})]
-        counts[digest(comparison)] += 1
-    return counts
+    return Counter(_row_key(row) for row in rows)
 
 
 def _rows_by_day(resource, rows, start, end):

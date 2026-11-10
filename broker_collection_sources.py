@@ -23,6 +23,8 @@ from broker_toss_readonly import (
 
 
 MAX_PAGES = 20
+HISTORICAL_RECHECK_MODE = "HISTORICAL_RECHECK"
+MAX_HISTORICAL_RECHECK_DAYS = 7
 PARTITION_CONTRACT = "chronos.broker_collection_partition.v1"
 _MAX_PARTITION_ATTEMPTS = 13
 _SPLIT_REASONS = {"PAGE_LIMIT", "TOSS_PAGE_LIMIT", "CONTINUATION_LENGTH_CONFLICT"}
@@ -34,21 +36,27 @@ class BrokerCollectionSourcesError(ValueError):
     """Fixed validation errors without account or provider response data."""
 
 
-def _window(window):
+def _window(window, *, allow_historical=False):
     try:
         _fields(window, "scope", "mode", "date_basis", "from_day", "to_day",
                 "previous_checkpoint_sha256")
         resource, _, _ = _scope(window["scope"])
         if resource in SNAPSHOT_RESOURCES:
-            if window["mode"] != "SNAPSHOT" or any(window[key] is not None for key in
+            if allow_historical or window["mode"] != "SNAPSHOT" or any(window[key] is not None for key in
                     ("date_basis", "from_day", "to_day", "previous_checkpoint_sha256")):
                 raise BrokerCollectionPlanError("WINDOW")
             return resource, None, None
         start, end = _day(window["from_day"]), _day(window["to_day"])
-        _sha(window["previous_checkpoint_sha256"])
-        if (window["mode"] not in ("CATCH_UP", "OVERLAP")
-                or window["date_basis"] != HISTORY_DATE_BASIS[resource]
-                or not 0 <= (end - start).days < MAX_WINDOW_DAYS):
+        if allow_historical:
+            if window["mode"] != HISTORICAL_RECHECK_MODE or window["previous_checkpoint_sha256"] is not None:
+                raise BrokerCollectionPlanError("WINDOW")
+            limit = MAX_HISTORICAL_RECHECK_DAYS
+        else:
+            _sha(window["previous_checkpoint_sha256"])
+            if window["mode"] not in ("CATCH_UP", "OVERLAP"):
+                raise BrokerCollectionPlanError("WINDOW")
+            limit = MAX_WINDOW_DAYS
+        if window["date_basis"] != HISTORY_DATE_BASIS[resource] or not 0 <= (end - start).days < limit:
             raise BrokerCollectionPlanError("WINDOW")
         return resource, start, end
     except BrokerCollectionPlanError:
@@ -185,13 +193,13 @@ def _toss_snapshot(name, call, account):
     return _toss_evidence(session, account, status, rows, reasons, snapshot_kind=kind)
 
 
-def fetch_window(window, *, call, account_seq=None, max_pages=5):
+def fetch_window(window, *, call, account_seq=None, max_pages=5, allow_historical=False):
     """Run one validated plan window through a private read callback.
 
     The page bound applies per paginated endpoint. Toss buying power reads
     two separate currencies, one request each.
     """
-    resource, start, end = _window(window)
+    resource, start, end = _window(window, allow_historical=allow_historical)
     if not callable(call) or type(max_pages) is not int or not 1 <= max_pages <= MAX_PAGES:
         raise BrokerCollectionSourcesError("INVALID_LIMIT")
     provider, name = resource.split(".")
@@ -213,9 +221,9 @@ def fetch_window(window, *, call, account_seq=None, max_pages=5):
             "reason_codes": list(summary["reason_codes"])}
 
 
-def fetch_partitioned(window, fetch):
+def fetch_partitioned(window, fetch, *, allow_historical=False):
     """Retry bounded, disjoint date slices only for known pagination ceilings."""
-    _, start, end = _window(window)
+    _, start, end = _window(window, allow_historical=allow_historical)
     first = fetch(window)
     if (start is None or start == end or first["status"] == "COMPLETE"
             or not first["reason_codes"] or not set(first["reason_codes"]) <= _SPLIT_REASONS):
@@ -250,12 +258,15 @@ def fetch_partitioned(window, fetch):
     return {"window": window, "status": status, "result": result, "reason_codes": reasons}
 
 
-def verify_partition(reply):
+def verify_partition(reply, *, allow_historical=False):
     """Independently verify that the saved segments certify their claimed window."""
     result = reply["result"]
     if not isinstance(result, dict) or result.get("contract") != PARTITION_CONTRACT:
+        window = reply.get("window")
+        if allow_historical or isinstance(window, dict) and window.get("mode") == HISTORICAL_RECHECK_MODE:
+            _window(window, allow_historical=allow_historical)
         return
-    _, start, end = _window(reply["window"])
+    _, start, end = _window(reply["window"], allow_historical=allow_historical)
     segments, attempts, summary = result["segments"], result["attempts"], result["summary"]
     if (start is None or not 2 <= len(attempts) <= _MAX_PARTITION_ATTEMPTS
             or type(segments) is not list or len(segments) > len(attempts)
