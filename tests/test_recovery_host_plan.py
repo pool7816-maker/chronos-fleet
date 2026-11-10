@@ -11,8 +11,16 @@ def reviewed_now():
     return datetime.now(timezone.utc).isoformat()
 
 
-@pytest.fixture
-def selected(temp_db,tmp_path):
+@pytest.fixture(params=[14, 15])
+def selected(temp_db,tmp_path,request):
+    if request.param==14:
+        with temp_db.conn() as con:
+            for trigger in ("broker_dividend_trade_no_update", "broker_dividend_trade_no_delete",
+                            "broker_dividend_trade_no_replace"):
+                con.execute(f"DROP TRIGGER {trigger}")
+            con.execute("DROP TABLE broker_dividend_event")
+            con.execute("DROP TABLE broker_dividend_day")
+            con.execute("DELETE FROM schema_migrations WHERE version=15")
     manifest=create_backup(temp_db.path,tmp_path/"immutable-backup")
     profile=dict(schema_version=3,database_role="PRODUCTION",host_role="PRIMARY",write_policy="API_ONLY",
         writer_host=socket.gethostname(),db_path=str(temp_db.path),advisor_root=str(tmp_path/"advisor"),research_root=r"G:\내 드라이브\시장 상황 분석")
@@ -21,12 +29,15 @@ def selected(temp_db,tmp_path):
     return manifest,sha256(manifest),profile,target
 
 
-def test_v14_plan_preserves_every_migration_and_proposes_only_frozen_readonly_host(selected,temp_db):
+def test_plan_preserves_every_migration_and_proposes_only_frozen_readonly_host(selected,temp_db):
     manifest,sha,profile,target=selected
     original=deepcopy(profile); source_before=sha256(temp_db.path)
     result=planner.build(manifest,sha,profile,target,reviewed_at=reviewed_now())
     p=result["payload"]
-    assert p["schema_version"]==14 and [r[0] for r in p["migration_registry"]]==list(range(1,15))
+    with temp_db.conn() as con:
+        version=con.execute("SELECT MAX(version) FROM schema_migrations").fetchone()[0]
+    assert p["schema_version"]==version and [r[0] for r in p["migration_registry"]]==list(range(1,version+1))
+    assert p["contract"]==f"chronos.v{version}_new_host_recovery_plan.v1"
     assert profile==original and sha256(temp_db.path)==source_before and not p["db_writes"]
     proposed=p["proposed_frozen_readonly_profile"]
     assert proposed["write_policy"]=="FROZEN" and proposed["host_role"]=="READ_ONLY" and proposed["writer_host"]==profile["writer_host"]

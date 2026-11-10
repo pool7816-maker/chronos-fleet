@@ -147,6 +147,23 @@
       ]
     },
     {
+      "code": "BROKER_TOSS_DIVIDEND_DAY_IMPORT",
+      "label": "토스 배당 묶음 기록",
+      "state": "IMPLEMENTED_V15",
+      "services": [
+        "broker_dividend_import:apply",
+        "broker_dividend_import:bind_receipt",
+        "database:save_dividend_in_transaction"
+      ],
+      "target": "NEW",
+      "required_body": [
+        "day",
+        "expected_review_sha256"
+      ],
+      "surface": "APP",
+      "derivative": "PORTFOLIO"
+    },
+    {
       "code": "DIVIDEND_RECORD",
       "label": "실제 배당 순입금",
       "state": "IMPLEMENTED_V13",

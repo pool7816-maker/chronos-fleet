@@ -9,7 +9,7 @@
 `PLATFORM_RELEASE_READINESS.md`를 따른다. API_ONLY에서 옛 쓰기 버튼을 사용하지 않는다.
 
 2026-10-21 · W02 전체 입력 계약과 W03 진행 범위다. 현금 첫 3개는 `PLATFORM_CASH_COMMANDS.md`, 추가 관리 6개는 `PLATFORM_PORTFOLIO_COMMANDS.md`, 자금·실행 메모 4개는 `PLATFORM_AMMO_COMMANDS.md`, 판단 연결·평가 2개는 `PLATFORM_DECISION_COMMANDS.md`, 수동 관측/개인 제약 2개는 `PLATFORM_OBSERVATION_COMMANDS.md`, 기간 결산/사용자 메모 2개는 `PLATFORM_PERIOD_COMMANDS.md`, 외부 원문 보관 1개는 `PLATFORM_EXTERNAL_ARCHIVE.md`를 따른다.
-기계 목록 `PLATFORM_INPUT_CONTRACTS.json`은 기존 v12 3개·신규 v13 20개·후속 일반 입력 0개와 실제 UI 호출을 구분한다.
+기계 목록 `PLATFORM_INPUT_CONTRACTS.json`은 기존 v12 3개·신규 v13 20개·선택 v15 배당 묶음과 실제 UI 호출을 구분한다.
 운영 schema/금융 기록 활성화는 변경하지 않는다. 아래 전체 대상 계약 중 미구현 부분은 계속 후속 설계다.
 기존 계산·회계·분류 정본을 재사용하며 전략/전술/ASK 의미·수치·승인·주문 권한은 바꾸지 않는다.
 

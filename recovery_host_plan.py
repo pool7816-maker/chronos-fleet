@@ -1,4 +1,4 @@
-"""Read-only v14 new-host recovery planning, separate from initial SSD transfer.
+"""Read-only new-host recovery planning, separate from initial SSD transfer.
 
 Checks an immutable backup using existing typed-table verification and schema
 validation. Target paths are remote-host descriptors, never opened on this PC.
@@ -55,13 +55,15 @@ def build(manifest_path, expected_manifest_sha256, source_profile, target, *, re
             or manifest["source_host"].casefold() != source["writer_host"].casefold()):
         raise ValueError("Backup source differs from the reviewed writer profile")
     with readonly(database) as con:
+        from broker_dividend_import_schema import VERSION as broker_schema_version
         from schema_migrations import inspect_schema
         schema=inspect_schema(con)
-        if not schema.compatible or schema.current_version != 14:
-            raise ValueError("Verified current v14 backup required; initial v11/v12 transfer plans remain separate")
+        version=schema.current_version
+        if not schema.compatible or version not in {14, broker_schema_version}:
+            raise ValueError("Verified v14 or broker dividend schema backup required")
         migrations=[list(row) for row in con.execute("SELECT version,name,checksum FROM schema_migrations ORDER BY version")]
-        if [row[0] for row in migrations] != list(range(1,15)):
-            raise ValueError("Complete v1-v14 migration registry required")
+        if [row[0] for row in migrations] != list(range(1,version+1)):
+            raise ValueError("Complete migration registry required")
         if con.execute("PRAGMA quick_check").fetchall() != [("ok",)]:
             raise ValueError("Recovery backup integrity failed")
     keys(target,("host","engine_root","db_path","advisor_root","research_root"))
@@ -82,10 +84,11 @@ def build(manifest_path, expected_manifest_sha256, source_profile, target, *, re
         "advisor_root":destination["advisor_root"],"research_root":destination["research_root"]})
     if sha256(manifest_path) != expected_manifest_sha256 or sha256(database) != manifest["database_sha256"]:
         raise ValueError("Selected recovery bundle changed during planning")
-    payload={"contract":CONTRACT,"reviewed_at":reviewed_at,"planning_host":socket.gethostname(),
-        "state":"VERIFIED_V14_BUNDLE_PHYSICAL_HANDOFF_PENDING","manifest_sha256":expected_manifest_sha256,
+    contract=CONTRACT if version==14 else f"chronos.v{version}_new_host_recovery_plan.v1"
+    payload={"contract":contract,"reviewed_at":reviewed_at,"planning_host":socket.gethostname(),
+        "state":f"VERIFIED_V{version}_BUNDLE_PHYSICAL_HANDOFF_PENDING","manifest_sha256":expected_manifest_sha256,
         "backup_db_sha256":manifest["database_sha256"],"backup_captured_at":manifest["captured_at"],
-        "schema_version":14,"migration_registry":migrations,"typed_inventory_sha256":digest(manifest["inventory"]),
+        "schema_version":version,"migration_registry":migrations,"typed_inventory_sha256":digest(manifest["inventory"]),
         "source_profile_sha256":digest(source),"source_writer_host":source["writer_host"],"source_write_policy":source["write_policy"],
         "target":destination,"proposed_frozen_readonly_profile":frozen,
         "requirements":[{"code":code,"label":label,"state":"UNVERIFIED"} for code,label in REQUIREMENTS.items()],
@@ -110,7 +113,8 @@ def main(argv=None):
     if not args.output.is_absolute() or args.output.resolve().is_relative_to(root):
         raise ValueError("NEW private output outside repository required")
     _new_json(args.output,result)
-    print(json.dumps({"plan_sha256":result["sha256"],"schema_version":14,"activated":False,"db_writes":False}))
+    print(json.dumps({"plan_sha256":result["sha256"],"schema_version":result["payload"]["schema_version"],
+                      "activated":False,"db_writes":False}))
     return 0
 
 

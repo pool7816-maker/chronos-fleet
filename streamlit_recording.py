@@ -10,6 +10,7 @@ import ipaddress
 import json
 import os
 from pathlib import Path
+import re
 import socket
 import time
 from urllib.parse import urlencode, urlsplit
@@ -109,9 +110,14 @@ class HTTPSAPI:
 
 DEFINITE_FAILURES = frozenset({"INVALID_COMMAND", "INVALID_RECORD", "STALE_TARGET", "TARGET_NOT_FOUND", "STALE_RECORD_STATE",
     "WRITES_DISABLED", "UNAUTHORIZED", "WRITE_ORIGIN_REQUIRED", "OPTIONAL_MIGRATION_REQUIRED", "INVALID_JSON",
-    "REQUEST_TOO_LARGE", "REQUEST_TIMEOUT", "BACKUP_NOT_READY"})
+    "REQUEST_TOO_LARGE", "REQUEST_TIMEOUT", "BACKUP_NOT_READY", "BROKER_IMPORT_NOT_ENABLED",
+    "BROKER_DAY_NOT_ENROLLED", "BROKER_DAY_UNVERIFIED", "BROKER_DAY_ALREADY_RECORDED"})
 STALE_FAILURES = frozenset({"STALE_TARGET", "TARGET_NOT_FOUND", "STALE_RECORD_STATE"})
 ERROR_MESSAGES = {
+    "BROKER_IMPORT_NOT_ENABLED": "토스 배당 원장 연결 설정이 아직 준비되지 않았습니다.",
+    "BROKER_DAY_NOT_ENROLLED": "검토 범위에 포함된 결제일을 선택하세요.",
+    "BROKER_DAY_UNVERIFIED": "배당 원천이 달라졌거나 확인되지 않았습니다. 미리보기부터 확인하세요.",
+    "BROKER_DAY_ALREADY_RECORDED": "이 결제일은 이미 반영했습니다. 기존 확인서를 조회하세요.",
     "UNAUTHORIZED": "본인 Tailscale 접속 인증을 확인하세요.",
     "WRITE_ORIGIN_REQUIRED": "본인 앱의 기록 연결 설정을 확인하세요.",
     "WRITES_DISABLED": "공통 기록 서버의 금융 저장이 비활성 상태입니다.",
@@ -268,6 +274,17 @@ class RecordingClient:
 
     def target(self, target):
         return {**self.transport("/api/v1/manage/target?" + urlencode(target)), "_client_binding": self.journal.binding}
+
+    def preview_broker_dividend_day(self, body, target, *, context=None):
+        from platform_broker_dividends import COMMAND
+
+        state = self.target(target) if context is None else context
+        draft = self.preview(COMMAND, body, target, context=state)
+        after = draft.get("after")
+        review_sha = after.get("review_sha256") if isinstance(after, dict) else None
+        if not isinstance(review_sha, str) or not re.fullmatch(r"[0-9a-f]{64}", review_sha):
+            raise RecordingError("PREVIEW_MISMATCH")
+        return self.preview(COMMAND, {**body, "expected_review_sha256": review_sha}, target, context=state)
 
     def preview_trade(self, body):
         if self.journal.pending() is not None:

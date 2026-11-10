@@ -39,7 +39,7 @@ from database import (
 from config import PORTFOLIO_TICKERS
 from write_authority import policy as write_policy
 from ui.streamlit_recording_panel import (render_api_dividend_panel, render_api_trade_editor, render_recording_recovery,
-    render_api_trade_panel, render_api_external_cash_panel)
+    render_api_trade_panel, render_api_external_cash_panel, render_api_broker_dividend_import_panel)
 from ui.recording_routes import render_common_recording_link
 from record_taxonomy import EXTERNAL_CASH_DIRECTIONS
 from analyzers.cash_accounting import build_live_cash_accounting_view
@@ -869,6 +869,7 @@ if is_tab1:
 
     with st.expander("💸 배당·분배금 입금 기록", expanded=False):
         if write_policy() != "LEGACY":
+            render_api_broker_dividend_import_panel(st)
             render_api_dividend_panel(st)
         else:
             st.caption(

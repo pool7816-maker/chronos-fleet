@@ -48,8 +48,13 @@ def test_v13_remains_usable_without_14_and_old_outcomes_remain_unknown(temp_db,m
     import analyzers.mutation_sync as sync
     monkeypatch.setattr(sync,'synchronize_portfolio_dependents',lambda *a,**k:{'status':'complete'})
     with database.db_session(write=True) as con:
+        for trigger in ("broker_dividend_trade_no_update", "broker_dividend_trade_no_delete",
+                        "broker_dividend_trade_no_replace"):
+            con.execute(f"DROP TRIGGER {trigger}")
+        con.execute("DROP TABLE broker_dividend_event")
+        con.execute("DROP TABLE broker_dividend_day")
         con.execute('DROP TABLE platform_record_effect')
-        con.execute('DELETE FROM schema_migrations WHERE version=14')
+        con.execute('DELETE FROM schema_migrations WHERE version>=14')
     receipt=core.record(OWNER,envelope(),writes_enabled=True)['receipt'];source=receipt['request_id']
     with pytest.raises(core.APIError) as error:commands.get_effect(OWNER,source)
     assert error.value.code=='OPTIONAL_MIGRATION_REQUIRED'

@@ -104,7 +104,12 @@ def _review_and_save(st, key, command, body, target, *, context=None, invalid=Fa
         try:
             import uuid
             client = _client(st)
-            preview = client.preview_trade(body) if operation else client.preview(command, body, target, context=context)
+            if operation:
+                preview = client.preview_trade(body)
+            elif command == "BROKER_TOSS_DIVIDEND_DAY_IMPORT":
+                preview = client.preview_broker_dividend_day(body, target, context=context)
+            else:
+                preview = client.preview(command, body, target, context=context)
             current = {"signature": signature, "preview": preview, "nonce": uuid.uuid4().hex}
             st.session_state[review_key] = current
         except (RecordingError, OSError, ValueError) as exc:
@@ -251,6 +256,21 @@ def render_api_dividend_panel(st):
     body["memo"] = st.text_input("메모 (선택)", key="api_dividend_memo")
     invalid = not ticker or net is None or net <= 0 or fx is None or (known and (gross is None or tax is None))
     _review_and_save(st, "api_dividend", "DIVIDEND_RECORD", body, {"kind": "NEW"}, invalid=invalid)
+
+
+def render_api_broker_dividend_import_panel(st):
+    from datetime import timedelta
+    from database import kst_today
+    from platform_broker_dividends import COMMAND, CONFIG
+
+    if not CONFIG.is_file():
+        return
+    st.markdown("**토스에서 받은 배당 묶음**")
+    st.caption("결제일을 선택하면 검토 범위의 USD 배당과 증권사 환율을 불러옵니다.")
+    day = st.date_input("토스 배당 결제일", value=None, max_value=kst_today() - timedelta(days=1),
+                        key="api_broker_dividend_day")
+    body = {"day": day.isoformat() if day else None}
+    _review_and_save(st, "api_broker_dividend", COMMAND, body, {"kind": "NEW"}, invalid=day is None)
 
 
 def render_api_trade_editor(st, trade_id, group_id):

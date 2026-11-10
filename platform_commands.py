@@ -125,6 +125,8 @@ def _apply(con, command, body):
     if command != "DIVIDEND_RECORD":
         raise ValueError("이 명령의 저장 처리는 아직 구현되지 않았습니다.")
     value = dividend_values(body)
+    from broker_dividend_import import guard_manual_dividend
+    guard_manual_dividend(con, day=value["date"], ticker=value["source_ticker"])
     facts = save_dividend_in_transaction(con, value["date"], value["source_ticker"],
                                          value["net_cash_usd"], value["fx_rate"], value["memo"])
     facts.update(gross_usd=value["gross_usd"], withholding_usd=value["withholding_usd"], source_ref=value["source_ref"])
@@ -197,7 +199,17 @@ def execute(principal, envelope, *, writes_enabled=False, new_record_guard=None)
             if core.record_state(con)["state_token"] != envelope["expected_state_token"]:
                 raise core.APIError("STALE_RECORD_STATE", "원장이 변경됐습니다. 최신 자료를 보고 다시 확인하세요.")
             scope, prices = "PORTFOLIO", None
-            if command in management.COMMANDS:
+            broker_day = None
+            if command == "BROKER_TOSS_DIVIDEND_DAY_IMPORT":
+                from broker_dividend_import import apply as apply_broker_day
+                from platform_broker_dividends import prepare as prepare_broker_day
+                broker_day = prepare_broker_day(con, envelope["body"])
+                broker_plan = broker_day["plan"]
+                facts = apply_broker_day(con, broker_plan, principal=principal, request_id=request_id)
+                before, after, day = None, facts, broker_plan["day"]
+                audit = {"object_type": command, "object_key": day, "before": before, "after": after,
+                         "reason": "REVIEWED_TOSS_DIVIDEND_DAY"}
+            elif command in management.COMMANDS:
                 target = envelope["target"]
                 current = management.snapshot(con, target)
                 expected = None if target_kind == "NEW" else core.digest(current)
@@ -232,6 +244,11 @@ def execute(principal, envelope, *, writes_enabled=False, new_record_guard=None)
             if scope != "PORTFOLIO":
                 pending_effect["scope"] = scope
             _effect(con, principal, request_id, pending_effect["status"], pending_effect)
+            if broker_day is not None:
+                from broker_dividend_import import bind_receipt
+                from platform_broker_dividends import require_current
+                bind_receipt(con, broker_day["plan"], facts, principal=principal, request_id=request_id)
+                require_current(broker_day)
             if not isinstance(new_record_guard(con), dict):
                 raise core.APIError("BACKUP_NOT_READY", "마지막 백업 확인 근거가 필요합니다.", 503)
     except (ValueError, TypeError, OverflowError) as exc:

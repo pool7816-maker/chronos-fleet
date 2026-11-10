@@ -417,6 +417,9 @@ def preview(value):
             expected = None if value["target"] == {"kind": "NEW"} else core.digest(current)
             if value["expected_target_sha256"] != expected:
                 raise core.APIError("STALE_TARGET", "선택한 대상이 변경됐습니다. 다시 조회·확인하세요.")
+            if value["command"] == "BROKER_TOSS_DIVIDEND_DAY_IMPORT":
+                from platform_broker_dividends import preview as broker_preview
+                return broker_preview(con, value)
             if value["command"] in {"EXTERNAL_CASH_RECORD", "AVAILABLE_CASH_CONFIRM"}:
                 if value["target"] != {"kind": "NEW"}:
                     raise ValueError("현금 입력 대상을 확인하세요.")
@@ -427,6 +430,8 @@ def preview(value):
                     raise ValueError("배당은 새 현금 사건으로 기록하세요.")
                 from platform_commands import dividend_values
                 dividend = dividend_values(value["body"])
+                from broker_dividend_import import guard_manual_dividend
+                guard_manual_dividend(con, day=dividend["date"], ticker=dividend["source_ticker"])
                 return {"request": value, "before": None, "after": dividend, "scope": "PORTFOLIO",
                         "notice": "실수령 배당을 CASH에 한 번 기록합니다. 미확인 세전 배당·원천세는 미확인으로 보존합니다."}
             plan = prepare(con, value["command"], value["target"], value["body"])

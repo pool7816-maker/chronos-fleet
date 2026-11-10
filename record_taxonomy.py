@@ -23,6 +23,7 @@ COMMAND_TYPES = {
     "EXTERNAL_CASH_RECORD": "입금·출금",
     "AVAILABLE_CASH_CONFIRM": "사용 가능 현금 확인",
     "DIVIDEND_RECORD": "배당·분배금 입금",
+    "BROKER_TOSS_DIVIDEND_DAY_IMPORT": "토스 배당 묶음",
     "TRADE_GROUP_REVISE": "거래 그룹 정정",
     "TRADE_GROUP_VOID": "거래 그룹 취소",
     "SATELLITE_METADATA_SET": "위성 자산 분류",

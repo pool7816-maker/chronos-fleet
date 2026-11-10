@@ -29,6 +29,10 @@ from annex_generation_schema import (SQL as _AGOP_SQL, apply as _apply_agop, val
 from api_receipt_schema import (SQL as _API_RECEIPT_SQL, apply as _apply_api_receipt, validate as _validate_api_receipt)
 from command_receipt_schema import (SQL as _COMMAND_SQL, apply as _apply_commands, validate as _validate_commands)
 from record_effect_schema import (SQL as _RECORD_EFFECT_SQL, apply as _apply_record_effects, validate as _validate_record_effects)
+from broker_dividend_import_schema import (
+    NAME as _BROKER_DIVIDEND_NAME, VERSION as _BROKER_DIVIDEND_VERSION, SQL as _BROKER_DIVIDEND_SQL,
+    apply as _apply_broker_dividend, validate as _validate_broker_dividend,
+)
 
 APP_SCHEMA_VERSION = "v2026.08.24-Phase68"
 
@@ -704,6 +708,8 @@ MIGRATIONS = (
               apply=_apply_commands, validate=_validate_commands, required_for_runtime=False),
     Migration(version=14, name="platform_record_effects", signature=_RECORD_EFFECT_SQL,
               apply=_apply_record_effects, validate=_validate_record_effects, required_for_runtime=False),
+    Migration(version=_BROKER_DIVIDEND_VERSION, name=_BROKER_DIVIDEND_NAME, signature=_BROKER_DIVIDEND_SQL,
+              apply=_apply_broker_dividend, validate=_validate_broker_dividend, required_for_runtime=False),
 )
 EXPECTED_SCHEMA_VERSION = MIGRATIONS[-1].version
 
