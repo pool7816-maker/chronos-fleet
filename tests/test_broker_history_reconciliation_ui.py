@@ -120,3 +120,24 @@ def test_source_coverage_gap_is_visible_even_when_projection_completed():
     at.run().button[0].click().run()
     assert not at.exception and at.warning
     assert "미확인 구간" in at.dataframe[0].value["조회 상태"].tolist()
+
+
+def test_dividend_comparison_is_opt_in_and_keeps_money_basis_and_private_fields_separate():
+    at = AppTest.from_function(app)
+    at.session_state["history_dto"] = {**history_review(), "dividend_review": [{
+        "provider": "meritz", "day": "2026-11-06", "ticker": "GDE",
+        "basis": "MERITZ_FOREIGN_AMOUNT", "currency": None, "broker_amount": "7.1250",
+        "ledger_amount": "7.125", "candidate_count": 1, "status": "MERITZ_AMOUNT_REVIEW",
+        "raw_id": "PRIVATE_DIVIDEND_ID", "memo": "PRIVATE_DIVIDEND_MEMO",
+    }]}
+    at.run().button[0].click().run()
+    assert not at.exception and len(at.dataframe) == 2
+    at.checkbox(key="broker_history_reconciliation_dividend_review").check().run()
+    assert not at.exception and at.session_state["history_calls"] == 1
+    dividends = at.dataframe[-1].value
+    assert dividends["자료"].tolist() == ["메리츠"]
+    assert dividends["일자 기준"].tolist() == ["거래일"]
+    assert dividends["통화"].tolist() == ["미확인"]
+    assert dividends["증권사 금액"].tolist() == dividends["기존 원장 USD 순입금"].tolist() == ["7.13"]
+    assert dividends["검토 상태"].tolist() == ["메리츠 금액 기준 확인 필요"]
+    assert "PRIVATE" not in json.dumps(at.session_state["broker_history_reconciliation_cached"])

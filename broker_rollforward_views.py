@@ -5,7 +5,7 @@ from datetime import date, datetime, timedelta
 import broker_fx_review_store as baseline
 from broker_collection_plan import HISTORY_DATE_BASIS, KST
 from broker_fx_review import CONTRACT as FX_CONTRACT
-from broker_history_reconciliation import MAX_ROWS, reconcile_history
+from broker_history_reconciliation import MAX_ROWS, reconcile_history, review_dividends
 
 
 def _span(first, last):
@@ -111,6 +111,7 @@ def _read_ledger(first, last):
     from platform_api_core import readonly_snapshot, record_state
 
     keys = ("id", "date", "ticker", "action", "quantity", "price")
+    dividend_keys = ("date", "ticker", "action", "quantity", "price", "memo")
     with readonly_snapshot() as scope:
         state = record_state(scope.connection)
         rows = scope.connection.execute(
@@ -119,7 +120,12 @@ def _read_ledger(first, last):
             (first, last, MAX_ROWS + 1)).fetchall()
         if len(rows) > MAX_ROWS:
             raise ValueError("ROLLFORWARD_LEDGER_LIMIT")
-    return [dict(zip(keys, row)) for row in rows], state
+        dividends = scope.connection.execute(
+            "SELECT date,ticker,action,quantity,price,memo FROM trades WHERE date BETWEEN ? AND ? "
+            "AND leg_type='DIVIDEND' ORDER BY id LIMIT ?", (first, last, MAX_ROWS + 1)).fetchall()
+        if len(dividends) > MAX_ROWS:
+            raise ValueError("ROLLFORWARD_LEDGER_LIMIT")
+    return [dict(zip(keys, row)) for row in rows], state, [dict(zip(dividend_keys, row)) for row in dividends]
 
 
 def load_history_view(config, generation, current, *, load_ledger=_read_ledger):
@@ -130,11 +136,12 @@ def load_history_view(config, generation, current, *, load_ledger=_read_ledger):
     order = ("meritz.transactions", "meritz.overseas_orders", "toss.transactions", "toss.closed_orders")
     sources = [(resource, row) for resource in order for row in groups[resource]]
     first, last = generation["merged"]["from_day"], generation["merged"]["to_day"]
-    ledger, state = load_ledger(first, last)
+    ledger, state, dividends = load_ledger(first, last)
     review = reconcile_history([row for _, row in sources], ledger)
     for row in review["source_rows"]:
         resource, source = sources[row["source_index"]]
         row.update(resource=resource, source_day=source["day_candidates"][0])
     review.update(from_date=first, to_date=last, ledger_state=state, rollforward=metadata,
+                  dividend_review=review_dividends(review["source_rows"], dividends),
                   coverage={name: coverage[name + ".transactions"] for name in ("meritz", "toss")})
     return review

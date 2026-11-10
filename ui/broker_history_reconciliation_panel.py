@@ -1,7 +1,9 @@
 """Explicit-click review of a saved broker history and ledger comparison."""
 import re
 
-from broker_history_reconciliation import CONTRACT, KIND_LABELS, STATE_LABELS
+from broker_history_reconciliation import (
+    CONTRACT, DIVIDEND_BASIS_LABELS, DIVIDEND_STATUS_LABELS, KIND_LABELS, STATE_LABELS,
+)
 from record_taxonomy import TRADE_ACTIONS
 from ui.broker_fx_review_panel import _date_window, _project_coverage
 from ui.broker_review_panel import _display_number
@@ -9,6 +11,7 @@ from ui.broker_rollforward_panel import iso_day, project_rollforward, render_rol
 
 
 _PROVIDERS = {"meritz": "메리츠", "toss": "토스"}
+_DIVIDEND_DAYS = {"meritz": "거래일", "toss": "결제일(KST)", "ledger": "장부 입금일"}
 _STATUS = {"COMPLETE": "자료 대조 완료", "PARTIAL": "일부 자료 확인", "FAILED": "자료 확인 실패"}
 _KINDS = {"ALL": "전체 거래 유형", **KIND_LABELS}
 _STATES = {"ALL": "전체 대조 상태", **STATE_LABELS}
@@ -52,6 +55,25 @@ def _project_row(row, *, ledger):
     }
 
 
+def _project_dividend(row):
+    provider, basis = row["provider"], row["basis"]
+    count = row["candidate_count"]
+    if type(count) is not int or count < 0:
+        raise ValueError()
+    return {
+        "자료": "기존 장부" if provider == "ledger" else _PROVIDERS.get(provider, "증권사 미확인"),
+        "일자 기준": _DIVIDEND_DAYS.get(provider, "미확인"),
+        "기준일": iso_day(row["day"]) if row["day"] else "미확인",
+        "종목": _known_code(row["ticker"], r"[A-Z0-9][A-Z0-9.^\-]{0,23}"),
+        "금액 기준": DIVIDEND_BASIS_LABELS[basis] if basis else "미확인",
+        "통화": _known_code(row["currency"], r"[A-Z]{3}"),
+        "증권사 금액": _display_number(row["broker_amount"]),
+        "기존 원장 USD 순입금": _display_number(row["ledger_amount"]),
+        "같은 종목·날짜 원장 후보": "—" if provider == "ledger" else f"{count:,}",
+        "검토 상태": DIVIDEND_STATUS_LABELS[row["status"]],
+    }
+
+
 def _project(review):
     if (not isinstance(review, dict) or review.get("contract") != CONTRACT
             or review.get("canonical_write") is not False
@@ -63,6 +85,9 @@ def _project(review):
         raise ValueError()
     start, end = _date_window(review)
     coverage = review["coverage"]
+    dividends = review.get("dividend_review")
+    if dividends is not None and not isinstance(dividends, list):
+        raise ValueError()
     captions, ranges = _project_coverage(coverage, start, end)
     status = review["status"]
     return {
@@ -75,6 +100,7 @@ def _project(review):
         "rollforward": project_rollforward(review.get("rollforward"), baseline_end=end, only_fx=False),
         "source_count": len(source),
         "ledger_count": len(ledger),
+        "dividends": None if dividends is None else [_project_dividend(row) for row in dividends],
         "rows": ([_project_row(row, ledger=False) for row in source]
                  + [_project_row(row, ledger=True) for row in ledger]),
     }
@@ -122,3 +148,11 @@ def render_broker_history_reconciliation_panel(*, load_review, key_prefix="broke
             st.info("선택한 조건에 표시할 대조 행이 없습니다.")
         st.caption("날짜 후보에는 주문·체결·결제일 등이 포함될 수 있습니다. "
                    "가능 일치와 모호한 행은 검토 대상으로 남습니다. 숫자는 소수점 두 자리로 표시합니다.")
+        dividends = review["dividends"]
+        if dividends is not None and st.checkbox("배당 입금 대조표 보기", key=key_prefix + "_dividend_review"):
+            st.caption("증권사 기준일과 장부 입금일이 같은 종목을 비교합니다. 토스는 보고 USD 순액을 비교하며 "
+                       "메리츠 외화 관측액은 통화와 순액 기준을 별도로 확인해야 합니다.")
+            if dividends:
+                st.dataframe(dividends, hide_index=True, width="stretch")
+            else:
+                st.info("이 범위에서 확인한 배당 관측과 원장 배당이 없습니다.")

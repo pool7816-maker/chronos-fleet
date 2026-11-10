@@ -33,9 +33,26 @@ _TRADE_KINDS = ("TRADE", "ORDER", "EXECUTION")
 _NON_TRADE_KINDS = frozenset(KIND_LABELS).difference(_TRADE_KINDS, ("UNKNOWN",))
 _ACTIONS = (*TRADE_ACTIONS, "OTHER")
 _AMOUNTS = ("amount", "net_amount", "amount_krw", "commission", "tax")
+DIVIDEND_STATUS_LABELS = {
+    "TOSS_NET_POSSIBLE_MATCH": "토스 USD 순액과 가능한 일치",
+    "TOSS_NET_DIFFERENT": "토스 USD 순액 차이",
+    "MERITZ_AMOUNT_REVIEW": "메리츠 금액 기준 확인 필요",
+    "BROKER_AMOUNT_UNVERIFIED": "증권사 USD 순액 미확인",
+    "AMBIGUOUS_MATCH": STATE_LABELS["AMBIGUOUS_MATCH"],
+    "SOURCE_ONLY": STATE_LABELS["SOURCE_ONLY"],
+    "LEDGER_ONLY": STATE_LABELS["LEDGER_ONLY"],
+    "CANCELLATION": STATE_LABELS["CANCELLATION"],
+    "UNVERIFIED": STATE_LABELS["UNVERIFIED"],
+}
+DIVIDEND_BASIS_LABELS = {
+    "TOSS_REPORTED_NET": "토스 보고 순액",
+    "MERITZ_FOREIGN_AMOUNT": "메리츠 외화 관측액",
+    "LEDGER_USD_RECEIPT": "기존 원장 USD 순입금",
+}
 MAX_ROWS = 50_000
 MAX_DATE_CANDIDATES = 7
 MAX_MATCH_IDS = 100
+_DIVIDEND_MEMO = re.compile(r"\A\[배당\] ([^\s]{1,21})(?=\s|\Z)")
 
 
 class HistoryReconciliationError(ValueError):
@@ -215,3 +232,83 @@ def reconcile_history(source_rows, ledger_rows):
         "financial_import_allowed": False,
         "completeness_certified": False,
     }
+
+
+def _dividend_cash_row(value):
+    memo = value["memo"]
+    match = _DIVIDEND_MEMO.match(memo) if isinstance(memo, str) else None
+    ticker = _ticker(match[1]) if match else None
+    day = _day(value["date"])
+    amount = _decimal(value["quantity"], ledger=True)
+    price = _decimal(value["price"], ledger=True)
+    usable = (value["ticker"] == "CASH" and value["action"] == "BUY" and price is not None
+              and Decimal(price) == 1 and amount is not None and Decimal(amount) > 0)
+    key = (day, ticker) if usable and day is not None and ticker is not None else None
+    return key, {"provider": "ledger", "day": day, "ticker": ticker, "broker_amount": None,
+                 "ledger_amount": amount if usable else None, "basis": "LEDGER_USD_RECEIPT",
+                 "currency": "USD" if usable else None}
+
+
+def _broker_dividend_row(value):
+    provider = value["provider"]
+    days = value["day_candidates"]
+    day = days[0] if days else None
+    ticker = value["ticker"]
+    valid = value["state"] == "NON_TRADE" and day is not None and ticker is not None
+    key = (day, ticker) if valid else None
+    if provider == "meritz":
+        basis, currency, amount = "MERITZ_FOREIGN_AMOUNT", None, value["amount"]
+    else:
+        basis, currency, amount = "TOSS_REPORTED_NET", value["currency"], value["net_amount"]
+    return key, {"provider": provider, "day": day, "ticker": ticker, "broker_amount": amount,
+                 "ledger_amount": None, "basis": basis if provider else None, "currency": currency}
+
+
+def _dividend_match(row, source_count, matches):
+    if not matches:
+        return "SOURCE_ONLY"
+    if len(matches) > 1 or source_count > 1:
+        return "AMBIGUOUS_MATCH"
+    row["ledger_amount"] = matches[0]["ledger_amount"]
+    if row["provider"] == "meritz":
+        return "MERITZ_AMOUNT_REVIEW"
+    amount = row["broker_amount"]
+    if row["currency"] != "USD" or amount is None or Decimal(amount) <= 0:
+        return "BROKER_AMOUNT_UNVERIFIED"
+    return ("TOSS_NET_POSSIBLE_MATCH" if Decimal(amount) == Decimal(row["ledger_amount"])
+            else "TOSS_NET_DIFFERENT")
+
+
+def review_dividends(reconciled_source_rows, cash_rows):
+    """Compare each broker dividend with same-symbol cash legs on its primary date."""
+    if len(reconciled_source_rows) > MAX_ROWS or len(cash_rows) > MAX_ROWS:
+        raise HistoryReconciliationError("HISTORY_RECONCILIATION_LIMIT")
+    source = [(value["state"], *_broker_dividend_row(value)) for value in reconciled_source_rows
+              if value["kind"] == "DIVIDEND"]
+    ledger = [_dividend_cash_row(value) for value in cash_rows]
+    ledger_by_key = defaultdict(list)
+    for key, row in ledger:
+        if key is not None:
+            ledger_by_key[key].append(row)
+    source_counts = Counter(key for _, key, _ in source if key is not None)
+    results = []
+    for original_state, key, row in source:
+        matches = ledger_by_key.get(key, ())
+        if original_state == "CANCELLATION":
+            status = "CANCELLATION"
+        elif key is None:
+            status = "UNVERIFIED"
+        else:
+            status = _dividend_match(row, source_counts[key], matches)
+        results.append({**row, "status": status, "candidate_count": len(matches)})
+    for key, row in ledger:
+        if key is None:
+            status = "UNVERIFIED"
+        elif key not in source_counts:
+            status = "LEDGER_ONLY"
+        elif len(ledger_by_key[key]) > 1 or source_counts[key] > 1:
+            status = "AMBIGUOUS_MATCH"
+        else:
+            continue
+        results.append({**row, "status": status, "candidate_count": 0})
+    return results

@@ -100,7 +100,7 @@ def test_activation_and_incremental_publish_keep_previous_generation(fixture):
     assert len(list(root.glob("rollforward-*.json.gz"))) == 2
     assert collection._hash(old_path.read_bytes()) == old_sha
     fx = load_fx_view(config, second, current)
-    history = load_history_view(config, second, current, load_ledger=lambda a, b: ([], {"trade_revision": 2}))
+    history = load_history_view(config, second, current, load_ledger=lambda a, b: ([], {"trade_revision": 2}, []))
     assert fx["to_date"] == history["to_date"] == NEW_LAST
     assert fx["canonical_write"] is history["financial_import_allowed"] is False
     assert history["ledger_state"]["trade_revision"] == 2

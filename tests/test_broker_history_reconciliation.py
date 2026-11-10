@@ -5,7 +5,7 @@ import json
 import pytest
 
 from broker_history_reconciliation import (
-    CONTRACT, MAX_MATCH_IDS, HistoryReconciliationError, reconcile_history,
+    CONTRACT, MAX_MATCH_IDS, HistoryReconciliationError, reconcile_history, review_dividends,
 )
 
 
@@ -124,3 +124,55 @@ def test_no_rows_does_not_assert_historical_completeness():
     assert result["summary"]["source_row_count"] == result["summary"]["ledger_row_count"] == 0
     with pytest.raises(HistoryReconciliationError, match="^HISTORY_RECONCILIATION_LIMIT$"):
         reconcile_history("PRIVATE_PAYLOAD", [])
+
+
+BROKER_DIVIDEND = {**BROKER_TRADE, "provider": "toss", "kind": "DIVIDEND", "action": "OTHER",
+                   "quantity": None, "unit_price": None, "amount": "8.125", "net_amount": "7.1250"}
+LEDGER_DIVIDEND = {"date": DAY, "ticker": "CASH", "action": "BUY", "quantity": 7.125,
+                   "price": 1.0, "memo": "[배당] QLD PRIVATE_MEMO"}
+
+
+def _dividends(broker, ledger):
+    return review_dividends(reconcile_history(broker, [])["source_rows"], ledger)
+
+
+@pytest.mark.parametrize(("changes", "status"), [
+    ({}, "TOSS_NET_POSSIBLE_MATCH"),
+    ({"net_amount": "7.1251"}, "TOSS_NET_DIFFERENT"),
+    ({"currency": "KRW"}, "BROKER_AMOUNT_UNVERIFIED"),
+    ({"net_amount": None}, "BROKER_AMOUNT_UNVERIFIED"),
+    ({"provider": "meritz", "amount": "7.1250"}, "MERITZ_AMOUNT_REVIEW"),
+])
+def test_dividend_preserves_amount_basis_even_when_numeric_values_agree(changes, status):
+    source = {**BROKER_DIVIDEND, **changes, "account_number": "PRIVATE_ACCOUNT"}
+    result, = _dividends([source], [LEDGER_DIVIDEND])
+    assert result["status"] == status and result["candidate_count"] == 1
+    assert result["ledger_amount"] == "7.125"
+    if source["provider"] == "meritz":
+        assert result["currency"] is None and result["basis"] == "MERITZ_FOREIGN_AMOUNT"
+    assert "PRIVATE" not in json.dumps(result)
+
+
+def test_dividend_matches_primary_day_and_exposes_cancellation_and_unverified_ledger():
+    source = [
+        {**BROKER_DIVIDEND, "day_candidates": [NEXT_DAY, DAY]},
+        {**BROKER_DIVIDEND, "cancellation": True},
+        {**BROKER_DIVIDEND, "evidence_ref": "PRIVATE_PROVENANCE"},
+    ]
+    malformed = {**LEDGER_DIVIDEND, "price": 2.0}
+    rows = _dividends(source, [LEDGER_DIVIDEND, malformed])
+    assert [row["status"] for row in rows] == [
+        "SOURCE_ONLY", "CANCELLATION", "UNVERIFIED", "LEDGER_ONLY", "UNVERIFIED",
+    ]
+    assert [row["candidate_count"] for row in rows] == [0] * 5
+    assert rows[-1]["ledger_amount"] is None and "PRIVATE" not in json.dumps(rows)
+
+
+@pytest.mark.parametrize(("source_count", "ledger_count"), [(1, 2), (2, 1)])
+def test_dividend_does_not_collapse_repeated_rows(source_count, ledger_count):
+    rows = _dividends([BROKER_DIVIDEND] * source_count, [LEDGER_DIVIDEND] * ledger_count)
+    assert len(rows) == source_count + ledger_count
+    assert all(row["status"] == "AMBIGUOUS_MATCH" for row in rows)
+    assert all(row["ledger_amount"] is None and row["candidate_count"] == ledger_count
+               for row in rows[:source_count])
+    assert all(row["ledger_amount"] == "7.125" for row in rows[source_count:])

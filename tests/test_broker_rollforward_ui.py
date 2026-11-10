@@ -120,7 +120,7 @@ def derived_app():
     generation = {"merged": merged, "published_at": "2026-11-07T01:15:00+09:00", "toss_closed_orders": []}
     render_broker_fx_review_panel(load_review=lambda: load_fx_view(config, generation, False))
     render_broker_history_reconciliation_panel(load_review=lambda: load_history_view(
-        config, generation, False, load_ledger=lambda first, last: ([], {})))
+        config, generation, False, load_ledger=lambda first, last: ([], {}, [])))
 
 
 def test_derived_views_feed_both_panels_without_collapsing_repeat_trades_or_losing_old_order():
