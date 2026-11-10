@@ -54,6 +54,43 @@ def test_finalize_reuses_known_folder_after_interrupted_pin_without_nested_creat
     assert len(calls)==1 and calls[0][0]=='config' and 'false' in calls[0]
 
 
+def test_broker_setup_requires_dedicated_directory_and_reconciles_existing_remote_folder(tmp_path, monkeypatch):
+    import broker_review_store
+    from server_backup import sha256
+
+    root = tmp_path/'broker-backup'
+    directory = root/'drive-credentials'
+    directory.mkdir(parents=True)
+    helper = tmp_path/'rclone.exe'
+    helper.write_bytes(b'fixture helper')
+    monkeypatch.setattr(setup, 'BACKUP_ROOT', root)
+    with pytest.raises(ValueError):
+        setup.settings(helper, sha256(helper), tmp_path, purpose='broker-recovery')
+    with pytest.raises(ValueError):
+        setup.settings(helper, sha256(helper), directory)
+    config = setup.settings(helper, sha256(helper), directory, purpose='broker-recovery')
+    monkeypatch.setattr(setup, 'private_directory', lambda _: None)
+    setup.prepare(client(tmp_path), config)
+    native = Path(config['rclone_config'])
+    assert native.read_text().splitlines()[0] == '[chronos-broker-recovery]'
+    with native.open('a') as stream:
+        stream.write('token = {"refresh_token":"fixture"}\n')
+    (directory/'folder-intent.json').write_text(json.dumps({'folder_name':'existing-broker-folder'}))
+    monkeypatch.setattr(setup, 'load_delivery', lambda _: {})
+    protected, calls = [], []
+    monkeypatch.setattr(broker_review_store, '_secure_new', lambda path, **_: protected.append(path))
+
+    def runner(_, arguments):
+        calls.append(arguments)
+        if arguments[0] == 'lsjson':
+            return json.dumps([{'Name':'existing-broker-folder', 'IsDir':True, 'ID':'isolated-folder-id'}])
+        return ''
+
+    assert setup.finalize(config, runner=runner)['root_folder_id'] == 'isolated-folder-id'
+    assert [call[0] for call in calls] == ['lsjson', 'config']
+    assert protected == [directory/'drive-delivery.json']
+
+
 def test_windows_acl_check_survives_foreign_powershell_module_path_and_rejects_inherited_acl(tmp_path,monkeypatch):
     if os.name != 'nt':
         pytest.skip('Windows ACL integration')

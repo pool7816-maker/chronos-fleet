@@ -241,3 +241,140 @@ def test_config_checks_acl_on_directory_and_file_before_read(tmp_path, config, m
     calls = []
     monkeypatch.setattr(setup_drive_credentials, 'private_directory', lambda p:calls.append(p))
     assert notify.load_config(path) == config and calls == [tmp_path, path]
+
+
+BROKER = 'BROKER_REVIEW_STALE'
+
+
+def broker_observed(root, codes=(), *, at=NOW):
+    value = observed(root, active=False, at=at)
+    value['broker'] = {'issues': [{'code': code, 'label': notify.BROKER_LABELS[code], 'severity': 'warning'}
+                                  for code in codes]}
+    notify.atomic_json(root/'logs/server_monitor/state.json', value)
+
+
+def broker_state(root):
+    return monitor._read(root/'logs/server_broker_notifications/state.json', notify.MAX_BYTES)
+
+
+def write_profile(root, config, *, enabled=True):
+    path = root/notify.BROKER_PROFILE_NAME
+    path.write_text(json.dumps({'schema_version': 1, 'enabled': enabled, 'base_config_sha256': notify.digest(config)}))
+    return path
+
+
+def test_protected_broker_profile_defaults_off_and_pins_recipient(config, tmp_path, monkeypatch):
+    import setup_drive_credentials
+    credential_path = tmp_path/'config.json'
+    calls = []
+    monkeypatch.setattr(setup_drive_credentials, 'private_directory', lambda p: calls.append(p))
+    assert notify.load_broker_profile(credential_path, config) is None and not calls
+    path = write_profile(tmp_path, config, enabled=False)
+    assert notify.load_broker_profile(credential_path, config)['enabled'] is False
+    assert calls == [tmp_path, path]
+    write_profile(tmp_path, config)
+    with pytest.raises(ValueError, match='reviewed recipient'):
+        notify.load_broker_profile(credential_path, {**config, 'telegram_chat_id': 789})
+    path.write_text(path.read_text().replace('true', '1'))
+    with pytest.raises(ValueError):
+        notify.load_broker_profile(credential_path, config)
+
+
+def test_broker_open_recovered_restart_dedup_without_touching_general_state(config, tmp_path):
+    sent = []
+    def sender(_, value):
+        sent.append(value)
+        assert broker_state(tmp_path)['entries'][value['event_id']]['status'] == 'INFLIGHT'
+        return accepted()
+
+    broker_observed(tmp_path, [BROKER])
+    assert notify.run_broker(config, root=tmp_path, now=NOW, sender=sender)['counts']['ACCEPTED'] == 1
+    later = NOW+timedelta(seconds=61)
+    broker_observed(tmp_path, [BROKER], at=later)
+    notify.run_broker(config, root=tmp_path, now=later, sender=sender)
+    later += timedelta(seconds=61)
+    broker_observed(tmp_path, at=later)
+    notify.run_broker(config, root=tmp_path, now=later, sender=sender)
+    assert [(e['code'], e['event']) for e in sent] == [(BROKER, 'OPEN'), (BROKER, 'RECOVERED')]
+    assert not (tmp_path/'logs/server_notifications').exists()
+    assert notify.BROKER_LABELS[BROKER] in notify.render(sent[0])
+    assert notify.read_status(tmp_path, now=later, broker=True)['counts']['ACCEPTED'] == 2
+    with pytest.raises(ValueError):
+        notify.validate_event(sent[0])
+
+
+def test_stale_or_missing_broker_monitor_cannot_create_recovery(config, tmp_path):
+    broker_observed(tmp_path, [BROKER])
+    notify.run_broker(config, root=tmp_path, now=NOW, sender=accepted)
+    path = tmp_path/'logs/server_broker_notifications/state.json'
+    before = path.read_bytes()
+    later = NOW+timedelta(seconds=181)
+    result = notify.run_broker(config, root=tmp_path, now=later, sender=lambda *_: pytest.fail('stale monitor'))
+    assert result['state'] == 'MONITOR_UNVERIFIED' and path.read_bytes() == before
+    observed(tmp_path, active=False, at=later)  # Valid general observation without broker data.
+    result = notify.run_broker(config, root=tmp_path, now=later, sender=lambda *_: pytest.fail('missing broker data'))
+    assert result['state'] == 'MONITOR_UNVERIFIED' and path.read_bytes() == before
+    broker_observed(tmp_path, at=NOW)
+    with pytest.raises(ValueError, match='clock moved backwards or changed'):
+        notify.run_broker(config, root=tmp_path, now=NOW+timedelta(seconds=61), sender=accepted)
+    assert path.read_bytes() == before
+
+
+def test_broker_unknown_requires_resolution_and_recovers_in_order(config, tmp_path):
+    broker_observed(tmp_path, [BROKER])
+    notify.run_broker(config, root=tmp_path, now=NOW, sender=lambda *_: None)
+    identifier, = broker_state(tmp_path)['entries']
+    at = NOW+timedelta(seconds=61)
+    notify.run_broker(config, root=tmp_path, now=at, sender=lambda *_: pytest.fail('unknown cannot auto-retry'))
+    notify.resolve(identifier, 'RETRY', root=tmp_path, now=at, broker=True)
+    notify.run_broker(config, root=tmp_path, now=at, sender=lambda *_:
+                      {'status': 'RETRY', 'message_id': None, 'retry_seconds': 120})
+    broker_observed(tmp_path, at=at+timedelta(seconds=61))
+    notify.run_broker(config, root=tmp_path, now=at+timedelta(seconds=61), sender=lambda *_: pytest.fail('open backs off'))
+    sent = []
+    def sender(_, value):
+        sent.append(value['event'])
+        return accepted()
+    notify.run_broker(config, root=tmp_path, now=at+timedelta(seconds=120), sender=sender)
+    notify.run_broker(config, root=tmp_path, now=at+timedelta(seconds=180), sender=sender)
+    assert sent == ['OPEN', 'RECOVERED']
+
+
+def test_broker_routing_is_opt_in_and_failure_keeps_main_heartbeat(config, tmp_path, monkeypatch, capsys):
+    import setup_drive_credentials
+    config['heartbeat_uuid'] = str(uuid.uuid4())
+    config_path = tmp_path/'config.json'
+    config_path.write_text(json.dumps(config))
+    broker_observed(tmp_path, [BROKER])
+    monkeypatch.setattr(setup_drive_credentials, 'private_directory', lambda _: None)
+    monkeypatch.setattr(notify, 'ROOT', tmp_path)
+    calls = []
+    main_run, broker_run = notify.run, notify.run_broker
+    def ping(_):
+        calls.append('general-heartbeat')
+        return True
+    def unknown(*_):
+        calls.append('broker-attempt')
+        return None
+    at = NOW
+    monkeypatch.setattr(notify, 'run', lambda c, *, root: main_run(c, root=root, now=at, pinger=ping,
+                       sender=lambda *_: pytest.fail('broker must not enter the general queue')))
+    monkeypatch.setattr(notify, 'run_broker', lambda c, *, root: broker_run(c, root=root, now=at, sender=unknown))
+    args = ['--config', str(config_path), '--apply', '--enable-network']
+    assert notify.main(args) == 0
+    first = json.loads(capsys.readouterr().out)
+    assert 'broker_delivery' not in first and calls == ['general-heartbeat']
+    write_profile(tmp_path, config)
+    at += timedelta(seconds=61)
+    broker_observed(tmp_path, [BROKER], at=at)
+    assert notify.main(args) == 0
+    second = json.loads(capsys.readouterr().out)
+    assert second['broker_delivery']['counts']['UNKNOWN'] == 1
+    assert second['heartbeat']['status'] == 'ACCEPTED' and state(tmp_path)['entries'] == {}
+    assert calls == ['general-heartbeat', 'general-heartbeat', 'broker-attempt']
+    (tmp_path/notify.BROKER_PROFILE_NAME).write_text('{}')
+    at += timedelta(seconds=61)
+    broker_observed(tmp_path, [BROKER], at=at)
+    assert notify.main(args) == 0
+    third = json.loads(capsys.readouterr().out)
+    assert third['broker_delivery']['state'] == 'ACTION_FAILED' and third['heartbeat']['status'] == 'ACCEPTED'

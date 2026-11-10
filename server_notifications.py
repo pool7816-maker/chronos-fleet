@@ -11,14 +11,18 @@ import json
 import os
 from pathlib import Path
 import re
+import stat
 import uuid
 
+from broker_monitor import LABELS as BROKER_LABELS
 from collect_runtime import _file_lock
 from server_lifecycle import atomic_json
 import server_monitor as monitor
 
 ROOT = Path(__file__).resolve().parent
 CONTRACT = 'chronos.notifications.v1'
+BROKER_CONTRACT = 'chronos.broker_notifications.v1'
+BROKER_PROFILE_NAME = 'broker-notifications.json'
 MAX_ENTRIES = 10000
 MAX_BYTES = 8 * 1024 * 1024
 STATUSES = {'WAITING', 'INFLIGHT', 'ACCEPTED', 'RETRY', 'REJECTED', 'UNKNOWN', 'ACKNOWLEDGED', 'FILTERED'}
@@ -69,16 +73,44 @@ def load_config(path):
     return validate_config(monitor._read(path, 16384))
 
 
+def load_broker_profile(config_path, config):
+    """A separate protected approval for the exact existing private recipient."""
+    path = Path(config_path).with_name(BROKER_PROFILE_NAME)
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return None
+    if (not path.is_absolute() or not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+            or any(p.is_symlink() or p.is_junction() for p in (path, *path.parents))):
+        raise ValueError('Protected broker notification profile required')
+    from setup_drive_credentials import private_directory
+    private_directory(path.parent)
+    private_directory(path)
+    value = monitor._read(path, 4096)
+    after = path.lstat()
+    if (any(getattr(info, name) != getattr(after, name)
+            for name in ('st_dev', 'st_ino', 'st_mode', 'st_nlink', 'st_size', 'st_mtime_ns'))
+            or not isinstance(value, dict)
+            or set(value) != {'schema_version', 'enabled', 'base_config_sha256'}
+            or type(value['schema_version']) is not int or value['schema_version'] != 1
+            or type(value['enabled']) is not bool or value['base_config_sha256'] != digest(config)):
+        raise ValueError('Broker notification profile differs from reviewed recipient')
+    return value
+
+
 def render(event):
-    validate_event(event)
+    broker = isinstance(event, dict) and event.get('code') in BROKER_LABELS
+    validate_event(event, broker=broker)
+    labels = BROKER_LABELS if broker else LABELS
     phase = '장애·확인 필요' if event['event'] == 'OPEN' else '복구'
     stamp = instant(event['observed_at']).astimezone(timezone(timedelta(hours=9))).strftime('%Y-%m-%d %H:%M:%S KST')
-    return f"크로노스 {phase}\n{LABELS[event['code']]}\n{stamp}\n사건 {event['event_id']}"
+    return f"크로노스 {phase}\n{labels[event['code']]}\n{stamp}\n사건 {event['event_id']}"
 
 
-def validate_event(event):
+def validate_event(event, *, broker=False):
+    labels = BROKER_LABELS if broker else LABELS
     if (not isinstance(event, dict) or set(event) != {'event_id', 'code', 'severity', 'event', 'observed_at'}
-            or event['code'] not in LABELS or event['event'] not in {'OPEN', 'RECOVERED'}
+            or event['code'] not in labels or event['event'] not in {'OPEN', 'RECOVERED'}
             or event['severity'] not in {'warning', 'critical'}
             or str(uuid.UUID(event['event_id'])) != event['event_id']):
         raise ValueError('Invalid diagnostic event')
@@ -136,19 +168,21 @@ def heartbeat(config, *, transport=request):
         return False
 
 
-def _paths(root):
+def _paths(root, *, broker=False):
     root = Path(root).resolve()
-    directory = root/'logs/server_notifications'
+    directory = root/'logs'/('server_broker_notifications' if broker else 'server_notifications')
     if any(p.is_symlink() or p.is_junction() for p in (directory, directory.parent)):
         raise ValueError('Linked notification diagnostics')
     return directory, directory/'state.json'
 
 
-def validate_state(value):
-    if (not isinstance(value, dict) or set(value) != {'contract', 'binding', 'updated_at', 'entries', 'monitor_problem', 'heartbeat', 'last_attempt_at'}
-            or value['contract'] != CONTRACT or not re.fullmatch('[0-9a-f]{64}', value['binding'])
-            or not isinstance(value['entries'], dict) or len(value['entries']) > MAX_ENTRIES
-            or value['monitor_problem'] not in {None, 'MONITOR_UNAVAILABLE', 'MONITOR_STALE'}):
+def validate_state(value, *, broker=False):
+    fields = {'contract', 'binding', 'updated_at', 'entries', 'last_attempt_at'}
+    fields |= {'observed_at'} if broker else {'monitor_problem', 'heartbeat'}
+    if (not isinstance(value, dict) or set(value) != fields
+            or value['contract'] != (BROKER_CONTRACT if broker else CONTRACT)
+            or not re.fullmatch('[0-9a-f]{64}', value['binding'])
+            or not isinstance(value['entries'], dict) or len(value['entries']) > MAX_ENTRIES):
         raise ValueError('Invalid notification evidence')
     checked = instant(value['updated_at'])
     if value['last_attempt_at'] is not None and instant(value['last_attempt_at']) > checked:
@@ -165,7 +199,7 @@ def validate_state(value):
             raise ValueError('Missing delivery attempt')
         if entry['status'] == 'FILTERED' and entry['attempts'] != 0:
             raise ValueError('Conflicting filter evidence')
-        validate_event(entry['event'])
+        validate_event(entry['event'], broker=broker)
         if identifier != entry['event']['event_id'] or instant(entry['event']['observed_at']) > checked:
             raise ValueError('Conflicting delivery event')
         if entry['status'] == 'ACCEPTED' and (type(entry['message_id']) is not int or entry['message_id'] <= 0):
@@ -179,6 +213,13 @@ def validate_state(value):
             raise ValueError('Missing operator acknowledgement')
         if entry['resolved_at'] is not None and instant(entry['resolved_at']) > checked:
             raise ValueError('Future operator acknowledgement')
+    if broker:
+        observed = instant(value['observed_at'])
+        if observed > checked or any(instant(e['event']['observed_at']) > observed for e in value['entries'].values()):
+            raise ValueError('Future broker observation')
+        return
+    if value['monitor_problem'] not in {None, 'MONITOR_UNAVAILABLE', 'MONITOR_STALE'}:
+        raise ValueError('Invalid notification evidence')
     hb = value['heartbeat']
     if (not isinstance(hb, dict) or set(hb) != {'status', 'checked_at'}
             or hb['status'] not in {'NOT_CONFIGURED', 'WITHHELD', 'ACCEPTED', 'FAILED'}):
@@ -188,7 +229,7 @@ def validate_state(value):
 
 
 def _save(path, state):
-    validate_state(state)
+    validate_state(state, broker=state.get('contract') == BROKER_CONTRACT)
     if len(json.dumps(state, ensure_ascii=False).encode()) > MAX_BYTES:
         raise ValueError('Notification evidence full; preserve original')
     atomic_json(path, state)
@@ -227,6 +268,56 @@ def observation(root, now):
         return {}, 'MONITOR_UNAVAILABLE'
 
 
+def _delivery_state(previous, config, now, *, broker=False):
+    if previous is not None:
+        validate_state(previous, broker=broker)
+        if previous['binding'] != digest(config): raise ValueError('Reviewed recipient/config changed')
+        if now < instant(previous['updated_at']): raise ValueError('Notification clock moved backwards')
+        for entry in previous['entries'].values():
+            # A crash while INFLIGHT could have happened after egress.
+            if entry['status'] == 'INFLIGHT':
+                entry['status'] = 'UNKNOWN'
+        return previous
+    state = {'contract': BROKER_CONTRACT if broker else CONTRACT, 'binding': digest(config),
+             'updated_at': now.isoformat(), 'entries': {}, 'last_attempt_at': None}
+    if not broker:
+        state.update(monitor_problem=None, heartbeat={'status': 'NOT_CONFIGURED', 'checked_at': None})
+    return state
+
+
+def _dispatch(config, path, state, now, sender, *, broker=False):
+    eligible = sorted((entry for entry in state['entries'].values()
+                       if entry['status'] == 'WAITING' or (entry['status'] == 'RETRY'
+                           and (broker or instant(entry['next_at']) <= now))), key=lambda e: e['sequence'])
+    recent = state['last_attempt_at'] is not None and (now-instant(state['last_attempt_at'])).total_seconds() < 60
+    if not eligible or recent:
+        return recent
+    entry = eligible[0]
+    # A broker recovery must not overtake a rate-limited opening event.
+    if entry['status'] == 'RETRY' and instant(entry['next_at']) > now:
+        return recent
+    if entry['attempts'] >= 10000: raise ValueError('Delivery attempt limit')
+    entry.update(status='INFLIGHT', attempts=entry['attempts']+1, next_at=None)
+    state['last_attempt_at'] = now.isoformat()
+    _save(path, state)  # Must succeed before any egress.
+    try:
+        result = sender(config, entry['event'])
+        if (not isinstance(result, dict) or set(result) != {'status', 'message_id', 'retry_seconds'}
+                or result['status'] not in {'ACCEPTED', 'RETRY', 'REJECTED', 'UNKNOWN'}):
+            raise ValueError('Invalid sender result')
+        if result['status'] == 'ACCEPTED' and (type(result['message_id']) is not int or result['message_id'] <= 0):
+            raise ValueError('Invalid provider ID')
+        delay = result['retry_seconds']
+        if result['status'] == 'RETRY' and (type(delay) is not int or not 60 <= delay <= 86400):
+            raise ValueError('Invalid retry delay')
+        entry.update(status=result['status'], message_id=result['message_id'],
+                     next_at=(now+timedelta(seconds=delay)).isoformat() if result['status'] == 'RETRY' else None)
+    except Exception:
+        entry.update(status='UNKNOWN', message_id=None, next_at=None)
+    _save(path, state)
+    return recent
+
+
 def run(config, *, root=ROOT, now=None, sender=telegram, pinger=heartbeat):
     validate_config(config)
     if config['enabled'] is not True:
@@ -235,45 +326,12 @@ def run(config, *, root=ROOT, now=None, sender=telegram, pinger=heartbeat):
     directory, path = _paths(root)
     with _file_lock(directory/'delivery.lock', wait=False):
         previous = monitor._read(path, MAX_BYTES) if path.exists() else None
-        if previous is not None:
-            validate_state(previous)
-            if previous['binding'] != digest(config): raise ValueError('Reviewed recipient/config changed')
-            if now < instant(previous['updated_at']): raise ValueError('Notification clock moved backwards')
-        state = previous or {'contract': CONTRACT, 'binding': digest(config), 'updated_at': now.isoformat(),
-                            'entries': {}, 'monitor_problem': None,
-                            'heartbeat': {'status': 'NOT_CONFIGURED', 'checked_at': None}, 'last_attempt_at': None}
-        # Persisted INFLIGHT means a crash could have happened after send.
-        for entry in state['entries'].values():
-            if entry['status'] == 'INFLIGHT': entry['status'] = 'UNKNOWN'
+        state = _delivery_state(previous, config, now)
         value, problem = observation(root, now)
         ingest(state, value, problem, config, now)
         state['updated_at'] = now.isoformat()
-        eligible = sorted((entry for entry in state['entries'].values()
-                           if entry['status'] == 'WAITING' or (entry['status'] == 'RETRY' and instant(entry['next_at']) <= now)),
-                          key=lambda e: e['sequence'])
         # Max one message per invocation and 60s between attempts, even after restart.
-        recent = state['last_attempt_at'] is not None and (now-instant(state['last_attempt_at'])).total_seconds() < 60
-        if eligible and not recent:
-            entry = eligible[0]
-            if entry['attempts'] >= 10000: raise ValueError('Delivery attempt limit')
-            entry.update(status='INFLIGHT', attempts=entry['attempts']+1, next_at=None)
-            state['last_attempt_at'] = now.isoformat()
-            _save(path, state)  # Must succeed before any egress.
-            try:
-                result = sender(config, entry['event'])
-                if (not isinstance(result, dict) or set(result) != {'status', 'message_id', 'retry_seconds'}
-                        or result['status'] not in {'ACCEPTED', 'RETRY', 'REJECTED', 'UNKNOWN'}):
-                    raise ValueError('Invalid sender result')
-                if result['status'] == 'ACCEPTED' and (type(result['message_id']) is not int or result['message_id'] <= 0):
-                    raise ValueError('Invalid provider ID')
-                delay = result['retry_seconds']
-                if result['status'] == 'RETRY' and (type(delay) is not int or not 60 <= delay <= 86400):
-                    raise ValueError('Invalid retry delay')
-                entry.update(status=result['status'], message_id=result['message_id'],
-                             next_at=(now+timedelta(seconds=delay)).isoformat() if result['status'] == 'RETRY' else None)
-            except Exception:
-                entry.update(status='UNKNOWN', message_id=None, next_at=None)
-            _save(path, state)
+        recent = _dispatch(config, path, state, now, sender)
         # No success ping for stale/missing monitor, critical issues or delivery backlog.
         blocked = any(e['status'] not in {'ACCEPTED', 'ACKNOWLEDGED', 'FILTERED'} for e in state['entries'].values())
         ready = not problem and not value.get('pending') and not any(i['severity'] == 'critical' for i in value.get('active', {}).values()) and not blocked
@@ -291,17 +349,70 @@ def run(config, *, root=ROOT, now=None, sender=telegram, pinger=heartbeat):
     return summary(state, now)
 
 
+def _broker_transitions(state, current, observed):
+    active = {}
+    for entry in sorted(state['entries'].values(), key=lambda e: e['sequence']):
+        event = entry['event']
+        code = event['code']
+        if event['event'] == 'OPEN' and code not in active:
+            active[code] = event['severity']
+        elif event['event'] == 'RECOVERED' and active.get(code) == event['severity']:
+            active.pop(code)
+        else:
+            raise ValueError('Conflicting broker incident history')
+    if 'observed_at' in state:
+        previous = instant(state['observed_at'])
+        if observed < previous or (observed == previous and active.keys() != current.keys()):
+            raise ValueError('Broker observation clock moved backwards or changed')
+    for code in sorted(active.keys() ^ current.keys()):
+        phase = 'OPEN' if code in current else 'RECOVERED'
+        event = {'event_id': str(uuid.uuid4()), 'code': code, 'severity': current.get(code) or active[code],
+                 'event': phase, 'observed_at': observed.isoformat()}
+        state['entries'][event['event_id']] = _entry(event, len(state['entries']))
+    state['observed_at'] = observed.isoformat()
+
+
+def run_broker(config, *, root=ROOT, now=None, sender=telegram):
+    """Deliver broker transitions independently of the general heartbeat."""
+    validate_config(config)
+    if config['enabled'] is not True:
+        raise ValueError('Notification delivery disabled')
+    now = now or now_utc()
+    status = monitor.read_broker_status(root, now=now)
+    if status['state'] not in {'OBSERVED_OK', 'ATTENTION'}:
+        return {'state': 'MONITOR_UNVERIFIED', 'phone_delivery_verified': False}
+    observed = instant(status['observed_at'])
+    current = {issue['code']: issue['severity'] for issue in status['issues']}
+    if (not 0 <= (now-observed).total_seconds() <= monitor.MAX_AGE_SECONDS
+            or len(current) != len(status['issues']) or bool(current) != (status['state'] == 'ATTENTION')
+            or any(code not in BROKER_LABELS or severity not in ('warning', 'critical')
+                   for code, severity in current.items())):
+        raise ValueError('Invalid broker monitor observation')
+    directory, path = _paths(root, broker=True)
+    with _file_lock(directory/'delivery.lock', wait=False):
+        previous = monitor._read(path, MAX_BYTES) if path.exists() else None
+        state = _delivery_state(previous, config, now, broker=True)
+        _broker_transitions(state, current, observed)
+        state['updated_at'] = now.isoformat()
+        _dispatch(config, path, state, now, sender, broker=True)
+        _save(path, state)
+    return summary(state, now)
+
+
 def summary(state, now):
     counts = {status: sum(e['status'] == status for e in state['entries'].values()) for status in sorted(STATUSES)}
-    return {'state': 'OBSERVED', 'updated_at': state['updated_at'], 'age_seconds': round((now-instant(state['updated_at'])).total_seconds(), 1),
-            'counts': counts, 'heartbeat': state['heartbeat'], 'phone_delivery_verified': False}
+    result = {'state': 'OBSERVED', 'updated_at': state['updated_at'], 'age_seconds': round((now-instant(state['updated_at'])).total_seconds(), 1),
+              'counts': counts, 'phone_delivery_verified': False}
+    if 'heartbeat' in state:
+        result['heartbeat'] = state['heartbeat']
+    return result
 
 
-def read_status(root=ROOT, *, now=None):
+def read_status(root=ROOT, *, now=None, broker=False):
     try:
-        _, path = _paths(root)
+        _, path = _paths(root, broker=broker)
         state = monitor._read(path, MAX_BYTES)
-        validate_state(state)
+        validate_state(state, broker=broker)
         result = summary(state, now or now_utc())
         if not 0 <= result['age_seconds'] <= 180: result['state'] = 'STALE'
         return result
@@ -311,15 +422,15 @@ def read_status(root=ROOT, *, now=None):
         return {'state': 'INVALID', 'phone_delivery_verified': False}
 
 
-def resolve(identifier, resolution, *, root=ROOT, now=None):
+def resolve(identifier, resolution, *, root=ROOT, now=None, broker=False):
     """Offline explicit acknowledgement/retry decision; never sends a message."""
     if str(uuid.UUID(identifier)) != identifier or resolution not in {'ACKNOWLEDGE', 'RETRY'}:
         raise ValueError('Explicit event and resolution required')
     now = now or now_utc()
-    directory, path = _paths(root)
+    directory, path = _paths(root, broker=broker)
     with _file_lock(directory/'delivery.lock', wait=False):
         state = monitor._read(path, MAX_BYTES)
-        validate_state(state)
+        validate_state(state, broker=broker)
         if now < instant(state['updated_at']): raise ValueError('Clock moved backwards')
         entry = state['entries'][identifier]
         if entry['status'] not in {'UNKNOWN', 'REJECTED'}: raise ValueError('Event is not awaiting an operator decision')
@@ -368,19 +479,37 @@ def main(argv=None):
     parser.add_argument('--resolution', choices=['ACKNOWLEDGE', 'RETRY'])
     parser.add_argument('--accept-duplicate-risk', action='store_true')
     parser.add_argument('--archive-delivered', action='store_true')
+    parser.add_argument('--broker', action='store_true', help='Offline broker route inspection or event resolution')
     args = parser.parse_args(argv)
     try:
         if args.enable_network and (not args.apply or args.resolve_event or args.archive_delivered):
             raise ValueError('Network is only for explicit delivery')
+        if args.broker and (args.enable_network or args.archive_delivered):
+            raise ValueError('Broker inspection and resolution are offline')
         if args.resolve_event and args.archive_delivered: raise ValueError('Choose one operation')
         if args.apply and args.resolve_event:
             if args.resolution == 'RETRY' and not args.accept_duplicate_risk: raise ValueError('Duplicate-risk confirmation required')
-            result = resolve(args.resolve_event, args.resolution)
+            result = resolve(args.resolve_event, args.resolution, root=ROOT, broker=args.broker)
         elif args.apply and args.archive_delivered:
             result = archive_delivered()
         elif args.apply:
             if not args.enable_network or args.config is None: raise ValueError('Reviewed config and network gate required')
-            result = run(load_config(args.config))
+            config = load_config(args.config)
+            result = run(config, root=ROOT)
+            try:
+                profile = load_broker_profile(args.config, config)
+                if profile is not None and profile['enabled']:
+                    result['broker_delivery'] = run_broker(config, root=ROOT)
+            except Exception:
+                result['broker_delivery'] = {'state': 'ACTION_FAILED', 'phone_delivery_verified': False}
+        elif args.broker:
+            result = {'plan': 'opt-in fixed broker Telegram diagnostics', 'network_executed': False,
+                      'writes': False, 'delivery': read_status(ROOT, broker=True), 'phone_delivery_verified': False}
+            if args.config is not None:
+                config = load_config(args.config)
+                profile = load_broker_profile(args.config, config)
+                result.update(base_config_sha256=digest(config),
+                              broker_enabled=bool(profile is not None and profile['enabled']))
         else:
             if args.config is not None: load_config(args.config)
             result = {'plan': 'fixed diagnostic Telegram + optional external heartbeat', 'network_executed': False,

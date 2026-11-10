@@ -18,8 +18,10 @@ import uuid
 
 from server_backup import absolute, sha256, _new_json
 from drive_backup import DeliveryError, _run, load as load_delivery
+from broker_service_storage import BACKUP_ROOT
 
 REMOTE = "chronos-backup"
+BROKER_REMOTE = "chronos-broker-recovery"
 
 
 def desktop_client(path):
@@ -55,15 +57,29 @@ def private_directory(directory):
         raise ValueError("Protected Admins/System/LocalService credential directory required")
 
 
-def settings(executable, checksum, directory):
+def settings(executable, checksum, directory, *, purpose="database"):
     executable, directory = absolute(executable), absolute(directory)
     if (not executable.is_file() or not re.fullmatch(r"[0-9a-f]{64}", checksum)
             or sha256(executable) != checksum or not directory.is_dir()):
         raise ValueError("Pinned official helper and pre-provisioned private directory required")
     if any(name.startswith("RCLONE_") for name in os.environ):
         raise ValueError("Rclone environment overrides are not accepted")
+    if purpose not in ("database", "broker-recovery"):
+        raise ValueError("Reviewed Drive credential purpose required")
+    if purpose == "broker-recovery" and directory != BACKUP_ROOT / "drive-credentials":
+        raise ValueError("Dedicated broker credential directory required")
+    if purpose == "database" and directory.is_relative_to(BACKUP_ROOT):
+        raise ValueError("Broker recovery storage is reserved for its dedicated login")
     return {"schema_version": 1, "rclone_exe": str(executable), "rclone_sha256": checksum,
-            "rclone_config": str(directory / "rclone.conf"), "remote_name": REMOTE, "root_folder_id": ""}
+            "rclone_config": str(directory / "rclone.conf"),
+            "remote_name": BROKER_REMOTE if purpose == "broker-recovery" else REMOTE, "root_folder_id": ""}
+
+
+def _remote(config):
+    remote = config.get("remote_name", REMOTE)
+    if remote not in (REMOTE, BROKER_REMOTE):
+        raise ValueError("Reviewed Drive credential purpose required")
+    return remote
 
 
 def prepare(client_file, config):
@@ -77,8 +93,8 @@ def prepare(client_file, config):
     # desktop JSON; obscuring this field changes the actual OAuth credential.
     # It never enters a command line, environment variable or tool output.
     ini = configparser.ConfigParser(interpolation=None)
-    ini[REMOTE] = {"type": "drive", "scope": "drive.file", "client_id": client["client_id"],
-                   "client_secret": client["client_secret"]}
+    ini[_remote(config)] = {"type": "drive", "scope": "drive.file", "client_id": client["client_id"],
+                            "client_secret": client["client_secret"]}
     buffer = io.StringIO(); ini.write(buffer)
     with Path(config["rclone_config"]).open("x", encoding="utf-8") as stream:
         stream.write(buffer.getvalue()); stream.flush(); os.fsync(stream.fileno())
@@ -93,13 +109,14 @@ def start_login(config):
     directory = Path(config["rclone_config"]).parent
     private_directory(directory)
     ini = configparser.ConfigParser(interpolation=None); ini.read(config["rclone_config"], encoding="utf-8")
-    remote = ini[REMOTE]
+    name = _remote(config)
+    remote = ini[name]
     if not remote.get("client_id") or remote.get("scope") != "drive.file" or remote.get("token"):
         raise ValueError("Prepared dedicated credential file without previous token required")
     # One explicit login attempt. Browser permission remains a human Google step.
     with (directory / "login.out.log").open("x", encoding="utf-8") as out, (directory / "login.err.log").open("x", encoding="utf-8") as err:
         process = subprocess.Popen([config["rclone_exe"], "--config", config["rclone_config"],
-                                    "--auto-confirm", "config", "reconnect", REMOTE + ":"],
+                                    "--auto-confirm", "config", "reconnect", name + ":"],
                                    stdin=subprocess.DEVNULL, stdout=out, stderr=err,
                                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     _new_json(directory / "login-process.json", {"pid": process.pid, "login_completed": False})
@@ -113,12 +130,14 @@ def finalize(config, *, runner=_run):
     if delivery.exists():
         raise ValueError("Delivery configuration already exists; inspect instead of replacing")
     ini = configparser.ConfigParser(interpolation=None); ini.read(config["rclone_config"], encoding="utf-8")
-    token = json.loads(ini[REMOTE].get("token", "{}"))
-    if not token.get("refresh_token") or not ini[REMOTE].get("client_id"):
+    remote = _remote(config)
+    token = json.loads(ini[remote].get("token", "{}"))
+    if not token.get("refresh_token") or not ini[remote].get("client_id"):
         raise ValueError("Complete the dedicated Google permission screen first")
     intent = directory / "folder-intent.json"
     if not intent.exists():
-        name = "chronos-server-backups-" + re.sub(r"[^a-z0-9-]", "-", socket.gethostname().lower()) + "-" + uuid.uuid4().hex
+        prefix = "chronos-broker-recovery-" if remote == BROKER_REMOTE else "chronos-server-backups-"
+        name = prefix + re.sub(r"[^a-z0-9-]", "-", socket.gethostname().lower()) + "-" + uuid.uuid4().hex
         _new_json(intent, {"folder_name": name})
     name = json.loads(intent.read_text(encoding="utf-8"))["folder_name"]
     identity = directory / "folder-provider-id.json"
@@ -127,23 +146,33 @@ def finalize(config, *, runner=_run):
         if saved['folder_name'] != name:
             raise ValueError("Folder intent changed")
         folder_id = saved['root_folder_id']
-        if ini[REMOTE].get('root_folder_id', '') not in ('', folder_id):
+        if ini[remote].get('root_folder_id', '') not in ('', folder_id):
             raise ValueError("Private root changed; no automatic replacement")
     else:
-        if ini[REMOTE].get('root_folder_id', ''):
+        if ini[remote].get('root_folder_id', ''):
             raise ValueError("Unreviewed existing private root")
-        runner(config, ["mkdir", REMOTE + ":" + name])
-        folders = json.loads(runner(config, ["lsjson", REMOTE + ":", "--dirs-only", "--max-depth", "1"]))
-        candidates = [row for row in folders if row.get("Name") == name and row.get("IsDir") is True and row.get("ID")]
-        if len(candidates) != 1:
+        def candidates_for_name():
+            folders = json.loads(runner(config, ["lsjson", remote + ":", "--dirs-only", "--max-depth", "1"]))
+            matches = [row for row in folders if row.get("Name") == name]
+            return matches if remote == BROKER_REMOTE else [
+                row for row in matches if row.get("IsDir") is True and row.get("ID")]
+
+        candidates = candidates_for_name() if remote == BROKER_REMOTE else []
+        if not candidates:
+            runner(config, ["mkdir", remote + ":" + name])
+            candidates = candidates_for_name()
+        if len(candidates) != 1 or candidates[0].get("IsDir") is not True or not candidates[0].get("ID"):
             raise ValueError("Unique app-created Drive folder ID required")
         folder_id = candidates[0]["ID"]
         _new_json(identity, {"folder_name": name, "root_folder_id": folder_id})
     # Avoid another browser login when merely pinning the folder.
-    runner(config, ["config", "update", REMOTE, "root_folder_id", folder_id,
+    runner(config, ["config", "update", remote, "root_folder_id", folder_id,
                     "config_refresh_token", "false", "--no-output"])
     result = {**config, "root_folder_id": folder_id}
     _new_json(delivery, result)
+    if remote == BROKER_REMOTE:
+        from broker_review_store import _secure_new
+        _secure_new(delivery, directory=False)
     load_delivery(delivery)
     return {"delivery_config": str(delivery), "dedicated_client": True,
             "scope": "drive.file", "database_uploaded": False, "root_folder_id": folder_id}
@@ -155,11 +184,12 @@ def main(argv=None):
     parser.add_argument("--rclone", type=Path, required=True)
     parser.add_argument("--rclone-sha256", required=True)
     parser.add_argument("--credential-dir", type=Path, required=True)
+    parser.add_argument("--purpose", choices=("database", "broker-recovery"), default="database")
     parser.add_argument("--stage", choices=("prepare", "login", "finalize"), default="prepare")
     parser.add_argument("--apply", action="store_true")
     args = parser.parse_args(argv)
     try:
-        config = settings(args.rclone, args.rclone_sha256, args.credential_dir)
+        config = settings(args.rclone, args.rclone_sha256, args.credential_dir, purpose=args.purpose)
         if args.stage == "prepare" and not args.client_json:
             raise ValueError("Explicit user-created desktop client JSON required")
         if args.stage == "prepare": desktop_client(args.client_json)

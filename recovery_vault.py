@@ -22,6 +22,7 @@ from server_backup import sha256, _new_json
 
 CONTRACT = 'chronos.encrypted_recovery.v1'
 MAX_BYTES = 64 * 1024**3
+MAX_ENVELOPE_BYTES = 2 * 1024**2
 INDEX = '__chronos_vault_inventory__.json'
 
 
@@ -140,11 +141,15 @@ def seal(directory, recipient_file, tool, target, *, expected_manifest_sha256,
             'encrypted': True, 'retention': 'KEEP_ALL', 'activated': False}
 
 
-def inspect_envelope(path, expected_sha256, *, vault_format=PRIVATE_KIT):
+def _envelope_metadata(path, expected_sha256, *, vault_format):
     path = kit.absolute(path)
-    if sha256(path) != expected_sha256:
+    if not path.is_file() or path.stat().st_nlink != 1:
+        raise ValueError('Single encrypted envelope file required')
+    with path.open('rb') as stream:
+        raw = stream.read(MAX_ENVELOPE_BYTES + 1)
+    if len(raw) > MAX_ENVELOPE_BYTES or hashlib.sha256(raw).hexdigest() != expected_sha256:
         raise ValueError('Independent encrypted envelope SHA required')
-    value = json.loads(path.read_text(encoding='utf-8'))
+    value = json.loads(raw.decode('utf-8'))
     fields = {'contract', 'kit_manifest_sha256', 'kit_inventory_sha256', 'recipient_sha256', 'age_sha256',
               'bytes', 'retention', 'created_at', 'plan_sha256', 'cipher_file', 'cipher_sha256', 'cipher_bytes',
               'activated', 'full_restore_certified'}
@@ -158,8 +163,14 @@ def inspect_envelope(path, expected_sha256, *, vault_format=PRIVATE_KIT):
             or type(value['cipher_bytes']) is not int
             or not 0 < value['cipher_bytes'] <= vault_format.max_bytes + vault_format.archive_overhead):
         raise ValueError('Invalid encrypted envelope')
+    return value
+
+
+def inspect_envelope(path, expected_sha256, *, vault_format=PRIVATE_KIT):
+    path = kit.absolute(path)
+    value = _envelope_metadata(path, expected_sha256, vault_format=vault_format)
     cipher = kit.absolute(path.parent/value['cipher_file'])
-    if (cipher.stat().st_nlink != 1 or cipher.stat().st_size != value['cipher_bytes']
+    if (not cipher.is_file() or cipher.stat().st_nlink != 1 or cipher.stat().st_size != value['cipher_bytes']
             or sha256(cipher) != value['cipher_sha256']):
         raise ValueError('Ciphertext differs from reviewed envelope')
     return value, cipher
@@ -242,13 +253,14 @@ def restore(envelope_path, identity_file, tool, target, *, expected_envelope_sha
     return {**proof, 'decrypted_verified': True}
 
 
-def deliver(envelope_path, config, *, expected_envelope_sha256, runner=None, profile='periodic'):
+def deliver(envelope_path, config, *, expected_envelope_sha256, runner=None, profile='periodic',
+            vault_format=PRIVATE_KIT):
     """Upload exactly ciphertext+minimal envelope; never key/plaintext assets."""
     from drive_backup import runner_for, md5, exact_object, verify_object
     selected = runner_for(profile)  # Validate even with an injected fixture runner.
     runner = runner or selected
     small_runner = runner if runner is not selected else runner_for('periodic')
-    value, cipher = inspect_envelope(envelope_path, expected_envelope_sha256)
+    value, cipher = inspect_envelope(envelope_path, expected_envelope_sha256, vault_format=vault_format)
     envelope_path = kit.absolute(envelope_path)
     objects = []
     remote_envelope = value['cipher_file']+'.json'
@@ -273,18 +285,18 @@ def deliver(envelope_path, config, *, expected_envelope_sha256, runner=None, pro
         verified = verify_object(readback, size=size, checksum=checksum,
                                  expected_id=metadata['ID'] if metadata else None)
         objects.append({'name': remote_name, **verified, 'reused': metadata is not None})
-    inspect_envelope(envelope_path, expected_envelope_sha256)
+    inspect_envelope(envelope_path, expected_envelope_sha256, vault_format=vault_format)
     for item in objects:
         verify_object(exact_object(config, item['name'], runner=runner), size=item['size'],
                       checksum=item['md5'], expected_id=item['id'])
-    inspect_envelope(envelope_path, expected_envelope_sha256)
-    return {'contract': CONTRACT+'.delivery', 'envelope_sha256': expected_envelope_sha256,
+    inspect_envelope(envelope_path, expected_envelope_sha256, vault_format=vault_format)
+    return {'contract': vault_format.contract+'.delivery', 'envelope_sha256': expected_envelope_sha256,
             'root_folder_id': config['root_folder_id'], 'provider_objects': objects, 'ciphertext_only': True,
             'transfer_profile': profile, 'retention': 'KEEP_ALL', 'activated': False, 'full_restore_certified': False}
 
 
 def retrieve(remote_name, config, target, *, expected_envelope_sha256, acl_check=kit._default_acl,
-             runner=None, profile='periodic'):
+             runner=None, profile='periodic', vault_format=PRIVATE_KIT):
     from drive_backup import runner_for, md5, exact_object, verify_object
     selected = runner_for(profile)
     runner = runner or selected
@@ -295,10 +307,11 @@ def retrieve(remote_name, config, target, *, expected_envelope_sha256, acl_check
         raise ValueError('Independent envelope SHA required')
     target = kit._new_target(target, [], acl_check)
     objects = []
+    envelope = None
     for remote_file, local in ((remote_name, target/'vault.json'), (remote_name[:-5], target/remote_name[:-5])):
         metadata = exact_object(config, remote_file, runner=runner)
-        if (not isinstance(metadata, dict) or type(metadata.get('Size')) is not int
-                or not 0 < metadata['Size'] <= (2*1024**2 if local.name == 'vault.json' else MAX_BYTES+1024**3)):
+        size = metadata.get('Size') if isinstance(metadata, dict) else None
+        if type(size) is not int or (not 0 < size <= MAX_ENVELOPE_BYTES if envelope is None else size != envelope['cipher_bytes']):
             raise ValueError('Missing or invalid encrypted provider object')
         checksum = metadata.get('Hashes', {}).get('md5') if isinstance(metadata.get('Hashes'), dict) else None
         if not isinstance(checksum, str) or not re.fullmatch('[0-9a-f]{32}', checksum):
@@ -311,14 +324,15 @@ def retrieve(remote_name, config, target, *, expected_envelope_sha256, acl_check
         if local.stat().st_size != metadata['Size'] or md5(local) != checksum:
             raise ValueError('Provider object changed during download')
         objects.append((remote_file, metadata))
-        if local.name == 'vault.json' and sha256(local) != expected_envelope_sha256:
-            raise ValueError('Independent downloaded envelope SHA mismatch')
-    value, _ = inspect_envelope(target/'vault.json', expected_envelope_sha256)
-    if value['cipher_file'] != remote_name[:-5]: raise ValueError('Downloaded envelope filename mismatch')
+        if envelope is None:
+            envelope = _envelope_metadata(local, expected_envelope_sha256, vault_format=vault_format)
+            if envelope['cipher_file'] != remote_name[:-5]:
+                raise ValueError('Downloaded envelope filename mismatch')
+    inspect_envelope(target/'vault.json', expected_envelope_sha256, vault_format=vault_format)
     for name, item in objects:
         verify_object(exact_object(config, name, runner=runner), size=item['Size'],
                       checksum=item['Hashes']['md5'], expected_id=item['ID'])
-    inspect_envelope(target/'vault.json', expected_envelope_sha256)
+    inspect_envelope(target/'vault.json', expected_envelope_sha256, vault_format=vault_format)
     return {'download_verified': True, 'envelope_sha256': expected_envelope_sha256,
             'transfer_profile': profile, 'activated': False, 'full_restore_certified': False}
 

@@ -13,6 +13,7 @@ from broker_credentials import (
 
 STATE_ROOT = Path(r"D:\chronos-data\broker-collection-state")
 EVIDENCE_ROOT = Path(r"D:\chronos-data\broker-collection-evidence")
+BACKUP_ROOT = Path(r"D:\chronos-data\broker-backup")
 MAX_FILE = 16_000_000
 MAX_FILES = 97  # The runner allows 96 entries plus the manifest.
 MAX_TOTAL = 48_000_000 + 65_536
@@ -38,7 +39,7 @@ def _scope(value):
     path = Path(value)
     if not path.is_absolute() or ".." in path.parts:
         _fail("BROKER_SERVICE_STORAGE_SCOPE")
-    for root in (STATE_ROOT, EVIDENCE_ROOT):
+    for root in (STATE_ROOT, EVIDENCE_ROOT, BACKUP_ROOT):
         if path == root or root in path.parents:
             for part in path.relative_to(root).parts:
                 if (not _ALLOWED_NAMES.fullmatch(part) or part.endswith(".")
@@ -121,7 +122,8 @@ def verify_path(value, *, directory=None):
                 _fail("BROKER_SERVICE_STORAGE_SCOPE")
             if item == path and directory is not None and directory != is_directory:
                 _fail("BROKER_SERVICE_STORAGE_SCOPE")
-            configuration = item.parent == STATE_ROOT and item.name in {"seed.json", "rollforward-config.json"}
+            configuration = (item.parent == STATE_ROOT and item.name in {"seed.json", "rollforward-config.json"}
+                             or item.parent == BACKUP_ROOT and item.name == "config.json")
             _validate_descriptor(**_descriptor(item), directory=is_directory,
                                  root=item == root, seed=configuration)
         return path
