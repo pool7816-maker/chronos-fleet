@@ -329,6 +329,10 @@ with tab_perf:
     from server_monitor import read_broker_status
     from ui.broker_collection_panel import render_broker_collection_panel
     render_broker_collection_panel(load_review=load_broker_collection_review, load_monitor=read_broker_status)
+    from broker_sync_review import load_sync_review
+    from broker_sync_snapshot import load_account_snapshot
+    from ui.broker_sync_panel import render_broker_sync_panel
+    render_broker_sync_panel(load_review=load_sync_review, load_accounts=load_account_snapshot)
     show = []
     for row in daily_rows:
         show.append({

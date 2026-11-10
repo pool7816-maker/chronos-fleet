@@ -116,6 +116,9 @@ def test_partial_latest_keeps_last_complete_rows_and_reports_the_gap(archive):
     cash = resources[_CASH]
     assert cash["attempt"]["status"] == "PARTIAL"
     assert cash["complete"]["rows"][-1] == {"currency": "USD", "buying_power": "23.456"}
+    assert cash["attempt"]["run_evidence"] != cash["complete"]["run_evidence"]
+    assert cash["attempt"]["evidence_sha256"] != cash["complete"]["evidence_sha256"]
+    assert cash["attempt"]["account_scope_sha256"] == cash["complete"]["account_scope_sha256"]
     assert "PRIVATE-ACCOUNT" not in json.dumps(review)
     assert sorted(path.name for path in archive[0].iterdir()) == ["current.json", "seed.json"]
 

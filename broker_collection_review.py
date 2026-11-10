@@ -175,6 +175,9 @@ def load_broker_collection_review(*, state_root=STATE_ROOT, evidence_root=EVIDEN
                 requests = state._requests(result["next_requests"])
                 state._same_scopes(seed_requests, requests)
             for resource, observed, source, window, pin in _run_windows(result, files, name, scope_map, finished):
+                if resource in SNAPSHOT_RESOURCES:
+                    observed.update(run_evidence=pointer["manifest_sha256"], evidence_sha256=pin,
+                                    account_scope_sha256=window["scope"]["account_scope_sha256"])
                 latest_attempt.setdefault(resource, observed)
                 if observed["status"] == "COMPLETE" and resource not in complete:
                     rows = _complete_rows(resource, source, window, pin)
