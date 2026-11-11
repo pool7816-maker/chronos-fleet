@@ -97,18 +97,25 @@ def create_app(access=None, *, writes_enabled=False, web_directory=None, backup_
         from platform_broker_trades import list_api_reviews
         return response(await run_in_threadpool(list_api_reviews))
 
+    async def broker_sync_status(request):
+        from broker_sync_status import load
+        try:
+            return response(await run_in_threadpool(load))
+        except (OSError, ValueError, RuntimeError, KeyError, TypeError, AttributeError):
+            raise APIError("BROKER_SYNC_UNAVAILABLE", "증권사 동기화 범위를 확인하지 못했습니다.", 503) from None
+
     async def broker_activity(request):
-        from ui.broker_activity_panel import _display, load_broker_activity
+        from ui.broker_activity_panel import load_broker_activity, select_activity
 
         try:
             activity = await run_in_threadpool(load_broker_activity)
             if activity is None:
                 return response({"rows": [], "matched_count": 0, "through": None,
                                  "published_at": None, "current": False})
-            rows = activity["rows"]
-            return response({"rows": [_display(row) for row in rows[:30]], "matched_count": len(rows),
-                             "through": activity["through"], "published_at": activity["published_at"],
-                             "current": activity["current"]})
+            try:
+                return response(select_activity(activity, query(request)))
+            except ValueError:
+                raise APIError("INVALID_QUERY", "증권사·유형·날짜·페이지 선택을 확인하세요.", 422) from None
         except (OSError, ValueError, RuntimeError, KeyError, TypeError, AttributeError):
             raise APIError("BROKER_ACTIVITY_UNAVAILABLE", "증권사 거래 자료를 확인하지 못했습니다.", 503) from None
 
@@ -275,6 +282,7 @@ def create_app(access=None, *, writes_enabled=False, web_directory=None, backup_
         Route("/api/v1/broker-activity",broker_activity,methods=["GET"]),
         Route("/api/v1/broker-refresh",broker_refresh,methods=["GET"]),
         Route("/api/v1/broker-trade-reviews",broker_trade_reviews,methods=["GET"]),
+        Route("/api/v1/broker-sync-status",broker_sync_status,methods=["GET"]),
         Route("/api/v1/performance",performance,methods=["GET"]),
         Route("/api/v1/receipts/{request_id}",receipt,methods=["GET"]),
         Route("/api/v1/receipts/{request_id}/effects",command_effect,methods=["GET"]),

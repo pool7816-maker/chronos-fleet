@@ -25,7 +25,7 @@ def read_refresh_marker(*, now=None, state_root=STATE_ROOT, include_ledger=False
             return {"key": digest(["NOT_CONFIGURED", required_day, ledger]), "status": "NOT_CONFIGURED"}
         root = state._root(state_root, private=True)
         raw = [state._read_pointer(root), _optional(root / CONFIG_NAME, 65_536),
-               _optional(root / POINTER_NAME, 2048)]
+               _optional(root / POINTER_NAME, 2048), _optional(root / "pipeline-status.json", 4096)]
         return {"key": digest([required_day, ledger, *[state._hash(value) if value is not None else None for value in raw]]),
                 "status": "AVAILABLE"}
     except (OSError, ValueError, TypeError, KeyError, AttributeError, OverflowError, RuntimeError, sqlite3.Error):

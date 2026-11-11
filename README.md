@@ -5,7 +5,7 @@
 Python/Streamlit 기반 투자 포트폴리오 관리 시스템.
 개인 1인용 프로젝트다. **주 PC를 교체할 때 이 저장소 하나로 본체와 어드바이저를 함께 설치**한다.
 운영 DB는 주 PC의 `D:\chronos-data\db\chronos.db`다. 11월 11일 작업 시작은 v14였으며,
-메리츠 결제 연결용 선택 v16의 실제 적용 여부는 [실행 결과](docs/BROKER_SETTLEMENT_IMPORT_20261111.md)와
+메리츠 v16의 첫 4건 기장 이후 전체 수집·토스 배당용 선택 v15의 실제 적용 여부는 [실행 결과](docs/BROKER_FULL_SYNC_20261111.md)와
 현재 스키마로 확인한다. 연구 자료는 지정 Google Drive에서
 읽으며 DB·투자자료·키는 GitHub에 올리지 않는다.
 

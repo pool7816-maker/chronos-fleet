@@ -2,6 +2,7 @@
 from datetime import datetime, timedelta
 from contextlib import nullcontext
 from pathlib import Path
+import pytest
 
 from broker_collection_execution import execute_plan
 from broker_collection_plan import CHECKPOINT, KST
@@ -73,3 +74,20 @@ def test_bounded_run_can_leave_backlog_after_all_attempted_windows_succeed(monke
 def test_followup_is_deferred_when_time_budget_is_low(monkeypatch):
     result, calls = _rounds(monkeypatch, [_request("meritz.fx", 14)], clock=iter([0, 455]))
     assert calls == [["meritz.fx"]] and result["remaining_history_days"] == 7
+
+
+@pytest.mark.parametrize('ledger,failed,expected',[('ADMISSION_PENDING',0,1),('COMPLETE',1,1),('REVIEW_REQUIRED',0,0),('COMPLETE',0,0)])
+def test_service_exit_status_drives_retry_without_erasing_successful_raw_collection(monkeypatch,ledger,failed,expected):
+    import broker_ledger_worker
+    import broker_pipeline_status
+    import broker_rollforward_store
+    monkeypatch.setattr(runner,'_require_service_principal',lambda:None)
+    monkeypatch.setattr(runner,'collection_lock',lambda **k:nullcontext(object()))
+    monkeypatch.setattr(runner,'load_state',lambda *a,**k:object())
+    monkeypatch.setattr(runner,'run_bounded',lambda *a,**k:{'status':'COMPLETE','window_count':9,'intraday_failed':failed})
+    monkeypatch.setattr(broker_rollforward_store,'publish_rollforward',lambda *a,**k:{'status':'PUBLISHED'})
+    monkeypatch.setattr(broker_ledger_worker,'post_all_verified_initials',lambda:{'status':ledger})
+    saved=[]
+    monkeypatch.setattr(broker_pipeline_status,'write',lambda lock,result:saved.append(result.copy()))
+    assert runner.main(['--seed','seed.json','--expected-seed-sha256','a'*64,'--service','--run'])==expected
+    assert saved[0]['status']=='COMPLETE' and saved[0]['ledger']['status']==ledger

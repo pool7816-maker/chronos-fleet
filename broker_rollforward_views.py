@@ -140,7 +140,7 @@ def load_history_view(config, generation, current, *, load_ledger=_read_ledger):
     review = reconcile_history([row for _, row in sources], ledger)
     for row in review["source_rows"]:
         resource, source = sources[row["source_index"]]
-        row.update(resource=resource, source_day=source["day_candidates"][0])
+        row.update(resource=resource, source_day=source["day_candidates"][0], source_flow=source.get("source_flow"))
     review.update(from_date=first, to_date=last, ledger_state=state, rollforward=metadata,
                   dividend_review=review_dividends(review["source_rows"], dividends),
                   coverage={name: coverage[name + ".transactions"] for name in ("meritz", "toss")})

@@ -20,6 +20,11 @@ LABELS = {
     "BROKER_TOSS_HISTORY_GAP": "토스 기간 이력에 미확인 날짜가 있음",
     "BROKER_REVIEW_STALE": "최신 증권사 수집분의 대조본 발행 대기",
     "BROKER_REVIEW_UNVERIFIED": "증권사 대조본을 검증할 수 없음",
+    "BROKER_PIPELINE_UNVERIFIED": "증권사 수집·기장 처리 확인서 검증 필요",
+    "BROKER_LEDGER_PENDING": "증권사 금융 원장 자동 기장 보류",
+    "BROKER_LEDGER_REVIEW_REQUIRED": "증권사 금융 원장에 검토할 변경·예외가 있음",
+    "BROKER_INTRADAY_INCOMPLETE": "증권사 당일 조회 일부 미완료",
+    "BROKER_UNCLASSIFIED_ACTIVITY": "증권사 새 거래 유형의 의미 확인 필요",
 }
 _DUE = time(10, 35)  # 10:20 KST scheduled run plus 15 minutes.
 _MAX_RUNS = 7  # One launch may commit up to three rounds.
@@ -170,4 +175,20 @@ def observe_broker(*, state_root=STATE_ROOT, evidence_root=EVIDENCE_ROOT, now=No
             issues["BROKER_REVIEW_STALE"] = "warning"
     except _BAD_EVIDENCE:
         issues["BROKER_REVIEW_UNVERIFIED"] = "critical"
+    try:
+        from broker_pipeline_status import read as pipeline
+        report = pipeline(state_root=root, now=now) if _existing(root / "pipeline-status.json") else {"status": "NOT_REPORTED"}
+        if report["status"] == "CURRENT":
+            if report["ledger"] == "ADMISSION_PENDING":
+                issues["BROKER_LEDGER_PENDING"] = "warning"
+            elif report["ledger"] == "REVIEW_REQUIRED":
+                issues["BROKER_LEDGER_REVIEW_REQUIRED"] = "warning"
+            if report["intraday_failed"]:
+                issues["BROKER_INTRADAY_INCOMPLETE"] = "warning"
+            if report["unknown_rows"]:
+                issues["BROKER_UNCLASSIFIED_ACTIVITY"] = "warning"
+        elif not running and (report["status"] != "NOT_REPORTED" or task and task.get("include_current_day") is True):
+            issues["BROKER_PIPELINE_UNVERIFIED"] = "warning"
+    except _BAD_EVIDENCE:
+        issues["BROKER_PIPELINE_UNVERIFIED"] = "warning"
     return issues

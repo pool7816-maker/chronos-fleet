@@ -68,10 +68,22 @@ def post_verified_initials():
                        "reason": "API 실제 USD 결제·예수금 변동·RP 대조", "expected_review_sha256": prepared["review_sha256"]}}
             commands.execute(server["owner_login"], request, writes_enabled=True, new_record_guard=gate.require_ready)
             result["stored"] += 1
-        if result["needs_review"]:
+        if result["needs_review"] and result["status"] == "COMPLETE":
             result["status"] = "REVIEW_REQUIRED"
         return result
     except Exception:
         # Do not erase a committed collection or disclose broker rows/keys.
         # Durable heads are rechecked before every later admission attempt.
         return {"status": "ADMISSION_PENDING", "reason_code": "BROKER_LEDGER_ADMISSION_REQUIRED"}
+
+
+def post_all_verified_initials():
+    from broker_dividend_worker import post_verified_dividends
+    results = {"meritz_trades": post_verified_initials(), "toss_dividends": post_verified_dividends()}
+    values = [value for value in results.values() if value is not None]
+    if not values:
+        return None
+    status = ("ADMISSION_PENDING" if any(v["status"] == "ADMISSION_PENDING" for v in values) else
+              "REVIEW_REQUIRED" if any(v["status"] == "REVIEW_REQUIRED" for v in values) else "COMPLETE")
+    return {"status": status, **{key: sum(v.get(key, 0) for v in values)
+            for key in ("verified", "stored", "already_recorded", "needs_review")}, "workers": results}

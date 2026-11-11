@@ -14,24 +14,29 @@ from ui.broker_rollforward_panel import RESOURCE_LABELS, source_labels
 
 _PROVIDERS = {"meritz": "메리츠", "toss": "토스"}
 _KINDS = {"ALL": "전체", "TRADE": "매매·체결 관측", **{
-    key: label for key, label in KIND_LABELS.items() if key not in {"ORDER", "EXECUTION", "TRADE"}
+    key: label for key, label in KIND_LABELS.items() if key not in {"EXECUTION", "TRADE"}
 }}
 _DIRECTIONS = {
     **TRADE_ACTIONS, "FOREIGN_BUY": "외화 매수", "FOREIGN_SELL": "외화 매도",
     "EXCHANGE_IN": "환전 입금", "EXCHANGE_OUT": "환전 출금", "CANCELLATION": "취소",
+    "SOURCE_IN": "입금·입고 관측", "SOURCE_OUT": "출금·출고 관측",
 }
 
 
 def _history_row(row):
     provider, kind = row["provider"], row["kind"]
-    source, basis, day = source_labels(row, provider)
+    current_order = row.get('resource') == 'toss.current_orders'
+    source, basis, day = (('토스 진행·종료 주문 관측','주문일(KST)',row['source_day']) if current_order else source_labels(row, provider))
     return {
         "provider": provider, "day": day, "source": source, "basis": basis,
-        "kind": "TRADE" if kind in {"TRADE", "ORDER", "EXECUTION"} else kind,
-        "state": "취소 관측" if row["cancellation"] else "증권사 보고",
-        "ticker": row["ticker"], "action": row["action"],
+        "kind": 'ORDER' if current_order else "TRADE" if kind in {"TRADE", "ORDER", "EXECUTION"} else kind,
+        "state": ("취소 관측" if row["cancellation"] else "증권사 보고")
+                 + ((" · 진행 중 주문" if row.get('query_group')=='OPEN' else " · 종료 주문")
+                    + " · 결제 별도" if current_order else " · 당일 관측·변경 가능" if row.get("provisional") else ""),
+        "ticker": row["ticker"], "action": (row["action"] if row["action"] in ("BUY", "SELL") else
+            {"IN":"SOURCE_IN", "OUT":"SOURCE_OUT"}.get(row.get("source_flow"), row["action"])),
         "currency": row["currency"], "quantity": row["quantity"], "price": row["unit_price"],
-        "amount": row["amount"], "net": row["net_amount"], "krw": row["amount_krw"],
+        "amount": row["amount"], "net": row.get("net_amount"), "krw": row.get("amount_krw"),
     }
 
 
@@ -46,7 +51,8 @@ def _fx_row(row):
     return {
         "provider": provider, "day": row["day"], "source": RESOURCE_LABELS[f"{provider}.fx"],
         "basis": "증권사 거래일" if provider == "meritz" else "결제일(KST)",
-        "kind": "FX", "state": state, "ticker": None, "action": row["direction"],
+        "kind": "FX", "state": state + (" · 당일 관측·변경 가능" if row.get("provisional") else ""),
+        "ticker": None, "action": row["direction"],
         "currency": row["currency"], "quantity": None, "price": None,
         "amount": row["amount_fx"], "net": row["net_amount"], "krw": row["amount_krw"],
         "fx_rate": row["applied_rate"],
@@ -80,7 +86,21 @@ def load_broker_activity():
     if generation is None:
         return None
     history = load_history_view(config, generation, current, load_ledger=lambda *_: ([], {}, []))
-    return _build_activity(history, load_fx_view(config, generation, current))
+    activity = _build_activity(history, load_fx_view(config, generation, current))
+    from broker_intraday import load as load_intraday
+    try:
+        intraday = load_intraday(symbols=generation["meritz_symbols"])
+        import broker_collection_state as state
+        from broker_service_storage import STATE_ROOT
+        if state._hash(state._read_pointer(STATE_ROOT)) != generation["collection_pointer_sha256"]:
+            raise ValueError("ACTIVITY_COLLECTION_CHANGED")
+        extra = [_fx_row(row) if row["resource"].endswith(".fx") else _history_row(row)
+                 for row in intraday["rows"] if row["resource"].endswith(".fx") or row["kind"] != "FX"]
+        activity["rows"] = sorted([*activity["rows"], *extra], key=lambda row: row["day"], reverse=True)
+        activity["intraday"] = {key: intraday[key] for key in ("day", "resources", "current")}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, RuntimeError):
+        activity["intraday"] = {"current": False, "status": "UNAVAILABLE"}
+    return activity
 
 
 def _quantity(value):
@@ -88,6 +108,35 @@ def _quantity(value):
         return "—"
     text = format(Decimal(value), ",f")
     return text.rstrip("0").rstrip(".") if "." in text else text
+
+
+def select_activity(activity, query):
+    """Bounded filters/pagination shared by the authenticated mobile reader."""
+    import re
+    if set(query) - {"provider", "kind", "from", "to", "page", "size"}:
+        raise ValueError("ACTIVITY_QUERY")
+    provider, kind = query.get("provider", "ALL"), query.get("kind", "ALL")
+    if provider not in {"ALL", *_PROVIDERS} or kind not in _KINDS:
+        raise ValueError("ACTIVITY_FILTER")
+    start, end = query.get("from", date.min.isoformat()), query.get("to", date.max.isoformat())
+    if (date.fromisoformat(start).isoformat() != start or date.fromisoformat(end).isoformat() != end or start > end):
+        raise ValueError("ACTIVITY_DATE")
+    numbers = [query.get("page", "1"), query.get("size", "30")]
+    if any(not isinstance(n, str) or not re.fullmatch(r"[1-9][0-9]{0,5}", n) for n in numbers):
+        raise ValueError("ACTIVITY_PAGE")
+    page, size = map(int, numbers)
+    if size > 100:
+        raise ValueError("ACTIVITY_PAGE")
+    rows = [r for r in activity["rows"] if provider in ("ALL", r["provider"])
+            and kind in ("ALL", r["kind"]) and start <= r["day"] <= end]
+    pages = max(1, (len(rows) + size - 1) // size)
+    page = min(page, pages)
+    return {"rows": [_display(r) for r in rows[(page-1)*size:page*size]], "matched_count": len(rows),
+            "page": page, "pages": pages, "through": activity["through"],
+            "published_at": activity["published_at"], "current": activity["current"],
+            "intraday": activity.get("intraday"), "options": {
+                "providers": [{"code": k, "label": v} for k, v in {"ALL": "전체", **_PROVIDERS}.items()],
+                "kinds": [{"code": k, "label": v} for k, v in _KINDS.items()]}}
 
 
 def _display(row):
@@ -104,6 +153,8 @@ def _display(row):
 
 def render_broker_activity_panel(st):
     st.subheader("📋 증권사 거래·현금 내역")
+    from ui.broker_sync_status_panel import render as render_sync_status
+    render_sync_status(st)
     st.caption("30초마다 발행된 증권사 내역을 다시 확인합니다.")
     try:
         activity = load_broker_activity()
@@ -115,6 +166,11 @@ def render_broker_activity_panel(st):
         return
     published = datetime.fromisoformat(activity["published_at"]).astimezone(KST).strftime("%Y-%m-%d %H:%M")
     st.caption(f"{activity['through']}까지 조회 · 증권사 자료 갱신 {published} KST")
+    intraday = activity.get("intraday", {})
+    if intraday.get("current"):
+        st.caption(f"{intraday['day']} 당일 내역도 포함합니다. 당일 관측은 이후 변경될 수 있습니다.")
+    else:
+        st.warning("당일 내역 전체를 확인하지 못했습니다. 전날까지의 검증 범위와 구분해서 보세요.")
     if not activity["current"]:
         st.warning("최신 수집이 완료되기 전까지 마지막으로 검증한 범위의 내역을 표시합니다.")
     provider_labels = {"ALL": "전체", **_PROVIDERS}

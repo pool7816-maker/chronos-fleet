@@ -22,7 +22,7 @@ MERITZ_KINDS = {
 }
 TOSS_KINDS = {
     'BUY': 'TRADE', 'SELL': 'TRADE', 'DEPOSIT': 'DEPOSIT', 'WITHDRAWAL': 'WITHDRAWAL',
-    'INTEREST': 'INTEREST', 'DIVIDEND': 'DIVIDEND', 'EXCHANGE_IN': 'FX', 'EXCHANGE_OUT': 'FX',
+    'INTEREST': 'INTEREST', 'DIVIDEND': 'DIVIDEND', 'FEE': 'FEE', 'EXCHANGE_IN': 'FX', 'EXCHANGE_OUT': 'FX',
     'SECURITIES_TRANSFER_IN': 'TRANSFER', 'SECURITIES_TRANSFER_OUT': 'TRANSFER',
 }
 
@@ -73,6 +73,7 @@ def project_meritz(transactions, orders, symbols, *, source_pin):
         rows.append({'provider': 'meritz', 'kind': kind, 'action': 'OTHER',
             'day_candidates': [_compact_day(row['tr_date'])], 'ticker': symbols.get(row.get('iscd')),
             'quantity': _amount(row.get('if_tr_qty')), 'unit_price': _amount(row.get('byng_unpr')),
+            'source_flow': {'1':'IN','2':'OUT'}.get(row.get('io_cls_code')),
             'currency': None, 'amount_krw': _amount(row.get('tr_amt')),
             'amount': _amount(row.get('frcr_tr_amt')),
             'cancellation': row['cncl_yn'] == 'Y', 'evidence_ref': _reference(source_pin, 'transactions', index)})
@@ -107,6 +108,8 @@ def project_toss(transactions, closed_orders, *, source_pin):
         code = row['transactionType']
         rows.append({'provider': 'toss', 'kind': TOSS_KINDS.get(code, 'UNKNOWN'),
             'action': code if code in ('BUY', 'SELL') and row['settled'] else 'OTHER',
+            'source_flow': ('IN' if code in ('DEPOSIT','DIVIDEND','INTEREST','SECURITIES_TRANSFER_IN') else
+                            'OUT' if code in ('WITHDRAWAL','SECURITIES_TRANSFER_OUT') else None),
             'day_candidates': _toss_days(row), 'ticker': row['symbol'],
             'quantity': _amount(row['quantity']), 'unit_price': _amount(row['filledPrice']),
             'currency': row['currency'], 'amount': _amount(row['amount']), 'net_amount': _amount(row['netAmount']),

@@ -47,3 +47,15 @@ def test_unknown_or_non_broker_single_migration_is_rejected(v14):
     for value in (1,14,17,-1):
         with pytest.raises(SchemaMigrationError):
             selected_migrations(inspect_schema(),value)
+
+
+def test_dividend_extension_can_follow_the_existing_trade_extension(v14,monkeypatch):
+    monkeypatch.setattr('backup_db.backup_db',lambda:'isolated-backup')
+    apply_migrations(migrations=selected_migrations(inspect_schema(),16),backup=True)
+    apply_migrations(migrations=selected_migrations(inspect_schema(),15),backup=True)
+    status=inspect_schema()
+    assert status.compatible and status.current_version==16 and status.pending_versions==()
+    with v14.conn() as con:
+        from broker_trade_import_schema import validate as trade
+        from broker_dividend_import_schema import validate as dividend
+        assert not trade(con) and not dividend(con)

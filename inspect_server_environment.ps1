@@ -27,11 +27,14 @@ if ($brokerTask) {
         $seed='D:\chronos-data\broker-collection-state\seed.json'
         $seedHash=(Get-FileHash -LiteralPath $seed -Algorithm SHA256).Hash.ToLowerInvariant()
         $arguments='-B -E -s -X utf8 "'+(Join-Path $repoRoot 'run_broker_collection.py')+'" --seed "'+$seed+'" --expected-seed-sha256 '+$seedHash+' --service --run --max-window-days 7'
+        $includeCurrentDay=($brokerTask.Actions.Count -eq 1 -and $brokerTask.Actions[0].Arguments -ceq ($arguments+' --include-current-day'))
+        $retryBound=($includeCurrentDay -and $brokerTask.Settings.RestartCount -eq 3 -and $brokerTask.Settings.RestartInterval -eq 'PT3M') -or
+            (-not $includeCurrentDay -and $brokerTask.Settings.RestartCount -eq 0)
         $daily=@($brokerTask.Triggers | Where-Object {$_.CimClass.CimClassName -eq 'MSFT_TaskDailyTrigger'})
         $boot=@($brokerTask.Triggers | Where-Object {$_.CimClass.CimClassName -eq 'MSFT_TaskBootTrigger'})
         $actions=@($brokerTask.Actions)
         $bound=($actions.Count -eq 1 -and $actions[0].Execute -ieq (Join-Path $repoRoot 'venv\Scripts\python.exe') -and
-            $actions[0].WorkingDirectory -ieq $repoRoot -and $actions[0].Arguments -ceq $arguments -and
+            $actions[0].WorkingDirectory -ieq $repoRoot -and ($actions[0].Arguments -ceq $arguments -or $includeCurrentDay) -and $retryBound -and
             $brokerTask.Principal.UserId -in @('LOCAL SERVICE','S-1-5-19') -and
             $brokerTask.Principal.LogonType -eq 'ServiceAccount' -and $brokerTask.Principal.RunLevel -eq 'Limited' -and
             $brokerTask.Settings.MultipleInstances -eq 'IgnoreNew' -and $brokerTask.Settings.StartWhenAvailable -and
@@ -45,7 +48,7 @@ if ($brokerTask) {
             $last=[DateTimeOffset]::new($local, [TimeSpan]::FromHours(9)).ToString('o')
         }
         $broker=@{present=$true;bound=[bool]$bound;state=[string]$brokerTask.State;
-            last_result=[long]$info.LastTaskResult;last_run_at=$last}
+            last_result=[long]$info.LastTaskResult;last_run_at=$last;include_current_day=[bool]$includeCurrentDay}
     }
     catch { $broker=@{present=$true;bound=$false} }
 }

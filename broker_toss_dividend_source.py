@@ -93,7 +93,7 @@ def _day_rows(source, window, credential_pin, day, planned, stored):
     return sorted(projected, key=digest), sorted(fingerprints)
 
 
-def _read_day(day, now, state_root, evidence_root):
+def _read_day(day, now, state_root, evidence_root, minimum_observations=2):
     day_text = day.isoformat()
     root = state._root(state_root, private=True)
     seed = root / "seed.json"
@@ -149,9 +149,9 @@ def _read_day(day, now, state_root, evidence_root):
                 return _unavailable(day_text, "CHANGED_OR_INCOMPLETE")
             if not observations or stored.date() != observations[0]["at"].date():
                 observations.append({"at": stored, "manifest": manifest, "window": pin, "rows": rows, "facts": facts})
-        if len(observations) == 2:
+        if len(observations) == minimum_observations:
             break
-    if (len(observations) != 2 or state._read_pointer(root) != initial_pointer
+    if (len(observations) != minimum_observations or state._read_pointer(root) != initial_pointer
             or state._read_bound(seed, limit=state._MAX_SEED) != seed_raw):
         return _unavailable(day_text)
     rows = observations[0]["rows"]
@@ -164,9 +164,11 @@ def _read_day(day, now, state_root, evidence_root):
             "observed_at": observations[0]["at"].isoformat(), "observation_count": len(observations)}
 
 
-def load_dividend_day(day, *, now=None, state_root=STATE_ROOT, evidence_root=EVIDENCE_ROOT):
+def load_dividend_day(day, *, now=None, state_root=STATE_ROOT, evidence_root=EVIDENCE_ROOT, minimum_observations=2):
     """Return evidence consistency for a closed KST day, not provider finality."""
     try:
+        if type(minimum_observations) is not int or minimum_observations not in (1, 2):
+            raise ValueError()
         parsed = _day(day)
         checked = _kst(datetime.now(timezone.utc) if now is None else now)
         if parsed >= checked.date():
@@ -174,7 +176,7 @@ def load_dividend_day(day, *, now=None, state_root=STATE_ROOT, evidence_root=EVI
     except _BAD_EVIDENCE:
         raise ValueError("TOSS_DIVIDEND_DAY_INVALID") from None
     try:
-        return _read_day(parsed, checked, state_root, evidence_root)
+        return _read_day(parsed, checked, state_root, evidence_root, minimum_observations)
     except _BAD_EVIDENCE:
         return _unavailable(day)
 

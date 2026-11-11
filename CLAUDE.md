@@ -10,14 +10,21 @@
   Phase127 실제 DB v11·미발행 새 세대·전략 수치 보존·문서 해시/과거 동결 보관 경계를 구분한다.
 - 신전략 투자 논리·전략·전술 상세 정본:
   `docs/INVESTMENT_METHODOLOGY_ADAPTIVE_GROWTH_V2.md`
-- DB (운영): `D:\chronos-data\db\chronos.db` (2026-10-27 SSD 이전·v14).
+- DB (운영): `D:\chronos-data\db\chronos.db` (SSD 운영, 메리츠 v16 실제 적용).
+  토스 배당 선택 v15 및 최신 적용 상태는 `docs/BROKER_FULL_SYNC_20261111.md`의 실행 결과와 실제 schema를 따른다.
   구 `G:\내 드라이브\chronos-fleet-db\chronos.db`는 원본 보존/retired이며 운영 경로로 재접속하지 않는다.
 
 ## 실행 환경
 
+- 2026-11-11 전체 동기화 확인/확장: `docs/BROKER_FULL_SYNC_20261111.md`.
+  메리츠 4건/연결 8행의 실제 기장·동일 요청 재시도·원장 448행을 확인했다.
+  당일 조회·토스 주문 관측·모바일 전체 페이지·범위/기장 상태·미확인 유형/실패 감시와
+  토스 배당의 향후 자동 기장을 연결한다. 이번 작업은 GitHub push+Drive 미러 승인을 받았다.
+  실제 새 적용·선택 v15·예약 재시도 정책과 복구 보존은 위 문서의 보호된 결과를 확인한다.
+
 - 2026-11-11 현재 운영 인계: `docs/START_NEW_CHAT.md`, `docs/TODO_NEXT.md` 및
   `docs/BROKER_LEDGER_SYNC_20261110.md`. PC와 모바일의 현재 계좌·거래 목록은
-  메리츠·토스 수집 자료를 읽는다. 운영 DB v14와 과거 기록의 원장·결제 검증은 이어간다.
+  메리츠·토스 수집 자료를 읽는다. v16의 첫 묶음 이후 남은 원장·결제 검증은 이어간다.
 
 - 2026-10-28 당시 운영 검증 기록: docs/PLATFORM_HANDOVER_20261028.md.
   Healthchecks 60초/180초 유예·공식 봇 DOWN/UP 폰 수신, 같은 Advisor 프로젝트의 새 상담 채팅 RO 도구 14개 노출,
@@ -704,11 +711,11 @@ v2가 현재 판단 권한을 가지지만 코드 등록만으로 자동 주문 
 
 메리츠 API 결제 연결의 새 개발 계약은 `docs/BROKER_SETTLEMENT_IMPORT_20261111.md`다.
 별도 명세 대신 API 실제 결제·예수금 이동을 사용하라는 사용자 원칙을 지킨다.
-선택 v16은 새 소스의 준비이며 실제 운영 적용 여부는 실행 결과로 확인한다.
+선택 v16의 첫 실제 기장은 완료했다. 전체 동기화의 후속 계약은 `docs/BROKER_FULL_SYNC_20261111.md`다.
 
 활성 테이블·migration 정본은 현재 인수인계서 §10과 `schema_migrations.py`다.
 이번 세션 부팅 때 운영 DB는 v14였다. 메리츠 선택 v16의 실제 적용·현재 버전은 위 실행 결과와
-읽기 전용 schema 조회로 확인한다. 토스 배당 묶음용 선택 v15는 적격 배당이 검증될 때까지 분리한다.
+읽기 전용 schema 조회로 확인한다. 이번 미래 자동 기장 준비의 선택 v15는 명시 적용 결과를 확인한다.
 Phase125~127 당시 공용 DB는 migration v11이었고 기존 1~10과 새 이력 6테이블을
 보존했다. 새 세대 발행은 별도 검증·승인 대상이다.
 `trade_journal`, `broadcast_log`, `review_settlement`, `prediction_verdict`는 제거된

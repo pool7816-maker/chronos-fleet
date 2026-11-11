@@ -147,6 +147,28 @@ def _prior(con, plan):
     return {"principal": principal, "request_id": request_id}
 
 
+def recorded_day(con, account_uuid, day):
+    """Validate durable links even after a day leaves recent collection windows."""
+    _required_schema(con)
+    key = _uuid(account_uuid), _day(day).isoformat()
+    row = con.execute("SELECT content_sha256,events_sha256,principal,request_id FROM broker_dividend_day "
+                      "WHERE account_uuid=? AND settlement_day=?", key).fetchone()
+    if row is None:
+        return None
+    rows = [{"ticker": ticker, "net_cash_usd": net, "reported_fx_rate": rate} for ticker, net, rate in con.execute(
+        "SELECT source_ticker,net_usd_text,rate_text FROM broker_dividend_event WHERE account_uuid=? "
+        "AND settlement_day=? ORDER BY occurrence", key)]
+    plan = {"account_uuid": key[0], "day": key[1], "content_sha256": row[0], "events_sha256": row[1], "rows": rows}
+    if digest(rows) != row[1]:
+        raise ValueError("BROKER_DIVIDEND_LINK_INTEGRITY")
+    result = _prior(con, plan)
+    from platform_commands import find
+    receipt = find(con, row[2], row[3])
+    if receipt is None or receipt[0] != COMMAND or receipt[2]["facts"]["day"] != day:
+        raise ValueError("BROKER_DIVIDEND_LINK_INTEGRITY")
+    return result
+
+
 def prepare(con, source, *, account_uuid, first_day, fx_policy):
     """Bind the verified whole day to an explicitly enrolled account and policy."""
     _required_schema(con)

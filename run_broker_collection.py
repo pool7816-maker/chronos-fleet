@@ -9,7 +9,7 @@ import uuid
 
 import broker_credentials
 from broker_collection_execution import execute_plan
-from broker_collection_plan import build_plan
+from broker_collection_plan import HISTORY_DATE_BASIS, build_plan
 from broker_collection_sources import fetch_partitioned, fetch_window
 from broker_collection_state import STATE_ROOT, collection_lock, commit_state, load_state
 from broker_readonly_transport import ReadOnlySession
@@ -78,7 +78,7 @@ def _launch(state):
 
 
 def run_once(state, lock, *, now, max_window_days=7, evidence_root=OUTPUT_ROOT,
-             catchup_scopes=None, deadline=None, launch=None):
+             catchup_scopes=None, deadline=None, launch=None, include_current_day=False):
     if deadline is None:
         deadline = time.monotonic() + RUN_SECONDS
     plan = build_plan(state.requests, now=now, max_window_days=max_window_days,
@@ -90,7 +90,8 @@ def run_once(state, lock, *, now, max_window_days=7, evidence_root=OUTPUT_ROOT,
     if launch is None:
         with _launch(state) as owned:
             return run_once(state, lock, now=now, max_window_days=max_window_days, evidence_root=evidence_root,
-                            catchup_scopes=catchup_scopes, deadline=deadline, launch=owned)
+                            catchup_scopes=catchup_scopes, deadline=deadline, launch=owned,
+                            include_current_day=include_current_day)
 
     credential_pin, credentials, sessions, accounts, blocked, last_read = launch
     evidence_root = Path(evidence_root)
@@ -104,6 +105,7 @@ def run_once(state, lock, *, now, max_window_days=7, evidence_root=OUTPUT_ROOT,
     writer = ServiceEvidenceWriter() if service else _PrivateWriter()
     recorders = {}
     window_number = 0
+    intraday_attempts = []
 
     def read_back(path, limit):
         return read_private(path, limit=limit) if service else _read(path, limit=limit, inherited=True)
@@ -147,6 +149,19 @@ def run_once(state, lock, *, now, max_window_days=7, evidence_root=OUTPUT_ROOT,
                 raise ValueError('ACCOUNT_SCOPE_CHANGED')
             extra = {'include_settlement_details': True} if include_settlement_details else {}
             reply = fetch_partitioned(window, lambda part: fetch_window(part, call=bound_read, account_seq=account, **extra))
+            if include_current_day and resource in HISTORY_DATE_BASIS:
+                from broker_intraday import attach
+                reply = attach(reply, window, now=now, fetch=lambda selected: fetch_partitioned(
+                    selected, lambda part: fetch_window(part, call=bound_read, account_seq=account, **extra)))
+                intraday_attempts.append(reply['result']['intraday']['reply']['status'])
+                if resource == 'toss.transactions':
+                    from broker_toss_orders import collect as collect_orders
+                    try:
+                        orders = collect_orders(bound_read, account)
+                    except Exception:
+                        orders = {'summary': {'status': 'FAILED'}}
+                    reply['result']['intraday']['orders'] = orders
+                    intraday_attempts.append(orders['summary']['status'])
         except Exception:
             blocked.add(provider)
             return {'window': window, 'status': 'FAILED', 'result': {'reason_code': 'PROVIDER_SCOPE_OR_READ_FAILED'}}
@@ -191,7 +206,9 @@ def run_once(state, lock, *, now, max_window_days=7, evidence_root=OUTPUT_ROOT,
     return {'status': status, 'window_count': window_count, 'run_folder': folder.name,
             'complete_windows': complete_count,
             'advanced_checkpoints': sum(row['checkpoint_advanced'] for row in result['outcomes']),
-            'manifest_sha256': pin, 'financial_import_allowed': False}
+            'manifest_sha256': pin, 'financial_import_allowed': False,
+            'intraday_attempted': len(intraday_attempts),
+            'intraday_failed': sum(value != 'COMPLETE' for value in intraday_attempts)}
 
 
 def _history_lag(state, latest):
@@ -206,22 +223,23 @@ def _history_lag(state, latest):
     return lags
 
 
-def run_bounded(state, lock, *, now, max_window_days=7, evidence_root=OUTPUT_ROOT):
+def run_bounded(state, lock, *, now, max_window_days=7, evidence_root=OUTPUT_ROOT, include_current_day=False):
     """Run the normal collection, then continue only history that made progress."""
     if not build_plan(state.requests, now=now, max_window_days=max_window_days)['windows']:
         return {'status': 'NO_READY_WINDOWS', 'window_count': 0, 'financial_import_allowed': False}
     with _launch(state) as launch:
-        return _run_rounds(state, lock, now, max_window_days, evidence_root, launch)
+        return _run_rounds(state, lock, now, max_window_days, evidence_root, launch, include_current_day=include_current_day)
 
 
-def _run_rounds(state, lock, now, max_window_days, evidence_root, launch):
+def _run_rounds(state, lock, now, max_window_days, evidence_root, launch, *, include_current_day=False):
     deadline = time.monotonic() + RUN_SECONDS
     latest = now.astimezone(KST).date() - timedelta(days=1)
     lags = _history_lag(state, latest)
     scopes, rounds = None, []
     for _ in range(MAX_ROUNDS):
+        extra = {"include_current_day": True} if include_current_day else {}
         result = run_once(state, lock, now=now, max_window_days=max_window_days,
-                          evidence_root=evidence_root, catchup_scopes=scopes, deadline=deadline, launch=launch)
+                          evidence_root=evidence_root, catchup_scopes=scopes, deadline=deadline, launch=launch, **extra)
         if not result['window_count']:
             return result
         rounds.append(result)
@@ -238,6 +256,8 @@ def _run_rounds(state, lock, now, max_window_days, evidence_root, launch):
     return {**rounds[-1], 'status': 'COMPLETE' if complete == windows else 'PARTIAL' if complete else 'FAILED',
             'window_count': windows, 'complete_windows': complete,
             'advanced_checkpoints': sum(round_['advanced_checkpoints'] for round_ in rounds),
+            'intraday_attempted': sum(round_.get('intraday_attempted', 0) for round_ in rounds),
+            'intraday_failed': sum(round_.get('intraday_failed', 0) for round_ in rounds),
             'committed_rounds': len(rounds), 'remaining_history_days': max(lags.values(), default=0)}
 
 
@@ -258,8 +278,11 @@ def main(argv=None):
     parser.add_argument('--max-window-days', type=int, default=7)
     parser.add_argument('--service', action='store_true')
     parser.add_argument('--run', action='store_true')
+    parser.add_argument('--include-current-day', action='store_true')
     try:
         args = parser.parse_args(argv)
+        if args.include_current_day and not (args.service and args.run):
+            raise ValueError('CURRENT_DAY_REQUIRES_EXPLICIT_SERVICE_RUN')
         now = datetime.now(KST)
         evidence_root = SERVICE_EVIDENCE_ROOT if args.service else OUTPUT_ROOT
         if args.run:
@@ -268,7 +291,7 @@ def main(argv=None):
             with collection_lock(state_root=STATE_ROOT) as lock:
                 state = load_state(args.seed, args.expected_seed_sha256, evidence_root=evidence_root)
                 result = run_bounded(state, lock, now=now, max_window_days=args.max_window_days,
-                                     evidence_root=evidence_root)
+                                     evidence_root=evidence_root, **({'include_current_day': True} if args.include_current_day else {}))
                 if args.service:
                     from broker_rollforward_store import publish_rollforward
                     try:
@@ -276,10 +299,25 @@ def main(argv=None):
                     except (OSError, ValueError, KeyError, TypeError, OverflowError):
                         result['rollforward'] = {'status': 'FAILED', 'reason_code': 'ROLLFORWARD_NOT_PUBLISHED'}
                     if result['rollforward'].get('status') != 'FAILED':
-                        from broker_ledger_worker import post_verified_initials
-                        ledger = post_verified_initials()
+                        from broker_ledger_worker import post_all_verified_initials
+                        ledger = post_all_verified_initials()
                         if ledger is not None:
                             result['ledger'] = ledger
+                    from broker_pipeline_status import write as write_pipeline_status
+                    if args.include_current_day:
+                        try:
+                            from broker_intraday import load as read_intraday
+                            from broker_rollforward_store import load_published
+                            _, generation, current = load_published()
+                            if generation is None or not current:
+                                raise ValueError('CURRENT_DAY_PUBLICATION_REQUIRED')
+                            checked = read_intraday(symbols=generation['meritz_symbols'])
+                            result['unknown_rows'] = sum(r.get('kind') == 'UNKNOWN' for r in checked['rows'])
+                            if not checked['current'] and not result.get('intraday_failed'):
+                                result['intraday_failed'] = 1
+                        except Exception:
+                            result['intraday_failed'] = max(1, result.get('intraday_failed', 0))
+                    write_pipeline_status(lock, result)
         else:
             state = load_state(args.seed, args.expected_seed_sha256, evidence_root=evidence_root)
             plan = build_plan(state.requests, now=now, max_window_days=args.max_window_days)
@@ -290,7 +328,9 @@ def main(argv=None):
         return 1
     print(json.dumps(result, sort_keys=True))
     return 0 if (result['status'] in ('COMPLETE', 'PLAN_ONLY', 'NO_READY_WINDOWS')
-                 and result.get('rollforward', {}).get('status') != 'FAILED') else 1
+                 and result.get('rollforward', {}).get('status') != 'FAILED'
+                 and not result.get('intraday_failed', 0)
+                 and result.get('ledger', {}).get('status') != 'ADMISSION_PENDING') else 1
 
 
 if __name__ == '__main__':

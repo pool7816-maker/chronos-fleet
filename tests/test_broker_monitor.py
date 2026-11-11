@@ -157,3 +157,19 @@ def test_selected_followup_does_not_hide_other_provider_result(private):
          selected=frozenset({digest(scope)}))
     assert _check(private, DUE) == {"BROKER_MERITZ_COLLECTION_INCOMPLETE": "warning",
                                    "BROKER_MERITZ_HISTORY_GAP": "warning", "BROKER_TOSS_HISTORY_GAP": "warning"}
+
+
+@pytest.mark.parametrize('ledger,failed,unknown,code',[
+    ('ADMISSION_PENDING',0,0,'BROKER_LEDGER_PENDING'),
+    ('REVIEW_REQUIRED',0,0,'BROKER_LEDGER_REVIEW_REQUIRED'),
+    ('COMPLETE',1,0,'BROKER_INTRADAY_INCOMPLETE'),
+    ('COMPLETE',0,1,'BROKER_UNCLASSIFIED_ACTIVITY')])
+def test_successful_source_collection_does_not_hide_financial_or_new_type_exceptions(private,ledger,failed,unknown,code):
+    from broker_pipeline_status import CONTRACT,NAME
+    _run(private)
+    root=private[0]
+    value={'contract':CONTRACT,'collection_pointer_sha256':collection._hash(collection._read_pointer(root)),
+           'finished_at':YESTERDAY.isoformat(),'collection':'COMPLETE','publication':'PUBLISHED','ledger':ledger,
+           'intraday_attempted':6,'intraday_failed':failed,'needs_review':0,'unknown_rows':unknown}
+    _write(root/NAME,value)
+    assert _check(private,BEFORE_DUE)=={code:'warning'}

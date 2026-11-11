@@ -99,6 +99,13 @@ def _read(archive, *, day=_DAY, now=_SECOND):
     return load_dividend_day(day, now=now, state_root=archive[0], evidence_root=archive[1])
 
 
+def test_explicit_api_settlement_policy_can_use_one_complete_closed_day(archive):
+    _commit(archive,'single',_FIRST,[[_row(),_row()]])
+    value=load_dividend_day(_DAY,now=_FIRST,state_root=archive[0],evidence_root=archive[1],minimum_observations=1)
+    assert value['status']=='READY_FOR_REVIEW' and value['observation_count']==1 and len(value['rows'])==2
+    assert _read(archive,now=_FIRST)['status']=='UNAVAILABLE'
+
+
 def test_two_complete_runs_bind_pages_and_preserve_multiplicity(archive):
     original = [_row(), _row(), _row(symbol="DEF"), _row(settlementDate="2026-01-06")]
     _commit(archive, "older", _FIRST, [original[:2], original[2:]])

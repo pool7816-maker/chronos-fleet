@@ -61,6 +61,14 @@ def validate_logical_path(value):
         policy = _ARCHIVE_FILES.get(parts[1])
         if policy is not None and policy.fullmatch(parts[2]):
             return value
+    if root == "imports":
+        if len(parts) == 3 and parts[1] in {"meritz", "toss"} and parts[2] == "enrollment.json":
+            return value
+        if len(parts) == 3 and parts[1] == "review-index" and re.fullmatch(r"[0-9a-f]{32}_(started|finished)\.json", parts[2]):
+            return value
+        if (len(parts) == 4 and parts[1] == "review-source" and re.fullmatch(r"[A-Za-z0-9_-]{1,80}", parts[2])
+                and re.fullmatch(r"[a-z0-9_]{1,70}\.json", parts[3])):
+            return value
     raise BrokerRecoveryInventoryError("BROKER_RECOVERY_LOGICAL_PATH")
 
 
@@ -78,6 +86,12 @@ def verify_snapshot(inventory, *, state_root=STATE_ROOT):
         if any(collection._hash(raw) != collection._pin(inventory[_HEAD_NAMES[name]])
                for name, raw in actual.items()):
             raise BrokerRecoveryInventoryError("BROKER_RECOVERY_HEAD_CHANGED")
+        if root == STATE_ROOT:
+            expected = {item["logical_path"]: (item["size"], item["sha256"]) for item in inventory["files"]
+                        if item["logical_path"].startswith("imports/")}
+            actual = {name: (size, pin) for name, _, size, pin in _import_entries()}
+            if actual != expected:
+                raise BrokerRecoveryInventoryError("BROKER_RECOVERY_IMPORTS_CHANGED")
     except BrokerRecoveryInventoryError:
         raise
     except (OSError, ValueError, TypeError, KeyError, AttributeError):
@@ -100,6 +114,37 @@ def _archive_entries(config):
     if collection._hash(raw) != pin:
         raise BrokerRecoveryInventoryError("BROKER_RECOVERY_ARCHIVE_PIN")
     yield f"archives/meritz_stock_master/{STOCK_MASTER_NAME}", path, len(raw), pin
+
+
+def _import_entries():
+    """Exact protected enrollments and the original manifest required by v16."""
+    import platform_broker_trades as trades
+    import platform_broker_dividends as dividends
+    import broker_review_store as original
+    selected = []
+    for name, module, validate in (("meritz", trades, trades.read_enrollment),
+                                    ("toss", dividends, dividends._enrollment)):
+        if not module.CONFIG.exists():
+            continue
+        validate()
+        raw = collection._read_bound(module.CONFIG, limit=65536)
+        selected.append((f"imports/{name}/enrollment.json", module.CONFIG, len(raw), collection._hash(raw)))
+    if not trades.CONFIG.exists():
+        return selected
+    pin, _ = original._read_latest_sources()
+    folder = original.OUTPUT_ROOT / pin["source_folder"]
+    for suffix in ("started", "finished"):
+        path = original.INDEX_ROOT / f"{pin['attempt_id']}_{suffix}.json"
+        raw = collection._read_bound(path, limit=8192)
+        selected.append((f"imports/review-index/{path.name}", path, len(raw), collection._hash(raw)))
+    manifest = folder / "review_manifest.json"
+    raw = collection._read_bound(manifest, limit=65536, inherited=True)
+    if collection._hash(raw) != pin["manifest_sha256"]:
+        raise BrokerRecoveryInventoryError("BROKER_RECOVERY_IMPORTS_CHANGED")
+    selected.append((f"imports/review-source/{folder.name}/{manifest.name}", manifest, len(raw), collection._hash(raw)))
+    for name, info in collection._parse(raw)["files"].items():
+        selected.append((f"imports/review-source/{folder.name}/{name}", folder/name, info["bytes"], info["sha256"]))
+    return selected
 
 
 def _committed_entries(pointer_raw, seed_sha256, requests, evidence_root):
@@ -191,6 +236,9 @@ def capture_inventory(*, expected_seed_sha256, expected_config_sha256, state_roo
         add(f"state/{generation_path.name}", generation_path, len(raw), pointer["sha256"])
         for entry in _archive_entries(config):
             add(*entry)
+        if root == STATE_ROOT:
+            for entry in _import_entries():
+                add(*entry)
         runs = set()
         for entry in _committed_entries(heads[collection.POINTER_NAME], expected_seed_sha256, requests, evidence_root):
             add(*entry)
