@@ -33,6 +33,10 @@ from broker_dividend_import_schema import (
     NAME as _BROKER_DIVIDEND_NAME, VERSION as _BROKER_DIVIDEND_VERSION, SQL as _BROKER_DIVIDEND_SQL,
     apply as _apply_broker_dividend, validate as _validate_broker_dividend,
 )
+from broker_trade_import_schema import (
+    NAME as _BROKER_TRADE_NAME, VERSION as _BROKER_TRADE_VERSION, SQL as _BROKER_TRADE_SQL,
+    apply as _apply_broker_trade, validate as _validate_broker_trade,
+)
 
 APP_SCHEMA_VERSION = "v2026.08.24-Phase68"
 
@@ -710,6 +714,8 @@ MIGRATIONS = (
               apply=_apply_record_effects, validate=_validate_record_effects, required_for_runtime=False),
     Migration(version=_BROKER_DIVIDEND_VERSION, name=_BROKER_DIVIDEND_NAME, signature=_BROKER_DIVIDEND_SQL,
               apply=_apply_broker_dividend, validate=_validate_broker_dividend, required_for_runtime=False),
+    Migration(version=_BROKER_TRADE_VERSION, name=_BROKER_TRADE_NAME, signature=_BROKER_TRADE_SQL,
+              apply=_apply_broker_trade, validate=_validate_broker_trade, required_for_runtime=False),
 )
 EXPECTED_SCHEMA_VERSION = MIGRATIONS[-1].version
 

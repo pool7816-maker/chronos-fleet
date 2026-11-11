@@ -15,7 +15,7 @@ def test_catalog_services_and_ui_mutations_are_accounted_for():
     existing = {item["code"] for item in commands if item["state"] == "EXISTING_V12"}
     assert existing == {"TRADE", "CASH", "DECISION"}
     from record_taxonomy import COMMAND_TYPES
-    assert {item["code"] for item in commands if item["state"] in {"IMPLEMENTED_V13", "IMPLEMENTED_V15"}} == set(COMMAND_TYPES)
+    assert {item["code"] for item in commands if item["state"] in {"IMPLEMENTED_V13", "IMPLEMENTED_V15", "IMPLEMENTED_V16"}} == set(COMMAND_TYPES)
     services = {service for item in commands for service in item["services"]}
     services.update(catalog["tool_dispositions"])
     for service in services:

@@ -217,6 +217,8 @@ def prepare(con, command, target, body):
     before = snapshot(con, target)
     plan = {"before": before, "reason": "", "scope": "PORTFOLIO", "prices": None}
     if command in {"TRADE_GROUP_REVISE", "TRADE_GROUP_VOID"}:
+        from broker_trade_import import require_unlinked
+        require_unlinked(con, before["rows"])
         plan["reason"] = _reason(body)
         rows = _trade_rows(before, kind, revise=command == "TRADE_GROUP_REVISE")
         plan["day"] = min(r["date"] for r in rows)
@@ -420,6 +422,10 @@ def preview(value):
             if value["command"] == "BROKER_TOSS_DIVIDEND_DAY_IMPORT":
                 from platform_broker_dividends import preview as broker_preview
                 return broker_preview(con, value)
+            from broker_meritz_settlement import COMMANDS as broker_trade_commands
+            if value["command"] in broker_trade_commands:
+                from platform_broker_trades import preview as broker_trade_preview
+                return broker_trade_preview(con, value)
             if value["command"] in {"EXTERNAL_CASH_RECORD", "AVAILABLE_CASH_CONFIRM"}:
                 if value["target"] != {"kind": "NEW"}:
                     raise ValueError("현금 입력 대상을 확인하세요.")

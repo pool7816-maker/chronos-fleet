@@ -4,7 +4,9 @@
 
 Python/Streamlit 기반 투자 포트폴리오 관리 시스템.
 개인 1인용 프로젝트다. **주 PC를 교체할 때 이 저장소 하나로 본체와 어드바이저를 함께 설치**한다.
-운영 DB는 주 PC의 `D:\chronos-data\db\chronos.db` v14다. 연구 자료는 지정 Google Drive에서
+운영 DB는 주 PC의 `D:\chronos-data\db\chronos.db`다. 11월 11일 작업 시작은 v14였으며,
+메리츠 결제 연결용 선택 v16의 실제 적용 여부는 [실행 결과](docs/BROKER_SETTLEMENT_IMPORT_20261111.md)와
+현재 스키마로 확인한다. 연구 자료는 지정 Google Drive에서
 읽으며 DB·투자자료·키는 GitHub에 올리지 않는다.
 
 새 개발 채팅을 시작할 때는 [붙여넣기 시작문](docs/START_NEW_CHAT.md)을 사용한다.
@@ -49,14 +51,16 @@ Phase 106에서 본체 AI 메뉴/생성 호출을 제거했으며 기존 저장 
 
 - **`run_collect.bat` 는 자기 위치 기준(`%~dp0`)으로 동작** → C/D 어디서 실행해도 됨. 경로 하드코딩 없음.
 - 현재 운영 경로와 기록자는 Git 제외 `chronos.local.json`과 대조한다.
-  주 PC는 API_ONLY이며 보조 PC와 상담은 읽기 전용이다.
+  현재 지정 기록자는 `DESKTOP-M39QKF4`다. 주 PC는 API_ONLY이며 보조 PC와 상담은 읽기 전용이다.
 - `G:\내 드라이브\chronos-fleet-db\chronos.db`는 보존 원본이다. 재연결·역복사 금지.
 - 계획된 기록자 교체 때만 `CHRONOS_WRITER_HOST`를 새 PC의 호스트명으로
   명시하고 `health_check.py`에서 일치를 확인한다. 양쪽에 동시에 같은 값을
   설정해 쓰기 권한을 주지 않는다.
-- 지정 DB 경로가 누락되거나 모호하면 설치 설정과 저장소 상태를 확인한다.
+- 지정 DB 경로가 누락되거나 모호하면 중단하고 설치 설정과 저장소 상태를 확인한다. 로컬 자동 폴백 금지.
 - `CHRONOS_ALLOW_LOCAL_DB=1`은 격리된 테스트/local-dev 전용이다. 운영 수집,
   매매 입력, 마이그레이션에는 사용하지 않는다.
+- 스키마 변경은 `migrate_db.py --plan`과 검증 백업을 거쳐 명시 적용한다.
+  기존 백업은 KEEP_ALL로 보존하며, 선택 v16은 `--only 16`으로 v15와 분리한다.
 
 ---
 

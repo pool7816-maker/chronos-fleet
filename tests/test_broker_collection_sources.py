@@ -107,6 +107,30 @@ def test_meritz_resource_requests_are_exact_and_empty_terminal_is_complete(name,
     assert len(result["result"]["raw_pages"]) == 1
 
 
+def test_enabled_settlement_details_use_bounded_get_and_never_add_order_quantity_twice():
+    from tests.test_broker_meritz_history import order
+    row = order(cntg_no=0)
+    feed = _Feed(_meritz([row]), _meritz([order(cntg_no=99)]))
+    result = fetch_window(_window("meritz.overseas_orders"), call=feed, include_settlement_details=True)
+    assert result["status"] == "COMPLETE" and result["result"]["row_count"] == 1
+    details = result["result"]["settlement_details"]
+    assert details["status"] == "COMPLETE" and details["row_count"] == 1
+    assert feed.calls[-1] == ("/trading/v1/overseas/orders/detail", {"oder_sta_date":"20261105","oder_no":7}, None)
+    assert len(feed.calls) == 2
+
+
+def test_unenabled_collection_does_not_fetch_details_and_failure_is_not_a_zero_fill():
+    from tests.test_broker_meritz_history import order
+    feed = _Feed(_meritz([order(cntg_no=0)]))
+    result = fetch_window(_window("meritz.overseas_orders"), call=feed)
+    assert "settlement_details" not in result["result"] and len(feed.calls) == 1
+    feed = _Feed(_meritz([order(cntg_no=0)]), _response({}, status=500))
+    result = fetch_window(_window("meritz.overseas_orders"), call=feed, include_settlement_details=True)
+    assert result["status"] == "COMPLETE"
+    assert result["result"]["settlement_details"]["status"] == "FAILED"
+    assert result["result"]["settlement_details"]["reason_codes"] == ["HTTP_STATUS"]
+
+
 def test_meritz_history_preserves_blank_nontrade_fields_and_private_schema_failures():
     row = {
         "tr_date": "20261107", "tran_srno": 17, "rcpy_srno": 0, "smcd": "FAKE1",

@@ -111,9 +111,12 @@ class HTTPSAPI:
 DEFINITE_FAILURES = frozenset({"INVALID_COMMAND", "INVALID_RECORD", "STALE_TARGET", "TARGET_NOT_FOUND", "STALE_RECORD_STATE",
     "WRITES_DISABLED", "UNAUTHORIZED", "WRITE_ORIGIN_REQUIRED", "OPTIONAL_MIGRATION_REQUIRED", "INVALID_JSON",
     "REQUEST_TOO_LARGE", "REQUEST_TIMEOUT", "BACKUP_NOT_READY", "BROKER_IMPORT_NOT_ENABLED",
-    "BROKER_DAY_NOT_ENROLLED", "BROKER_DAY_UNVERIFIED", "BROKER_DAY_ALREADY_RECORDED"})
-STALE_FAILURES = frozenset({"STALE_TARGET", "TARGET_NOT_FOUND", "STALE_RECORD_STATE"})
+    "BROKER_DAY_NOT_ENROLLED", "BROKER_DAY_UNVERIFIED", "BROKER_DAY_ALREADY_RECORDED",
+    "BROKER_TRADE_UNVERIFIED", "BROKER_TRADE_STALE_REVIEW"})
+STALE_FAILURES = frozenset({"STALE_TARGET", "TARGET_NOT_FOUND", "STALE_RECORD_STATE", "BROKER_TRADE_STALE_REVIEW"})
 ERROR_MESSAGES = {
+    "BROKER_TRADE_UNVERIFIED": "검토 등록된 메리츠 결제·USD 차감·RP 근거가 필요합니다.",
+    "BROKER_TRADE_STALE_REVIEW": "결제 근거 또는 원장이 변경됐습니다. 미리보기부터 다시 확인하세요.",
     "BROKER_IMPORT_NOT_ENABLED": "토스 배당 원장 연결 설정이 아직 준비되지 않았습니다.",
     "BROKER_DAY_NOT_ENROLLED": "검토 범위에 포함된 결제일을 선택하세요.",
     "BROKER_DAY_UNVERIFIED": "배당 원천이 달라졌거나 확인되지 않았습니다. 미리보기부터 확인하세요.",
@@ -274,6 +277,16 @@ class RecordingClient:
 
     def target(self, target):
         return {**self.transport("/api/v1/manage/target?" + urlencode(target)), "_client_binding": self.journal.binding}
+
+    def preview_broker_trade(self, command, body, target, *, context=None):
+        state = self.target(target) if context is None else context
+        first = self.preview(command, body, target, context=state)
+        after = first.get("after")
+        review_sha = after.get("review_sha256") if isinstance(after, dict) else None
+        if not isinstance(review_sha, str) or not re.fullmatch(r"[0-9a-f]{64}", review_sha):
+            raise RecordingError("PREVIEW_MISMATCH")
+        bound = {**body, "expected_review_sha256": review_sha}
+        return self.preview(command, bound, target, context=state)
 
     def preview_broker_dividend_day(self, body, target, *, context=None):
         from platform_broker_dividends import COMMAND

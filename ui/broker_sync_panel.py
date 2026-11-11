@@ -154,7 +154,8 @@ def _render_accounts(st, accounts):
 def _render_review(st, review):
     st.markdown("**원장 반영 전 검토**")
     st.caption(f"{review['status_label']} · 대조본 {review['through']}까지 · 갱신 {review['published']}")
-    st.caption(f"원장 자동 반영 가능 {review['automatic']:,}건 · 토스 과거 종료 주문 별도 보관 {review['archive_orders']:,}행")
+    st.caption(f"이 관측 검토 목록의 자동 반영 {review['automatic']:,}건 · 토스 과거 종료 주문 별도 보관 {review['archive_orders']:,}행")
+    st.caption("메리츠 결제 확인과 실제 원장 반영 상태는 거래 화면의 ‘메리츠 결제 매매 연결’에서 확인합니다.")
     if review["status"] != "READY_FOR_REVIEW":
         st.warning(review["status_label"])
     if review["groups"]:

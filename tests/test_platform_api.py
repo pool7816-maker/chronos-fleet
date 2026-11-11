@@ -329,9 +329,16 @@ def test_factory_and_health_no_db_network_or_implicit_activation(monkeypatch):
 
 def test_briefing_attaches_broker_observation_only_for_authorized_reads(monkeypatch):
     import broker_current_portfolio
+    import broker_refresh
     calls = []
     ledger = {"portfolio": {"found": True}, "atomic_database_snapshot": True}
     current = {"status": "CURRENT", "positions": [{"symbol": "TEST", "quantity": "1.23"}], "cash": []}
+    marker = {"status": "AVAILABLE", "key": "a" * 64}
+
+    def read_marker(**kwargs):
+        assert kwargs == {"include_ledger": True}
+        calls.append("refresh")
+        return marker
 
     def read_broker():
         calls.append("broker")
@@ -339,13 +346,14 @@ def test_briefing_attaches_broker_observation_only_for_authorized_reads(monkeypa
 
     monkeypatch.setattr(core, "read_briefing", lambda: ledger)
     monkeypatch.setattr(broker_current_portfolio, "load_current_portfolio", read_broker)
+    monkeypatch.setattr(broker_refresh, "read_refresh_marker", read_marker)
     app = create_app(AccessPolicy(OWNER, ORIGIN))
     assert asgi(app, "/api/v1/briefing", headers=[])[0] == 401
     assert calls == []
     status, headers, body = asgi(app, "/api/v1/briefing")
     assert status == 200 and headers[b"cache-control"] == b"no-store"
-    assert json.loads(body) == {**ledger, "broker_current_portfolio": current}
-    assert calls == ["broker"] and "broker_current_portfolio" not in ledger
+    assert json.loads(body) == {**ledger, "broker_current_portfolio": current, "broker_refresh": marker}
+    assert calls == ["refresh", "broker"] and "broker_current_portfolio" not in ledger
 
 
 def test_broker_activity_is_owner_only_and_bounded(monkeypatch):

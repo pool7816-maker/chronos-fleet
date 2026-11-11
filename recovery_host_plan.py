@@ -56,14 +56,16 @@ def build(manifest_path, expected_manifest_sha256, source_profile, target, *, re
         raise ValueError("Backup source differs from the reviewed writer profile")
     with readonly(database) as con:
         from broker_dividend_import_schema import VERSION as broker_schema_version
+        from broker_trade_import_schema import VERSION as trade_schema_version
         from schema_migrations import inspect_schema
         schema=inspect_schema(con)
         version=schema.current_version
-        if not schema.compatible or version not in {14, broker_schema_version}:
-            raise ValueError("Verified v14 or broker dividend schema backup required")
+        if not schema.compatible or version not in {14, broker_schema_version, trade_schema_version}:
+            raise ValueError("Verified v14 or supported broker schema backup required")
         migrations=[list(row) for row in con.execute("SELECT version,name,checksum FROM schema_migrations ORDER BY version")]
-        if [row[0] for row in migrations] != list(range(1,version+1)):
-            raise ValueError("Complete migration registry required")
+        applied = {row[0] for row in migrations}
+        if not set(range(1, 15)).issubset(applied):
+            raise ValueError("Complete financial migration registry through v14 required")
         if con.execute("PRAGMA quick_check").fetchall() != [("ok",)]:
             raise ValueError("Recovery backup integrity failed")
     keys(target,("host","engine_root","db_path","advisor_root","research_root"))
@@ -89,6 +91,7 @@ def build(manifest_path, expected_manifest_sha256, source_profile, target, *, re
         "state":f"VERIFIED_V{version}_BUNDLE_PHYSICAL_HANDOFF_PENDING","manifest_sha256":expected_manifest_sha256,
         "backup_db_sha256":manifest["database_sha256"],"backup_captured_at":manifest["captured_at"],
         "schema_version":version,"migration_registry":migrations,"typed_inventory_sha256":digest(manifest["inventory"]),
+        "pending_optional_versions":list(schema.pending_versions),
         "source_profile_sha256":digest(source),"source_writer_host":source["writer_host"],"source_write_policy":source["write_policy"],
         "target":destination,"proposed_frozen_readonly_profile":frozen,
         "requirements":[{"code":code,"label":label,"state":"UNVERIFIED"} for code,label in REQUIREMENTS.items()],

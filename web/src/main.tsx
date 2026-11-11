@@ -15,6 +15,8 @@ import {OperationsMonitor} from './OperationsMonitor';
 import {DerivedRecovery} from './DerivedRecovery';
 import {BrokerPortfolio} from './BrokerPortfolio';
 import {BrokerActivity} from './BrokerActivity';
+import {BrokerTradeCommands,brokerTradeCodes} from './BrokerTradeCommands';
+import {startRefreshPolling} from './refresh-polling.mjs';
 import {externalCodes} from './external-command-input.mjs';
 import {cashCommandBody} from './cash-command-input.mjs';
 import type {Snapshot,Performance,Option} from './types';
@@ -28,16 +30,22 @@ function App() {
   const [page,setPage]=useState('home'),[snapshot,setSnapshot]=useState<Snapshot|null>(null),[connected,setConnected]=useState(false),[loading,setLoading]=useState(false),[error,setError]=useState(''),[mask,setMask]=useState(false),[health,setHealth]=useState<any>({writes_enabled:false});
   const [kind,setKind]=useState('TRADE');
   const request=useRef(0);
+  const brokerRefreshKey=useRef<string|null>(null);
   async function refresh() {
     const id=++request.current; setLoading(true);
     try {
       const [data,status]=await Promise.all([api('/api/v1/briefing'),api('/api/v1/health')]);
       if(id!==request.current) return;
+      brokerRefreshKey.current=data.broker_refresh?.key??null;
       setSnapshot(data);setHealth(status);setConnected(navigator.onLine);setError(navigator.onLine?'':'연결이 끊겼습니다. 마지막 조회 자료입니다.');
-    } catch(e:any) {if(id===request.current){setConnected(false);if(e.code==='UNAUTHORIZED')setSnapshot(null);setError(e.message || '연결을 확인하세요.');}}
+    } catch(e:any) {if(id===request.current){brokerRefreshKey.current=null;setConnected(false);if(e.code==='UNAUTHORIZED')setSnapshot(null);setError(e.message || '연결을 확인하세요.');}}
     finally {if(id===request.current)setLoading(false);}
   }
-  useEffect(()=>{refresh(); const offline=()=>{setConnected(false);setError('연결이 끊겼습니다. 화면은 마지막 조회 자료이며 새 저장은 보류됩니다.');};window.addEventListener('offline',offline);return()=>window.removeEventListener('offline',offline);},[]);
+  useEffect(()=>{refresh();
+    const stop=startRefreshPolling({read:(signal:AbortSignal)=>api('/api/v1/broker-refresh',{signal}),refresh,
+      currentKey:()=>brokerRefreshKey.current,failed:(error:any)=>{brokerRefreshKey.current=null;setConnected(false);if(error.code==='UNAUTHORIZED')setSnapshot(null);setError('최신 수집 상태를 확인하지 못했습니다. 연결을 다시 확인합니다.');}});
+    const offline=()=>{brokerRefreshKey.current=null;setConnected(false);setError('연결이 끊겼습니다. 화면은 마지막 조회 자료이며 새 저장은 보류됩니다.');};
+    window.addEventListener('offline',offline);return()=>{stop();request.current++;window.removeEventListener('offline',offline);};},[]);
   const go=(next:string)=>{setPage(next);window.scrollTo({top:0,behavior:'instant'});};
   const money=(value:number|null|undefined)=>mask?'••••':value==null?'—':'$'+number(value);
   const v=snapshot?.view;
@@ -99,12 +107,13 @@ function Records({snapshot,enabled,canRetry,admissionMessage,kind,setKind,refres
     {pending&&<section className="panel unresolved" role="status"><span className="pill">저장 여부 미확인</span><h2>먼저 이 요청을 확인하세요</h2><p>새 요청을 만들거나 자동 재저장하지 않습니다. 동일 요청으로 저장 여부를 확인합니다.</p><code>{pending.request_id}</code><details><summary>미확인 요청 내용</summary><dl>{pendingRows(pending.body).map(([label,value])=><div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl></details><div className="button-row"><button disabled={busy||!connected} onClick={()=>act('check')}>저장 여부 확인</button><button className="secondary" disabled={busy||!canRetry} onClick={()=>act('retry')}>같은 요청 재시도</button></div></section>}
     {message&&<div className={'notice '+(success?'ok':'warn')} role="status">{message}</div>}
     <DerivedRecovery snapshot={snapshot} enabled={enabled} blocked={busy||!!pending||!connected} refreshed={refreshed}/>
+    <BrokerTradeCommands snapshot={snapshot} enabled={enabled} blocked={busy||!!pending||!connected||!!client.current.storageFailure} save={r=>act('management',r).then(Boolean)} mask={mask}/>
     <PortfolioCommands snapshot={snapshot} enabled={enabled} blocked={busy||!!pending||!connected||!!client.current.storageFailure} onOpen={setManagementOpen} save={r=>act('management',r).then(Boolean)}/>
     <DecisionCommands snapshot={snapshot} enabled={enabled} blocked={busy||!!pending||!connected||!!client.current.storageFailure} onOpen={setDecisionOpen} save={r=>act('management',r).then(Boolean)}/>
     <ObservationCommands snapshot={snapshot} enabled={enabled} blocked={busy||!!pending||!connected||!!client.current.storageFailure} onOpen={setObservationOpen} save={r=>act('management',r).then(Boolean)}/>
     <PeriodCommands snapshot={snapshot} enabled={enabled} blocked={busy||!!pending||!connected||!!client.current.storageFailure} onOpen={setPeriodOpen} save={r=>act('management',r).then(Boolean)}/>
     <ExternalArchive snapshot={snapshot} enabled={enabled} blocked={busy||!!pending||!connected||!!client.current.storageFailure} onOpen={setExternalOpen} save={r=>act('management',r).then(Boolean)}/>
-    <section className="panel" hidden={managementOpen||decisionOpen||observationOpen||periodOpen||externalOpen}><div className="chips">{[['TRADE','거래 기록'],['CASH','현금 대사'],['DECISION','판단 기록'],...(opts.command_types||[]).filter((o:Option)=>!managementCodes.has(o.code)&&!decisionCodes.has(o.code)&&!observationCodes.has(o.code)&&!periodCodes.has(o.code)&&!externalCodes.has(o.code)).map((o:Option)=>[o.code,o.label])].map(([code,label])=><button key={code} aria-pressed={kind===code} disabled={busy||!!pending} onClick={()=>setKind(code)}>{label}</button>)}</div><form onSubmit={preview}><fieldset disabled={busy||!!pending}><div className="form-grid">{kind==='AVAILABLE_CASH_CONFIRM'?<Field label="확인일 · 오늘"><input type="date" value={text('date')} min={opts.today} max={opts.today} required onChange={e=>update('date',e.target.value)}/></Field>:field('date',kind==='DECISION'?'판단일':'기록일','date')}{isCommand&&<CashCommandFields kind={kind} form={form} update={update} options={opts}/>}
+    <section className="panel" hidden={managementOpen||decisionOpen||observationOpen||periodOpen||externalOpen}><div className="chips">{[['TRADE','거래 기록'],['CASH','현금 대사'],['DECISION','판단 기록'],...(opts.command_types||[]).filter((o:Option)=>!brokerTradeCodes.has(o.code)&&!managementCodes.has(o.code)&&!decisionCodes.has(o.code)&&!observationCodes.has(o.code)&&!periodCodes.has(o.code)&&!externalCodes.has(o.code)).map((o:Option)=>[o.code,o.label])].map(([code,label])=><button key={code} aria-pressed={kind===code} disabled={busy||!!pending} onClick={()=>setKind(code)}>{label}</button>)}</div><form onSubmit={preview}><fieldset disabled={busy||!!pending}><div className="form-grid">{kind==='AVAILABLE_CASH_CONFIRM'?<Field label="확인일 · 오늘"><input type="date" value={text('date')} min={opts.today} max={opts.today} required onChange={e=>update('date',e.target.value)}/></Field>:field('date',kind==='DECISION'?'판단일':'기록일','date')}{isCommand&&<CashCommandFields kind={kind} form={form} update={update} options={opts}/>}
     {kind==='TRADE'&&<>{field('ticker','티커')}{select('action','매수/매도',opts.actions)}{select('trade_type','매매 유형',opts.trade_types)}{field('quantity','수량','number','0.00000001')}{field('price_usd','체결가 USD','number','0.00000001')}{field('fee_usd','실제 수수료 USD · 실제 0 허용','number','0')}{field('fx_rate','확인 환율 · 원/USD','number','0.00000001')}<label className="checkbox"><input type="checkbox" checked={form.new_deposit===true} onChange={e=>update('new_deposit',e.target.checked)}/>외부 신규입금도 함께 기록합니다</label><p className="caption">신규투자 매수에만 사용합니다. 기존 현금 재배치는 선택하지 않습니다.</p><ActionNoteFields form={form} update={update} attached/></>}
     {kind==='CASH'&&<>{field('cash_usd','실제 사용 가능 USD','number','0')}{select('adjustment_type','대사 유형',opts.cash_adjustments)}<p className="caption">브로커의 현재 사용 가능 잔고를 확인하세요. 차이를 외부 입출금으로 취급할지는 유형을 직접 선택합니다.</p></>}
     {kind==='DECISION'&&<>{select('intention','판단 방향',opts.intentions)}{select('timing','기록 시점',opts.timings)}{select('topic','판단 주제',opts.topics)}<Field label="티커 · 선택"><input value={text('ticker')} maxLength={12} onChange={e=>update('ticker',e.target.value)}/></Field><Field label="판단 근거"><textarea required value={text('thesis')} maxLength={16000} onChange={e=>update('thesis',e.target.value)}/></Field><Field label="행동 조건 · 선택"><textarea value={text('condition')} maxLength={16000} onChange={e=>update('condition',e.target.value)}/></Field><Field label="반증 조건 · 선택"><textarea value={text('invalidation')} maxLength={16000} onChange={e=>update('invalidation',e.target.value)}/></Field><p className="caption">과거 판단은 복기를 선택합니다. 지금 기록한 내용을 당시 공개 정보나 주문 승인으로 인증하지 않습니다.</p></>}

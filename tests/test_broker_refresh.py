@@ -1,0 +1,61 @@
+from datetime import datetime
+from pathlib import Path
+
+from streamlit.testing.v1 import AppTest
+
+import broker_refresh as refresh
+
+
+def test_marker_changes_on_collection_publication_config_and_freshness_boundary(tmp_path, monkeypatch):
+    root = tmp_path
+    values = {"collection": b"one", "config": b"one", "publication": b"one"}
+    monkeypatch.setattr(refresh.state, "_root", lambda *a, **k: root)
+    monkeypatch.setattr(refresh.state, "_read_pointer", lambda *a: values["collection"])
+    monkeypatch.setattr(refresh, "_optional", lambda path, limit: values["config" if path.name == refresh.CONFIG_NAME else "publication"])
+    now = datetime.fromisoformat("2026-11-11T09:00:00+09:00")
+    previous = refresh.read_refresh_marker(now=now, state_root=root)
+    assert previous["status"] == "AVAILABLE"
+    assert str(root) not in str(previous) and "one" not in str(previous)
+    assert refresh.read_refresh_marker(now=now, state_root=root) == previous
+    for key in values:
+        values[key] = b"two"
+        latest = refresh.read_refresh_marker(now=now, state_root=root)
+        assert latest["key"] != previous["key"]
+        previous = latest
+    assert refresh.read_refresh_marker(now=datetime.fromisoformat("2026-11-11T23:00:00+09:00"), state_root=root) != previous
+
+
+def test_missing_and_unreadable_state_are_distinct(tmp_path, monkeypatch):
+    absent = refresh.read_refresh_marker(state_root=tmp_path / "missing")
+    assert absent["status"] == "NOT_CONFIGURED"
+    monkeypatch.setattr(refresh.state, "_root", lambda *a, **k: (_ for _ in ()).throw(OSError()))
+    assert refresh.read_refresh_marker(state_root=tmp_path)["status"] == "UNAVAILABLE"
+
+
+def test_streamlit_change_watcher_keeps_no_change_readonly_and_reruns_once(monkeypatch):
+    marker = {"key": "first", "status": "AVAILABLE"}
+    monkeypatch.setattr(refresh, "read_refresh_marker", lambda **_: marker.copy())
+
+    def app():
+        import streamlit as st
+        from ui.broker_refresh_panel import watch_broker_publication
+        watch_broker_publication(st, key="fixture_publication")
+        st.session_state["runs"] = st.session_state.get("runs", 0) + 1
+        st.text_input("메모", key="note")
+
+    at = AppTest.from_function(app).run()
+    assert not at.exception and at.session_state["runs"] == 1
+    at.text_input[0].input("작성 중 메모").run()
+    assert not at.exception and at.text_input[0].value == "작성 중 메모"
+    marker["key"] = "second"
+    at.run()
+    assert not at.exception and at.session_state["fixture_publication"] == "second"
+    assert at.text_input[0].value == "작성 중 메모"
+
+
+def test_financial_post_after_publication_changes_marker_without_another_collection(temp_db, tmp_path):
+    first = refresh.read_refresh_marker(state_root=tmp_path/"absent", include_ledger=True)
+    with temp_db.conn() as con:
+        con.execute("INSERT INTO trades(date,ticker,action,quantity,price) VALUES('2026-11-01','QQQ','BUY',1,10)")
+    second = refresh.read_refresh_marker(state_root=tmp_path/"absent", include_ledger=True)
+    assert first["key"] != second["key"]

@@ -13,7 +13,7 @@ from broker_collection_plan import (
     _day, _fields, _scope, _sha,
 )
 from broker_meritz_fx_history import collect_fx_history as _meritz_fx
-from broker_meritz_history import _collect_pages
+from broker_meritz_history import _collect_pages, _collect_details
 from broker_meritz_readonly import MAX_ROWS as _MERITZ_SNAPSHOT_ROWS
 from broker_meritz_readonly import RESOURCE_PATHS, _collect_resource
 from broker_toss_fx_history import collect_fx_history as _toss_fx
@@ -72,15 +72,18 @@ def _account(provider, account_seq):
     raise BrokerCollectionSourcesError("INVALID_ACCOUNT_SCOPE")
 
 
-def _meritz_history(name, call, start, end, max_pages):
+def _meritz_history(name, call, start, end, max_pages, *, include_settlement_details=False):
     if name == "fx":
         return _meritz_fx(call, from_date=start.isoformat(), to_date=end.isoformat(), max_pages=max_pages)
     start_arg, end_arg = (day.isoformat().replace("-", "") for day in (start, end))
     if name == "overseas_orders":
-        return _collect_pages(call, "orders", {
+        result = _collect_pages(call, "orders", {
             "oder_sta_date": start_arg, "oder_fin_date": end_arg,
             "cntg_cls_code": "0", "seln_byov_clcd": "0",
         }, start, end, max_pages)
+        if include_settlement_details and result["status"] == "COMPLETE":
+            result["settlement_details"] = _collect_details(call, result, start, end, 20)
+        return result
     return _collect_pages(call, "transactions",
                           {"from": start_arg, "to": end_arg, "sort": "ASC"}, start, end, max_pages)
 
@@ -193,14 +196,15 @@ def _toss_snapshot(name, call, account):
     return _toss_evidence(session, account, status, rows, reasons, snapshot_kind=kind)
 
 
-def fetch_window(window, *, call, account_seq=None, max_pages=5, allow_historical=False):
+def fetch_window(window, *, call, account_seq=None, max_pages=5, allow_historical=False, include_settlement_details=False):
     """Run one validated plan window through a private read callback.
 
     The page bound applies per paginated endpoint. Toss buying power reads
     two separate currencies, one request each.
     """
     resource, start, end = _window(window, allow_historical=allow_historical)
-    if not callable(call) or type(max_pages) is not int or not 1 <= max_pages <= MAX_PAGES:
+    if (not callable(call) or type(max_pages) is not int or not 1 <= max_pages <= MAX_PAGES
+            or type(include_settlement_details) is not bool):
         raise BrokerCollectionSourcesError("INVALID_LIMIT")
     provider, name = resource.split(".")
     account = _account(provider, account_seq)
@@ -208,7 +212,7 @@ def fetch_window(window, *, call, account_seq=None, max_pages=5, allow_historica
         if resource in SNAPSHOT_RESOURCES:
             result = _meritz_snapshot(name, call, max_pages)
         else:
-            result = _meritz_history(name, call, start, end, max_pages)
+            result = _meritz_history(name, call, start, end, max_pages, include_settlement_details=include_settlement_details)
     elif resource in SNAPSHOT_RESOURCES:
         result = _toss_snapshot(name, call, account)
     elif name == "fx":

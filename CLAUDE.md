@@ -702,8 +702,13 @@ v2가 현재 판단 권한을 가지지만 코드 등록만으로 자동 주문 
 
 ## DB 계약과 역사
 
+메리츠 API 결제 연결의 새 개발 계약은 `docs/BROKER_SETTLEMENT_IMPORT_20261111.md`다.
+별도 명세 대신 API 실제 결제·예수금 이동을 사용하라는 사용자 원칙을 지킨다.
+선택 v16은 새 소스의 준비이며 실제 운영 적용 여부는 실행 결과로 확인한다.
+
 활성 테이블·migration 정본은 현재 인수인계서 §10과 `schema_migrations.py`다.
-운영 DB는 v14이며 토스 배당 묶음용 선택 v15는 검토 대상이다.
+이번 세션 부팅 때 운영 DB는 v14였다. 메리츠 선택 v16의 실제 적용·현재 버전은 위 실행 결과와
+읽기 전용 schema 조회로 확인한다. 토스 배당 묶음용 선택 v15는 적격 배당이 검증될 때까지 분리한다.
 Phase125~127 당시 공용 DB는 migration v11이었고 기존 1~10과 새 이력 6테이블을
 보존했다. 새 세대 발행은 별도 검증·승인 대상이다.
 `trade_journal`, `broadcast_log`, `review_settlement`, `prediction_verdict`는 제거된

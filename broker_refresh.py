@@ -1,0 +1,32 @@
+"""A small local change marker. It is a refresh hint, never accounting evidence."""
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+import sqlite3
+
+import broker_collection_state as state
+from broker_collection_plan import KST
+from broker_monitor import _DUE
+from broker_rollforward_store import CONFIG_NAME, POINTER_NAME, _optional
+from broker_service_storage import STATE_ROOT
+from platform_api_core import digest
+
+
+def read_refresh_marker(*, now=None, state_root=STATE_ROOT, include_ledger=False):
+    now = (now or datetime.now(timezone.utc)).astimezone(KST)
+    required_day = (now.date() - timedelta(days=now.time() < _DUE)).isoformat()
+    try:
+        ledger = None
+        if include_ledger:
+            from platform_api_core import readonly_snapshot, record_state
+            with readonly_snapshot() as snapshot:
+                ledger = record_state(snapshot.connection)["state_token"]
+        state_root = Path(state_root)
+        if not state_root.exists():
+            return {"key": digest(["NOT_CONFIGURED", required_day, ledger]), "status": "NOT_CONFIGURED"}
+        root = state._root(state_root, private=True)
+        raw = [state._read_pointer(root), _optional(root / CONFIG_NAME, 65_536),
+               _optional(root / POINTER_NAME, 2048)]
+        return {"key": digest([required_day, ledger, *[state._hash(value) if value is not None else None for value in raw]]),
+                "status": "AVAILABLE"}
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, OverflowError, RuntimeError, sqlite3.Error):
+        return {"key": digest(["UNAVAILABLE", required_day]), "status": "UNAVAILABLE"}

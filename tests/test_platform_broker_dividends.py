@@ -115,6 +115,11 @@ def test_schema_14_can_keep_manual_command_and_cannot_open_optional_batch(temp_d
     from schema_migrations import inspect_schema
 
     with temp_db.conn() as con:
+        from broker_trade_import_schema import STATEMENTS
+        for statement in reversed(STATEMENTS):
+            parts = statement.split()
+            con.execute(f"DROP {parts[1]} {parts[2]}")
+        con.execute("DELETE FROM schema_migrations WHERE version=16")
         for trigger in ("broker_dividend_trade_no_update", "broker_dividend_trade_no_delete",
                         "broker_dividend_trade_no_replace"):
             con.execute(f"DROP TRIGGER {trigger}")
@@ -122,7 +127,7 @@ def test_schema_14_can_keep_manual_command_and_cannot_open_optional_batch(temp_d
         con.execute("DROP TABLE broker_dividend_day")
         con.execute("DELETE FROM schema_migrations WHERE version=15")
     status = inspect_schema()
-    assert status.compatible and status.current_version == 14 and status.pending_versions == (15,)
+    assert status.compatible and status.current_version == 14 and status.pending_versions == (15, 16)
     with pytest.raises(core.APIError) as error:
         preview(_draft(reviewed[0]))
     assert error.value.code == "OPTIONAL_MIGRATION_REQUIRED"

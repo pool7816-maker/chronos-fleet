@@ -95,6 +95,11 @@ def run_once(state, lock, *, now, max_window_days=7, evidence_root=OUTPUT_ROOT,
     credential_pin, credentials, sessions, accounts, blocked, last_read = launch
     evidence_root = Path(evidence_root)
     service = evidence_root == SERVICE_EVIDENCE_ROOT
+    include_settlement_details = False
+    if service:
+        from broker_ledger_worker import settlement_collection_enabled
+        include_settlement_details = any(request['scope']['resource'] == 'meritz.overseas_orders'
+            and settlement_collection_enabled(request['scope']['account_scope_sha256']) for request in state.requests)
     folder = evidence_root / ('broker-collection-' + now.astimezone(KST).strftime('%Y%m%d') + '-' + uuid.uuid4().hex[:12])
     writer = ServiceEvidenceWriter() if service else _PrivateWriter()
     recorders = {}
@@ -140,7 +145,8 @@ def run_once(state, lock, *, now, max_window_days=7, evidence_root=OUTPUT_ROOT,
             account = accounts.get(provider)
             if window['scope']['account_scope_sha256'] != account_scope_pin(provider, credential_pin, account_seq=account):
                 raise ValueError('ACCOUNT_SCOPE_CHANGED')
-            reply = fetch_partitioned(window, lambda part: fetch_window(part, call=bound_read, account_seq=account))
+            extra = {'include_settlement_details': True} if include_settlement_details else {}
+            reply = fetch_partitioned(window, lambda part: fetch_window(part, call=bound_read, account_seq=account, **extra))
         except Exception:
             blocked.add(provider)
             return {'window': window, 'status': 'FAILED', 'result': {'reason_code': 'PROVIDER_SCOPE_OR_READ_FAILED'}}
@@ -269,6 +275,11 @@ def main(argv=None):
                         result['rollforward'] = publish_rollforward(lock, seed_sha256=args.expected_seed_sha256)
                     except (OSError, ValueError, KeyError, TypeError, OverflowError):
                         result['rollforward'] = {'status': 'FAILED', 'reason_code': 'ROLLFORWARD_NOT_PUBLISHED'}
+                    if result['rollforward'].get('status') != 'FAILED':
+                        from broker_ledger_worker import post_verified_initials
+                        ledger = post_verified_initials()
+                        if ledger is not None:
+                            result['ledger'] = ledger
         else:
             state = load_state(args.seed, args.expected_seed_sha256, evidence_root=evidence_root)
             plan = build_plan(state.requests, now=now, max_window_days=args.max_window_days)

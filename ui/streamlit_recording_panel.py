@@ -108,6 +108,8 @@ def _review_and_save(st, key, command, body, target, *, context=None, invalid=Fa
                 preview = client.preview_trade(body)
             elif command == "BROKER_TOSS_DIVIDEND_DAY_IMPORT":
                 preview = client.preview_broker_dividend_day(body, target, context=context)
+            elif command in {"BROKER_MERITZ_TRADE_IMPORT", "BROKER_MERITZ_TRADE_REVISE", "BROKER_MERITZ_TRADE_VOID"}:
+                preview = client.preview_broker_trade(command, body, target, context=context)
             else:
                 preview = client.preview(command, body, target, context=context)
             current = {"signature": signature, "preview": preview, "nonce": uuid.uuid4().hex}
@@ -256,6 +258,35 @@ def render_api_dividend_panel(st):
     body["memo"] = st.text_input("메모 (선택)", key="api_dividend_memo")
     invalid = not ticker or net is None or net <= 0 or fx is None or (known and (gross is None or tax is None))
     _review_and_save(st, "api_dividend", "DIVIDEND_RECORD", body, {"kind": "NEW"}, invalid=invalid)
+
+
+def render_api_broker_trade_panel(st):
+    from broker_meritz_settlement import COMMANDS
+    from record_taxonomy import COMMAND_TYPES
+
+    with st.expander("메리츠 결제 매매 연결"):
+        st.caption("API의 실제 USD 예수금 입출금과 체결·RP를 대조합니다. 별도 명세를 요구하지 않으며 원화 기준 미확인은 보존합니다.")
+        if st.button("API 결제 후보 조회", key="api_meritz_load"):
+            try:
+                st.session_state["api_meritz_candidates"] = _client(st).transport("/api/v1/broker-trade-reviews")
+            except (RecordingError, OSError, ValueError) as exc:
+                st.session_state.pop("api_meritz_candidates", None)
+                _error(st, exc)
+        items = {row["code"]: row["label"] for row in st.session_state.get("api_meritz_candidates", {}).get("items", [])}
+        catalog = st.session_state.get("api_meritz_candidates", {})
+        if "verified" in catalog:
+            st.caption(f"최근 API 결제 확인 {catalog['verified']}건 · 총 원장 반영 {catalog['recorded']}건 · 추가 확인 {catalog['rejected']}건")
+        elif catalog.get("status"):
+            st.warning("API 결제 연결과 원천 근거를 확인하지 못했습니다. 기존 기록은 보존합니다.")
+        if not items:
+            st.info("조회 후 API 결제·USD 차감이 확인된 후보를 표시합니다.")
+        command = st.selectbox("메리츠 매매 처리 유형", tuple(code for code in COMMAND_TYPES if code in COMMANDS),
+                               index=None, format_func=COMMAND_TYPES.__getitem__, key="api_meritz_command")
+        review_id = st.selectbox("API 결제 사건", tuple(items), index=None, format_func=items.__getitem__, key="api_meritz_review_id")
+        reason = st.text_area("기장·정정·취소 사유 메모", max_chars=16000, key="api_meritz_reason")
+        if command is not None:
+            _review_and_save(st, "api_meritz_trade", command, {"review_id": review_id, "reason": reason},
+                             {"kind": "NEW"}, invalid=review_id is None or not reason.strip())
 
 
 def render_api_broker_dividend_import_panel(st):

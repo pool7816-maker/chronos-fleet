@@ -11,9 +11,16 @@ def reviewed_now():
     return datetime.now(timezone.utc).isoformat()
 
 
-@pytest.fixture(params=[14, 15])
+@pytest.fixture(params=[14, 15, 16, "16_without_15"])
 def selected(temp_db,tmp_path,request):
-    if request.param==14:
+    with temp_db.conn() as con:
+        if request.param in (14, 15):
+            from broker_trade_import_schema import STATEMENTS
+            for statement in reversed(STATEMENTS):
+                parts = statement.split()
+                con.execute(f"DROP {parts[1]} {parts[2]}")
+            con.execute("DELETE FROM schema_migrations WHERE version=16")
+    if request.param in (14, "16_without_15"):
         with temp_db.conn() as con:
             for trigger in ("broker_dividend_trade_no_update", "broker_dividend_trade_no_delete",
                             "broker_dividend_trade_no_replace"):
@@ -36,7 +43,9 @@ def test_plan_preserves_every_migration_and_proposes_only_frozen_readonly_host(s
     p=result["payload"]
     with temp_db.conn() as con:
         version=con.execute("SELECT MAX(version) FROM schema_migrations").fetchone()[0]
-    assert p["schema_version"]==version and [r[0] for r in p["migration_registry"]]==list(range(1,version+1))
+        applied=[row[0] for row in con.execute("SELECT version FROM schema_migrations ORDER BY version")]
+    assert p["schema_version"]==version and [r[0] for r in p["migration_registry"]]==applied
+    assert set(range(1,15)).issubset(applied)
     assert p["contract"]==f"chronos.v{version}_new_host_recovery_plan.v1"
     assert profile==original and sha256(temp_db.path)==source_before and not p["db_writes"]
     proposed=p["proposed_frozen_readonly_profile"]

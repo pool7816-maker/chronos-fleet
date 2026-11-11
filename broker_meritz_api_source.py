@@ -1,0 +1,157 @@
+"""Corroborate API-reported USD settlement against protected collection pages."""
+from datetime import datetime, timezone
+from pathlib import Path
+import uuid
+
+import broker_collection_state as state
+from broker_collection_review import _run_windows
+from broker_collection_sources import PARTITION_CONTRACT
+from broker_collection_plan import KST
+from broker_meritz_settlement import api_bundle, verify, number, day, pin
+from broker_review_store import _read_latest_sources, _bound_symbols
+from broker_service_storage import STATE_ROOT, EVIDENCE_ROOT
+from platform_api_core import digest
+from collections import Counter
+
+MODE = "API_REPORTED_SETTLEMENT"
+
+
+def _with_latest_resources(history, account_pin):
+    """Keep independent request windows, selecting the newest complete whole day."""
+    from copy import deepcopy
+    root = state._root(STATE_ROOT, private=True)
+    seed_pin = state._hash(state._read_bound(root / "seed.json", limit=state._MAX_SEED))
+    _, requests = state._load_seed(root / "seed.json", seed_pin, root)
+    scopes = {row["scope"]["resource"]: row["scope"] for row in requests}
+    initial = pointer_raw = state._read_pointer(root)
+    first, last = history["scope"]["from_date"], history["scope"]["to_date"]
+    resources = {name: [{"from_day": first, "to_day": last, "resource": history["resources"][name]}]
+                 for name in ("orders", "details", "transactions")}
+    found, seen = set(), set()
+    for _ in range(8):
+        if pointer_raw is None:
+            break
+        pointer = state._parse_pointer(pointer_raw, seed_pin)
+        folder = pointer["run_folder"]
+        if folder in seen:
+            raise ValueError("MERITZ_SETTLEMENT_CHAIN")
+        seen.add(folder)
+        result, pointer_raw, files = state._bundle(Path(EVIDENCE_ROOT) / folder, EVIDENCE_ROOT,
+                                                  pointer["manifest_sha256"], seed_pin)
+        for resource, observed, raw, window, _ in _run_windows(result, files, folder, scopes,
+                                                              datetime.fromisoformat(result["finished_at"])):
+            if resource not in ("meritz.transactions", "meritz.overseas_orders") or resource in found:
+                continue
+            if scopes[resource]["account_scope_sha256"] != account_pin or observed["status"] != "COMPLETE":
+                raise ValueError("MERITZ_SETTLEMENT_LATEST_INCOMPLETE")
+            name = "orders" if resource.endswith("overseas_orders") else "transactions"
+            parts = raw["segments"] if raw.get("contract") == PARTITION_CONTRACT else [
+                {"from_day": window["from_day"], "to_day": window["to_day"], "result": raw}]
+            resources[name].extend({"from_day": part["from_day"], "to_day": part["to_day"], "resource": part["result"]} for part in parts)
+            if name == "orders":
+                resources["details"].extend({"from_day": part["from_day"], "to_day": part["to_day"],
+                                             "resource": part["result"]["settlement_details"]}
+                                            for part in parts if "settlement_details" in part["result"])
+            found.add(resource)
+            first, last = min(first, window["from_day"]), max(last, window["to_day"])
+        if len(found) == 2:
+            break
+    if len(found) != 2 or state._read_pointer(root) != initial:
+        raise ValueError("MERITZ_SETTLEMENT_SOURCE_CHANGED")
+    return deepcopy({"contract": "chronos.meritz_settlement_sources.v1", "provider": "meritz",
+                     "scope": {"from_date": first, "to_date": last}, "summary": {"status": "COMPLETE"},
+                     "collection_head_sha256": state._hash(initial), "resources": resources})
+
+
+def _corroborate(bundle, account_pin):
+    root = state._root(STATE_ROOT, private=True)
+    seed_pin = state._hash(state._read_bound(root / "seed.json", limit=state._MAX_SEED))
+    _, requests = state._load_seed(root / "seed.json", seed_pin, root)
+    scopes = {row["scope"]["resource"]: row["scope"] for row in requests}
+    scope = scopes["meritz.transactions"]
+    if scope["account_scope_sha256"] != account_pin:
+        raise ValueError("MERITZ_SETTLEMENT_ACCOUNT")
+    current = pointer_raw = state._read_pointer(root)
+    target = bundle["review"]["settlement_day"]
+    seen = set()
+    for _ in range(8):
+        if pointer_raw is None:
+            break
+        pointer = state._parse_pointer(pointer_raw, seed_pin)
+        name = pointer["run_folder"]
+        if name in seen:
+            raise ValueError("MERITZ_SETTLEMENT_CHAIN")
+        seen.add(name)
+        result, pointer_raw, files = state._bundle(Path(EVIDENCE_ROOT) / name, EVIDENCE_ROOT,
+                                                  pointer["manifest_sha256"], seed_pin)
+        finished = datetime.fromisoformat(result["finished_at"])
+        for resource, observed, raw_source, window, evidence_pin in _run_windows(result, files, name, scopes, finished):
+            if resource != "meritz.transactions" or not window["from_day"] <= target <= window["to_day"]:
+                continue
+            if observed["status"] != "COMPLETE":
+                raise ValueError("MERITZ_SETTLEMENT_LATEST_INCOMPLETE")
+            sources = ([part["result"] for part in raw_source["segments"]]
+                       if raw_source.get("contract") == PARTITION_CONTRACT else [raw_source])
+            rows = [row for value in sources for row in value["rows"] if day(row["tr_date"], compact=True) == target]
+            if sorted(map(digest, rows)) != sorted(map(digest, bundle["transactions"])):
+                raise ValueError("MERITZ_SETTLEMENT_LATEST_CHANGED")
+            if state._read_pointer(root) != current:
+                raise ValueError("MERITZ_SETTLEMENT_SOURCE_CHANGED")
+            return digest({"head": state._hash(current), "manifest": pointer["manifest_sha256"], "evidence": evidence_pin})
+    raise ValueError("MERITZ_SETTLEMENT_RECONFIRMATION_REQUIRED")
+
+
+def load_api_reviews(config):
+    """No new collection or financial writes. Return only corroborated events."""
+    pinned, files = _read_latest_sources()
+    identity = files["account_bindings.json"]["meritz"]["identity"]
+    if digest(identity) != pin(config["source_identity_sha256"]):
+        raise ValueError("MERITZ_SETTLEMENT_ACCOUNT")
+    history = _with_latest_resources(files["meritz_history.json"], config["account_scope_sha256"])
+    from broker_rollforward_store import load_published
+    _, publication, current = load_published()
+    if not current or publication is None:
+        raise ValueError("MERITZ_SETTLEMENT_PUBLICATION_REQUIRED")
+    symbols = dict(publication["meritz_symbols"])
+    for key, value in _bound_symbols(files["meritz_snapshot.json"]).items():
+        if key in symbols and symbols[key] != value:
+            raise ValueError("MERITZ_SETTLEMENT_SYMBOL_CONFLICT")
+        symbols[key] = value
+    results, rejected = {}, 0
+    # The selected order observations are still validated against all competing
+    # orders and the latest complete cash day inside api_bundle.
+    orders = [row for part in history["resources"]["orders"] for row in part["resource"]["rows"]]
+    keys = sorted({(day(row["oder_date"], compact=True), row["oder_no"]) for row in orders
+                   if row.get("crcd") == "USD" and number(row["cntg_dqty"], zero=True) > 0})
+    if len(keys) > 64:
+        raise ValueError("MERITZ_SETTLEMENT_REVIEW_LIMIT")
+    for order_day, order_no in keys:
+        try:
+            bundle = api_bundle(history, account_uuid=config["account_uuid"],
+                                account_scope_sha256=config["account_scope_sha256"], source_manifest_sha256=pinned["manifest_sha256"],
+                                order_day=order_day, order_no=order_no, symbols=symbols)
+            value = verify(bundle, today=datetime.now(timezone.utc).astimezone(KST).date().isoformat())
+            if value["trade_day"] < config["first_day"]:
+                continue
+            evidence = _corroborate(bundle, config["account_scope_sha256"])
+            review_id = str(uuid.uuid5(uuid.UUID(config["account_uuid"]), value["event_key"]))
+            if review_id in results:
+                raise ValueError("MERITZ_SETTLEMENT_ORDER_ID")
+            results[review_id] = (value, digest({"bundle": digest(bundle), "corroboration": evidence}))
+        except (ValueError, TypeError, KeyError, AttributeError, OverflowError) as exc:
+            if str(exc) == "MERITZ_SETTLEMENT_RECONFIRMATION_REQUIRED":
+                continue  # outside retained recent coverage; explicit historical recheck remains separate
+            rejected += 1
+    # A settled cash movement without an eligible order must remain visible as
+    # an exception, including older GTC orders outside the normal order window.
+    newest_days = {}
+    for part in history["resources"]["transactions"][1:]:
+        days = {day(row["tr_date"], compact=True) for row in part["resource"]["rows"]}
+        for selected_day in days:
+            newest_days[selected_day] = [row for row in part["resource"]["rows"]
+                                         if day(row["tr_date"], compact=True) == selected_day]
+    observed = Counter(digest(row) for selected_day, rows in newest_days.items() if selected_day >= config["first_day"]
+                       for row in rows if row.get("smcd") in {"255060","255070","255030","255040"})
+    matched = Counter(value[0]["cash_row_sha256"] for value in results.values())
+    rejected = max(rejected, sum((observed-matched).values()))
+    return results, rejected

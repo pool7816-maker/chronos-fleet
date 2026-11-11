@@ -38,6 +38,8 @@ def _load_console() -> dict:
 
 inject_console_css()
 st.title("💼 포트폴리오")
+from ui.broker_refresh_panel import watch_broker_publication
+watch_broker_publication(st, key="portfolio_broker_publication")
 broker_view = load_current_view()
 render_current_summary(st, broker_view)
 

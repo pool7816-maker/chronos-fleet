@@ -104,6 +104,7 @@ def _display(row):
 
 def render_broker_activity_panel(st):
     st.subheader("📋 증권사 거래·현금 내역")
+    st.caption("30초마다 발행된 증권사 내역을 다시 확인합니다.")
     try:
         activity = load_broker_activity()
     except (OSError, ValueError, RuntimeError, KeyError, TypeError, AttributeError):

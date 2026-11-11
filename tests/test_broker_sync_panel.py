@@ -71,7 +71,8 @@ def test_explicit_button_and_filtered_details_never_reload_or_cache_native_ids()
     assert cash["금액"].tolist() == ["9.02", "2.01", "11.26"]
     assert items["금액"].tolist() == ["12.35", "12.35"]
     assert items["수량"].tolist() == ["4.13", "미확인"]
-    assert any("원장 자동 반영 가능 0건" in entry.value for entry in at.caption)
+    assert any("이 관측 검토 목록의 자동 반영 0건" in entry.value for entry in at.caption)
+    assert any("메리츠 결제 매매 연결" in entry.value for entry in at.caption)
     assert any("상세 표는 일부 행" in entry.value for entry in at.caption)
 
     at.selectbox[0].select("FX").run()

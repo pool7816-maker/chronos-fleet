@@ -256,6 +256,8 @@ def _render_legacy_reference(actual: dict, execution: dict, conflict_count: int)
 
 inject_console_css()
 st.title("🧭 전략·전술")
+from ui.broker_refresh_panel import watch_broker_publication
+watch_broker_publication(st, key="strategy_broker_publication")
 st.caption(f"{production_policy_display_name()}의 현재 생산 판단, 구조 전환 방향, 활성 전술을 한 화면에서 확인합니다.")
 
 broker_view = load_current_view()

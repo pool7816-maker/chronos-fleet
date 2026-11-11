@@ -2,7 +2,7 @@
   "contract": "chronos.input_porting_design.v1",
   "runtime_routes_added": true,
   "operating_schema_changed": false,
-  "as_of": "2026-11-04",
+  "as_of": "2026-11-11",
   "commands": [
     {
       "code": "TRADE",
@@ -478,6 +478,57 @@
       ],
       "surface": "PC_STREAMLIT",
       "derivative": "NONE"
+    },
+    {
+      "code": "BROKER_MERITZ_TRADE_IMPORT",
+      "label": "메리츠 API 결제 매매 기장",
+      "state": "IMPLEMENTED_V16",
+      "services": [
+        "broker_trade_import:apply",
+        "broker_trade_import:bind_receipt"
+      ],
+      "target": "NEW",
+      "required_body": [
+        "review_id",
+        "reason",
+        "expected_review_sha256"
+      ],
+      "surface": "APP",
+      "derivative": "PORTFOLIO"
+    },
+    {
+      "code": "BROKER_MERITZ_TRADE_REVISE",
+      "label": "메리츠 API 결제 매매 정정",
+      "state": "IMPLEMENTED_V16",
+      "services": [
+        "broker_trade_import:apply",
+        "broker_trade_import:bind_receipt"
+      ],
+      "target": "NEW",
+      "required_body": [
+        "review_id",
+        "reason",
+        "expected_review_sha256"
+      ],
+      "surface": "APP",
+      "derivative": "PORTFOLIO"
+    },
+    {
+      "code": "BROKER_MERITZ_TRADE_VOID",
+      "label": "메리츠 API 결제 매매 취소",
+      "state": "IMPLEMENTED_V16",
+      "services": [
+        "broker_trade_import:apply",
+        "broker_trade_import:bind_receipt"
+      ],
+      "target": "NEW",
+      "required_body": [
+        "review_id",
+        "reason",
+        "expected_review_sha256"
+      ],
+      "surface": "APP",
+      "derivative": "PORTFOLIO"
     }
   ],
   "tool_dispositions": {

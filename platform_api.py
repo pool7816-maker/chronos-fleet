@@ -80,9 +80,22 @@ def create_app(access=None, *, writes_enabled=False, web_directory=None, backup_
 
     async def briefing(request):
         from broker_current_portfolio import load_current_portfolio
+        from broker_refresh import read_refresh_marker
+        marker = await run_in_threadpool(read_refresh_marker, include_ledger=True)
         value = await run_in_threadpool(core.read_briefing)
         broker_portfolio = await run_in_threadpool(load_current_portfolio)
-        return response({**value, "broker_current_portfolio": broker_portfolio})
+        return response({**value, "broker_current_portfolio": broker_portfolio, "broker_refresh": marker})
+
+    async def broker_refresh(request):
+        from broker_refresh import read_refresh_marker
+        marker = await run_in_threadpool(read_refresh_marker, include_ledger=True)
+        if marker["status"] == "UNAVAILABLE":
+            raise APIError("BROKER_REFRESH_UNAVAILABLE", "증권사 수집 상태를 확인하지 못했습니다.", 503)
+        return response(marker)
+
+    async def broker_trade_reviews(request):
+        from platform_broker_trades import list_api_reviews
+        return response(await run_in_threadpool(list_api_reviews))
 
     async def broker_activity(request):
         from ui.broker_activity_panel import _display, load_broker_activity
@@ -260,6 +273,8 @@ def create_app(access=None, *, writes_enabled=False, web_directory=None, backup_
         Route("/api/v1/operations",operations,methods=["GET"]),
         Route("/api/v1/briefing",briefing,methods=["GET"]),
         Route("/api/v1/broker-activity",broker_activity,methods=["GET"]),
+        Route("/api/v1/broker-refresh",broker_refresh,methods=["GET"]),
+        Route("/api/v1/broker-trade-reviews",broker_trade_reviews,methods=["GET"]),
         Route("/api/v1/performance",performance,methods=["GET"]),
         Route("/api/v1/receipts/{request_id}",receipt,methods=["GET"]),
         Route("/api/v1/receipts/{request_id}/effects",command_effect,methods=["GET"]),

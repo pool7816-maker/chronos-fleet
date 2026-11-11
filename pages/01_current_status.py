@@ -316,7 +316,9 @@ with st.expander("🌦️ 시장 기상 기준 · VIX와 Layer 0", expanded=Fals
     st.caption("시장 기상은 변동성 환경 표시이며 VIX 하나만으로 매수·매도를 실행하지 않습니다.")
 
 from ui.broker_current_portfolio_panel import load_current_view, render_current_cash, render_current_summary
+from ui.broker_refresh_panel import watch_broker_publication
 
+watch_broker_publication(st, key="status_broker_publication")
 broker_view = load_current_view()
 render_current_summary(st, broker_view)
 render_current_cash(st, broker_view, details=False)

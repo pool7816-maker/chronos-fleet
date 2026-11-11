@@ -200,7 +200,19 @@ def execute(principal, envelope, *, writes_enabled=False, new_record_guard=None)
                 raise core.APIError("STALE_RECORD_STATE", "원장이 변경됐습니다. 최신 자료를 보고 다시 확인하세요.")
             scope, prices = "PORTFOLIO", None
             broker_day = None
-            if command == "BROKER_TOSS_DIVIDEND_DAY_IMPORT":
+            broker_trade = None
+            from broker_meritz_settlement import COMMANDS as broker_trade_commands
+            if command in broker_trade_commands:
+                from broker_trade_import import apply as apply_broker_trade
+                from platform_broker_trades import prepare as prepare_broker_trade
+                broker_trade = prepare_broker_trade(con, command, envelope["body"])
+                trade_plan = broker_trade["plan"]
+                facts = apply_broker_trade(con, trade_plan, principal=principal, request_id=request_id)
+                before, after = trade_plan["previous"], facts
+                day = min(trade_plan["source"]["trade_day"], trade_plan["source"]["settlement_day"])
+                audit = {"object_type": command, "object_key": trade_plan["source"]["event_key"],
+                         "before": before, "after": after, "reason": trade_plan["reason"]}
+            elif command == "BROKER_TOSS_DIVIDEND_DAY_IMPORT":
                 from broker_dividend_import import apply as apply_broker_day
                 from platform_broker_dividends import prepare as prepare_broker_day
                 broker_day = prepare_broker_day(con, envelope["body"])
@@ -249,6 +261,11 @@ def execute(principal, envelope, *, writes_enabled=False, new_record_guard=None)
                 from platform_broker_dividends import require_current
                 bind_receipt(con, broker_day["plan"], facts, principal=principal, request_id=request_id)
                 require_current(broker_day)
+            if broker_trade is not None:
+                from broker_trade_import import bind_receipt as bind_trade_receipt
+                from platform_broker_trades import require_current as require_trade_current
+                bind_trade_receipt(con, broker_trade["plan"], facts, principal=principal, request_id=request_id)
+                require_trade_current(broker_trade)
             if not isinstance(new_record_guard(con), dict):
                 raise core.APIError("BACKUP_NOT_READY", "마지막 백업 확인 근거가 필요합니다.", 503)
     except (ValueError, TypeError, OverflowError) as exc:
