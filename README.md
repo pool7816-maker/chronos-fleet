@@ -4,7 +4,8 @@
 
 Python/Streamlit 기반 투자 포트폴리오 관리 시스템.
 개인 1인용 프로젝트다. **주 PC를 교체할 때 이 저장소 하나로 본체와 어드바이저를 함께 설치**한다.
-DB·투자자료·키는 기존 Google Drive에서 연결하며 GitHub에 올리지 않는다.
+운영 DB는 주 PC의 `D:\chronos-data\db\chronos.db` v14다. 연구 자료는 지정 Google Drive에서
+읽으며 DB·투자자료·키는 GitHub에 올리지 않는다.
 
 새 개발 채팅을 시작할 때는 [붙여넣기 시작문](docs/START_NEW_CHAT.md)을 사용한다.
 전체 목적·설계·자료 위치·운영 경계는 [시스템 인수인계](chronos_handover_v2026.08.02.md),
@@ -16,21 +17,12 @@ DB·투자자료·키는 기존 Google Drive에서 연결하며 GitHub에 올리
 
 ### 새 주 PC로 이전
 
-1. 기존 PC의 앱·수집을 끝내고 `ChronosFleet_Collect` 예약 작업을 중지한다.
-   `backup_db.py`로 DB 백업을 확보하고 Google Drive 업로드 완료를 확인한다.
-2. 새 Windows PC에 Git/GitHub Desktop, **Python 3.14 x64(검증 기준 3.14.3)**,
-   Google Drive 데스크톱, Codex를 설치하고 본인 계정으로 로그인한다.
-   Python 설치 시 Python launcher(`py`)도 설치한다.
-3. 이 저장소를 로컬 폴더에 복제하고 Drive의 DB·`secrets.json`·시장 상황 분석 폴더를 동기화한다.
-4. **`SETUP_CHRONOS.cmd`를 더블클릭**한다. 경로와 주 PC 이전 확인 후 패키지 설치·
-   본체/상담 연결·검사를 진행한다. 마지막에 자동 수집을 선택하면 09시·15시·로그온 예약을 등록한다.
-5. 본체는 **`START_CHRONOS.cmd`**, 상담은 옆에 생성된 **`chronos-advisor` 폴더를 Codex에서 열기**.
-   상담 프로젝트 신뢰/MCP 연결을 한 번 확인한다. AI 모델/API 키를 별도로 지정할 필요는 없다.
+1. 기존 지정 기록자를 중지할 범위와 최신 검증 백업을 확인한다.
+2. 새 Windows PC의 로컬 고정 저장소에 운영 사본을 복원하고 먼저 읽기 전용으로 검증한다.
+3. 본체와 상담을 별도 폴더에 구성하고, 단독 기록자 전환과 서버·백업·감시·예약을 검증한다.
 
-설치기는 현재 PC 이름을 주 기록자로 저장하므로 소스 코드의 옛 PC 이름을 수정할 필요가 없다.
-새 DB·전략을 만들거나 거래원장을 초기화하지 않는다. 로그인·Drive 최신성·FRED 인증·
-실제 신규 PC 스케줄러 동작은 파일 설치만으로 보증하지 않는다.
-자세한 이전/실패 복구: [주 PC 이전 안내](docs/MAIN_PC_MIGRATION.md).
+현재 복구 근거와 미검증 범위는 [운영 인계](docs/PLATFORM_HANDOVER_20261028.md) 및
+[현재 TODO](docs/TODO_NEXT.md)를 따른다. 읽기 전용 이전 계획 도구는 `recovery_host_plan.py`다.
 
 ### 이미 설치된 PC
 
@@ -53,18 +45,16 @@ Phase 106에서 본체 AI 메뉴/생성 호출을 제거했으며 기존 저장 
 | | 데스크탑 | 노트북 |
 |---|---|---|
 | 레포 | `D:\chronos-fleet` | `C:\chronos-fleet` |
-| 공용 DB | `G:\내 드라이브\chronos-fleet-db\chronos.db` (둘 다 동일) | 〃 |
+| 운영 DB | `D:\chronos-data\db\chronos.db` | 지정 읽기 전용 경로 |
 
 - **`run_collect.bat` 는 자기 위치 기준(`%~dp0`)으로 동작** → C/D 어디서 실행해도 됨. 경로 하드코딩 없음.
-- 운영 DB는 위 공용 원장 하나뿐이다. G/H/I 드라이브에서 정확히 하나를 찾지
-  못하면 **fail-closed로 중단**하며, 로컬 자동 폴백은 하지 않는다.
-- 통합 설치 후 경로·기록자는 Git 제외 `chronos.local.json` 하나에서 읽는다.
-  기존 설치 설정이 없는 환경의 기본 기록자(primary writer)는 `DESKTOP-M39QKF4`다. 다른 PC의 공용 DB
-  연결은 SQLite `query_only`로 강제되어 조회만 가능하다.
+- 현재 운영 경로와 기록자는 Git 제외 `chronos.local.json`과 대조한다.
+  주 PC는 API_ONLY이며 보조 PC와 상담은 읽기 전용이다.
+- `G:\내 드라이브\chronos-fleet-db\chronos.db`는 보존 원본이다. 재연결·역복사 금지.
 - 계획된 기록자 교체 때만 `CHRONOS_WRITER_HOST`를 새 PC의 호스트명으로
   명시하고 `health_check.py`에서 일치를 확인한다. 양쪽에 동시에 같은 값을
   설정해 쓰기 권한을 주지 않는다.
-- 드라이브 후보가 둘 이상이면 `CHRONOS_DB_PATH`로 공용 DB 하나를 명시한다.
+- 지정 DB 경로가 누락되거나 모호하면 설치 설정과 저장소 상태를 확인한다.
 - `CHRONOS_ALLOW_LOCAL_DB=1`은 격리된 테스트/local-dev 전용이다. 운영 수집,
   매매 입력, 마이그레이션에는 사용하지 않는다.
 
@@ -92,7 +82,7 @@ venv\Scripts\python.exe -X utf8 health_check.py
 
 ## 4. secrets.json (API 키)
 
-위치: **DB 와 같은 폴더** = `G:\내 드라이브\chronos-fleet-db\secrets.json`
+위치는 현재 설치 설정의 운영 DB 폴더다.
 
 ```json
 {
@@ -109,7 +99,9 @@ venv\Scripts\python.exe -X utf8 health_check.py
 
 - 스크립트: `run_collect.bat` (→ `collect_runtime.py`가 import 전 상태를 기록한 뒤
   `collect_all.py` 실행, 로그는 `logs\collect_log.txt`)
-- 스케줄러: Windows 작업 스케줄러 `ChronosFleet_Collect` (09:00 + 15:00 KST + 로그온 시 + 놓치면 따라잡기)
+- 현재 시장 수집 작업은 `ChronosFleet_Unattended_COLLECTOR`다.
+  증권사는 `ChronosFleet_BrokerEvidence_Daily`로 매일 10:20 KST 및 부팅 3분 뒤에 수집한다.
+  옛 `ChronosFleet_Collect`는 Disabled다.
 - 스케줄러와 수동 수집은 지정 기록자 PC에서만 실행된다.
 - 수동 실행: `run_collect.bat` 더블클릭 또는
   `venv\Scripts\python.exe -X utf8 collect_runtime.py --source cli_manual`.
@@ -134,7 +126,7 @@ Phase 111의 판단 기록 기능은 선택 migration 8이다. 버전 7은 기�
 함께 나올 수 있다. `--plan`의 required/optional pending을 구분하고 실제 공용 DB 적용은
 별도 승인 후 진행한다. 앱 로드가 선택 기능을 자동 이관하지 않는다.
 설계·시험·적용 이력: `docs/PHASE111_DECISION_EVENT_JOURNAL.md`.
-2026-10-01 현재 주 PC에서는 승인 후 `df05223` 코드 배포와 공용 DB 버전 8 이관을 완료했다.
+2026-10-01 당시 주 PC에서는 승인 후 `df05223` 코드 배포와 공용 DB 버전 8 이관을 완료했다.
 다른 설치의 DB 이관은 자동 실행하지 않는다.
 
 Phase 112 승인 배포 완료: 투자 일지의 기회 관찰·동일 조건 오프라인 비교 연구.
@@ -261,9 +253,8 @@ venv\Scripts\python.exe -X utf8 handover_sync.py --check
 4. **`database is locked` / 중복 수집 거부** → 활성 수집과 lease를 확인하고
    끝날 때까지 대기한다. lease 행을 직접 삭제하지 않는다.
 5. **보조 PC에서 쓰기 오류** → 정상 보호 동작이다. 지정 기록자 PC에서 입력한다.
-6. **DB 미연결/후보 모호** → 새 로컬 DB를 만들지 말고 Google Drive 동기화 또는
-   `CHRONOS_DB_PATH`를 바로잡는다.
-7. **스키마 불일치** → 지정 기록자에서 `migrate_db.py --plan` 확인 후 `--apply`.
+6. **DB 미연결/후보 모호** → `chronos.local.json`의 운영 경로와 고정 저장소 상태를 확인한다.
+7. **스키마 불일치** → `migrate_db.py --plan`으로 확인하고 지정 기록자에서 승인된 이관만 적용한다.
 8. **DB 손상 의심** → 앱·수집을 중지하고
    `docs\EMERGENCY_PROTOCOL.md`의 검증·복원 순서를 따른다. 최신 파일을 검증 없이
    덮어쓰지 않는다.

@@ -724,7 +724,7 @@ lease/완료 run 시험에만 별도 deadline을 둔다. 활성화 전 계측 �
 > 기존 41개 내용/구조·이관 1~9 보존, 전체 replay/integrity OK, 자동 shadow OFF·예약 Ready.
 > 2026-10-04 Phase 120 기능 `33004e3`의 master/GitHub/Drive 승인 배포 완료. 공용 DB/생산 권위는 유지했다.
 > 2026-10-04 Phase123 2e69ef4 승인 배포 완료. Phase124 기능 ec39403/수정 f86ae34 승인 배포 완료·실사용 정비.
-> 현재: 2026-10-05 Phase125~127 통합 d99f326 승인 배포·공용 DB v11 확장 완료. 기존47개 보존·백업/운영 integrity OK.
+> 2026-10-05 당시 Phase125~127 통합 d99f326 승인 배포·공용 DB v11 확장 완료. 기존47개 보존·백업/운영 integrity OK.
 > 실제 새 이력0건/NO_CURRENT_GENERATION, 본체 재시작·예약 원상 복구·읽기 참조/pin 재생 확인.
 > 방법론·다이제스트·시작문은 2026-10-05 구현/자료/활성화 경계로 정비한다. 정책 수치·개정·주문 잠금은 보존한다.
 > 실사용 순서: docs/OPERATING_GUIDE_SYSTEM_READINESS.md. 수동 M1·새 Annex 자동 발행/자동 주문 OFF 유지.
@@ -1059,7 +1059,7 @@ Phase125~126은 통합 배포 전 작업 브랜치 범위이며 GitHub/Drive/공
 | 생산 정책 | `adaptive_growth_v2 / M1_POLICY_TRANSITION_LIVE / MANUAL_GATED` |
 | 정책 revision / 모드 | `satellite_bucket_v2.1` / `adaptive_transition_live` |
 | 자동 주문 | OFF, `orders_enabled=false`; 실제 브로커 자동 집행 시스템이 아님 |
-| 현재 현금 | CASH 원장 USD가 실제 사용 가능 USD이자 포트폴리오 USD 현금 |
+| 현재 계좌 | 메리츠·토스의 보유·평가·현금과 거래 관측. 실제 결제·과거 성과·세금에는 해당 증거와 금융 원장이 필요 |
 | 기본 일지 | 최신 주간·월간·분기 각 1개, 필요한 핵심 절 원문 발췌 |
 | 배포 | GitHub 한 저장소에 본체·공통 상담 엔진·상담 템플릿·개인 PC 설치기 |
 | 비공개 자료 | DB·키·개인 원문·로그는 GitHub에 넣지 않음 |
@@ -1077,7 +1077,8 @@ Phase125~126은 통합 배포 전 작업 브랜치 범위이며 GitHub/Drive/공
 | 투자 논리·전략·전술 의미 | `docs/INVESTMENT_METHODOLOGY_ADAPTIVE_GROWTH_V2.md` |
 | 실행 정책 수치·계산 | `config.py`, `strategy_registry.py`, 결정론 계산 코드와 회귀 테스트 |
 | 간결한 방법론·수치표 | `docs/METHODOLOGY_DIGEST.md`, `docs/THRESHOLDS.md` |
-| 실제 계좌·시장·계산 가능 여부 | 질문 시점의 DecisionPacket, 원장, canonical plan |
+| 현재 계좌 | 메리츠·토스의 최신 검증 수집본과 발행본 |
+| 시장·성과·계산 가능 여부 | 질문 시점의 DecisionPacket, 원장, canonical plan |
 | 현재 남은 작업 | `docs/TODO_NEXT.md`; Phase 문서의 당시 TODO가 아님 |
 | 코드·배포 문서 | Git 추적 로컬 master → 실제 GitHub master → Drive 인수인계 미러 |
 | 연구 의견·일지 | 참고 근거. 생산 정책·실행 권한을 덮어쓰지 않음 |
@@ -1087,16 +1088,16 @@ Phase125~126은 통합 배포 전 작업 브랜치 범위이며 GitHub/Drive/공
 ### 1.2 현재 PC 경로와 이식 가능한 경로
 
 아래 D/G 경로는 현재 PC의 배치이며 새 PC에서는 달라질 수 있다.
-2026-09-23 이 문서 작성에서 본체/상담 폴더·DB 파일·연구 루트·Drive 미러의 존재를 확인했다.
-이는 DB 전체 무결성이나 Drive 클라우드 동기화 완료 검사가 아니다.
+2026-11-11 운영 DB 경로를 설치 설정과 대조했다. 복구·다른 PC에 관한 실측 범위는 최신 TODO를 확인한다.
 
 | 대상 | 현재 위치 | 새 PC·역할 |
 |---|---|---|
 | 운영/개발 저장소 | `D:\chronos-fleet` | 로컬 디스크에 Git 복제. Drive 안에 코드 저장소를 두지 않음 |
 | 상담 프로젝트 | `D:\chronos-advisor` | 설치기가 만드는 형제 폴더. 독립 엔진 복사본이 아님 |
 | 상담 배포 원본 | `config/chronos-advisor/AGENTS.md`, `config/chronos-advisor/README.md`, `config/chronos-advisor/.codex/config.toml` | 이 세 파일의 정본은 본체 저장소의 해당 폴더 |
-| 공용 DB | `G:\내 드라이브\chronos-fleet-db\chronos.db` | 개인 운영 데이터, Git 제외 |
-| 수집 비밀값·백업 | DB와 같은 폴더의 `secrets.json` 및 백업 디렉터리 | 값 출력·채팅 붙여넣기·Git 커밋 금지 |
+| 운영 DB | `D:\chronos-data\db\chronos.db` (v14) | 주 PC의 고정 저장소. 읽기·쓰기 권한은 설치 설정을 따른다 |
+| 보존 DB 원본 | `G:\내 드라이브\chronos-fleet-db\chronos.db` | retired. 재연결·역복사 금지 |
+| 수집 비밀값·백업 | 운영 DB 폴더의 비밀값 및 `D:\chronos-data\backups` | 값 출력·채팅 붙여넣기·Git 커밋 금지 |
 | 시장/기업/일지 자료 | `G:\내 드라이브\시장 상황 분석` | 허용된 로컬 Drive 미러에서 선별 읽기 |
 | 외부 프로젝트용 폼 | 연구 루트 아래 `00. 시장 분석 폼` | `08. 포트폴리오 현황.txt`, `09. 투자 매매 기록.txt` 등 |
 | 인수인계 미러 | `G:\내 드라이브\GitHub for Desktop\chronos_handover_v2026.08.02.md` | 검증 후 배포하는 문서 복사본. 코드/DB 백업이 아님 |
@@ -1104,10 +1105,8 @@ Phase125~126은 통합 배포 전 작업 브랜치 범위이며 GitHub/Drive/공
 | 선택 가격 캐시 | 본체 `logs/advisor_adjusted_prices.json` | 개인 로컬 캐시, Git 제외 |
 | 개발 분리 공간 | `.worktrees/`, `.claude/worktrees/`, `D:\chronos-fleet-worktrees` | 운영 master와 다름. 이름만 보고 삭제 금지 |
 
-현재 기존 PC에는 `chronos.local.json`이 없다. 기존 경로/기록자 계약으로 작동한다.
-Phase 108 설치기를 구현했다고 기존 PC를 재설치하거나 설정을 이전한 것은 아니다.
-새 PC 설정은 `db_path/research_root/advisor_root/writer_host/host_role` 등을 하나로 관리하고 환경변수 충돌 시 중단한다.
-기존 `CHRONOS_DB_PATH`, `CHRONOS_WRITER_HOST` 등의 값을 무조건 새 설정보다 우선시키지 않는다.
+현재 PC는 `chronos.local.json`의 schema 3 / PRIMARY / PRODUCTION / API_ONLY 설정을 사용한다.
+`db_path/research_root/advisor_root/writer_host/host_role`을 해당 설정과 대조하고 환경변수 충돌 시 중단한다.
 
 GitHub: [pool7816-maker/chronos-fleet](https://github.com/pool7816-maker/chronos-fleet).
 이 문서에서 상대 경로는 별도 표시가 없으면 본체 저장소 루트 기준이다.
@@ -1211,16 +1210,16 @@ SCOUT QQQM → MAIN1 QLD → MAIN2 QLD의 상태·확인 관문을 지키고, �
 
 ## 8. 거래·현금·분류·투자환경
 
-### 8.1 현금은 한 번만 입력한다
+### 8.1 현재 현금 조회와 금융 사건 기록
 
-CASH 원장 USD = 실제 사용 가능 USD = 포트폴리오 USD 현금. 정상 권위는 `LEDGER_AUTHORITY`다.
-정책 현금 버킷은 SGOV와 해당 사용 가능 USD를 사용한다. 과거 브로커 USD/KRW 묶음을 추가 합산하지 않는다.
-과거 참조액 불일치나 `audit_due=true`만으로 유효한 0 이상 현금을 무효화하지 않는다.
+현재 화면은 두 증권사의 같은 회차에서 확보한 현금을 통화별로 표시한다. 조회 합계는
+메리츠 외화 잔고와 토스 주문 가능 금액을 더하며, 예상 잔고는 계좌별 상세에 표시한다.
+증권사 USD 조회 비중은 해당 현금과 SGOV를 현금성 자산으로 본다.
+실제 수량·재원 판단에는 확인한 결제·RP와 별도 계산 관문이 필요하다.
 
-거래·배당·입출금은 한 번 기록한다. 잔액이 실제와 다를 때만 거래·현금 기록 화면의
-`실제 사용 가능 USD` 한 값을 대사한다. 계좌 내부 변동과 외부 입출금을 구분해야 성과 해석이 왜곡되지 않는다.
-같은 잔액을 거래원장·브로커·포트폴리오에 따로 입력하는 방식으로 되돌리지 않는다.
-현재 현금 사용은 계산기에서 사용 여부/재원을 선택하며 잔액을 다시 입력시키지 않는다.
+금융 사건과 회계 재생은 CASH 원장의 `LEDGER_AUTHORITY`를 사용한다. 거래·배당·입출금은
+한 번 기록하고, 필요한 실제 잔액 대사는 거래·현금 기록에서 계좌 내부 변동과 외부 흐름을
+구분해 수행한다. 계산에 쓸 재원은 기존 승인 경로에서 선택한다.
 
 ### 8.2 원본 저장과 파생 갱신은 다르다
 
@@ -1263,7 +1262,7 @@ MDD는 고정 손절 상한이 아닌 전술 사다리, 비상생활비는 계�
 
 공용 DB 후보 없음/복수 후보는 fail-closed, **로컬 자동 폴백 금지**.
 `CHRONOS_ALLOW_LOCAL_DB=1`은 격리 테스트 전용이다.
-기존 지정 기록자는 `DESKTOP-M39QKF4`; 계획된 이전에서만 기록자를 변경한다.
+지정 기록자는 설치 설정의 `writer_host`를 확인한다. 계획된 이전에서만 기록자를 변경한다.
 새 PC 설치의 PRIMARY와 읽기 전용 보조 PC를 구분하고, 상담 MCP는 PRIMARY에서도 강제 읽기 전용이다.
 
 `collect_lease`는 같은 DB에 대한 동시 수집을 막으며 TTL은 12분이다.
@@ -1272,7 +1271,8 @@ Drive의 서로 다른 PC 사본을 묶는 분산 잠금이 아니므로 두 PC�
 
 ### 10.2 스키마와 주요 데이터
 
-구현 기준 schema v7, Phase 108 실제 읽기 검사 migration 7/7. 이후 운영 DB는 별도 상태 검사로 확인한다.
+현재 운영은 v14이며 토스 배당 묶음용 v15는 선택 이관이다.
+아래 1~7은 기초 이관 이력이며 전체 등록은 `schema_migrations.py`를 따른다.
 
 1. 초기 schema 채택
 2. 수집 lease
@@ -1495,17 +1495,18 @@ migration은 자동 실행하지 않는다:
 `backup_db.py` 실행·복원은 명시 운영 작업이며 `docs/EMERGENCY_PROTOCOL.md`를 따른다.
 사용 중 DB 파일을 탐색기로 덮어써 복구하지 않는다.
 
-예약 수집은 `ChronosFleet_Collect`, 09:00/15:00 KST + 로그온 + StartWhenAvailable 계약이다.
-로그인된 사용자/Drive 환경에서 실행한다. 로그아웃·절전 중 실시간 수집을 보장하지 않는다.
+현재 시장 수집은 `ChronosFleet_Unattended_COLLECTOR`, 증권사 수집은
+`ChronosFleet_BrokerEvidence_Daily`다. 증권사는 매일 10:20 KST와 부팅 3분 뒤에 실행한다.
+옛 `ChronosFleet_Collect`는 Disabled다. 실제 실행 시각·결과는 Windows 작업과 발행본을 함께 확인한다.
 
-새 PC 이전 상세: `docs/MAIN_PC_MIGRATION.md`.
+현재 새 PC 복구는 `recovery_host_plan.py`의 읽기 전용 계획과
+`docs/PLATFORM_HANDOVER_20261028.md`의 운영·복구 경계를 따른다.
+`docs/MAIN_PC_MIGRATION.md`는 초기 설치 이력이다. 현재 운영 원장 복원은 다음을 확인한다.
 
-1. 기존 PC 앱·수집 종료, 예약 중지, 검증 가능한 백업, Drive 업로드 완료.
-2. 새 PC Windows x64·Git·Python 3.14 x64/py 런처·본인 Drive/상담 클라이언트 로그인.
-3. DB/자료 오프라인 사용·동기화와 secrets 연결 확인, GitHub 저장소 복제.
-4. `SETUP_CHRONOS.cmd`: 경로 확인, 이전 완료 확인 후 PRIMARY, 자동 수집은 별도 선택.
-5. 설치기가 새 venv·의존성·설정·상담 3파일을 준비하고 DB/schema/키 존재/MCP를 검사.
-6. 앱 시작, 상담 프로젝트 신뢰/연결, 실제 예약과 첫 수집 결과 확인.
+1. 기존 PC의 기록자·수집 중단과 최종 검증 백업.
+2. 새 PC의 로컬 고정 저장소에서 DB 복원, 보호 권한 및 읽기 전용 조회.
+3. 본체·상담·연구 자료와 인증 복원, 실제 서버·백업·감시 작업의 증거.
+4. 단독 기록자 전환과 새 호스트의 최신 백업 ACK를 검증한 뒤 승인 범위에서 운영을 연다.
 
 Git clone만으로 개인 DB·키·로그인·클라이언트 신뢰까지 복원할 수는 없다.
 venv·구 PC 설정을 복사하지 않고 새 PC에서 생성한다.
@@ -1559,6 +1560,8 @@ GitHub push와 Drive 성공은 각각 실제 결과로 보고한다. 새 문서 
 
 세부 우선순위는 `docs/TODO_NEXT.md`.
 
+- 우선 증권사 실제 결제일·USD 차감·RP와 기존 원장을 대사한다. 확정된 한 묶음의 원장 기장과
+  재시도·정정·취소를 검증한 뒤 환전·배당·입출금·이체와 성과·세금으로 범위를 넓힌다.
 - 실제 주 PC를 바꿀 때: 구 PC 중지·백업·로그인·Drive 동기화·상담 신뢰·새 예약 첫 수집 확인.
 - CRWD 분할 기준 원가·TMF 과거 매입 누락: 2026-10-04 사용자 완료 확인으로 종결. 잔여 목록·증빙 요청·동일 재검증에서 제외.
 - 시간/연구가 필요한 일: 스마트 적립·그림자·독립 에피소드·월말 준비·수치 수용 기준과 승격 심사.
@@ -1574,7 +1577,7 @@ GitHub push와 Drive 성공은 각각 실제 결과로 보고한다. 새 문서 
 |---|---|---|
 | Drive/DB 접근 실패 | 도구 권한, 로그인·마운트, 지정 경로, 후보 개수 | 빈 DB 폴백·DB 소실 단정 |
 | 입력 후 화면이 예전 값 | 원본 commit과 파생 상태/revision/가격 | 같은 거래 중복 입력 |
-| 현금이 과거 브로커와 다름 | CASH 원장·잔액 조정 사건 | 둘을 더하거나 두 군데 재입력 |
+| 현재 조회 현금과 원장이 다름 | 같은 통화·계좌·수집 시각, 실제 결제·RP, CASH 원장 사건 | 금액 차이를 곧바로 외부 입출금으로 기록 |
 | 수량 계산 차단 | 실제 gate·stale_inputs·재원·원가·plan 증거 | 모델 자체 수량 계산 |
 | 과거 세션/파일 변경 | 오류에 맞는 새 세션·재선정 | 옛 숫자와 새 근거 혼합 |
 | 일지 축약 | 선택 파일·기간·TRUNCATED/부분 조회 | 전문 열람/AI 요약으로 표기 |

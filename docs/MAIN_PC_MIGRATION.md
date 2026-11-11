@@ -2,6 +2,10 @@
 
 2026-09-23 · Windows x64 · 개인 1인용. 여러 사람/여러 기록자를 운영하는 배포 도구가 아니다.
 
+이 문서는 2026-09-23 초기 설치 절차 기록이다. 현재 v14 SSD 운영의 다른 PC 복구는
+[운영 인계](PLATFORM_HANDOVER_20261028.md), [현재 잔여](TODO_NEXT.md) 및
+`recovery_host_plan.py`의 읽기 전용 계획을 따른다. 아래 Drive DB는 현재 보존 원본이다.
+
 ## 실제로 할 일
 
 **기존 PC 종료 → 새 PC에서 Drive 로그인·동기화 → GitHub 복제 → SETUP_CHRONOS.cmd → 사용.**
