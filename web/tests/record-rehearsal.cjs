@@ -57,7 +57,7 @@ async function run(){
      if(drop){assert.equal(response.status(),200);saved=await response.json();assert.equal(saved.receipt.saved,true);drop=false;await route.abort('failed');}
      else await route.fulfill({response});
    });
-   await page.goto(ready.url+'/app/');await page.getByText('총자산',{exact:true}).waitFor();
+   await page.goto(ready.url+'/app/');await page.getByRole('heading',{name:'메리츠·토스 계좌 현황'}).waitFor();
    await records();await control('fail-refresh-once');
    await page.getByLabel('티커',{exact:true}).fill('QLD');
    await page.getByLabel('매수/매도',{exact:true}).selectOption('BUY');
@@ -73,13 +73,13 @@ async function run(){
    assert.equal(proof.counts.platform_record_receipt,before.counts.platform_record_receipt+1);
    assert.equal(proof.counts.trades,before.counts.trades+3);
    assert.equal(saved.refresh.status,'partial');result.steps.push('real trade committed; reply discarded; partial derived state preserved');
-   await page.reload();await page.getByText('총자산',{exact:true}).waitFor();await records();
+   await page.reload();await page.getByRole('heading',{name:'메리츠·토스 계좌 현황'}).waitFor();await records();
    await page.getByText('저장 여부 미확인',{exact:true}).waitFor();assert.equal(recordPosts,1);
    await page.getByRole('button',{name:'저장 여부 확인',exact:true}).click();
    await page.getByText('기록은 저장됐습니다.',{exact:false}).waitFor();assert.equal(recordPosts,1);
    result.steps.push('tab reload + real GET receipt settles uncertainty without another POST');
    await context.setOffline(true);await page.getByText('연결이 끊겼습니다.',{exact:false}).first().waitFor();
-   await context.setOffline(false);await page.reload();await page.getByText('총자산',{exact:true}).waitFor();await records();
+   await context.setOffline(false);await page.reload();await page.getByRole('heading',{name:'메리츠·토스 계좌 현황'}).waitFor();await records();
    assert.equal(recordPosts,1);result.steps.push('mobile touch viewport offline/reconnect; no automatic resubmission');
    // Inspect and explicitly retry the original record's derived state through the real UI/API.
    await page.locator('.derived-recovery summary').click();
@@ -111,7 +111,7 @@ async function run(){
    const collision=structuredClone(saved.receipt.request);collision.body.price_usd=101;
    const conflicted=await api('/api/v1/records',collision);assert.equal(conflicted.body.code,'REQUEST_ID_REUSED');
    result.steps.push('expired capture denies new cash, receipt/replay still works, changed ID payload conflicts');
-   await control('fresh');await page.reload();await page.getByText('총자산',{exact:true}).waitFor();await records();
+   await control('fresh');await page.reload();await page.getByRole('heading',{name:'메리츠·토스 계좌 현황'}).waitFor();await records();
    await page.getByRole('button',{name:'현금 대사',exact:true}).click();
    await page.getByLabel('실제 사용 가능 USD',{exact:true}).fill('0');
    await page.getByLabel('대사 유형',{exact:true}).selectOption('RECONCILIATION');

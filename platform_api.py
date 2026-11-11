@@ -79,7 +79,25 @@ def create_app(access=None, *, writes_enabled=False, web_directory=None, backup_
         return response({**value, 'notifications': await run_in_threadpool(notification_status)})
 
     async def briefing(request):
-        return response(await run_in_threadpool(core.read_briefing))
+        from broker_current_portfolio import load_current_portfolio
+        value = await run_in_threadpool(core.read_briefing)
+        broker_portfolio = await run_in_threadpool(load_current_portfolio)
+        return response({**value, "broker_current_portfolio": broker_portfolio})
+
+    async def broker_activity(request):
+        from ui.broker_activity_panel import _display, load_broker_activity
+
+        try:
+            activity = await run_in_threadpool(load_broker_activity)
+            if activity is None:
+                return response({"rows": [], "matched_count": 0, "through": None,
+                                 "published_at": None, "current": False})
+            rows = activity["rows"]
+            return response({"rows": [_display(row) for row in rows[:30]], "matched_count": len(rows),
+                             "through": activity["through"], "published_at": activity["published_at"],
+                             "current": activity["current"]})
+        except (OSError, ValueError, RuntimeError, KeyError, TypeError, AttributeError):
+            raise APIError("BROKER_ACTIVITY_UNAVAILABLE", "증권사 거래 자료를 확인하지 못했습니다.", 503) from None
 
     async def receipt(request):
         return response(await run_in_threadpool(core.get_receipt,access.owner_login,request.path_params["request_id"]))
@@ -241,6 +259,7 @@ def create_app(access=None, *, writes_enabled=False, web_directory=None, backup_
     app = Starlette(debug=False,routes=[Route("/api/v1/health",health,methods=["GET"]),
         Route("/api/v1/operations",operations,methods=["GET"]),
         Route("/api/v1/briefing",briefing,methods=["GET"]),
+        Route("/api/v1/broker-activity",broker_activity,methods=["GET"]),
         Route("/api/v1/performance",performance,methods=["GET"]),
         Route("/api/v1/receipts/{request_id}",receipt,methods=["GET"]),
         Route("/api/v1/receipts/{request_id}/effects",command_effect,methods=["GET"]),

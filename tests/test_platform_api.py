@@ -327,6 +327,55 @@ def test_factory_and_health_no_db_network_or_implicit_activation(monkeypatch):
     assert headers[b"cache-control"]==b"no-store" and not json.loads(body)["writes_enabled"]
 
 
+def test_briefing_attaches_broker_observation_only_for_authorized_reads(monkeypatch):
+    import broker_current_portfolio
+    calls = []
+    ledger = {"portfolio": {"found": True}, "atomic_database_snapshot": True}
+    current = {"status": "CURRENT", "positions": [{"symbol": "TEST", "quantity": "1.23"}], "cash": []}
+
+    def read_broker():
+        calls.append("broker")
+        return current
+
+    monkeypatch.setattr(core, "read_briefing", lambda: ledger)
+    monkeypatch.setattr(broker_current_portfolio, "load_current_portfolio", read_broker)
+    app = create_app(AccessPolicy(OWNER, ORIGIN))
+    assert asgi(app, "/api/v1/briefing", headers=[])[0] == 401
+    assert calls == []
+    status, headers, body = asgi(app, "/api/v1/briefing")
+    assert status == 200 and headers[b"cache-control"] == b"no-store"
+    assert json.loads(body) == {**ledger, "broker_current_portfolio": current}
+    assert calls == ["broker"] and "broker_current_portfolio" not in ledger
+
+
+def test_broker_activity_is_owner_only_and_bounded(monkeypatch):
+    import ui.broker_activity_panel as panel
+
+    row = {"provider": "toss", "day": "2026-11-10", "source": "토스 환전 통화별 관측",
+           "basis": "결제일(KST)", "kind": "FX", "state": "통화별 환전 관측",
+           "ticker": None, "action": "EXCHANGE_IN", "currency": "USD",
+           "quantity": None, "price": None, "amount": "10", "net": "10", "krw": None}
+    activity = {"rows": [{**row, "amount": str(index)} for index in range(31)],
+                "through": row["day"], "published_at": "2026-11-11T01:00:00+09:00", "current": False}
+    reads = []
+
+    def load_activity():
+        reads.append(True)
+        return activity
+
+    monkeypatch.setattr(panel, "load_broker_activity", load_activity)
+    app = create_app(AccessPolicy(OWNER, ORIGIN))
+    assert asgi(app, "/api/v1/broker-activity", headers=[])[0] == 401
+    assert reads == []
+    status, headers, body = asgi(app, "/api/v1/broker-activity")
+    assert status == 200 and headers[b"cache-control"] == b"no-store"
+    result = json.loads(body)
+    assert result["through"] == row["day"] and result["current"] is False
+    assert result["matched_count"] == 31 and len(result["rows"]) == 30
+    assert result["rows"][-1]["보고 금액"] == "29.00"
+    assert result["rows"][-1]["일자 기준"] == "결제일(KST)"
+    assert reads == [True]
+
 @pytest.mark.parametrize("headers,client",[([],"127.0.0.1"),
     ([(b"host",b"chronos.example.ts.net"),(b"tailscale-user-login",b"intruder")],"127.0.0.1"),
     (None,"100.100.100.100"),(None,"192.168.0.2"),

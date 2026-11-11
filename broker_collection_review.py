@@ -15,6 +15,15 @@ _MAX_RUNS = 7
 DETAIL_LIMIT = 250
 _RESOURCES = HISTORY_DATE_BASIS.keys() | SNAPSHOT_RESOURCES
 _STATUSES = {"COMPLETE", "PARTIAL", "FAILED"}
+# Documented vendor-ID and market-suffix pairs in Meritz overseas holdings.
+_MERITZ_MARKETS = {
+    "0537": ("OQ", "US"),
+    "0321": ("NY", "US"),
+    "0066": ("AX", "US"),
+    "0104": ("HK", "HK"),
+    "0215": ("SH", "CN"),
+    "0106": ("JP", "JP"),
+}
 
 
 def _instant(value):
@@ -34,18 +43,57 @@ def _currency(value):
     return value if isinstance(value, str) and re.fullmatch(r"[A-Z]{3}", value) else None
 
 
-def _snapshot_rows(resource, source):
+def _holding_values(row, provider, symbol):
+    if provider == "toss":
+        value = row.get("marketValue")
+        profit = row.get("profitLoss")
+        return {
+            "market": row.get("marketCountry"),
+            "market_value": value.get("amount") if isinstance(value, dict) else None,
+            "price": row.get("lastPrice"),
+            "cost": value.get("purchaseAmount") if isinstance(value, dict) else None,
+            "average_price": row.get("averagePurchasePrice"),
+            "profit_loss": profit.get("amount") if isinstance(profit, dict) else None,
+            "sellable_quantity": None,
+        }
+    vendor = row.get("ovrs_exch_vndr_idno")
+    market = None
+    if isinstance(vendor, str) and re.fullmatch(r"\d{4,6}", vendor):
+        market = f"MZ-{vendor}"
+        suffix, country = _MERITZ_MARKETS.get(vendor, (None, None))
+        if symbol is not None and suffix is not None and row.get("iscd") == f"{symbol}.{suffix}":
+            market = country
+    return {
+        "market": market,
+        "market_value": row.get("frcr_vltn_amt"),
+        "price": row.get("psnt_prc"),
+        "cost": row.get("byov_camt"),
+        "average_price": row.get("avrg_unpr"),
+        "profit_loss": row.get("vltn_prls_camt"),
+        "sellable_quantity": row.get("seln_able_dqty"),
+    }
+
+
+def _holding_row(row, provider, symbol_key, currency_key, quantity_key, include_valuation):
+    symbol = _safe_symbol(row[symbol_key])
+    projected = {"symbol": symbol, "currency": _currency(row[currency_key]), "quantity": row[quantity_key]}
+    if include_valuation:
+        projected.update(_holding_values(row, provider, symbol))
+    return projected
+
+
+def _snapshot_rows(resource, source, *, include_valuation=False):
     if resource == "toss.holdings":
-        return [{"symbol": _safe_symbol(row["symbol"]), "currency": _currency(row["currency"]),
-                 "quantity": row["quantity"]} for row in source["rows"][:DETAIL_LIMIT]]
+        return [_holding_row(row, "toss", "symbol", "currency", "quantity", include_valuation)
+                for row in source["rows"][:DETAIL_LIMIT]]
     if resource == "toss.cash":
         return [{"currency": _currency(row["currency"]), "buying_power": row["cashBuyingPower"]}
                 for row in source["rows"][:DETAIL_LIMIT]]
 
     rows = (row for page in source["raw_pages"] for row in page["data"]["data"])
     if resource == "meritz.holdings":
-        return [{"symbol": _safe_symbol(row["ovrs_stck_symb_iscd"]), "currency": _currency(row["crcd"]),
-                 "quantity": row["rmnd_dqty"]} for _, row in zip(range(DETAIL_LIMIT), rows)]
+        return [_holding_row(row, "meritz", "ovrs_stck_symb_iscd", "crcd", "rmnd_dqty", include_valuation)
+                for _, row in zip(range(DETAIL_LIMIT), rows)]
     return [{"currency": _currency(row["crcd"]), "balance": row["frcr_amt"],
              "estimated_balance": row["estm_frcr_amt"]} for _, row in zip(range(DETAIL_LIMIT), rows)]
 
@@ -76,9 +124,9 @@ def _history_rows(resource, source, start, end, pin):
     } for row in rows]
 
 
-def _complete_rows(resource, source, window, pin):
+def _complete_rows(resource, source, window, pin, *, include_valuation=False):
     if resource in SNAPSHOT_RESOURCES:
-        return _snapshot_rows(resource, source)
+        return _snapshot_rows(resource, source, include_valuation=include_valuation)
     start, end = window["from_day"], window["to_day"]
     if source.get("contract") != PARTITION_CONTRACT:
         return _history_rows(resource, source, start, end, pin)
@@ -139,7 +187,8 @@ def _run_windows(result, files, folder_name, scope_map, finished):
         yield resource, observed, source, window, pin
 
 
-def load_broker_collection_review(*, state_root=STATE_ROOT, evidence_root=EVIDENCE_ROOT, now=None):
+def load_broker_collection_review(*, state_root=STATE_ROOT, evidence_root=EVIDENCE_ROOT, now=None,
+                                  include_valuation=False):
     """Follow only the protected current pointer and its manifest-pinned predecessors."""
     try:
         now = (datetime.now(timezone.utc) if now is None else now).astimezone(KST)
@@ -180,7 +229,7 @@ def load_broker_collection_review(*, state_root=STATE_ROOT, evidence_root=EVIDEN
                                     account_scope_sha256=window["scope"]["account_scope_sha256"])
                 latest_attempt.setdefault(resource, observed)
                 if observed["status"] == "COMPLETE" and resource not in complete:
-                    rows = _complete_rows(resource, source, window, pin)
+                    rows = _complete_rows(resource, source, window, pin, include_valuation=include_valuation)
                     if len(rows) != min(DETAIL_LIMIT, observed["row_count"]):
                         raise ValueError("COLLECTION_REVIEW_COUNT")
                     complete[resource] = {**observed, "rows": rows}

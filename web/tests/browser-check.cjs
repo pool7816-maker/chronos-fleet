@@ -9,6 +9,14 @@ const url=process.env.CHRONOS_UI_QA_URL || 'http://127.0.0.1:9016/app/';
 if(!url.startsWith('http://127.0.0.1:'))throw Error('QA requires owned localhost preview');
 const fixture=JSON.parse(fs.readFileSync(path.join(output,'snapshot.json'),'utf8'));
 const perf=JSON.parse(fs.readFileSync(path.join(output,'performance.json'),'utf8'));
+const brokerPosition={symbol:'TEST',currency:'USD',market:'US',quantity:'1.25',market_value:'250',price:'200',
+  average_price:'160',cost:'200',profit_loss:'50',providers:['meritz']};
+const brokerFixture={status:'CURRENT',reason:null,last_run_at:'2026-06-01T12:00:00+09:00',
+  positions:[brokerPosition],valuation_by_currency:{USD:'250'},reported_cash_by_currency:{USD:'80'},
+  reported_value_by_currency:{USD:'330'},
+  cash:[{provider:'meritz',basis:'MERITZ_BALANCE',currency:'USD',amount:'80',observed_at:'2026-06-01T12:00:00+09:00'}],
+  accounts:{meritz:{holdings:{rows:[brokerPosition],observed_at:'2026-06-01T12:00:00+09:00'}},
+    toss:{holdings:{rows:[],observed_at:'2026-06-01T12:00:00+09:00'}}}};
 const result={layouts:[],interactions:[],errors:[],production_writes:false};
 async function run(){
  const browser=await chromium.launch({headless:true,channel:'msedge'});
@@ -16,8 +24,7 @@ async function run(){
   result.browser=browser.version();
   const actual=await browser.newContext({viewport:{width:1360,height:1000}});
   const page=await actual.newPage();page.on('pageerror',e=>result.errors.push(e.message));
-  await page.goto(url);await page.getByText('총자산',{exact:true}).waitFor();
-  assert.equal(await page.getByText('최근 1년 QQQ 대비',{exact:true}).count(),1);
+  await page.goto(url);await page.getByRole('heading',{name:'메리츠·토스 계좌 현황'}).waitFor();
   await page.screenshot({path:path.join(output,'desktop.png'),fullPage:true});
   for(const width of [320,390,736,1024,1360]){
    await page.setViewportSize({width,height:1100});
@@ -32,9 +39,6 @@ async function run(){
   await page.setViewportSize({width:390,height:1000});
   await page.locator('.mobile-nav nav').getByRole('button',{name:'브리핑',exact:true}).click();
   await page.screenshot({path:path.join(output,'mobile.png'),fullPage:true});
-  await page.getByRole('button',{name:'금액 숨기기',exact:true}).click();
-  await page.locator('.summary').first().getByText('••••',{exact:true}).first().waitFor();
-  result.interactions.push('amount mask');
   await page.locator('.mobile-nav nav').getByRole('button',{name:'성과',exact:true}).click();
   await page.getByRole('button',{name:'임의 기간',exact:true}).click();
   await page.getByLabel('시작일',{exact:true}).fill('2026-06-01');
@@ -53,9 +57,18 @@ async function run(){
   // No actual server write path is invoked. This context has only synthetic transport responses.
   const context=await browser.newContext({viewport:{width:390,height:1100},serviceWorkers:'block'});
   const mock=await context.newPage();mock.on('pageerror',e=>result.errors.push(e.message));
-  let posts=0,mode='lost',saved=null;
+  let posts=0,brokerReads=0,mode='lost',saved=null;
   await mock.route('**/api/v1/health',r=>r.fulfill({json:{writes_enabled:true}}));
-  await mock.route('**/api/v1/briefing',r=>r.fulfill({json:{...fixture,capability:{...fixture.capability,schema_version:12,record_receipts_available:true,writer_available:true}}}));
+  await mock.route('**/api/v1/briefing',r=>r.fulfill({json:{...fixture,broker_current_portfolio:brokerFixture,
+    capability:{...fixture.capability,schema_version:12,record_receipts_available:true,writer_available:true}}}));
+  await mock.route('**/api/v1/broker-activity',r=>{
+   brokerReads++;
+   return r.fulfill({json:{through:'2026-06-01',published_at:null,current:false,matched_count:1,rows:[{
+    '기준일':'2026-06-01','증권사':'토스','유형':'배당','종목':'TEST','방향':'—','수량':'—',
+    '체결 단가':'미확인','통화':'USD','보고 금액':'21.00','보고 순액':'19.00',
+    '보고 원화액':'미확인','환전 환율':'미확인','원천':'토스 정산 거래','일자 기준':'결제일(KST)','대조 상태':'동일 조건 원장 후보 없음',
+   }]}});
+  });
   await mock.route('**/api/v1/performance?*',r=>r.fulfill({json:perf}));
   await mock.route('**/api/v1/records',async r=>{
    posts++;const request=r.request().postDataJSON();saved={contract:'chronos.platform.record.v1',saved:true,request_id:request.request_id,request};
@@ -77,13 +90,26 @@ async function run(){
    assert.ok(await mock.getByRole('button',{name:'확인한 내용 저장',exact:true}).isDisabled());
    await mock.getByLabel('위 내용이 실제 기록할 내용임을 확인했습니다',{exact:true}).check();
   }
-  await mock.goto(url);await mock.getByText('총자산',{exact:true}).waitFor();await records();
+  await mock.goto(url);
+  await mock.getByText('80.00 USD',{exact:true}).first().waitFor();
+  await mock.getByText('330.00 USD',{exact:true}).waitFor();
+  await mock.getByText('1.25주',{exact:true}).waitFor();
+  await mock.getByRole('button',{name:'금액 숨기기',exact:true}).click();
+  await mock.getByText('••••',{exact:true}).first().waitFor();
+  assert.equal(await mock.getByText('80.00 USD',{exact:true}).count(),0);
+  result.interactions.push('broker quantity and amount mask');
+  assert.equal(brokerReads,0);
+  await records();
+  await mock.getByText('토스 · 배당 · TEST',{exact:true}).waitFor();
+  assert.equal(brokerReads,1);
+  assert.equal(await mock.getByText('보고 금액 •••• · 보고 순액 ••••',{exact:true}).count(),1);
+  result.interactions.push('broker activity loads on records only and respects amount mask');
   assert.equal(await mock.getByLabel('매수/매도',{exact:true}).inputValue(),'');
   assert.equal(await mock.getByLabel('매매 유형',{exact:true}).inputValue(),'');
   assert.ok(!await mock.getByLabel('외부 신규입금도 함께 기록합니다',{exact:true}).isChecked());
   await prepareTrade();await mock.getByRole('button',{name:'확인한 내용 저장',exact:true}).click();
   await mock.getByText('저장 여부 미확인',{exact:true}).waitFor();assert.equal(posts,1);
-  await mock.reload();await mock.getByText('총자산',{exact:true}).waitFor();await records();
+  await mock.reload();await mock.getByRole('heading',{name:'메리츠·토스 계좌 현황'}).waitFor();await records();
   await mock.getByText('저장 여부 미확인',{exact:true}).waitFor();assert.equal(posts,1);
   await mock.getByRole('button',{name:'저장 여부 확인',exact:true}).click();
   await mock.getByText('저장 확인서를 확인했습니다.',{exact:true}).waitFor();assert.equal(posts,1);

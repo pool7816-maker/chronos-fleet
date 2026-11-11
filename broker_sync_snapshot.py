@@ -12,13 +12,24 @@ CONTRACT = "chronos.broker_account_snapshot.v1"
 PROVIDERS = ("meritz", "toss")
 _BAD_OBSERVATION = (AttributeError, KeyError, OverflowError, TypeError, ValueError)
 _BINDING_FIELDS = ("run_evidence", "evidence_sha256", "account_scope_sha256", "attempt_at", "stored_at", "row_count")
+_VALUATION_FIELDS = ("market_value", "price", "cost", "average_price", "profit_loss", "sellable_quantity")
 
 
 def _unavailable(status, *, observed_at=None, row_count=None):
     return {"status": status, "observed_at": observed_at, "row_count": row_count, "rows": None}
 
 
-def _row(provider, kind, value):
+def _valuation_number(value, *, nonnegative=False):
+    try:
+        parsed = _number(value, nonnegative=nonnegative)
+        if parsed.as_tuple().exponent >= -30:
+            return format(parsed, "f")
+    except ValueError:
+        pass
+    return None
+
+
+def _row(provider, kind, value, *, include_valuation=False):
     currency = _currency(value["currency"])
     if currency is None:
         raise ValueError("SNAPSHOT_CURRENCY")
@@ -27,14 +38,32 @@ def _row(provider, kind, value):
         if symbol is None:
             raise ValueError("SNAPSHOT_SYMBOL")
         _number(value["quantity"], nonnegative=False)
-        return {"symbol": symbol, "currency": currency, "quantity": value["quantity"]}
+        row = {"symbol": symbol, "currency": currency, "quantity": value["quantity"]}
+        if include_valuation:
+            quantity = _valuation_number(row["quantity"])
+            if quantity is None:
+                raise ValueError("SNAPSHOT_QUANTITY")
+            row.update(quantity=quantity, market=_safe_symbol(value.get("market")))
+            row.update({field: _valuation_number(value.get(field), nonnegative=field in ("price", "average_price"))
+                        for field in _VALUATION_FIELDS})
+            if row["price"] is not None and _number(row["price"]) == 0:
+                row["price"] = None
+            if (row["price"] is None and _number(quantity, nonnegative=False) != 0
+                    and row["market_value"] is not None and _number(row["market_value"], nonnegative=False) == 0):
+                row["market_value"] = None
+        return row
     fields = ("balance", "estimated_balance") if provider == "meritz" else ("buying_power",)
     for field in fields:
         _number(value[field], nonnegative=provider == "toss")
-    return {"currency": currency, **{field: value[field] for field in fields}}
+    cash = {field: value[field] for field in fields}
+    if include_valuation:
+        cash = {field: _valuation_number(amount, nonnegative=provider == "toss") for field, amount in cash.items()}
+        if None in cash.values():
+            raise ValueError("SNAPSHOT_CASH")
+    return {"currency": currency, **cash}
 
 
-def _observation(value, provider, kind, now, latest_run, required_day):
+def _observation(value, provider, kind, now, latest_run, required_day, *, include_valuation=False):
     if value is None:
         return _unavailable("MISSING"), None
     try:
@@ -61,7 +90,7 @@ def _observation(value, provider, kind, now, latest_run, required_day):
             return _unavailable("STALE", **observation), None
         if count > DETAIL_LIMIT:
             return _unavailable("TRUNCATED", **observation), None
-        projected = [_row(provider, kind, row) for row in rows]
+        projected = [_row(provider, kind, row, include_valuation=include_valuation) for row in rows]
         if provider == "toss" and kind == "cash" and sorted(row["currency"] for row in projected) != ["KRW", "USD"]:
             raise ValueError("SNAPSHOT_TOSS_CASH")
         return {"status": "CURRENT", **observation, "rows": projected}, (run_pin, account_pin, cohort_at)
@@ -73,11 +102,11 @@ def _withheld(value, status):
     return {**value, "status": status, "rows": None}
 
 
-def _account(provider, resources, now, latest_run, required_day):
+def _account(provider, resources, now, latest_run, required_day, *, include_valuation=False):
     holdings, holding_scope = _observation(resources.get(f"{provider}.holdings"), provider, "holdings",
-                                           now, latest_run, required_day)
+                                           now, latest_run, required_day, include_valuation=include_valuation)
     cash, cash_scope = _observation(resources.get(f"{provider}.cash"), provider, "cash",
-                                    now, latest_run, required_day)
+                                    now, latest_run, required_day, include_valuation=include_valuation)
     if holding_scope is not None and holding_scope == cash_scope:
         return {"status": "CURRENT", "cohort_at": holding_scope[2].isoformat(), "holdings": holdings, "cash": cash}
     if holding_scope is not None:
@@ -87,7 +116,7 @@ def _account(provider, resources, now, latest_run, required_day):
     return {"status": "UNAVAILABLE", "cohort_at": None, "holdings": holdings, "cash": cash}
 
 
-def build_account_snapshot(review, *, now=None):
+def build_account_snapshot(review, *, now=None, include_valuation=False):
     """Pair the newest complete, fresh observations from one verified run per provider.
 
     `observed_at` is the evidence storage time. Holdings and cash in the same
@@ -105,7 +134,8 @@ def build_account_snapshot(review, *, now=None):
     except _BAD_OBSERVATION:
         raise ValueError("ACCOUNT_SNAPSHOT_UNAVAILABLE") from None
     required_day = now.date() - timedelta(days=now.time() < _DUE)
-    accounts = {provider: _account(provider, review["resources"], now, latest_run, required_day)
+    accounts = {provider: _account(provider, review["resources"], now, latest_run, required_day,
+                                   include_valuation=include_valuation)
                 for provider in PROVIDERS}
     available = sum(account["status"] == "CURRENT" for account in accounts.values())
     status = "CURRENT" if available == len(PROVIDERS) else "PARTIAL" if available else "UNAVAILABLE"

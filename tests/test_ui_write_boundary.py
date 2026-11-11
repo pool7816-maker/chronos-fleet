@@ -164,7 +164,8 @@ def test_cash_input_has_one_amount_and_one_edit_route():
     assert "synchronize_portfolio_dependents(" not in panel
     assert trades.count("render_cash_reconciliation_panel(") == 1
     assert "render_cash_reconciliation_panel(" not in manual
-    assert "사용 가능·포트폴리오 USD" in portfolio
+    assert "render_current_cash(st, broker_view)" in portfolio
+    assert "사용 가능·포트폴리오 USD" not in portfolio
 
 
 def test_collection_uses_shared_cash_accounting_authority():

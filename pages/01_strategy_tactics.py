@@ -7,10 +7,12 @@ from strategy_registry import production_policy_display_name
 import plotly.graph_objects as go
 import streamlit as st
 
-from analyzers.operations_console import build_operations_snapshot
+from analyzers.operations_console import _structure_blocks, asset_band_rows, band_position, build_operations_snapshot
 from analyzers.deep_buy_ammo import verify_ammo_snapshot
+from broker_current_portfolio import observed_usd_allocation
 from config import ADAPTIVE_GROWTH_POLICY
 from database import load_active_deep_buy_ammo_cycle
+from ui.broker_current_portfolio_panel import display_policy_snapshot, load_current_view
 from ui.strategy_calculator_panel import render_strategy_calculator_panel
 from ui.console_components import (
     action_label,
@@ -33,30 +35,26 @@ def _load_console() -> dict:
     return build_operations_snapshot()
 
 
-def _variable_figure(console: dict) -> go.Figure:
-    weights = (console["portfolio"]["accounting"] or {}).get("weights_pct") or {}
-    readiness = console["policy_snapshot"].get("structure_readiness") or {}
-    cash = readiness.get("cash_equiv_weight_pct") or 0
-    growth_bucket = readiness.get("growth_bucket_weight_pct")
-    if growth_bucket is None:
-        growth_bucket = float(weights.get("QQQM") or 0)
-    states = ["현재 실제", *ADAPTIVE_GROWTH_POLICY["growth_by_state"]]
+def _variable_figure(rows: list[dict], *, observed: bool) -> go.Figure:
+    targets = ADAPTIVE_GROWTH_POLICY["growth_by_state"]
+    states = list(targets)
+    current = {row["ticker"]: row["current_pct"] for row in rows}
     values = {
-        "QLD": [float(weights.get("QLD") or 0)],
-        "QQQM+위성": [float(growth_bucket)],
-        "CASH_EQUIV": [float(cash)],
+        label: [current.get(ticker)] if observed else []
+        for ticker, label in (("QLD", "QLD"), ("QQQM", "QQQM+위성"), ("CASH_EQUIV", "CASH_EQUIV"))
     }
-    for state in states[1:]:
-        policy = ADAPTIVE_GROWTH_POLICY["growth_by_state"][state]
+    for policy in targets.values():
         values["QLD"].append(float(policy["QLD"].get("target") or 0) * 100)
         values["QQQM+위성"].append(float(policy["QQQM"].get("target") or 0) * 100)
         values["CASH_EQUIV"].append(float(policy["CASH_EQUIV"].get("target") or 0) * 100)
+    if observed:
+        states.insert(0, "증권사 조회 비중")
     fig = go.Figure()
     colors = {"QLD": "#315b8a", "QQQM+위성": "#8a61a8", "CASH_EQUIV": "#9ca8b8"}
     for ticker, vals in values.items():
         fig.add_bar(
             y=states, x=vals, name=ticker, orientation="h", marker_color=colors[ticker],
-            text=[f"{ticker} {value:g}%" if value >= 3 else "" for value in vals],
+            text=[f"{ticker} {value:g}%" if value is not None and value >= 3 else "" for value in vals],
             textposition="inside", hovertemplate=f"{ticker} %{{x:.2f}}%<extra></extra>",
         )
     fig.update_layout(
@@ -74,7 +72,7 @@ def _permanent_figure(rows: list[dict]) -> go.Figure:
     target = [row.get("target_pct") for row in rows]
     fig = go.Figure()
     fig.add_bar(
-        y=tickers, x=current, name="현재", orientation="h", marker_color="#315b8a",
+        y=tickers, x=current, name="증권사 조회 비중", orientation="h", marker_color="#315b8a",
         text=[format_percent_label(value) for value in current], textposition="outside",
     )
     fig.add_scatter(
@@ -260,8 +258,11 @@ inject_console_css()
 st.title("🧭 전략·전술")
 st.caption(f"{production_policy_display_name()}의 현재 생산 판단, 구조 전환 방향, 활성 전술을 한 화면에서 확인합니다.")
 
-# Explicit calculation remains available even when the overview cannot load.
-render_strategy_calculator_panel()
+broker_view = load_current_view()
+allocation = observed_usd_allocation(broker_view)
+settled_cash_ready = broker_view.get("settled_cash_certified") is True
+if settled_cash_ready:
+    render_strategy_calculator_panel()
 
 try:
     console = _load_console()
@@ -274,11 +275,14 @@ render_asof(console)
 render_health_banner(console["health"], compact=True)
 
 horizons = console["strategy_horizons"]
-actual = horizons["actual"]
 destination = horizons["destination"]
 execution = console["execution"]
 
-_render_transition_review(console)
+if settled_cash_ready:
+    _render_transition_review(console)
+else:
+    st.subheader(f"{production_policy_display_name()} 전환 운용")
+    st.info("증권사 결제 현금 확인을 기다리고 있습니다. 전환 금액·주문 수량 계산은 보류 상태입니다.")
 _render_legacy_reference(
     horizons.get("legacy_reference") or {},
     execution,
@@ -295,10 +299,10 @@ if _gear_active and not _ammo_cycle:
 elif _ammo_cycle:
     _ammo_check = verify_ammo_snapshot(_ammo_cycle)
     with st.expander(
-        f"🎯 딥바이 고정 탄약 · ${float(_ammo_cycle['initial_ammo_usd']):,.2f} · "
-        f"{_ammo_check['status']}",
-        expanded=_gear_active,
+        f"🎯 딥바이 고정 탄약 승인 기록 · {_ammo_check['status']}",
+        expanded=False,
     ):
+        st.metric("승인 시 고정 탄약", f"${float(_ammo_cycle['initial_ammo_usd']):,.2f}")
         st.write(
             f"cycle `{_ammo_cycle['cycle_id']}` · 기준 {_ammo_cycle['as_of_date']} · "
             f"snapshot `{_ammo_cycle['snapshot_hash'][:16]}…`"
@@ -318,20 +322,26 @@ else:
         "adaptive 생산 권한을 확인하지 못해 밴드를 실행 판단에 사용할 수 없습니다. "
         "구전략으로 자동 복귀하지 않습니다."
     )
-blocks = console["portfolio"]["structure_blocks"]
-render_structure_bar(blocks)
+policy_display = display_policy_snapshot(console["policy_snapshot"], allocation)
+bands = asset_band_rows(policy_display)
+if allocation is None:
+    st.info("두 증권사의 USD 자산·현금 조회가 확인되면 현재 비중을 표시합니다.")
+    bands = [{**row, "current_pct": None, "status": band_position(None, None)} for row in bands]
+else:
+    st.caption("현재 비중은 메리츠·토스 USD 자산·현금 조회 합계를 기준으로 계산합니다.")
+    render_structure_bar(_structure_blocks(policy_display))
 
-core_rows = [row for row in destination["bands"] if row["block"] == "영구 코어"]
-variable_rows = [row for row in destination["bands"] if row["block"] in {"가변 성장", "현금·탄약"}]
+core_rows = [row for row in bands if row["block"] == "영구 코어"]
+variable_rows = [row for row in bands if row["block"] in {"가변 성장", "현금·탄약"}]
 left, right = st.columns(2)
 with left:
     st.markdown("#### 영구 코어 50%")
-    st.caption(f"시장 상태와 무관한 장기 뼈대 · 막대는 현재, ◆는 {production_policy_display_name()} 목표")
+    st.caption(f"막대는 증권사 조회 비중, ◆는 {production_policy_display_name()} 목표")
     st.plotly_chart(_permanent_figure(core_rows), width="stretch")
 with right:
     st.markdown("#### 가변 성장·현금 50%")
     st.caption(f"현재 판정 {console['market_context']['market_state']} · QQQM과 위성은 하나의 성장 버킷")
-    st.plotly_chart(_variable_figure(console), width="stretch")
+    st.plotly_chart(_variable_figure(variable_rows, observed=allocation is not None), width="stretch")
 
 bond_overlay = console["market_context"].get("bond_defense_regime") or {}
 bond_state = str(bond_overlay.get("state") or "BLOCKED_DATA")
@@ -376,13 +386,15 @@ with st.expander(
             "통과하기 전에는 이 표로 매매 수량을 만들지 않습니다."
         )
 
-departures = [row for row in destination["bands"] if (row.get("status") or {}).get("code") not in {"IN_BAND", "TARGET_ONLY"}]
-normal_bands = [row for row in destination["bands"] if row not in departures]
-with st.expander(f"조치 확인이 필요한 현재 밴드 · {len(departures)}개", expanded=bool(departures)):
-    st.caption(f"{production_policy_display_name()} 생산 기준입니다. Hard·Soft 이탈은 방향 신호이며 정수 주문 승인은 별도입니다.")
-    for row in departures:
-        render_band_card(row)
-with st.expander(f"정상 범위 현재 밴드 · {len(normal_bands)}개", expanded=False):
+departures = [row for row in bands if row["status"]["code"] in {"BELOW_HARD", "ABOVE_HARD", "BELOW_SOFT", "ABOVE_SOFT"}]
+normal_bands = [row for row in bands if row not in departures]
+if departures:
+    with st.expander(f"증권사 조회 비중의 밴드 이탈 · {len(departures)}개", expanded=True):
+        st.caption("조회 비중을 정책 범위와 비교한 결과입니다. 주문 수량에는 검증된 결제 현금이 필요합니다.")
+        for row in departures:
+            render_band_card(row)
+normal_title = "정상 범위·목표 밴드" if allocation is not None else "정책 목표 밴드"
+with st.expander(f"{normal_title} · {len(normal_bands)}개", expanded=False):
     for row in normal_bands:
         render_band_card(row)
 

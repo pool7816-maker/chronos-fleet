@@ -58,6 +58,7 @@ from analyzers.user_constraints import (
 )
 from strategy_registry import destination_strategic_tickers
 from ui.cash_reconciliation_panel import render_cash_reconciliation_panel
+from ui.broker_activity_panel import render_broker_activity_panel
 from ui.tax_review_panel import render_tax_review_panel
 from ui.console_components import render_page_link
 from ui.input_governance import (
@@ -83,7 +84,7 @@ from satellite_taxonomy import (
 # 테이블 보장 로직 모두 제거. 현재는 원장 입력 화면만 유지.
 
 st.title("🧾 거래·현금 기록")
-st.caption("실제 체결·현금 사건을 저장하는 원장입니다. 현재 비중과 밴드는 정본 포트폴리오 화면에서 확인하세요.")
+st.caption("메리츠·토스 조회 내역을 먼저 표시합니다. 크로노스에 저장한 원장과 기록 입력은 아래에서 확인합니다.")
 render_page_link("pages/01_portfolio.py", label="포트폴리오 현황 열기", icon="💼")
 
 # Phase 31-D: 페이지 rerun에서 DDL 금지. schema는 읽기 전용으로 확인한다.
@@ -97,6 +98,7 @@ if not _schema.compatible:
     )
     st.stop()
 
+render_broker_activity_panel(st)
 render_tax_review_panel()
 if write_policy() != "LEGACY":
     render_recording_recovery(st)
@@ -1202,135 +1204,136 @@ if is_tab1:
         # ④ 매매 기록 테이블
         # ══════════════════════════════════════════
 
-    st.subheader("📋 매매 기록")
+    with st.expander("크로노스에 저장한 원장 보기", expanded=False):
+        st.caption("기록 완료된 매매·현금·배당 행입니다. 위 증권사 조회 내역과는 별도의 저장 범위입니다.")
 
-    # 필터 — 원장은 전 기간을 기본으로 보여주고 자동현금 짝행은 선택적으로 노출한다.
-    col_f1, col_f2, col_f3, col_f4 = st.columns(4)
-    with col_f1:
-        filter_type = st.selectbox(
-            "구분 필터",
-            ["전체", "포트폴리오", "위성(SATELLITE)", "현금(CASH)",
-             "잔고대사 조정",
-             "신규투자(INVEST)", "비중조절(REBAL)", "종목교체(REPLACE)"],
-            key="t1_filter_type"
-        )
-    with col_f2:
-        filter_action = st.selectbox("매수/매도", ["전체", "BUY", "SELL"], key="t1_filter_action")
-    with col_f3:
-        filter_limit = st.selectbox(
-            "표시 범위", ["전체", 50, 100, 200, 500], index=0, key="t1_filter_limit")
-    with col_f4:
-        include_auto_cash = st.checkbox(
-            "자동현금 짝행 포함", value=False, key="t1_include_auto_cash",
-            help="2026-04 이후 자산 거래와 함께 생성된 내부 현금 동기화 행입니다.")
-
-    col_d1, col_d2 = st.columns(2)
-    with col_d1:
-        filter_date_from = st.date_input("시작 날짜", value=None, key="t1_date_from")
-    with col_d2:
-        filter_date_to   = st.date_input("종료 날짜", value=None, key="t1_date_to")
-
-    try:
-        con = get_connection()
-
-        # 필터 조건 구성
-        where_clauses = []
-        params = []
-
-        if not include_auto_cash:
-            where_clauses.append("COALESCE(leg_type, '') != 'AUTO_CASH'")
-
-        if filter_type == "포트폴리오":
-            port_tickers = [p["ticker"] for p in PORTFOLIO_TICKERS]
-            placeholders = ",".join(["?"] * len(port_tickers))
-            where_clauses.append(f"ticker IN ({placeholders})")
-            params.extend(port_tickers)
-        elif filter_type == "위성(SATELLITE)":
-            where_clauses.append("memo LIKE '%[SATELLITE]%'")
-        elif filter_type == "현금(CASH)":
-            where_clauses.append("ticker = 'CASH'")
-        elif filter_type == "잔고대사 조정":
-            where_clauses.append(
-                "leg_type IN ('RECONCILIATION', 'RECONCILIATION_EXTERNAL')")
-        elif filter_type == "신규투자(INVEST)":
-            where_clauses.append("memo LIKE '%[INVEST]%'")
-        elif filter_type == "비중조절(REBAL)":
-            where_clauses.append("memo LIKE '%[REBAL]%'")
-        elif filter_type == "종목교체(REPLACE)":
-            where_clauses.append("memo LIKE '%[REPLACE]%'")
-
-        if filter_action != "전체":
-            where_clauses.append("action = ?")
-            params.append(filter_action)
-
-        if filter_date_from:
-            where_clauses.append("date >= ?")
-            params.append(filter_date_from.isoformat())
-        if filter_date_to:
-            where_clauses.append("date <= ?")
-            params.append(filter_date_to.isoformat())
-
-        where_sql = ("WHERE " + " AND ".join(where_clauses)) if where_clauses else ""
-        limit_sql = ""
-        if filter_limit != "전체":
-            limit_sql = " LIMIT ?"
-            params.append(int(filter_limit))
-
-        coverage = con.execute("""
-            SELECT COUNT(*),
-                   SUM(CASE WHEN COALESCE(leg_type,'')!='AUTO_CASH' THEN 1 ELSE 0 END),
-                   MIN(date),MAX(date)
-            FROM trades
-        """).fetchone()
-        cur = con.execute(f"""
-            SELECT date, ticker, action, quantity, price, amount_krw, memo,
-                   COALESCE(leg_type, '')
-            FROM trades {where_sql}
-            ORDER BY date DESC, rowid DESC{limit_sql}
-        """, params)
-        rows = cur.fetchall()
-        con.close()
-
-        if rows:
-            df = pd.DataFrame(rows, columns=[
-                "날짜", "티커", "액션", "수량", "가격(USD)", "원화금액", "메모", "원장유형"])
-            df["가격(USD)"] = df["가격(USD)"].map(lambda v: f"${v:.2f}" if v else "N/A")
-            df["원화금액"]  = df["원화금액"].map(lambda v: f"{v:,.0f}원" if v else "N/A")
-
-            def _display_action(row):
-                if row["원장유형"] in {"RECONCILIATION", "RECONCILIATION_EXTERNAL"}:
-                    return "🔄 잔고증가" if row["액션"] == "BUY" else "🔄 잔고감소"
-                if row["티커"] == "CASH":
-                    return "💵 입금" if row["액션"] == "BUY" else "💸 출금"
-                return row["액션"]
-            df["액션"] = df.apply(_display_action, axis=1)
-            df["원장유형"] = df["원장유형"].map({
-                "RECONCILIATION": "잔고대사",
-                "RECONCILIATION_EXTERNAL": "잔고대사·외부 입출금",
-                "EXTERNAL_CASH": "외부 입출금",
-                "AUTO_CASH": "매매 자동현금",
-                "DIVIDEND": "배당",
-                "ASSET": "자산 거래",
-                "": "레거시",
-            }).fillna(df["원장유형"])
-
-            def _color_action(val):
-                if val in ("BUY", "💵 입금", "🔄 잔고증가"):  return "color: #1D9E75; font-weight:500"
-                if val in ("SELL", "💸 출금", "🔄 잔고감소"): return "color: #D85A30; font-weight:500"
-                return ""
-
-            styled = df.style.map(_color_action, subset=["액션"])
-            st.dataframe(styled, width='stretch', hide_index=True)
-            st.caption(
-                f"현재 필터 {len(rows):,}건 · 전체 원장 {int(coverage[0] or 0):,}행 "
-                f"(자동현금 제외 {int(coverage[1] or 0):,}행) · "
-                f"{coverage[2] or '—'}~{coverage[3] or '—'}"
+        # 필터 — 원장은 전 기간을 기본으로 보여주고 자동현금 짝행은 선택적으로 노출한다.
+        col_f1, col_f2, col_f3, col_f4 = st.columns(4)
+        with col_f1:
+            filter_type = st.selectbox(
+                "구분 필터",
+                ["전체", "포트폴리오", "위성(SATELLITE)", "현금(CASH)",
+                 "잔고대사 조정",
+                 "신규투자(INVEST)", "비중조절(REBAL)", "종목교체(REPLACE)"],
+                key="t1_filter_type"
             )
-        else:
-            st.info("해당 조건의 매매 기록이 없습니다.")
+        with col_f2:
+            filter_action = st.selectbox("매수/매도", ["전체", "BUY", "SELL"], key="t1_filter_action")
+        with col_f3:
+            filter_limit = st.selectbox(
+                "표시 범위", ["전체", 50, 100, 200, 500], index=0, key="t1_filter_limit")
+        with col_f4:
+            include_auto_cash = st.checkbox(
+                "자동현금 짝행 포함", value=False, key="t1_include_auto_cash",
+                help="2026-04 이후 자산 거래와 함께 생성된 내부 현금 동기화 행입니다.")
 
-    except Exception as e:
-        st.error(f"매매 기록 로드 실패: {e}")
+        col_d1, col_d2 = st.columns(2)
+        with col_d1:
+            filter_date_from = st.date_input("시작 날짜", value=None, key="t1_date_from")
+        with col_d2:
+            filter_date_to   = st.date_input("종료 날짜", value=None, key="t1_date_to")
+
+        try:
+            con = get_connection()
+
+            # 필터 조건 구성
+            where_clauses = []
+            params = []
+
+            if not include_auto_cash:
+                where_clauses.append("COALESCE(leg_type, '') != 'AUTO_CASH'")
+
+            if filter_type == "포트폴리오":
+                port_tickers = [p["ticker"] for p in PORTFOLIO_TICKERS]
+                placeholders = ",".join(["?"] * len(port_tickers))
+                where_clauses.append(f"ticker IN ({placeholders})")
+                params.extend(port_tickers)
+            elif filter_type == "위성(SATELLITE)":
+                where_clauses.append("memo LIKE '%[SATELLITE]%'")
+            elif filter_type == "현금(CASH)":
+                where_clauses.append("ticker = 'CASH'")
+            elif filter_type == "잔고대사 조정":
+                where_clauses.append(
+                    "leg_type IN ('RECONCILIATION', 'RECONCILIATION_EXTERNAL')")
+            elif filter_type == "신규투자(INVEST)":
+                where_clauses.append("memo LIKE '%[INVEST]%'")
+            elif filter_type == "비중조절(REBAL)":
+                where_clauses.append("memo LIKE '%[REBAL]%'")
+            elif filter_type == "종목교체(REPLACE)":
+                where_clauses.append("memo LIKE '%[REPLACE]%'")
+
+            if filter_action != "전체":
+                where_clauses.append("action = ?")
+                params.append(filter_action)
+
+            if filter_date_from:
+                where_clauses.append("date >= ?")
+                params.append(filter_date_from.isoformat())
+            if filter_date_to:
+                where_clauses.append("date <= ?")
+                params.append(filter_date_to.isoformat())
+
+            where_sql = ("WHERE " + " AND ".join(where_clauses)) if where_clauses else ""
+            limit_sql = ""
+            if filter_limit != "전체":
+                limit_sql = " LIMIT ?"
+                params.append(int(filter_limit))
+
+            coverage = con.execute("""
+                SELECT COUNT(*),
+                       SUM(CASE WHEN COALESCE(leg_type,'')!='AUTO_CASH' THEN 1 ELSE 0 END),
+                       MIN(date),MAX(date)
+                FROM trades
+            """).fetchone()
+            cur = con.execute(f"""
+                SELECT date, ticker, action, quantity, price, amount_krw, memo,
+                       COALESCE(leg_type, '')
+                FROM trades {where_sql}
+                ORDER BY date DESC, rowid DESC{limit_sql}
+            """, params)
+            rows = cur.fetchall()
+            con.close()
+
+            if rows:
+                df = pd.DataFrame(rows, columns=[
+                    "날짜", "티커", "액션", "수량", "가격(USD)", "원화금액", "메모", "원장유형"])
+                df["가격(USD)"] = df["가격(USD)"].map(lambda v: f"${v:.2f}" if v else "N/A")
+                df["원화금액"]  = df["원화금액"].map(lambda v: f"{v:,.0f}원" if v else "N/A")
+
+                def _display_action(row):
+                    if row["원장유형"] in {"RECONCILIATION", "RECONCILIATION_EXTERNAL"}:
+                        return "🔄 잔고증가" if row["액션"] == "BUY" else "🔄 잔고감소"
+                    if row["티커"] == "CASH":
+                        return "💵 입금" if row["액션"] == "BUY" else "💸 출금"
+                    return row["액션"]
+                df["액션"] = df.apply(_display_action, axis=1)
+                df["원장유형"] = df["원장유형"].map({
+                    "RECONCILIATION": "잔고대사",
+                    "RECONCILIATION_EXTERNAL": "잔고대사·외부 입출금",
+                    "EXTERNAL_CASH": "외부 입출금",
+                    "AUTO_CASH": "매매 자동현금",
+                    "DIVIDEND": "배당",
+                    "ASSET": "자산 거래",
+                    "": "레거시",
+                }).fillna(df["원장유형"])
+
+                def _color_action(val):
+                    if val in ("BUY", "💵 입금", "🔄 잔고증가"):  return "color: #1D9E75; font-weight:500"
+                    if val in ("SELL", "💸 출금", "🔄 잔고감소"): return "color: #D85A30; font-weight:500"
+                    return ""
+
+                styled = df.style.map(_color_action, subset=["액션"])
+                st.dataframe(styled, width='stretch', hide_index=True)
+                st.caption(
+                    f"현재 필터 {len(rows):,}건 · 전체 원장 {int(coverage[0] or 0):,}행 "
+                    f"(자동현금 제외 {int(coverage[1] or 0):,}행) · "
+                    f"{coverage[2] or '—'}~{coverage[3] or '—'}"
+                )
+            else:
+                st.info("해당 조건의 매매 기록이 없습니다.")
+
+        except Exception as e:
+            st.error(f"매매 기록 로드 실패: {e}")
 
     # -----------------------------------------------------------------
     # v4.31 신규: 매매 기록 관리 (수정/삭제 통합 패널)

@@ -315,14 +315,28 @@ with st.expander("🌦️ 시장 기상 기준 · VIX와 Layer 0", expanded=Fals
     ], width="stretch", hide_index=True)
     st.caption("시장 기상은 변동성 환경 표시이며 VIX 하나만으로 매수·매도를 실행하지 않습니다.")
 
-st.subheader("포트폴리오 구조 상태")
-render_structure_bar(console["portfolio"]["structure_blocks"])
-band_rows = console["portfolio"]["asset_bands"]
-departures = [
-    row for row in band_rows
-    if (row.get("status") or {}).get("severity") in {"WARN", "LIMIT", "BLOCKED"}
-]
-st.caption(f"밴드 확인 필요 {len(departures)}개 · 상세한 목표·행동은 포트폴리오에서 확인")
+from ui.broker_current_portfolio_panel import load_current_view, render_current_cash, render_current_summary
+
+broker_view = load_current_view()
+render_current_summary(st, broker_view)
+render_current_cash(st, broker_view, details=False)
+
+from analyzers.operations_console import _structure_blocks, asset_band_rows
+from broker_current_portfolio import observed_usd_allocation
+from ui.broker_current_portfolio_panel import display_policy_snapshot
+
+st.subheader("증권사 보유 구조·밴드")
+allocation = observed_usd_allocation(broker_view)
+if allocation:
+    policy_display = display_policy_snapshot(console["policy_snapshot"], allocation)
+    render_structure_bar(_structure_blocks(policy_display))
+    departures = [
+        row for row in asset_band_rows(policy_display)
+        if (row.get("status") or {}).get("severity") in {"WARN", "LIMIT", "BLOCKED"}
+    ]
+    st.caption(f"증권사 USD 조회 비중 기준 · 밴드 확인 필요 {len(departures)}개")
+else:
+    st.info("확인된 증권사 USD 자료가 모이면 보유 구조를 표시합니다.")
 links = st.columns(3)
 with links[0]:
     render_page_link("pages/01_strategy_tactics.py", label="상황별 전략 보기", icon="🧭")
@@ -336,15 +350,15 @@ with st.expander("⚖️ 실질 위험노출 (모델 가정 — 정적 팩터)",
     try:
         from analyzers.exposure import compute_exposure
 
-        exposure = compute_exposure()
+        exposure = compute_exposure(allocation["weights_pct"], allocation["cash_pct"]) if allocation else {}
         if exposure.get("available"):
             ec = st.columns(5)
             ec[0].metric("실질 주식 β", f"{exposure['equity_beta']:.2f}")
             ec[1].metric("총노출", f"{exposure['gross']:.2f}x")
             ec[2].metric("듀레이션", f"{exposure['duration_yr']:.1f}년")
             ec[3].metric("금·실물", f"{exposure['gold_pct']:.1f}%")
-            ec[4].metric("탄약", f"{exposure['cash_pct']:.1f}%")
-            st.caption("정적 팩터 기반 관찰치이며 매매 격발에는 직접 연결되지 않습니다.")
+            ec[4].metric("조회 현금성 비중", f"{exposure['cash_pct']:.1f}%")
+            st.caption("증권사 USD 조회 비중과 정적 팩터로 계산한 관찰치입니다.")
         else:
             st.info(exposure.get("reason") or "위험노출을 계산할 수 없습니다.")
     except Exception as exc:

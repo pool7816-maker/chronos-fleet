@@ -15,71 +15,11 @@ def load_cash_reconciliation_view() -> dict:
     return build_live_cash_accounting_view()
 
 
-def _status_message(status: dict) -> None:
-    message = f"{status.get('label', '현금 상태')} — {status.get('reason', '')}"
-    code = status.get("status")
-    if code == "LEDGER_AUTHORITY":
-        st.success(message)
-    else:
-        st.error(message)
-
-
 def render_cash_balance_summary(view: dict | None = None) -> dict:
-    """단일 CASH 원장 권위와 CASH_EQUIV를 한눈에 표시한다."""
-    view = view or load_cash_reconciliation_view()
-    recon = view["reconciliation"]
-    evidence = view["evidence"]
-    status = view["status"]
-    cash_equiv = view.get("cash_equiv") or {}
-    cols = st.columns(3)
-    ledger = evidence.get("ledger_cash_usd")
-    cols[0].metric(
-        "사용 가능·포트폴리오 USD",
-        f"${float(ledger):,.2f}" if ledger is not None else "—",
-    )
-    cols[1].metric(
-        "CASH_EQUIV 총액",
-        f"${float(cash_equiv.get('cash_equiv_value_usd')):,.2f}"
-        if cash_equiv.get("cash_equiv_value_usd") is not None else "—",
-    )
-    cols[2].metric(
-        "SGOV",
-        f"${float(cash_equiv.get('sgov_value_usd') or 0):,.2f}",
-    )
-    _status_message(status)
-    reference_status = str(status.get("reference_status") or "")
-    if reference_status and reference_status != "REFERENCE_MATCHED":
-        reference_value = recon.get("cash_usd")
-        reference_text = (
-            f"과거 현금 참조 {recon.get('date') or '—'}"
-            + (
-                f" · ${float(reference_value):,.2f}"
-                if reference_value is not None else ""
-            )
-        )
-        st.caption(
-            reference_text
-            + "은 현재 현금 권위에 사용하지 않습니다. "
-            + str(status.get("reference_reason") or "")
-        )
-    adjustment = evidence.get("latest_reconciliation_adjustment") or {}
-    if adjustment:
-        signed = float(adjustment.get("quantity") or 0.0) * (
-            1.0 if adjustment.get("action") == "BUY" else -1.0)
-        text = (
-            f"최근 자동 원장 조정 {adjustment.get('date') or '—'} · "
-            f"{signed:+,.2f} USD · 거래 #{adjustment.get('id') or '—'}"
-        )
-        if abs(signed) >= float(CASH_RECONCILIATION_POLICY["material_adjustment_usd"]):
-            st.warning(text + " — 차이가 커서 누락 매매·배당·수수료가 없는지 확인하세요.")
-        else:
-            st.caption(text)
-    st.caption(
-        f"포트폴리오 {view['portfolio'].get('date') or '없음'} · "
-        f"최근 CASH 사건 {(evidence.get('latest_cash_event') or {}).get('date') or '없음'} · "
-        "거래·배당·입출금이 CASH 원장을 바꾸면 사용 가능 현금과 포트폴리오 현금이 함께 바뀝니다."
-    )
-    return view
+    from ui.broker_current_portfolio_panel import load_current_view, render_current_cash
+
+    render_current_cash(st, load_current_view())
+    return view if view is not None else load_cash_reconciliation_view()
 
 
 def render_cash_reconciliation_panel(
@@ -97,10 +37,9 @@ def render_cash_reconciliation_panel(
     if warning_key in st.session_state:
         st.warning(st.session_state.pop(warning_key))
     if heading:
-        st.subheader("💵 현재 사용 가능 현금")
+        st.subheader("💵 계좌 현금과 원장")
         st.caption(
-            "실제 사용할 수 있는 USD 한 값이 CASH 거래원장과 포트폴리오 현금의 공통 권위입니다. "
-            "잔액이 맞으면 다시 입력할 필요가 없습니다."
+            "최신 계좌 자료는 증권사별로 확인합니다. 아래 확정·수정은 CASH 원장에 기록할 금액에 적용됩니다."
         )
     view = load_cash_reconciliation_view()
     if show_summary:
@@ -109,7 +48,7 @@ def render_cash_reconciliation_panel(
     from ui.recording_routes import legacy_writes_allowed
     if not legacy_writes_allowed():
         from ui.streamlit_recording_panel import render_api_available_cash_panel
-        with st.expander("현재 사용 가능 USD 확인·수정", expanded=not force_collapsed):
+        with st.expander("CASH 원장 확인·수정", expanded=False):
             render_api_available_cash_panel(st, key_prefix)
         return view
 

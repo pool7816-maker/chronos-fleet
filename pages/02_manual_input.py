@@ -232,7 +232,7 @@ st.markdown("---")
 # CASH 원장 단일 권위 요약
 # ══════════════════════════════════════════════════════════════════════
 
-st.subheader("💵 현재 사용 가능 현금")
+st.subheader("💵 계좌 현금과 원장")
 render_cash_balance_summary()
 render_page_link(
     "pages/04_trades.py",

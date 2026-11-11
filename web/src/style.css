@@ -16,3 +16,7 @@
 .derived-recovery code{overflow-wrap:anywhere}.derived-recovery button{margin-top:10px}.derived-recovery .form-grid{margin:16px 0}
 
 .source-excerpt{white-space:pre-wrap;overflow-wrap:anywhere;margin:1rem 0;padding:1rem;border-left:3px solid #b8c7c4;background:#f3f6f5}
+
+.broker-holdings{overflow-x:auto;margin-bottom:18px}.broker-holdings table{width:100%;border-collapse:collapse;min-width:330px;font-size:12px;font-variant-numeric:tabular-nums}.broker-holdings th,.broker-holdings td{text-align:right;padding:10px 12px;border-bottom:1px solid var(--line);white-space:nowrap}.broker-holdings th:first-child{text-align:left}.broker-holdings tbody tr:last-child>*{border-bottom:none}.broker-holdings th small{display:block;color:var(--muted);font-weight:normal;margin-top:3px}
+
+.broker-activity-list{max-height:300px;overflow-y:auto;padding-right:8px}
