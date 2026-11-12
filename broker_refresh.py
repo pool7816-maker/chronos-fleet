@@ -14,6 +14,7 @@ from platform_api_core import digest
 def read_refresh_marker(*, now=None, state_root=STATE_ROOT, include_ledger=False):
     now = (now or datetime.now(timezone.utc)).astimezone(KST)
     required_day = (now.date() - timedelta(days=now.time() < _DUE)).isoformat()
+    local_day = now.date().isoformat()  # current-day observations expire at midnight, before the daily due time
     try:
         ledger = None
         if include_ledger:
@@ -22,11 +23,11 @@ def read_refresh_marker(*, now=None, state_root=STATE_ROOT, include_ledger=False
                 ledger = record_state(snapshot.connection)["state_token"]
         state_root = Path(state_root)
         if not state_root.exists():
-            return {"key": digest(["NOT_CONFIGURED", required_day, ledger]), "status": "NOT_CONFIGURED"}
+            return {"key": digest(["NOT_CONFIGURED", required_day, local_day, ledger]), "status": "NOT_CONFIGURED"}
         root = state._root(state_root, private=True)
         raw = [state._read_pointer(root), _optional(root / CONFIG_NAME, 65_536),
                _optional(root / POINTER_NAME, 2048), _optional(root / "pipeline-status.json", 4096)]
-        return {"key": digest([required_day, ledger, *[state._hash(value) if value is not None else None for value in raw]]),
+        return {"key": digest([required_day, local_day, ledger, *[state._hash(value) if value is not None else None for value in raw]]),
                 "status": "AVAILABLE"}
     except (OSError, ValueError, TypeError, KeyError, AttributeError, OverflowError, RuntimeError, sqlite3.Error):
-        return {"key": digest(["UNAVAILABLE", required_day]), "status": "UNAVAILABLE"}
+        return {"key": digest(["UNAVAILABLE", required_day, local_day]), "status": "UNAVAILABLE"}

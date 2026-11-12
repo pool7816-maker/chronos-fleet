@@ -215,6 +215,46 @@ def _manifest_members(files, prefix, manifest_name, manifest):
     return expected
 
 
+def _import_members(root, files):
+    """Close optional enrollments over the single original review they need."""
+    expected = set()
+    for broker in ("meritz", "toss"):
+        name = f"imports/{broker}/enrollment.json"
+        if name in files:
+            if type(_json_file(root, files, name)) is not dict:
+                _fail("BROKER_RECOVERY_IMPORTS")
+            expected.add(name)
+    if "imports/meritz/enrollment.json" not in expected:
+        return expected
+    from broker_review_store import INDEX_CONTRACT, MANIFEST_CONTRACT
+    finishes = [name for name in files if name.startswith("imports/review-index/") and name.endswith("_finished.json")]
+    if len(finishes) != 1:
+        _fail("BROKER_RECOVERY_IMPORTS")
+    finish_name = finishes[0]
+    attempt = PurePosixPath(finish_name).name.removesuffix("_finished.json")
+    start_name = f"imports/review-index/{attempt}_started.json"
+    start, finish = (_json_file(root, files, name) for name in (start_name, finish_name))
+    common = {"contract", "attempt_id", "started_at", "state", "source_folder", "manifest_sha256"}
+    if (type(start) is not dict or set(start) != common or type(finish) is not dict
+            or set(finish) != common | {"finished_at"} or start["contract"] != INDEX_CONTRACT
+            or finish["contract"] != INDEX_CONTRACT or start["attempt_id"] != attempt
+            or start["state"] != "RUNNING" or start["manifest_sha256"] is not None
+            or finish["state"] not in {"FINISHED", "PARTIAL"}
+            or any(start[key] != finish[key] for key in ("attempt_id", "started_at", "source_folder"))):
+        _fail("BROKER_RECOVERY_IMPORTS")
+    prefix = f"imports/review-source/{finish['source_folder']}/"
+    manifest_name = prefix + "review_manifest.json"
+    if files.get(manifest_name, {}).get("sha256") != _pin(finish["manifest_sha256"]):
+        _fail("BROKER_RECOVERY_IMPORTS")
+    manifest = _json_file(root, files, manifest_name)
+    if (type(manifest) is not dict or manifest.get("contract") != MANIFEST_CONTRACT
+            or manifest.get("attempt_id") != attempt):
+        _fail("BROKER_RECOVERY_IMPORTS")
+    expected.update((start_name, finish_name))
+    expected.update(_manifest_members(files, prefix, "review_manifest.json", manifest))
+    return expected
+
+
 def _verify_closure(root, snapshot):
     """Bind the portable snapshot without resolving its original archive paths."""
     files = snapshot["files"]
@@ -292,6 +332,7 @@ def _verify_closure(root, snapshot):
     if files[name]["sha256"] != _pin(config["archives"]["meritz_stock_master"]["sha256"]):
         _fail("BROKER_RECOVERY_CLOSURE")
     expected.add(name)
+    expected.update(_import_members(root, files))
     if set(files) != expected:
         _fail("BROKER_RECOVERY_CLOSURE")
 

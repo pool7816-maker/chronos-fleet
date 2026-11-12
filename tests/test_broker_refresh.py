@@ -32,6 +32,18 @@ def test_missing_and_unreadable_state_are_distinct(tmp_path, monkeypatch):
     assert refresh.read_refresh_marker(state_root=tmp_path)["status"] == "UNAVAILABLE"
 
 
+def test_midnight_expires_intraday_views_before_the_next_daily_collection(tmp_path,monkeypatch):
+    monkeypatch.setattr(refresh.state,'_root',lambda *a,**k:tmp_path)
+    monkeypatch.setattr(refresh.state,'_read_pointer',lambda *a:b'unchanged collection')
+    monkeypatch.setattr(refresh,'_optional',lambda *a:b'unchanged publication')
+    before=datetime.fromisoformat('2026-11-11T23:59:59+09:00')
+    after=datetime.fromisoformat('2026-11-12T00:00:00+09:00')
+    first=refresh.read_refresh_marker(now=before,state_root=tmp_path)
+    second=refresh.read_refresh_marker(now=after,state_root=tmp_path)
+    assert first['status']==second['status']=='AVAILABLE' and first['key']!=second['key']
+    assert refresh.read_refresh_marker(now=after,state_root=tmp_path)==second
+
+
 def test_streamlit_change_watcher_keeps_no_change_readonly_and_reruns_once(monkeypatch):
     marker = {"key": "first", "status": "AVAILABLE"}
     monkeypatch.setattr(refresh, "read_refresh_marker", lambda **_: marker.copy())

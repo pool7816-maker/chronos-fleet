@@ -86,3 +86,28 @@ def test_registered_xml_defaults_are_compared_through_the_same_com_definition():
     actual=backend.probe()
     assert actual['registered_xml']==registered and actual['xml']==normalized
     assert policy.validate(actual['xml'],ROOT,'a'*64) is False
+
+
+def test_registration_echoes_only_the_exact_existing_security_descriptor():
+    security='synthetic existing ACL'
+    before=xml();tree=ET.fromstring(xml(True))
+    info=ET.SubElement(tree,'{'+policy.NS['t']+'}RegistrationInfo')
+    echo=ET.SubElement(info,'{'+policy.NS['t']+'}SecurityDescriptor');echo.text=security
+    old=ET.fromstring(before);ET.SubElement(old,'{'+policy.NS['t']+'}RegistrationInfo')
+    before=ET.tostring(old,encoding='unicode')
+    after=ET.tostring(tree,encoding='unicode')
+    assert policy.definition(after,mask_policy=True,expected_security=security)==policy.definition(
+        before,mask_policy=True,expected_security=security)
+    echo.text='different ACL'
+    with pytest.raises(ValueError,match='SECURITY_BINDING'):
+        policy.definition(ET.tostring(tree,encoding='unicode'),mask_policy=True,expected_security=security)
+    class Backend:
+        calls=0
+        def probe(self):
+            self.calls+=1
+            v=view(self.calls>1);v['xml']=after if self.calls>1 else before;v['security']=security
+            return v
+        def update(self,_):pass
+    backend=Backend();plan=policy.make_plan(backend.probe(),ROOT,'b'*40,'a'*64,now=NOW)
+    backend.calls=0
+    assert policy.apply(plan,backend,now=NOW,save=lambda *a:None)['completed']

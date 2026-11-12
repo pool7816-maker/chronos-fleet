@@ -196,3 +196,46 @@ def test_dangling_target_link_is_never_followed(inventory, tmp_path):
     with pytest.raises(bundle.BrokerRecoveryBundleError, match="TARGET_EXISTS"):
         _pack(inventory, link)
     assert link.is_symlink() and not missing.exists()
+
+
+def _add_imports(inventory):
+    from broker_review_store import INDEX_CONTRACT,MANIFEST_CONTRACT
+    base=inventory['files'][0]['source_path'].parent.parent
+    def add(name,value):
+        raw=_raw(value);path=base/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_bytes(raw)
+        inventory['files'].append({'logical_path':name,'source_path':path,'size':len(raw),'sha256':_sha(raw)})
+        return {'bytes':len(raw),'sha256':_sha(raw)}
+    for broker in ('meritz','toss'):add(f'imports/{broker}/enrollment.json',{'synthetic':broker})
+    attempt='d'*32;folder='original-reviewed-source'
+    member=add(f'imports/review-source/{folder}/meritz_history.json',{'synthetic':'source'})
+    manifest=add(f'imports/review-source/{folder}/review_manifest.json',{'contract':MANIFEST_CONTRACT,
+        'attempt_id':attempt,'files':{'meritz_history.json':member}})
+    start={'contract':INDEX_CONTRACT,'attempt_id':attempt,'started_at':'2026-11-09T01:00:00+00:00',
+        'state':'RUNNING','source_folder':folder,'manifest_sha256':None}
+    add(f'imports/review-index/{attempt}_started.json',start)
+    add(f'imports/review-index/{attempt}_finished.json',{**start,'state':'FINISHED',
+        'finished_at':'2026-11-09T01:01:00+00:00','manifest_sha256':manifest['sha256']})
+
+
+def test_optional_imports_pack_as_one_closed_portable_source_chain(inventory,tmp_path):
+    _add_imports(inventory)
+    target=tmp_path/'with-imports';proof=_pack(inventory,target)
+    assert proof['local_assets_verified'] and proof['activated'] is False
+    assert bundle.verify(target,expected_manifest_sha256=proof['manifest_sha256'])==proof
+    assert (target/'imports/toss/enrollment.json').is_file()
+
+
+@pytest.mark.parametrize('part',['started','source','extra','orphan'])
+def test_incomplete_or_orphan_imports_never_receive_a_recovery_manifest(inventory,tmp_path,part):
+    _add_imports(inventory)
+    if part=='extra':
+        original=next(r for r in inventory['files'] if r['logical_path'].endswith('/meritz_history.json'))
+        path=original['source_path'].with_name('unreferenced.json');path.write_bytes(b'{}')
+        inventory['files'].append({'logical_path':original['logical_path'].replace('meritz_history','unreferenced'),
+            'source_path':path,'size':2,'sha256':_sha(b'{}')})
+    else:
+        ending={'started':'_started.json','source':'/meritz_history.json','orphan':'imports/meritz/enrollment.json'}[part]
+        inventory['files']=[r for r in inventory['files'] if not r['logical_path'].endswith(ending)]
+    target=tmp_path/('incomplete-'+part)
+    with pytest.raises(bundle.BrokerRecoveryBundleError):_pack(inventory,target)
+    assert not (target/bundle.MANIFEST_NAME).exists()

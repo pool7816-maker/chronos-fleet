@@ -28,7 +28,7 @@ def arguments(root, seed_sha):
             f'--expected-seed-sha256 {seed_sha} --service --run --max-window-days 7')
 
 
-def definition(xml, *, mask_policy=False):
+def definition(xml, *, mask_policy=False, expected_security=None):
     tree = ET.fromstring(xml)
     if mask_policy:
         args = tree.find("t:Actions/t:Exec/t:Arguments", NS)
@@ -38,6 +38,13 @@ def definition(xml, *, mask_policy=False):
         retry = settings.find("t:RestartOnFailure", NS)
         if retry is not None:
             settings.remove(retry)
+        # RegisterTaskDefinition echoes the supplied, unchanged task ACL into
+        # XML. Only that exact reviewed descriptor may be normalized away.
+        info = tree.find("t:RegistrationInfo", NS)
+        echo = info.find("t:SecurityDescriptor", NS) if info is not None else None
+        if echo is not None and expected_security is not None:
+            require(not echo.attrib and len(echo) == 0 and echo.text == expected_security, "SECURITY_BINDING")
+            info.remove(echo)
     def project(node):
         return [node.tag, sorted(node.attrib.items()), (node.text or "").strip(), [project(c) for c in node]]
     return project(tree)
@@ -124,7 +131,9 @@ class WindowsBackend:
         value.Actions.Item(1).Arguments = plan["new_arguments"]
         value.Settings.RestartInterval = plan["restart_interval"]
         value.Settings.RestartCount = plan["restart_count"]
-        require(definition(value.XmlText, mask_policy=True) == definition(plan["existing"]["xml"], mask_policy=True), "UNREVIEWED_DELTA")
+        security = plan["existing"]["security"]
+        require(definition(value.XmlText, mask_policy=True, expected_security=security)
+                == definition(plan["existing"]["xml"], mask_policy=True, expected_security=security), "UNREVIEWED_DELTA")
         validate(value.XmlText, Path(plan["root"]), plan["seed_sha256"], configured=True)
         self.folder.RegisterTaskDefinition(NAME, value, 4 | 16 | 32, "S-1-5-19", None, 5, plan["existing"]["security"])
 
@@ -140,8 +149,9 @@ def apply(plan, backend, *, now, save):
         backend.update(plan)
     after = backend.probe(); save("after.json", after)
     validate(after["xml"], Path(plan["root"]), plan["seed_sha256"], configured=True)
-    require(after["security"] == before["security"] and definition(after["xml"], mask_policy=True)
-            == definition(before["xml"], mask_policy=True), "READBACK")
+    require(after["security"] == before["security"]
+            and definition(after["xml"], mask_policy=True, expected_security=before["security"])
+            == definition(before["xml"], mask_policy=True, expected_security=before["security"]), "READBACK")
     return {"completed": True, "include_current_day": True, "restart_count": 3, "restart_interval": "PT3M",
             "schedule_unchanged": True, "principal_unchanged": True, "task_started": False}
 
