@@ -1,5 +1,5 @@
 """Corroborate API-reported USD settlement against protected collection pages."""
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 import uuid
 
@@ -28,6 +28,8 @@ def _with_latest_resources(history, account_pin):
     resources = {name: [{"from_day": first, "to_day": last, "resource": history["resources"][name]}]
                  for name in ("orders", "details", "transactions")}
     found, seen = set(), set()
+    newer = {name: [] for name in resources}
+    covered = {name: set() for name in resources}
     for _ in range(8):
         if pointer_raw is None:
             break
@@ -40,24 +42,36 @@ def _with_latest_resources(history, account_pin):
                                                   pointer["manifest_sha256"], seed_pin)
         for resource, observed, raw, window, _ in _run_windows(result, files, folder, scopes,
                                                               datetime.fromisoformat(result["finished_at"])):
-            if resource not in ("meritz.transactions", "meritz.overseas_orders") or resource in found:
+            if resource not in ("meritz.transactions", "meritz.overseas_orders"):
                 continue
-            if scopes[resource]["account_scope_sha256"] != account_pin or observed["status"] != "COMPLETE":
-                raise ValueError("MERITZ_SETTLEMENT_LATEST_INCOMPLETE")
             name = "orders" if resource.endswith("overseas_orders") else "transactions"
             parts = raw["segments"] if raw.get("contract") == PARTITION_CONTRACT else [
                 {"from_day": window["from_day"], "to_day": window["to_day"], "result": raw}]
-            resources[name].extend({"from_day": part["from_day"], "to_day": part["to_day"], "resource": part["result"]} for part in parts)
+            selected = []
+            for part in parts:
+                lo, hi = (date.fromisoformat(part[key]).toordinal() for key in ('from_day','to_day'))
+                if not 0 <= hi-lo <= 32:raise ValueError('MERITZ_SETTLEMENT_API_SCOPE')
+                days = set(range(lo,hi+1))
+                if days <= covered[name]:continue  # a newer complete whole-day observation supersedes it
+                if scopes[resource]["account_scope_sha256"] != account_pin or observed["status"] != "COMPLETE":
+                    raise ValueError("MERITZ_SETTLEMENT_LATEST_INCOMPLETE")
+                selected.append(part);covered[name].update(days)
+            if not selected:continue
+            newer[name].append([{"from_day": part["from_day"], "to_day": part["to_day"], "resource": part["result"]}
+                                for part in selected])
             if name == "orders":
-                resources["details"].extend({"from_day": part["from_day"], "to_day": part["to_day"],
+                newer["details"].append([{"from_day": part["from_day"], "to_day": part["to_day"],
                                              "resource": part["result"]["settlement_details"]}
-                                            for part in parts if "settlement_details" in part["result"])
+                                            for part in selected if "settlement_details" in part["result"]])
             found.add(resource)
-            first, last = min(first, window["from_day"]), max(last, window["to_day"])
-        if len(found) == 2:
-            break
+            first = min(first, *(part['from_day'] for part in selected))
+            last = max(last, *(part['to_day'] for part in selected))
     if len(found) != 2 or state._read_pointer(root) != initial:
         raise ValueError("MERITZ_SETTLEMENT_SOURCE_CHANGED")
+    # API validation replaces complete calendar days in list order. Preserve all
+    # intermediate windows and apply the newest last, including reported zero rows.
+    for name in resources:
+        for parts in reversed(newer[name]):resources[name].extend(parts)
     return deepcopy({"contract": "chronos.meritz_settlement_sources.v1", "provider": "meritz",
                      "scope": {"from_date": first, "to_date": last}, "summary": {"status": "COMPLETE"},
                      "collection_head_sha256": state._hash(initial), "resources": resources})

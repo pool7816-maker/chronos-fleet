@@ -117,3 +117,16 @@ def test_scheduler_missing_task_is_distinct_from_permission_or_service_failure()
         if code == -2147024894:assert backend.probe('missing') is None
         else:
             with pytest.raises(pywintypes.com_error):backend.probe('denied')
+
+
+def test_windows_acl_canonical_order_preserves_exact_grants_and_protection():
+    pytest.importorskip('win32security')
+    original='O:BAG:BAD:(A;ID;FR;;;BA)(A;ID;FR;;;SY)(A;;FR;;;LS)'
+    canonical='O:BAG:BAD:AI(A;;FR;;;LS)(A;ID;FR;;;BA)(A;ID;FR;;;SY)'
+    assert resume.same_security(canonical, original)
+    for changed in (canonical.replace('FR;;;LS','FA;;;LS'), canonical.replace('O:BA','O:LS'),
+                    canonical.replace('G:BA','G:LS'), canonical.replace('D:AI','D:PAI'),
+                    canonical.replace('A;ID;FR;;;SY','A;;FR;;;SY'),
+                    canonical.replace('(A;;FR;;;LS)','(D;;FR;;;LS)'),
+                    canonical+'(A;;FR;;;LS)'):
+        assert not resume.same_security(changed, original)

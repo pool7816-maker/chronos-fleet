@@ -83,16 +83,38 @@ def resume_xml(source, target):
     return ET.tostring(tree, encoding='unicode')
 
 
+def same_security(actual, expected):
+    if actual == expected:return True
+    try:
+        import win32security as security
+        def project(value):
+            descriptor = security.ConvertStringSecurityDescriptorToSecurityDescriptor(value, security.SDDL_REVISION_1)
+            acl = descriptor.GetSecurityDescriptorDacl()
+            require(acl is not None, 'SECURITY_BINDING')
+            entries = [acl.GetAce(i) for i in range(acl.GetAceCount())]
+            # Windows canonicalizes explicit grants before inherited grants and
+            # echoes AUTO_INHERITED. Only all-allow ACLs can ignore ACE order;
+            # masks, inheritance flags, counts, owner, group and protection stay bound.
+            require(all(header[0] == security.ACCESS_ALLOWED_ACE_TYPE for header, _, _ in entries), 'SECURITY_BINDING')
+            return (security.ConvertSidToStringSid(descriptor.GetSecurityDescriptorOwner()),
+                    security.ConvertSidToStringSid(descriptor.GetSecurityDescriptorGroup()),
+                    descriptor.GetSecurityDescriptorControl()[0] & ~0x400,
+                    sorted((header, mask, security.ConvertSidToStringSid(sid)) for header, mask, sid in entries))
+        return project(actual) == project(expected)
+    except (ImportError, ValueError, TypeError, AttributeError):return False
+    except Exception:return False  # Invalid Windows descriptors cannot establish equivalence.
+
+
 def equivalent(view, xml, security):
     def project(value):
         tree = ET.fromstring(value)
         info = tree.find('t:RegistrationInfo', NS)
         echo = info.find('t:SecurityDescriptor', NS) if info is not None else None
         if echo is not None:
-            require(not echo.attrib and len(echo) == 0 and echo.text == security, 'SECURITY_BINDING')
+            require(not echo.attrib and len(echo) == 0 and same_security(echo.text, security), 'SECURITY_BINDING')
             info.remove(echo)
         return broker.definition(ET.tostring(tree, encoding='unicode'))
-    return view is not None and view['security'] == security and project(view['xml']) == project(xml)
+    return view is not None and same_security(view['security'], security) and project(view['xml']) == project(xml)
 
 
 def make_plan(backend, root, head, seed_sha, *, now):
