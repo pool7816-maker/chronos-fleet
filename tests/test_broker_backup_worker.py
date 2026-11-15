@@ -70,6 +70,7 @@ def test_response_loss_retries_exact_cipher_and_only_stages_new_snapshot_after_a
 
     with pytest.raises(OSError):
         worker.run(config, uploader=uncertain)
+    assert json.loads((config.root/worker.RUN_NAME).read_bytes())['status']=='FAILED'
     pending = worker._load_state(config)["pending"]
     assert pending and worker._load_state(config)["current"] is None
     latest["inventory_sha256"] = "2"*64
@@ -121,3 +122,15 @@ def test_committed_receipt_is_reused_after_interruption_before_state_promotion(b
     assert (config.root/"runs"/pending["run"]/"ack.json").exists()
     result = worker.run(config, uploader=lambda *a, **k: pytest.fail("ACK already verified"))
     assert result["status"] == "VERIFIED" and not result["network_executed"] and counts["stages"] == 1
+
+
+def test_run_journal_distinguishes_actual_upload_from_completed_or_failed_attempt(backup):
+    config,_,_=backup
+    def sending(*args,**kwargs):
+        journal=json.loads((config.root/worker.RUN_NAME).read_bytes())
+        assert journal['status']=='RUNNING' and journal['finished_at'] is None
+        assert worker._load_state(config)['pending'] is not None
+        return provider(*args,**kwargs)
+    worker.run(config,uploader=sending)
+    journal=json.loads((config.root/worker.RUN_NAME).read_bytes())
+    assert journal['status']=='VERIFIED' and journal['finished_at'] is not None

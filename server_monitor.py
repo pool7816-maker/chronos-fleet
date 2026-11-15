@@ -94,6 +94,9 @@ def _broker_observation(task, now, probe=None):
 
     try:
         codes = (probe or observe_broker)(task=task, now=now)
+        if probe is None:
+            from broker_backup_monitor import observe as observe_backup
+            codes.update(observe_backup(now=now))
         if (not isinstance(codes, dict) or any(code not in LABELS or level not in ('warning', 'critical')
                                                for code, level in codes.items())):
             raise ValueError('Invalid broker monitor diagnostics')

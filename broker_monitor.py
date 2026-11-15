@@ -7,9 +7,11 @@ from broker_collection_plan import HISTORY_DATE_BASIS, KST, MAX_WINDOWS_PER_RUN,
 from broker_rollforward_store import POINTER_NAME as REVIEW_POINTER_NAME, load_published
 from broker_service_storage import EVIDENCE_ROOT, STATE_ROOT
 from research_observations import digest
+from broker_backup_monitor import LABELS as BACKUP_LABELS
 
 
 LABELS = {
+    **BACKUP_LABELS,
     "BROKER_TASK_NOT_READY": "증권사 수집 예약의 실행 상태 또는 설정 확인 필요",
     "BROKER_TASK_FAILED": "증권사 수집 예약의 최근 실행 실패",
     "BROKER_COLLECTION_UNVERIFIED": "증권사 수집 확인서를 검증할 수 없음",

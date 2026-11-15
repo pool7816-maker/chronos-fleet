@@ -8,35 +8,16 @@ from write_authority import service_writer
 
 
 def available(con):
-    return bool(con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='platform_command_receipt'").fetchone())
+    from command_receipt_read import available as read_available
+    return read_available(con)
 
 
-def find(con, principal, request_id):
-    if not available(con):
-        return None
-    row = con.execute("SELECT command,request_sha256,response_json,response_sha256 FROM platform_command_receipt "
-                      "WHERE principal=? AND request_id=?", (principal, request_id)).fetchone()
-    if row is None:
-        return None
+def find(con,principal,request_id):
+    from command_receipt_read import find as read_find
     try:
-        receipt = json.loads(row[2])
-        if (core.digest(receipt) != row[3] or receipt["request_id"] != request_id
-                or receipt["command"] != row[0] or receipt["request_sha256"] != row[1]
-                or core.digest(receipt["request"]) != row[1]):
-            raise ValueError("receipt")
-        audits = con.execute("SELECT object_type,object_key,before_json,before_sha256,after_json,after_sha256,reason "
-                             "FROM platform_command_audit WHERE principal=? AND request_id=? ORDER BY sequence",
-                             (principal, request_id)).fetchall()
-        if len(audits) != 1:
-            raise ValueError("audit count")
-        kind, key, before, before_hash, after, after_hash, reason = audits[0]
-        before, after = json.loads(before), json.loads(after)
-        audit = dict(object_type=kind, object_key=key, before=before, after=after, reason=reason)
-        if core.digest(before) != before_hash or core.digest(after) != after_hash or core.digest(audit) != receipt["audit_sha256"]:
-            raise ValueError("audit")
-    except (ValueError, TypeError, KeyError):
-        raise core.APIError("RECEIPT_INTEGRITY", "저장 확인서·감사 이력 검증이 필요합니다.", 503) from None
-    return row[0], row[1], receipt
+        return read_find(con,principal,request_id)
+    except ValueError:
+        raise core.APIError('RECEIPT_INTEGRITY','저장 확인서·감사 이력 검증이 필요합니다.',503) from None
 
 
 def _cash_snapshot(con):
@@ -202,10 +183,13 @@ def execute(principal, envelope, *, writes_enabled=False, new_record_guard=None)
             broker_day = None
             broker_trade = None
             from broker_meritz_settlement import COMMANDS as broker_trade_commands
-            if command in broker_trade_commands:
+            from broker_toss_settlement import COMMANDS as toss_trade_commands
+            if command in broker_trade_commands | toss_trade_commands:
                 from broker_trade_import import apply as apply_broker_trade
-                from platform_broker_trades import prepare as prepare_broker_trade
-                broker_trade = prepare_broker_trade(con, command, envelope["body"])
+                import platform_broker_trades
+                import platform_broker_toss_trades
+                trade_adapter = platform_broker_toss_trades if command in toss_trade_commands else platform_broker_trades
+                broker_trade = trade_adapter.prepare(con, command, envelope["body"])
                 trade_plan = broker_trade["plan"]
                 facts = apply_broker_trade(con, trade_plan, principal=principal, request_id=request_id)
                 before, after = trade_plan["previous"], facts
@@ -263,9 +247,8 @@ def execute(principal, envelope, *, writes_enabled=False, new_record_guard=None)
                 require_current(broker_day)
             if broker_trade is not None:
                 from broker_trade_import import bind_receipt as bind_trade_receipt
-                from platform_broker_trades import require_current as require_trade_current
                 bind_trade_receipt(con, broker_trade["plan"], facts, principal=principal, request_id=request_id)
-                require_trade_current(broker_trade)
+                trade_adapter.require_current(broker_trade)
             if not isinstance(new_record_guard(con), dict):
                 raise core.APIError("BACKUP_NOT_READY", "마지막 백업 확인 근거가 필요합니다.", 503)
     except (ValueError, TypeError, OverflowError) as exc:

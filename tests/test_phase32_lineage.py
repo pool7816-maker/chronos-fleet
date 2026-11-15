@@ -204,8 +204,14 @@ def test_portfolio_fetch_scope_excludes_satellites_from_core_missing_contract():
     assert result.missing_keys == set()
 
 
-def test_gap_backfill_passes_observation_lineage(monkeypatch):
+def test_gap_backfill_passes_observation_lineage(temp_db, monkeypatch):
     captured = {}
+    save_indicators = database.save_indicators
+
+    def save_with_lineage(*args, **kwargs):
+        saved = save_indicators(*args, **kwargs)
+        captured.update(date=args[0], lineage=kwargs["lineage"], run_id=kwargs["run_id"])
+        return saved
     monkeypatch.setattr(
         "collectors.fred.fetch_history",
         lambda _series, days: {"2026-07-24": 1.0},
@@ -218,8 +224,7 @@ def test_gap_backfill_passes_observation_lineage(monkeypatch):
     monkeypatch.setattr(
         database,
         "save_indicators",
-        lambda *args, **kwargs: captured.update(
-            date=args[0], lineage=kwargs["lineage"], run_id=kwargs["run_id"]),
+        save_with_lineage,
     )
     monkeypatch.setattr(
         "analyzers.period_analytics.backfill_period_snapshots",

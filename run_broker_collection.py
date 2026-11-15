@@ -327,9 +327,15 @@ def main(argv=None):
         print(json.dumps({'status': 'FAILED', 'reason_code': 'BROKER_COLLECTION_NOT_COMMITTED'}))
         return 1
     print(json.dumps(result, sort_keys=True))
+    return completion_exit_code(result)
+
+
+def completion_exit_code(result):
+    """Keep committed progress, but let existing bounded retries finish long gaps."""
     return 0 if (result['status'] in ('COMPLETE', 'PLAN_ONLY', 'NO_READY_WINDOWS')
                  and result.get('rollforward', {}).get('status') != 'FAILED'
                  and not result.get('intraday_failed', 0)
+                 and result.get('remaining_history_days', 0)==0
                  and result.get('ledger', {}).get('status') != 'ADMISSION_PENDING') else 1
 
 

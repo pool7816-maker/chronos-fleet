@@ -98,13 +98,17 @@ def load_broker_profile(config_path, config):
     return value
 
 
-def render(event):
+def render(event,*,sent_at=None):
     broker = isinstance(event, dict) and event.get('code') in BROKER_LABELS
     validate_event(event, broker=broker)
     labels = BROKER_LABELS if broker else LABELS
     phase = '장애·확인 필요' if event['event'] == 'OPEN' else '복구'
     stamp = instant(event['observed_at']).astimezone(timezone(timedelta(hours=9))).strftime('%Y-%m-%d %H:%M:%S KST')
-    return f"크로노스 {phase}\n{labels[event['code']]}\n{stamp}\n사건 {event['event_id']}"
+    delayed=''
+    if sent_at is not None and (instant(sent_at)-instant(event['observed_at'])).total_seconds()>600:
+        delivered=instant(sent_at).astimezone(timezone(timedelta(hours=9))).strftime('%Y-%m-%d %H:%M:%S KST')
+        delayed=f'\n지연 전달 · 전송 {delivered}'
+    return f"크로노스 {phase}\n{labels[event['code']]}\n발생 {stamp}{delayed}\n사건 {event['event_id']}"
 
 
 def validate_event(event, *, broker=False):
@@ -135,7 +139,7 @@ def request(host, path, body=None):
 
 
 def telegram(config, event, *, transport=request):
-    body = json.dumps({'chat_id': config['telegram_chat_id'], 'text': render(event),
+    body = json.dumps({'chat_id': config['telegram_chat_id'], 'text': render(event,sent_at=now_utc().isoformat()),
                        'protect_content': True, 'link_preview_options': {'is_disabled': True},
                        'allow_paid_broadcast': False}, ensure_ascii=False).encode()
     try:

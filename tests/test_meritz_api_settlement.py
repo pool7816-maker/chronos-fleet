@@ -53,6 +53,22 @@ def test_api_cash_debit_is_settlement_and_reporting_amount_is_not_invented_usd()
         source.verify(altered, today=kst_today().isoformat())
 
 
+@pytest.mark.parametrize('action',['BUY','SELL'])
+def test_reported_costs_use_the_exact_usd_balance_change_not_mixed_currency_fields(action):
+    value=history();orders=value['resources']['orders']['rows'];rows=value['resources']['transactions']['rows']
+    rows[-1].update(ovsc_deal_fee='650',frcr_tfam_nwrm='79.5' if action=='BUY' else '119.5')
+    if action=='SELL':
+        orders[0]['seln_byov_clcd']='1';rows[-1].update(smcd='255040',io_cls_code='1')
+    for name in ('orders','transactions'):
+        resource=value['resources'][name]
+        resource['raw_pages'][0]['data']['data']=deepcopy(resource['rows'])
+        raw=json.dumps(resource['raw_pages'][0]['data'],ensure_ascii=False)
+        resource['raw_pages'][0].update(raw_body_utf8=raw,source_sha256=hashlib.sha256(raw.encode()).hexdigest())
+    verified=source.verify(build(value),today=kst_today().isoformat())
+    assert verified['fees_usd']=='0.5' and verified['net_cash_usd']==('20.5' if action=='BUY' else '19.5')
+    assert verified['amount_krw'] is None
+
+
 @pytest.mark.parametrize("mutation", ["estimated_only", "raw_changed", "partial", "unknown_previous_currency", "non_usd_rp", "ambiguous_cash"])
 def test_estimates_incomplete_raw_changed_or_ambiguous_sources_do_not_certify_settlement(mutation):
     value = history()

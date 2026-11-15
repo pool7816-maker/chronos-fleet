@@ -375,58 +375,31 @@ def _export_csv(today: str) -> int:
             con.close()
 
 
-def _detect_missing_business_days(max_lookback: int = 14) -> list[str]:
+def _detect_missing_business_days(max_lookback: int = 14, *, reference=None) -> list[str]:
     """
-    market_indicators 테이블의 마지막 데이터 일자 ~ 어제까지 누락된 영업일 감지.
-    PC 비가동 갭 자동 백필용.
-
-    Args:
-        max_lookback : 최대 검사 일수 (영업일 14일 = 약 3주)
-
-    Returns:
-        누락 영업일 ['YYYY-MM-DD', ...] (오래된 → 최신)
+    최근 366일의 실제 빈 거래일을 오래된 순으로 최대 max_lookback개 선택한다.
+    오늘 최신 행이 추가돼도 남은 과거 구멍을 다음 수집에서 다시 찾는다.
+    VIX 날짜 행의 수치 존재를 점검하며 전체 지표·당시 계좌 상태 복원을 인증하지 않는다.
     """
     from database import get_connection as _gc
-    from datetime import datetime as _dt, date as _d, timedelta as _td
+    from collection_gap_plan import missing_sessions
 
     con = _gc()
     try:
-        # market_indicators 가장 최근 영업일 (FRED 시리즈 기준 — VIX는 매일)
-        row = con.execute(
-            "SELECT MAX(date) FROM market_indicators "
-            "WHERE keyword='VIX' AND value IS NOT NULL"
-        ).fetchone()
-        last_str = row[0] if row and row[0] else None
-    except Exception:
-        last_str = None
+        row=con.execute("SELECT MIN(date) FROM market_indicators WHERE keyword='VIX' AND value IS NOT NULL").fetchone()
+        existing=[r[0] for r in con.execute("SELECT date FROM market_indicators WHERE keyword='VIX' AND value IS NOT NULL")]
     finally:
         con.close()
 
-    if not last_str:
-        return []
-
-    try:
-        last = _dt.strptime(last_str, "%Y-%m-%d").date()
-    except Exception:
-        return []
-
-    today = _d.today()
-    missing = []
-    cur = last + _td(days=1)
-    days_checked = 0
-    while cur < today and days_checked < max_lookback:
-        if cur.weekday() < 5:   # 월~금만 영업일
-            missing.append(cur.isoformat())
-        cur += _td(days=1)
-        days_checked += 1
-    return missing
+    return missing_sessions(existing,row[0] if row else None,
+        reference=reference or datetime.now(pytz.timezone(TIMEZONE)),limit=max_lookback)
 
 
 def _backfill_yahoo_for_dates(missing_dates: list[str]) -> dict:
     """
     (v2026.05.01 Phase 9-③) Yahoo 시계열 회고 fetch.
 
-    yfinance.Ticker.history()로 약 30일치 종가를 한 번에 받아
+    가장 오래된 빈 날짜까지 포함하는 기간의 종가를 받아
     missing_dates 에 해당하는 날짜의 가격만 추출.
 
     Args:
@@ -442,8 +415,9 @@ def _backfill_yahoo_for_dates(missing_dates: list[str]) -> dict:
     if not missing_dates:
         return {}
 
-    # 30일이면 14영업일 + 주말 + 공휴일 충분히 커버
-    period = "1mo" if len(missing_dates) <= 14 else "2mo"
+    from collection_gap_plan import history_request
+    from database import kst_today
+    _,period=history_request(missing_dates,today=kst_today())
 
     yahoo_by_date: dict = {}     # {date: {kw: price}}
     print(f"  [Yahoo 회고] {len(MARKET_TICKERS)}종 시장 지표 시계열 로드 중...")
@@ -487,7 +461,9 @@ def _backfill_missing_days(
           f"{missing_dates[0]} ~ {missing_dates[-1]}")
 
     # ── ① FRED 시계열 회고 ──
-    days = max(len(missing_dates) + 5, 15)
+    from collection_gap_plan import history_request
+    from database import kst_today
+    days,_=history_request(missing_dates,today=kst_today())
     fred_by_date: dict = {}      # {date: {kw: val}}
     fred_series = {
         item["keyword"]: item["series"] for item in FRED_INDICATORS}
@@ -508,9 +484,14 @@ def _backfill_missing_days(
     # yahoo_data 형태: {keyword: {"price": value}} 또는 {keyword: value}
     saved = 0
     errors = []
+    con=get_connection()
+    try:
+        existing={(d,k) for d,k in con.execute('SELECT date,keyword FROM market_indicators WHERE date BETWEEN ? AND ? AND value IS NOT NULL',
+            (min(missing_dates),max(missing_dates)))}
+    finally:con.close()
     for d in missing_dates:
-        fred_d = fred_by_date.get(d, {})
-        yh_d_raw = yahoo_by_date.get(d, {})
+        fred_d = {k:v for k,v in fred_by_date.get(d, {}).items() if (d,k) not in existing}
+        yh_d_raw = {k:v for k,v in yahoo_by_date.get(d, {}).items() if (d,k) not in existing}
         yh_d = {kw: {"price": v, "daily": None} for kw, v in yh_d_raw.items()}
         if not fred_d and not yh_d:
             continue
@@ -566,6 +547,13 @@ def _backfill_missing_days(
             errors.append(f"period_snapshot: {_e}")
 
     print(f"  ℹ️ portfolio_etf/regime_log 회고는 미지원 (오늘 시점만 갱신)")
+    con=get_connection()
+    try:
+        covered={r[0] for r in con.execute("SELECT date FROM market_indicators WHERE keyword='VIX' AND value IS NOT NULL AND date BETWEEN ? AND ?",
+            (min(missing_dates),max(missing_dates)))}
+    finally:con.close()
+    pending=[d for d in missing_dates if d not in covered]
+    if pending:errors.append('원천 VIX 미확인 날짜: '+','.join(pending))
     if errors:
         raise RuntimeError(
             f"backfill partial failure(saved={saved}): " + "; ".join(errors))

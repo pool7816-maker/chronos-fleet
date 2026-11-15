@@ -423,6 +423,10 @@ def preview(value):
                 from platform_broker_dividends import preview as broker_preview
                 return broker_preview(con, value)
             from broker_meritz_settlement import COMMANDS as broker_trade_commands
+            from broker_toss_settlement import COMMANDS as toss_trade_commands
+            if value["command"] in toss_trade_commands:
+                from platform_broker_toss_trades import preview as toss_trade_preview
+                return toss_trade_preview(con,value)
             if value["command"] in broker_trade_commands:
                 from platform_broker_trades import preview as broker_trade_preview
                 return broker_trade_preview(con, value)

@@ -1,6 +1,7 @@
 """Opt-in broker recovery backup worker, isolated from DB backup and admission."""
 from dataclasses import dataclass
 from datetime import datetime, timezone
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -25,6 +26,8 @@ CONFIG_CONTRACT = "chronos.broker_backup_worker.v1"
 STATE_CONTRACT = "chronos.broker_backup_state.v1"
 ACK_CONTRACT = "chronos.encrypted_broker_recovery.v1.delivery"
 STATE_NAME = "backup-state.json"
+RUN_NAME = 'last-run.json'
+RUN_CONTRACT = 'chronos.broker_backup_run.v1'
 _CONFIG_FIELDS = {"contract", "seed_sha256", "rollforward_config_sha256", "tool_file", "tool_sha256",
                   "recipient_file", "recipient_sha256", "delivery_profile", "delivery_profile_sha256"}
 _REF_FIELDS = {"run", "inventory_sha256", "manifest_sha256", "envelope_sha256"}
@@ -250,6 +253,19 @@ def _run_locked(config, uploader):
     return {"status": "VERIFIED", "network_executed": network, "encrypted_at": envelope["created_at"]}
 
 
+def _record_run(config,started,status):
+    target=config.root/RUN_NAME
+    if target.exists():verify_path(target,directory=False)
+    state_path=config.root/STATE_NAME
+    state_pin=hashlib.sha256(read_private(state_path,limit=32768)).hexdigest() if state_path.exists() else None
+    value={'contract':RUN_CONTRACT,'config_sha256':config.pin,'started_at':started,
+        'finished_at':None if status=='RUNNING' else datetime.now(timezone.utc).isoformat(),
+        'status':status,'state_sha256':state_pin}
+    staged=config.root/('.run-'+uuid.uuid4().hex+'.tmp')
+    _new(staged,_encoded(value))
+    os.replace(staged,target)
+
+
 def run(config, *, uploader=None):
     """Run one bounded snapshot or retry the exact previously staged ciphertext."""
     lock = config.root/"backup.lock"
@@ -261,7 +277,15 @@ def run(config, *, uploader=None):
         verify_path(lock, directory=False)
     with _file_lock(lock, wait=False):
         verify_path(lock, directory=False)
-        return _run_locked(config, uploader or delivery.deliver)
+        started=datetime.now(timezone.utc).isoformat()
+        try:
+            _record_run(config,started,'RUNNING')
+            result=_run_locked(config, uploader or delivery.deliver)
+        except Exception:
+            _record_run(config,started,'FAILED')
+            raise
+        _record_run(config,started,result['status'])
+        return result
 
 
 def main(argv=None):

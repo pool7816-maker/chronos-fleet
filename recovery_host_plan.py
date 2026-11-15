@@ -57,10 +57,11 @@ def build(manifest_path, expected_manifest_sha256, source_profile, target, *, re
     with readonly(database) as con:
         from broker_dividend_import_schema import VERSION as broker_schema_version
         from broker_trade_import_schema import VERSION as trade_schema_version
+        from broker_toss_trade_schema import VERSION as toss_trade_schema_version
         from schema_migrations import inspect_schema
         schema=inspect_schema(con)
         version=schema.current_version
-        if not schema.compatible or version not in {14, broker_schema_version, trade_schema_version}:
+        if not schema.compatible or version not in {14, broker_schema_version, trade_schema_version,toss_trade_schema_version}:
             raise ValueError("Verified v14 or supported broker schema backup required")
         migrations=[list(row) for row in con.execute("SELECT version,name,checksum FROM schema_migrations ORDER BY version")]
         applied = {row[0] for row in migrations}

@@ -36,7 +36,7 @@ def selected_migrations(status, only=None):
     """Select one independent broker extension on a verified financial schema."""
     if only is None:
         return MIGRATIONS
-    if only not in (15, 16) or not status.compatible or any(version <= 14 for version in status.pending_versions):
+    if only not in (15, 16, 17) or not status.compatible or any(version <= 14 for version in status.pending_versions):
         raise SchemaMigrationError("Single broker migration requires verified complete v14 financial schema")
     return tuple(migration for migration in MIGRATIONS
                  if migration.version not in status.pending_versions or migration.version == only)
@@ -48,7 +48,7 @@ def main() -> int:
     mode.add_argument("--status", action="store_true", help="현재 버전 확인(읽기 전용)")
     mode.add_argument("--plan", action="store_true", help="적용 계획 확인(읽기 전용)")
     mode.add_argument("--apply", action="store_true", help="백업 후 migration 적용")
-    parser.add_argument("--only", type=int, help="검증된 v14 이상에서 독립 선택 이관 15 또는 16만 계획·적용")
+    parser.add_argument("--only", type=int, help="검증된 v14 이상에서 독립 선택 이관 15, 16 또는 17만 계획·적용")
     args = parser.parse_args()
     if args.status and args.only is not None:
         parser.error("--only is used with --plan or --apply")

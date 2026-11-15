@@ -2,7 +2,7 @@
   "contract": "chronos.input_porting_design.v1",
   "runtime_routes_added": true,
   "operating_schema_changed": false,
-  "as_of": "2026-11-11",
+  "as_of": "2026-11-12",
   "commands": [
     {
       "code": "TRADE",
@@ -517,6 +517,57 @@
       "code": "BROKER_MERITZ_TRADE_VOID",
       "label": "메리츠 API 결제 매매 취소",
       "state": "IMPLEMENTED_V16",
+      "services": [
+        "broker_trade_import:apply",
+        "broker_trade_import:bind_receipt"
+      ],
+      "target": "NEW",
+      "required_body": [
+        "review_id",
+        "reason",
+        "expected_review_sha256"
+      ],
+      "surface": "APP",
+      "derivative": "PORTFOLIO"
+    },
+    {
+      "code": "BROKER_TOSS_TRADE_IMPORT",
+      "label": "토스 API 결제 매매 기장",
+      "state": "IMPLEMENTED_V17",
+      "services": [
+        "broker_trade_import:apply",
+        "broker_trade_import:bind_receipt"
+      ],
+      "target": "NEW",
+      "required_body": [
+        "review_id",
+        "reason",
+        "expected_review_sha256"
+      ],
+      "surface": "APP",
+      "derivative": "PORTFOLIO"
+    },
+    {
+      "code": "BROKER_TOSS_TRADE_REVISE",
+      "label": "토스 API 결제 매매 정정",
+      "state": "IMPLEMENTED_V17",
+      "services": [
+        "broker_trade_import:apply",
+        "broker_trade_import:bind_receipt"
+      ],
+      "target": "NEW",
+      "required_body": [
+        "review_id",
+        "reason",
+        "expected_review_sha256"
+      ],
+      "surface": "APP",
+      "derivative": "PORTFOLIO"
+    },
+    {
+      "code": "BROKER_TOSS_TRADE_VOID",
+      "label": "토스 API 결제 매매 취소",
+      "state": "IMPLEMENTED_V17",
       "services": [
         "broker_trade_import:apply",
         "broker_trade_import:bind_receipt"

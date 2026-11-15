@@ -174,6 +174,13 @@ def build_positions(trades: list[dict], as_of_date: str | None = None,
         if not _finite_pos(price):
             _err(tk, "invalid_price", t, price=t.get("price")); continue
 
+        if 'fees_usd' in t:
+            from broker_native_costs import economic_price
+            try:
+                price = economic_price(t)
+            except ValueError:
+                _err(tk, "invalid_execution_cost", t); continue
+
         # 단위당 원화 원가(양도세) — amount_krw 가 있을 때만. 없으면 KRW 추적 불가.
         price_krw = (float(amt_krw) / qty) if (amt_krw not in (None, "") and qty > _EPS) else None
 

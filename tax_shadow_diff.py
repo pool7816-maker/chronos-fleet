@@ -20,10 +20,11 @@ def _load_trades():
         rows = con.execute(
             "SELECT rowid, date, action, ticker, quantity, price, amount_krw "
             "FROM trades ORDER BY date ASC, rowid ASC").fetchall()
+        from broker_native_costs import enrich
+        return enrich(con, [{"id": r[0], "date": r[1], "action": r[2], "ticker": r[3],
+                             "quantity": r[4], "price": r[5], "amount_krw": r[6]} for r in rows])
     finally:
         con.close()
-    return [{"id": r[0], "date": r[1], "action": r[2], "ticker": r[3],
-             "quantity": r[4], "price": r[5], "amount_krw": r[6]} for r in rows]
 
 
 def shadow_diff() -> dict:

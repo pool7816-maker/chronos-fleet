@@ -47,6 +47,8 @@ def _get_trades_aggregated(con, as_of_date: str | None = None) -> tuple[list[tup
         "SELECT rowid, date, action, ticker, quantity, price FROM trades").fetchall()
     trades = [{"id": r[0], "date": r[1], "action": r[2], "ticker": r[3],
                "quantity": r[4], "price": r[5]} for r in rows]
+    from broker_native_costs import enrich
+    trades = enrich(con, trades)
     res = build_positions(trades, as_of_date=as_of_date, checkpoints=load_checkpoints(con))
     held = [(tk, p.quantity, p.avg_cost_usd)
             for tk, p in res.positions.items() if p.quantity > 1e-9]

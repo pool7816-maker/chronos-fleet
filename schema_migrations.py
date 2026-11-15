@@ -37,6 +37,10 @@ from broker_trade_import_schema import (
     NAME as _BROKER_TRADE_NAME, VERSION as _BROKER_TRADE_VERSION, SQL as _BROKER_TRADE_SQL,
     apply as _apply_broker_trade, validate as _validate_broker_trade,
 )
+from broker_toss_trade_schema import (
+    NAME as _TOSS_TRADE_NAME, VERSION as _TOSS_TRADE_VERSION, SQL as _TOSS_TRADE_SQL,
+    apply as _apply_toss_trade, validate as _validate_toss_trade,
+)
 
 APP_SCHEMA_VERSION = "v2026.08.24-Phase68"
 
@@ -716,6 +720,8 @@ MIGRATIONS = (
               apply=_apply_broker_dividend, validate=_validate_broker_dividend, required_for_runtime=False),
     Migration(version=_BROKER_TRADE_VERSION, name=_BROKER_TRADE_NAME, signature=_BROKER_TRADE_SQL,
               apply=_apply_broker_trade, validate=_validate_broker_trade, required_for_runtime=False),
+    Migration(version=_TOSS_TRADE_VERSION, name=_TOSS_TRADE_NAME, signature=_TOSS_TRADE_SQL,
+              apply=_apply_toss_trade, validate=_validate_toss_trade, required_for_runtime=False),
 )
 EXPECTED_SCHEMA_VERSION = MIGRATIONS[-1].version
 

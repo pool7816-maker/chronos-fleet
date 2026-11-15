@@ -230,7 +230,7 @@ def test_optional_v11_preserves_v10_checksums_and_rollback(temp_db,tmp_path,monk
     apply_migrations(backup=False,migrations=MIGRATIONS[:10])
     con=sqlite3.connect(path);con.execute('BEGIN')
     status=inspect_schema(con)
-    assert status.compatible and status.current_version==10 and status.pending_versions==(11,12,13,14,15,16)
+    assert status.compatible and status.current_version==10 and status.pending_versions==(11,12,13,14,15,16,17)
     old=con.execute('SELECT * FROM schema_migrations ORDER BY version').fetchall()
     assert not schema.installed(con)
     con.rollback();con.close();before=path.read_bytes()

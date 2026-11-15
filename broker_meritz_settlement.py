@@ -247,9 +247,14 @@ The caller binds these raw pages to the authenticated protected source store.
     void = cash.get("cncl_yn") == "Y"
     net = (before - after) * (1 if action == "BUY" else -1) * (-1 if void else 1)
     expected_io = "2" if (action == "BUY") != void else "1"
-    _require(net == gross and cash.get("io_cls_code") == expected_io, "API_CASH_DEBIT")
-    _require(all(number(cash.get(key), zero=True) == 0 for key in
-                 ("deal_fee", "fee", "ovsc_deal_fee", "intx", "rstx", "srtx", "trtx")), "API_FEES")
+    costs = net-gross if action == 'BUY' else gross-net
+    reported = [number(cash.get(key), zero=True) for key in
+                ("deal_fee", "fee", "ovsc_deal_fee", "intx", "rstx", "srtx", "trtx")]
+    _require(net > 0 and costs >= 0 and cash.get("io_cls_code") == expected_io, "API_CASH_DEBIT")
+    # These fee fields do not all declare the same currency. Use the exact
+    # adjacent USD balance movement to measure the execution cost; never sum
+    # KRW/foreign fee fields as USD. A mismatch without reported costs is held.
+    _require((costs == 0 and not any(reported)) or (costs > 0 and any(reported)), "API_FEES")
     fills = [row for row in resources["details"] if row["oder_date"] == order["oder_date"]
              and row["oder_no"] == order["oder_no"] and number(row["cntg_dqty"], zero=True) > 0]
     if not fills and number(order.get("cntg_no"), zero=True) > 0:
@@ -272,7 +277,7 @@ The caller binds these raw pages to the authenticated protected source store.
               "root_order_day": day(root["oder_date"], compact=True), "root_order_no": int(number(root["oder_no"])),
               "trade_day": next(iter(fill_days)), "settlement_day": settlement_day,
               "cash_row_sha256": digest(cash), "cash_before_usd": text(before),
-              "net_cash_usd": text(net), "fees_usd": "0", "rp_basis": RP_BASIS, "rp_row_sha256s": rp_pins}
+              "net_cash_usd": text(net), "fees_usd": text(costs), "rp_basis": RP_BASIS, "rp_row_sha256s": rp_pins}
     return {"contract": CONTRACT, "account_uuid": identifier(account_uuid),
             "account_scope_sha256": pin(account_scope_sha256), "ticker": symbols[order["iscd"]],
             "source_symbol": order["iscd"], "order": order, "fills": fills, "transactions": selected_day,

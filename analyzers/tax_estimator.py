@@ -189,7 +189,8 @@ def build_tax_estimate(year: int, trades: list[dict],
         if act == "BUY":
             cost_per, quality = _lot_cost(t, group_cash_krw)
             try:
-                cost_per_usd = float(t.get("price")) if t.get("price") not in (None, "") else None
+                from broker_native_costs import economic_price
+                cost_per_usd = economic_price(t) if t.get("price") not in (None, "") else None
             except (TypeError, ValueError):
                 cost_per_usd = None
             queues.setdefault(tk, []).append(
@@ -202,7 +203,8 @@ def build_tax_estimate(year: int, trades: list[dict],
         proceeds = float(amt) if (amt not in (None, "") and float(amt) > 0) else None
         sell_per = (proceeds / qty) if proceeds else None
         try:
-            sell_per_usd = float(t.get("price")) if t.get("price") not in (None, "") else None
+            from broker_native_costs import economic_price
+            sell_per_usd = economic_price(t) if t.get("price") not in (None, "") else None
         except (TypeError, ValueError):
             sell_per_usd = None
         if ty == year:
@@ -210,6 +212,16 @@ def build_tax_estimate(year: int, trades: list[dict],
             total_proceeds_year += proceeds or 0.0
 
         if proceeds is None:                 # 매도대금 불명 → 미래 무오염
+            usd_cost, usd_qty, remaining_usd = 0.0, 0.0, qty
+            for lot in queues.get(tk, []):
+                take = min(remaining_usd, lot['qty'])
+                if lot.get('cost_per_usd') is not None:
+                    usd_cost += take * float(lot['cost_per_usd']); usd_qty += take
+                remaining_usd -= take
+                if remaining_usd <= _EPS:
+                    break
+            usd_known = (not corrupt.get(tk) and sell_per_usd is not None
+                         and remaining_usd <= _EPS and abs(usd_qty-qty) <= _EPS)
             _consume(tk, qty)
             if ty == year:
                 affected.add(tk)
@@ -218,6 +230,7 @@ def build_tax_estimate(year: int, trades: list[dict],
                 sale_details.append(TaxSaleDetail(
                     trade_id=t.get("id"), date=t.get("date") or "", ticker=tk,
                     quantity=qty, status="UNAVAILABLE", reason="MISSING_SELL_AMOUNT",
+                    realized_usd=qty*sell_per_usd-usd_cost if usd_known else None,
                 ))
             continue
 
@@ -324,12 +337,13 @@ def load_trades_for_tax(con=None) -> list[dict]:
         rows = con.execute(
             "SELECT rowid, date, action, ticker, quantity, price, amount_krw, "
             "       trade_group_id, leg_type FROM trades").fetchall()
+        from broker_native_costs import enrich
+        return enrich(con, [{"id": r[0], "date": r[1], "action": r[2], "ticker": r[3],
+                             "quantity": r[4], "price": r[5], "amount_krw": r[6],
+                             "trade_group_id": r[7], "leg_type": r[8]} for r in rows])
     finally:
         if own:
             con.close()
-    return [{"id": r[0], "date": r[1], "action": r[2], "ticker": r[3],
-             "quantity": r[4], "price": r[5], "amount_krw": r[6],
-             "trade_group_id": r[7], "leg_type": r[8]} for r in rows]
 
 
 def load_tax_estimate(year: int, con=None) -> TaxEstimate:

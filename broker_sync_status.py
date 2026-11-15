@@ -51,13 +51,18 @@ def load():
                                and enrollment["automatic_initial_records"] is True)
     except (OSError, ValueError, RuntimeError, KeyError, TypeError, AttributeError):
         automatic_dividends = False
+    try:
+        import platform_broker_toss_trades as trades
+        automatic_trades=trades.CONFIG.is_file() and trades.read_enrollment()['automatic_initial_records'] is True
+    except (OSError,ValueError,RuntimeError,KeyError,TypeError,AttributeError):
+        automatic_trades=False
     types = []
     for provider in PROVIDERS:
         for kind, label in KIND_LABELS.items():
             if kind == "EXECUTION":
                 continue
             automatic = (provider == "meritz" and kind in {"TRADE", "ORDER"}) or (
-                provider == "toss" and kind == "DIVIDEND" and automatic_dividends)
+                provider == "toss" and ((kind == "DIVIDEND" and automatic_dividends) or (kind=='TRADE' and automatic_trades)))
             mode = "CONDITIONAL_AUTO" if automatic else "OBSERVATION_ONLY"
             types.append({"provider": provider, "provider_label": PROVIDERS[provider], "kind": kind,
                           "label": label, "source_rows": counts[(provider, kind)],

@@ -97,6 +97,10 @@ def create_app(access=None, *, writes_enabled=False, web_directory=None, backup_
         from platform_broker_trades import list_api_reviews
         return response(await run_in_threadpool(list_api_reviews))
 
+    async def toss_trade_reviews(request):
+        from platform_broker_toss_trades import list_reviews
+        return response(await run_in_threadpool(list_reviews))
+
     async def broker_sync_status(request):
         from broker_sync_status import load
         try:
@@ -282,6 +286,7 @@ def create_app(access=None, *, writes_enabled=False, web_directory=None, backup_
         Route("/api/v1/broker-activity",broker_activity,methods=["GET"]),
         Route("/api/v1/broker-refresh",broker_refresh,methods=["GET"]),
         Route("/api/v1/broker-trade-reviews",broker_trade_reviews,methods=["GET"]),
+        Route("/api/v1/broker-toss-trade-reviews",toss_trade_reviews,methods=["GET"]),
         Route("/api/v1/broker-sync-status",broker_sync_status,methods=["GET"]),
         Route("/api/v1/performance",performance,methods=["GET"]),
         Route("/api/v1/receipts/{request_id}",receipt,methods=["GET"]),

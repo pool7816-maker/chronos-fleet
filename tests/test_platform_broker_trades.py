@@ -209,7 +209,7 @@ def test_active_legs_and_source_versions_reject_manual_edit_or_delete(temp_db, r
                 con.execute(sql)
 
 
-def test_stale_review_and_nonzero_fees_fail_closed(temp_db, reviewed):
+def test_stale_review_and_unbalanced_native_costs_fail_closed(temp_db, reviewed):
     value = envelope()
     reviewed["config"] = "f" * 64
     with pytest.raises(core.APIError) as error:
@@ -217,6 +217,6 @@ def test_stale_review_and_nonzero_fees_fail_closed(temp_db, reviewed):
     assert error.value.code == "BROKER_TRADE_STALE_REVIEW"
     verified = verify(reviewed["bundle"])
     verified["fees_usd"] = "1"
-    with temp_db.conn() as con, pytest.raises(ValueError, match="NONZERO_FEES_UNSUPPORTED"):
+    with temp_db.conn() as con, pytest.raises(ValueError, match="NET_AMOUNT_MISMATCH"):
         importer.prepare(con, verified, source_sha256="a" * 64, reason="fixture")
     assert temp_db.count("trades") == 0
