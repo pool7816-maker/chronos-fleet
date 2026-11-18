@@ -121,6 +121,8 @@ REGISTRY = [
      "역할 생존·티커 교체 허용, 승인형·자동 교체 금지"),
     ("영구 코어 교체 관문 (Phase 60)",       "CORE_REPLACEMENT_POLICY",
      "역할 슬롯 보존·후보 증거·그림자·비용·사용자 승인, 자동 교체 금지"),
+    ("단계별 코어 구조 개정 후보",            "CORE_TRANSITION_POLICY",
+     "달력과 독립된 검토 진행률과 최종 밴드. 생산 판단과 주문 권한이 없는 설계안"),
     ("채권-주식 동행성 (Phase 61 연구 그림자)", "BOND_COMOVEMENT_POLICY",
      "90관측 beta·완료분기 3년 평활·듀레이션 스트레스, 주문 권한 없음"),
     ("거래량 확인 (PHASE30-T2)",          "VOLUME_CONFIRM",

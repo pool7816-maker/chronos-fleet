@@ -13,6 +13,7 @@ from broker_current_portfolio import observed_usd_allocation
 from config import ADAPTIVE_GROWTH_POLICY
 from database import load_active_deep_buy_ammo_cycle
 from ui.broker_current_portfolio_panel import display_policy_snapshot, load_current_view
+from ui.core_transition_panel import render_core_transition_panel
 from ui.strategy_calculator_panel import render_strategy_calculator_panel
 from ui.console_components import (
     action_label,
@@ -270,6 +271,7 @@ try:
     console = _load_console()
 except Exception as exc:
     st.error(f"전략·전술 스냅샷을 만들 수 없습니다: {exc}")
+    render_core_transition_panel(st, allocation=allocation, observed_at=broker_view.get("cohort_at"))
     st.stop()
 
 render_authority_strip(console)
@@ -399,6 +401,13 @@ normal_title = "정상 범위·목표 밴드" if allocation is not None else "�
 with st.expander(f"{normal_title} · {len(normal_bands)}개", expanded=False):
     for row in normal_bands:
         render_band_card(row)
+
+render_core_transition_panel(
+    st,
+    allocation=allocation,
+    observed_at=broker_view.get("cohort_at"),
+    policy_snapshot=console["policy_snapshot"] if console["authority"].get("adaptive_production") else None,
+)
 
 st.divider()
 st.subheader("시장 상태 판정과 상태별 운용")

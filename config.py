@@ -274,7 +274,7 @@ ADAPTIVE_GROWTH_POLICY = {
     "orders_enabled": False,
     # docs/INVESTMENT_METHODOLOGY_ADAPTIVE_GROWTH_V2.md의 UTF-8/LF 정규화 SHA-256.
     # 문서 확정 뒤 테스트가 실제 해시와 대조한다.
-    "source_sha256": "0C144E077DECCC0F0D3A996F329328B97B6FC4A585E6B6D69C6F39E3B079EF33",
+    "source_sha256": "C17E4B01739844B1D4BF45732C7AE3DAE19F6151CFBB2CA058A399758E0237E0",
     "permanent_core": {
         "RSSB": {"target": 0.10, "soft_min": 0.08, "soft_max": 0.12,
                  "hard_floor": 0.07, "hard_cap": 0.14},
@@ -412,6 +412,34 @@ ADAPTIVE_GROWTH_POLICY = {
         "no_lookahead": True,
         "no_major_conflicts": True,
         "commander_approval": True,
+    },
+}
+
+# 역할 구조 자체를 바꾸는 별도 설계안이다. 단계는 전체 변경분의 진행률이며 달력과 무관하다.
+# reviewed_stages는 버전 관리로 검토한 단계의 이력이다. 화면의 가정 선택은 이를 갱신하지 않는다.
+CORE_TRANSITION_POLICY = {
+    "candidate_version": "adaptive_growth_core_b1_v1",
+    "base_policy_version": "adaptive_growth_v2",
+    "base_policy_revision": "satellite_bucket_v2.1",
+    "authority": "PLANNING_ONLY",
+    "orders_enabled": False,
+    "stage_percentages": (0, 25, 50, 75, 100),
+    "max_step_pct": 25,
+    "reviewed_stages": (0,),
+    "tech_solo_harvest_ticker": "SCHD",
+    "bond_research_targets": {
+        "DEFENSE_AVAILABLE": {"RSSB": 0.11, "EDV": 0.09, "KMLM": 0.06},
+        "BASE_MIXED": {"RSSB": 0.10, "EDV": 0.07, "KMLM": 0.09},
+        "DURATION_STRESS": {"RSSB": 0.09, "EDV": 0.055, "KMLM": 0.115},
+        "DEFENSE_IMPAIRED": {"RSSB": 0.08, "EDV": 0.05, "KMLM": 0.13},
+    },
+    "target_core": {
+        **{ticker: ADAPTIVE_GROWTH_POLICY["permanent_core"][ticker].copy()
+           for ticker in ("RSSB", "EDV", "AVUV", "RSSY")},
+        "KMLM": {"target": 0.09, "soft_min": 0.07, "soft_max": 0.11,
+                 "hard_floor": 0.06, "hard_cap": 0.13},
+        "SCHD": {"target": 0.10, "soft_min": 0.08, "soft_max": 0.12,
+                 "hard_floor": 0.07, "hard_cap": 0.14},
     },
 }
 

@@ -655,7 +655,7 @@
 | mode | adaptive_transition_live |
 | migration_phase | M1_POLICY_TRANSITION_LIVE |
 | orders_enabled | False |
-| source_sha256 | 0C144E077DECCC0F0D3A996F329328B97B6FC4A585E6B6D69C6F39E3B079EF33 |
+| source_sha256 | C17E4B01739844B1D4BF45732C7AE3DAE19F6151CFBB2CA058A399758E0237E0 |
 | permanent_core.RSSB.target | 0.1 |
 | permanent_core.RSSB.soft_min | 0.08 |
 | permanent_core.RSSB.soft_max | 0.12 |
@@ -941,6 +941,63 @@
 | shadow_and_migration.user_approval_required | True |
 | shadow_and_migration.emergency_role_vacancy_may_hold_cash | True |
 | shadow_and_migration.post_migration_review_days | 63 |
+
+## 단계별 코어 구조 개정 후보 — `CORE_TRANSITION_POLICY`
+*달력과 독립된 검토 진행률과 최종 밴드. 생산 판단과 주문 권한이 없는 설계안*
+
+| 키 | 값 |
+|---|---|
+| candidate_version | adaptive_growth_core_b1_v1 |
+| base_policy_version | adaptive_growth_v2 |
+| base_policy_revision | satellite_bucket_v2.1 |
+| authority | PLANNING_ONLY |
+| orders_enabled | False |
+| stage_percentages | `(0, 25, 50, 75, 100)` |
+| max_step_pct | 25 |
+| reviewed_stages | `(0,)` |
+| tech_solo_harvest_ticker | SCHD |
+| bond_research_targets.DEFENSE_AVAILABLE.RSSB | 0.11 |
+| bond_research_targets.DEFENSE_AVAILABLE.EDV | 0.09 |
+| bond_research_targets.DEFENSE_AVAILABLE.KMLM | 0.06 |
+| bond_research_targets.BASE_MIXED.RSSB | 0.1 |
+| bond_research_targets.BASE_MIXED.EDV | 0.07 |
+| bond_research_targets.BASE_MIXED.KMLM | 0.09 |
+| bond_research_targets.DURATION_STRESS.RSSB | 0.09 |
+| bond_research_targets.DURATION_STRESS.EDV | 0.055 |
+| bond_research_targets.DURATION_STRESS.KMLM | 0.115 |
+| bond_research_targets.DEFENSE_IMPAIRED.RSSB | 0.08 |
+| bond_research_targets.DEFENSE_IMPAIRED.EDV | 0.05 |
+| bond_research_targets.DEFENSE_IMPAIRED.KMLM | 0.13 |
+| target_core.RSSB.target | 0.1 |
+| target_core.RSSB.soft_min | 0.08 |
+| target_core.RSSB.soft_max | 0.12 |
+| target_core.RSSB.hard_floor | 0.07 |
+| target_core.RSSB.hard_cap | 0.14 |
+| target_core.EDV.target | 0.07 |
+| target_core.EDV.soft_min | 0.055 |
+| target_core.EDV.soft_max | 0.085 |
+| target_core.EDV.hard_floor | 0.05 |
+| target_core.EDV.hard_cap | 0.1 |
+| target_core.AVUV.target | 0.08 |
+| target_core.AVUV.soft_min | 0.06 |
+| target_core.AVUV.soft_max | 0.1 |
+| target_core.AVUV.hard_floor | 0.05 |
+| target_core.AVUV.hard_cap | 0.12 |
+| target_core.RSSY.target | 0.06 |
+| target_core.RSSY.soft_min | 0.045 |
+| target_core.RSSY.soft_max | 0.075 |
+| target_core.RSSY.hard_floor | 0.04 |
+| target_core.RSSY.hard_cap | 0.09 |
+| target_core.KMLM.target | 0.09 |
+| target_core.KMLM.soft_min | 0.07 |
+| target_core.KMLM.soft_max | 0.11 |
+| target_core.KMLM.hard_floor | 0.06 |
+| target_core.KMLM.hard_cap | 0.13 |
+| target_core.SCHD.target | 0.1 |
+| target_core.SCHD.soft_min | 0.08 |
+| target_core.SCHD.soft_max | 0.12 |
+| target_core.SCHD.hard_floor | 0.07 |
+| target_core.SCHD.hard_cap | 0.14 |
 
 ## 채권-주식 동행성 (Phase 61 연구 그림자) — `BOND_COMOVEMENT_POLICY`
 *90관측 beta·완료분기 3년 평활·듀레이션 스트레스, 주문 권한 없음*
