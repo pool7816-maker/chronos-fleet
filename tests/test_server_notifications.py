@@ -38,6 +38,97 @@ def state(root):
     return monitor._read(root/'logs/server_notifications/state.json', notify.MAX_BYTES)
 
 
+def risk_observation(now, *, immediate=(), watching=()):
+    alerts = [{'ticker': ticker, 'current_pct': current, 'limit_pct': limit}
+              for ticker, current, limit in immediate]
+    return {'observed_at': now.isoformat(), 'alerts': alerts,
+            'breached_tickers': [alert['ticker'] for alert in alerts] + list(watching)}
+
+
+def test_portfolio_risk_alerts_once_per_continuous_breach(config, tmp_path):
+    calls = []
+
+    def sender(_, alert):
+        calls.append(alert)
+        assert 'QLD 26.30%' in notify.render(alert) or 'RSSY 12.00%' in notify.render(alert)
+        return accepted()
+
+    def run(seconds, immediate=(), watching=()):
+        return notify.run_portfolio_risk(
+            config, root=tmp_path, now=NOW + timedelta(seconds=seconds), sender=sender,
+            reader=lambda *, now: risk_observation(now, immediate=immediate, watching=watching),
+        )
+
+    qld, rssy = ('QLD', 26.3, 15), ('RSSY', 12, 9)
+    assert run(0, [qld, rssy])['counts']['ACCEPTED'] == 1
+    assert run(65, [qld, rssy])['counts']['ACCEPTED'] == 2
+    run(130, [rssy], ['QLD'])
+    run(195, [qld, rssy])
+    assert [alert['ticker'] for alert in calls] == ['QLD', 'RSSY']
+    run(260, [rssy])  # Verified QLD recovery resets its episode only.
+    assert run(325, [qld, rssy])['active_count'] == 2
+    assert [alert['ticker'] for alert in calls] == ['QLD', 'RSSY', 'QLD']
+    assert calls[0]['event_id'] != calls[2]['event_id']
+
+
+def test_portfolio_risk_pending_warning_requires_fresh_qualifying_observation(config, tmp_path):
+    def unavailable(*_):
+        pytest.fail('stale risk alert sent')
+
+    qld = [('QLD', 26.3, 15)]
+    notify.run_portfolio_risk(
+        config, root=tmp_path, now=NOW,
+        reader=lambda *, now: risk_observation(now, immediate=qld),
+        sender=lambda *_: {'status': 'RETRY', 'message_id': None, 'retry_seconds': 60},
+    )
+    assert notify.run_portfolio_risk(
+        config, root=tmp_path, now=NOW + timedelta(seconds=65), sender=unavailable,
+        reader=lambda **_: None,
+    )['state'] == 'OBSERVATION_UNAVAILABLE'
+    result = notify.run_portfolio_risk(
+        config, root=tmp_path, now=NOW + timedelta(seconds=130), sender=unavailable,
+        reader=lambda *, now: risk_observation(now, watching=['QLD']),
+    )
+    assert result['counts']['RETRY'] == result['active_count'] == 1
+    result = notify.run_portfolio_risk(
+        config, root=tmp_path, now=NOW + timedelta(seconds=195), sender=unavailable,
+        reader=risk_observation,
+    )
+    assert result['counts']['SUPERSEDED'] == 1 and result['active_count'] == 0
+
+
+def test_portfolio_risk_unknown_delivery_does_not_resend(config, tmp_path):
+    def reader(*, now):
+        return risk_observation(now, immediate=[('QLD', 26.3, 15)])
+
+    first = notify.run_portfolio_risk(config, root=tmp_path, now=NOW, reader=reader, sender=lambda *_: {})
+    second = notify.run_portfolio_risk(
+        config, root=tmp_path, now=NOW + timedelta(seconds=65), reader=reader,
+        sender=lambda *_: pytest.fail('ambiguous risk alert resent'),
+    )
+    assert first['counts']['UNKNOWN'] == second['counts']['UNKNOWN'] == 1
+
+
+def test_scheduled_worker_requires_protected_portfolio_opt_in(config, tmp_path, monkeypatch, capsys):
+    credential = tmp_path / 'private-config.json'
+    profile = tmp_path / notify.RISK_PROFILE_NAME
+    calls = []
+    monkeypatch.setattr('setup_drive_credentials.private_directory', lambda path: None)
+    monkeypatch.setattr(notify, 'load_config', lambda path: config)
+    monkeypatch.setattr(notify, 'run', lambda *args, **kwargs: {'state': 'OBSERVED'})
+    monkeypatch.setattr(notify, 'run_portfolio_risk',
+                        lambda *args, **kwargs: calls.append(1) or {'state': 'OBSERVED'})
+    command = ['--apply', '--enable-network', '--config', str(credential)]
+    assert notify.main(command) == 0 and calls == []
+    profile.write_text(json.dumps({
+        'schema_version': 1, 'enabled': True, 'base_config_sha256': notify.digest(config),
+    }), encoding='utf-8')
+    assert notify.main(command) == 0 and calls == [1]
+    assert 'portfolio_risk_delivery' in capsys.readouterr().out
+    with pytest.raises(ValueError, match='reviewed recipient'):
+        notify.load_risk_profile(credential, {**config, 'telegram_chat_id': 9876})
+
+
 def test_send_once_across_restart_and_only_fixed_message(config, tmp_path):
     e = event()
     observed(tmp_path, [e])

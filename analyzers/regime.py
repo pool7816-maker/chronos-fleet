@@ -33,6 +33,7 @@ from database import (
     kst_today,
 )
 from config import (
+    ADAPTIVE_GROWTH_POLICY,
     MDD_LEVELS,                # ← DB_PATH 제거
     PORTFOLIO_TICKERS,
     BUFFER_INDICATORS,
@@ -815,6 +816,70 @@ def _judge_qld_cutloss(holdings: dict, cutloss_mode: str = "peacetime") -> dict:
             "label":        f"✅ QQQ 60일선 위 ({mode_label}) — "
                             f"QLD {qld_pct:.1f}% Let Run",
         }
+
+
+def _sma_breakdown(status: str | None) -> bool | None:
+    if status and "붕괴" in status:
+        return True
+    if status and "추세 유지" in status:
+        return False
+    return None
+
+
+def _judge_adaptive_qld_cutloss(data_quality: dict, *, today: str) -> dict:
+    """현재 생산 추세 제한은 QLD 보유량과 독립적으로 판정한다."""
+    from database import load_latest_strategy_policy_snapshot
+
+    caps = ADAPTIVE_GROWTH_POLICY["tactical_overrides"]["cutloss_qld_caps"]
+    thresholds = {"tier1_target": caps["cutloss_1"] * 100,
+                  "tier2_target": caps["cutloss_2"] * 100}
+    freshness = (data_quality.get("price_freshness") or {}).get("QQQ_PRICE") or {}
+    age = finite_or_none(freshness.get("age_sessions"))
+    observed = freshness.get("observation_date")
+    completed = freshness.get("latest_completed_session_date")
+    row = None
+    if observed and observed == completed and age == 0:
+        try:
+            with db_session(write=False) as con:
+                row = con.execute("""
+                    SELECT price_asof, price, sma60_st, sma120_st
+                    FROM portfolio_etf
+                    WHERE ticker='QQQ' AND date<=?
+                    ORDER BY date DESC LIMIT 1
+                """, (today,)).fetchone()
+        except sqlite3.Error:
+            pass
+    if row and row[0] == observed and (finite_or_none(row[1]) or 0) > 0:
+        broken60, broken120 = _sma_breakdown(row[2]), _sma_breakdown(row[3])
+        if broken120 is True:
+            status = "cutloss_2"
+            label = f"QQQ 120일선 훼손 · QLD 상한 {thresholds['tier2_target']:g}%"
+        elif broken120 is False and broken60 is not None:
+            status = "cutloss_1" if broken60 else "ok"
+            label = (f"QQQ 60일선 훼손 · QLD 상한 {thresholds['tier1_target']:g}%"
+                     if broken60 else "QQQ 60·120일선 유지 · 추세 컷로스 해제")
+        else:
+            status = None
+        if status:
+            return {**thresholds, "status": status, "evidence_status": "CONFIRMED",
+                    "price_asof": observed, "label": label}
+
+    # 미확인 입력으로 상한을 완화하지 않는다. 기존 저장 정책에서 확인된 단계만
+    # 유지하며 새 위험 축소나 회복을 추정하지 않는다.
+    try:
+        prior = load_latest_strategy_policy_snapshot() or {}
+    except sqlite3.Error:
+        prior = {}
+    prior_cap = ((prior.get("qld_effective_cap") or {}).get("candidates") or {}).get("cutloss")
+    status = next((stage for stage, cap in caps.items() if cap == prior_cap), "unknown")
+    retained = status in caps
+    prior_signal = prior.get("adaptive_cutloss") or {}
+    label = (f"QQQ 추세 확인 대기 · 직전 QLD 상한 {caps[status] * 100:g}% 유지"
+             if retained else "QQQ 추세 확인 대기 · QLD 신규매수 보류")
+    return {**thresholds, "status": status,
+            "evidence_status": "RETAINED" if retained else "UNAVAILABLE",
+            "price_asof": prior_signal.get("price_asof") if retained else None,
+            "label": label}
 
 
 # ──────────────────────────────────────────────
@@ -4374,6 +4439,7 @@ def run_regime(
     # ── ★ v4.0 + v2026.05.22 Phase 12-③: QLD 컷로스 (조건부 임계값) ──
     # cutloss_mode 는 Layer 0 활성 여부에 따라 결정됨 (위에서 계산)
     cutloss = _judge_qld_cutloss(holdings, cutloss_mode=cutloss_mode)
+    adaptive_cutloss = _judge_adaptive_qld_cutloss(data_quality, today=today)
 
     # ── ★ v2026.05.27 Phase 13-③: §4-2 SKEW Divergence + §4-3 VIX+MOVE Joint ──
     skew_divergence = _judge_skew_divergence(skew, vix)
@@ -4802,6 +4868,7 @@ def run_regime(
         "gear_state":        gear_state,         # ★ v4.0
         "semi_signals":      semi,               # ★ v4.0
         "cutloss":           cutloss,            # ★ v4.0
+        "adaptive_cutloss":  adaptive_cutloss,
         "reverse_vix":       reverse_vix,        # ★ v4.0
         "extreme_fear":      extreme_fear,       # ★ v4.0
         "skew_brake":        skew_brake,         # ★ v4.7 (§2-B)

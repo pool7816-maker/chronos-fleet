@@ -1,13 +1,14 @@
 """Explicit phone delivery worker; default is offline plan. No DB or task mutation.
 
 Provider acceptance is not phone receipt. Uncertain delivery never auto-retries.
-Only fixed diagnostic codes/timestamps leave the PC, never raw diagnostics/data.
+The opted-in portfolio route also sends bounded ticker weight alerts.
 """
 from datetime import datetime, timedelta, timezone
 import argparse
 import hashlib
 import http.client
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -22,7 +23,10 @@ import server_monitor as monitor
 ROOT = Path(__file__).resolve().parent
 CONTRACT = 'chronos.notifications.v1'
 BROKER_CONTRACT = 'chronos.broker_notifications.v1'
+RISK_CONTRACT = 'chronos.portfolio_risk_notifications.v1'
 BROKER_PROFILE_NAME = 'broker-notifications.json'
+RISK_PROFILE_NAME = 'portfolio-risk-notifications.json'
+RISK_EVENT = 'PORTFOLIO_TRIM_REVIEW'
 MAX_ENTRIES = 10000
 MAX_BYTES = 8 * 1024 * 1024
 STATUSES = {'WAITING', 'INFLIGHT', 'ACCEPTED', 'RETRY', 'REJECTED', 'UNKNOWN', 'ACKNOWLEDGED', 'FILTERED'}
@@ -73,16 +77,16 @@ def load_config(path):
     return validate_config(monitor._read(path, 16384))
 
 
-def load_broker_profile(config_path, config):
+def _load_route_profile(config_path, config, profile_name):
     """A separate protected approval for the exact existing private recipient."""
-    path = Path(config_path).with_name(BROKER_PROFILE_NAME)
+    path = Path(config_path).with_name(profile_name)
     try:
         info = path.lstat()
     except FileNotFoundError:
         return None
     if (not path.is_absolute() or not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
             or any(p.is_symlink() or p.is_junction() for p in (path, *path.parents))):
-        raise ValueError('Protected broker notification profile required')
+        raise ValueError('Protected notification route profile required')
     from setup_drive_credentials import private_directory
     private_directory(path.parent)
     private_directory(path)
@@ -94,13 +98,22 @@ def load_broker_profile(config_path, config):
             or set(value) != {'schema_version', 'enabled', 'base_config_sha256'}
             or type(value['schema_version']) is not int or value['schema_version'] != 1
             or type(value['enabled']) is not bool or value['base_config_sha256'] != digest(config)):
-        raise ValueError('Broker notification profile differs from reviewed recipient')
+        raise ValueError('Notification route profile differs from reviewed recipient')
     return value
+
+
+def load_broker_profile(config_path, config):
+    return _load_route_profile(config_path, config, BROKER_PROFILE_NAME)
+
+
+def load_risk_profile(config_path, config):
+    return _load_route_profile(config_path, config, RISK_PROFILE_NAME)
 
 
 def render(event,*,sent_at=None):
     broker = isinstance(event, dict) and event.get('code') in BROKER_LABELS
-    validate_event(event, broker=broker)
+    risk = isinstance(event, dict) and event.get('code') == RISK_EVENT
+    validate_event(event, broker=broker, risk=risk)
     labels = BROKER_LABELS if broker else LABELS
     phase = '장애·확인 필요' if event['event'] == 'OPEN' else '복구'
     stamp = instant(event['observed_at']).astimezone(timezone(timedelta(hours=9))).strftime('%Y-%m-%d %H:%M:%S KST')
@@ -108,16 +121,41 @@ def render(event,*,sent_at=None):
     if sent_at is not None and (instant(sent_at)-instant(event['observed_at'])).total_seconds()>600:
         delivered=instant(sent_at).astimezone(timezone(timedelta(hours=9))).strftime('%Y-%m-%d %H:%M:%S KST')
         delayed=f'\n지연 전달 · 전송 {delivered}'
+    if risk:
+        return (
+            f"크로노스 비중 축소 검토\n{event['ticker']} {event['current_pct']:.2f}% · "
+            f"실효 상한 {event['limit_pct']:.2f}%\n기준 {stamp}{delayed}\n"
+            f"사건 {event['event_id']}"
+        )
     return f"크로노스 {phase}\n{labels[event['code']]}\n발생 {stamp}{delayed}\n사건 {event['event_id']}"
 
 
-def validate_event(event, *, broker=False):
+def _valid_trim_ticker(ticker):
+    return isinstance(ticker, str) and re.fullmatch(r'[A-Z0-9][A-Z0-9.\-]{0,19}', ticker) is not None
+
+
+def _valid_trim_alert(alert):
+    if (not isinstance(alert, dict) or set(alert) != {'ticker', 'current_pct', 'limit_pct'}
+            or not _valid_trim_ticker(alert['ticker'])):
+        return False
+    current, limit = alert['current_pct'], alert['limit_pct']
+    return (type(current) in (int, float) and type(limit) in (int, float)
+            and 0 <= limit < current <= 100 and math.isfinite(current) and math.isfinite(limit))
+
+
+def validate_event(event, *, broker=False, risk=False):
     labels = BROKER_LABELS if broker else LABELS
-    if (not isinstance(event, dict) or set(event) != {'event_id', 'code', 'severity', 'event', 'observed_at'}
-            or event['code'] not in labels or event['event'] not in {'OPEN', 'RECOVERED'}
+    common_fields = {'event_id', 'code', 'severity', 'event', 'observed_at'}
+    risk_fields = {'ticker', 'current_pct', 'limit_pct'}
+    required = common_fields | risk_fields if risk else common_fields
+    if (not isinstance(event, dict) or set(event) != required
+            or event['code'] not in ({RISK_EVENT} if risk else labels)
+            or event['event'] not in ({'OPEN'} if risk else {'OPEN', 'RECOVERED'})
             or event['severity'] not in {'warning', 'critical'}
             or str(uuid.UUID(event['event_id'])) != event['event_id']):
         raise ValueError('Invalid diagnostic event')
+    if risk and (event['severity'] != 'warning' or not _valid_trim_alert({k: event[k] for k in risk_fields})):
+        raise ValueError('Invalid portfolio risk event')
     instant(event['observed_at'])
 
 
@@ -172,19 +210,26 @@ def heartbeat(config, *, transport=request):
         return False
 
 
-def _paths(root, *, broker=False):
+def _paths(root, *, broker=False, risk=False):
     root = Path(root).resolve()
-    directory = root/'logs'/('server_broker_notifications' if broker else 'server_notifications')
+    name = 'server_portfolio_risk_notifications' if risk else (
+        'server_broker_notifications' if broker else 'server_notifications')
+    directory = root/'logs'/name
     if any(p.is_symlink() or p.is_junction() for p in (directory, directory.parent)):
         raise ValueError('Linked notification diagnostics')
     return directory, directory/'state.json'
 
 
-def validate_state(value, *, broker=False):
+def validate_state(value, *, broker=False, risk=False):
     fields = {'contract', 'binding', 'updated_at', 'entries', 'last_attempt_at'}
-    fields |= {'observed_at'} if broker else {'monitor_problem', 'heartbeat'}
+    if risk:
+        fields |= {'observed_at', 'observation_sha256', 'active'}
+    else:
+        fields |= {'observed_at'} if broker else {'monitor_problem', 'heartbeat'}
+    contract = RISK_CONTRACT if risk else BROKER_CONTRACT if broker else CONTRACT
+    statuses = STATUSES | {'SUPERSEDED'} if risk else STATUSES
     if (not isinstance(value, dict) or set(value) != fields
-            or value['contract'] != (BROKER_CONTRACT if broker else CONTRACT)
+            or value['contract'] != contract
             or not re.fullmatch('[0-9a-f]{64}', value['binding'])
             or not isinstance(value['entries'], dict) or len(value['entries']) > MAX_ENTRIES):
         raise ValueError('Invalid notification evidence')
@@ -194,7 +239,7 @@ def validate_state(value, *, broker=False):
     sequences = set()
     for identifier, entry in value['entries'].items():
         if (not isinstance(entry, dict) or set(entry) != {'event', 'status', 'attempts', 'next_at', 'message_id', 'resolved_at', 'sequence'}
-                or entry['status'] not in STATUSES or type(entry['attempts']) is not int or not 0 <= entry['attempts'] <= 10000):
+                or entry['status'] not in statuses or type(entry['attempts']) is not int or not 0 <= entry['attempts'] <= 10000):
             raise ValueError('Invalid delivery evidence')
         if type(entry['sequence']) is not int or not 0 <= entry['sequence'] < len(value['entries']) or entry['sequence'] in sequences:
             raise ValueError('Invalid delivery sequence')
@@ -203,7 +248,7 @@ def validate_state(value, *, broker=False):
             raise ValueError('Missing delivery attempt')
         if entry['status'] == 'FILTERED' and entry['attempts'] != 0:
             raise ValueError('Conflicting filter evidence')
-        validate_event(entry['event'], broker=broker)
+        validate_event(entry['event'], broker=broker, risk=risk)
         if identifier != entry['event']['event_id'] or instant(entry['event']['observed_at']) > checked:
             raise ValueError('Conflicting delivery event')
         if entry['status'] == 'ACCEPTED' and (type(entry['message_id']) is not int or entry['message_id'] <= 0):
@@ -217,10 +262,21 @@ def validate_state(value, *, broker=False):
             raise ValueError('Missing operator acknowledgement')
         if entry['resolved_at'] is not None and instant(entry['resolved_at']) > checked:
             raise ValueError('Future operator acknowledgement')
-    if broker:
+    if risk or broker:
         observed = instant(value['observed_at'])
         if observed > checked or any(instant(e['event']['observed_at']) > observed for e in value['entries'].values()):
-            raise ValueError('Future broker observation')
+            raise ValueError('Future notification observation')
+        if risk:
+            active = value['active']
+            if (not re.fullmatch('[0-9a-f]{64}', value['observation_sha256'])
+                    or not isinstance(active, dict) or len(active) > MAX_ENTRIES
+                    or any(not isinstance(identifier, str) or identifier not in value['entries']
+                           or value['entries'][identifier]['event']['ticker'] != ticker
+                           or value['entries'][identifier]['status'] == 'SUPERSEDED'
+                           for ticker, identifier in active.items())
+                    or any(entry['status'] in {'WAITING', 'RETRY', 'INFLIGHT'} and active.get(
+                        entry['event']['ticker']) != identifier for identifier, entry in value['entries'].items())):
+                raise ValueError('Conflicting portfolio risk episodes')
         return
     if value['monitor_problem'] not in {None, 'MONITOR_UNAVAILABLE', 'MONITOR_STALE'}:
         raise ValueError('Invalid notification evidence')
@@ -233,7 +289,8 @@ def validate_state(value, *, broker=False):
 
 
 def _save(path, state):
-    validate_state(state, broker=state.get('contract') == BROKER_CONTRACT)
+    contract = state.get('contract')
+    validate_state(state, broker=contract == BROKER_CONTRACT, risk=contract == RISK_CONTRACT)
     if len(json.dumps(state, ensure_ascii=False).encode()) > MAX_BYTES:
         raise ValueError('Notification evidence full; preserve original')
     atomic_json(path, state)
@@ -272,9 +329,9 @@ def observation(root, now):
         return {}, 'MONITOR_UNAVAILABLE'
 
 
-def _delivery_state(previous, config, now, *, broker=False):
+def _delivery_state(previous, config, now, *, broker=False, risk=False):
     if previous is not None:
-        validate_state(previous, broker=broker)
+        validate_state(previous, broker=broker, risk=risk)
         if previous['binding'] != digest(config): raise ValueError('Reviewed recipient/config changed')
         if now < instant(previous['updated_at']): raise ValueError('Notification clock moved backwards')
         for entry in previous['entries'].values():
@@ -282,17 +339,21 @@ def _delivery_state(previous, config, now, *, broker=False):
             if entry['status'] == 'INFLIGHT':
                 entry['status'] = 'UNKNOWN'
         return previous
-    state = {'contract': BROKER_CONTRACT if broker else CONTRACT, 'binding': digest(config),
+    contract = RISK_CONTRACT if risk else BROKER_CONTRACT if broker else CONTRACT
+    state = {'contract': contract, 'binding': digest(config),
              'updated_at': now.isoformat(), 'entries': {}, 'last_attempt_at': None}
-    if not broker:
+    if risk:
+        state['active'] = {}
+    elif not broker:
         state.update(monitor_problem=None, heartbeat={'status': 'NOT_CONFIGURED', 'checked_at': None})
     return state
 
 
-def _dispatch(config, path, state, now, sender, *, broker=False):
+def _dispatch(config, path, state, now, sender, *, preserve_order=False, eligible_tickers=None):
     eligible = sorted((entry for entry in state['entries'].values()
-                       if entry['status'] == 'WAITING' or (entry['status'] == 'RETRY'
-                           and (broker or instant(entry['next_at']) <= now))), key=lambda e: e['sequence'])
+                       if (eligible_tickers is None or entry['event']['ticker'] in eligible_tickers)
+                       and (entry['status'] == 'WAITING' or (entry['status'] == 'RETRY'
+                           and (preserve_order or instant(entry['next_at']) <= now)))), key=lambda e: e['sequence'])
     recent = state['last_attempt_at'] is not None and (now-instant(state['last_attempt_at'])).total_seconds() < 60
     if not eligible or recent:
         return recent
@@ -398,25 +459,86 @@ def run_broker(config, *, root=ROOT, now=None, sender=telegram):
         state = _delivery_state(previous, config, now, broker=True)
         _broker_transitions(state, current, observed)
         state['updated_at'] = now.isoformat()
-        _dispatch(config, path, state, now, sender, broker=True)
+        _dispatch(config, path, state, now, sender, preserve_order=True)
+        _save(path, state)
+    return summary(state, now)
+
+
+def _risk_transitions(state, value, now):
+    if (not isinstance(value, dict) or set(value) != {'observed_at', 'breached_tickers', 'alerts'}
+            or not isinstance(value['breached_tickers'], list) or len(value['breached_tickers']) > MAX_ENTRIES
+            or not isinstance(value['alerts'], list) or len(value['alerts']) > MAX_ENTRIES
+            or not all(_valid_trim_ticker(ticker) for ticker in value['breached_tickers'])
+            or not all(_valid_trim_alert(alert) for alert in value['alerts'])):
+        raise ValueError('Invalid portfolio risk observation')
+    observed = instant(value['observed_at'])
+    breached = set(value['breached_tickers'])
+    immediate = {alert['ticker']: alert for alert in value['alerts']}
+    if (observed > now or len(breached) != len(value['breached_tickers'])
+            or len(immediate) != len(value['alerts']) or not immediate.keys() <= breached):
+        raise ValueError('Conflicting portfolio risk observation')
+    observation_hash = digest([sorted(breached), sorted(immediate.values(), key=lambda row: row['ticker'])])
+    if 'observed_at' in state:
+        previous = instant(state['observed_at'])
+        if observed < previous or (observed == previous and observation_hash != state['observation_sha256']):
+            raise ValueError('Portfolio risk observation clock moved backwards or changed')
+    active = state['active']
+    for ticker in sorted(active.keys() - breached):
+        entry = state['entries'][active.pop(ticker)]
+        if entry['status'] in {'WAITING', 'RETRY'}:
+            entry.update(status='SUPERSEDED', next_at=None)
+    for ticker in immediate:
+        if ticker in active:
+            continue
+        identifier = str(uuid.uuid4())
+        event = {'event_id': identifier, 'code': RISK_EVENT, 'severity': 'warning', 'event': 'OPEN',
+                 'observed_at': observed.isoformat(), **immediate[ticker]}
+        state['entries'][identifier] = _entry(event, len(state['entries']))
+        active[ticker] = identifier
+    state.update(observed_at=observed.isoformat(), observation_sha256=observation_hash)
+    return immediate.keys()
+
+
+def run_portfolio_risk(config, *, root=ROOT, now=None, sender=telegram, reader=None):
+    """Read confirmed production observations and deliver one opted-in incident."""
+    validate_config(config)
+    if config['enabled'] is not True:
+        raise ValueError('Notification delivery disabled')
+    if reader is None:
+        from analyzers.portfolio_trim_alerts import read_portfolio_trim_observation
+        reader = read_portfolio_trim_observation
+    now = now or now_utc()
+    directory, path = _paths(root, risk=True)
+    with _file_lock(directory/'delivery.lock', wait=False):
+        observation = reader(now=now)
+        if observation is None:
+            return {'state': 'OBSERVATION_UNAVAILABLE', 'phone_delivery_verified': False}
+        previous = monitor._read(path, MAX_BYTES) if path.exists() else None
+        state = _delivery_state(previous, config, now, risk=True)
+        eligible = _risk_transitions(state, observation, now)
+        state['updated_at'] = now.isoformat()
+        _dispatch(config, path, state, now, sender, preserve_order=True, eligible_tickers=eligible)
         _save(path, state)
     return summary(state, now)
 
 
 def summary(state, now):
-    counts = {status: sum(e['status'] == status for e in state['entries'].values()) for status in sorted(STATUSES)}
+    statuses = STATUSES | {'SUPERSEDED'} if state['contract'] == RISK_CONTRACT else STATUSES
+    counts = {status: sum(e['status'] == status for e in state['entries'].values()) for status in sorted(statuses)}
     result = {'state': 'OBSERVED', 'updated_at': state['updated_at'], 'age_seconds': round((now-instant(state['updated_at'])).total_seconds(), 1),
               'counts': counts, 'phone_delivery_verified': False}
     if 'heartbeat' in state:
         result['heartbeat'] = state['heartbeat']
+    if state['contract'] == RISK_CONTRACT:
+        result.update(active_count=len(state['active']), observed_at=state['observed_at'])
     return result
 
 
-def read_status(root=ROOT, *, now=None, broker=False):
+def read_status(root=ROOT, *, now=None, broker=False, risk=False):
     try:
-        _, path = _paths(root, broker=broker)
+        _, path = _paths(root, broker=broker, risk=risk)
         state = monitor._read(path, MAX_BYTES)
-        validate_state(state, broker=broker)
+        validate_state(state, broker=broker, risk=risk)
         result = summary(state, now or now_utc())
         if not 0 <= result['age_seconds'] <= 180: result['state'] = 'STALE'
         return result
@@ -426,18 +548,20 @@ def read_status(root=ROOT, *, now=None, broker=False):
         return {'state': 'INVALID', 'phone_delivery_verified': False}
 
 
-def resolve(identifier, resolution, *, root=ROOT, now=None, broker=False):
+def resolve(identifier, resolution, *, root=ROOT, now=None, broker=False, risk=False):
     """Offline explicit acknowledgement/retry decision; never sends a message."""
     if str(uuid.UUID(identifier)) != identifier or resolution not in {'ACKNOWLEDGE', 'RETRY'}:
         raise ValueError('Explicit event and resolution required')
     now = now or now_utc()
-    directory, path = _paths(root, broker=broker)
+    directory, path = _paths(root, broker=broker, risk=risk)
     with _file_lock(directory/'delivery.lock', wait=False):
         state = monitor._read(path, MAX_BYTES)
-        validate_state(state, broker=broker)
+        validate_state(state, broker=broker, risk=risk)
         if now < instant(state['updated_at']): raise ValueError('Clock moved backwards')
         entry = state['entries'][identifier]
         if entry['status'] not in {'UNKNOWN', 'REJECTED'}: raise ValueError('Event is not awaiting an operator decision')
+        if risk and resolution == 'RETRY' and state['active'].get(entry['event']['ticker']) != identifier:
+            raise ValueError('An expired portfolio risk episode may only be acknowledged')
         entry.update(status='ACKNOWLEDGED' if resolution == 'ACKNOWLEDGE' else 'WAITING',
                      message_id=None, next_at=None, resolved_at=now.isoformat() if resolution == 'ACKNOWLEDGE' else None)
         state['updated_at'] = now.isoformat()
@@ -483,17 +607,21 @@ def main(argv=None):
     parser.add_argument('--resolution', choices=['ACKNOWLEDGE', 'RETRY'])
     parser.add_argument('--accept-duplicate-risk', action='store_true')
     parser.add_argument('--archive-delivered', action='store_true')
-    parser.add_argument('--broker', action='store_true', help='Offline broker route inspection or event resolution')
+    routes = parser.add_mutually_exclusive_group()
+    routes.add_argument('--broker', action='store_true', help='Offline broker route inspection or event resolution')
+    routes.add_argument('--portfolio-risk', action='store_true',
+                        help='Offline portfolio risk route inspection or event resolution')
     args = parser.parse_args(argv)
     try:
         if args.enable_network and (not args.apply or args.resolve_event or args.archive_delivered):
             raise ValueError('Network is only for explicit delivery')
-        if args.broker and (args.enable_network or args.archive_delivered):
-            raise ValueError('Broker inspection and resolution are offline')
+        if (args.broker or args.portfolio_risk) and (args.enable_network or args.archive_delivered):
+            raise ValueError('Route inspection and resolution are offline')
         if args.resolve_event and args.archive_delivered: raise ValueError('Choose one operation')
         if args.apply and args.resolve_event:
             if args.resolution == 'RETRY' and not args.accept_duplicate_risk: raise ValueError('Duplicate-risk confirmation required')
-            result = resolve(args.resolve_event, args.resolution, root=ROOT, broker=args.broker)
+            result = resolve(args.resolve_event, args.resolution, root=ROOT, broker=args.broker,
+                             risk=args.portfolio_risk)
         elif args.apply and args.archive_delivered:
             result = archive_delivered()
         elif args.apply:
@@ -506,6 +634,12 @@ def main(argv=None):
                     result['broker_delivery'] = run_broker(config, root=ROOT)
             except Exception:
                 result['broker_delivery'] = {'state': 'ACTION_FAILED', 'phone_delivery_verified': False}
+            try:
+                profile = load_risk_profile(args.config, config)
+                if profile is not None and profile['enabled']:
+                    result['portfolio_risk_delivery'] = run_portfolio_risk(config, root=ROOT)
+            except Exception:
+                result['portfolio_risk_delivery'] = {'state': 'ACTION_FAILED', 'phone_delivery_verified': False}
         elif args.broker:
             result = {'plan': 'opt-in fixed broker Telegram diagnostics', 'network_executed': False,
                       'writes': False, 'delivery': read_status(ROOT, broker=True), 'phone_delivery_verified': False}
@@ -514,6 +648,14 @@ def main(argv=None):
                 profile = load_broker_profile(args.config, config)
                 result.update(base_config_sha256=digest(config),
                               broker_enabled=bool(profile is not None and profile['enabled']))
+        elif args.portfolio_risk:
+            result = {'plan': 'opt-in portfolio weight Telegram alerts', 'network_executed': False,
+                      'writes': False, 'delivery': read_status(ROOT, risk=True), 'phone_delivery_verified': False}
+            if args.config is not None:
+                config = load_config(args.config)
+                profile = load_risk_profile(args.config, config)
+                result.update(base_config_sha256=digest(config),
+                              portfolio_risk_enabled=bool(profile is not None and profile['enabled']))
         else:
             if args.config is not None: load_config(args.config)
             result = {'plan': 'fixed diagnostic Telegram + optional external heartbeat', 'network_executed': False,

@@ -180,6 +180,35 @@ def test_orange_hard_cap_has_no_natural_dilution_deferral():
     assert qld["risk_or_crisis_override"] is True
 
 
+def test_tactical_qld_cap_bounds_all_restoration_levels():
+    band = effective_bands("Green", qld_effective_cap_pct=15)["QLD"]
+    assert band["base_hard_cap"] == .33
+    assert [band[key] for key in ("hard_floor", "soft_min", "target", "soft_max", "hard_cap")] == [.15] * 5
+    result = plan_contribution_shadow(
+        market_state="Green", market_values_usd=_values(QLD=14_000),
+        cash_equiv_value_usd=25_000, contribution_usd=10_000,
+        qld_effective_cap_pct=15,
+    )
+    qld_allocated = sum(row["amount_usd"] for row in result["allocations"] if row["ticker"] == "QLD")
+    assert qld_allocated == 2_500
+
+
+def test_early_dynamic_cap_creates_nonzero_review_and_parks_proceeds_when_blocked():
+    proposed = plan_hard_cap_sales_shadow(
+        market_state="Green", market_values_usd=_values(), cash_equiv_value_usd=10_000,
+        qld_effective_cap_pct=24, risk_buys_blocked=True,
+    )
+    qld, = proposed["sales"]
+    assert qld["action"] == "REVIEW_TRIM_TO_SOFT_MAX"
+    assert qld["review_target_pct"] == qld["hard_cap_pct"] == 24
+    assert qld["full_trim_usd"] == 5_000
+    assert qld["indicative_proceeds_usd"] == 2_500
+    assert proposed["proceeds"]["destinations"] == [
+        {"ticker": "CASH_EQUIV", "stage": "SALE_PROCEEDS_CASH",
+         "amount_usd": 2_500, "relative_gap": None},
+    ]
+
+
 def test_qld_trim_prioritizes_qqqm_and_large_trim_is_split():
     result = plan_hard_cap_sales_shadow(
         market_state="Green",

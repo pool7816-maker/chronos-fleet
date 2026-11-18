@@ -7,6 +7,7 @@ DB 읽기·쓰기와 주문 실행은 하지 않는다.
 
 from __future__ import annotations
 
+from analyzers.policy_adapter import adaptive_cutloss_signal
 from config import ADAPTIVE_GROWTH_POLICY, MDD_LEVELS, PORTFOLIO_TICKERS
 from numeric_utils import finite_or_none
 
@@ -28,8 +29,8 @@ def build_strategy_controls(regime_result: dict) -> dict:
     skew_divergence = bool(
         (regime_result.get("skew_divergence") or {}).get("active"))
     skew_brake = bool((regime_result.get("skew_brake") or {}).get("active"))
-    cutloss_active = (regime_result.get("cutloss") or {}).get("status") in (
-        "cutloss_1", "cutloss_2")
+    cutloss = adaptive_cutloss_signal(regime_result)
+    cutloss_active = cutloss.get("status") in ("cutloss_1", "cutloss_2")
     joint_raw = bool((regime_result.get("vix_move_joint") or {}).get("active"))
     # §4-3은 MDD 교전 단계가 시작되면 §2-D에 통제권을 넘긴다.
     joint_defense = joint_raw and priority not in (0, 1, 2)
@@ -52,7 +53,10 @@ def build_strategy_controls(regime_result: dict) -> dict:
         reasons.append("Annex D Orange: QLD 신규 매수 중단")
     if cutloss_active:
         blocked_buy_tickers.add("QLD")
-        reasons.append("QLD 컷로스 활성: 축소 목표 복귀 전 신규 매수 중단")
+        reasons.append("QLD 컷로스 활성 · QQQ 추세 회복 확인 전 신규매수 중단")
+    elif cutloss.get("evidence_status") == "UNAVAILABLE":
+        blocked_buy_tickers.add("QLD")
+        reasons.append("QQQ 추세 근거 미확인 · QLD 신규매수 보류")
 
     block_all_risk_buys = False
     contribution_park_pct = 0.0

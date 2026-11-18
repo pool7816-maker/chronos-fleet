@@ -1922,6 +1922,7 @@ def _m1_structure_without_execution_prices(
         configured_floor if growth_bucket_transition_floor_pct is None
         else max(0.0, float(growth_bucket_transition_floor_pct))
     )
+    controls = context.get("strategy_controls") or {}
     hard_cap_plan = plan_hard_cap_sales_shadow(
         market_state=market_state,
         market_values_usd=mvs,
@@ -1931,6 +1932,8 @@ def _m1_structure_without_execution_prices(
         economic_quadrant=context.get("economic_quadrant"),
         qld_effective_cap_pct=context.get("qld_effective_cap_pct"),
         satellite_theme_by_ticker=satellite_themes,
+        risk_buys_blocked=bool(controls.get("block_all_risk_buys")),
+        blocked_buy_tickers=controls.get("blocked_buy_tickers"),
     )
     hard_cap_actions = list(hard_cap_plan.get("sales") or [])
     immediate_hard_cap_actions = [
@@ -2242,8 +2245,7 @@ def plan_m1_transition(
         if source_row:
             sell_budget = max(0.0, float(
                 source_row.get("indicative_proceeds_usd") or 0.0))
-            source_target_pct = float(
-                source_row.get("soft_max_pct") or 0.0)
+            source_target_pct = float(source_row["review_target_pct"])
             sell_scope = (
                 "FIRST_INSTALLMENT_TO_SOFT_MAX"
                 if int(source_row.get("installment_count") or 1) > 1

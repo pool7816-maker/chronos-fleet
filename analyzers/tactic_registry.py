@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+from analyzers.policy_adapter import adaptive_cutloss_signal
+
 from typing import Mapping
 
 
@@ -124,6 +126,10 @@ def tactic_states(regime: Mapping | None) -> list[dict]:
             else:
                 evidence = dict(evidence)
         active = _active(spec["id"], r)
+        destination_active = active
+        if spec["id"] == "cutloss" and "adaptive_cutloss" in r:
+            evidence = dict(adaptive_cutloss_signal(r))
+            destination_active = evidence.get("status") in {"cutloss_1", "cutloss_2"}
         authority_tier = TACTIC_AUTHORITY.get(spec["id"], "PRODUCTION_OVERLAY")
         destination_enabled = authority_tier == "PRODUCTION_OVERLAY"
         rows.append({
@@ -132,7 +138,7 @@ def tactic_states(regime: Mapping | None) -> list[dict]:
             "production_legacy_enabled": True,
             "authority_tier": authority_tier,
             "destination_enabled": destination_enabled,
-            "destination_active": bool(active and destination_enabled),
+            "destination_active": bool(destination_active and destination_enabled),
             "destination_status": (
                 "ENABLED" if destination_enabled else "ARCHIVED_IN_ADAPTIVE"),
             "evidence": evidence,

@@ -67,12 +67,12 @@ def band_position(
         }
     if effective_hard_cap_pct is not None:
         cap = min(cap, effective_hard_cap_pct) if cap is not None else effective_hard_cap_pct
+    if cap is not None and value > cap:
+        return {"code": "ABOVE_HARD", "label": "감축 검토", "severity": "BLOCKED"}
     if floor is not None and value < floor:
         return {"code": "BELOW_HARD", "label": "긴급 복원", "severity": "BLOCKED"}
     if soft_min is not None and value < soft_min:
         return {"code": "BELOW_SOFT", "label": "복원 우선", "severity": "LIMIT"}
-    if cap is not None and value > cap:
-        return {"code": "ABOVE_HARD", "label": "감축 검토", "severity": "BLOCKED"}
     if soft_max is not None and value > soft_max:
         return {"code": "ABOVE_SOFT", "label": "신규 매수 중지", "severity": "LIMIT"}
     return {"code": "IN_BAND", "label": "정상 유지", "severity": "OK"}
@@ -165,6 +165,11 @@ def _asset_band_rows(policy_snapshot: Mapping | None) -> list[dict]:
             )
         )
         effective = qld_effective_pct if ticker == "QLD" else None
+        if effective is not None:
+            for boundary in ("hard_floor", "soft_min", "target", "soft_max", "hard_cap"):
+                value = finite_or_none(band.get(boundary))
+                if value is not None:
+                    band[boundary] = min(value, effective / 100.0)
         verdict = band_position(current, band, effective_hard_cap_pct=effective)
         rows.append({
             "ticker": ticker,

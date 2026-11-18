@@ -243,6 +243,20 @@ def portfolio_weights_on_total(
     }
 
 
+def adaptive_cutloss_signal(regime_result: Mapping | None) -> Mapping:
+    """생산 신호를 우선한다. 예전 입력만 보관된 판정의 호환 경로를 쓴다."""
+    result = regime_result or {}
+    if "adaptive_cutloss" not in result:
+        return result.get("cutloss") or {}
+    signal = result["adaptive_cutloss"]
+    if isinstance(signal, Mapping) and signal.get("status") in (
+        "ok", "unknown", "cutloss_1", "cutloss_2"
+    ):
+        return signal
+    return {"status": "unknown", "evidence_status": "UNAVAILABLE",
+            "label": "QQQ 추세 확인 대기 · QLD 신규매수 보류"}
+
+
 def legacy_qld_caps(regime_result: Mapping | None, weights_pct: Mapping | None) -> dict:
     """기존 신호를 목적지 v2 QLD 상한 의미로 재해석한다.
 
@@ -258,7 +272,7 @@ def legacy_qld_caps(regime_result: Mapping | None, weights_pct: Mapping | None) 
         "wartime": None,
     }
     tactical = ADAPTIVE_GROWTH_POLICY["tactical_overrides"]
-    cutloss = result.get("cutloss") or {}
+    cutloss = adaptive_cutloss_signal(result)
     cutloss_status = str(cutloss.get("status") or "")
     if cutloss_status in tactical["cutloss_qld_caps"]:
         caps["cutloss"] = float(tactical["cutloss_qld_caps"][cutloss_status])
@@ -282,6 +296,8 @@ def legacy_qld_caps(regime_result: Mapping | None, weights_pct: Mapping | None) 
             if isinstance(item, Mapping)
             and str(item.get("action") or "").upper() == "SELL"
             and str(item.get("ticker") or "").upper() == "QLD"
+            and not ("adaptive_cutloss" in result
+                     and item.get("rule_id") in {"QLD_CUTLOSS_1", "QLD_CUTLOSS_2"})
         ]
         wartime_targets = [value for value in wartime_targets if value is not None]
         if wartime_targets:
@@ -447,6 +463,7 @@ def build_shadow_policy_snapshot(
     cash_equiv_details: Mapping | None = None,
     cash_reconciliation_status: Mapping | None = None,
     satellite_theme_by_ticker: Mapping[str, str] | None = None,
+    adaptive_cutloss: Mapping | None = None,
 ) -> dict:
     """현재 정책 스냅샷. 실제 주문 권한은 의도적으로 항상 비어 있다."""
     issues = validate_adaptive_policy()
@@ -517,6 +534,8 @@ def build_shadow_policy_snapshot(
         "orders": [],
         "promotion_required": True,
     }
+    if adaptive_cutloss is not None:
+        snapshot["adaptive_cutloss"] = deepcopy(dict(adaptive_cutloss))
     from analyzers.strategy_transition import build_structure_transition_plan
     snapshot["transition_plan"] = build_structure_transition_plan(snapshot)
     return snapshot

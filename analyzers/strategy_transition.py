@@ -176,10 +176,10 @@ def build_structure_transition_plan(
             soft_max = finite_or_none(band.get("soft_max"))
             current = weights.get(ticker, 0.0)
             if cap is not None and current > cap + 1e-9:
-                review_target = soft_max if soft_max is not None else cap
+                review_target = min(soft_max, cap) if soft_max is not None else cap
                 add_action(
                     ticker, "REVIEW_TRIM_CAP", float(review_target),
-                    "영구 코어 Hard Cap 초과 — Soft Max까지 축소 검토",
+                    "영구 코어 Hard Cap 초과 — 유효 밴드까지 축소 검토",
                 )
             elif floor is not None and current < floor - 1e-9:
                 add_action(
@@ -188,7 +188,9 @@ def build_structure_transition_plan(
 
         qld_cap = finite_or_none((snap.get("qld_effective_cap") or {}).get("cap"))
         if qld_cap is not None and weights.get("QLD", 0.0) > qld_cap + 1e-9:
-            add_action("QLD", "REVIEW_TRIM_CAP", float(qld_cap), "현재 QLD 실효 Hard Cap")
+            soft_max = finite_or_none((bands.get("QLD") or {}).get("soft_max"))
+            review_target = min(soft_max, qld_cap) if soft_max is not None else qld_cap
+            add_action("QLD", "REVIEW_TRIM_CAP", float(review_target), "현재 QLD 실효 Hard Cap")
 
         cash_target = finite_or_none((bands.get("CASH_EQUIV") or {}).get("target")) or 0.0
         cash_weight = finite_or_none(

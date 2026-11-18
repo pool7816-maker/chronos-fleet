@@ -274,7 +274,7 @@ ADAPTIVE_GROWTH_POLICY = {
     "orders_enabled": False,
     # docs/INVESTMENT_METHODOLOGY_ADAPTIVE_GROWTH_V2.md의 UTF-8/LF 정규화 SHA-256.
     # 문서 확정 뒤 테스트가 실제 해시와 대조한다.
-    "source_sha256": "C17E4B01739844B1D4BF45732C7AE3DAE19F6151CFBB2CA058A399758E0237E0",
+    "source_sha256": "B390D2286C6CD10619FF8F874A351592FE4747AE6AE795BA9C47E44FAFB53C97",
     "permanent_core": {
         "RSSB": {"target": 0.10, "soft_min": 0.08, "soft_max": 0.12,
                  "hard_floor": 0.07, "hard_cap": 0.14},

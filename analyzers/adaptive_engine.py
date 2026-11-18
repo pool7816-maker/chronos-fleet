@@ -118,10 +118,14 @@ def effective_bands(
 
     qld_cap = finite_or_none(qld_effective_cap_pct)
     if qld_cap is not None and "QLD" in bands:
-        cap_decimal = float(qld_cap) / 100.0
-        bands["QLD"]["base_hard_cap"] = bands["QLD"]["hard_cap"]
-        bands["QLD"]["hard_cap"] = min(float(bands["QLD"]["hard_cap"]), cap_decimal)
-        bands["QLD"]["dynamic_cap_source"] = "effective_qld_cap"
+        qld_band = bands["QLD"]
+        qld_band["base_hard_cap"] = qld_band["hard_cap"]
+        cap = min(float(qld_band["hard_cap"]), max(0.0, float(qld_cap) / 100.0))
+        qld_band["hard_cap"] = cap
+        qld_band["dynamic_cap_source"] = "effective_qld_cap"
+        # 전술 상한이 평시 목표보다 낮으면 상한을 넘는 복원 예산을 만들지 않는다.
+        for boundary in ("hard_floor", "soft_min", "target", "soft_max"):
+            qld_band[boundary] = min(float(qld_band[boundary]), cap)
 
     # QQQM 밴드는 QQQM 단독이 아니라 QQQM+위성 성장 버킷의 계약이다.
     # 실행 계산에서는 위성이 이미 차지한 비중만큼 QQQM 경계를 낮춘다.
@@ -613,6 +617,8 @@ def plan_hard_cap_sales_shadow(
     economic_quadrant: str | None = None,
     qld_effective_cap_pct: float | None = None,
     satellite_theme_by_ticker: Mapping[str, str] | None = None,
+    risk_buys_blocked: bool = False,
+    blocked_buy_tickers: Sequence[str] | None = None,
 ) -> dict:
     """동일 스냅샷에서 Hard Cap 지속성과 매도금 배치를 계산한다."""
     state = _state(market_state)
@@ -673,7 +679,9 @@ def plan_hard_cap_sales_shadow(
         execute_review = bool(
             risk_override or crisis_override
             or excess >= immediate_pp or streak >= streak_required)
-        target = _number(band.get("soft_max")) * 100.0
+        soft_max = finite_or_none(band.get("soft_max"))
+        soft_max_pct = float(soft_max) * 100.0 if soft_max is not None else None
+        target = min(soft_max_pct, cap) if soft_max_pct is not None else cap
         full_amount = max(0.0, current - target) / 100.0 * total if execute_review else 0.0
         installments = 2 if full_amount > total * 0.02 + _EPS else 1
         amount = full_amount / installments
@@ -681,7 +689,9 @@ def plan_hard_cap_sales_shadow(
             "ticker": ticker,
             "action": "REVIEW_TRIM_TO_SOFT_MAX" if execute_review else "WATCH_NATURAL_DILUTION",
             "current_pct": round(current, 4), "hard_cap_pct": round(cap, 4),
-            "soft_max_pct": round(target, 4), "excess_pct_points": round(excess, 4),
+            "soft_max_pct": round(soft_max_pct, 4) if soft_max_pct is not None else None,
+            "review_target_pct": round(target, 4),
+            "excess_pct_points": round(excess, 4),
             "month_end_streak": streak,
             "risk_or_crisis_override": bool(risk_override or crisis_override),
             "full_trim_usd": round(full_amount, 2),
@@ -697,16 +707,19 @@ def plan_hard_cap_sales_shadow(
         row["ticker"],
     ))
 
-    restore_fraction = _number(state_policy.get("hard_cap_restore_fraction"))
+    restore_fraction = (0.0 if risk_buys_blocked
+                        else _number(state_policy.get("hard_cap_restore_fraction")))
     restore_budget = total_proceeds * restore_fraction
     stages = tuple(state_policy.get("hard_cap_restore_stages") or ())
+    blocked = {str(ticker).upper() for ticker in (blocked_buy_tickers or ())}
+    restorable_bands = {ticker: band for ticker, band in bands.items() if ticker not in blocked}
     # QLD 초과분은 가능한 범위에서 QQQM 목표까지 먼저 받아 레버리지부터 낮춘다.
     qld_proceeds = sum(
         row["indicative_proceeds_usd"] for row in sales
         if row["ticker"] == "QLD" and row["action"] == "REVIEW_TRIM_TO_SOFT_MAX")
     priority_rows = []
     qqqm_priority = 0.0
-    if restore_fraction > 0 and qld_proceeds > 0 and restore_budget > 0 and "QQQM" in bands:
+    if qld_proceeds > 0 and restore_budget > 0 and "QQQM" in restorable_bands:
         qqqm_value = _number(market_values_usd.get("QQQM"))
         qqqm_boundary_name = (
             "target" if state == "Green"
@@ -734,7 +747,7 @@ def plan_hard_cap_sales_shadow(
         budget_usd=max(0.0, restore_budget - qqqm_priority),
         weights_pct=adjusted_weights,
         total_after_funding_usd=total,
-        bands=bands,
+        bands=restorable_bands,
         current_values_usd=adjusted_values,
         stages=stages,
     )
@@ -1225,6 +1238,8 @@ def build_adaptive_shadow_decision(
             economic_quadrant=economic_quadrant,
             qld_effective_cap_pct=qld_effective_cap_pct,
             satellite_theme_by_ticker=satellite_theme_by_ticker,
+            risk_buys_blocked=risk_buys_blocked,
+            blocked_buy_tickers=blocked_buy_tickers,
         ) if not issues else {"state": "BLOCKED_INPUT", "sales": []},
         "mdd_directive": adaptive_mdd_directive(
             qqq_mdd=qqq_mdd, market_state=market_state,

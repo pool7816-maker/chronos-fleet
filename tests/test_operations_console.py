@@ -65,6 +65,7 @@ def test_effective_cap_can_tighten_qld_band():
     band = {"hard_floor": 0.15, "soft_min": 0.20, "target": 0.25,
             "soft_max": 0.30, "hard_cap": 0.35}
     assert band_position(28.0, band, effective_hard_cap_pct=27.5)["code"] == "ABOVE_HARD"
+    assert band_position(18.0, band, effective_hard_cap_pct=15.0)["code"] == "ABOVE_HARD"
 
 
 def test_target_only_cash_is_not_falsely_classified_as_green_band():

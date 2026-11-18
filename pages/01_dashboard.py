@@ -1219,7 +1219,8 @@ vix          = regime["vix"]
 vix_weather  = regime["vix_weather"]
 gear_state   = regime["gear_state"]
 semi         = regime["semi_signals"]
-cutloss      = regime["cutloss"]
+from analyzers.policy_adapter import adaptive_cutloss_signal
+cutloss      = adaptive_cutloss_signal(regime)
 reverse_vix  = regime["reverse_vix"]
 extreme_fear = regime["extreme_fear"]
 skew_brake   = regime.get("skew_brake", {"active": False, "override": False, "label": "SKEW 감속 데이터 없음"})
@@ -1368,8 +1369,8 @@ with tab_now:
     if (_hourglass.get("active") and _hourglass_cap is not None
             and float(_hourglass_cap) < _qld_cap_pct):
         _qld_cap_pct, _qld_cap_why = float(_hourglass_cap), "모래시계"
-    # ④⑤ 컷로스 — 평시 30/20 고정값 대신 경계모드 25/15까지 그대로 반영
-    _cutloss = regime.get("cutloss") or {}
+    # ④⑤ 생산 컷로스 25/15는 QQQ 추세 근거의 단계로 결정한다.
+    _cutloss = cutloss
     _cl = _cutloss.get("status", "ok")
     if _cl == "cutloss_2":
         _cutloss_cap = _cutloss.get("tier2_target")
@@ -2063,7 +2064,7 @@ with tab_now:
         cl = cutloss
         if cl["status"] == "cutloss_2":
             st.error(cl["label"])
-        elif cl["status"] == "cutloss_1":
+        elif cl["status"] in {"cutloss_1", "unknown"}:
             st.warning(cl["label"])
         else:
             st.success(cl["label"])

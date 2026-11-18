@@ -1681,6 +1681,7 @@ def _collect_all_body(
                 ),
                 qld_caps=legacy_qld_caps(
                     rg, accounting.get("weights_pct") or {}),
+                adaptive_cutloss=rg.get("adaptive_cutloss"),
                 accounting_valid=bool(
                     accounting.get("valid") and cash_equiv.get("valid")),
                 total_value_usd=accounting.get("total_value_usd"),
