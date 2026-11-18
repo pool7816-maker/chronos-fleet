@@ -101,6 +101,17 @@ def create_app(access=None, *, writes_enabled=False, web_directory=None, backup_
         from platform_broker_toss_trades import list_reviews
         return response(await run_in_threadpool(list_reviews))
 
+    async def broker_fx_reviews(request):
+        from platform_broker_fx import list_reviews
+        return response(await run_in_threadpool(list_reviews))
+
+    async def broker_fx_ledger(request):
+        from platform_broker_fx import read_journal
+        try:
+            return response(await run_in_threadpool(read_journal))
+        except (OSError, ValueError, RuntimeError, KeyError, TypeError, AttributeError):
+            raise APIError('BROKER_FX_JOURNAL_UNAVAILABLE','환전 정산 원장의 확인서를 대조하지 못했습니다.',503) from None
+
     async def broker_sync_status(request):
         from broker_sync_status import load
         try:
@@ -287,6 +298,8 @@ def create_app(access=None, *, writes_enabled=False, web_directory=None, backup_
         Route("/api/v1/broker-refresh",broker_refresh,methods=["GET"]),
         Route("/api/v1/broker-trade-reviews",broker_trade_reviews,methods=["GET"]),
         Route("/api/v1/broker-toss-trade-reviews",toss_trade_reviews,methods=["GET"]),
+        Route('/api/v1/broker-fx-reviews',broker_fx_reviews,methods=['GET']),
+        Route('/api/v1/broker-fx-ledger',broker_fx_ledger,methods=['GET']),
         Route("/api/v1/broker-sync-status",broker_sync_status,methods=["GET"]),
         Route("/api/v1/performance",performance,methods=["GET"]),
         Route("/api/v1/receipts/{request_id}",receipt,methods=["GET"]),

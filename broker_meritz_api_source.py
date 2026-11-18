@@ -14,6 +14,9 @@ from platform_api_core import digest
 from collections import Counter
 
 MODE = "API_REPORTED_SETTLEMENT"
+# Several catch-up/retry runs may be committed in one day. Keep source lookup
+# independent of an eight-run transport horizon; all bounds still fail closed.
+MAX_SOURCE_RUNS = 64
 
 
 def _with_latest_resources(history, account_pin):
@@ -30,7 +33,7 @@ def _with_latest_resources(history, account_pin):
     found, seen = set(), set()
     newer = {name: [] for name in resources}
     covered = {name: set() for name in resources}
-    for _ in range(8):
+    for _ in range(MAX_SOURCE_RUNS):
         if pointer_raw is None:
             break
         pointer = state._parse_pointer(pointer_raw, seed_pin)
@@ -88,7 +91,7 @@ def _corroborate(bundle, account_pin):
     current = pointer_raw = state._read_pointer(root)
     target = bundle["review"]["settlement_day"]
     seen = set()
-    for _ in range(8):
+    for _ in range(MAX_SOURCE_RUNS):
         if pointer_raw is None:
             break
         pointer = state._parse_pointer(pointer_raw, seed_pin)

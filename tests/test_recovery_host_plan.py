@@ -11,10 +11,16 @@ def reviewed_now():
     return datetime.now(timezone.utc).isoformat()
 
 
-@pytest.fixture(params=[14, 15, 16, "16_without_15",17])
+@pytest.fixture(params=[14, 15, 16, "16_without_15",17,18])
 def selected(temp_db,tmp_path,request):
     with temp_db.conn() as con:
-        if request.param!=17:
+        if request.param!=18:
+            from broker_fx_schema import STATEMENTS as fx
+            for statement in reversed(fx):
+                parts=statement.split()
+                con.execute(f"DROP {parts[1]} {parts[2]}")
+            con.execute("DELETE FROM schema_migrations WHERE version=18")
+        if request.param not in (17,18):
             from broker_toss_trade_schema import STATEMENTS as toss
             for statement in reversed(toss):
                 parts=statement.split()

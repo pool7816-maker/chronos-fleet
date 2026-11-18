@@ -48,6 +48,11 @@ def test_v13_remains_usable_without_14_and_old_outcomes_remain_unknown(temp_db,m
     import analyzers.mutation_sync as sync
     monkeypatch.setattr(sync,'synchronize_portfolio_dependents',lambda *a,**k:{'status':'complete'})
     with database.db_session(write=True) as con:
+        from broker_fx_schema import STATEMENTS as fx
+        for statement in reversed(fx):
+            parts=statement.split()
+            con.execute(f"DROP {parts[1]} {parts[2]}")
+        con.execute("DELETE FROM schema_migrations WHERE version=18")
         from broker_toss_trade_schema import STATEMENTS as toss
         for statement in reversed(toss):
             parts=statement.split()

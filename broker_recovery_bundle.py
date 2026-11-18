@@ -218,7 +218,7 @@ def _manifest_members(files, prefix, manifest_name, manifest):
 def _import_members(root, files):
     """Close optional enrollments over the single original review they need."""
     expected = set()
-    for broker in ("meritz", "toss", "toss-trades"):
+    for broker in ("meritz", "toss", "toss-trades", "fx"):
         name = f"imports/{broker}/enrollment.json"
         if name in files:
             if type(_json_file(root, files, name)) is not dict:

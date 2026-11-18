@@ -109,7 +109,8 @@ def _review_and_save(st, key, command, body, target, *, context=None, invalid=Fa
             elif command == "BROKER_TOSS_DIVIDEND_DAY_IMPORT":
                 preview = client.preview_broker_dividend_day(body, target, context=context)
             elif command in {"BROKER_MERITZ_TRADE_IMPORT", "BROKER_MERITZ_TRADE_REVISE", "BROKER_MERITZ_TRADE_VOID",
-                              "BROKER_TOSS_TRADE_IMPORT", "BROKER_TOSS_TRADE_REVISE", "BROKER_TOSS_TRADE_VOID"}:
+                              "BROKER_TOSS_TRADE_IMPORT", "BROKER_TOSS_TRADE_REVISE", "BROKER_TOSS_TRADE_VOID",
+                              'BROKER_FX_DAY_IMPORT','BROKER_FX_DAY_REVISE'}:
                 preview = client.preview_broker_trade(command, body, target, context=context)
             else:
                 preview = client.preview(command, body, target, context=context)
@@ -294,6 +295,38 @@ def render_api_broker_trade_panel(st):
         if command is not None:
             _review_and_save(st, prefix + "_trade", command, {"review_id": review_id, "reason": reason},
                              {"kind": "NEW"}, invalid=review_id is None or not reason.strip())
+
+
+def render_api_broker_fx_panel(st):
+    from record_taxonomy import BROKER_PROVIDERS,COMMAND_TYPES
+    from broker_fx_cash import COMMANDS
+    with st.expander('환전 통화별 정산 원장'):
+        st.caption('원화·달러 정산 이동을 보관합니다. 현재 잔액은 증권사 잔고 화면에서 확인하며 주식 원화 원가 배정은 별도 확인이 필요합니다.')
+        if st.button('환전 근거·기록 조회',key='api_fx_load'):
+            try:
+                st.session_state['api_fx_catalog']=_client(st).transport('/api/v1/broker-fx-reviews')
+                st.session_state['api_fx_journal']=_client(st).transport('/api/v1/broker-fx-ledger')
+            except (RecordingError,OSError,ValueError) as exc:_error(st,exc)
+        catalog=st.session_state.get('api_fx_catalog',{})
+        if 'verified' in catalog:
+            st.caption(f"기장 후보 {catalog['verified']}일 · 기존 기록 확인 {catalog['recorded']}일 · 추가 확인 {catalog['rejected']}일")
+        if catalog.get('status'):st.info('환전 원천 연결과 자동 반영 설정을 확인하세요.')
+        journal=st.session_state.get('api_fx_journal',{}).get('items',[])
+        if journal:
+            st.dataframe([{'증권사':BROKER_PROVIDERS[row['provider']],'보고 일자':row['day'],
+                'KRW 순이동':row['totals']['KRW']['net'],'USD 순이동':row['totals']['USD']['net'],
+                '연결 근거':row['pairing_label']} for row in journal],hide_index=True)
+        provider=st.selectbox('환전 증권사',tuple(BROKER_PROVIDERS),index=None,
+            format_func=BROKER_PROVIDERS.__getitem__,key='api_fx_provider')
+        command=st.selectbox('환전 기록 유형',tuple(c for c in COMMAND_TYPES if c in COMMANDS),index=None,
+            format_func=COMMAND_TYPES.__getitem__,key='api_fx_command')
+        if provider is None or command is None:return
+        items={row['code']:row['label'] for row in catalog.get('items',[])
+            if row['provider']==provider and row['command']==command}
+        code=st.selectbox('보고된 환전 일자',tuple(items),index=None,format_func=items.__getitem__,key='api_fx_review_id')
+        reason=st.text_area('환전 기장·정정 사유 메모',max_chars=16000,key='api_fx_reason')
+        _review_and_save(st,'api_fx',command,{'review_id':code,'reason':reason},{'kind':'NEW'},
+            invalid=code is None or not reason.strip())
 
 
 def render_api_broker_dividend_import_panel(st):

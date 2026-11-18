@@ -422,6 +422,10 @@ def preview(value):
             if value["command"] == "BROKER_TOSS_DIVIDEND_DAY_IMPORT":
                 from platform_broker_dividends import preview as broker_preview
                 return broker_preview(con, value)
+            from broker_fx_cash import COMMANDS as fx_commands
+            if value['command'] in fx_commands:
+                from platform_broker_fx import preview as fx_preview
+                return fx_preview(con,value)
             from broker_meritz_settlement import COMMANDS as broker_trade_commands
             from broker_toss_settlement import COMMANDS as toss_trade_commands
             if value["command"] in toss_trade_commands:

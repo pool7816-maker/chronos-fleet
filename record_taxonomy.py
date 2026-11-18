@@ -1,5 +1,10 @@
 """Shared stable classifications for legacy UI and the platform recorder."""
 TRADE_ACTIONS = {"BUY": "매수", "SELL": "매도"}
+BROKER_PROVIDERS = {"meritz": "메리츠", "toss": "토스"}
+BROKER_FX_PAIRING_BASES = {
+    "NATIVE_APPLICATION_AND_CASH": "환전 신청·현금 거래 대조",
+    "UNPAIRED_SETTLED_CURRENCY_ROWS": "통화별 정산행 · 개별 환전 연결 미확인",
+}
 TRADE_TYPES = {
     "INVEST": "신규투자 — 입금한 돈 운용 (INVEST)",
     "REBAL": "비중조절 — 기존 자산 간 이동 (REBAL)",
@@ -30,6 +35,8 @@ COMMAND_TYPES = {
     "BROKER_TOSS_TRADE_IMPORT": "토스 결제 매매 기장",
     "BROKER_TOSS_TRADE_REVISE": "토스 결제 매매 정정",
     "BROKER_TOSS_TRADE_VOID": "토스 결제 매매 취소",
+    "BROKER_FX_DAY_IMPORT": "환전 통화별 정산 기장",
+    "BROKER_FX_DAY_REVISE": "환전 정산 기장 정정",
     "TRADE_GROUP_REVISE": "거래 그룹 정정",
     "TRADE_GROUP_VOID": "거래 그룹 취소",
     "SATELLITE_METADATA_SET": "위성 자산 분류",

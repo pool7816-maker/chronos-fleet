@@ -56,12 +56,17 @@ def load():
         automatic_trades=trades.CONFIG.is_file() and trades.read_enrollment()['automatic_initial_records'] is True
     except (OSError,ValueError,RuntimeError,KeyError,TypeError,AttributeError):
         automatic_trades=False
+    try:
+        import platform_broker_fx as fx
+        automatic_fx=fx.CONFIG.is_file() and fx.read_enrollment()['automatic_initial_records'] is True
+    except (OSError,ValueError,RuntimeError,KeyError,TypeError,AttributeError):
+        automatic_fx=False
     types = []
     for provider in PROVIDERS:
         for kind, label in KIND_LABELS.items():
             if kind == "EXECUTION":
                 continue
-            automatic = (provider == "meritz" and kind in {"TRADE", "ORDER"}) or (
+            automatic = (kind=='FX' and automatic_fx) or (provider == "meritz" and kind in {"TRADE", "ORDER"}) or (
                 provider == "toss" and ((kind == "DIVIDEND" and automatic_dividends) or (kind=='TRADE' and automatic_trades)))
             mode = "CONDITIONAL_AUTO" if automatic else "OBSERVATION_ONLY"
             types.append({"provider": provider, "provider_label": PROVIDERS[provider], "kind": kind,
@@ -82,7 +87,7 @@ def load():
                             if job["status"] == "CURRENT" else "수집·기장 처리 확인서 갱신 필요",
             "source_resources": [{"code": name, "status": value["status"], "rows": value["row_count"]}
                                  for name, value in coverage.items()],
-            "schedule": {"daily_kst": "10:20", "boot_delay_minutes": 3},
+            "schedule": {"daily_kst": "10:20", "boot_delay_minutes": 3, "resume_delay_minutes": 3},
             "scope": "연결된 메리츠·토스 계좌에서 API가 반환한 범위입니다. 은행·다른 계좌와 API 미제공 사건까지의 전체 보장은 아닙니다.",
             "cash_basis_note": "메리츠 잔고·예상 잔고와 토스 주문 가능액은 각 표시명대로 동기화합니다. 실제 결제 현금·RP와는 구분합니다.",
             "accounting_note": "수집 완료와 금융 원장 기장은 다릅니다. 이체의 내부·외부 구분, 환전 양 통화, 비용·세금·기업행사는 근거를 확인합니다."}

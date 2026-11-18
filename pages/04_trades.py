@@ -39,7 +39,7 @@ from database import (
 from config import PORTFOLIO_TICKERS
 from write_authority import policy as write_policy
 from ui.streamlit_recording_panel import (render_api_dividend_panel, render_api_trade_editor, render_recording_recovery,
-    render_api_trade_panel, render_api_external_cash_panel, render_api_broker_dividend_import_panel, render_api_broker_trade_panel)
+    render_api_trade_panel, render_api_external_cash_panel, render_api_broker_dividend_import_panel, render_api_broker_trade_panel, render_api_broker_fx_panel)
 from ui.recording_routes import render_common_recording_link
 from record_taxonomy import EXTERNAL_CASH_DIRECTIONS
 from analyzers.cash_accounting import build_live_cash_accounting_view
@@ -104,6 +104,7 @@ render_tax_review_panel()
 if write_policy() != "LEGACY":
     render_recording_recovery(st)
     render_api_broker_trade_panel(st)
+    render_api_broker_fx_panel(st)
 
 try:
     _live_accounting_view = build_live_cash_accounting_view()

@@ -34,6 +34,8 @@ def isolated_database_defaults(monkeypatch, tmp_path):
     monkeypatch.setattr(database, "DB_PATH", None)
     monkeypatch.setattr(database, "DB_CANDIDATES", ())
     monkeypatch.setattr(database, "_LOCAL_DB_PATH", str(tmp_path / "absent-default.db"))
+    import platform_broker_fx
+    monkeypatch.setattr(platform_broker_fx, 'CONFIG', tmp_path / 'absent-fx-enrollment.json')
 
 
 @pytest.fixture

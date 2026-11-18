@@ -41,6 +41,10 @@ from broker_toss_trade_schema import (
     NAME as _TOSS_TRADE_NAME, VERSION as _TOSS_TRADE_VERSION, SQL as _TOSS_TRADE_SQL,
     apply as _apply_toss_trade, validate as _validate_toss_trade,
 )
+from broker_fx_schema import (
+    NAME as _FX_NAME, VERSION as _FX_VERSION, SQL as _FX_SQL,
+    apply as _apply_fx, validate as _validate_fx,
+)
 
 APP_SCHEMA_VERSION = "v2026.08.24-Phase68"
 
@@ -722,6 +726,8 @@ MIGRATIONS = (
               apply=_apply_broker_trade, validate=_validate_broker_trade, required_for_runtime=False),
     Migration(version=_TOSS_TRADE_VERSION, name=_TOSS_TRADE_NAME, signature=_TOSS_TRADE_SQL,
               apply=_apply_toss_trade, validate=_validate_toss_trade, required_for_runtime=False),
+    Migration(version=_FX_VERSION, name=_FX_NAME, signature=_FX_SQL,
+              apply=_apply_fx, validate=_validate_fx, required_for_runtime=False),
 )
 EXPECTED_SCHEMA_VERSION = MIGRATIONS[-1].version
 

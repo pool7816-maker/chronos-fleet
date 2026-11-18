@@ -580,6 +580,40 @@
       ],
       "surface": "APP",
       "derivative": "PORTFOLIO"
+    },
+    {
+      "code": "BROKER_FX_DAY_IMPORT",
+      "label": "환전 통화별 정산 기장",
+      "state": "IMPLEMENTED_V18",
+      "services": [
+        "broker_fx_import:apply",
+        "broker_fx_import:bind_receipt"
+      ],
+      "target": "NEW",
+      "required_body": [
+        "review_id",
+        "reason",
+        "expected_review_sha256"
+      ],
+      "surface": "APP",
+      "derivative": "NONE"
+    },
+    {
+      "code": "BROKER_FX_DAY_REVISE",
+      "label": "환전 정산 기장 정정",
+      "state": "IMPLEMENTED_V18",
+      "services": [
+        "broker_fx_import:apply",
+        "broker_fx_import:bind_receipt"
+      ],
+      "target": "NEW",
+      "required_body": [
+        "review_id",
+        "reason",
+        "expected_review_sha256"
+      ],
+      "surface": "APP",
+      "derivative": "NONE"
     }
   ],
   "tool_dispositions": {

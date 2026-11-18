@@ -115,6 +115,11 @@ def test_schema_14_can_keep_manual_command_and_cannot_open_optional_batch(temp_d
     from schema_migrations import inspect_schema
 
     with temp_db.conn() as con:
+        from broker_fx_schema import STATEMENTS as fx
+        for statement in reversed(fx):
+            parts=statement.split()
+            con.execute(f"DROP {parts[1]} {parts[2]}")
+        con.execute("DELETE FROM schema_migrations WHERE version=18")
         from broker_toss_trade_schema import STATEMENTS as toss
         for statement in reversed(toss):
             parts=statement.split()
@@ -132,7 +137,7 @@ def test_schema_14_can_keep_manual_command_and_cannot_open_optional_batch(temp_d
         con.execute("DROP TABLE broker_dividend_day")
         con.execute("DELETE FROM schema_migrations WHERE version=15")
     status = inspect_schema()
-    assert status.compatible and status.current_version == 14 and status.pending_versions == (15, 16,17)
+    assert status.compatible and status.current_version == 14 and status.pending_versions == (15, 16,17,18)
     with pytest.raises(core.APIError) as error:
         preview(_draft(reviewed[0]))
     assert error.value.code == "OPTIONAL_MIGRATION_REQUIRED"

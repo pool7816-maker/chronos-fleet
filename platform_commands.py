@@ -182,9 +182,20 @@ def execute(principal, envelope, *, writes_enabled=False, new_record_guard=None)
             scope, prices = "PORTFOLIO", None
             broker_day = None
             broker_trade = None
+            broker_fx = None
             from broker_meritz_settlement import COMMANDS as broker_trade_commands
             from broker_toss_settlement import COMMANDS as toss_trade_commands
-            if command in broker_trade_commands | toss_trade_commands:
+            from broker_fx_cash import COMMANDS as fx_commands
+            if command in fx_commands:
+                import platform_broker_fx
+                from broker_fx_import import apply as apply_fx
+                broker_fx = platform_broker_fx.prepare(con, command, envelope['body'])
+                facts = apply_fx(con, broker_fx['plan'], principal=principal, request_id=request_id)
+                before, after = broker_fx['plan']['previous'], facts
+                day, scope = broker_fx['plan']['source']['cash_day'], 'NONE'
+                audit = {'object_type':command,'object_key':core.canonical({k:broker_fx['plan']['source'][k]
+                    for k in ('provider','account_uuid','cash_day')}),'before':before,'after':after,'reason':broker_fx['plan']['reason']}
+            elif command in broker_trade_commands | toss_trade_commands:
                 from broker_trade_import import apply as apply_broker_trade
                 import platform_broker_trades
                 import platform_broker_toss_trades
@@ -249,6 +260,10 @@ def execute(principal, envelope, *, writes_enabled=False, new_record_guard=None)
                 from broker_trade_import import bind_receipt as bind_trade_receipt
                 bind_trade_receipt(con, broker_trade["plan"], facts, principal=principal, request_id=request_id)
                 trade_adapter.require_current(broker_trade)
+            if broker_fx is not None:
+                from broker_fx_import import bind_receipt as bind_fx_receipt
+                bind_fx_receipt(con, broker_fx['plan'], facts, principal=principal, request_id=request_id)
+                platform_broker_fx.require_current(broker_fx)
             if not isinstance(new_record_guard(con), dict):
                 raise core.APIError("BACKUP_NOT_READY", "마지막 백업 확인 근거가 필요합니다.", 503)
     except (ValueError, TypeError, OverflowError) as exc:

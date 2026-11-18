@@ -73,3 +73,17 @@ def test_pointer_change_during_replay_never_certifies_mixed_sources(committed, m
     monkeypatch.setattr(source.state, '_read_pointer', lambda *a: next(values))
     with pytest.raises(ValueError, match='SOURCE_CHANGED'):
         source._with_latest_resources(history, ACCOUNT)
+
+
+def test_repeated_collections_do_not_hide_the_ninth_intervening_settlement(committed,monkeypatch):
+    history,frames=committed
+    names=['retry'+str(i) for i in range(10)]+['middle','oldest']
+    for name in names[:10]:frames[name]=deepcopy(frames['newest'])
+    monkeypatch.setattr(source.state,'_read_pointer',lambda *_:names[0].encode())
+    def bundle(folder,*_):
+        index=names.index(folder.name)
+        prior=names[index+1].encode() if index+1<len(names) else None
+        return {'name':folder.name,'finished_at':'2026-11-15T01:00:00+00:00'},prior,{}
+    monkeypatch.setattr(source.state,'_bundle',bundle)
+    parts=source._with_latest_resources(history,ACCOUNT)['resources']['transactions']
+    assert any(part['resource']['rows']==['middle'] for part in parts)

@@ -62,7 +62,7 @@ def validate_logical_path(value):
         if policy is not None and policy.fullmatch(parts[2]):
             return value
     if root == "imports":
-        if len(parts) == 3 and parts[1] in {"meritz", "toss", "toss-trades"} and parts[2] == "enrollment.json":
+        if len(parts) == 3 and parts[1] in {"meritz", "toss", "toss-trades", "fx"} and parts[2] == "enrollment.json":
             return value
         if len(parts) == 3 and parts[1] == "review-index" and re.fullmatch(r"[0-9a-f]{32}_(started|finished)\.json", parts[2]):
             return value
@@ -121,11 +121,13 @@ def _import_entries():
     import platform_broker_trades as trades
     import platform_broker_dividends as dividends
     import platform_broker_toss_trades as toss_trades
+    import platform_broker_fx as fx
     import broker_review_store as original
     selected = []
     for name, module, validate in (("meritz", trades, trades.read_enrollment),
                                     ("toss", dividends, dividends._enrollment),
-                                    ("toss-trades", toss_trades, toss_trades.read_enrollment)):
+                                    ("toss-trades", toss_trades, toss_trades.read_enrollment),
+                                    ('fx',fx,fx.read_enrollment)):
         if not module.CONFIG.exists():
             continue
         validate()

@@ -80,8 +80,9 @@ def post_verified_initials():
 def post_all_verified_initials():
     from broker_dividend_worker import post_verified_dividends
     from broker_toss_trade_worker import post_verified_initials as post_toss
+    from broker_fx_worker import post_verified_initials as post_fx
     results = {"meritz_trades": post_verified_initials(), "toss_dividends": post_verified_dividends(),
-               "toss_trades": post_toss()}
+               "toss_trades": post_toss(), 'fx_days': post_fx()}
     values = [value for value in results.values() if value is not None]
     if not values:
         return None
