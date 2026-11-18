@@ -407,6 +407,8 @@ def build_operations_snapshot(
     bond_defense_overlay: Mapping | None = None,
     satellite_theme_by_ticker: Mapping[str, str] | None = None,
     include_collection_health: bool = True,
+    include_archived_reference: bool = False,
+    now: datetime | None = None,
 ) -> dict:
     """주입 인자가 없을 때만 최신 정본을 읽어 공통 화면 스냅샷을 만든다."""
     live_read = regime is None
@@ -617,7 +619,7 @@ def build_operations_snapshot(
         r.get("vix"), r.get("vix_weather"), layer0_active=layer0_active)
 
     candidate_bands = _asset_band_rows(snap)
-    legacy_actions = _actual_action_rows(r, candidate_bands)
+    legacy_actions = _actual_action_rows(r, candidate_bands) if include_archived_reference else []
     actual_actions = (
         _adaptive_transition_action_rows(transition)
         if auth.get("adaptive_production") else []
@@ -670,9 +672,12 @@ def build_operations_snapshot(
             "state": "BLOCKED_ENGINE",
             "reason": f"adaptive 그림자 계산 실패: {type(exc).__name__}",
         }
-    return {
+    from analyzers.portfolio_trim import portfolio_trim_judgment
+
+    observed_at = now or datetime.now(ZoneInfo("Asia/Seoul"))
+    console = {
         "schema_version": "phase44.v1",
-        "generated_at_kst": datetime.now(ZoneInfo("Asia/Seoul")).isoformat(timespec="seconds"),
+        "generated_at_kst": observed_at.astimezone(ZoneInfo("Asia/Seoul")).isoformat(timespec="seconds"),
         "source_as_of": {
             "market": r.get("date") or snap.get("as_of_date"),
             "portfolio": (portfolio_snapshot or {}).get("date"),
@@ -733,17 +738,8 @@ def build_operations_snapshot(
                 ],
                 "shadow_decision": adaptive_shadow,
             },
-            "legacy_reference": {
-                "policy_version": auth.get("archived_policy_version"),
-                "authority": "ARCHIVED_REFERENCE",
-                "actions": legacy_actions,
-            },
             "conflict_count": sum(
                 1 for item in actual_actions
-                if item["transition_alignment"]["code"] == "DIVERGENT"
-            ),
-            "legacy_conflict_count": sum(
-                1 for item in legacy_actions
                 if item["transition_alignment"]["code"] == "DIVERGENT"
             ),
         },
@@ -758,7 +754,19 @@ def build_operations_snapshot(
             "risk_budget": risk_budget,
         },
         "tactics": tactics,
+        "strategy_controls": adaptive_controls,
         "health": {**summarize_findings(findings), "findings": findings},
         "regime": r,
         "ui": {"state_signature": signature, "default_open_panels": panels},
     }
+    if include_archived_reference:
+        console["strategy_horizons"]["legacy_reference"] = {
+            "policy_version": auth.get("archived_policy_version"),
+            "authority": "ARCHIVED_REFERENCE",
+            "actions": legacy_actions,
+        }
+        console["strategy_horizons"]["legacy_conflict_count"] = sum(
+            item["transition_alignment"]["code"] == "DIVERGENT" for item in legacy_actions
+        )
+    console["portfolio_trim"] = portfolio_trim_judgment(console, now=observed_at)
+    return console

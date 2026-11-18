@@ -20,3 +20,8 @@
 .broker-holdings{overflow-x:auto;margin-bottom:18px}.broker-holdings table{width:100%;border-collapse:collapse;min-width:330px;font-size:12px;font-variant-numeric:tabular-nums}.broker-holdings th,.broker-holdings td{text-align:right;padding:10px 12px;border-bottom:1px solid var(--line);white-space:nowrap}.broker-holdings th:first-child{text-align:left}.broker-holdings tbody tr:last-child>*{border-bottom:none}.broker-holdings th small{display:block;color:var(--muted);font-weight:normal;margin-top:3px}
 
 .broker-activity-list{max-height:300px;overflow-y:auto;padding-right:8px}
+
+.trim-row{border-top:1px solid var(--line)}
+.trim-row summary small{margin-top:4px;font-variant-numeric:tabular-nums}
+.trim-row p,.trim-evidence{overflow-wrap:anywhere}
+.trim-evidence{border-top:1px solid var(--line)}

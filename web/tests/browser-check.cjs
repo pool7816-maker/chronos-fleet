@@ -17,6 +17,12 @@ const brokerFixture={status:'CURRENT',reason:null,last_run_at:'2026-06-01T12:00:
   cash:[{provider:'meritz',basis:'MERITZ_BALANCE',currency:'USD',amount:'80',observed_at:'2026-06-01T12:00:00+09:00'}],
   accounts:{meritz:{holdings:{rows:[brokerPosition],observed_at:'2026-06-01T12:00:00+09:00'}},
     toss:{holdings:{rows:[],observed_at:'2026-06-01T12:00:00+09:00'}}}};
+const trimFixture={state:'READY',observed_at:'2026-06-01T03:00:00Z',
+  policy_as_of:'2026-06-01',portfolio_as_of:'2026-06-01',price_as_of:'2026-05-29',
+  policy_version:'satellite_bucket_v2.1',basis_label:'정책 포트폴리오 총 평가액',reason:null,
+  rows:[{ticker:'TEST',current_pct:26.34,limit_pct:15,action:'REVIEW_TRIM_TO_SOFT_MAX',
+    reason:'실효 상한 초과폭 기준 충족'}],judgment_sha256:'a'.repeat(64),
+  qld_limit_pct:15,risk_buys_blocked:true,blocked_buy_tickers:['TEST'],control_reasons:['시장 위기 제한']};
 const result={layouts:[],interactions:[],errors:[],production_writes:false};
 async function run(){
  const browser=await chromium.launch({headless:true,channel:'msedge'});
@@ -57,9 +63,9 @@ async function run(){
   // No actual server write path is invoked. This context has only synthetic transport responses.
   const context=await browser.newContext({viewport:{width:390,height:1100},serviceWorkers:'block'});
   const mock=await context.newPage();mock.on('pageerror',e=>result.errors.push(e.message));
-  let posts=0,brokerReads=0,mode='lost',saved=null;
+  let posts=0,brokerReads=0,mode='lost',saved=null,trimRead=trimFixture;
   await mock.route('**/api/v1/health',r=>r.fulfill({json:{writes_enabled:true}}));
-  await mock.route('**/api/v1/briefing',r=>r.fulfill({json:{...fixture,broker_current_portfolio:brokerFixture,
+  await mock.route('**/api/v1/briefing',r=>r.fulfill({json:{...fixture,broker_current_portfolio:brokerFixture,portfolio_trim:trimRead,
     capability:{...fixture.capability,schema_version:12,record_receipts_available:true,writer_available:true}}}));
   await mock.route('**/api/v1/broker-activity',r=>{
    brokerReads++;
@@ -94,10 +100,37 @@ async function run(){
   await mock.getByText('80.00 USD',{exact:true}).first().waitFor();
   await mock.getByText('330.00 USD',{exact:true}).waitFor();
   await mock.getByText('1.25주',{exact:true}).waitFor();
+  await mock.setViewportSize({width:320,height:1100});
+  const trim=mock.getByRole('region',{name:'종목 비중 축소 검토'});
+  await trim.getByText('TEST · 즉시 축소 검토',{exact:true}).click();
+  await trim.getByText('정책 비중 26.34% · 실효 상한 15.00%',{exact:true}).waitFor();
+  await trim.getByText('실효 상한 초과폭 기준 충족',{exact:true}).waitFor();
+  await trim.getByText('판단에 사용한 자료',{exact:true}).click();
+  await trim.getByText('정책 포트폴리오 총 평가액',{exact:true}).waitFor();
+  await trim.getByText('시장 위기 제한',{exact:true}).waitFor();
+  assert.equal(await trim.locator('time').getAttribute('datetime'),trimFixture.observed_at);
+  assert.match(await trim.locator('time').textContent(),/KST$/);
+  assert.ok(await mock.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth+1));
   await mock.getByRole('button',{name:'금액 숨기기',exact:true}).click();
   await mock.getByText('••••',{exact:true}).first().waitFor();
   assert.equal(await mock.getByText('80.00 USD',{exact:true}).count(),0);
   result.interactions.push('broker quantity and amount mask');
+  await trim.getByText('정책 비중 •••• · 실효 상한 15.00%',{exact:true}).waitFor();
+  trimRead={...trimFixture,state:'UNAVAILABLE',reason:'현재 판단 자료 확인 중'};
+  await mock.getByRole('button',{name:'새로고침',exact:true}).click();
+  await trim.getByText('현재 판단 자료 확인 중',{exact:true}).waitFor();
+  assert.equal(await trim.getByText('TEST · 즉시 축소 검토',{exact:true}).count(),0);
+  assert.equal(await trim.getByText('현재 상한을 초과한 종목이 없습니다.',{exact:true}).count(),0);
+  trimRead={...trimFixture,rows:[]};
+  await mock.getByRole('button',{name:'새로고침',exact:true}).click();
+  await trim.getByText('현재 상한을 초과한 종목이 없습니다.',{exact:true}).waitFor();
+  await context.setOffline(true);
+  await trim.getByText('비중 축소 판단을 확인할 수 없습니다.',{exact:true}).waitFor();
+  await context.setOffline(false);
+  await mock.getByRole('button',{name:'새로고침',exact:true}).click();
+  await trim.getByText('현재 상한을 초과한 종목이 없습니다.',{exact:true}).waitFor();
+  await mock.setViewportSize({width:390,height:1100});
+  result.interactions.push('policy trim source, mask, unavailability and offline judgment at 320px');
   assert.equal(brokerReads,0);
   await records();
   await mock.getByText('토스 · 배당 · TEST',{exact:true}).waitFor();

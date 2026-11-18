@@ -18,6 +18,7 @@ import {BrokerActivity} from './BrokerActivity';
 import {BrokerTradeCommands,brokerTradeCodes} from './BrokerTradeCommands';
 import {BrokerFxCommands,brokerFxCodes} from './BrokerFxCommands';
 import {BrokerSyncStatus} from './BrokerSyncStatus';
+import {PortfolioTrim} from './PortfolioTrim';
 import {startRefreshPolling} from './refresh-polling.mjs';
 import {externalCodes} from './external-command-input.mjs';
 import {cashCommandBody} from './cash-command-input.mjs';
@@ -57,8 +58,9 @@ function App() {
     {error&&<div className="notice warn" role="alert">{error}{snapshot&&<small>마지막 조회: {new Date(snapshot.captured_at).toLocaleString('ko-KR')}</small>}</div>}
     {!snapshot?<section className="empty"><h2>{loading?'자료를 읽고 있습니다':'본인 서버 연결을 기다립니다'}</h2><p>연결되지 않은 수치는 빈칸으로 표시합니다. 개인 서버의 앱 주소에서 다시 확인하세요.</p><button onClick={refresh} disabled={loading}>연결 다시 확인</button></section>:<>
       {page==='home'&&v&&<>
-        <BrokerPortfolio key="home" data={broker} mask={mask} overview showAll={()=>go('positions')}/>
         <div className="context-strip"><div><span className="dot"/> {v.market_label || '현재 운용 판단 확인 필요'}</div><button className="text-button" onClick={()=>go('more')}>자료·차단 조건 확인 →</button></div>
+        <PortfolioTrim value={connected ? snapshot.portfolio_trim : undefined} mask={mask}/>
+        <BrokerPortfolio key="home" data={broker} mask={mask} overview showAll={()=>go('positions')}/>
         <div className="quick"><span>실제 거래와 원장 기록</span><div>{[['TRADE','거래 기록'],['CASH','현금 대사'],['DECISION','판단 기록']].map(([code,label])=><button key={code} onClick={()=>{setKind(code);go('records');}}>{label}</button>)}</div></div>
       </>}
       {page==='positions'&&<BrokerPortfolio key="positions" data={broker} mask={mask}/>}

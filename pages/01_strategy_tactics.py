@@ -16,7 +16,6 @@ from ui.broker_current_portfolio_panel import display_policy_snapshot, load_curr
 from ui.core_transition_panel import render_core_transition_panel
 from ui.strategy_calculator_panel import render_strategy_calculator_panel
 from ui.console_components import (
-    action_label,
     execution_label,
     format_percent_label,
     funding_option_label,
@@ -211,50 +210,6 @@ def _render_transition_review(console: dict) -> None:
     st.caption(transition.get("next_step") or "승인 전에는 어떤 주문도 실행하지 않습니다.")
 
 
-def _render_legacy_reference(actual: dict, execution: dict, conflict_count: int) -> None:
-    """구전략을 주문 권위 없이 감사·회귀 비교용으로만 보존한다."""
-    actions = actual.get("actions") or []
-    title = (
-        f"보관된 기존 전략 v5 비교 결과 · {len(actions)}건"
-        f" · {production_policy_display_name()}과 반대 방향 {conflict_count}건"
-    )
-    with st.expander(title, expanded=False):
-        st.caption(
-            "기존 전략 v5는 생산·주문 권한이 없습니다. 과거 동작 회귀와 전환 효과를 "
-            "감사하기 위한 참고 결과이며 현재 매매 근거로 사용하지 않습니다."
-        )
-        if execution["state"] == "READY":
-            st.success("데이터·보유 판단 가능 · 주문 승인과는 별개")
-        else:
-            st.warning(
-                f"판단 상태: {execution_label(execution['state'])} — "
-                + " / ".join(execution.get("reasons") or [])
-            )
-        if not actions:
-            st.info("현재 기존 정책의 매수·매도 지시가 없습니다.")
-            return
-        for item in actions:
-            alignment = item["transition_alignment"]
-            icon = {"ALIGNED": "🟢", "NEUTRAL": "⚪", "DIVERGENT": "🟠"}[alignment["code"]]
-            with st.container(border=True):
-                st.markdown(f"#### {action_label(item['action'])} · {item['ticker']}")
-                top = st.columns([1, 1.25, 1.35])
-                top[0].markdown("**기존 전략 목표**  \n" + format_percent_label(item.get("target_pct")))
-                top[1].markdown("**자금·집행 상태**  \n" + execution_label(item["execution_state"]))
-                top[2].markdown(f"**{production_policy_display_name()}과의 관계**  \n{icon} {alignment['label']}")
-                st.caption("판단 근거")
-                st.write(item["reason"])
-                if item.get("required_usd") is not None:
-                    money = st.columns(3)
-                    money[0].metric("필요액", f"${item['required_usd']:,.2f}")
-                    money[1].metric("사용 가능 원장 현금", f"${float(item.get('cash_available_usd') or 0):,.2f}")
-                    money[2].metric("부족액", f"${float(item.get('cash_shortfall_usd') or 0):,.2f}")
-                    options = [funding_option_label(value) for value in item.get("funding_options") or []]
-                    st.caption("자금 선택지: " + " · ".join(options or ["없음"]))
-                if alignment["code"] == "DIVERGENT":
-                    st.warning(alignment["reason"] + " 보관 결과를 현재 지시로 승격하지 않습니다.")
-
-
 inject_console_css()
 st.title("🧭 전략·전술")
 from ui.broker_refresh_panel import watch_broker_publication
@@ -280,18 +235,12 @@ render_health_banner(console["health"], compact=True)
 
 horizons = console["strategy_horizons"]
 destination = horizons["destination"]
-execution = console["execution"]
 
 if settled_cash_ready:
     _render_transition_review(console)
 else:
     st.subheader(f"{production_policy_display_name()} 전환 운용")
     st.info("증권사 결제 현금 확인을 기다리고 있습니다. 전환 금액·주문 수량 계산은 보류 상태입니다.")
-_render_legacy_reference(
-    horizons.get("legacy_reference") or {},
-    execution,
-    int(horizons.get("legacy_conflict_count") or 0),
-)
 
 _ammo_cycle = load_active_deep_buy_ammo_cycle()
 _gear_active = str((console.get("regime") or {}).get("gear_state") or "standby") != "standby"
@@ -445,33 +394,23 @@ for state in state_policies:
             st.caption("가상 미리보기 · 현재 지시 아님")
 
 st.divider()
-active_tactics = [
-    item for item in console["tactics"]
-    if item["active"] and item.get("destination_enabled", True)
-]
-inactive_tactics = [
-    item for item in console["tactics"]
-    if not item["active"] and item.get("destination_enabled", True)
-]
+current_tactics = [item for item in console["tactics"] if item["destination_enabled"]]
+unconfirmed_cutloss = next((
+    item for item in current_tactics
+    if item["id"] == "cutloss"
+    and item["evidence"].get("evidence_status") not in {"CONFIRMED", "RETAINED"}
+), None)
+if unconfirmed_cutloss is not None:
+    current_tactics.remove(unconfirmed_cutloss)
+    st.warning("QLD 컷로스는 완료 QQQ 세션의 추세 근거를 확인해야 합니다.")
+active_tactics = [item for item in current_tactics if item["destination_active"]]
+inactive_tactics = [item for item in current_tactics if not item["destination_active"]]
 st.subheader(f"현재 생산 전술 · 활성 {len(active_tactics)}개")
-legacy_only_active = [
-    item for item in console["tactics"]
-    if item["active"] and not item.get("destination_enabled", True)
-]
-if legacy_only_active:
-    st.info(
-        " · ".join(item["label"] for item in legacy_only_active)
-        + "은 보관된 구전략 전용이라 현재 생산 판단에는 적용되지 않습니다."
-    )
 if not active_tactics:
     st.success("현재 기본 상태 밴드 위에 추가로 겹친 전술이 없습니다.")
 for item in active_tactics:
     with st.expander(f"● {item['label']} · {item['category']}", expanded=True):
-        st.caption(
-            "적용 범위: "
-            + ("구전략 전용 · 현재 비활성" if not item.get("destination_enabled", True)
-               else production_policy_display_name())
-        )
+        st.caption(f"적용 범위 · {production_policy_display_name()}")
         st.write(item["impact"])
         st.caption(f"현재 근거: {_evidence_text(item['evidence'])}")
         st.caption(f"발동: {item['trigger']} · 해제: {item['release']}")

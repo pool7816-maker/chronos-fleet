@@ -122,9 +122,16 @@ def render(event,*,sent_at=None):
         delivered=instant(sent_at).astimezone(timezone(timedelta(hours=9))).strftime('%Y-%m-%d %H:%M:%S KST')
         delayed=f'\n지연 전달 · 전송 {delivered}'
     if risk:
+        from analyzers.portfolio_trim import BASIS_LABEL
+
+        evidence = event.get("evidence")
+        detail = (
+            f"\n{BASIS_LABEL}\n{evidence['reason']}\n완료 QQQ 세션 {evidence['price_as_of']}"
+            if evidence else ""
+        )
         return (
             f"크로노스 비중 축소 검토\n{event['ticker']} {event['current_pct']:.2f}% · "
-            f"실효 상한 {event['limit_pct']:.2f}%\n기준 {stamp}{delayed}\n"
+            f"실효 상한 {event['limit_pct']:.2f}%{detail}\n기준 {stamp}{delayed}\n"
             f"사건 {event['event_id']}"
         )
     return f"크로노스 {phase}\n{labels[event['code']]}\n발생 {stamp}{delayed}\n사건 {event['event_id']}"
@@ -135,9 +142,19 @@ def _valid_trim_ticker(ticker):
 
 
 def _valid_trim_alert(alert):
-    if (not isinstance(alert, dict) or set(alert) != {'ticker', 'current_pct', 'limit_pct'}
+    fields = {'ticker', 'current_pct', 'limit_pct'}
+    if (not isinstance(alert, dict) or set(alert) not in (fields, fields | {'evidence'})
             or not _valid_trim_ticker(alert['ticker'])):
         return False
+    if 'evidence' in alert:
+        evidence = alert['evidence']
+        if (not isinstance(evidence, dict) or set(evidence) != {'reason', 'price_as_of', 'judgment_sha256'}
+                or not isinstance(evidence['reason'], str) or not 0 < len(evidence['reason']) <= 200
+                or not isinstance(evidence['price_as_of'], str)
+                or not re.fullmatch(r'\d{4}-\d{2}-\d{2}', evidence['price_as_of'])
+                or not isinstance(evidence['judgment_sha256'], str)
+                or not re.fullmatch(r'[0-9a-f]{64}', evidence['judgment_sha256'])):
+            return False
     current, limit = alert['current_pct'], alert['limit_pct']
     return (type(current) in (int, float) and type(limit) in (int, float)
             and 0 <= limit < current <= 100 and math.isfinite(current) and math.isfinite(limit))
@@ -148,13 +165,15 @@ def validate_event(event, *, broker=False, risk=False):
     common_fields = {'event_id', 'code', 'severity', 'event', 'observed_at'}
     risk_fields = {'ticker', 'current_pct', 'limit_pct'}
     required = common_fields | risk_fields if risk else common_fields
-    if (not isinstance(event, dict) or set(event) != required
+    optional = {'evidence'} if risk else set()
+    if (not isinstance(event, dict) or not required <= set(event) <= required | optional
             or event['code'] not in ({RISK_EVENT} if risk else labels)
             or event['event'] not in ({'OPEN'} if risk else {'OPEN', 'RECOVERED'})
             or event['severity'] not in {'warning', 'critical'}
             or str(uuid.UUID(event['event_id'])) != event['event_id']):
         raise ValueError('Invalid diagnostic event')
-    if risk and (event['severity'] != 'warning' or not _valid_trim_alert({k: event[k] for k in risk_fields})):
+    if risk and (event['severity'] != 'warning'
+                 or not _valid_trim_alert({k: event[k] for k in (risk_fields | optional) & event.keys()})):
         raise ValueError('Invalid portfolio risk event')
     instant(event['observed_at'])
 

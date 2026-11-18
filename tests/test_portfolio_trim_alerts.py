@@ -1,8 +1,8 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from analyzers.portfolio_trim_alerts import portfolio_trim_observation
+from analyzers.portfolio_trim_alerts import portfolio_trim_judgment, portfolio_trim_observation
 
 
 NOW = datetime(2026, 11, 18, 10, tzinfo=timezone.utc)
@@ -39,14 +39,21 @@ def _console():
 
 
 def test_weight_warnings_follow_adopted_immediate_review_for_multiple_tickers():
-    assert portfolio_trim_observation(_console(), now=NOW) == {
-        "observed_at": NOW.isoformat(),
-        "alerts": [
-            {"ticker": "QLD", "current_pct": 26.34, "limit_pct": 15.0},
-            {"ticker": "RSSY", "current_pct": 11.2, "limit_pct": 9.0},
-        ],
-        "breached_tickers": ["CTA", "QLD", "RSSY"],
-    }
+    console = _console()
+    judgment = portfolio_trim_judgment(console, now=NOW)
+    observation = portfolio_trim_observation(console, now=NOW)
+    assert judgment["state"] == "READY" and observation["observed_at"] == judgment["observed_at"]
+    assert observation["breached_tickers"] == ["CTA", "QLD", "RSSY"]
+    assert [(row["ticker"], row["current_pct"], row["limit_pct"]) for row in observation["alerts"]] == [
+        ("QLD", 26.34, 15.0), ("RSSY", 11.2, 9.0),
+    ]
+    for row, alert in zip(judgment["rows"][:2], observation["alerts"]):
+        assert alert["evidence"] == {
+            "reason": row["reason"], "price_as_of": judgment["price_as_of"],
+            "judgment_sha256": judgment["judgment_sha256"],
+        }
+    later = portfolio_trim_judgment(console, now=NOW + timedelta(seconds=30))
+    assert later["judgment_sha256"] == judgment["judgment_sha256"]
 
 
 @pytest.mark.parametrize("change", (
@@ -57,7 +64,10 @@ def test_weight_warnings_follow_adopted_immediate_review_for_multiple_tickers():
     {"regime": {}},
 ))
 def test_missing_or_mismatched_evidence_cannot_close_alerts(change):
-    assert portfolio_trim_observation({**_console(), **change}, now=NOW) is None
+    invalid = {**_console(), **change}
+    result = portfolio_trim_judgment(invalid, now=NOW)
+    assert result["state"] == "UNAVAILABLE" and result["reason"] and result["rows"] == []
+    assert portfolio_trim_observation(invalid, now=NOW) is None
 
 
 def test_only_completed_qqq_session_and_confirmed_cutloss_are_usable():

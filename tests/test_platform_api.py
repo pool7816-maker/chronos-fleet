@@ -234,9 +234,11 @@ def test_missing_database_never_created_and_invalid_revision_not_zero(temp_db,mo
 
 def test_briefing_is_one_snapshot_and_empty_not_failed_zero(temp_db,monkeypatch):
     before=hashlib.sha256(Path(temp_db.path).read_bytes()).hexdigest()
-    monkeypatch.setattr(core,"_packet",lambda:{"test":"no calculations replaced"})
+    trim = {"state":"UNAVAILABLE","reason":"판정 근거 확인 필요","rows":[]}
+    monkeypatch.setattr(core,"_packet",lambda:{"portfolio":{"trim_judgment":trim}})
     result=core.read_briefing()
     assert result["atomic_database_snapshot"] and not result["external_network_used"]
+    assert result["portfolio_trim"]==trim
     assert result["trades"]["state"]=="EMPTY" and result["decisions"]["state"]=="EMPTY"
     assert result["portfolio"]["found"] is False
     assert hashlib.sha256(Path(temp_db.path).read_bytes()).hexdigest()==before

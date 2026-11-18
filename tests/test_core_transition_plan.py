@@ -3,7 +3,7 @@ from copy import deepcopy
 import pytest
 from streamlit.testing.v1 import AppTest
 
-from analyzers.core_transition_plan import build_core_transition_stage
+from analyzers.core_transition_plan import bond_research_rows, build_core_transition_stage
 from config import ADAPTIVE_GROWTH_POLICY, CORE_TRANSITION_POLICY
 
 
@@ -79,8 +79,6 @@ def test_review_cursor_can_advance_only_along_configured_schedule():
 
 
 def test_bond_research_targets_conserve_core_at_every_review():
-    from ui.core_transition_tactics import bond_research_rows
-
     for pct in CORE_TRANSITION_POLICY["stage_percentages"]:
         stage = build_core_transition_stage(pct)
         regimes = bond_research_rows(stage)

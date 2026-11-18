@@ -120,6 +120,7 @@ def read_briefing():
         result = normalize_json_value({"contract": "chronos.platform.snapshot.v1",
             "captured_at": datetime.now(timezone.utc).isoformat(), "record_state": state,
             "capability": capability, "packet": packet, "portfolio": portfolio, "policy": policy,
+            "portfolio_trim": (packet.get("portfolio") or {}).get("trim_judgment"),
             "trades": {"state": "PARTIAL" if len(rows)>100 else "AVAILABLE" if rows else "EMPTY",
                 "items": [dict(zip(columns, row)) for row in rows[:100]], "matched_count": total,
                 "truncated": len(rows)>100}, "decisions": decisions,

@@ -6,7 +6,7 @@ import json
 import math
 import re
 
-from config import ADAPTIVE_GROWTH_POLICY, CORE_TRANSITION_POLICY, LEGACY_STRATEGY_POLICY
+from config import ADAPTIVE_GROWTH_POLICY, BOND_COMOVEMENT_POLICY, CORE_TRANSITION_POLICY, LEGACY_STRATEGY_POLICY
 
 
 BAND_FIELDS = ("hard_floor", "soft_min", "target", "soft_max", "hard_cap")
@@ -120,3 +120,30 @@ def build_core_transition_stage(progress_pct: int | None = None, *, profile: Map
         "retiring_tickers": tuple(ticker for ticker in start if ticker not in end),
         "residual_tickers": tuple(ticker for ticker, role in roles.items() if role == "RETIRED_RESIDUAL"),
     }
+
+
+def bond_research_rows(stage: Mapping) -> dict[str, dict[str, float]]:
+    """Blend full B-1 research compositions, including fixed and retiring roles."""
+    previous = BOND_COMOVEMENT_POLICY["research_targets"]
+    candidate = CORE_TRANSITION_POLICY["bond_research_targets"]
+    before_core = ADAPTIVE_GROWTH_POLICY["permanent_core"]
+    after_core = CORE_TRANSITION_POLICY["target_core"]
+    progress = stage["progress_pct"] / 100
+    rows = {}
+    if set(previous) != set(candidate):
+        raise ValueError("채권 오버레이의 상태 목록이 일치해야 합니다.")
+    for state, terminal in candidate.items():
+        if not set(terminal) <= set(after_core) or not set(previous[state]) <= set(before_core):
+            raise ValueError("각 오버레이는 해당 정책의 코어만 사용할 수 있습니다.")
+        before = {ticker: band["target"] for ticker, band in before_core.items()} | previous[state]
+        after = {ticker: band["target"] for ticker, band in after_core.items()} | terminal
+        targets = {}
+        for ticker, band in stage["bands"].items():
+            target = round((1 - progress) * before.get(ticker, 0) + progress * after.get(ticker, 0), 12)
+            if not band["hard_floor"] <= target <= band["hard_cap"]:
+                raise ValueError(f"{state} · {ticker} 연구 목표가 단계 Hard 밴드를 벗어났습니다.")
+            targets[ticker] = target
+        if not math.isclose(sum(targets.values()), 0.5, rel_tol=0, abs_tol=1e-12):
+            raise ValueError(f"{state} 연구 목표 합계는 50%여야 합니다.")
+        rows[state] = targets
+    return rows

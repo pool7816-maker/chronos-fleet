@@ -335,6 +335,7 @@ def assemble_decision_packet(
             "structure_blocks": (ops.get("portfolio") or {}).get(
                 "structure_blocks") or [],
             "risk_budget": (ops.get("portfolio") or {}).get("risk_budget") or {},
+            **({"trim_judgment": ops["portfolio_trim"]} if "portfolio_trim" in ops else {}),
             "deep_buy_ammo": planning.get("deep_buy_ammo") or {},
             "user_constraints": transition_plan.get("user_inputs") or {},
         },

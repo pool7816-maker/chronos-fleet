@@ -154,7 +154,7 @@ def test_absent_strategic_asset_is_zero_when_accounting_is_valid():
 
 def test_actual_action_uses_adaptive_and_keeps_legacy_only_as_archived_reference():
     snapshot = _policy_snapshot()
-    console = build_operations_snapshot(
+    args = dict(
         regime={
             "date": "2026-08-01", "actions_usable": True,
             "data_quality": {"level": "ok"}, "annex_d_4tier": {"tier": "Green"},
@@ -173,9 +173,12 @@ def test_actual_action_uses_adaptive_and_keeps_legacy_only_as_archived_reference
         portfolio_status={"usable_for_actions": True, "status": "complete", "date": "2026-08-01"},
         include_collection_health=False,
     )
+    console = build_operations_snapshot(**args)
     actual = console["strategy_horizons"]["actual"]
     assert actual["policy_version"] == "adaptive_growth_v2"
     assert actual["authority"] == "PRODUCTION_TRANSITION"
+    assert "legacy_reference" not in console["strategy_horizons"]
+    console = build_operations_snapshot(**args, include_archived_reference=True)
     archived = console["strategy_horizons"]["legacy_reference"]
     assert archived["policy_version"] == "legacy_v5"
     assert archived["authority"] == "ARCHIVED_REFERENCE"

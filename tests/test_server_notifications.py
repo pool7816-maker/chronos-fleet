@@ -71,6 +71,27 @@ def test_portfolio_risk_alerts_once_per_continuous_breach(config, tmp_path):
     assert calls[0]['event_id'] != calls[2]['event_id']
 
 
+def test_portfolio_risk_message_preserves_confirmed_source_and_reason(config, tmp_path):
+    observed = risk_observation(NOW, immediate=[("QLD", 26.34, 15)])
+    observed["alerts"][0]["evidence"] = {
+        "reason": "QQQ 추세 컷로스 적용 · 상한 초과",
+        "price_as_of": "2026-10-20",
+        "judgment_sha256": "a" * 64,
+    }
+    samples = []
+    def capture(_, alert):
+        samples.append(notify.render(alert))
+        return accepted()
+    result = notify.run_portfolio_risk(
+        config, root=tmp_path, now=NOW, reader=lambda *, now: observed, sender=capture,
+    )
+    assert result["counts"]["ACCEPTED"] == 1
+    assert "QLD 26.34% · 실효 상한 15.00%" in samples[0]
+    assert "완료 QQQ 세션 2026-10-20" in samples[0]
+    assert observed["alerts"][0]["evidence"]["reason"] in samples[0]
+    assert "정책 회계 비중" in samples[0]
+
+
 def test_portfolio_risk_pending_warning_requires_fresh_qualifying_observation(config, tmp_path):
     def unavailable(*_):
         pytest.fail('stale risk alert sent')

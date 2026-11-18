@@ -5,7 +5,25 @@ export type BrokerHolding={symbol:string;currency:string;market:string|null;quan
 export type BrokerPosition=BrokerHolding & {providers:BrokerProvider[]};
 export type BrokerCash={provider:BrokerProvider;currency:string;basis:'MERITZ_BALANCE'|'MERITZ_ESTIMATED_BALANCE'|'TOSS_BUYING_POWER';amount:string;observed_at:string};
 export type BrokerPortfolio={status:'CURRENT'|'PARTIAL'|'UNAVAILABLE';reason:string|null;last_run_at:string|null;positions:BrokerPosition[]|null;valuation_by_currency:Record<string,string|null>;reported_cash_by_currency?:Record<string,string|null>;reported_value_by_currency?:Record<string,string|null>;cash:BrokerCash[];accounts:Record<BrokerProvider,{holdings:{rows:BrokerHolding[]|null;observed_at:string|null}}>};
+export type PortfolioTrim = {
+  state: 'READY' | 'UNAVAILABLE';
+  observed_at: string;
+  policy_as_of: string | null;
+  portfolio_as_of: string | null;
+  price_as_of: string | null;
+  policy_version: string | null;
+  policy_revision?: string | null;
+  basis_label: string;
+  reason: string | null;
+  rows: {ticker: string; current_pct: number; limit_pct: number;
+    action: 'REVIEW_TRIM_TO_SOFT_MAX' | 'WATCH_NATURAL_DILUTION'; reason: string}[];
+  judgment_sha256: string;
+  qld_limit_pct: number | null;
+  risk_buys_blocked: boolean | null;
+  blocked_buy_tickers: string[];
+  control_reasons?: string[];
+};
 export type View={state:string;portfolio_date:string|null;price_date:string|null;total_usd:number|null;cash_usd:number|null;assets_usd:number|null;pnl_usd:number|null;holding_count:number;holdings:Holding[];daily_counts:{up:number;down:number;flat:number;unknown:number};market_label:string|null;market_state:string|null;findings:{title:string;summary:string;severity:string}[];source_dates:Record<string,string|null>;actions_usable:boolean;cash_reminder:{audit_due?:boolean;reconciliation_date?:string};generation_state:string|null;policy_version:string|null;notice:string;band_rows:any[]};
-export type Snapshot={captured_at:string;view:View;broker_current_portfolio?:BrokerPortfolio;record_state:{state_token:string;trade_revision:number};capability:{schema_version:number;record_receipts_available:boolean;command_receipts_available?:boolean;writer_available:boolean};options:{external_archive?:{sources:Option[];types:Option[];views:Option[];max_chars:number};strategy_name:string;today:string;document_periods?:Option[];manual_indicators?:any[];manual_source_review?:{indicators:string[];max_text_bytes:number};constraint_fields?:{costs:any[];risks:any[];defaults:any};periods:Option[];trade_types:Option[];cash_adjustments:Option[];intentions:Option[];timings:Option[];topics:Option[];actions:Option[];command_types?:Option[];link_operations?:Option[];review_grades?:Option[];review_metrics?:Option[];cash_directions?:Option[];satellite_statuses?:Option[];ammo_close_reasons?:Option[];trade_legs?:Option[];satellite_groups?:Option[];satellite_risk_tags?:Option[]};trades:{items:any[];matched_count:number;truncated:boolean};decisions:{events:any[];state:string;matched_count:number}};
+export type Snapshot={captured_at:string;view:View;broker_current_portfolio?:BrokerPortfolio;portfolio_trim?:PortfolioTrim;record_state:{state_token:string;trade_revision:number};capability:{schema_version:number;record_receipts_available:boolean;command_receipts_available?:boolean;writer_available:boolean};options:{external_archive?:{sources:Option[];types:Option[];views:Option[];max_chars:number};strategy_name:string;today:string;document_periods?:Option[];manual_indicators?:any[];manual_source_review?:{indicators:string[];max_text_bytes:number};constraint_fields?:{costs:any[];risks:any[];defaults:any};periods:Option[];trade_types:Option[];cash_adjustments:Option[];intentions:Option[];timings:Option[];topics:Option[];actions:Option[];command_types?:Option[];link_operations?:Option[];review_grades?:Option[];review_metrics?:Option[];cash_directions?:Option[];satellite_statuses?:Option[];ammo_close_reasons?:Option[];trade_legs?:Option[];satellite_groups?:Option[];satellite_risk_tags?:Option[]};trades:{items:any[];matched_count:number;truncated:boolean};decisions:{events:any[];state:string;matched_count:number}};
 export type AccountCoverage={state:string;requested_start:string;requested_end:string;requirements:{code:string;label:string;detail:string}[];metrics:{code:string;label:string;state:string;value:null}[];limitations:string[]};
 export type Performance={period:string;anchor:string;requested_start:string;requested_end:string;available_start:string|null;available_end:string|null;observed_start:string|null;observed_end:string|null;years:number[];observation_count:number;reference_state:string;reference_return_pct:number|null;qqq_reference_return_pct:number|null;points:{date:string;fleet:number;qqq:number}[];limitations:string[];account_coverage?:AccountCoverage};

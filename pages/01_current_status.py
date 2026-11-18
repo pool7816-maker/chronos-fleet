@@ -9,6 +9,8 @@ from datetime import date, datetime, timedelta
 import streamlit as st
 
 from analyzers.operations_console import build_operations_snapshot
+from broker_refresh import read_refresh_marker
+from platform_api_core import readonly_snapshot
 from ui.console_components import (
     STATE_COLORS,
     inject_console_css,
@@ -17,11 +19,14 @@ from ui.console_components import (
     render_page_link,
     render_structure_bar,
 )
+from ui.portfolio_trim_panel import render_portfolio_trim
 
 
 @st.cache_data(ttl=60, show_spinner=False)
-def _load_console() -> dict:
-    return build_operations_snapshot()
+def _load_console(refresh_key: str) -> dict:
+    with readonly_snapshot() as scope:
+        scope.connection.execute("SELECT COUNT(*) FROM sqlite_master").fetchone()
+        return build_operations_snapshot()
 
 
 @st.cache_data(ttl=120, show_spinner=False)
@@ -194,37 +199,41 @@ def _load_etf_rows() -> list[dict]:
     ]
 
 
-def _risk_monitor_rows(regime: dict) -> list[dict]:
+def _risk_monitor_rows(tactics: list[dict]) -> list[dict]:
     """단일 전술 레지스트리를 전황판용 공통 행으로 정규화한다."""
-    from analyzers.tactic_registry import tactic_states
-
     rows = []
-    for item in tactic_states(regime):
+    for item in tactics:
+        if not item["destination_enabled"]:
+            continue
         evidence = item["evidence"]
+        active = item["destination_active"]
+        status = "발동" if active else "평시"
         detail = next(
             (str(evidence.get(key)) for key in ("label", "reason", "status", "stage", "tier")
              if evidence.get(key) not in (None, "")),
             "현재 격발 근거 없음",
         )
+        if item["id"] == "cutloss" and evidence.get("evidence_status") != "CONFIRMED":
+            status = "근거 확인 필요"
+            active = False
+            if evidence.get("evidence_status") != "RETAINED":
+                detail = "완료 QQQ 세션의 추세 근거를 확인해야 합니다."
         rows.append({
             "감시": item["label"], "분류": item["category"],
-            "상태": "발동" if item["active"] else "평시",
-            "적용 범위": (
-                "구전략 전용 · 현재 비활성"
-                if not item.get("destination_enabled", True)
-                else production_policy_display_name()
-            ),
-            "설명": detail, "active": item["active"],
+            "상태": status,
+            "적용 범위": production_policy_display_name(),
+            "설명": detail,
+            "active": active,
         })
     return rows
 
 
 inject_console_css()
 st.title("📡 현재 전황")
-st.caption("현재 시장·위기·포트폴리오·데이터 상태만 보여줍니다. 매매 판단은 전략·전술에서 확인하세요.")
+st.caption("현재 시장과 보유 상태를 확인합니다. 전환 검토와 주문 수량은 전략·전술에서 확인하세요.")
 
 try:
-    console = _load_console()
+    console = _load_console(read_refresh_marker(include_ledger=True)["key"])
 except Exception as exc:
     st.error(f"현재 전황을 만들 수 없습니다: {exc}")
     render_page_link("pages/10_system_health.py", label="시스템 상태·복구 열기", icon="🩺")
@@ -272,6 +281,8 @@ if single_watch.get("active"):
     st.warning(
         f"{single_watch.get('label')}\n\n{single_watch.get('reason')}"
     )
+
+render_portfolio_trim(console.get("portfolio_trim"))
 
 quadrant_detail = ctx.get("economic_quadrant_detail") or {}
 with st.expander("🧭 경제 4분면 산출 근거 · 현재/1주/1개월/분기 비교", expanded=False):
@@ -323,20 +334,16 @@ broker_view = load_current_view()
 render_current_summary(st, broker_view)
 render_current_cash(st, broker_view, details=False)
 
-from analyzers.operations_console import _structure_blocks, asset_band_rows
+from analyzers.operations_console import _structure_blocks
 from broker_current_portfolio import observed_usd_allocation
 from ui.broker_current_portfolio_panel import display_policy_snapshot
 
-st.subheader("증권사 보유 구조·밴드")
+st.subheader("증권사 보유 구조")
 allocation = observed_usd_allocation(broker_view)
 if allocation:
     policy_display = display_policy_snapshot(console["policy_snapshot"], allocation)
     render_structure_bar(_structure_blocks(policy_display))
-    departures = [
-        row for row in asset_band_rows(policy_display)
-        if (row.get("status") or {}).get("severity") in {"WARN", "LIMIT", "BLOCKED"}
-    ]
-    st.caption(f"증권사 USD 조회 비중 기준 · 밴드 확인 필요 {len(departures)}개")
+    st.caption("증권사 USD 조회 비중 기준입니다.")
 else:
     st.info("확인된 증권사 USD 자료가 모이면 보유 구조를 표시합니다.")
 links = st.columns(3)
@@ -366,20 +373,14 @@ with st.expander("⚖️ 실질 위험노출 (모델 가정 — 정적 팩터)",
     except Exception as exc:
         st.warning(f"실질 위험노출 조회 실패: {exc}")
 
-regime = console["regime"]
-_risk_rows = _risk_monitor_rows(regime)
-_risk_active = sum(
-    bool(row["active"]) and row["적용 범위"] == production_policy_display_name()
-    for row in _risk_rows
-)
+_risk_rows = _risk_monitor_rows(console["tactics"])
+_risk_active = sum(row["active"] for row in _risk_rows)
 _risk_rows = sorted(_risk_rows, key=lambda row: (not row["active"], row["분류"], row["감시"]))
 with st.expander(
     f"🛡️ 전술·리스크 감시 ({len(_risk_rows)}개" +
-    (f" · ⚠️ {_risk_active}건 발동)" if _risk_active else " · 전부 평시)"),
+    f" · {_risk_active}건 발동)",
     expanded=bool(_risk_active),
 ):
-    if any(row["active"] and row["적용 범위"].startswith("구전략 전용") for row in _risk_rows):
-        st.info("발동 계산이 남아 있어도 구전략 전용 항목은 현재 생산 판단에 적용되지 않습니다.")
     st.dataframe(
         [{k: v for k, v in row.items() if k != "active"} for row in _risk_rows],
         width="stretch",

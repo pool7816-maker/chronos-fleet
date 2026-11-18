@@ -71,3 +71,32 @@ def test_financial_post_after_publication_changes_marker_without_another_collect
         con.execute("INSERT INTO trades(date,ticker,action,quantity,price) VALUES('2026-11-01','QQQ','BUY',1,10)")
     second = refresh.read_refresh_marker(state_root=tmp_path/"absent", include_ledger=True)
     assert first["key"] != second["key"]
+
+
+def test_same_day_policy_republication_refreshes_open_app_without_broker_collection(temp_db, tmp_path):
+    root = tmp_path / "absent"
+    now = datetime.fromisoformat("2026-11-19T09:00:00+09:00")
+    with temp_db.conn() as con:
+        con.execute(
+            "INSERT INTO strategy_policy_snapshot VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+            ("2026-11-19", "adaptive_growth_v2", "adaptive_growth_v2",
+             "adaptive_transition_live", "M1_POLICY_TRANSITION_LIVE", "Green", "ok", "a" * 64,
+             '{"market_state":"Green","qld_effective_cap":{"cap":0.15}}', "{}", now.isoformat()),
+        )
+    first = refresh.read_refresh_marker(now=now, state_root=root, include_ledger=True)
+    with temp_db.conn() as con:
+        con.execute("UPDATE strategy_policy_snapshot SET policy_json=?",
+                    ('{"market_state":"Green","qld_effective_cap":{"cap":0.25}}',))
+    second = refresh.read_refresh_marker(now=now, state_root=root, include_ledger=True)
+    assert first["key"] != second["key"]
+    assert second == refresh.read_refresh_marker(now=now, state_root=root, include_ledger=True)
+
+
+def test_completed_us_session_invalidates_a_previous_day_trim_without_new_data(temp_db, tmp_path):
+    root = tmp_path / "absent"
+    before = datetime.fromisoformat("2026-11-19T05:59:59+09:00")
+    after = datetime.fromisoformat("2026-11-19T06:00:00+09:00")
+    old_view = refresh.read_refresh_marker(now=before, state_root=root, include_ledger=True)
+    new_view = refresh.read_refresh_marker(now=after, state_root=root, include_ledger=True)
+    assert old_view["status"] == new_view["status"] == "NOT_CONFIGURED"
+    assert old_view["key"] != new_view["key"]
