@@ -55,15 +55,16 @@ def test_legacy_manifest_seals_exact_git_identity():
     assert "비정본" in manifest
 
 
-def test_developer_context_tracks_the_current_nine_page_navigation():
+def test_developer_context_tracks_the_five_visible_destinations():
     context = _read("CLAUDE.md")
     titles = [
         page["title"]
         for group in APP_NAVIGATION
         for page in group["pages"]
+        if page.get("visibility") != "hidden"
     ]
 
-    assert len(titles) == 9
+    assert len(titles) == 5
     page_section = context.split("## 페이지 구조 (사이드바 순서)", 1)[1].split(
         "\n## ", 1)[0]
     listed_titles = [

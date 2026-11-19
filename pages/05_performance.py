@@ -25,7 +25,7 @@ from ui.performance_period_panel import render_performance_period
 from ui.account_startpoint_panel import render_account_startpoint_panel
 from config import BENCHMARKS
 from strategy_registry import benchmark_primary_tickers
-from ui.console_components import inject_console_css
+from ui.console_components import inject_console_css, render_page_link
 
 
 _BENCHMARK_TICKERS = benchmark_primary_tickers()
@@ -156,7 +156,8 @@ def _render_curve_and_table(curves: dict[str, dict], *, title: str) -> None:
 
 
 inject_console_css()
-st.title("📊 성과·벤치마크")
+st.title("📊 성과")
+render_page_link("pages/08_review_journal.py", label="투자 일지·리뷰 열기", icon="📓")
 st.caption("장기 거래원장 성과와 최근 일별 스냅샷 위험지표를 서로 다른 근거로 분리해 봅니다.")
 
 with st.expander("계좌 전체 성과 · 계산 근거 점검", expanded=False):

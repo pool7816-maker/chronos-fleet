@@ -88,7 +88,7 @@ def _window(scope, first, last, observed, manifest, evidence, rows):
             "evidence_ref": evidence, "row_count": len(rows), "rows": rows}
 
 
-def _meritz_history(folder, pin, scopes, start, through, symbols):
+def _meritz_history(folder, pin, scopes, start, through, symbols, *, native_transactions=None):
     _, data = _pinned_archive(folder, "partition_manifest.json", pin, _MERITZ_CONTRACT)
     result = state._parse(data["partition_result.json"])
     end = _verify_result(result, _MERITZ_CONTRACT, "meritz", start, through)
@@ -126,6 +126,8 @@ def _meritz_history(folder, pin, scopes, start, through, symbols):
             clipped = _clip_rows(projected, first, last, through)
             if first <= through:
                 windows.append(_window(scopes[resource], first, min(last, through), observed, pin, evidence, clipped))
+                if native_transactions is not None and not is_order:
+                    native_transactions[evidence] = rows
         if cursor != end + timedelta(days=1) or count != coverage["row_count"]:
             raise ValueError("ROLLFORWARD_ARCHIVE_COVERAGE")
     return windows

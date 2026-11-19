@@ -17,7 +17,6 @@ from ui.console_components import (
     render_asof,
     render_health_banner,
     render_page_link,
-    render_structure_bar,
 )
 from ui.portfolio_trim_panel import render_portfolio_trim
 
@@ -229,8 +228,8 @@ def _risk_monitor_rows(tactics: list[dict]) -> list[dict]:
 
 
 inject_console_css()
-st.title("📡 현재 전황")
-st.caption("현재 시장과 보유 상태를 확인합니다. 전환 검토와 주문 수량은 전략·전술에서 확인하세요.")
+st.title("📡 오늘")
+st.caption("시장 상태와 오늘 검토할 판단을 확인합니다.")
 
 try:
     console = _load_console(read_refresh_marker(include_ledger=True)["key"])
@@ -326,52 +325,16 @@ with st.expander("🌦️ 시장 기상 기준 · VIX와 Layer 0", expanded=Fals
     ], width="stretch", hide_index=True)
     st.caption("시장 기상은 변동성 환경 표시이며 VIX 하나만으로 매수·매도를 실행하지 않습니다.")
 
-from ui.broker_current_portfolio_panel import load_current_view, render_current_cash, render_current_summary
 from ui.broker_refresh_panel import watch_broker_publication
 
 watch_broker_publication(st, key="status_broker_publication")
-broker_view = load_current_view()
-render_current_summary(st, broker_view)
-render_current_cash(st, broker_view, details=False)
-
-from analyzers.operations_console import _structure_blocks
-from broker_current_portfolio import observed_usd_allocation
-from ui.broker_current_portfolio_panel import display_policy_snapshot
-
-st.subheader("증권사 보유 구조")
-allocation = observed_usd_allocation(broker_view)
-if allocation:
-    policy_display = display_policy_snapshot(console["policy_snapshot"], allocation)
-    render_structure_bar(_structure_blocks(policy_display))
-    st.caption("증권사 USD 조회 비중 기준입니다.")
-else:
-    st.info("확인된 증권사 USD 자료가 모이면 보유 구조를 표시합니다.")
 links = st.columns(3)
 with links[0]:
-    render_page_link("pages/01_strategy_tactics.py", label="상황별 전략 보기", icon="🧭")
+    render_page_link("pages/01_portfolio.py", label="보유·현금·거래 확인", icon="💼")
 with links[1]:
-    render_page_link("pages/01_portfolio.py", label="자산별 밴드 보기", icon="💼")
+    render_page_link("pages/01_strategy_tactics.py", label="전략·연구 열기", icon="🧭")
 with links[2]:
-    render_page_link("pages/10_system_health.py", label="문제 확인·복구", icon="🩺")
-
-st.divider()
-with st.expander("⚖️ 실질 위험노출 (모델 가정 — 정적 팩터)", expanded=False):
-    try:
-        from analyzers.exposure import compute_exposure
-
-        exposure = compute_exposure(allocation["weights_pct"], allocation["cash_pct"]) if allocation else {}
-        if exposure.get("available"):
-            ec = st.columns(5)
-            ec[0].metric("실질 주식 β", f"{exposure['equity_beta']:.2f}")
-            ec[1].metric("총노출", f"{exposure['gross']:.2f}x")
-            ec[2].metric("듀레이션", f"{exposure['duration_yr']:.1f}년")
-            ec[3].metric("금·실물", f"{exposure['gold_pct']:.1f}%")
-            ec[4].metric("조회 현금성 비중", f"{exposure['cash_pct']:.1f}%")
-            st.caption("증권사 USD 조회 비중과 정적 팩터로 계산한 관찰치입니다.")
-        else:
-            st.info(exposure.get("reason") or "위험노출을 계산할 수 없습니다.")
-    except Exception as exc:
-        st.warning(f"실질 위험노출 조회 실패: {exc}")
+    render_page_link("pages/10_system_health.py", label="자료 확인·운영 관리", icon="🩺")
 
 _risk_rows = _risk_monitor_rows(console["tactics"])
 _risk_active = sum(row["active"] for row in _risk_rows)

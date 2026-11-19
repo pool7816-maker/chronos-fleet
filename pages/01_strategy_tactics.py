@@ -1,4 +1,4 @@
-"""adaptive_growth_v2 생산 운용과 구조 전환을 보여주는 전략·전술 화면."""
+"""현행 전략 운용과 별도 연구 비교를 보여주는 화면."""
 
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ from broker_current_portfolio import observed_usd_allocation
 from config import ADAPTIVE_GROWTH_POLICY
 from database import load_active_deep_buy_ammo_cycle
 from ui.broker_current_portfolio_panel import display_policy_snapshot, load_current_view
+from ui.broker_refresh_panel import watch_broker_publication
 from ui.core_transition_panel import render_core_transition_panel
 from ui.strategy_calculator_panel import render_strategy_calculator_panel
 from ui.console_components import (
@@ -25,6 +26,7 @@ from ui.console_components import (
     render_authority_strip,
     render_band_card,
     render_health_banner,
+    render_page_link,
     render_structure_bar,
     structure_check_label,
 )
@@ -210,23 +212,89 @@ def _render_transition_review(console: dict) -> None:
     st.caption(transition.get("next_step") or "승인 전에는 어떤 주문도 실행하지 않습니다.")
 
 
+def _render_bond_research(bond_overlay: dict) -> None:
+    bond_state = str(bond_overlay.get("state") or "BLOCKED_DATA")
+    with st.expander(
+        f"🛡️ 채권 방어 레짐 · {bond_overlay.get('label') or '판정 보류'} · 연구 그림자",
+        expanded=bond_state not in {"BASE_MIXED", "BLOCKED_DATA"},
+    ):
+        st.caption(
+            "주식과 함께 움직이는지(동행성)와 금리 상승으로 채권 자체가 손실을 보는지"
+            "(듀레이션 스트레스)를 분리합니다. 실제 v2 밴드나 주문은 아직 바꾸지 않습니다."
+        )
+        if bond_state == "BLOCKED_DATA":
+            st.warning(bond_overlay.get("reason") or "전체 수집 뒤 판정할 수 있습니다.")
+        else:
+            metrics = bond_overlay.get("metrics") or {}
+            cards = st.columns(5)
+            cards[0].metric("구조 명목 β", f"{float(metrics.get('nominal_structural')):+.2f}")
+            cards[1].metric("구조 실질 β", f"{float(metrics.get('real_structural')):+.2f}")
+            cards[2].metric("구조 인플레 β", f"{float(metrics.get('inflation_structural')):+.2f}")
+            cards[3].metric("90일 명목 β", f"{float(metrics.get('nominal_now')):+.2f}")
+            cards[4].metric("듀레이션 압박", str(bond_overlay.get("duration_stress") or "—"))
+            if bond_overlay.get("structural_nowcast_conflict"):
+                st.warning("3년 구조 판정과 90일 nowcast가 충돌해 방어 비중 확대를 보류합니다.")
+            st.markdown(
+                f"**동행성 유형:** `{bond_overlay.get('comovement_state')}` · "
+                f"**관측 기준:** {bond_overlay.get('as_of_date') or metrics.get('as_of') or '—'}"
+            )
+            base = ADAPTIVE_GROWTH_POLICY["permanent_core"]
+            targets = bond_overlay.get("research_targets") or {}
+            st.dataframe([
+                {
+                    "자산": ticker,
+                    "v2 기본": format_percent_label(float(base[ticker]["target"]) * 100),
+                    "상태별 연구 목표": format_percent_label(float(target) * 100),
+                    "변화": f"{(float(target) - float(base[ticker]['target'])) * 100:+.1f}%p",
+                }
+                for ticker, target in targets.items()
+            ], width="stretch", hide_index=True)
+            st.info(
+                "RSSB·EDV·GDE·KMLM 합계 31%와 영구 코어 총 50%는 유지합니다. "
+                "252거래일 그림자 검증·기존 규칙 대비 OOS 개선·사용자 승인을 모두 "
+                "통과하기 전에는 이 표로 매매 수량을 만들지 않습니다."
+            )
+
+
 inject_console_css()
-st.title("🧭 전략·전술")
-from ui.broker_refresh_panel import watch_broker_publication
+st.title("🧭 전략·연구")
+views = {"CURRENT": "현행 운용", "RESEARCH": "연구·비교"}
+view = st.radio("전략 보기", tuple(views), format_func=views.__getitem__,
+                horizontal=True, key="strategy_view")
 watch_broker_publication(st, key="strategy_broker_publication")
-st.caption(f"{production_policy_display_name()}의 현재 생산 판단, 구조 전환 방향, 활성 전술을 한 화면에서 확인합니다.")
 
 broker_view = load_current_view()
 allocation = observed_usd_allocation(broker_view)
 settled_cash_ready = broker_view.get("settled_cash_certified") is True
-if settled_cash_ready:
-    render_strategy_calculator_panel()
+
+if view == "CURRENT":
+    st.caption(f"{production_policy_display_name()}의 생산 판단과 활성 전술을 확인합니다.")
+    if settled_cash_ready:
+        render_strategy_calculator_panel()
 
 try:
     console = _load_console()
-except Exception as exc:
-    st.error(f"전략·전술 스냅샷을 만들 수 없습니다: {exc}")
-    render_core_transition_panel(st, allocation=allocation, observed_at=broker_view.get("cohort_at"))
+except Exception:
+    if view == "CURRENT":
+        st.error("현행 운용 자료를 읽지 못했습니다. 관리 화면에서 자료 상태를 확인하세요.")
+        render_page_link("pages/10_system_health.py", label="관리 화면 열기", icon="🩺")
+        st.stop()
+    console = None
+
+if view == "RESEARCH":
+    st.caption("코어 교체 후보와 채권 방어 목표를 가정별로 비교하는 연구 화면입니다.")
+    render_page_link("pages/03_history.py", label="시장·전략 이력", icon="📈")
+    policy_snapshot = (
+        console["policy_snapshot"]
+        if console is not None and console["authority"].get("adaptive_production")
+        else None
+    )
+    render_core_transition_panel(
+        st, allocation=allocation, observed_at=broker_view.get("cohort_at"),
+        policy_snapshot=policy_snapshot,
+    )
+    bond_overlay = (console or {}).get("market_context", {}).get("bond_defense_regime") or {}
+    _render_bond_research(bond_overlay)
     st.stop()
 
 render_authority_strip(console)
@@ -296,49 +364,6 @@ with right:
     st.caption(f"현재 판정 {console['market_context']['market_state']} · QQQM과 위성은 하나의 성장 버킷")
     st.plotly_chart(_variable_figure(variable_rows, observed=allocation is not None), width="stretch")
 
-bond_overlay = console["market_context"].get("bond_defense_regime") or {}
-bond_state = str(bond_overlay.get("state") or "BLOCKED_DATA")
-with st.expander(
-    f"🛡️ 채권 방어 레짐 · {bond_overlay.get('label') or '판정 보류'} · 연구 그림자",
-    expanded=bond_state not in {"BASE_MIXED", "BLOCKED_DATA"},
-):
-    st.caption(
-        "주식과 함께 움직이는지(동행성)와 금리 상승으로 채권 자체가 손실을 보는지"
-        "(듀레이션 스트레스)를 분리합니다. 실제 v2 밴드나 주문은 아직 바꾸지 않습니다."
-    )
-    if bond_state == "BLOCKED_DATA":
-        st.warning(bond_overlay.get("reason") or "전체 수집 뒤 판정할 수 있습니다.")
-    else:
-        metrics = bond_overlay.get("metrics") or {}
-        cards = st.columns(5)
-        cards[0].metric("구조 명목 β", f"{float(metrics.get('nominal_structural')):+.2f}")
-        cards[1].metric("구조 실질 β", f"{float(metrics.get('real_structural')):+.2f}")
-        cards[2].metric("구조 인플레 β", f"{float(metrics.get('inflation_structural')):+.2f}")
-        cards[3].metric("90일 명목 β", f"{float(metrics.get('nominal_now')):+.2f}")
-        cards[4].metric("듀레이션 압박", str(bond_overlay.get("duration_stress") or "—"))
-        if bond_overlay.get("structural_nowcast_conflict"):
-            st.warning("3년 구조 판정과 90일 nowcast가 충돌해 방어 비중 확대를 보류합니다.")
-        st.markdown(
-            f"**동행성 유형:** `{bond_overlay.get('comovement_state')}` · "
-            f"**관측 기준:** {bond_overlay.get('as_of_date') or metrics.get('as_of') or '—'}"
-        )
-        base = ADAPTIVE_GROWTH_POLICY["permanent_core"]
-        targets = bond_overlay.get("research_targets") or {}
-        st.dataframe([
-            {
-                "자산": ticker,
-                "v2 기본": format_percent_label(float(base[ticker]["target"]) * 100),
-                "상태별 연구 목표": format_percent_label(float(target) * 100),
-                "변화": f"{(float(target) - float(base[ticker]['target'])) * 100:+.1f}%p",
-            }
-            for ticker, target in targets.items()
-        ], width="stretch", hide_index=True)
-        st.info(
-            "RSSB·EDV·GDE·KMLM 합계 31%와 영구 코어 총 50%는 유지합니다. "
-            "252거래일 그림자 검증·기존 규칙 대비 OOS 개선·사용자 승인을 모두 "
-            "통과하기 전에는 이 표로 매매 수량을 만들지 않습니다."
-        )
-
 departures = [row for row in bands if row["status"]["code"] in {"BELOW_HARD", "ABOVE_HARD", "BELOW_SOFT", "ABOVE_SOFT"}]
 normal_bands = [row for row in bands if row not in departures]
 if departures:
@@ -350,13 +375,6 @@ normal_title = "정상 범위·목표 밴드" if allocation is not None else "�
 with st.expander(f"{normal_title} · {len(normal_bands)}개", expanded=False):
     for row in normal_bands:
         render_band_card(row)
-
-render_core_transition_panel(
-    st,
-    allocation=allocation,
-    observed_at=broker_view.get("cohort_at"),
-    policy_snapshot=console["policy_snapshot"] if console["authority"].get("adaptive_production") else None,
-)
 
 st.divider()
 st.subheader("시장 상태 판정과 상태별 운용")

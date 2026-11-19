@@ -7,18 +7,28 @@ ROOT = Path(__file__).resolve().parents[1]
 def test_navigation_has_required_order_and_titles():
     from config import APP_NAVIGATION
 
-    labels = [
-        "현재 전황", "전략·전술", "포트폴리오",
-        "거래·현금 기록", "입력·대사 센터", "투자 일지·리뷰",
-        "시장·전략 이력", "성과·벤치마크",
-        "시스템 상태·복구",
+    pages = [page for group in APP_NAVIGATION for page in group["pages"]]
+    assert [page["title"] for page in pages if page.get("visibility") != "hidden"] == [
+        "오늘", "보유·거래", "전략·연구", "성과", "관리",
     ]
-    actual = [
-        page["title"]
-        for group in APP_NAVIGATION
-        for page in group["pages"]
-    ]
-    assert actual == labels
+    assert [page["id"] for page in pages if page.get("default")] == ["current_status"]
+    assert {page["id"] for page in pages if page.get("visibility") == "hidden"} == {
+        "trades", "manual_input", "review_journal", "history",
+    }
+
+
+def test_related_pages_link_to_registered_hidden_routes():
+    from config import PAGES
+
+    relationship = {
+        "trades": "portfolio",
+        "manual_input": "system_health",
+        "review_journal": "performance",
+        "history": "strategy_tactics",
+    }
+    pages = {page["id"]: page for page in PAGES}
+    for child, parent in relationship.items():
+        assert pages[child]["file"] in (ROOT / pages[parent]["file"]).read_text(encoding="utf-8")
 
 
 def test_navigation_registry_excludes_archived_pages_and_app_uses_registry():

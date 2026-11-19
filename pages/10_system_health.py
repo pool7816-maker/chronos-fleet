@@ -1,4 +1,4 @@
-"""Phase 41 시스템 상태·복구 센터."""
+"""운영 문제, 증권사 대사와 자료 입력으로 연결하는 관리 화면."""
 
 from __future__ import annotations
 
@@ -61,8 +61,20 @@ def _render_collection_details(details: dict) -> None:
 
 
 inject_console_css()
-st.title("🩺 시스템 상태·복구")
-st.caption("문제의 원인·영향·해결 경로를 보여줍니다. 페이지를 여는 것만으로 수리 작업은 실행되지 않습니다.")
+st.title("🩺 관리")
+render_page_link("pages/02_manual_input.py", label="수동 자료·운용 제약 입력", icon="🔧")
+
+_VIEWS = {"system": "운영 상태·복구", "broker": "증권사 대사"}
+view = st.radio("관리 보기", tuple(_VIEWS), format_func=_VIEWS.__getitem__,
+                horizontal=True, key="management_view", label_visibility="collapsed")
+if view == "broker":
+    from ui.broker_management_panel import render_broker_management_panel
+    from ui.meritz_dividend_review_panel import render_meritz_dividend_review_panel
+
+    st.subheader("증권사 대사")
+    render_meritz_dividend_review_panel()
+    render_broker_management_panel()
+    st.stop()
 
 try:
     console = _load_console()
@@ -236,14 +248,12 @@ if st.button("🔄 지금 다시 수집", disabled=collect_disabled, type="prima
     except Exception as exc:
         st.error(f"수집 시작 실패: {exc}")
 
-c1, c2, c3 = st.columns(3)
+c1, c2 = st.columns(2)
 with c1:
     if st.button("상태 다시 검사"):
         st.cache_data.clear()
         st.rerun()
 with c2:
-    render_page_link("pages/02_manual_input.py", label="입력·대사 센터", icon="🔧")
-with c3:
     render_page_link("pages/04_trades.py", label="거래 기록 확인", icon="🧾")
 
 with st.expander("통제 작업 — 화면에서 직접 실행하지 않음"):

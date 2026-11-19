@@ -1,8 +1,6 @@
-"""Phase 41 새 포트폴리오 구조·밴드 화면."""
+"""증권사 보유·현금, 포트폴리오 구조와 위험노출."""
 
 from __future__ import annotations
-
-from strategy_registry import production_policy_display_name
 
 import plotly.graph_objects as go
 import streamlit as st
@@ -11,7 +9,7 @@ from analyzers.operations_console import _structure_blocks, asset_band_rows, bui
 from broker_current_portfolio import observed_usd_allocation
 from database import load_satellite_asset_metadata
 from satellite_taxonomy import build_satellite_group_view
-from strategy_registry import destination_strategic_tickers
+from strategy_registry import destination_strategic_tickers, production_policy_display_name
 from ui.broker_current_portfolio_panel import (
     load_current_view,
     display_policy_snapshot,
@@ -19,6 +17,7 @@ from ui.broker_current_portfolio_panel import (
     render_current_positions,
     render_current_summary,
 )
+from ui.broker_refresh_panel import watch_broker_publication
 from ui.console_components import (
     inject_console_css,
     render_asof,
@@ -37,8 +36,7 @@ def _load_console() -> dict:
 
 
 inject_console_css()
-st.title("💼 포트폴리오")
-from ui.broker_refresh_panel import watch_broker_publication
+st.title("💼 보유·거래")
 watch_broker_publication(st, key="portfolio_broker_publication")
 broker_view = load_current_view()
 render_current_summary(st, broker_view)
@@ -46,20 +44,56 @@ render_current_summary(st, broker_view)
 try:
     console = _load_console()
 except Exception as exc:
+    console = None
+    st.error(f"원장·전략 자료를 확인하지 못했습니다: {exc}")
+else:
+    render_authority_strip(console)
+    render_asof(console)
+    render_health_banner(console["health"], compact=True)
+
+records, performance, strategy = st.columns(3)
+with records:
+    render_page_link("pages/04_trades.py", label="거래·현금 기록", icon="🧾")
+with performance:
+    render_page_link("pages/05_performance.py", label="성과", icon="📊")
+with strategy:
+    render_page_link("pages/01_strategy_tactics.py", label="전략·연구", icon="🧭")
+
+tab_holdings, tab_structure, tab_risk = st.tabs([
+    "보유·현금", "구조·밴드", "분산·위험노출",
+])
+with tab_holdings:
     render_current_positions(st, broker_view)
     render_current_cash(st, broker_view)
-    st.error(f"원장·전략 자료를 확인하지 못했습니다: {exc}")
-    st.stop()
-
-render_authority_strip(console)
-render_asof(console)
-render_health_banner(console["health"], compact=True)
 
 allocation = observed_usd_allocation(broker_view)
+with tab_risk:
+    try:
+        from analyzers.exposure import compute_exposure
+
+        exposure = compute_exposure(allocation["weights_pct"], allocation["cash_pct"]) if allocation else {}
+        if exposure.get("available"):
+            st.caption("증권사 USD 조회 비중과 정적 팩터로 계산한 관찰치입니다.")
+            beta, gross, duration = st.columns(3)
+            beta.metric("실질 주식 β", f"{exposure['equity_beta']:.2f}")
+            gross.metric("총노출", f"{exposure['gross']:.2f}x")
+            duration.metric("듀레이션", f"{exposure['duration_yr']:.1f}년")
+            gold, trend, cash = st.columns(3)
+            gold.metric("금 노출", f"{exposure['gold_pct']:.1f}%")
+            trend.metric("추세 노출", f"{exposure['trend_pct']:.1f}%")
+            cash.metric("조회 현금성 비중", f"{exposure['cash_pct']:.1f}%")
+        else:
+            st.info(exposure.get("reason") or "확인된 증권사 USD 자료가 모이면 위험노출을 표시합니다.")
+    except Exception as exc:
+        st.warning(f"위험노출 조회 실패: {exc}")
+
+if console is None:
+    tab_structure.info("원장·전략 자료를 확인한 뒤 표시합니다.")
+    st.stop()
+
 policy_display = display_policy_snapshot(console["policy_snapshot"], allocation)
 accounting = allocation or {}
 blocks = _structure_blocks(policy_display) if allocation else []
-total = accounting.get("total_value_usd")
 band_rows = asset_band_rows(policy_display)
 try:
     satellite_metadata_rows = load_satellite_asset_metadata()
@@ -88,20 +122,13 @@ soft = [r for r in band_rows if (r.get("status") or {}).get("code") in {"BELOW_S
 block_by_id = {str(block.get("id")): block for block in blocks}
 growth = block_by_id.get("growth") or {}
 legacy = block_by_id.get("legacy") or {}
-tab_broker, tab_cash, tab_structure, tab_perf, tab_risk, tab_transition = st.tabs([
-    "증권사 보유", "현금", "구조·밴드", "성과", "분산·위험노출", "v2 구조 전환"
-])
 
-with tab_broker:
-    render_current_positions(st, broker_view)
-    render_current_cash(st, broker_view)
 
 def _render_structure():
     st.subheader("증권사 보유 구조")
     st.caption(f"비중은 USD 조회 합계 기준입니다. 기타 통화는 별도이며 목표는 {production_policy_display_name()}의 생산 기준입니다.")
-    metrics = st.columns(4)
-    metrics[0].metric("USD 자산·현금 조회 합계", f"${float(total):,.2f}")
-    for col, block_id in zip(metrics[1:], ("core", "growth", "cash")):
+    metrics = st.columns(3)
+    for col, block_id in zip(metrics, ("core", "growth", "cash")):
         block = block_by_id.get(block_id) or {}
         current = float(block.get("current_pct") or 0.0)
         target = float(block.get("target_pct") or 0.0)
@@ -308,51 +335,3 @@ with tab_structure:
         _render_structure()
     else:
         st.info("확인된 증권사 USD 자료가 모이면 보유 구조를 표시합니다.")
-
-with tab_perf:
-    from broker_review_store import load_latest_review
-    from ui.broker_review_panel import render_broker_review_panel
-    render_broker_review_panel(load_review=load_latest_review)
-    from broker_review_store import load_latest_trade_candidates
-    from ui.broker_candidate_panel import render_broker_candidate_panel
-    render_broker_candidate_panel(load_candidates=load_latest_trade_candidates)
-    from broker_rollforward_store import load_latest_fx_review, load_latest_history_review
-    from ui.broker_fx_review_panel import render_broker_fx_review_panel
-    render_broker_fx_review_panel(load_review=load_latest_fx_review)
-    from ui.broker_history_reconciliation_panel import render_broker_history_reconciliation_panel
-    render_broker_history_reconciliation_panel(load_review=load_latest_history_review)
-    from broker_collection_review import load_broker_collection_review
-    from server_monitor import read_broker_status
-    from ui.broker_collection_panel import render_broker_collection_panel
-    render_broker_collection_panel(load_review=load_broker_collection_review, load_monitor=read_broker_status)
-    from broker_sync_review import load_sync_review
-    from broker_sync_snapshot import load_account_snapshot
-    from ui.broker_sync_panel import render_broker_sync_panel
-    render_broker_sync_panel(load_review=load_sync_review, load_accounts=load_account_snapshot)
-    render_page_link("pages/05_performance.py", label="장기 성과·벤치마크 상세", icon="📊")
-
-with tab_risk:
-    try:
-        from analyzers.exposure import compute_exposure
-
-        exposure = compute_exposure(allocation["weights_pct"], allocation["cash_pct"]) if allocation else {}
-        if exposure.get("available"):
-            rc = st.columns(5)
-            rc[0].metric("주식 β", exposure["equity_beta"])
-            rc[1].metric("총노출", f"{exposure['gross']}x")
-            rc[2].metric("듀레이션", f"{exposure['duration_yr']}년")
-            rc[3].metric("금 노출", f"{exposure['gold_pct']}%")
-            rc[4].metric("추세 노출", f"{exposure['trend_pct']}%")
-        else:
-            st.info("확인된 증권사 USD 자료가 모이면 위험노출을 표시합니다.")
-        st.caption("증권사 USD 조회 비중으로 계산한 위험노출입니다.")
-    except Exception as exc:
-        st.warning(f"위험노출 조회 실패: {exc}")
-
-with tab_cash:
-    render_current_cash(st, broker_view)
-    render_page_link("pages/04_trades.py", label="사용 가능 현금·거래·배당 기록", icon="🧾")
-
-with tab_transition:
-    st.info("증권사 조회 잔고와 결제·RP 자료가 대사되면 전환에 쓸 금액과 수량을 계산할 수 있습니다.")
-    render_page_link("pages/01_strategy_tactics.py", label="전략·전술 열기", icon="🧭")

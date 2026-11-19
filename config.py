@@ -1174,41 +1174,27 @@ CRISIS_ALPHA = {
 # 네비게이션 설정에 다시 연결하지 않는다.
 APP_NAVIGATION = (
     {
-        "section": "오늘의 운용",
+        "section": "",
         "pages": (
-            {"id": "current_status", "title": "현재 전황", "icon": "📡",
+            {"id": "current_status", "title": "오늘", "icon": "📡",
              "file": "pages/01_current_status.py", "default": True},
-            {"id": "strategy_tactics", "title": "전략·전술", "icon": "🧭",
-             "file": "pages/01_strategy_tactics.py"},
-            {"id": "portfolio", "title": "포트폴리오", "icon": "💼",
+            {"id": "portfolio", "title": "보유·거래", "icon": "💼",
              "file": "pages/01_portfolio.py"},
-        ),
-    },
-    {
-        "section": "실행·기록",
-        "pages": (
-            {"id": "trades", "title": "거래·현금 기록", "icon": "🧾",
-             "file": "pages/04_trades.py"},
-            {"id": "manual_input", "title": "입력·대사 센터", "icon": "🔧",
-             "file": "pages/02_manual_input.py"},
-            {"id": "review_journal", "title": "투자 일지·리뷰", "icon": "📓",
-             "file": "pages/08_review_journal.py"},
-        ),
-    },
-    {
-        "section": "분석·연구",
-        "pages": (
-            {"id": "history", "title": "시장·전략 이력", "icon": "📈",
-             "file": "pages/03_history.py"},
-            {"id": "performance", "title": "성과·벤치마크", "icon": "📊",
+            {"id": "strategy_tactics", "title": "전략·연구", "icon": "🧭",
+             "file": "pages/01_strategy_tactics.py"},
+            {"id": "performance", "title": "성과", "icon": "📊",
              "file": "pages/05_performance.py"},
-        ),
-    },
-    {
-        "section": "시스템",
-        "pages": (
-            {"id": "system_health", "title": "시스템 상태·복구", "icon": "🩺",
+            {"id": "system_health", "title": "관리", "icon": "🩺",
              "file": "pages/10_system_health.py"},
+            # Registered URLs stay available through links on related pages.
+            {"id": "trades", "title": "거래·현금 기록", "icon": "🧾",
+             "file": "pages/04_trades.py", "visibility": "hidden"},
+            {"id": "manual_input", "title": "입력·대사 센터", "icon": "🔧",
+             "file": "pages/02_manual_input.py", "visibility": "hidden"},
+            {"id": "review_journal", "title": "투자 일지·리뷰", "icon": "📓",
+             "file": "pages/08_review_journal.py", "visibility": "hidden"},
+            {"id": "history", "title": "시장·전략 이력", "icon": "📈",
+             "file": "pages/03_history.py", "visibility": "hidden"},
         ),
     },
 )

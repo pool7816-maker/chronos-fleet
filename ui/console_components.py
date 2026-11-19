@@ -233,7 +233,7 @@ def render_page_link(page: str, *, label: str, icon: str) -> None:
     try:
         st.page_link(page, label=label, icon=icon)
     except KeyError:
-        st.caption(f"{icon} {label} · 왼쪽 메뉴에서 이동")
+        st.caption(f"{icon} {label} · 크로노스 앱에서 열기")
 
 
 def render_structure_bar(blocks: list[Mapping]) -> None:

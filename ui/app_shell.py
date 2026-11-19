@@ -75,7 +75,3 @@ def render_sidebar_health() -> None:
         "생산 판단: "
         + policy_label(authority.get("production_policy_version") or "확인 불가")
     )
-    st.sidebar.caption("시장 전술 발동과 시스템 고장은 별도 상태입니다.")
-    st.sidebar.page_link(
-        "pages/10_system_health.py", label="문제 확인·복구", icon="🩺"
-    )
