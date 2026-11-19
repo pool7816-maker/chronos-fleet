@@ -133,7 +133,7 @@ def _meritz_history(folder, pin, scopes, start, through, symbols, *, native_tran
     return windows
 
 
-def _toss_history(folder, pin, scopes, start, through, credential_sha256):
+def _toss_history(folder, pin, scopes, start, through, credential_sha256, *, native_transactions=None):
     manifest, data = _pinned_archive(folder, "history_manifest.json", pin, _TOSS_MANIFEST)
     result = state._parse(data["history_result.json"])
     end = _verify_result(result, _TOSS_CONTRACT, "toss", start, through)
@@ -190,6 +190,10 @@ def _toss_history(folder, pin, scopes, start, through, credential_sha256):
     projected = project_toss(gathered["transactions"], [], source_pin=evidence)
     rows = _clip_rows(projected, start, end, through)
     orders = project_toss([], gathered["CLOSED"], source_pin=evidence)
+    if native_transactions is not None:
+        native_transactions[evidence] = [
+            row for row in gathered["transactions"] if row["settlementDate"] <= through.isoformat()
+        ]
     return _window(scopes["toss.transactions"], start, through, observed, pin, evidence, rows), _clip_rows(orders, start, end, end)
 
 

@@ -1,5 +1,6 @@
 """Synthetic probe/CLI tests: no credentials, account, network or private file IO."""
 from copy import deepcopy
+from datetime import datetime, timedelta, timezone
 import json
 from pathlib import PureWindowsPath
 from types import SimpleNamespace
@@ -70,7 +71,9 @@ class Harness:
 
 def test_both_providers_work_with_explicit_all_and_private_evidence_only(capsys):
     h = Harness(accounts=2)
-    result = h.run(all_toss_accounts=True)
+    today = datetime.now(timezone(timedelta(hours=9))).date()
+    result = h.run(all_toss_accounts=True, from_date=(today - timedelta(days=30)).isoformat(),
+                   to_date=(today + timedelta(days=7)).isoformat())
     assert result["status"] == "READS_OBSERVED"
     assert result["complete"] is False
     assert result["settled_cash_certified"] is False

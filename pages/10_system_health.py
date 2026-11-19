@@ -68,6 +68,7 @@ _VIEWS = {"system": "운영 상태·복구", "broker": "증권사 대사"}
 view = st.radio("관리 보기", tuple(_VIEWS), format_func=_VIEWS.__getitem__,
                 horizontal=True, key="management_view", label_visibility="collapsed")
 if view == "broker":
+    from ui.broker_cash_flow_review_panel import render_broker_cash_flow_review_panel
     from ui.broker_management_panel import render_broker_management_panel
     from ui.meritz_dividend_review_panel import render_meritz_dividend_review_panel
     from ui.meritz_rp_review_panel import render_meritz_rp_review_panel
@@ -75,6 +76,7 @@ if view == "broker":
     st.subheader("증권사 대사")
     render_meritz_dividend_review_panel()
     render_meritz_rp_review_panel()
+    render_broker_cash_flow_review_panel()
     render_broker_management_panel()
     st.stop()
 

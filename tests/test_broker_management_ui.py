@@ -149,3 +149,70 @@ def test_management_rp_report_shows_cash_and_reported_interest_only_after_click(
     app.button(key="meritz_rp_review_load").click().run()
     assert not app.exception and not app.dataframe and calls == ["rp", "rp"]
     assert any("완료된 메리츠 거래 이력" in warning.value for warning in app.warning)
+
+
+def test_management_cash_flow_review_displays_evidence_without_automatic_load(temp_db, monkeypatch):
+    from broker_cash_flow_review import CLASSIFICATION_LABELS, LEDGER_STATUS_LABELS, SOURCE_STATUS_LABELS
+
+    ready = {
+        "status": "READY", "read_only": True, "through_day": "2026-11-19",
+        "coverage": [{"provider": "meritz", "through_day": "2026-11-19", "missing_days": 0},
+                     {"provider": "toss", "through_day": "2026-11-19", "missing_days": 1}],
+        "counts": {"deposits": 1, "withdrawals": 1, "security_transfers": 1,
+                   "settled_toss_cash": 1, "meritz_krw_delta_matches": 1,
+                   "possible_ledger_matches": 1, "ambiguous_ledger_matches": 0},
+        "rows": [
+            {"provider": "toss", "day": "2026-11-18", "kind": "WITHDRAWAL", "direction": "OUT",
+             "currency": "USD", "reported_amount": "25", "source_status": "TOSS_SETTLED",
+             "ledger_status": "POSSIBLE_MATCH", "ledger_candidates": 1,
+             "classification": "COUNTERPART_UNVERIFIED"},
+            {"provider": "meritz", "day": "2026-11-17", "kind": "DEPOSIT", "direction": "IN",
+             "currency": "KRW", "reported_amount": "26000", "source_status": "MERITZ_KRW_DELTA_MATCH",
+             "ledger_status": "NOT_COMPARABLE", "ledger_candidates": None,
+             "classification": "COUNTERPART_UNVERIFIED"},
+            {"provider": "meritz", "day": "2026-11-16", "kind": "TRANSFER", "direction": "OUT",
+             "currency": None, "reported_amount": None, "source_status": "SECURITIES_REPORTED",
+             "ledger_status": "NOT_COMPARABLE", "ledger_candidates": None, "classification": "SECURITIES_TRANSFER"},
+        ],
+    }
+    calls = []
+
+    def load():
+        calls.append("cash_flow")
+        return ready if len(calls) == 1 else {"status": "UNAVAILABLE"}
+
+    def unexpected_rp_load():
+        raise AssertionError("Cash flow review must not open the RP review")
+
+    monkeypatch.setattr("broker_cash_flow_review.load_review", load)
+    monkeypatch.setattr("broker_meritz_rp_review.load_review", unexpected_rp_load)
+
+    filename = Path(__file__).resolve().parents[1] / "pages/10_system_health.py"
+    app = AppTest.from_file(filename, default_timeout=30).run()
+    assert not app.exception
+    assert not any(button.key == "broker_cash_flow_review_load" for button in app.button)
+
+    app.radio(key="management_view").set_value("broker").run()
+    assert not app.exception and not app.dataframe and calls == []
+    app.button(key="broker_cash_flow_review_load").click().run()
+    assert not app.exception and calls == ["cash_flow"] and len(app.dataframe) == 2
+    cash = app.dataframe[0].value
+    assert cash["방향"].tolist() == ["나감", "들어옴"]
+    assert cash["통화"].tolist() == ["USD", "KRW"]
+    assert cash["보고 금액"].tolist() == ["25", "26000"]
+    assert cash["원천 상태"].tolist() == [
+        SOURCE_STATUS_LABELS["TOSS_SETTLED"], SOURCE_STATUS_LABELS["MERITZ_KRW_DELTA_MATCH"],
+    ]
+    assert cash["원장 대조"].tolist() == [LEDGER_STATUS_LABELS["POSSIBLE_MATCH"], LEDGER_STATUS_LABELS["NOT_COMPARABLE"]]
+    assert cash["원장 후보 수"].notna().tolist() == [True, False]
+    assert cash["분류 상태"].tolist() == [CLASSIFICATION_LABELS["COUNTERPART_UNVERIFIED"]] * 2
+    securities = app.dataframe[1].value
+    assert securities["분류 상태"].tolist() == [CLASSIFICATION_LABELS["SECURITIES_TRANSFER"]]
+    assert not {"통화", "보고 금액", "원장 대조"} & set(securities.columns)
+    assert any("토스 원문을 확인하지 못한 날짜가 1일" in warning.value for warning in app.warning)
+
+    app.run()
+    assert not app.exception and len(app.dataframe) == 2 and calls == ["cash_flow"]
+    app.button(key="broker_cash_flow_review_load").click().run()
+    assert not app.exception and not app.dataframe and calls == ["cash_flow", "cash_flow"]
+    assert any("증권사 발행 이력과 기존 원장" in warning.value for warning in app.warning)

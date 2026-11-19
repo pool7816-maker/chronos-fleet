@@ -1,0 +1,89 @@
+"""Explicit, read-only review of broker cash and securities movements."""
+
+import streamlit as st
+
+from broker_history_reconciliation import KIND_LABELS
+from record_taxonomy import BROKER_PROVIDERS
+
+
+_STATE_KEY = "broker_cash_flow_review"
+_DIRECTION_LABELS = {"IN": "들어옴", "OUT": "나감"}
+
+
+def render_broker_cash_flow_review_panel() -> None:
+    from broker_cash_flow_review import (
+        CLASSIFICATION_LABELS,
+        LEDGER_STATUS_LABELS,
+        SOURCE_STATUS_LABELS,
+        load_review,
+    )
+
+    with st.expander("입출금·증권 대체 대사"):
+        if st.button("입출금·증권 대체 근거 확인", key="broker_cash_flow_review_load"):
+            st.session_state.pop(_STATE_KEY, None)
+            st.session_state[_STATE_KEY] = load_review()
+
+        result = st.session_state.get(_STATE_KEY)
+        if result is None:
+            return
+        if result["status"] != "READY":
+            st.warning("증권사 발행 이력과 기존 원장을 확인한 뒤 다시 조회하세요.")
+            return
+
+        st.caption(f"검토 범위 {result['through_day']}까지 · 읽기 전용 대사")
+        coverage_summary = []
+        for coverage in result["coverage"]:
+            provider = BROKER_PROVIDERS[coverage["provider"]]
+            through = coverage["through_day"]
+            coverage_summary.append(f"{provider} {through}까지" if through else f"{provider} 종료일 미확인")
+            if coverage["missing_days"]:
+                st.warning(f"{provider} 원문을 확인하지 못한 날짜가 {coverage['missing_days']}일 있습니다.")
+        st.caption(" · ".join(coverage_summary))
+
+        counts = result["counts"]
+        st.write(
+            f"원천 관측 · 입금 {counts['deposits']}건 · 출금 {counts['withdrawals']}건 · "
+            f"증권 대체 {counts['security_transfers']}건"
+        )
+        st.write(
+            f"토스 결제 보고 {counts['settled_toss_cash']}건 · "
+            f"메리츠 원화 잔고 차액 일치 {counts['meritz_krw_delta_matches']}건"
+        )
+        st.write(
+            f"원장 일치 후보 {counts['possible_ledger_matches']}건 · "
+            f"복수 후보 {counts['ambiguous_ledger_matches']}건"
+        )
+
+        cash_rows, securities_rows = [], []
+        for row in result["rows"]:
+            details = {
+                "증권사": BROKER_PROVIDERS[row["provider"]],
+                "원천 기준일": row["day"],
+                "방향": _DIRECTION_LABELS.get(row["direction"], "미확인"),
+                "원천 상태": SOURCE_STATUS_LABELS[row["source_status"]],
+                "분류 상태": CLASSIFICATION_LABELS[row["classification"]],
+            }
+            if row["kind"] == "TRANSFER":
+                securities_rows.append(details)
+            else:
+                cash_rows.append({
+                    **details, "유형": KIND_LABELS[row["kind"]],
+                    "통화": row["currency"] or "미확인",
+                    "보고 금액": row["reported_amount"],
+                    "원장 대조": LEDGER_STATUS_LABELS[row["ledger_status"]],
+                    "원장 후보 수": row["ledger_candidates"],
+                })
+
+        if cash_rows:
+            st.markdown("**입출금**")
+            st.caption(
+                "금액은 거래별 통화로 표시합니다. 원장 일치는 검토 후보이며, "
+                "내부·외부 이체를 구분하려면 상대 계좌의 입출금 근거가 필요합니다."
+            )
+            st.dataframe(cash_rows, hide_index=True, width="stretch", column_order=(
+                "증권사", "원천 기준일", "유형", "방향", "통화", "보고 금액",
+                "원천 상태", "원장 대조", "원장 후보 수", "분류 상태",
+            ))
+        if securities_rows:
+            st.markdown("**증권 대체**")
+            st.dataframe(securities_rows, hide_index=True, width="stretch")
