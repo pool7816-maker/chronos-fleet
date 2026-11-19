@@ -75,20 +75,30 @@ def test_management_dividend_report_requires_explicit_review(temp_db, monkeypatc
     assert any("원문을 확인하지 못한 날짜가 1일" in warning.value for warning in app.warning)
 
 
-def test_management_rp_report_shows_confirmed_debits_only_after_click(temp_db, monkeypatch):
-    from broker_meritz_rp_review import RP_STATUS_LABELS
+def test_management_rp_report_shows_cash_and_reported_interest_only_after_click(temp_db, monkeypatch):
+    from broker_meritz_rp_review import INTEREST_KIND_LABELS, INTEREST_STATUS_LABELS, RP_STATUS_LABELS
 
     ready = {
         "status": "READY", "read_only": True, "through_day": "2026-11-18",
         "counts": {"purchases": 2, "confirmed_debits": 1, "held_purchases": 1,
-                   "redemptions": 1, "missing_native_days": 2},
+                   "redemptions": 2, "confirmed_credits": 1, "missing_native_days": 2},
         "rows": [
             {"day": "2026-11-18", "side": "BUY", "status": "DEBIT_CONFIRMED",
-             "reported_foreign_amount": "25", "confirmed_debit_usd": "25"},
+             "reported_foreign_amount": "25", "confirmed_debit_usd": "25", "confirmed_credit_usd": None},
             {"day": "2026-11-17", "side": "BUY", "status": "PREDECESSOR_UNVERIFIED",
-             "reported_foreign_amount": "15", "confirmed_debit_usd": None},
+             "reported_foreign_amount": "15", "confirmed_debit_usd": None, "confirmed_credit_usd": None},
             {"day": "2026-11-16", "side": "REDEEM", "status": "REDEMPTION_UNVERIFIED",
-             "reported_foreign_amount": "30", "confirmed_debit_usd": None},
+             "reported_foreign_amount": "30", "confirmed_debit_usd": None, "confirmed_credit_usd": None},
+            {"day": "2026-11-15", "side": "REDEEM", "status": "CREDIT_CONFIRMED",
+             "reported_foreign_amount": "32", "confirmed_debit_usd": None, "confirmed_credit_usd": "32"},
+        ],
+        "interest_rows": [
+            {"day": "2026-11-16", "kind": "RP_REDEMPTION", "reported_foreign_interest": "2",
+             "reported_currency": None, "status": "CURRENCY_UNVERIFIED"},
+            {"day": "2026-11-15", "kind": "FOREIGN_DEPOSIT", "reported_foreign_interest": "1",
+             "reported_currency": "USD", "status": "NET_UNVERIFIED"},
+            {"day": "2026-11-14", "kind": "DEPOSIT", "reported_foreign_interest": None,
+             "reported_currency": None, "status": "AMOUNT_UNREPORTED"},
         ],
     }
     calls = []
@@ -107,17 +117,31 @@ def test_management_rp_report_shows_confirmed_debits_only_after_click(temp_db, m
     assert not app.exception
     assert not any(button.key == "meritz_rp_review_load" for button in app.button)
 
+    app.session_state["meritz_rp_review"] = {"status": "READY", "counts": {"redemptions": 1}}
     app.radio(key="management_view").set_value("broker").run()
     assert not app.exception and not app.dataframe and calls == []
     app.button(key="meritz_rp_review_load").click().run()
     assert not app.exception and calls == ["rp"]
+    assert len(app.dataframe) == 2
     rows = app.dataframe[0].value
-    assert rows["확인된 차감액 (USD)"].notna().tolist() == [True, False, False]
-    assert rows["구분"].tolist() == ["매수", "매수", "환매"]
+    assert rows["확인된 차감액 (USD)"].notna().tolist() == [True, False, False, False]
+    assert rows["확인된 환매 입금액 (USD)"].notna().tolist() == [False, False, False, True]
+    assert rows["구분"].tolist() == ["매수", "매수", "환매", "환매"]
     assert rows["대사 상태"].tolist() == [
         RP_STATUS_LABELS[code]
-        for code in ("DEBIT_CONFIRMED", "PREDECESSOR_UNVERIFIED", "REDEMPTION_UNVERIFIED")
+        for code in ("DEBIT_CONFIRMED", "PREDECESSOR_UNVERIFIED", "REDEMPTION_UNVERIFIED", "CREDIT_CONFIRMED")
     ]
+    interest_rows = app.dataframe[1].value
+    assert interest_rows["구분"].tolist() == [
+        INTEREST_KIND_LABELS[code] for code in ("RP_REDEMPTION", "FOREIGN_DEPOSIT", "DEPOSIT")
+    ]
+    assert interest_rows["보고 외화 이자액"].notna().tolist() == [True, True, False]
+    assert interest_rows["원문 거래 통화"].tolist() == ["미확인", "USD", "미확인"]
+    assert interest_rows["대사 상태"].tolist() == [
+        INTEREST_STATUS_LABELS[code]
+        for code in ("CURRENCY_UNVERIFIED", "NET_UNVERIFIED", "AMOUNT_UNREPORTED")
+    ]
+    assert any("이자 순입금과 세금은" in caption.value for caption in app.caption)
     assert any("원문을 확인하지 못한 날짜가 2일" in warning.value for warning in app.warning)
 
     app.run()

@@ -34,7 +34,7 @@ def test_positive_debit_separate_from_redemption_and_no_raw_identifiers():
     assert purchase["status"] == "DEBIT_CONFIRMED"
     assert purchase["confirmed_debit_usd"] == "20.25"
     assert data["counts"] == {"purchases": 1, "confirmed_debits": 1, "held_purchases": 0,
-                              "redemptions": 1, "missing_native_days": 0}
+                              "redemptions": 1, "confirmed_credits": 0, "missing_native_days": 0}
     assert not {"iscd", "tran_srno", "rcpy_srno"}.intersection(purchase)
 
 
@@ -80,9 +80,57 @@ def test_cancellation_with_alternate_description_still_holds_purchase():
     assert data["rows"][-1]["status"] == "TRANSACTION_UNVERIFIED"
 
 
+def test_exact_redemption_credit_leaves_principal_and_net_interest_unverified():
+    redemption = _prior(tran_srno=9, frcr_tfam_nwrm="21.100", frcr_tr_amt="20.350",
+                        frcr_int_amt="0.100", prnc_bal="99")
+    data = _review(_prior(), _buy(), redemption)
+    row = data["rows"][-1]
+    assert row["status"] == "CREDIT_CONFIRMED" and row["confirmed_credit_usd"] == "20.35"
+    assert row["confirmed_debit_usd"] is None and data["counts"]["confirmed_credits"] == 1
+    assert data["interest_rows"][-1] == {"day": DAY, "kind": "RP_REDEMPTION",
+                                        "reported_foreign_interest": "0.1", "reported_currency": None,
+                                        "status": "CURRENCY_UNVERIFIED"}
+
+
+@pytest.mark.parametrize("change", [
+    {"crcd": "KRW"}, {"io_cls_code": "2"}, {"tran_srno": 10}, {"frcr_tfam_nwrm": "21.101"},
+])
+def test_incomplete_redemption_proof_withholds_incoming_cash(change):
+    redemption = _prior(**{"tran_srno": 9, "frcr_tfam_nwrm": "21.100", "frcr_tr_amt": "20.350", **change})
+    data = _review(_prior(), _buy(), redemption)
+    assert data["rows"][-1]["status"] == "REDEMPTION_UNVERIFIED"
+    assert data["rows"][-1]["confirmed_credit_usd"] is None
+    assert data["counts"]["confirmed_credits"] == 0
+
+
+def test_deposit_interest_is_not_inferred_from_reported_amount_or_balance():
+    foreign = transaction(tran_srno=9, smcd="015170", smcd_name="외화예탁금이용료", io_cls_code="1",
+                          frcr_int_amt="0.010", frcr_tfam_nwrm="0.760", frcr_tr_amt="0.010")
+    generic = transaction(tran_srno=10, smcd="015110", smcd_name="예탁금이용료", io_cls_code="1",
+                          frcr_int_amt="0.011", crcd="USD")
+    data = _review(_prior(), _buy(), foreign, generic)
+    assert len(data["rows"]) == 2
+    assert data["interest_rows"][1:] == [
+        {"day": DAY, "kind": "FOREIGN_DEPOSIT", "reported_foreign_interest": "0.01",
+         "reported_currency": None, "status": "CURRENCY_UNVERIFIED"},
+        {"day": DAY, "kind": "DEPOSIT", "reported_foreign_interest": "0.011",
+         "reported_currency": "USD", "status": "NET_UNVERIFIED"},
+    ]
+
+
+def test_interest_distinguishes_unreported_value_and_cancellation_from_zero():
+    generic = transaction(tran_srno=9, smcd="015110", smcd_name="예탁금이용료", io_cls_code="1")
+    data = _review(generic, {**generic, "tran_srno": 10, "frcr_int_amt": "0.000"},
+                   {**generic, "tran_srno": 11, "cncl_yn": "Y", "frcr_int_amt": "4.000"})
+    assert [row["reported_foreign_interest"] for row in data["interest_rows"]] == [None, "0", "4"]
+    assert [row["status"] for row in data["interest_rows"]] == [
+        "AMOUNT_UNREPORTED", "CURRENCY_UNVERIFIED", "CANCELLED",
+    ]
+
+
 def test_native_read_requires_published_rp_and_distinguishes_missing_inputs(monkeypatch):
     def native(*, event_kinds):
-        assert event_kinds == {"RP"}
+        assert event_kinds == {"RP", "INTEREST"}
         return {DAY: [_prior(), _buy()]}, {}, DAY, 2
 
     monkeypatch.setattr(source, "load_native_days", native)
@@ -95,4 +143,4 @@ def test_native_read_requires_published_rp_and_distinguishes_missing_inputs(monk
 
     monkeypatch.setattr(source, "load_native_days", unavailable)
     assert review.load_review() == {"status": "UNAVAILABLE", "read_only": True,
-                                    "through_day": None, "counts": None, "rows": []}
+                                    "through_day": None, "counts": None, "rows": [], "interest_rows": []}
