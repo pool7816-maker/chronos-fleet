@@ -163,3 +163,42 @@ def test_recorded_unchanged_day_survives_old_raw_horizon_but_disappearance_is_he
     assert temp_db.count('broker_fx_day_version')==1
     scopes[-1]['scope']['account_scope_sha256']='d'*64
     with pytest.raises(ValueError,match='SOURCE_ACCOUNT'):broker.load_reviews(config)
+
+
+def test_positive_candidate_uses_the_outer_preview_snapshot_and_posts_once(temp_db, monkeypatch, tmp_path):
+    from types import SimpleNamespace
+    from broker_fx_worker import post_verified_initials
+
+    value = fact(day=(database.kst_today() - timedelta(days=3)).isoformat())
+    day = value["cash_day"]
+    account = {key: value[key] for key in ("account_uuid", "account_scope_sha256")}
+    config = {"first_day": day, "automatic_initial_records": True,
+              "accounts": {"meritz": account, "toss": account}}
+    enrollment = tmp_path / "enrollment.json"
+    enrollment.write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(broker, "CONFIG", enrollment)
+    monkeypatch.setattr(broker, "read_enrollment", lambda: config)
+    monkeypatch.setattr(broker.state, "_root", lambda *a, **k: tmp_path)
+    monkeypatch.setattr(broker.state, "_read_bound", lambda *a, **k: b"fixture")
+    scopes = [{"scope": {"resource": resource, "account_scope_sha256": account["account_scope_sha256"]}}
+              for resource in ("meritz.fx", "meritz.transactions", "toss.fx")]
+    monkeypatch.setattr(broker.state, "_load_seed", lambda *a: ("b" * 64, scopes))
+    cells = [{"resource": "toss.fx", "day": day, "selected": {"rows": [{"net_amount": "200"}]},
+              "latest_attempt": {"status": "COMPLETE"}}]
+    monkeypatch.setattr("broker_rollforward_store.load_published", lambda: (None, {"merged": {"days": cells}}, True))
+    monkeypatch.setattr("broker_fx_source.published_projection", lambda *a: "c" * 64)
+    monkeypatch.setattr("broker_fx_source.load_day", lambda *a: (value, "b" * 64, "c" * 64))
+    monkeypatch.setattr("server_runtime.load", lambda: {"writes_enabled": True, "owner_login": OWNER})
+    monkeypatch.setattr("server_runtime.writer_gate", lambda _: SimpleNamespace(require_ready=admitted))
+
+    pending = draft()
+    pending["body"]["review_id"] = broker.review_id("toss", account, day)
+    assert preview(pending)["after"]["totals"]["USD"]["net"] == "200"
+    assert temp_db.count("broker_fx_day_version") == 0
+    first = post_verified_initials()
+    again = post_verified_initials()
+    assert first["status"] == again["status"] == "COMPLETE"
+    assert first["stored"] == 1 and again["stored"] == 0 and again["already_recorded"] == 1
+    assert temp_db.count("broker_fx_day_version") == 1
+    assert temp_db.count("broker_fx_leg") == 2
+    assert temp_db.count("trades") == 0

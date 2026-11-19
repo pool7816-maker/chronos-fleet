@@ -1,4 +1,5 @@
 """Protected prospective FX enrollment and owner-reviewed journal commands."""
+from contextlib import nullcontext
 from datetime import datetime,timezone
 from pathlib import Path
 import uuid
@@ -37,6 +38,7 @@ def load_reviews(config):
     from broker_rollforward_store import load_published
     from broker_fx_source import load_day,published_projection
     from broker_fx_read import head
+    from decision_snapshot import active_connection
     _,generation,current=load_published()
     require(current and generation is not None,'PUBLICATION_REQUIRED')
     # Even an unchanged historical journal cannot certify a newly selected
@@ -52,8 +54,11 @@ def load_reviews(config):
     today=datetime.now(timezone.utc).astimezone(KST).date().isoformat()
     cells={(c['resource'],c['day']):c for c in generation['merged']['days']}
     recorded={}
-    with core.readonly_snapshot() as snapshot:
-        con=snapshot.connection
+    # Preview and the collector's admission check already own a read snapshot.
+    # Borrow it there, while standalone reads still pin their own transaction.
+    borrowed = active_connection()
+    with (nullcontext() if borrowed is not None else core.readonly_snapshot()) as snapshot:
+        con = borrowed if borrowed is not None else snapshot.connection
         if 18 not in core._capability(con)['pending_versions']:
             for provider,entry in config['accounts'].items():
                 for (cash_day,) in con.execute('SELECT DISTINCT cash_day FROM broker_fx_day_version '
