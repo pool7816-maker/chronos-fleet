@@ -70,9 +70,11 @@ view = st.radio("관리 보기", tuple(_VIEWS), format_func=_VIEWS.__getitem__,
 if view == "broker":
     from ui.broker_management_panel import render_broker_management_panel
     from ui.meritz_dividend_review_panel import render_meritz_dividend_review_panel
+    from ui.meritz_rp_review_panel import render_meritz_rp_review_panel
 
     st.subheader("증권사 대사")
     render_meritz_dividend_review_panel()
+    render_meritz_rp_review_panel()
     render_broker_management_panel()
     st.stop()
 

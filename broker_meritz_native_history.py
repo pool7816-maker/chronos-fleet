@@ -16,12 +16,11 @@ from run_broker_collection import account_scope_pin, source_scope_pin
 
 
 _RESOURCE = "meritz.transactions"
-_EVENT_KINDS = {"DIVIDEND", "TAX"}
 
 
 def _require(condition, code):
     if not condition:
-        raise ValueError("MERITZ_DIVIDEND_" + code)
+        raise ValueError("MERITZ_NATIVE_HISTORY_" + code)
 
 
 def _matches(selected, manifest, evidence):
@@ -70,8 +69,8 @@ def _recent_days(evidence_root, pointer, seed_pin, credential, requests, scopes,
     return found
 
 
-def load_native_days(*, now=None, state_root=STATE_ROOT, evidence_root=EVIDENCE_ROOT):
-    """Return complete published event days and their full same-day native rows."""
+def load_native_days(*, event_kinds, now=None, state_root=STATE_ROOT, evidence_root=EVIDENCE_ROOT):
+    """Return complete days with the selected event kinds and all native rows on those days."""
     now = now or datetime.now(timezone.utc)
     _require(now.utcoffset() is not None, "SOURCE_CLOCK")
     root = state._root(Path(state_root), private=True)
@@ -112,7 +111,7 @@ def load_native_days(*, now=None, state_root=STATE_ROOT, evidence_root=EVIDENCE_
                                 cell["latest_attempt"]["evidence_ref"])):
             incomplete += 1
             continue
-        if any(row["kind"] in _EVENT_KINDS for row in selected["rows"]):
+        if any(row["kind"] in event_kinds for row in selected["rows"]):
             targets[cell["day"]] = selected
 
     symbols = publication["meritz_symbols"]

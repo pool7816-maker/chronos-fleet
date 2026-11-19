@@ -211,12 +211,12 @@ def build_review(rows_by_day, symbols, con, *, through_day, missing_native_days=
 
 def load_review():
     """Load a protected publication and the current ledger in a read-only snapshot."""
-    from broker_meritz_dividend_source import load_native_days
+    from broker_meritz_native_history import load_native_days
     from decision_snapshot import active_connection
     from platform_api_core import readonly_snapshot
 
     try:
-        rows, symbols, through, missing = load_native_days()
+        rows, symbols, through, missing = load_native_days(event_kinds={"DIVIDEND", "TAX"})
         con = active_connection()
         if con is not None:
             return build_review(rows, symbols, con, through_day=through, missing_native_days=missing)

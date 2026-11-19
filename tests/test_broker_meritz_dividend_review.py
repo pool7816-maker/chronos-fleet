@@ -5,7 +5,7 @@ import json
 import pytest
 
 import broker_meritz_dividend_review as review
-import broker_meritz_dividend_source as source
+import broker_meritz_native_history as source
 from broker_history_projection import project_meritz
 from platform_api_core import readonly_snapshot
 from tests.test_broker_meritz_history import transaction
@@ -119,14 +119,15 @@ def test_same_instrument_nearby_legacy_and_duplicate_native_id_cannot_be_exact(t
 
 
 def test_review_reads_existing_owner_snapshot_and_missing_sources_are_not_zero(monkeypatch, temp_db):
-    def native_days():
+    def native_days(*, event_kinds):
+        assert event_kinds == {"DIVIDEND", "TAX"}
         return {DAY: [_predecessor(), _dividend()]}, SYMBOLS, DAY, 2
     monkeypatch.setattr(source, "load_native_days", native_days)
     with readonly_snapshot():
         data = review.load_review()
     assert data["status"] == "READY" and data["counts"]["missing_native_days"] == 2
 
-    def unavailable():
+    def unavailable(**_):
         raise ValueError("protected data unavailable")
     monkeypatch.setattr(source, "load_native_days", unavailable)
     data = review.load_review()
@@ -165,6 +166,9 @@ def test_native_replay_must_match_published_rows_and_latest_complete_attempt(pub
     from datetime import datetime, timezone
     cell, rows = publication
     params = {"state_root": tmp_path, "now": datetime(2026, 11, 19, 2, tzinfo=timezone.utc)}
+    assert source.load_native_days(event_kinds={"RP"}, **params) == ({DAY: rows}, SYMBOLS, DAY, 0)
+    assert source.load_native_days(event_kinds={"TRANSFER"}, **params) == ({}, SYMBOLS, DAY, 0)
+    params["event_kinds"] = {"DIVIDEND", "TAX"}
     assert source.load_native_days(**params) == ({DAY: rows}, SYMBOLS, DAY, 0)
     cell["latest_attempt"]["status"] = "PARTIAL"
     assert source.load_native_days(**params) == ({}, SYMBOLS, DAY, 1)
@@ -177,7 +181,8 @@ def test_native_replay_must_match_published_rows_and_latest_complete_attempt(pub
 def test_old_projection_can_omit_direction_but_cannot_change_known_direction(publication, tmp_path):
     from datetime import datetime, timezone
     cell, rows = publication
-    params = {"state_root": tmp_path, "now": datetime(2026, 11, 19, 2, tzinfo=timezone.utc)}
+    params = {"state_root": tmp_path, "now": datetime(2026, 11, 19, 2, tzinfo=timezone.utc),
+              "event_kinds": {"DIVIDEND", "TAX"}}
     cached = cell["selected"]["rows"]
     for row in cached:
         row.pop("source_flow")

@@ -73,3 +73,55 @@ def test_management_dividend_report_requires_explicit_review(temp_db, monkeypatc
     app.button(key="meritz_dividend_review_load").click().run()
     assert not app.exception and calls == ["review"]
     assert any("원문을 확인하지 못한 날짜가 1일" in warning.value for warning in app.warning)
+
+
+def test_management_rp_report_shows_confirmed_debits_only_after_click(temp_db, monkeypatch):
+    from broker_meritz_rp_review import RP_STATUS_LABELS
+
+    ready = {
+        "status": "READY", "read_only": True, "through_day": "2026-11-18",
+        "counts": {"purchases": 2, "confirmed_debits": 1, "held_purchases": 1,
+                   "redemptions": 1, "missing_native_days": 2},
+        "rows": [
+            {"day": "2026-11-18", "side": "BUY", "status": "DEBIT_CONFIRMED",
+             "reported_foreign_amount": "25", "confirmed_debit_usd": "25"},
+            {"day": "2026-11-17", "side": "BUY", "status": "PREDECESSOR_UNVERIFIED",
+             "reported_foreign_amount": "15", "confirmed_debit_usd": None},
+            {"day": "2026-11-16", "side": "REDEEM", "status": "REDEMPTION_UNVERIFIED",
+             "reported_foreign_amount": "30", "confirmed_debit_usd": None},
+        ],
+    }
+    calls = []
+
+    def load():
+        calls.append("rp")
+        return ready if len(calls) == 1 else {"status": "UNAVAILABLE"}
+
+    def unexpected_dividend_load():
+        raise AssertionError("RP review must not open the dividend review")
+
+    monkeypatch.setattr("broker_meritz_rp_review.load_review", load)
+    monkeypatch.setattr("broker_meritz_dividend_review.load_review", unexpected_dividend_load)
+    filename = Path(__file__).resolve().parents[1] / "pages/10_system_health.py"
+    app = AppTest.from_file(filename, default_timeout=30).run()
+    assert not app.exception
+    assert not any(button.key == "meritz_rp_review_load" for button in app.button)
+
+    app.radio(key="management_view").set_value("broker").run()
+    assert not app.exception and not app.dataframe and calls == []
+    app.button(key="meritz_rp_review_load").click().run()
+    assert not app.exception and calls == ["rp"]
+    rows = app.dataframe[0].value
+    assert rows["확인된 차감액 (USD)"].notna().tolist() == [True, False, False]
+    assert rows["구분"].tolist() == ["매수", "매수", "환매"]
+    assert rows["대사 상태"].tolist() == [
+        RP_STATUS_LABELS[code]
+        for code in ("DEBIT_CONFIRMED", "PREDECESSOR_UNVERIFIED", "REDEMPTION_UNVERIFIED")
+    ]
+    assert any("원문을 확인하지 못한 날짜가 2일" in warning.value for warning in app.warning)
+
+    app.run()
+    assert not app.exception and app.dataframe and calls == ["rp"]
+    app.button(key="meritz_rp_review_load").click().run()
+    assert not app.exception and not app.dataframe and calls == ["rp", "rp"]
+    assert any("완료된 메리츠 거래 이력" in warning.value for warning in app.warning)
