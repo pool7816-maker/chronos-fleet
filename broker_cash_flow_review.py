@@ -184,6 +184,7 @@ def build_review(meritz_days, toss_days, connection, *, through_day, coverage):
 def load_review():
     from broker_meritz_native_history import load_native_days, load_toss_native_days
     from broker_refresh import read_refresh_marker
+    from broker_security_movement_review import build_security_review
     from decision_snapshot import active_connection
     from platform_api_core import readonly_snapshot
 
@@ -191,7 +192,9 @@ def load_review():
         start = read_refresh_marker()
         if start["status"] != "AVAILABLE":
             raise ValueError("CASH_FLOW_PUBLICATION_REQUIRED")
-        meritz, _, meritz_through, meritz_missing = load_native_days(event_kinds=_KINDS)
+        meritz, symbols, meritz_through, meritz_missing = load_native_days(
+            event_kinds=_KINDS | {"CORPORATE_ACTION"},
+        )
         toss, toss_through, toss_missing = load_toss_native_days(event_kinds=_KINDS)
         if meritz_through != toss_through:
             raise ValueError("CASH_FLOW_THROUGH_DAY")
@@ -203,6 +206,9 @@ def load_review():
         else:
             with readonly_snapshot() as scope:
                 result = build_review(meritz, toss, scope.connection, through_day=meritz_through, coverage=coverage)
+        result["security_review"] = build_security_review(
+            meritz, toss, symbols, complete=meritz_missing == toss_missing == 0,
+        )
         if read_refresh_marker() != start:
             raise ValueError("CASH_FLOW_PUBLICATION_CHANGED")
         return result

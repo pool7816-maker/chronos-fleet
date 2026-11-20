@@ -282,8 +282,10 @@ except Exception:
     console = None
 
 if view == "RESEARCH":
-    st.caption("코어 교체 후보와 채권 방어 목표를 가정별로 비교하는 연구 화면입니다.")
+    from ui.options_market_research_panel import render_options_market_research
+
     render_page_link("pages/03_history.py", label="시장·전략 이력", icon="📈")
+    render_options_market_research(st)
     policy_snapshot = (
         console["policy_snapshot"]
         if console is not None and console["authority"].get("adaptive_production")

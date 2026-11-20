@@ -11,6 +11,12 @@ def _app():
     render_broker_management_panel()
 
 
+def _cash_flow_app():
+    from ui.broker_cash_flow_review_panel import render_broker_cash_flow_review_panel
+
+    render_broker_cash_flow_review_panel()
+
+
 def test_management_keeps_all_broker_controls_and_reads_only_selected_review(monkeypatch):
     from tests.test_broker_review import make_review
 
@@ -216,3 +222,48 @@ def test_management_cash_flow_review_displays_evidence_without_automatic_load(te
     app.button(key="broker_cash_flow_review_load").click().run()
     assert not app.exception and not app.dataframe and calls == ["cash_flow", "cash_flow"]
     assert any("증권사 발행 이력과 기존 원장" in warning.value for warning in app.warning)
+
+
+def test_cash_flow_review_requires_complete_evidence_for_securities_candidates(monkeypatch):
+    review = {
+        "status": "READY",
+        "transfer_pairs": [{"ticker": "TEST", "toss_day": "2026-11-17",
+                            "meritz_day": "2026-11-18", "quantity": "3.5"}],
+        "split_pairs": [{"ticker": "SPLT", "day": "2026-11-12", "out_quantity": "10", "in_quantity": "20"}],
+        "counts": {"transfer_candidates": 1, "unpaired_meritz": 1, "unpaired_toss": 2,
+                   "split_candidates": 1, "unpaired_split_rows": 1},
+    }
+    common = {
+        "status": "READY", "read_only": True, "through_day": "2026-11-19",
+        "coverage": [{"provider": "meritz", "through_day": "2026-11-19", "missing_days": 0},
+                     {"provider": "toss", "through_day": "2026-11-19", "missing_days": 0}],
+        "counts": {"deposits": 0, "withdrawals": 0, "security_transfers": 0, "settled_toss_cash": 0,
+                   "meritz_krw_delta_matches": 0, "possible_ledger_matches": 0, "ambiguous_ledger_matches": 0},
+        "rows": [],
+    }
+    outcomes = iter((
+        {**common, "security_review": review},
+        {**common, "security_review": {**review, "status": "INCOMPLETE"}},
+    ))
+    monkeypatch.setattr("broker_cash_flow_review.load_review", lambda: next(outcomes))
+    app = AppTest.from_function(_cash_flow_app).run()
+    assert not app.exception and not app.dataframe
+
+    app.button(key="broker_cash_flow_review_load").click().run()
+    assert not app.exception and len(app.dataframe) == 2
+    assert [node.value for node in app.markdown if node.value.startswith("**")] == [
+        "**증권 대체 연결 후보**", "**액면분할 후보**",
+    ]
+    assert app.dataframe[0].value.to_dict(orient="records") == [
+        {"종목": "TEST", "토스 기준일": "2026-11-17", "메리츠 기준일": "2026-11-18", "수량": "3.5"},
+    ]
+    assert app.dataframe[1].value.to_dict(orient="records") == [
+        {"종목": "SPLT", "원천 기준일": "2026-11-12", "출고 수량": "10", "입고 수량": "20"},
+    ]
+    assert any("상대 거래 미확인 메리츠 1건, 토스 2건" in node.value for node in app.caption)
+    assert any("짝 미확인 원문 1건" in node.value for node in app.caption)
+
+    app.button(key="broker_cash_flow_review_load").click().run()
+    assert not app.exception and not app.dataframe
+    assert not any(node.value in {"**증권 대체 연결 후보**", "**액면분할 후보**"} for node in app.markdown)
+    assert any("양쪽 증권사의 원문 범위" in node.value for node in app.warning)

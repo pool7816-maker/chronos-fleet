@@ -87,3 +87,41 @@ def render_broker_cash_flow_review_panel() -> None:
         if securities_rows:
             st.markdown("**증권 대체**")
             st.dataframe(securities_rows, hide_index=True, width="stretch")
+
+        security_review = result.get("security_review")
+        if security_review is not None:
+            _render_security_candidates(security_review)
+
+
+def _render_security_candidates(review: dict) -> None:
+    if review["status"] != "READY":
+        st.warning("증권 대체와 액면분할 후보를 확인하려면 양쪽 증권사의 원문 범위가 필요합니다.")
+        return
+
+    counts = review["counts"]
+    transfer_pairs = review["transfer_pairs"]
+    if transfer_pairs or counts["unpaired_meritz"] or counts["unpaired_toss"]:
+        st.markdown("**증권 대체 연결 후보**")
+        st.caption(
+            f"연결 후보 {counts['transfer_candidates']}건 · "
+            f"상대 거래 미확인 메리츠 {counts['unpaired_meritz']}건, 토스 {counts['unpaired_toss']}건"
+        )
+        if transfer_pairs:
+            st.caption("실제 대체를 확인하려면 양쪽 거래를 연결하는 별도 근거가 필요합니다.")
+            st.dataframe([
+                {"종목": row["ticker"], "토스 기준일": row["toss_day"],
+                 "메리츠 기준일": row["meritz_day"], "수량": row["quantity"]}
+                for row in transfer_pairs
+            ], hide_index=True, width="stretch")
+
+    split_pairs = review["split_pairs"]
+    if split_pairs or counts["unpaired_split_rows"]:
+        st.markdown("**액면분할 후보**")
+        st.caption(f"분할 후보 {counts['split_candidates']}건 · 짝 미확인 원문 {counts['unpaired_split_rows']}건")
+        if split_pairs:
+            st.caption("실제 분할 여부와 적용 내용을 확인하려면 공식 기업행사 자료가 필요합니다.")
+            st.dataframe([
+                {"종목": row["ticker"], "원천 기준일": row["day"],
+                 "출고 수량": row["out_quantity"], "입고 수량": row["in_quantity"]}
+                for row in split_pairs
+            ], hide_index=True, width="stretch")

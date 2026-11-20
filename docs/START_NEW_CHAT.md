@@ -64,7 +64,8 @@
 완료한 SSD 이전·BAC와 배당 실제 기록·서버 재부팅·폰 Healthchecks DOWN/UP·USB 복원과 물리 분리는
 같은 시험을 반복하지 마. Advisor의 기존 14개 도구 노출 확인은 실제 투자자료 조회와 구분해.
 순수 로그아웃은 보류했고, S3 복귀에서 SSD가 사라진 원인, 다른 물리 PC·전체 RPO/RTO, 증권사 전용 외부
-백업·알림은 남았어. AAII 공식 XLS 확보와 반복 자동화도 구분해. 나머지는 `docs/TODO_NEXT.md` 맨 위를 봐.
+백업·알림은 남았어. AAII 회원 원본 주간 예약은 종료했어. 연구·비교의 풋콜비율·VIX는 기존
+수집 자료를 읽어. 나머지는 `docs/TODO_NEXT.md` 맨 위를 봐.
 
 개인 증거는 `D:\chronos-data\record-rehearsals` 아래에서 필요한 항목만 확인해.
 - `20261111-broker-current-portfolio-cd6ef4ce`의 `runtime-verified.json`, `mobile-restart/result.json`

@@ -41,12 +41,17 @@ def test_unavailable_current_strategy_stays_selected_until_research_is_opened(mo
     monkeypatch.setattr("broker_current_portfolio.observed_usd_allocation", lambda view: None)
     monkeypatch.setattr("ui.strategy_calculator_panel.render_strategy_calculator_panel", lambda: st.caption("계산기"))
     monkeypatch.setattr("ui.console_components.render_page_link", lambda page, **kwargs: st.caption(page))
+    monkeypatch.setattr(
+        "ui.options_market_research_panel.render_options_market_research",
+        lambda streamlit: streamlit.caption("옵션시장 관측"),
+    )
 
     app = AppTest.from_file(str(ROOT / "pages" / "01_strategy_tactics.py")).run()
     assert not app.exception
     assert app.radio(key="strategy_view").value == "CURRENT"
     assert "현행 운용 자료를 읽지 못했습니다" in app.error[0].value
     assert "계산기" in [caption.value for caption in app.caption]
+    assert "옵션시장 관측" not in [caption.value for caption in app.caption]
     assert not app.selectbox
 
     app.radio(key="strategy_view").set_value("RESEARCH").run()
@@ -56,5 +61,46 @@ def test_unavailable_current_strategy_stays_selected_until_research_is_opened(mo
     assert any("채권 방어 레짐" in item.label for item in app.expander)
     captions = [caption.value for caption in app.caption]
     assert "pages/03_history.py" in captions
+    assert "옵션시장 관측" in captions
     assert "계산기" not in captions
+
+
+def test_options_research_separates_legacy_put_call_date_and_stale_vix(temp_db, monkeypatch):
+    from datetime import datetime
+
+    class FixedClock(datetime):
+        @classmethod
+        def now(cls, tz):
+            return cls(2026, 11, 20, 11, tzinfo=tz)
+
+    monkeypatch.setattr("ui.options_market_research_panel.datetime", FixedClock)
+    with temp_db.conn() as con:
+        con.executemany(
+            "INSERT INTO market_indicators(date, keyword, value) VALUES (?, ?, ?)",
+            [("2026-11-20", "PC_EQUITY", 0.72), ("2026-11-20", "VIX", 28.44)],
+        )
+        con.executemany(
+            "INSERT INTO indicator_meta(date, keyword, source, source_series, observation_date, "
+            "retrieved_at, fetch_status, run_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            [
+                ("2026-11-20", "PC_EQUITY", "cboe", "PC_EQUITY", "2026-11-20",
+                 "2026-11-20T10:49:06+09:00", "ok", "synthetic"),
+                ("2026-11-20", "VIX", "yahoo", "^VIX", "2026-11-16",
+                 "2026-11-20T10:49:06+09:00", "ok", "synthetic"),
+            ],
+        )
+
+    def view():
+        import streamlit as st
+        from ui.options_market_research_panel import render_options_market_research
+
+        render_options_market_research(st)
+
+    app = AppTest.from_function(view).run()
+    assert not app.exception
+    assert [metric.value for metric in app.metric] == ["0.72 배", "28.44 pt"]
+    captions = [caption.value for caption in app.caption]
+    assert any("관측일: 미확인" in caption and "DB 반영일: 2026-11-20" in caption for caption in captions)
+    assert any("관측일: 2026-11-16" in caption and "DB 반영일: 2026-11-20" in caption for caption in captions)
+    assert any("원천 관측이 지연되었습니다" in warning.value for warning in app.warning)
 
