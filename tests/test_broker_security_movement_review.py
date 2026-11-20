@@ -39,7 +39,10 @@ def _review(receipts, deliveries, *, symbols=SYMBOLS, complete=True):
 def test_reciprocal_unique_pair_preserves_quantity_and_holds_actual_transfer():
     result = _review([_receipt(), _split("IN"), _split("OUT")], [_delivery()])
     assert result["transfer_pairs"] == [{"ticker": "TEST", "meritz_day": DAY, "toss_day": "2026-11-02",
-                                         "quantity": "2"}]
+                                         "quantity": "2", "acquisition": {
+                                             "reported_buy_rows": 0, "prior_inbound_rows": 0,
+                                             "prior_disposal_rows": 0, "quantity_status": "NO_REPORTED_BUYS",
+                                         }}]
     assert result["split_pairs"] == [{"day": DAY, "ticker": "TEST", "out_quantity": "2", "in_quantity": "4"}]
     assert result["counts"] == {"transfer_candidates": 1, "unpaired_meritz": 0, "unpaired_toss": 0,
                                 "split_candidates": 1, "unpaired_split_rows": 0}
@@ -84,3 +87,48 @@ def test_incomplete_source_coverage_withholds_pairing():
     assert not result["transfer_pairs"] and not result["split_pairs"]
     assert result["counts"]["unpaired_meritz"] == result["counts"]["unpaired_toss"] == 1
     assert result["counts"]["unpaired_split_rows"] == 2
+
+
+def _buy(*, day="2026-10-31", **changes):
+    return _delivery(day=day, **{"transactionType": "BUY", "netAmount": "60.00", **changes})
+
+
+def _acquisition(activity, meritz=()):
+    result = _review([_receipt(), *meritz], [_delivery(), *activity])
+    row, = result["transfer_pairs"]
+    assert "isinCode" not in row and "netAmount" not in row["acquisition"]
+    return row["acquisition"]
+
+
+def test_prior_purchase_net_and_outflow_are_compared_without_using_other_inbound_lots():
+    buy = _buy()
+    incoming = _delivery(day="2026-11-01", transactionType="SECURITIES_TRANSFER_IN", quantity="9")
+    earlier_sale = _delivery(day="2026-11-01", transactionType="SELL", quantity="0.5")
+    assert _acquisition([buy])["quantity_status"] == "COVERED_IN_OBSERVATIONS"
+    result = _acquisition([buy, incoming, earlier_sale])
+    assert result == {"reported_buy_rows": 1, "prior_inbound_rows": 1, "prior_disposal_rows": 1,
+                      "quantity_status": "SHORT_IN_OBSERVATIONS"}
+
+
+@pytest.mark.parametrize("conflict", [
+    _buy(isinCode=None), _buy(netAmount=None), _buy(settled=False), _buy(isCancellation=True),
+    _buy(day="2026-11-02"),
+])
+def test_different_identity_uncertain_settlement_cost_or_same_day_order_withholds_quantity(conflict):
+    assert _acquisition([_buy(), conflict])["quantity_status"] == "HISTORY_AMBIGUOUS"
+
+
+def test_duplicate_buys_and_unadjusted_split_hold_quantity_comparison():
+    buy = _buy()
+    assert _acquisition([buy, buy])["quantity_status"] == "HISTORY_AMBIGUOUS"
+    split = [_split("IN", day="2026-11-01"), _split("OUT", day="2026-11-01")]
+    assert _acquisition([buy], split)["quantity_status"] == "SPLIT_BASIS_REVIEW"
+
+
+def test_incompatible_outflow_and_unusable_split_still_block_coverage():
+    sale = _delivery(day="2026-11-01", transactionType="SELL", currency="KRW", quantity="1")
+    assert _acquisition([_buy(), sale])["quantity_status"] == "HISTORY_AMBIGUOUS"
+    unidentified = _delivery(day="2026-11-01", transactionType="SELL", symbol=None, quantity="1")
+    assert _acquisition([_buy(), unidentified])["quantity_status"] == "HISTORY_AMBIGUOUS"
+    split = [_split("IN", day="2026-11-01", if_tr_qty=""), _split("OUT", day="2026-11-01", if_tr_qty="")]
+    assert _acquisition([_buy()], split)["quantity_status"] == "SPLIT_BASIS_REVIEW"

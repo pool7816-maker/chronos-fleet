@@ -3,6 +3,7 @@
 import streamlit as st
 
 from broker_history_reconciliation import KIND_LABELS
+from broker_security_movement_review import ACQUISITION_STATUS_LABELS
 from record_taxonomy import BROKER_PROVIDERS
 
 
@@ -108,11 +109,20 @@ def _render_security_candidates(review: dict) -> None:
         )
         if transfer_pairs:
             st.caption("실제 대체를 확인하려면 양쪽 거래를 연결하는 별도 근거가 필요합니다.")
-            st.dataframe([
-                {"종목": row["ticker"], "토스 기준일": row["toss_day"],
-                 "메리츠 기준일": row["meritz_day"], "수량": row["quantity"]}
-                for row in transfer_pairs
-            ], hide_index=True, width="stretch")
+            st.caption("이전된 취득분을 확인하려면 출고 수량을 취득일·원가·통화가 있는 실제 취득 기록과 연결해야 합니다.")
+            transfer_rows = []
+            for row in transfer_pairs:
+                acquisition = row.get("acquisition")
+                transfer_rows.append({
+                    "종목": row["ticker"], "토스 기준일": row["toss_day"],
+                    "메리츠 기준일": row["meritz_day"], "수량": row["quantity"],
+                    "이전 결제 매수": acquisition["reported_buy_rows"] if acquisition is not None else None,
+                    "수량 대조": (ACQUISITION_STATUS_LABELS[acquisition["quantity_status"]]
+                              if acquisition is not None else "자료 미조회"),
+                })
+            st.dataframe(transfer_rows, hide_index=True, width="stretch", column_config={
+                "이전 결제 매수": st.column_config.NumberColumn(format="%d"),
+            })
 
     split_pairs = review["split_pairs"]
     if split_pairs or counts["unpaired_split_rows"]:

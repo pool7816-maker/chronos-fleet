@@ -2,21 +2,32 @@
 
 from collections import Counter, defaultdict
 from datetime import date, timedelta
-from decimal import Decimal
+from decimal import Decimal, localcontext
 import re
 
 from broker_history_projection import MERITZ_KINDS
 from broker_history_reconciliation import _decimal
 from broker_meritz_history import _number
 from broker_meritz_settlement import text
+from research_observations import digest
 
 
 _US_MERITZ_VENUES = {"AX", "NY", "OQ"}
 _TICKER = re.compile(r"[A-Z0-9][A-Z0-9.-]{0,20}")
 _TOSS_TRANSFER = {"SECURITIES_TRANSFER_IN", "SECURITIES_TRANSFER_OUT"}
+_TOSS_ACTIVITY = _TOSS_TRANSFER | {"BUY", "SELL"}
+_TOSS_DISPOSAL = {"SELL", "SECURITIES_TRANSFER_OUT"}
 _SPLIT_DIRECTIONS = {"229030": "IN", "229040": "OUT"}
 _RECEIPT = ("004010", "타사대체입고")
 _PAIR_WINDOW = timedelta(days=3)
+
+ACQUISITION_STATUS_LABELS = {
+    "COVERED_IN_OBSERVATIONS": "관측 수량이 대체 수량에 도달",
+    "SHORT_IN_OBSERVATIONS": "관측 수량 부족",
+    "NO_REPORTED_BUYS": "이전 매수 근거 미확인",
+    "HISTORY_AMBIGUOUS": "누락·중복·순서 대조 필요",
+    "SPLIT_BASIS_REVIEW": "분할 전후 수량 기준 확인 필요",
+}
 
 
 def _us_isin(value):
@@ -96,14 +107,14 @@ def _toss_deliveries(days):
                 continue
             reported = _decimal(row.get("quantity"))
             quantity = Decimal(reported) if reported is not None else None
-            deliveries.append((date.fromisoformat(day), ticker, quantity if quantity and quantity > 0 else None))
+            deliveries.append((date.fromisoformat(day), ticker, quantity if quantity and quantity > 0 else None, isin))
     return [row for row in deliveries if len(identities[row[1]]) == 1], observed_deliveries
 
 
 def _transfer_pairs(receipts, deliveries):
     by_security_quantity = defaultdict(list)
     by_ticker = defaultdict(list)
-    for index, (day, ticker, quantity) in enumerate(deliveries):
+    for index, (day, ticker, quantity, _) in enumerate(deliveries):
         by_security_quantity[ticker, quantity].append((index, day))
         by_ticker[ticker].append((index, day))
     links = []
@@ -120,12 +131,82 @@ def _transfer_pairs(receipts, deliveries):
     pairs = []
     for (arrival, ticker, quantity), candidates in zip(receipts, links):
         if quantity is not None and len(candidates) == 1 and seen[candidates[0]] == 1:
-            delivery, _, delivered_quantity = deliveries[candidates[0]]
+            delivery, _, delivered_quantity, isin = deliveries[candidates[0]]
             if delivered_quantity is None:
                 continue
-            pairs.append({"ticker": ticker, "toss_day": delivery.isoformat(), "meritz_day": arrival.isoformat(),
-                          "quantity": text(quantity)})
-    return sorted(pairs, key=lambda pair: (pair["meritz_day"], pair["ticker"]), reverse=True)
+            pairs.append(({"ticker": ticker, "toss_day": delivery.isoformat(), "meritz_day": arrival.isoformat(),
+                           "quantity": text(quantity)}, isin))
+    return sorted(pairs, key=lambda entry: (entry[0]["meritz_day"], entry[0]["ticker"]), reverse=True)
+
+
+def _toss_activity_by_identity(days):
+    activity = []
+    by_ticker, by_isin = defaultdict(set), defaultdict(set)
+    for day, rows in days.items():
+        for row in rows:
+            if row["transactionType"] not in _TOSS_ACTIVITY or row["settlementDate"] != day:
+                continue
+            ticker, isin = row.get("symbol"), row.get("isinCode")
+            if ticker:
+                by_ticker[ticker].add(len(activity))
+            if isin:
+                by_isin[isin].add(len(activity))
+            activity.append(row)
+    return activity, by_ticker, by_isin
+
+
+def _positive_toss_value(value):
+    parsed = _decimal(value)
+    if parsed is None:
+        return None
+    amount = Decimal(parsed)
+    return amount if amount > 0 else None
+
+
+def _acquisition_inventory(pair, isin, activity, split_days):
+    """Compare a documented subset of earlier observations without choosing lots."""
+    departure = pair["toss_day"]
+    same_day = sum(row["settlementDate"] == departure for row in activity)
+    ambiguous = same_day != 1
+    seen = set()
+    buys, disposals = [], []
+    inbound = 0
+    for row in activity:
+        if row["settlementDate"] >= departure:
+            continue
+        quantity = _positive_toss_value(row.get("quantity"))
+        row_pin = digest(row)
+        if (row.get("symbol") != pair["ticker"] or row.get("isinCode") != isin
+                or row["currency"] != "USD" or row["marketCountry"] not in {"US", "USA"}
+                or row["settled"] is not True
+                or row["isCancellation"] is not False or quantity is None or row_pin in seen):
+            ambiguous = True
+            continue
+        seen.add(row_pin)
+        kind = row["transactionType"]
+        if kind == "BUY":
+            if _positive_toss_value(row.get("netAmount")) is None:
+                ambiguous = True
+                continue
+            buys.append((row["settlementDate"], quantity))
+        elif kind in _TOSS_DISPOSAL:
+            disposals.append(quantity)
+        else:
+            inbound += 1
+
+    if ambiguous:
+        status = "HISTORY_AMBIGUOUS"
+    elif not buys:
+        status = "NO_REPORTED_BUYS"
+    elif any(min(day for day, _ in buys) <= split <= departure for split in split_days):
+        status = "SPLIT_BASIS_REVIEW"
+    else:
+        with localcontext() as context:
+            context.prec = 64
+            observed = sum(quantity for _, quantity in buys) - sum(disposals)
+        status = "COVERED_IN_OBSERVATIONS" if observed >= Decimal(pair["quantity"]) else "SHORT_IN_OBSERVATIONS"
+    return {"reported_buy_rows": len(buys), "prior_inbound_rows": inbound,
+            "prior_disposal_rows": len(disposals), "quantity_status": status}
 
 
 def build_security_review(meritz, toss, symbols, *, complete):
@@ -133,7 +214,16 @@ def build_security_review(meritz, toss, symbols, *, complete):
     deliveries, delivery_count = _toss_deliveries(toss)
     transfers, split_pairs = [], []
     if complete:
-        transfers = _transfer_pairs(receipts, deliveries)
+        activity, by_ticker, by_isin = _toss_activity_by_identity(toss)
+        split_days = defaultdict(set)
+        for day, code in split_counts:
+            if ticker := symbols.get(code):
+                split_days[ticker].add(day)
+        for pair, isin in _transfer_pairs(receipts, deliveries):
+            ticker = pair["ticker"]
+            relevant = [activity[index] for index in sorted(by_ticker[ticker] | by_isin[isin])]
+            pair["acquisition"] = _acquisition_inventory(pair, isin, relevant, split_days[ticker])
+            transfers.append(pair)
         for (day, code), rows in sorted(splits.items(), reverse=True):
             if split_counts[day, code] != 2 or {row[0] for row in rows} != {"IN", "OUT"}:
                 continue

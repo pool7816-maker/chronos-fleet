@@ -195,7 +195,7 @@ def load_review():
         meritz, symbols, meritz_through, meritz_missing = load_native_days(
             event_kinds=_KINDS | {"CORPORATE_ACTION"},
         )
-        toss, toss_through, toss_missing = load_toss_native_days(event_kinds=_KINDS)
+        toss, toss_through, toss_missing = load_toss_native_days(event_kinds=_KINDS | {"TRADE"})
         if meritz_through != toss_through:
             raise ValueError("CASH_FLOW_THROUGH_DAY")
         coverage = [{"provider": "meritz", "through_day": meritz_through, "missing_days": meritz_missing},

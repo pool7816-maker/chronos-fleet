@@ -225,12 +225,21 @@ def test_management_cash_flow_review_displays_evidence_without_automatic_load(te
 
 
 def test_cash_flow_review_requires_complete_evidence_for_securities_candidates(monkeypatch):
+    from broker_security_movement_review import ACQUISITION_STATUS_LABELS
+
     review = {
         "status": "READY",
-        "transfer_pairs": [{"ticker": "TEST", "toss_day": "2026-11-17",
-                            "meritz_day": "2026-11-18", "quantity": "3.5"}],
+        "transfer_pairs": [
+            {"ticker": "TEST", "toss_day": "2026-11-17", "meritz_day": "2026-11-18", "quantity": "3.5",
+             "acquisition": {"reported_buy_rows": 2, "prior_inbound_rows": 0, "prior_disposal_rows": 1,
+                             "quantity_status": "COVERED_IN_OBSERVATIONS"}},
+            {"ticker": "NONE", "toss_day": "2026-11-16", "meritz_day": "2026-11-17", "quantity": "2",
+             "acquisition": {"reported_buy_rows": 0, "prior_inbound_rows": 1, "prior_disposal_rows": 0,
+                             "quantity_status": "NO_REPORTED_BUYS"}},
+            {"ticker": "OLD", "toss_day": "2026-11-15", "meritz_day": "2026-11-16", "quantity": "1"},
+        ],
         "split_pairs": [{"ticker": "SPLT", "day": "2026-11-12", "out_quantity": "10", "in_quantity": "20"}],
-        "counts": {"transfer_candidates": 1, "unpaired_meritz": 1, "unpaired_toss": 2,
+        "counts": {"transfer_candidates": 3, "unpaired_meritz": 1, "unpaired_toss": 2,
                    "split_candidates": 1, "unpaired_split_rows": 1},
     }
     common = {
@@ -254,13 +263,24 @@ def test_cash_flow_review_requires_complete_evidence_for_securities_candidates(m
     assert [node.value for node in app.markdown if node.value.startswith("**")] == [
         "**증권 대체 연결 후보**", "**액면분할 후보**",
     ]
-    assert app.dataframe[0].value.to_dict(orient="records") == [
+    transfer = app.dataframe[0].value
+    assert transfer[["종목", "토스 기준일", "메리츠 기준일", "수량"]].to_dict(orient="records") == [
         {"종목": "TEST", "토스 기준일": "2026-11-17", "메리츠 기준일": "2026-11-18", "수량": "3.5"},
+        {"종목": "NONE", "토스 기준일": "2026-11-16", "메리츠 기준일": "2026-11-17", "수량": "2"},
+        {"종목": "OLD", "토스 기준일": "2026-11-15", "메리츠 기준일": "2026-11-16", "수량": "1"},
+    ]
+    assert transfer["이전 결제 매수"].iloc[:2].tolist() == [2, 0]
+    assert transfer["이전 결제 매수"].isna().tolist() == [False, False, True]
+    assert transfer["수량 대조"].tolist() == [
+        ACQUISITION_STATUS_LABELS["COVERED_IN_OBSERVATIONS"],
+        ACQUISITION_STATUS_LABELS["NO_REPORTED_BUYS"],
+        "자료 미조회",
     ]
     assert app.dataframe[1].value.to_dict(orient="records") == [
         {"종목": "SPLT", "원천 기준일": "2026-11-12", "출고 수량": "10", "입고 수량": "20"},
     ]
     assert any("상대 거래 미확인 메리츠 1건, 토스 2건" in node.value for node in app.caption)
+    assert any("취득일·원가·통화가 있는 실제 취득 기록" in node.value for node in app.caption)
     assert any("짝 미확인 원문 1건" in node.value for node in app.caption)
 
     app.button(key="broker_cash_flow_review_load").click().run()
