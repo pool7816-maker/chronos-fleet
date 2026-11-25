@@ -4,8 +4,8 @@
 
 ---
 
-기존 크로노스 개발을 이어가는 새 채팅이야. 본체는 `D:\chronos-fleet`, 별도 읽기 상담 프로젝트는
-`D:\chronos-advisor`야. 지금은 파악 단계니까 읽기 전용으로 시작해줘.
+기존 크로노스 개발을 이어가는 새 채팅이야. 본체는 `D:\chronos-system\chronos-fleet`, 별도 읽기
+상담 프로젝트는 `D:\chronos-system\chronos-advisor`야. 지금은 파악 단계니까 읽기 전용으로 시작해줘.
 
 아래 파일을 순서대로 읽어.
 
@@ -17,16 +17,15 @@
 6. docs/START_NEW_CHAT.md
 
 11월 18일 환전 연결은 `docs/BROKER_FX_CASH_20261118.md`와
-`D:\chronos-data\record-rehearsals\20261115-cash-events-b719c46d\result.json`을 먼저 확인해.
+`D:\chronos-system\chronos-data\record-rehearsals\20261115-cash-events-b719c46d\result.json`을 먼저 확인해.
 선택 v18·환전 최초일 11월 15일·실제 서버/등록/첫 실행/백업/원격 반영은 결과 항목별로 구분해.
 과거 환전은 재생 검증일 뿐 재기장하지 않았고 통화별 정산을 기존 USD 잔액/외부 입금으로 합산하지 마.
 메리츠 근거 탐색 64회 보강은 실제 4건 검증/보류 0이었어. 과거 448행과 확인서를 보존해.
 메리츠 배당·이자/RP·내외부 이체·기업행사·전체 성과/원화 세금은 남아 있어.
 
 인수인계서와 TODO의 맨 위가 최신 범위이고, 10월 28일 문서와 아래 날짜별 항목은 당시 기록이야.
-폴더 이전은 `docs/CHRONOS_STORAGE_LAYOUT.md`를 먼저 확인해. 목표 루트는
-`D:\chronos-system`과 `내 드라이브\Chronos-Cloud`야. 실제 경로 전환을 확인하기 전에는
-이 문서의 기존 운영 경로를, 확인한 뒤에는 저장 위치 문서의 새 경로와 실제 설정을 써.
+작업 위치는 `docs/CHRONOS_STORAGE_LAYOUT.md`와 실제 설치 설정을 대조해.
+크로노스 작업 루트는 `D:\chronos-system`과 `내 드라이브\Chronos-Cloud`야.
 11월 15일 재개는 `docs/RESTART_CATCHUP_20261115.md`와 보호 실행 결과를 먼저 확인해.
 과거 불명 알림은 사용자 승인으로 재전송 없이 확인 처리했고, 절전 복귀 3분 수집도 승인했어.
 시장자료 날짜 공백과 증권사 이력의 이어받기를 보강했으며 실제 운영 적용은 확인서 항목별로 구분해.
@@ -38,13 +37,13 @@
 `venv\Scripts\python.exe -B -X utf8 handover_sync.py --check`로 로컬 master·실제 GitHub·Drive 인수인계서
 일치를 재확인해. Drive는 배포 미러야. 문서를 역복사하거나 운영 설정을 worktree에 복사하지 마.
 
-운영 DB는 `D:\chronos-data\db\chronos.db`야. 메리츠 선택 v16의 실제 결제 4건·연결 8행과
+운영 DB는 `D:\chronos-system\chronos-data\db\chronos.db`야. 메리츠 선택 v16의 실제 결제 4건·연결 8행과
 기존 440행을 보존한 448행, 재시도·파생 완료를 확인했어. 이어진 선택 v15·토스 미래 배당 등록과
 전체 동기화의 최신 적용 여부는 `docs/BROKER_FULL_SYNC_20261111.md`의 실행 결과 및 실제 schema로 확인해.
 `chronos.local.json`의 경로와 대조하고
 필요한 DB 읽기는 기존 파일을 `mode=ro` 및 `query_only`로 열어. 보존 원본
-`G:\내 드라이브\chronos-fleet-db\chronos.db`는 재연결하거나 역복사하지 마.
-새 연구 자료는 계속 `G:\내 드라이브\시장 상황 분석`에 저장해.
+`G:\내 드라이브\Chronos-Cloud\과거 보관\chronos-fleet-db\chronos.db`는 재연결하거나 역복사하지 마.
+새 연구 자료는 `G:\내 드라이브\Chronos-Cloud\크로노스 시장자료`에 저장해.
 
 11월 11일 확인한 운영 코드 `722c67a`부터 현재 보유·현금·평가액·전략의 조회 비중과 거래 기본 목록은
 메리츠·토스 API 수집본을 사용해. Streamlit과 인증된 모바일 경로를 확인했어. 수집 작업
