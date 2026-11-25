@@ -1,5 +1,12 @@
 # 크로노스 함대 — 개발 컨텍스트
 
+### 2026-11-26 운영 경로 이전
+
+운영 본체와 읽기 상담은 `D:\chronos-system\chronos-fleet`, `D:\chronos-system\chronos-advisor`다.
+운영 DB와 보호 자료는 같은 루트의 `chronos-data`에 둔다. Drive 연구 위치는
+`G:\내 드라이브\Chronos-Cloud\크로노스 시장자료`다. 기존에 기록한 서식과 운영 경로는
+당시의 증거로 읽고, 현재 설치는 `docs/CHRONOS_STORAGE_LAYOUT.md`와 인수인계서 맨 위를 따른다.
+
 ### 2026-11-18 환전 통화별 정산 연결
 
 최신 범위는 `docs/BROKER_FX_CASH_20261118.md`와 보호된 `20261115-cash-events-b719c46d/result.json`을 따른다.
@@ -16,14 +23,15 @@
 ## 프로젝트 개요
 - Python/Streamlit 1.55 기반 투자 포트폴리오 관리 시스템
 - 구현 상태·운용 인수인계: 저장소 `chronos_handover_v2026.08.02.md`
-- 새 개발 채팅 붙여넣기 시작문: `docs/START_NEW_CHAT.md` (2026-11-18 정비)
+- 새 개발 채팅 붙여넣기 시작문: `docs/START_NEW_CHAT.md`
 - 최신 방법론/인계 정비: `docs/PHASE128_METHODOLOGY_AND_NEW_CHAT_HANDOVER.md`.
   Phase127 실제 DB v11·미발행 새 세대·전략 수치 보존·문서 해시/과거 동결 보관 경계를 구분한다.
 - 신전략 투자 논리·전략·전술 상세 정본:
   `docs/INVESTMENT_METHODOLOGY_ADAPTIVE_GROWTH_V2.md`
-- DB (운영): `D:\chronos-data\db\chronos.db` (SSD 운영, 메리츠 v16 실제 적용).
+- DB (운영): `D:\chronos-system\chronos-data\db\chronos.db` (이전 시점 v18).
   토스 배당 선택 v15 및 최신 적용 상태는 `docs/BROKER_FULL_SYNC_20261111.md`의 실행 결과와 실제 schema를 따른다.
-  구 `G:\내 드라이브\chronos-fleet-db\chronos.db`는 원본 보존/retired이며 운영 경로로 재접속하지 않는다.
+  `G:\내 드라이브\Chronos-Cloud\과거 보관\chronos-fleet-db\chronos.db`는 원본 보존/retired이며
+  운영 경로로 재접속하지 않는다.
 
 ## 실행 환경
 
@@ -147,9 +155,9 @@
 - 2026-10-18 기록 수용 준비/실제 운영 미전환의 최신 계약: `docs/PLATFORM_RECORD_ADMISSION.md`.
   기존 schema 1 조회 config/운영 v11은 유지한다. 새 schema 2 명시 writer와 300초 cloud ACK gate는
   구현 준비이며, 아래 pilot의 쓰기 OFF 설명과 구분한다. 5분/1시간 운영 인증은 별도다.
-- Python venv: `D:\chronos-fleet\venv\Scripts\`
-- 앱 실행: `cd D:\chronos-fleet && venv\Scripts\activate && streamlit run app.py`
-- py_compile 검증: `D:/chronos-fleet/venv/Scripts/python.exe -X utf8 -m py_compile <file>`
+- Python venv: `D:\chronos-system\chronos-fleet\venv\Scripts\`
+- 앱 실행: 운영 본체의 `START_CHRONOS.cmd`
+- py_compile 검증: `D:/chronos-system/chronos-fleet/venv/Scripts/python.exe -X utf8 -m py_compile <file>`
 - 매일 자동 수집: Windows 작업 스케줄러 `ChronosFleet_Unattended_COLLECTOR` (09:00 + 15:00 KST + StartWhenAvailable).
   구 `ChronosFleet_Collect`/`ChronosFleet_ServerPilot`은 2026-10-27 전환 후 Disabled다.
 
