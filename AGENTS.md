@@ -20,6 +20,23 @@
   `docs/INVESTMENT_METHODOLOGY_ADAPTIVE_GROWTH_V2.md`를 먼저 읽고,
   `config.py`·`docs/THRESHOLDS.md`·`docs/METHODOLOGY_DIGEST.md`와 함께 대조한다.
 
+## 작업 폴더와 저장 위치
+
+- PC의 목표 루트는 `D:\chronos-system`이다. 그 아래 `chronos-fleet`과
+  `chronos-advisor`를 각 프로젝트로 열고, 새 Git worktree는 `chronos-fleet-worktrees`,
+  보호된 운영·검증 자료는 `chronos-data`, 개인 복구 안내는 `chronos-backup-info`에 둔다.
+- 수동 이전과 전환 검증 전에는 현재의 동일한 다섯 폴더를 사용한다. 신규 worktree는
+  현재 `D:\chronos-fleet-worktrees` 아래에만 만든다. 이전 후에는 새 루트 아래의
+  동일한 역할 폴더에서만 새 작업을 시작한다. 등록된 과거 worktree는 별도로 목록을
+  확인하며, 새 작업 위치로 재사용하지 않는다.
+- Google Drive의 목표 루트는 동일 계정 내 `내 드라이브\Chronos-Cloud`다. 새 연구·원본은
+  그 아래 `시장 상황 분석`에 두고, 인수인계는 `인수인계\GitHub for Desktop` 아래
+  지정 미러를 사용한다. 전환 전에는 설치 설정의 연구 경로와 현재 검증된 미러만 사용한다.
+  암호화된 운영 백업은 등록된 기존 폴더 ID에 쓴다.
+- 현재 경로와 이전 상태는 `docs/CHRONOS_STORAGE_LAYOUT.md`에서 확인한다. 경로가 일부만
+  바뀌었거나 대상이 여러 개이면 임의 폴더에 새 정본을 만들기 전에 등록된 위치를 확인한다.
+  격리 테스트의 임시 파일은 기존 validation 도구가 관리한다.
+
 ## 입력·분류 UI 계약
 
 - 분류·유형·상태·그룹·태그·단계·등급은 자유문으로 받지 않는다. 도메인 정본
