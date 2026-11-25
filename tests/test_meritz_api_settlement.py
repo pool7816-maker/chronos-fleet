@@ -1,5 +1,5 @@
 from copy import deepcopy
-from datetime import timedelta
+from datetime import date, timedelta
 import hashlib
 import json
 
@@ -131,3 +131,44 @@ def test_new_symbol_and_current_details_work_after_the_original_archive_window_h
                              order_day=recent["scope"]["from_date"],order_no=7,symbols={"NEW.OQ":"NEW"})
     verified=source.verify(result,today=kst_today().isoformat())
     assert verified["ticker"]=="NEW" and verified["fill_ids"]==[99]
+
+
+def test_many_closed_collection_parts_preserve_settlement_and_raw_validation():
+    value = history()
+    order_day = value["scope"]["from_date"]
+    start = date.fromisoformat(order_day) - timedelta(days=17)
+    through = value["scope"]["to_date"]
+    resources = {}
+    for name, resource in value["resources"].items():
+        parts = []
+        if name in ("orders", "transactions"):
+            for offset in range(17):
+                previous_day = (start + timedelta(days=offset)).isoformat()
+                empty = deepcopy(resource)
+                empty["rows"].clear()
+                page = empty["raw_pages"][0]
+                page["data"]["data"] = []
+                raw = json.dumps(page["data"], ensure_ascii=False)
+                page.update(raw_body_utf8=raw, source_sha256=hashlib.sha256(raw.encode()).hexdigest())
+                parts.append({"from_day": previous_day, "to_day": previous_day, "resource": empty})
+        resources[name] = parts + [{"from_day": order_day, "to_day": through, "resource": resource}]
+    combined = {"contract": "chronos.meritz_settlement_sources.v1", "provider": "meritz",
+                "summary": {"status": "COMPLETE"}, "scope": {"from_date": start.isoformat(), "to_date": through},
+                "resources": resources}
+
+    bundle = source.api_bundle(combined, account_uuid=ACCOUNT, account_scope_sha256="a" * 64,
+                               source_manifest_sha256="b" * 64, order_day=order_day, order_no=7,
+                               symbols={"QQQ.OQ": "QQQ"})
+    verified = source.verify(bundle, today=kst_today().isoformat())
+    assert verified == source.verify(build(value), today=kst_today().isoformat())
+
+    damaged = deepcopy(bundle)
+    damaged["api_history"]["resources"]["orders"][0]["resource"]["raw_pages"][0]["raw_body_utf8"] += " "
+    with pytest.raises(ValueError, match="SOURCE_HASH"):
+        source.verify(damaged, today=kst_today().isoformat())
+
+    oversized = deepcopy(bundle)
+    orders = oversized["api_history"]["resources"]["orders"]
+    orders.extend([orders[0]] * (source.MAX_SOURCE_PARTS + 1 - len(orders)))
+    with pytest.raises(ValueError, match="API_SOURCE"):
+        source.verify(oversized, today=kst_today().isoformat())

@@ -225,7 +225,11 @@ def test_management_cash_flow_review_displays_evidence_without_automatic_load(te
 
 
 def test_cash_flow_review_requires_complete_evidence_for_securities_candidates(monkeypatch):
-    from broker_security_movement_review import ACQUISITION_STATUS_LABELS
+    from broker_security_movement_review import (
+        ACQUISITION_STATUS_LABELS,
+        SPLIT_BOOK_STATUS_LABELS,
+        SPLIT_VALUE_STATUS_LABELS,
+    )
 
     review = {
         "status": "READY",
@@ -238,9 +242,17 @@ def test_cash_flow_review_requires_complete_evidence_for_securities_candidates(m
                              "quantity_status": "NO_REPORTED_BUYS"}},
             {"ticker": "OLD", "toss_day": "2026-11-15", "meritz_day": "2026-11-16", "quantity": "1"},
         ],
-        "split_pairs": [{"ticker": "SPLT", "day": "2026-11-12", "out_quantity": "10", "in_quantity": "20"}],
+        "split_pairs": [
+            {"ticker": "SPLT", "day": "2026-11-12", "out_quantity": "10", "in_quantity": "20",
+             "source_check": {"value_status": "MATCH", "has_fractional_quantity": False},
+             "book": {"before": "OUT_SIDE", "report_day": "IN_SIDE", "later_checkpoint": True}},
+            {"ticker": "OLD", "day": "2026-11-11", "out_quantity": "20", "in_quantity": "10"},
+            {"ticker": "NEED", "day": "2026-11-10", "out_quantity": "1.5", "in_quantity": "3",
+             "source_check": {"value_status": "UNAVAILABLE", "has_fractional_quantity": True},
+             "book": {"before": "UNAVAILABLE", "report_day": "NO_POSITION", "later_checkpoint": None}},
+        ],
         "counts": {"transfer_candidates": 3, "unpaired_meritz": 1, "unpaired_toss": 2,
-                   "split_candidates": 1, "unpaired_split_rows": 1},
+                   "split_candidates": 3, "unpaired_split_rows": 1},
     }
     common = {
         "status": "READY", "read_only": True, "through_day": "2026-11-19",
@@ -252,6 +264,8 @@ def test_cash_flow_review_requires_complete_evidence_for_securities_candidates(m
     }
     outcomes = iter((
         {**common, "security_review": review},
+        {**common, "coverage": [common["coverage"][0], {**common["coverage"][1], "missing_days": 1}],
+         "security_review": {**review, "status": "INCOMPLETE", "split_status": "READY"}},
         {**common, "security_review": {**review, "status": "INCOMPLETE"}},
     ))
     monkeypatch.setattr("broker_cash_flow_review.load_review", lambda: next(outcomes))
@@ -276,14 +290,35 @@ def test_cash_flow_review_requires_complete_evidence_for_securities_candidates(m
         ACQUISITION_STATUS_LABELS["NO_REPORTED_BUYS"],
         "자료 미조회",
     ]
-    assert app.dataframe[1].value.to_dict(orient="records") == [
+    splits = app.dataframe[1].value
+    assert splits[["종목", "원천 기준일", "출고 수량", "입고 수량"]].to_dict(orient="records") == [
         {"종목": "SPLT", "원천 기준일": "2026-11-12", "출고 수량": "10", "입고 수량": "20"},
+        {"종목": "OLD", "원천 기준일": "2026-11-11", "출고 수량": "20", "입고 수량": "10"},
+        {"종목": "NEED", "원천 기준일": "2026-11-10", "출고 수량": "1.5", "입고 수량": "3"},
     ]
+    assert splits["보고 단가×수량"].tolist() == [
+        SPLIT_VALUE_STATUS_LABELS["MATCH"], "자료 미조회", SPLIT_VALUE_STATUS_LABELS["UNAVAILABLE"],
+    ]
+    assert splits["원문 소수점 수량"].tolist() == ["없음", "자료 미조회", "있음"]
+    assert splits["장부 수량 (전일 → 당일)"].tolist() == [
+        f"{SPLIT_BOOK_STATUS_LABELS['OUT_SIDE']} → {SPLIT_BOOK_STATUS_LABELS['IN_SIDE']}",
+        "자료 미조회",
+        f"{SPLIT_BOOK_STATUS_LABELS['UNAVAILABLE']} → {SPLIT_BOOK_STATUS_LABELS['NO_POSITION']}",
+    ]
+    assert splits["후속 보유 기준점"].tolist() == ["있음", "자료 미조회", "미확인"]
     assert any("상대 거래 미확인 메리츠 1건, 토스 2건" in node.value for node in app.caption)
     assert any("취득일·원가·통화가 있는 실제 취득 기록" in node.value for node in app.caption)
     assert any("짝 미확인 원문 1건" in node.value for node in app.caption)
+    assert any("취득원가와 단주대금은 별도 증빙" in node.value for node in app.caption)
+
+    app.button(key="broker_cash_flow_review_load").click().run()
+    assert not app.exception and len(app.dataframe) == 1
+    assert app.dataframe[0].value.equals(splits)
+    assert any("증권 대체 후보를 확인하려면 양쪽 증권사" in node.value for node in app.warning)
+    assert not any("액면분할 후보를 확인하려면 메리츠" in node.value for node in app.warning)
 
     app.button(key="broker_cash_flow_review_load").click().run()
     assert not app.exception and not app.dataframe
     assert not any(node.value in {"**증권 대체 연결 후보**", "**액면분할 후보**"} for node in app.markdown)
     assert any("양쪽 증권사의 원문 범위" in node.value for node in app.warning)
+    assert any("액면분할 후보를 확인하려면 메리츠" in node.value for node in app.warning)

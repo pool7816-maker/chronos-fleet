@@ -7,16 +7,13 @@ import broker_collection_state as state
 from broker_collection_review import _run_windows
 from broker_collection_sources import PARTITION_CONTRACT
 from broker_collection_plan import KST
-from broker_meritz_settlement import api_bundle, verify, number, day, pin
+from broker_meritz_settlement import MAX_SOURCE_RUNS, api_bundle, verify, number, day, pin
 from broker_review_store import _read_latest_sources, _bound_symbols
 from broker_service_storage import STATE_ROOT, EVIDENCE_ROOT
 from platform_api_core import digest
 from collections import Counter
 
 MODE = "API_REPORTED_SETTLEMENT"
-# Several catch-up/retry runs may be committed in one day. Keep source lookup
-# independent of an eight-run transport horizon; all bounds still fail closed.
-MAX_SOURCE_RUNS = 64
 
 
 def _with_latest_resources(history, account_pin):

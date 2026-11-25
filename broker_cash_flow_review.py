@@ -185,6 +185,7 @@ def load_review():
     from broker_meritz_native_history import load_native_days, load_toss_native_days
     from broker_refresh import read_refresh_marker
     from broker_security_movement_review import build_security_review
+    from broker_split_book_review import with_split_book_context
     from decision_snapshot import active_connection
     from platform_api_core import readonly_snapshot
 
@@ -200,15 +201,20 @@ def load_review():
             raise ValueError("CASH_FLOW_THROUGH_DAY")
         coverage = [{"provider": "meritz", "through_day": meritz_through, "missing_days": meritz_missing},
                     {"provider": "toss", "through_day": toss_through, "missing_days": toss_missing}]
+        securities = build_security_review(meritz, toss, symbols, meritz_complete=meritz_missing == 0,
+                                           toss_complete=toss_missing == 0)
+
+        def read_in_snapshot(connection):
+            result = build_review(meritz, toss, connection, through_day=meritz_through, coverage=coverage)
+            result["security_review"] = with_split_book_context(securities, connection)
+            return result
+
         connection = active_connection()
         if connection is not None:
-            result = build_review(meritz, toss, connection, through_day=meritz_through, coverage=coverage)
+            result = read_in_snapshot(connection)
         else:
             with readonly_snapshot() as scope:
-                result = build_review(meritz, toss, scope.connection, through_day=meritz_through, coverage=coverage)
-        result["security_review"] = build_security_review(
-            meritz, toss, symbols, complete=meritz_missing == toss_missing == 0,
-        )
+                result = read_in_snapshot(scope.connection)
         if read_refresh_marker() != start:
             raise ValueError("CASH_FLOW_PUBLICATION_CHANGED")
         return result

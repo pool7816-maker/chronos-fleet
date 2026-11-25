@@ -25,7 +25,7 @@ def _split(side, **changes):
     return _receipt(**{"smcd": code, "smcd_name": name, "io_cls_code": flow, "if_tr_qty": quantity, **changes})
 
 
-def _review(receipts, deliveries, *, symbols=SYMBOLS, complete=True):
+def _review(receipts, deliveries, *, symbols=SYMBOLS, meritz_complete=True, toss_complete=True):
     meritz, toss = {}, {}
     for row in receipts:
         raw = row["tr_date"]
@@ -33,7 +33,8 @@ def _review(receipts, deliveries, *, symbols=SYMBOLS, complete=True):
         meritz.setdefault(day, []).append(row)
     for row in deliveries:
         toss.setdefault(row["settlementDate"], []).append(row)
-    return build_security_review(meritz, toss, symbols, complete=complete)
+    return build_security_review(meritz, toss, symbols, meritz_complete=meritz_complete,
+                                 toss_complete=toss_complete)
 
 
 def test_reciprocal_unique_pair_preserves_quantity_and_holds_actual_transfer():
@@ -43,7 +44,8 @@ def test_reciprocal_unique_pair_preserves_quantity_and_holds_actual_transfer():
                                              "reported_buy_rows": 0, "prior_inbound_rows": 0,
                                              "prior_disposal_rows": 0, "quantity_status": "NO_REPORTED_BUYS",
                                          }}]
-    assert result["split_pairs"] == [{"day": DAY, "ticker": "TEST", "out_quantity": "2", "in_quantity": "4"}]
+    assert result["split_pairs"] == [{"day": DAY, "ticker": "TEST", "out_quantity": "2", "in_quantity": "4",
+                                      "source_check": {"value_status": "DIFFERENT", "has_fractional_quantity": False}}]
     assert result["counts"] == {"transfer_candidates": 1, "unpaired_meritz": 0, "unpaired_toss": 0,
                                 "split_candidates": 1, "unpaired_split_rows": 0}
 
@@ -81,12 +83,29 @@ def test_split_cancellation_or_duplicate_with_unknown_quantity_holds_entire_pair
     assert not _review(rows + [_split("OUT", smcd_name="추가 분할 출고")], [])["split_pairs"]
 
 
-def test_incomplete_source_coverage_withholds_pairing():
-    result = _review([_receipt(), _split("IN"), _split("OUT")], [_delivery()], complete=False)
+def test_split_only_compares_reported_products_and_flags_fractional_quantities():
+    out = _split("OUT", byng_unpr="100.05")
+    received = _split("IN", byng_unpr="50.025")
+    check = _review([out, received], [])["split_pairs"][0]["source_check"]
+    assert check == {"value_status": "MATCH", "has_fractional_quantity": False}
+    changed = {**received, "if_tr_qty": "4.1", "crcd": "EUR"}
+    check = _review([out, changed], [])["split_pairs"][0]["source_check"]
+    assert check == {"value_status": "UNAVAILABLE", "has_fractional_quantity": True}
+
+
+@pytest.mark.parametrize("meritz_complete,toss_complete", [(False, True), (True, False), (False, False)])
+def test_incomplete_coverage_withholds_transfers_and_meritz_gaps_withhold_splits(meritz_complete, toss_complete):
+    result = _review([_receipt(), _split("IN"), _split("OUT")], [_delivery()],
+                     meritz_complete=meritz_complete, toss_complete=toss_complete)
     assert result["status"] == "INCOMPLETE"
-    assert not result["transfer_pairs"] and not result["split_pairs"]
+    assert not result["transfer_pairs"]
     assert result["counts"]["unpaired_meritz"] == result["counts"]["unpaired_toss"] == 1
-    assert result["counts"]["unpaired_split_rows"] == 2
+    if meritz_complete:
+        assert result["split_status"] == "READY" and len(result["split_pairs"]) == 1
+        assert result["counts"]["unpaired_split_rows"] == 0
+    else:
+        assert result["split_status"] == "INCOMPLETE" and not result["split_pairs"]
+        assert result["counts"]["unpaired_split_rows"] == 2
 
 
 def _buy(*, day="2026-10-31", **changes):

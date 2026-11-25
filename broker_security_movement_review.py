@@ -28,6 +28,14 @@ ACQUISITION_STATUS_LABELS = {
     "HISTORY_AMBIGUOUS": "누락·중복·순서 대조 필요",
     "SPLIT_BASIS_REVIEW": "분할 전후 수량 기준 확인 필요",
 }
+SPLIT_VALUE_STATUS_LABELS = {"MATCH": "일치", "DIFFERENT": "차이 있음", "UNAVAILABLE": "미확인"}
+SPLIT_BOOK_STATUS_LABELS = {
+    "OUT_SIDE": "출고 수량과 일치",
+    "IN_SIDE": "입고 수량과 일치",
+    "OTHER": "양쪽 보고 수량과 다름",
+    "NO_POSITION": "기존 보유 없음",
+    "UNAVAILABLE": "원장 수량 미확인",
+}
 
 
 def _us_isin(value):
@@ -41,9 +49,9 @@ def _us_isin(value):
     return total % 10 == 0
 
 
-def _meritz_quantity(row):
+def _meritz_positive(value):
     try:
-        quantity = _number(row.get("if_tr_qty"))
+        quantity = _number(value)
     except ValueError:
         return None
     if 0 < quantity < Decimal("10000000000000000000") and quantity.as_tuple().exponent >= -12:
@@ -69,7 +77,7 @@ def _meritz_observations(days, symbols):
                 continue
             observed_receipts += is_receipt
             ticker = symbols.get(code)
-            quantity = _meritz_quantity(row)
+            quantity = _meritz_positive(row.get("if_tr_qty"))
             if (row["tr_date"] != day.replace("-", "") or row["cncl_yn"] != "N"
                     or (row["smcd"], code) in cancelled or not ticker or not _TICKER.fullmatch(ticker)):
                 continue
@@ -81,7 +89,9 @@ def _meritz_observations(days, symbols):
             ):
                 direction = _SPLIT_DIRECTIONS[row["smcd"]]
                 if row["io_cls_code"] == ("1" if direction == "IN" else "2"):
-                    splits[day, code].append((direction, ticker, quantity))
+                    splits[day, code].append(
+                        (direction, ticker, quantity, _meritz_positive(row.get("byng_unpr")), row.get("crcd") or None)
+                    )
     return receipts, splits, observed_receipts, split_counts
 
 
@@ -209,11 +219,26 @@ def _acquisition_inventory(pair, isin, activity, split_days):
             "prior_disposal_rows": len(disposals), "quantity_status": status}
 
 
-def build_security_review(meritz, toss, symbols, *, complete):
+def _split_source_check(on_receipt, on_delivery):
+    in_quantity, in_price, in_currency = on_receipt
+    out_quantity, out_price, out_currency = on_delivery
+    value_status = "UNAVAILABLE"
+    if in_price is not None and out_price is not None and in_currency == out_currency:
+        # Compare the reported products in their source units, without assigning basis.
+        with localcontext() as context:
+            context.prec = 64
+            value_status = "MATCH" if in_price * in_quantity == out_price * out_quantity else "DIFFERENT"
+    return {"value_status": value_status, "has_fractional_quantity": any(
+        quantity != quantity.to_integral_value() for quantity in (in_quantity, out_quantity)
+    )}
+
+
+def build_security_review(meritz, toss, symbols, *, meritz_complete, toss_complete):
     receipts, splits, receipt_count, split_counts = _meritz_observations(meritz, symbols)
     deliveries, delivery_count = _toss_deliveries(toss)
     transfers, split_pairs = [], []
-    if complete:
+    transfers_complete = meritz_complete and toss_complete
+    if transfers_complete:
         activity, by_ticker, by_isin = _toss_activity_by_identity(toss)
         split_days = defaultdict(set)
         for day, code in split_counts:
@@ -224,14 +249,17 @@ def build_security_review(meritz, toss, symbols, *, complete):
             relevant = [activity[index] for index in sorted(by_ticker[ticker] | by_isin[isin])]
             pair["acquisition"] = _acquisition_inventory(pair, isin, relevant, split_days[ticker])
             transfers.append(pair)
+    if meritz_complete:
         for (day, code), rows in sorted(splits.items(), reverse=True):
             if split_counts[day, code] != 2 or {row[0] for row in rows} != {"IN", "OUT"}:
                 continue
-            quantities = {direction: quantity for direction, _, quantity in rows}
-            split_pairs.append({"day": day, "ticker": rows[0][1], "out_quantity": text(quantities["OUT"]),
-                                "in_quantity": text(quantities["IN"])})
+            sides = {direction: (quantity, price, currency) for direction, _, quantity, price, currency in rows}
+            split_pairs.append({"day": day, "ticker": rows[0][1], "out_quantity": text(sides["OUT"][0]),
+                                "in_quantity": text(sides["IN"][0]),
+                                "source_check": _split_source_check(sides["IN"], sides["OUT"])})
     return {
-        "status": "READY" if complete else "INCOMPLETE",
+        "status": "READY" if transfers_complete else "INCOMPLETE",
+        "split_status": "READY" if meritz_complete else "INCOMPLETE",
         "transfer_pairs": transfers, "split_pairs": split_pairs,
         "counts": {"transfer_candidates": len(transfers), "unpaired_meritz": receipt_count - len(transfers),
                    "unpaired_toss": delivery_count - len(transfers), "split_candidates": len(split_pairs),

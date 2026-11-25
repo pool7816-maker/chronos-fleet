@@ -3,12 +3,17 @@
 import streamlit as st
 
 from broker_history_reconciliation import KIND_LABELS
-from broker_security_movement_review import ACQUISITION_STATUS_LABELS
+from broker_security_movement_review import (
+    ACQUISITION_STATUS_LABELS,
+    SPLIT_BOOK_STATUS_LABELS,
+    SPLIT_VALUE_STATUS_LABELS,
+)
 from record_taxonomy import BROKER_PROVIDERS
 
 
 _STATE_KEY = "broker_cash_flow_review"
 _DIRECTION_LABELS = {"IN": "들어옴", "OUT": "나감"}
+_PRESENCE_LABELS = {True: "있음", False: "없음", None: "미확인"}
 
 
 def render_broker_cash_flow_review_panel() -> None:
@@ -95,10 +100,17 @@ def render_broker_cash_flow_review_panel() -> None:
 
 
 def _render_security_candidates(review: dict) -> None:
-    if review["status"] != "READY":
-        st.warning("증권 대체와 액면분할 후보를 확인하려면 양쪽 증권사의 원문 범위가 필요합니다.")
-        return
+    if review["status"] == "READY":
+        _render_transfer_candidates(review)
+    else:
+        st.warning("증권 대체 후보를 확인하려면 양쪽 증권사의 원문 범위가 필요합니다.")
+    if review.get("split_status", review["status"]) == "READY":
+        _render_split_candidates(review)
+    else:
+        st.warning("액면분할 후보를 확인하려면 메리츠 원문 범위가 필요합니다.")
 
+
+def _render_transfer_candidates(review: dict) -> None:
     counts = review["counts"]
     transfer_pairs = review["transfer_pairs"]
     if transfer_pairs or counts["unpaired_meritz"] or counts["unpaired_toss"]:
@@ -124,14 +136,35 @@ def _render_security_candidates(review: dict) -> None:
                 "이전 결제 매수": st.column_config.NumberColumn(format="%d"),
             })
 
+
+def _render_split_candidates(review: dict) -> None:
+    counts = review["counts"]
     split_pairs = review["split_pairs"]
     if split_pairs or counts["unpaired_split_rows"]:
         st.markdown("**액면분할 후보**")
         st.caption(f"분할 후보 {counts['split_candidates']}건 · 짝 미확인 원문 {counts['unpaired_split_rows']}건")
         if split_pairs:
             st.caption("실제 분할 여부와 적용 내용을 확인하려면 공식 기업행사 자료가 필요합니다.")
-            st.dataframe([
-                {"종목": row["ticker"], "원천 기준일": row["day"],
-                 "출고 수량": row["out_quantity"], "입고 수량": row["in_quantity"]}
-                for row in split_pairs
-            ], hide_index=True, width="stretch")
+            st.caption(
+                "단가×수량은 증권사 입고·출고 보고값을 비교합니다. "
+                "취득원가와 단주대금은 별도 증빙으로 확인해야 합니다."
+            )
+            split_rows = []
+            for row in split_pairs:
+                source = row.get("source_check")
+                book = row.get("book")
+                split_rows.append({
+                    "종목": row["ticker"], "원천 기준일": row["day"],
+                    "출고 수량": row["out_quantity"], "입고 수량": row["in_quantity"],
+                    "보고 단가×수량": (SPLIT_VALUE_STATUS_LABELS[source["value_status"]]
+                                    if source is not None else "자료 미조회"),
+                    "원문 소수점 수량": (_PRESENCE_LABELS[source["has_fractional_quantity"]]
+                                    if source is not None else "자료 미조회"),
+                    "장부 수량 (전일 → 당일)": (
+                        " → ".join(SPLIT_BOOK_STATUS_LABELS[book[key]] for key in ("before", "report_day"))
+                        if book is not None else "자료 미조회"
+                    ),
+                    "후속 보유 기준점": (_PRESENCE_LABELS[book["later_checkpoint"]]
+                                    if book is not None else "자료 미조회"),
+                })
+            st.dataframe(split_rows, hide_index=True, width="stretch")

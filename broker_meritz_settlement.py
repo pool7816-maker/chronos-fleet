@@ -12,6 +12,7 @@ from decimal import Decimal
 import re
 import uuid
 
+from broker_collection_sources import MAX_PARTITION_ATTEMPTS
 from platform_api_core import digest
 
 CONTRACT = "chronos.meritz_settlement_review.v1"
@@ -19,6 +20,11 @@ STATEMENT_BASIS = "OWNER_REVIEWED_BROKER_STATEMENT"
 RP_BASIS = "EXCLUDED_INTERNAL_SWEEP"
 API_BASIS = "BROKER_REPORTED_CASH_SETTLEMENT"
 COMMANDS = frozenset({"BROKER_MERITZ_TRADE_IMPORT", "BROKER_MERITZ_TRADE_REVISE", "BROKER_MERITZ_TRADE_VOID"})
+# Several catch-up or retry runs can be committed on the same day.
+MAX_SOURCE_RUNS = 64
+# Each retained run contributes at most one window per resource. A split
+# window cannot contain more completed segments than partition attempts.
+MAX_SOURCE_PARTS = 1 + MAX_SOURCE_RUNS * MAX_PARTITION_ATTEMPTS
 _RP = {"112050", "112040"}
 _CASH = {"BUY": {"255060", "255070"}, "SELL": {"255030", "255040"}}
 
@@ -179,7 +185,8 @@ The caller binds these raw pages to the authenticated protected source store.
             {"from_day": start.isoformat(), "to_day": end.isoformat(), "resource": history["resources"][name]}]
         if name == "details":
             parts = [part for part in parts if part["from_day"] <= order_day <= part["to_day"]]
-        _require(type(parts) is list and (0 if name == "details" else 1) <= len(parts) <= 16, "API_SOURCE")
+        _require(type(parts) is list and (0 if name == "details" else 1) <= len(parts) <= MAX_SOURCE_PARTS,
+                 "API_SOURCE")
         days, read_days = {}, {}
         for part in parts:
             lo, hi = date.fromisoformat(part["from_day"]), date.fromisoformat(part["to_day"])

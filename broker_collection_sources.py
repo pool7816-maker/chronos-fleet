@@ -26,7 +26,7 @@ MAX_PAGES = 20
 HISTORICAL_RECHECK_MODE = "HISTORICAL_RECHECK"
 MAX_HISTORICAL_RECHECK_DAYS = 7
 PARTITION_CONTRACT = "chronos.broker_collection_partition.v1"
-_MAX_PARTITION_ATTEMPTS = 13
+MAX_PARTITION_ATTEMPTS = 13
 _SPLIT_REASONS = {"PAGE_LIMIT", "TOSS_PAGE_LIMIT", "CONTINUATION_LENGTH_CONFLICT"}
 _TOSS_PAGE_SIZE = 100
 _MERITZ_SNAPSHOT_PATHS = dict(RESOURCE_PATHS)
@@ -236,7 +236,7 @@ def fetch_partitioned(window, fetch, *, allow_historical=False):
     segments, attempts = [], []
 
     def collect(lo, hi, reply=None):
-        if len(attempts) >= _MAX_PARTITION_ATTEMPTS:
+        if len(attempts) >= MAX_PARTITION_ATTEMPTS:
             return ["PARTITION_ATTEMPT_LIMIT"]
         subwindow = {**window, "from_day": lo.isoformat(), "to_day": hi.isoformat()}
         reply = fetch(subwindow) if reply is None else reply
@@ -272,7 +272,7 @@ def verify_partition(reply, *, allow_historical=False):
         return
     _, start, end = _window(reply["window"], allow_historical=allow_historical)
     segments, attempts, summary = result["segments"], result["attempts"], result["summary"]
-    if (start is None or not 2 <= len(attempts) <= _MAX_PARTITION_ATTEMPTS
+    if (start is None or not 2 <= len(attempts) <= MAX_PARTITION_ATTEMPTS
             or type(segments) is not list or len(segments) > len(attempts)
             or summary["status"] != reply["status"]):
         raise BrokerCollectionSourcesError("PARTITION_COVERAGE")
