@@ -10,9 +10,11 @@ import xml.etree.ElementTree as ET
 from broker_collection_plan import KST
 from platform_api_core import canonical, digest
 
+from installation_paths import DATA_ROOT, FLEET_ROOT
+
 NAME = "ChronosFleet_BrokerEvidence_Daily"
-ROOT = Path(r"D:\chronos-fleet")
-SEED = Path(r"D:\chronos-data\broker-collection-state\seed.json")
+ROOT = FLEET_ROOT
+SEED = DATA_ROOT / "broker-collection-state" / "seed.json"
 FLAG = " --include-current-day"
 NS = {"t": "http://schemas.microsoft.com/windows/2004/02/mit/task"}
 CONTRACT = "chronos.broker_task_sync_policy.v1"

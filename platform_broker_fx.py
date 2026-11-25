@@ -9,7 +9,9 @@ from broker_collection_plan import KST
 from broker_fx_cash import account,day,pin,require,COMMANDS,PROVIDERS,totals
 import platform_api_core as core
 
-CONFIG=Path(r'D:\chronos-data\broker-fx-import\enrollment.json')
+from installation_paths import DATA_ROOT
+
+CONFIG = DATA_ROOT / "broker-fx-import" / "enrollment.json"
 CONTRACT='chronos.broker_fx_enrollment.v1'
 
 

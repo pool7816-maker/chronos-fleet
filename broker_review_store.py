@@ -7,8 +7,10 @@ from pathlib import Path
 import re
 import uuid
 
-OUTPUT_ROOT = Path(r'D:\chronos-data\record-rehearsals')
-INDEX_ROOT = Path(r'D:\chronos-data\broker-review-index')
+from installation_paths import DATA_ROOT
+
+OUTPUT_ROOT = DATA_ROOT / 'record-rehearsals'
+INDEX_ROOT = DATA_ROOT / 'broker-review-index'
 INDEX_CONTRACT = 'chronos.broker_review_attempt.v1'
 MANIFEST_CONTRACT = 'chronos.broker_review_manifest.v1'
 MAX_FILES, MAX_TOTAL, MAX_FILE = 100, 40_000_000, 12_000_000

@@ -22,6 +22,7 @@ REMOTE_BRANCH = "master"
 TARGET_ENV = "CHRONOS_HANDOVER_MIRROR"
 DRIVE_LETTERS = ("G", "H", "I")
 DRIVE_RELATIVE_DIR = Path("내 드라이브") / "GitHub for Desktop"
+CHRONOS_DRIVE_RELATIVE_DIR = Path("내 드라이브") / "Chronos-Cloud" / "인수인계" / "GitHub for Desktop"
 
 
 class SyncError(RuntimeError):
@@ -65,11 +66,9 @@ def resolve_drive_target(explicit: Path | None = None) -> Path:
     if configured:
         return _validated_target(Path(configured))
 
-    candidates = []
-    for letter in DRIVE_LETTERS:
-        parent = Path(f"{letter}:\\") / DRIVE_RELATIVE_DIR
-        if parent.is_dir():
-            candidates.append(parent / HANDOVER_FILENAME)
+    parents = [Path(f"{letter}:\\") / relative for letter in DRIVE_LETTERS
+               for relative in (DRIVE_RELATIVE_DIR, CHRONOS_DRIVE_RELATIVE_DIR)]
+    candidates = [parent / HANDOVER_FILENAME for parent in parents if parent.is_dir()]
 
     if not candidates:
         raise SyncError(

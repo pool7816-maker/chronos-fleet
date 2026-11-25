@@ -16,8 +16,10 @@ import re
 import stat
 
 
+from installation_paths import DATA_ROOT
+
 CONTRACT = "chronos.broker_readonly_credentials.v1"
-CREDENTIAL_DIRECTORY = Path(r"D:\chronos-data\credentials\broker-readonly-20261106")
+CREDENTIAL_DIRECTORY = DATA_ROOT / "credentials" / "broker-readonly-20261106"
 CREDENTIAL_FILENAME = "credentials.dpapi.json"
 PROTECTION = "WINDOWS_DPAPI_LOCAL_MACHINE_UI_FORBIDDEN"
 RECOVERY = {"state": "REISSUE_REQUIRED_ON_OTHER_MACHINE", "other_machine_restore_verified": False}

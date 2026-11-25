@@ -21,10 +21,11 @@ import broker_meritz_readonly as meritz
 import broker_meritz_history as meritz_history
 import broker_toss_readonly as toss
 from broker_readonly_transport import BrokerReadError, ReadOnlySession, SAFE_ERROR_CODES
+from installation_paths import DATA_ROOT
 
 
 CONTRACT = "chronos.broker_readonly_probe.v1"
-OUTPUT_ROOT = PureWindowsPath(r"D:\chronos-data\record-rehearsals")
+OUTPUT_ROOT = PureWindowsPath(DATA_ROOT / "record-rehearsals")
 DEFAULT_FROM = "2026-10-01"
 DEFAULT_TO = "2026-11-20"
 SUPERVISOR_SECONDS = 240

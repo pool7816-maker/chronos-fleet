@@ -15,6 +15,7 @@ import host_config
 import recovery_kit
 import recovery_vault
 from setup_drive_credentials import private_directory
+from installation_paths import relocated_path
 
 
 PROFILE_CONTRACT = "chronos.broker_recovery_drive.v1"
@@ -38,6 +39,7 @@ class BrokerDriveTarget:
 
 
 def _single_file(path):
+    path = relocated_path(path)
     file = recovery_kit.absolute(path)
     _no_links(Path(path))
     if not file.is_file() or file.stat().st_nlink != 1:
@@ -89,7 +91,7 @@ def _db_backup_target():
     value = _json(descriptor)
     if set(value) != drive_backup.FIELDS or type(value["schema_version"]) is not int or value["schema_version"] != 1:
         raise BrokerRecoveryDeliveryError("BROKER_DRIVE_DB_BACKUP_UNKNOWN")
-    return descriptor, recovery_kit.absolute(value["rclone_config"]), _root(value["root_folder_id"])
+    return descriptor, recovery_kit.absolute(relocated_path(value["rclone_config"])), _root(value["root_folder_id"])
 
 
 def _verify_native_scope(native, root):
@@ -147,9 +149,11 @@ def verify_descriptor(path, *, expected_sha256):
         raise BrokerRecoveryDeliveryError("BROKER_DRIVE_DB_BACKUP_OVERLAP")
     private_directory(native.parent)
     _verify_native_scope(native, root)
-    if drive_backup.load(descriptor_path) != value or _json(descriptor_path, descriptor_pin) != value:
+    selected = {**value, "rclone_exe": str(relocated_path(value["rclone_exe"])),
+                "rclone_config": str(relocated_path(value["rclone_config"]))}
+    if drive_backup.load(descriptor_path) != selected or _json(descriptor_path, descriptor_pin) != value:
         raise BrokerRecoveryDeliveryError("BROKER_DRIVE_CONFIG_PIN")
-    return value
+    return selected
 
 
 def _checked(path, expected_profile_sha256):

@@ -12,6 +12,7 @@ from broker_meritz_history import PATHS, _order as _meritz_order, _transaction a
 from broker_review_store import OUTPUT_ROOT
 from broker_rollforward_sources import _verify_toss_account
 from broker_toss_readonly import _order as _toss_order, _transaction as _toss_transaction
+from installation_paths import relocated_path
 from probe_broker_fx_readonly import verify_review
 from run_broker_collection import account_scope_pin, source_scope_pin
 
@@ -33,10 +34,14 @@ def _folder(entry, *, stock_master=False):
     if type(entry) is not dict or set(entry) != keys or type(entry["folder"]) is not str:
         raise ValueError("ROLLFORWARD_ARCHIVE_CONFIG")
     path = Path(entry["folder"])
-    if (path.parent != OUTPUT_ROOT or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,119}", path.name)
-            or not path.is_absolute() or ".." in path.parts):
+    if (not path.is_absolute() or ".." in path.parts
+            or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,119}", path.name)):
         raise ValueError("ROLLFORWARD_ARCHIVE_PATH")
-    return state._root(path, private=True), state._pin(entry["sha256"])
+    pin = state._pin(entry["sha256"])
+    parent = relocated_path(path.parent)
+    if parent != OUTPUT_ROOT:
+        raise ValueError("ROLLFORWARD_ARCHIVE_PATH")
+    return state._root(parent / path.name, private=True), pin
 
 
 def _pinned_archive(folder, manifest_name, pin, contract):

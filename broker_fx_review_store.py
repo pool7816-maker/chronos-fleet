@@ -6,14 +6,15 @@ import re
 import uuid
 
 from broker_review_store import _acl, _folder, _no_links, _parse, _read, _secure_new, _time, _write
+from installation_paths import DATA_ROOT
 from probe_broker_fx_readonly import _Parser, _PrivateWriter, verify_review
 
 
-INDEX_ROOT = Path(r'D:\chronos-data\broker-fx-review-index')
+INDEX_ROOT = DATA_ROOT / 'broker-fx-review-index'
 INDEX_CONTRACT = 'chronos.broker_fx_review_pin.v1'
 MANIFEST_CONTRACT = 'chronos.broker_fx_review_manifest.v1'
 MAX_SOURCES = 24
-HISTORY_INDEX_ROOT = Path(r'D:\chronos-data\broker-history-reconciliation-index')
+HISTORY_INDEX_ROOT = DATA_ROOT / 'broker-history-reconciliation-index'
 HISTORY_INDEX_CONTRACT = 'chronos.broker_history_review_pin.v1'
 HISTORY_MANIFEST_CONTRACT = 'chronos.broker_history_review_manifest.v1'
 

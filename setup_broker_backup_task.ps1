@@ -7,10 +7,11 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$repoRoot = 'D:\chronos-fleet'
+$repoRoot = [IO.Path]::GetFullPath($PSScriptRoot)
+if ($repoRoot -ine 'D:\chronos-system\chronos-fleet') { $repoRoot = 'D:\chronos-fleet' }
 $taskName = 'ChronosFleet_BrokerRecovery_Backup_Daily'
 $userSid = 'S-1-5-19'
-$configPath = 'D:\chronos-data\broker-backup\config.json'
+$configPath = Join-Path (Split-Path $repoRoot -Parent) 'chronos-data\broker-backup\config.json'
 $workerName = 'broker_backup_worker.py'
 $installerName = 'setup_broker_backup_task.ps1'
 $workerPath = Join-Path $repoRoot $workerName

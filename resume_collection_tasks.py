@@ -11,7 +11,9 @@ import xml.etree.ElementTree as ET
 import broker_task_policy as broker
 from platform_api_core import canonical, digest
 
-ROOT = Path(r'D:\chronos-fleet')
+from installation_paths import FLEET_ROOT
+
+ROOT = FLEET_ROOT
 CONTRACT = 'chronos.collection_resume_tasks.v1'
 TASKS = {'ChronosFleet_BrokerEvidence_Daily': 'ChronosFleet_BrokerEvidence_Resume',
          'ChronosFleet_Unattended_COLLECTOR': 'ChronosFleet_Unattended_COLLECTOR_Resume'}

@@ -9,7 +9,9 @@ import broker_toss_settlement as source
 import platform_api_core as core
 from broker_collection_plan import KST
 
-CONFIG=Path(r'D:\chronos-data\broker-toss-trade-import\enrollment.json')
+from installation_paths import DATA_ROOT
+
+CONFIG = DATA_ROOT / "broker-toss-trade-import" / "enrollment.json"
 CONTRACT='chronos.broker_toss_trade_enrollment.v1'
 
 

@@ -1,6 +1,7 @@
 """Pinned source archives for the incremental broker history review."""
 from datetime import date, datetime, timedelta, timezone
 import json
+from pathlib import PureWindowsPath
 
 import pytest
 
@@ -8,8 +9,10 @@ from broker_collection_execution import execute_plan
 from broker_collection_plan import CHECKPOINT
 import broker_collection_state as state
 import broker_review_store
+import broker_rollforward_baseline as baseline
 from broker_rollforward_baseline import _toss_history
 from broker_rollforward_sources import load_daily_windows
+import installation_paths
 from research_observations import digest
 from run_broker_collection import account_scope_pin, source_scope_pin
 
@@ -147,6 +150,42 @@ def test_tampered_member_or_wrong_account_blocks_chain(private_archive, wrong_ac
         (private_archive[1] / "latest" / "window_01.json").write_bytes(b"{}\n")
     with pytest.raises(ValueError, match="ROLLFORWARD_EVIDENCE_UNAVAILABLE"):
         _read(private_archive)
+
+
+def test_pinned_archive_path_is_read_at_relocated_root_without_rewriting_config(private_archive, tmp_path, monkeypatch):
+    legacy_parent = PureWindowsPath(tmp_path)
+    system_root = legacy_parent / "chronos-system"
+    legacy_folder = tmp_path / "chronos-data" / "record-rehearsals" / "fx_archive"
+    output_root = tmp_path / "chronos-system" / "chronos-data" / "record-rehearsals"
+    legacy_folder.mkdir(parents=True)
+    output_root.mkdir(parents=True)
+    monkeypatch.setattr(installation_paths, "_LEGACY_PARENT", legacy_parent)
+    monkeypatch.setattr(installation_paths, "_SYSTEM_ROOT", system_root)
+    monkeypatch.setattr(installation_paths, "_GROUPED", True)
+    monkeypatch.setattr(baseline, "OUTPUT_ROOT", output_root)
+    _write(legacy_folder / "source.json", {"rows": []})
+    contract = "chronos.test.relocated_archive.v1"
+    manifest = {"contract": contract, "financial_import_allowed": False, "files": _manifest(legacy_folder)}
+    pin = _write(legacy_folder / "fx_manifest.json", manifest)
+    entry = {"folder": str(legacy_folder), "sha256": pin, "account_scope_sha256": "b" * 64}
+    before = dict(entry)
+
+    with pytest.raises(ValueError, match="COLLECTION_SHA_REQUIRED"):
+        baseline._folder({**entry, "sha256": "invalid"})
+    with pytest.raises(FileNotFoundError):
+        baseline._folder(entry)
+    relocated = output_root / legacy_folder.name
+    relocated.mkdir()
+    for path in legacy_folder.iterdir():
+        (relocated / path.name).write_bytes(path.read_bytes())
+    assert baseline._folder(entry) == (relocated, pin)
+    checked, files = baseline._pinned_archive(relocated, "fx_manifest.json", pin, contract)
+    assert checked == manifest
+    assert files == {"source.json": (legacy_folder / "source.json").read_bytes()}
+    assert entry == before
+    for unrelated in (str(tmp_path / "unrelated" / legacy_folder.name), str(legacy_folder / ".." / "fx_archive")):
+        with pytest.raises(ValueError, match="ROLLFORWARD_ARCHIVE_PATH"):
+            baseline._folder({**entry, "folder": unrelated})
 
 
 def test_baseline_toss_transactions_bind_to_terminal_pages_and_preserve_closed_orders(private_archive, tmp_path):

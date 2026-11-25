@@ -13,7 +13,9 @@ from pathlib import Path
 
 from worktree_inventory_review import InventoryError, inventory, plain_path, summary
 
-SOURCE_ROOT = Path(r"D:\chronos-fleet")
+from installation_paths import FLEET_ROOT
+
+SOURCE_ROOT = FLEET_ROOT
 WORKTREE_BASE = Path(r"C:\Users\Administrator\.codex\worktrees")
 MAX_REPORT_BYTES = 10_000_000
 

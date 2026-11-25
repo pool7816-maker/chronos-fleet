@@ -9,7 +9,9 @@ import platform_api_core as core
 
 
 COMMAND = "BROKER_TOSS_DIVIDEND_DAY_IMPORT"
-CONFIG = Path(r"D:\chronos-data\broker-dividend-import\enrollment.json")
+from installation_paths import DATA_ROOT
+
+CONFIG = DATA_ROOT / "broker-dividend-import" / "enrollment.json"
 CONTRACT = "chronos.broker_dividend_enrollment.v1"
 _FIELDS = {"contract", "enabled", "account_uuid", "account_scope_sha256", "first_day",
            "reviewed_day", "content_sha256", "fx_policy"}

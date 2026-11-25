@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import socket
 from urllib.parse import urlsplit
+from installation_paths import relocated_path
 
 ROOT = Path(__file__).resolve().parent
 FIELDS = {"schema_version", "owner_login", "origin", "port", "db_path", "writes_enabled"}
@@ -36,7 +37,8 @@ def validate(value):
 
 def load(path=None):
     path = path or ROOT / "chronos.server.local.json"
-    return validate(json.loads(Path(path).read_text(encoding="utf-8")))
+    value = validate(json.loads(Path(path).read_text(encoding="utf-8")))
+    return {**value, "db_path": str(relocated_path(value["db_path"]))}
 
 
 def writer_gate(value):

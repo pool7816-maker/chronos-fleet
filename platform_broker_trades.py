@@ -6,7 +6,9 @@ import broker_meritz_settlement as source
 import broker_trade_import as importer
 import platform_api_core as core
 
-CONFIG = Path(r"D:\chronos-data\broker-trade-import\enrollment.json")
+from installation_paths import DATA_ROOT
+
+CONFIG = DATA_ROOT / "broker-trade-import" / "enrollment.json"
 CONTRACT = "chronos.broker_trade_enrollment.v1"
 
 

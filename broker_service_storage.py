@@ -11,9 +11,11 @@ from broker_credentials import (
 )
 
 
-STATE_ROOT = Path(r"D:\chronos-data\broker-collection-state")
-EVIDENCE_ROOT = Path(r"D:\chronos-data\broker-collection-evidence")
-BACKUP_ROOT = Path(r"D:\chronos-data\broker-backup")
+from installation_paths import DATA_ROOT
+
+STATE_ROOT = DATA_ROOT / "broker-collection-state"
+EVIDENCE_ROOT = DATA_ROOT / "broker-collection-evidence"
+BACKUP_ROOT = DATA_ROOT / "broker-backup"
 MAX_FILE = 16_000_000
 MAX_FILES = 97  # The runner allows 96 entries plus the manifest.
 MAX_TOTAL = 48_000_000 + 65_536

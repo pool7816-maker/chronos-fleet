@@ -19,6 +19,7 @@ import zipfile
 
 import recovery_kit as kit
 from server_backup import sha256, _new_json
+from installation_paths import relocated_path
 
 CONTRACT = 'chronos.encrypted_recovery.v1'
 MAX_BYTES = 64 * 1024**3
@@ -47,7 +48,9 @@ def load_tool(path):
             or value['version'] != 'v1.3.2'):
         raise ValueError('Reviewed age v1.3.2 tool manifest required')
     for name in ('age', 'keygen'):
-        path = kit.absolute(value[name+'_exe'])
+        field = name + '_exe'
+        value[field] = str(relocated_path(value[field]))
+        path = kit.absolute(value[field])
         if (not path.is_file() or path.stat().st_nlink != 1
                 or not re.fullmatch('[0-9a-f]{64}', value[name+'_sha256'])
                 or sha256(path) != value[name+'_sha256']):

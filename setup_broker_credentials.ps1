@@ -10,7 +10,10 @@ Set-PSDebug -Off
 # when launched by PowerShell 7. No persisted environment or policy change.
 $env:PSModulePath = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\Modules'
 $contract = 'chronos.broker_readonly_credentials.v1'
-$expectedDirectory = 'D:\chronos-data\credentials\broker-readonly-20261106'
+$repoRoot = [IO.Path]::GetFullPath($PSScriptRoot)
+if ($repoRoot -ine 'D:\chronos-system\chronos-fleet') { $repoRoot = 'D:\chronos-fleet' }
+$expectedDirectory = Join-Path (Split-Path $repoRoot -Parent) 'chronos-data\credentials\broker-readonly-20261106'
+if (-not $PSBoundParameters.ContainsKey('CredentialDirectory')) { $CredentialDirectory = $expectedDirectory }
 $credentialFile = Join-Path $expectedDirectory 'credentials.dpapi.json'
 $allowedSids = @('S-1-5-18', 'S-1-5-32-544', 'S-1-5-19')
 $script:credentialSaved = $false

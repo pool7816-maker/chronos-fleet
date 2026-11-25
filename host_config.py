@@ -5,6 +5,8 @@ import json
 import os
 from pathlib import Path
 
+from installation_paths import relocated_path, relocated_research_path
+
 ROOT = Path(__file__).resolve().parent
 FIELDS = {"schema_version", "advisor_root", "db_path", "research_root", "writer_host", "host_role"}
 FIELDS_V2 = FIELDS | {"database_role"}
@@ -46,6 +48,9 @@ def load(root: Path | None = None) -> dict | None:
         value = validate(json.loads(path.read_text(encoding="utf-8")))
     except (OSError, ValueError) as exc:
         raise HostConfigurationError("Cannot read chronos.local.json") from exc
+    for field in ("db_path", "advisor_root"):
+        value[field] = str(relocated_path(value[field]))
+    value["research_root"] = str(relocated_research_path(value["research_root"]))
     for env, field in (("CHRONOS_DB_PATH", "db_path"),
                        ("CHRONOS_RESEARCH_ROOT", "research_root"),
                        ("CHRONOS_WRITER_HOST", "writer_host")):

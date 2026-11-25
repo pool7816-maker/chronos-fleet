@@ -17,6 +17,7 @@ from broker_review_store import _no_links
 from broker_service_storage import BACKUP_ROOT, read_private, verify_path
 from collect_runtime import _file_lock
 from drive_backup import md5
+from installation_paths import relocated_path
 from probe_broker_readonly import _Parser
 import recovery_vault as vault
 from server_backup import sha256
@@ -78,7 +79,7 @@ class Config:
 
 
 def _pinned_file(value, pin, maximum):
-    path = Path(value)
+    path = relocated_path(value)
     if not path.is_absolute() or not path.is_file() or path.stat().st_nlink != 1:
         raise BackupError("BROKER_BACKUP_INPUT")
     _no_links(path)

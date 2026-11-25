@@ -17,6 +17,7 @@ import subprocess
 import time
 
 from server_backup import absolute, verify, sha256, _new_json
+from installation_paths import relocated_path
 
 FIELDS = {"schema_version", "rclone_exe", "rclone_sha256", "rclone_config", "remote_name", "root_folder_id"}
 
@@ -39,6 +40,7 @@ def load(path):
             or not re.fullmatch(r"[0-9a-f]{64}", value["rclone_sha256"])):
         raise DeliveryError("Invalid private Drive delivery configuration")
     for name in ("rclone_exe", "rclone_config"):
+        value[name] = str(relocated_path(value[name]))
         if not absolute(value[name]).is_file():
             raise DeliveryError("Existing verified helper/private credential file required")
     if sha256(value["rclone_exe"]) != value["rclone_sha256"]:

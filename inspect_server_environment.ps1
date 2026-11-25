@@ -24,7 +24,7 @@ $brokerTask=Get-ScheduledTask -TaskName 'ChronosFleet_BrokerEvidence_Daily' -Tas
 if ($brokerTask) {
     try {
         $info=Get-ScheduledTaskInfo -InputObject $brokerTask
-        $seed='D:\chronos-data\broker-collection-state\seed.json'
+        $seed=Join-Path (Split-Path $repoRoot -Parent) 'chronos-data\broker-collection-state\seed.json'
         $seedHash=(Get-FileHash -LiteralPath $seed -Algorithm SHA256).Hash.ToLowerInvariant()
         $arguments='-B -E -s -X utf8 "'+(Join-Path $repoRoot 'run_broker_collection.py')+'" --seed "'+$seed+'" --expected-seed-sha256 '+$seedHash+' --service --run --max-window-days 7'
         $includeCurrentDay=($brokerTask.Actions.Count -eq 1 -and $brokerTask.Actions[0].Arguments -ceq ($arguments+' --include-current-day'))

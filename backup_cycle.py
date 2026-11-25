@@ -9,6 +9,7 @@ from pathlib import Path
 
 from server_backup import absolute, create_backup, status, verify, sha256, _new_json
 from drive_backup import load as load_delivery, upload
+from installation_paths import relocated_path
 
 
 def run(config, *, uploader=upload):
@@ -46,6 +47,7 @@ def load(path):
     for name in ("db_path", "backup_directory", "delivery_config"):
         if not isinstance(value[name], str):
             raise ValueError("Absolute configured paths required")
+        value[name] = str(relocated_path(value[name]))
         absolute(value[name])
     return value
 

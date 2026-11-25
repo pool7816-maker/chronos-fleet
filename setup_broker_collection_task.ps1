@@ -9,10 +9,11 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$repoRoot = 'D:\chronos-fleet'
+$repoRoot = [IO.Path]::GetFullPath($PSScriptRoot)
+if ($repoRoot -ine 'D:\chronos-system\chronos-fleet') { $repoRoot = 'D:\chronos-fleet' }
 $taskName = 'ChronosFleet_BrokerEvidence_Daily'
 $userSid = 'S-1-5-19'
-$seedPath = 'D:\chronos-data\broker-collection-state\seed.json'
+$seedPath = Join-Path (Split-Path $repoRoot -Parent) 'chronos-data\broker-collection-state\seed.json'
 $runnerName = 'run_broker_collection.py'
 $installerName = 'setup_broker_collection_task.ps1'
 $runnerPath = Join-Path $repoRoot $runnerName
