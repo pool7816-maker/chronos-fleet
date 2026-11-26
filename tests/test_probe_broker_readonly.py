@@ -11,7 +11,7 @@ import pytest
 import probe_broker_readonly as probe
 
 
-OUTPUT = r"D:\chronos-data\record-rehearsals\synthetic_probe"
+OUTPUT = str(probe.OUTPUT_ROOT / "synthetic_probe")
 SECRET = "SYNTHETIC_PRIVATE_KEY_VALUE"
 ACCOUNT_NO = "SYNTHETIC_PRIVATE_ACCOUNT"
 CREDS = {name: {"client_id": SECRET, "client_secret": SECRET} for name in ("meritz", "toss")}
@@ -165,10 +165,10 @@ def test_mid_probe_storage_failure_stops_subsequent_network_and_preserves_previo
 
 
 @pytest.mark.parametrize("directory", [
-    r"C:\chronos-data\record-rehearsals\child", r"D:\chronos-data\child",
-    r"D:\chronos-data\record-rehearsals", r"D:\chronos-data\record-rehearsals\a\b",
-    r"D:\chronos-data\record-rehearsals\..\escape", r"relative\child",
-    r"\\server\share\child", r"D:\chronos-data\record-rehearsals\child.json",
+    r"C:\chronos-data\record-rehearsals\child", str(probe.OUTPUT_ROOT.parent / "child"),
+    str(probe.OUTPUT_ROOT), str(probe.OUTPUT_ROOT / "a" / "b"),
+    str(probe.OUTPUT_ROOT / ".." / "escape"), r"relative\child",
+    r"\\server\share\child", str(probe.OUTPUT_ROOT / "child.json"),
 ])
 def test_bad_output_is_rejected_before_any_dependency(directory):
     h = Harness()

@@ -6,12 +6,13 @@ import pytest
 
 import probe_broker_fx_readonly as probe
 from broker_readonly_transport import BrokerReadError, ReadOnlySession
+from probe_broker_readonly import OUTPUT_ROOT
 
 
 def test_plan_and_invalid_windows_do_not_load_keys_or_write(monkeypatch, capsys):
     monkeypatch.setattr(probe, 'run_probe', lambda *args, **kwargs: pytest.fail('probe invoked'))
     args = ['--provider', 'meritz', '--from-date', '2026-01-01', '--to-date', '2026-01-31',
-            '--output', r'D:\chronos-data\record-rehearsals\fx-synthetic-plan']
+            '--output', str(OUTPUT_ROOT / 'fx-synthetic-plan')]
     assert probe.main(args) == 0
     assert json.loads(capsys.readouterr().out)['status'] == 'PLAN_ONLY'
     args[args.index('--from-date') + 1] = '2021-01-30'

@@ -2,7 +2,7 @@ import json
 from types import SimpleNamespace
 
 import probe_broker_readonly as probe
-from tests.test_probe_broker_readonly import Harness
+from tests.test_probe_broker_readonly import Harness, OUTPUT
 
 
 def test_history_is_explicit_and_shares_existing_recorder(monkeypatch):
@@ -49,7 +49,7 @@ def test_parent_registers_attempt_without_credentials_in_arguments(monkeypatch, 
         assert kwargs['timeout'] == 240
         return SimpleNamespace(stdout=json.dumps(expected), returncode=0)
     monkeypatch.setattr(probe.subprocess, 'run', run)
-    code = probe.main(['--output-dir', r'D:\chronos-data\record-rehearsals\synthetic_probe',
+    code = probe.main(['--output-dir', OUTPUT,
         '--register-review', '--include-meritz-history', '--history-to-date', '2026-11-06'])
     assert code == 0 and [row[0] for row in seen] == ['begin', 'finish']
     assert seen[-1][-1]['status'] == 'READS_OBSERVED'
@@ -57,6 +57,6 @@ def test_parent_registers_attempt_without_credentials_in_arguments(monkeypatch, 
 
 
 def test_history_to_date_requires_history_flag(capsys):
-    assert probe.main(['--output-dir', r'D:\chronos-data\record-rehearsals\synthetic_probe',
+    assert probe.main(['--output-dir', OUTPUT,
         '--history-to-date', '2026-11-06']) == 2
     assert 'PROBE_ARGUMENTS_INVALID' in capsys.readouterr().out
