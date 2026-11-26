@@ -197,7 +197,7 @@ def request(host, path, body=None):
 
 def telegram(config, event, *, transport=request):
     body = json.dumps({'chat_id': config['telegram_chat_id'], 'text': render(event,sent_at=now_utc().isoformat()),
-                       'protect_content': True, 'link_preview_options': {'is_disabled': True},
+                       'protect_content': False, 'link_preview_options': {'is_disabled': True},
                        'allow_paid_broadcast': False}, ensure_ascii=False).encode()
     try:
         status, raw = transport('api.telegram.org', '/bot'+config['telegram_token']+'/sendMessage', body)

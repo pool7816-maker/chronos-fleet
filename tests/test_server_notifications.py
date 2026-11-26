@@ -275,7 +275,7 @@ def test_telegram_response_semantics_and_payload_privacy(config, http, value, ex
         assert host == 'api.telegram.org' and path.endswith('/sendMessage')
         payload = json.loads(body)
         assert set(payload) == {'chat_id', 'text', 'protect_content', 'link_preview_options', 'allow_paid_broadcast'}
-        assert payload['allow_paid_broadcast'] is False and payload['protect_content'] is True
+        assert payload['allow_paid_broadcast'] is False and payload['protect_content'] is False
         assert not any(word in payload['text'] for word in ['USD', 'db_path', '@', 'http'])
         return http, json.dumps(value).encode()
     result = notify.telegram(config, event(), transport=transport)
