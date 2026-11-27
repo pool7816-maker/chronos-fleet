@@ -1,5 +1,7 @@
 # 크로노스 함대 — 개발 컨텍스트
 
+개발·감사 착수 전에 [공통 개발 Guardrails](docs/CORE_GUARDRAILS.md)를 읽고 승인된 적용 상태를 확인한다. 최초 효력 전에는 기존 v3.4 품질·승인 계약을 따른다.
+
 ### 2026-11-26 운영 경로 이전
 
 운영 본체와 읽기 상담은 `D:\chronos-system\chronos-fleet`, `D:\chronos-system\chronos-advisor`다.

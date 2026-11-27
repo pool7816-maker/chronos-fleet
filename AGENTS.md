@@ -4,6 +4,8 @@
 `chronos_handover_v2026.08.02.md`, `docs/TODO_NEXT.md`를 먼저 읽는다.
 세부 전략·DB·운영 안전 계약은 `CLAUDE.md`와 인수인계서가 정본이다.
 
+개발·감사 모델을 정할 때는 [공통 개발 Guardrails](docs/CORE_GUARDRAILS.md)를 읽고 승인된 적용 상태를 확인한다. 최초 효력 전에는 기존 v3.4 품질·승인 계약을 따른다.
+
 ## 변경 작업
 
 - 기능·수정은 별도 `codex/*` worktree 브랜치에서 구현한다.
