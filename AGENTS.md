@@ -4,7 +4,7 @@
 `chronos_handover_v2026.08.02.md`, `docs/TODO_NEXT.md`를 먼저 읽는다.
 세부 전략·DB·운영 안전 계약은 `CLAUDE.md`와 인수인계서가 정본이다.
 
-개발·감사 모델을 정할 때는 [공통 개발 Guardrails](docs/CORE_GUARDRAILS.md)를 읽고 승인된 적용 상태를 확인한다. 최초 효력 전에는 기존 v3.4 품질·승인 계약을 따른다.
+개발·감사 착수 전에 [공통 개발 Guardrails](docs/CORE_GUARDRAILS.md)를 읽고 승인된 적용 상태를 확인한다. 최초 효력 전에는 기존 v3.4 품질·승인 계약을 따른다. 효력 확인 후에는 위험도 분류, 모델·effort 선택, 감사 증빙과 계획·완료·보류 보고에 공통 지침을 적용한다.
 
 ## 변경 작업
 
