@@ -144,6 +144,47 @@ def _apply_collection(result, now, running, issues):
                 issues[f"BROKER_{provider}_HISTORY_GAP"] = "warning"
 
 
+def _apply_pipeline_report(report, issues):
+    if report["ledger"] == "ADMISSION_PENDING":
+        issues["BROKER_LEDGER_PENDING"] = "warning"
+    elif report["ledger"] == "REVIEW_REQUIRED":
+        issues["BROKER_LEDGER_REVIEW_REQUIRED"] = "warning"
+    if report["intraday_failed"]:
+        issues["BROKER_INTRADAY_INCOMPLETE"] = "warning"
+    if report["unknown_rows"]:
+        issues["BROKER_UNCLASSIFIED_ACTIVITY"] = "warning"
+
+
+def _read_stale_pipeline(root, now):
+    import broker_pipeline_status as pipeline_status
+    raw = collection._read_bound(root / pipeline_status.NAME, limit=4096)
+    value = collection._parse(raw)
+    pipeline_status._validate(value)
+    if datetime.fromisoformat(value["finished_at"]) > now:
+        raise ValueError("PIPELINE_CLOCK")
+    return value
+
+
+def pipeline_in_flight(*, state_root=STATE_ROOT, now=None, task=None):
+    """Return True while a bound task is running and pipeline-status.json is not yet CURRENT."""
+    now = datetime.now(timezone.utc) if now is None else now
+    if not isinstance(now, datetime) or now.utcoffset() is None:
+        return False
+    now = now.astimezone(KST)
+    if not _observe_task(task, now, {}):
+        return False
+    root = Path(state_root)
+    if not _existing(root):
+        return False
+    try:
+        root = collection._root(root, private=True)
+        from broker_pipeline_status import read as pipeline
+        report = pipeline(state_root=root, now=now) if _existing(root / "pipeline-status.json") else {"status": "NOT_REPORTED"}
+        return report["status"] in ("STALE", "NOT_REPORTED")
+    except _BAD_EVIDENCE:
+        return False
+
+
 def observe_broker(*, state_root=STATE_ROOT, evidence_root=EVIDENCE_ROOT, now=None, task=None):
     """Return fixed local codes and severities, with no row, account, or path data."""
     now = datetime.now(timezone.utc) if now is None else now
@@ -181,14 +222,11 @@ def observe_broker(*, state_root=STATE_ROOT, evidence_root=EVIDENCE_ROOT, now=No
         from broker_pipeline_status import read as pipeline
         report = pipeline(state_root=root, now=now) if _existing(root / "pipeline-status.json") else {"status": "NOT_REPORTED"}
         if report["status"] == "CURRENT":
-            if report["ledger"] == "ADMISSION_PENDING":
-                issues["BROKER_LEDGER_PENDING"] = "warning"
-            elif report["ledger"] == "REVIEW_REQUIRED":
-                issues["BROKER_LEDGER_REVIEW_REQUIRED"] = "warning"
-            if report["intraday_failed"]:
-                issues["BROKER_INTRADAY_INCOMPLETE"] = "warning"
-            if report["unknown_rows"]:
-                issues["BROKER_UNCLASSIFIED_ACTIVITY"] = "warning"
+            _apply_pipeline_report(report, issues)
+        elif running and report["status"] == "STALE":
+            # Keep unresolved prior pipeline findings visible while the in-flight run
+            # finishes publication/ledger admission, preventing false recovery flaps.
+            _apply_pipeline_report(_read_stale_pipeline(root, now), issues)
         elif not running and (report["status"] != "NOT_REPORTED" or task and task.get("include_current_day") is True):
             issues["BROKER_PIPELINE_UNVERIFIED"] = "warning"
     except _BAD_EVIDENCE:

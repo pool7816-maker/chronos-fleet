@@ -7,7 +7,7 @@ import broker_collection_state as state
 from broker_collection_review import _run_windows
 from broker_collection_sources import PARTITION_CONTRACT
 from broker_collection_plan import KST
-from broker_meritz_settlement import MAX_SOURCE_RUNS, api_bundle, verify, number, day, pin
+from broker_meritz_settlement import MAX_SOURCE_RUNS, api_bundle, verify, number, day, pin, text
 from broker_review_store import _read_latest_sources, _bound_symbols
 from broker_service_storage import STATE_ROOT, EVIDENCE_ROOT
 from platform_api_core import digest
@@ -141,6 +141,127 @@ def _corroborate(bundle, account_pin):
     raise ValueError("MERITZ_SETTLEMENT_RECONFIRMATION_REQUIRED")
 
 
+def _deduplicated_orders_by_day(history):
+    """Apply the same whole-day replacement rule as api_bundle for order lookup."""
+    days = {}
+    for part in history["resources"]["orders"]:
+        lo, hi = date.fromisoformat(part["from_day"]), date.fromisoformat(part["to_day"])
+        selected_days = {date.fromordinal(o).isoformat(): [] for o in range(lo.toordinal(), hi.toordinal() + 1)}
+        for row in part["resource"]["rows"]:
+            selected_days[day(row["oder_date"], compact=True)].append(row)
+        days.update(selected_days)
+    return days
+
+
+def _baseline_order_identity(orders_by_day, order_day, order_no, symbols):
+    """Resolve root event_key and economic identity for an aged-out baseline order."""
+    day_orders = orders_by_day.get(order_day) or []
+    selected = [row for row in day_orders if number(row["oder_no"]) == number(order_no)]
+    if len(selected) != 1:
+        return None
+    order = selected[0]
+    if order.get("crcd") != "USD" or order.get("seln_byov_clcd") not in ("1", "2"):
+        return None
+    action = {"1": "SELL", "2": "BUY"}[order["seln_byov_clcd"]]
+    ticker = symbols.get(order.get("iscd"))
+    if not ticker:
+        return None
+    root, chain = order, set()
+    while number(root["orgl_oder_no"], zero=True) > 0:
+        if (root.get("oder_rctf_cncl_cls_code") != "1"
+                or len(chain) >= 8 or root["oder_no"] in chain):
+            return None
+        chain.add(root["oder_no"])
+        parents = [row for row in day_orders
+                   if row["oder_date"] == order["oder_date"]
+                   and number(row["oder_no"]) == number(root["orgl_oder_no"])]
+        if len(parents) != 1:
+            return None
+        root = parents[0]
+        if (any(root.get(key) != order.get(key) for key in ("iscd", "crcd", "seln_byov_clcd"))
+                or number(root["cntg_dqty"], zero=True) != 0
+                or number(root["cntg_camt"], zero=True) != 0):
+            return None
+    if root.get("oder_rctf_cncl_cls_code") != "0":
+        return None
+    root_day = day(root["oder_date"], compact=True)
+    root_no = int(number(root["oder_no"]))
+    return {
+        "event_key": f"{root_day}:{root_no}",
+        "order_day": order_day,
+        "order_no": int(number(order["oder_no"])),
+        "ticker": ticker,
+        "action": action,
+        "currency": "USD",
+        "quantity": text(number(order["cntg_dqty"])),
+        "price": text(number(order["cntg_crnc_prc"])),
+        "gross_usd": text(number(order["cntg_camt"])),
+    }
+
+
+def _ledger_has_reconciled_order(con, config, expected):
+    """Verify an aged-out baseline order has an intact, matching active ledger head."""
+    from broker_trade_read import head
+    previous = head(con, config["account_uuid"], expected["event_key"])
+    if previous is None or not previous.get("rows"):
+        return False
+    source = previous.get("source") or {}
+    if source.get("operation") not in ("BROKER_MERITZ_TRADE_IMPORT", "BROKER_MERITZ_TRADE_REVISE"):
+        return False
+    if (source.get("account_uuid") != config["account_uuid"]
+            or source.get("account_scope_sha256") != config["account_scope_sha256"]
+            or source.get("event_key") != expected["event_key"]):
+        return False
+    return all(source.get(field) == expected[field] for field in (
+        "order_day", "order_no", "ticker", "action", "currency", "quantity", "price", "gross_usd"))
+
+
+def _count_unreconciled_aged_baseline(history, config, symbols, candidates):
+    """Return how many aged-out baseline candidates lack verified ledger records."""
+    if not candidates:
+        return 0
+    try:
+        orders_by_day = _deduplicated_orders_by_day(history)
+    except (ValueError, TypeError, KeyError, AttributeError, OverflowError):
+        return len(candidates)
+    unreconciled = 0
+    identities = []
+    for order_day, order_no in candidates:
+        try:
+            expected = _baseline_order_identity(orders_by_day, order_day, order_no, symbols)
+        except (ValueError, TypeError, KeyError, AttributeError, OverflowError):
+            expected = None
+        if expected is None:
+            unreconciled += 1
+        else:
+            identities.append(expected)
+    if not identities:
+        return unreconciled
+    try:
+        from decision_snapshot import active_connection
+        active = active_connection()
+        if active is not None:
+            for expected in identities:
+                try:
+                    if not _ledger_has_reconciled_order(active, config, expected):
+                        unreconciled += 1
+                except Exception:
+                    unreconciled += 1
+            return unreconciled
+        from platform_api_core import readonly_snapshot
+        with readonly_snapshot() as snapshot:
+            con = snapshot.connection
+            for expected in identities:
+                try:
+                    if not _ledger_has_reconciled_order(con, config, expected):
+                        unreconciled += 1
+                except Exception:
+                    unreconciled += 1
+        return unreconciled
+    except Exception:
+        return unreconciled + len(identities)
+
+
 def load_api_reviews(config):
     """No new collection or financial writes. Return only corroborated events."""
     pinned, files = _read_latest_sources()
@@ -172,6 +293,7 @@ def load_api_reviews(config):
         retained_tx_start is not None
         and (retained_tx_start - baseline_end).days > 1
     )
+    aged_baseline_candidates = []
     for order_day, order_no in keys:
         try:
             bundle = api_bundle(history, account_uuid=config["account_uuid"],
@@ -192,8 +314,11 @@ def load_api_reviews(config):
             if (baseline_aged_out
                     and date.fromisoformat(order_day) <= baseline_end
                     and code in ("MERITZ_SETTLEMENT_API_COVERAGE_GAP", "MERITZ_SETTLEMENT_CASH_ROW_AMBIGUOUS")):
-                continue  # baseline order whose settlement days aged out of MAX_SOURCE_RUNS retention
+                aged_baseline_candidates.append((order_day, order_no))
+                continue  # defer exclusion until verified against actual ledger records below
             rejected += 1
+    if aged_baseline_candidates:
+        rejected += _count_unreconciled_aged_baseline(history, config, symbols, aged_baseline_candidates)
     # A settled cash movement without an eligible order must remain visible as
     # an exception, including older GTC orders outside the normal order window.
     newest_days = {}

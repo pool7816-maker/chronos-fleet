@@ -47,6 +47,14 @@ _UNVERIFIED_LEDGER_PENDING_BLOCKERS = frozenset((
 _UNVERIFIED_COLLECTION_BLOCKERS = frozenset((
     'BROKER_COLLECTION_UNVERIFIED', 'BROKER_TASK_NOT_READY',
 ))
+_UNVERIFIED_PIPELINE_BLOCKERS = frozenset((
+    'BROKER_PIPELINE_UNVERIFIED', 'BROKER_COLLECTION_UNVERIFIED',
+))
+_PIPELINE_STATUS_CODES = frozenset((
+    'BROKER_LEDGER_PENDING', 'BROKER_LEDGER_REVIEW_REQUIRED',
+    'BROKER_INTRADAY_INCOMPLETE', 'BROKER_UNCLASSIFIED_ACTIVITY',
+    'BROKER_PIPELINE_UNVERIFIED', 'BROKER_REVIEW_STALE',
+))
 _COLLECTION_SYMPTOM_CODES = frozenset((
     'BROKER_MERITZ_COLLECTION_INCOMPLETE', 'BROKER_TOSS_COLLECTION_INCOMPLETE',
     'BROKER_MERITZ_HISTORY_GAP', 'BROKER_TOSS_HISTORY_GAP', 'BROKER_INTRADAY_INCOMPLETE',
@@ -57,11 +65,15 @@ def _broker_group(code):
     return 'broker_backup' if code.startswith('BROKER_BACKUP_') else 'broker_pipeline'
 
 
-def _broker_clear_unverified(code, active_codes):
+def _broker_clear_unverified(code, active_codes, *, pipeline_checking=False):
+    if pipeline_checking and code in _PIPELINE_STATUS_CODES:
+        return True
     if code == 'BROKER_LEDGER_REVIEW_REQUIRED':
         return bool(_UNVERIFIED_LEDGER_REVIEW_BLOCKERS & active_codes)
     if code == 'BROKER_LEDGER_PENDING':
         return bool(_UNVERIFIED_LEDGER_PENDING_BLOCKERS & active_codes)
+    if code in {'BROKER_INTRADAY_INCOMPLETE', 'BROKER_UNCLASSIFIED_ACTIVITY'}:
+        return bool((_UNVERIFIED_PIPELINE_BLOCKERS | _UNVERIFIED_COLLECTION_BLOCKERS) & active_codes)
     if code in _COLLECTION_SYMPTOM_CODES:
         return bool(_UNVERIFIED_COLLECTION_BLOCKERS & active_codes)
     return False
@@ -216,7 +228,7 @@ def render_broker_group(payload, *, sent_at=None):
     elif resolved and not unverified:
         header = f'크로노스 {domain} 전체 복구'
     else:
-        header = f'크로노스 {domain} 상태 변경 (복구 미확인)'
+        header = f'크로노스 {domain} 확인 중 (복구 미확인)'
     lines = [header]
     if opened:
         lines.append(f'[발생·악화 {len(opened)}건]')
@@ -227,9 +239,14 @@ def render_broker_group(payload, *, sent_at=None):
         for item in resolved:
             lines.append(f"- {BROKER_LABELS[item['code']]}")
     if unverified:
-        lines.append(f'[미확인 전환 · 복구 아님 {len(unverified)}건]')
-        for item in unverified:
-            lines.append(f"- {BROKER_LABELS[item['code']]} (해소 증거 없음)")
+        if not active:
+            lines.append(f'[확인 중 · 복구 아님 {len(unverified)}건]')
+            for item in unverified:
+                lines.append(f"- {BROKER_LABELS[item['code']]} (수집·원장 확인서 갱신 확인 중)")
+        else:
+            lines.append(f'[미확인 전환 · 복구 아님 {len(unverified)}건]')
+            for item in unverified:
+                lines.append(f"- {BROKER_LABELS[item['code']]} (해소 증거 없음)")
     if opened and still_active:
         lines.append(f'[진행 중 문제 {len(still_active)}건]')
         for item in still_active:
@@ -570,7 +587,7 @@ def run(config, *, root=ROOT, now=None, sender=telegram, pinger=heartbeat):
     return summary(state, now)
 
 
-def _broker_transitions(state, current, observed):
+def _broker_transitions(state, current, observed, *, pipeline_checking=False):
     active = {}
     for entry in sorted(state['entries'].values(), key=lambda e: e['sequence']):
         event = entry['event']
@@ -581,13 +598,20 @@ def _broker_transitions(state, current, observed):
             active.pop(code)
         else:
             raise ValueError('Conflicting broker incident history')
+    effective = dict(current)
+    if pipeline_checking:
+        # While collection is running and pipeline-status.json is STALE/NOT_REPORTED,
+        # do not fabricate a RECOVERED transition for already-open pipeline alerts.
+        for code in _PIPELINE_STATUS_CODES:
+            if code in active and code not in effective:
+                effective[code] = active[code]
     if 'observed_at' in state:
         previous = instant(state['observed_at'])
-        if observed < previous or (observed == previous and active.keys() != current.keys()):
+        if observed < previous or (observed == previous and active.keys() != effective.keys()):
             raise ValueError('Broker observation clock moved backwards or changed')
-    for code in sorted(active.keys() ^ current.keys()):
-        phase = 'OPEN' if code in current else 'RECOVERED'
-        event = {'event_id': str(uuid.uuid4()), 'code': code, 'severity': current.get(code) or active[code],
+    for code in sorted(active.keys() ^ effective.keys()):
+        phase = 'OPEN' if code in effective else 'RECOVERED'
+        event = {'event_id': str(uuid.uuid4()), 'code': code, 'severity': effective.get(code) or active[code],
                  'event': phase, 'observed_at': observed.isoformat()}
         state['entries'][event['event_id']] = _entry(event, len(state['entries']))
     state['observed_at'] = observed.isoformat()
@@ -608,7 +632,7 @@ def _broker_active_at(state, observed_at):
     return active
 
 
-def _build_broker_payload(state, batch, group):
+def _build_broker_payload(state, batch, group, *, pipeline_checking=False):
     active_all = _broker_active_at(state, batch[0]['event']['observed_at'])
     group_active = {code: sev for code, sev in active_all.items() if _broker_group(code) == group}
     ordered = sorted(
@@ -624,7 +648,8 @@ def _build_broker_payload(state, batch, group):
     still_active = {code: sev for code, sev in group_active.items() if code not in opened_codes}
     unverified_cleared = [
         item['code'] for item in events
-        if item['event'] == 'RECOVERED' and _broker_clear_unverified(item['code'], set(group_active))
+        if item['event'] == 'RECOVERED' and _broker_clear_unverified(
+            item['code'], set(group_active), pipeline_checking=pipeline_checking)
     ]
     resolved_codes = [
         item['code'] for item in events
@@ -660,7 +685,7 @@ def _build_broker_payload(state, batch, group):
     }
 
 
-def _dispatch_broker(config, path, state, now, sender):
+def _dispatch_broker(config, path, state, now, sender, *, pipeline_checking=False):
     eligible = sorted(
         (entry for entry in state['entries'].values()
          if entry['status'] in {'WAITING', 'RETRY'}),
@@ -694,7 +719,8 @@ def _dispatch_broker(config, path, state, now, sender):
     _, _, group, batch = ready_batches[0]
     if any(entry['attempts'] >= 10000 for entry in batch):
         raise ValueError('Delivery attempt limit')
-    payload = _build_broker_payload(state, batch, group)
+    batch_checking = pipeline_checking and batch[0]['event']['observed_at'] == state['observed_at']
+    payload = _build_broker_payload(state, batch, group, pipeline_checking=batch_checking)
     for entry in batch:
         entry.update(status='INFLIGHT', attempts=entry['attempts'] + 1, next_at=None)
     state['last_attempt_at'] = now.isoformat()
@@ -730,8 +756,10 @@ def run_broker(config, *, root=ROOT, now=None, sender=telegram):
         return {'state': 'MONITOR_UNVERIFIED', 'phone_delivery_verified': False}
     observed = instant(status['observed_at'])
     current = {issue['code']: issue['severity'] for issue in status['issues']}
+    pipeline_checking = status.get('pipeline_checking', False)
     if (not 0 <= (now-observed).total_seconds() <= monitor.MAX_AGE_SECONDS
             or len(current) != len(status['issues']) or bool(current) != (status['state'] == 'ATTENTION')
+            or type(pipeline_checking) is not bool
             or any(code not in BROKER_LABELS or severity not in ('warning', 'critical')
                    for code, severity in current.items())):
         raise ValueError('Invalid broker monitor observation')
@@ -739,9 +767,9 @@ def run_broker(config, *, root=ROOT, now=None, sender=telegram):
     with _file_lock(directory/'delivery.lock', wait=False):
         previous = monitor._read(path, MAX_BYTES) if path.exists() else None
         state = _delivery_state(previous, config, now, broker=True)
-        _broker_transitions(state, current, observed)
+        _broker_transitions(state, current, observed, pipeline_checking=pipeline_checking)
         state['updated_at'] = now.isoformat()
-        _dispatch_broker(config, path, state, now, sender)
+        _dispatch_broker(config, path, state, now, sender, pipeline_checking=pipeline_checking)
         _save(path, state)
     return summary(state, now)
 

@@ -90,20 +90,26 @@ def inspect_environment(root):
 
 
 def _broker_observation(task, now, probe=None):
-    from broker_monitor import LABELS, observe_broker
+    from broker_monitor import LABELS, observe_broker, pipeline_in_flight
 
+    checking = False
     try:
         codes = (probe or observe_broker)(task=task, now=now)
         if probe is None:
             from broker_backup_monitor import observe as observe_backup
             codes.update(observe_backup(now=now))
+            checking = bool(pipeline_in_flight(task=task, now=now))
         if (not isinstance(codes, dict) or any(code not in LABELS or level not in ('warning', 'critical')
                                                for code, level in codes.items())):
             raise ValueError('Invalid broker monitor diagnostics')
     except (OSError, ValueError, TypeError, KeyError):
         codes = {'BROKER_COLLECTION_UNVERIFIED': 'warning'}
-    return {'issues': [{'code': code, 'severity': level, 'label': LABELS[code]}
-                       for code, level in sorted(codes.items())]}
+        checking = False
+    result = {'issues': [{'code': code, 'severity': level, 'label': LABELS[code]}
+                         for code, level in sorted(codes.items())]}
+    if checking:
+        result['pipeline_checking'] = True
+    return result
 
 
 def observe(root=ROOT, *, api_probe=probe_api, environment_probe=inspect_environment, now=None, broker_probe=None):
@@ -268,12 +274,17 @@ def read_broker_status(root=None, *, now=None):
         if broker is None:
             return {'state': 'UNAVAILABLE', 'issues': []}
         issues = broker['issues']
+        checking = broker.get('pipeline_checking', False)
         if (type(issues) is not list or len(issues) > len(LABELS)
+                or type(checking) is not bool
                 or any(info != {'code': info['code'], 'label': LABELS[info['code']], 'severity': info['severity']}
                        or info['severity'] not in ('warning', 'critical') for info in issues)):
             raise ValueError('Invalid broker monitor state')
-        return {'state': 'ATTENTION' if issues else 'OBSERVED_OK', 'issues': issues,
-                'observed_at': observed.isoformat()}
+        result = {'state': 'ATTENTION' if issues else 'OBSERVED_OK', 'issues': issues,
+                  'observed_at': observed.isoformat()}
+        if checking:
+            result['pipeline_checking'] = True
+        return result
     except FileNotFoundError:
         return {'state': 'UNAVAILABLE', 'issues': []}
     except (OSError, ValueError, TypeError, KeyError):

@@ -1566,9 +1566,12 @@ with tab_now:
                 _req = execution.get("required_usd")
                 _cash = execution.get("cash_available_usd")
                 _new = execution.get("new_cash_to_target_usd")
+                _req_s = f"${_req:,.0f}" if _req is not None else "미확인"
+                _cash_s = f"${_cash:,.0f}" if _cash is not None else "미확인"
+                _new_s = f"${_new:,.0f}" if _new is not None else "미확인"
                 st.warning(
-                    f"💳 집행 보류 — 필요 약 ${_req:,.0f} / 현금 ${_cash:,.0f}. "
-                    f"신규 적립만 사용하면 약 ${_new:,.0f}, 또는 짝매도·다음 적립 "
+                    f"💳 집행 보류 — 필요 약 {_req_s} / 현금 {_cash_s}. "
+                    f"신규 적립만 사용하면 약 {_new_s}, 또는 짝매도·다음 적립 "
                     "대기 중 자금 출처를 지정해야 합니다.")
             elif execution_state in ("BLOCKED_DATA", "BLOCKED_NEW_BUY",
                                      "BLOCKED_SNAPSHOT", "BLOCKED_POLICY_AUTHORITY",
@@ -3363,7 +3366,8 @@ with tab_week:
         st.markdown("### ⚡ 이번 주 격발 + 변동성 요약")
         col_e1, col_e2, col_e3, col_e4 = st.columns(4)
         with col_e1:
-            st.metric("💢 격발 이행", f"{weekly['action_count']}건")
+            _weekly_actions = weekly.get("action_count")
+            st.metric("💢 격발 이행", "미확인(조회 오류)" if _weekly_actions is None else f"{_weekly_actions}건")
         with col_e2:
             v_avg = regime_summary.get("vix_avg")
             v_max = regime_summary.get("vix_max")
@@ -3592,7 +3596,8 @@ with tab_month:
         st.markdown("### ⚡ 이번 달 격발 + 변동성 요약")
         col_em1, col_em2, col_em3, col_em4 = st.columns(4)
         with col_em1:
-            st.metric("💢 격발 이행", f"{monthly['action_count']}건")
+            _monthly_actions = monthly.get("action_count")
+            st.metric("💢 격발 이행", "미확인(조회 오류)" if _monthly_actions is None else f"{_monthly_actions}건")
         with col_em2:
             v_avg_m = regime_m.get("vix_avg")
             v_max_m = regime_m.get("vix_max")

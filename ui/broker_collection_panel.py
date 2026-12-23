@@ -79,7 +79,10 @@ def _render_monitor(st, load_monitor, key_prefix):
     if status is None:
         return
     if status["state"] == "OBSERVED_OK":
-        st.caption("증권사 수집·대조본 감시에서 확인할 문제가 없습니다.")
+        if status.get("pipeline_checking"):
+            st.info("증권사 수집·원장 확인서 갱신을 확인 중입니다.")
+        else:
+            st.caption("증권사 수집·대조본 감시에서 확인할 문제가 없습니다.")
     elif status["state"] == "ATTENTION":
         for issue in status["issues"]:
             st.warning(issue["label"])
