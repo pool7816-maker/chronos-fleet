@@ -3,7 +3,7 @@
 #
 # push/PR 마다 hermetic 테스트(pytest -m "not live_api") 실행.
 # conftest temp_db 가 임시 SQLite 로 DB_PATH 를 패치하므로 G드라이브 DB·
-# 네트워크 없이 전체 회귀가 돈다 (로컬 "pytest 안 돌리고 커밋" 경로 차단).
+# 네트워크 없이 원격 push/PR 시점의 CI 전체 회귀를 독립 검증한다.
 # ══════════════════════════════════════════════════════════════════════
 name: tests
 

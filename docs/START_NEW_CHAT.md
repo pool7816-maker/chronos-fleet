@@ -8,11 +8,11 @@
 
 - 작업 위치와 관련 자료는 `D:/chronos-system/chronos-fleet/docs/CHRONOS_MAP.md`에서 찾아.
 - 공통 개발 방법은 `D:/chronos-system/chronos-fleet/docs/CHRONOS_DEV_PRINCIPLES.md`를 따라.
-- 진입 안내(`AGENTS.md`, `CLAUDE.md`)와 필요 시 기술·현황 문서(`chronos_handover_v2026.08.02.md`, `docs/TODO_NEXT.md`, `docs/FAILURE_CASES.md`)에서 이번 요청에 필요한 부분만 확인해.
+- 진입 안내(`AGENTS.md`, `CLAUDE.md`)와 필요 시 기술·현황 문서(`chronos_handover_v2026.08.02.md`, `docs/TODO_NEXT.md`, `docs/FAILURE_CASES.md`)에서 이번 요청에 필요한 부분만 확인해. 오래된 worktree나 이전 채팅을 이어갈 때도 과거 규칙이 아니라 현행 본체 정본을 기준으로 삼아.
 
 일반 개발 요청이면 읽기 전용으로 대기하지 말고 필요한 읽기·수정·관련 시험·로컬 커밋까지 스스로 마무리해줘. 이미 확인된 결과에 대해 같은 시험을 반복하지 마.
 
-원격 push·Drive 동기화, 운영 DB·설정·예약·알림 변경, 자동 주문·생산 정책 전환처럼 실제 운영·배포에 영향을 주는 작업은 요청에 포함된 실행 승인 범위에서만 진행하고, 일반 로컬 개발마다 불필요한 동기화 질문을 반복하지 마.
+원격 동기화는 `CHRONOS_DEV_PRINCIPLES.md`를 따르고(공통 개발 문서 정본 반영 시 GitHub·지정 Drive 미러 함께 갱신, 일반 로컬 개발에는 미강제), 운영 DB·설정·예약·알림 변경이나 자동 주문·생산 정책 전환·별도 코드 원격 배포처럼 실제 운영·배포에 영향을 주는 작업은 요청에 포함된 실행 승인 범위에서만 진행해.
 
 (이번 요청: 여기에 작업 목적과 완료 조건을 적는다.)
 

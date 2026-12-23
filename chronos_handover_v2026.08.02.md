@@ -1266,9 +1266,9 @@ Phase125~126은 통합 배포 전 작업 브랜치 범위이며 GitHub/Drive/공
 
 ## 0. 새 창에서 먼저 할 일
 
-1. 개발 작업이면 `docs/CHRONOS_MAP.md`와 `docs/CHRONOS_DEV_PRINCIPLES.md`를 기준으로 작업 위치와 필요한 문서(`AGENTS.md`, `CLAUDE.md`, 이 문서, `docs/TODO_NEXT.md`, `docs/FAILURE_CASES.md`)만 선택해 읽는다.
+1. 개발 작업이면 `docs/CHRONOS_MAP.md`와 `docs/CHRONOS_DEV_PRINCIPLES.md`를 기준으로 작업 위치와 필요한 문서(`AGENTS.md`, `CLAUDE.md`, 이 문서, `docs/TODO_NEXT.md`, `docs/FAILURE_CASES.md`)만 선택해 읽는다. 오래된 worktree나 기존 채팅에서도 과거 규칙 대신 현행 본체 정본을 참조한다.
 2. 실제 접근 가능한 저장소 경로·브랜치·변경 파일을 확인한다. 참조 폴더가 보인다는 것과 로컬 도구 실행 권한은 다르다.
-3. 원격 배포·Drive 동기화가 요청 범위에 포함되거나 동기화 상태 확인이 필요할 때 `handover_sync.py --check`로 로컬 master·실제 GitHub·Drive 정본의 일치를 확인한다(일반 로컬 개발마다 강제하지 않음).
+3. 원격·Drive 동기화 기준은 `docs/CHRONOS_DEV_PRINCIPLES.md`를 따른다(일반 로컬 개발에는 강제하지 않으며, 공통 개발 문서 정본 반영 또는 요청된 동기화 시 확인·갱신).
 4. 전략을 평가·변경한다면 방법론 정본을 먼저 읽고 설정·다이제스트·임계표와 대조한다.
 5. 사용자의 이번 요청 범위를 확인한 뒤 필요한 파일만 더 읽고, 일반 개발 요청은 수정·관련 시험·로컬 커밋까지 마무리한다. 시스템 파악만 요청받은 경우에는 수정·수집·주문·외부 전송을 시작하지 않는다.
 
@@ -1756,13 +1756,14 @@ UI 변경은 실제 페이지 무쓰기·무네트워크, 계산 변경은 경�
 `requirements-windows.txt`는 전이 의존성 버전 고정이며 배포 wheel 해시 잠금까지 보장하지 않는다.
 CI는 Linux 3.12 전체 비-live, Windows 3.14 안전·설치 경로를 나누어 검사한다.
 
-일반 로컬 개발 작업에 원격 push나 Drive 동기화를 강제하지 않는다. 요청에 원격 반영·Drive 동기화가 포함된 경우("Google Drive 승인"/"Drive 동기화 승인"은 해당 작업의 push → apply → check 한 세트) 아래 순서로 종결한다.
+원격·Drive 동기화 기준은 `docs/CHRONOS_DEV_PRINCIPLES.md`를 따른다. 일반 로컬 개발에는 원격 동기화를 강제하지 않으며, 공통 개발 문서가 변경되어 정본에 반영되거나 원격 반영이 요청된 경우("Google Drive 승인"/"Drive 동기화 승인"은 해당 작업의 push → apply → check 한 세트) 아래 순서로 종결한다.
 
 1. worktree 검증·로컬 커밋.
 2. 깨끗한 로컬 master에 `--ff-only`.
 3. `git push origin master` 성공 확인.
-4. `handover_sync.py --apply`.
-5. `handover_sync.py --check`.
+4. 인수인계서 변경 시 `handover_sync.py --apply` → `handover_sync.py --check`, 공통 개발 문서 변경 시 `Chronos-Cloud\인수인계\chronos-fleet-common-docs` 미러 해시 대조 갱신.
+
+변경이 없으면 동기화를 반복하지 않으며, 원격 접근 장애가 있어도 로컬 작업은 완결하고 미동기화 상태만 보고한다.
 
 apply는 추적 파일이 깨끗한 master와 로컬 HEAD·추적 ref·실제 원격 SHA 일치 후 Drive 파일을 원자 교체한다.
 경로 복수·미탐색·해시 불일치는 실패다. Drive 파일을 저장소로 자동 역복사하지 않는다.

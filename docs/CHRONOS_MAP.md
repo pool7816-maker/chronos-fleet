@@ -10,12 +10,12 @@ Windows 설치 루트 기준이다. 다른 PC에 복제할 때는 해당 설치 
 | --- | --- | --- |
 | 설치 루트 | `D:\chronos-system` | 아래 프로젝트·자료 루트 묶음(자체 Git 없음). 서로 다른 저장소와 목적을 섞지 않는다. |
 | 본체 | `D:\chronos-system\chronos-fleet` | GitHub `pool7816-maker/chronos-fleet`의 `master`. [AGENTS.md](../AGENTS.md), [CLAUDE.md](../CLAUDE.md), [README.md](../README.md). |
-| 본체 작업 사본 | `D:\chronos-system\chronos-fleet-worktrees` | 브랜치별 개발·문서 작업 worktree. [개발 격리](PLATFORM_DEVELOPMENT_ISOLATION.md) 참조. 기존 역사 worktree는 보존한다. |
+| 본체 작업 사본 | `D:\chronos-system\chronos-fleet-worktrees` | 브랜치별 개발·문서 작업 worktree. [개발 격리](PLATFORM_DEVELOPMENT_ISOLATION.md) 참조. 기존 역사 worktree는 보존하며, 오래된 worktree·기존 채팅 재개 시에도 과거 규칙 대신 현행 본체 정본([CHRONOS_MAP.md](CHRONOS_MAP.md), [CHRONOS_DEV_PRINCIPLES.md](CHRONOS_DEV_PRINCIPLES.md))을 참조한다. |
 | 연구 | `D:\chronos-system\chronos-research` | 독립 로컬 Git 연구 저장소(`RESEARCH_ONLY`). `README.md`, `HARNESS_VERIFICATION.md`, `DATA_CATALOG.csv`. |
 | 상담 | `D:\chronos-system\chronos-advisor` | 읽기 전용 상담 프로젝트. `AGENTS.md`, `README.md`. 본체 `chronos_mcp/` stdio 도구로 연결. |
 | 보호된 운영·개발 자료 | `D:\chronos-system\chronos-data` | 운영 DB(`db\chronos.db`), 브로커·복구 증거·인증 및 개발 자료(`development-materials\`, 과거 정책·심사 역사 자료는 `development-materials\policy-review\`). |
 | 비상 복구 참고 | `D:\chronos-system\chronos-backup-info` | 개인 비상 복구 안내 및 운영 메모. |
-| Google Drive | `G:\내 드라이브\Chronos-Cloud` | `크로노스 시장자료`, `인수인계\GitHub for Desktop` 미러, 암호화 `운영 백업`, `과거 보관`. 상세는 [저장 위치 안내](CHRONOS_STORAGE_LAYOUT.md). 별도 사용자 `시장 상황 분석`과 구분한다. |
+| Google Drive | `G:\내 드라이브\Chronos-Cloud` | `크로노스 시장자료`, `인수인계\GitHub for Desktop`(인수인계서 미러), `인수인계\chronos-fleet-common-docs`(공통 개발 문서 미러), 암호화 `운영 백업`, `과거 보관`. 상세는 [저장 위치 안내](CHRONOS_STORAGE_LAYOUT.md). 별도 사용자 `시장 상황 분석`과 구분한다. |
 | 본체 Python 환경 | `D:\chronos-system\chronos-fleet\venv\Scripts\python.exe` | 본체 가상환경(작업 시 실제 환경 적합성 확인). |
 
 보호된 원장·계좌·비밀키·백업 내용은 이 문서에 복제하지 않는다.
@@ -49,7 +49,7 @@ Windows 설치 루트 기준이다. 다른 PC에 복제할 때는 해당 설치 
 | 운영 감시·복구 | [broker_monitor.py](../broker_monitor.py), [server_notifications.py](../server_notifications.py), [health_check.py](../health_check.py), [backup_db.py](../backup_db.py), [EMERGENCY_PROTOCOL.md](EMERGENCY_PROTOCOL.md), [PLATFORM_NOTIFICATIONS_AND_RECOVERY.md](PLATFORM_NOTIFICATIONS_AND_RECOVERY.md), [PLATFORM_RECOVERY_REHEARSAL.md](PLATFORM_RECOVERY_REHEARSAL.md) |
 | 연구·실험 | `D:\chronos-system\chronos-research`의 `README.md`, `HARNESS_VERIFICATION.md`, `DATA_CATALOG.csv`, `harness/`, `tests/`, `experiments/`, `reports/` |
 | 시험·개발 격리 | 본체 `tests/`, [validate_development.py](../validate_development.py), [development_safety.py](../development_safety.py), `tests/conftest.py`, [PLATFORM_DEVELOPMENT_ISOLATION.md](PLATFORM_DEVELOPMENT_ISOLATION.md) |
-| 저장·동기화 | [CHRONOS_STORAGE_LAYOUT.md](CHRONOS_STORAGE_LAYOUT.md), [handover_sync.py](../handover_sync.py) (사용자 요청에 포함된 동기화 경로) |
+| 저장·동기화 | [CHRONOS_STORAGE_LAYOUT.md](CHRONOS_STORAGE_LAYOUT.md), [handover_sync.py](../handover_sync.py) (동기화 기준은 [CHRONOS_DEV_PRINCIPLES.md](CHRONOS_DEV_PRINCIPLES.md)) |
 | 현재 작업·미해결 | [TODO_NEXT.md](TODO_NEXT.md) 상단의 현재 상황, 관련 작업 인계 및 Git 커밋 기록 |
 | 기존 결정·보관 | [HISTORY_INDEX.md](HISTORY_INDEX.md), `docs/archive/`, [CORE_GUARDRAILS.md](CORE_GUARDRAILS.md) (역사 보관), 관련 Phase·플랫폼 원본 문서 |
 | 실패 사례 | [FAILURE_CASES.md](FAILURE_CASES.md) |

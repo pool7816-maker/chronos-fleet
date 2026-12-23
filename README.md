@@ -242,9 +242,12 @@ venv\Scripts\python.exe -X utf8 handover_sync.py --check
 
 - `--apply`는 현재 브랜치가 깨끗한 `master`이고 로컬 HEAD, 로컬
   `origin/master` ref, 실제 GitHub 원격 SHA가 모두 같아야 실행된다.
-- Drive 대상은 `G:\내 드라이브\Chronos-Cloud\인수인계\GitHub for Desktop`(또는 기존 경로 설정)에서 단 하나만
+- Drive 인수인계서 대상은 `G:\내 드라이브\Chronos-Cloud\인수인계\GitHub for Desktop`(또는 기존 경로 설정)에서 단 하나만
   찾아야 한다. 여러 후보가 보이면 `CHRONOS_HANDOVER_MIRROR`로 정확한 파일을
-  지정한다. 일반 로컬 개발 작업에는 원격·Drive 동기화를 강제하지 않으며 요청된 동기화에만 사용한다.
+  지정한다.
+- 동기화 기준은 [CHRONOS_DEV_PRINCIPLES.md](docs/CHRONOS_DEV_PRINCIPLES.md)를 따른다.
+  일반 로컬 개발에는 원격 동기화를 강제하지 않으며, 공통 개발 문서가 변경되어 정본에 반영된 경우
+  GitHub와 `G:\내 드라이브\Chronos-Cloud\인수인계\chronos-fleet-common-docs` 미러(인수인계서 변경 시 `handover_sync.py` 포함)를 함께 갱신한다.
 - Drive에서 로컬로 자동 역복사하지 않는다. 서로 다르면 Git 이력을 먼저
   통합·검증하고 push가 성공한 뒤 Drive를 갱신한다.
 

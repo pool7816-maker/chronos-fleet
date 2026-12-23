@@ -6,7 +6,7 @@
 
 설치 설정이 있으면 database.require_database_target은 테스트가 바꾼 DB_PATH보다 설치 경로를 우선한다.
 이는 올바른 운영 계약이다. 테스트 편의를 위해 그 우선순위를 뒤집지 않는다.
-대신 별도 미설정 codex worktree에서 시험하고, 테스트 수집 전 설치 설정/환경을 차단한다.
+대신 별도 미설정 개발 worktree에서 시험하고, 테스트 수집 전 설치 설정/환경을 차단한다.
 기존 시험이 운영 DB를 수정했다는 관측 증거는 없다. 이번에는 잘못된 경로의 연결 가능성을 예방했다.
 
 - development_safety.preflight: chronos.local.json이 있으면 schema/역할에 관계없이 거절한다.
@@ -45,13 +45,13 @@ Set-Location WORKTREE
 check-receipt는 valid_source_receipt와 installation_settings_match/isolation_matches를 따로 표시한다.
 운영 private 설정이 다르면 소스 검증이 일치해도 valid_full_receipt는 false다. 설정을 복사하거나
 전체 시험을 운영 checkout에서 다시 돌려 이 차이를 지우지 않는다.
-full은 전체 Python compile + pytest -m "not live_api"다. 마지막 소스/문서를 고정한 뒤 한 번 실행한다.
+focused와 full은 실제 변경 영향에 따라 선택한다([CHRONOS_DEV_PRINCIPLES.md](CHRONOS_DEV_PRINCIPLES.md)). full은 전체 Python compile + pytest -m "not live_api"이며, 전체 회귀가 필요한 변경에서 마지막 소스/문서를 고정한 뒤 한 번 실행한다.
 개인 PYTEST_ADDOPTS를 자식에서 제거하고 실행별 외부 OS temp와 TMP/TEMP를 일치시킨다.
 이 경로는 이전 연구 temp guard의 제약을 유지한다. repo/logs 안으로 임시 DB를 되돌리지 않는다.
 
 v2 receipt는 소스/설치·server 설정 hash, 환경/패키지/날짜, 격리 profile, 의존성 사전점검,
 compile·pytest 결과/로그 hash를 결속한다. 기존 v1 receipt는 보존하되 새 full로 재사용하지 않는다.
-같은 소스·환경·개인 설정·로그의 full만 check-receipt로 확인하며 focused는 전체 검증을 대체하지 않는다.
+check-receipt는 같은 소스·환경·개인 설정·로그의 full receipt를 검증하는 도구이며, focused 결과는 전체 회귀 검증과 구분해 기록한다.
 날짜/환경/설정이 바뀌면 일치하지 않을 수 있다. 운영 확인과 코드 시험의 증거를 섞어 통과로 표시하지 않는다.
 
 | 실패 | 다음 조치 |
@@ -59,7 +59,7 @@ compile·pytest 결과/로그 hash를 결속한다. 기존 v1 receipt는 보존�
 | INSTALLED_PROFILE / AMBIENT_CHRONOS_ENV | 미설정 별도 worktree/프로세스 확인. 운영 profile 삭제 금지 |
 | DEPENDENCY | 누락/버전 차이 확인. 동의 없는 설치나 같은 전체 시험 반복 금지 |
 | TEMP/권한·경로 | 단일 실패 로그와 해당 fixture만 확인. 운영 경로로 우회 금지 |
-| assertion 실패 | 관련 focused로 원인 수정 후 최종 소스 고정·full |
+| assertion 실패 | 관련 focused로 원인 수정 후 변경 영향에 맞는 검증(필요 시 최종 소스 고정·full) |
 | 외부 인증/API | non-live 시험에서 실제 호출하지 않음. 외부 환경 상태와 코드 결함 구분 |
 
 실패한 receipt/로그는 보존한다. 범위를 줄여 원인을 확인하고 변경된 최종 소스에 필요한 검증만 수행한다.
