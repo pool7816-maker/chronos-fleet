@@ -2,21 +2,24 @@
 
 Chronos의 실제 위치, 기능별 연결, 역할별 참조 자료, 시험·실패 기록을 찾기 위한 길 안내다. 이 문서는 정책 본문이나 필수 읽기 목록이 아니며, 모델별 제한이나 고정 승인 절차를 두지 않는다. 공통 개발 방법은 [CHRONOS_DEV_PRINCIPLES.md](CHRONOS_DEV_PRINCIPLES.md)를 참고한다.
 
-## 1. 위치와 정본
+## 1. 위치와 정본 (로컬 · GitHub · Google Drive)
 
-Windows 설치 루트 기준이다. 다른 PC에 복제할 때는 해당 설치 루트나 저장소 상대 경로로 같은 정본을 찾는다.
+Windows 설치 루트 기준이다. 다른 PC에 복제할 때는 해당 설치 루트나 저장소 상대 경로로 같은 정본을 찾는다. 아래 표에서 **로컬 전용** 자료는 이 PC에서만 접근하며, **웹 접근 가능** 자료는 GitHub 또는 본인 Google Drive 계정에서 확인할 수 있다.
 
-| 영역 | 실제 위치 (Windows) | 진입점·역할 |
-| --- | --- | --- |
-| 설치 루트 | `D:\chronos-system` | 아래 프로젝트·자료 루트 묶음(자체 Git 없음). 서로 다른 저장소와 목적을 섞지 않는다. |
-| 본체 | `D:\chronos-system\chronos-fleet` | GitHub `pool7816-maker/chronos-fleet`의 `master`. [AGENTS.md](../AGENTS.md), [CLAUDE.md](../CLAUDE.md), [README.md](../README.md). |
-| 본체 작업 사본 | `D:\chronos-system\chronos-fleet-worktrees` | 브랜치별 개발·문서 작업 worktree. [개발 격리](PLATFORM_DEVELOPMENT_ISOLATION.md) 참조. 기존 역사 worktree는 보존하며, 오래된 worktree·기존 채팅 재개 시에도 과거 규칙 대신 현행 본체 정본([CHRONOS_MAP.md](CHRONOS_MAP.md), [CHRONOS_DEV_PRINCIPLES.md](CHRONOS_DEV_PRINCIPLES.md))을 참조한다. |
-| 연구 | `D:\chronos-system\chronos-research` | 독립 로컬 Git 연구 저장소(`RESEARCH_ONLY`). `README.md`, `HARNESS_VERIFICATION.md`, `DATA_CATALOG.csv`. |
-| 상담 | `D:\chronos-system\chronos-advisor` | 읽기 전용 상담 프로젝트. `AGENTS.md`, `README.md`. 본체 `chronos_mcp/` stdio 도구로 연결. |
-| 보호된 운영·개발 자료 | `D:\chronos-system\chronos-data` | 운영 DB(`db\chronos.db`), 브로커·복구 증거·인증 및 개발 자료(`development-materials\`, 과거 정책·심사 역사 자료는 `development-materials\policy-review\`). |
-| 비상 복구 참고 | `D:\chronos-system\chronos-backup-info` | 개인 비상 복구 안내 및 운영 메모. |
-| Google Drive | `G:\내 드라이브\Chronos-Cloud` | `크로노스 시장자료`, `인수인계\GitHub for Desktop`(인수인계서 미러), `인수인계\chronos-fleet-common-docs`(공통 개발 문서 미러), 암호화 `운영 백업`, `과거 보관`. 상세는 [저장 위치 안내](CHRONOS_STORAGE_LAYOUT.md). 별도 사용자 `시장 상황 분석`과 구분한다. |
-| 본체 Python 환경 | `D:\chronos-system\chronos-fleet\venv\Scripts\python.exe` | 본체 가상환경(작업 시 실제 환경 적합성 확인). |
+| 영역 | 접근 구분 | 로컬 위치 (Windows) | 웹·원격 접근 (GitHub / Drive) | 진입점·역할 |
+| --- | --- | --- | --- | --- |
+| 설치 루트 | 로컬 전용 | `D:\chronos-system` | 없음 | 아래 프로젝트·자료 루트 묶음(자체 Git 없음). 서로 다른 저장소와 목적을 섞지 않는다. |
+| 본체 (코드·문서 정본) | 로컬 + 웹(GitHub) | `D:\chronos-system\chronos-fleet` | [GitHub 정본](https://github.com/pool7816-maker/chronos-fleet) (`master`) | [AGENTS.md](../AGENTS.md), [CLAUDE.md](../CLAUDE.md), [README.md](../README.md). 저장소 내 모든 상대 경로 문서의 단일 정본. |
+| 공통 개발 문서 미러 | 로컬 마운트 + 웹(Drive) | `G:\내 드라이브\Chronos-Cloud\인수인계\chronos-fleet-common-docs` | [Drive 공통 문서 미러](https://drive.google.com/drive/folders/1W47H1HDjrSQRR8jmlQQpGgM2baHwt4RC) | 지도·기본 원칙·실패 사례·진입 안내 7종과 출처 커밋(`MIRROR_ORIGIN.txt`) 미러. 정본은 Git `master`. |
+| 인수인계서 미러 | 로컬 마운트 + 웹(GitHub / Drive) | `G:\내 드라이브\Chronos-Cloud\인수인계\GitHub for Desktop\chronos_handover_v2026.08.02.md` | [GitHub 인수인계서](https://github.com/pool7816-maker/chronos-fleet/blob/master/chronos_handover_v2026.08.02.md) · 본인 Drive `내 드라이브\Chronos-Cloud\인수인계\GitHub for Desktop` | [chronos_handover_v2026.08.02.md](../chronos_handover_v2026.08.02.md) 배포 미러(`handover_sync.py` 갱신 대상). |
+| 프로젝트 시장·연구 자료 | 로컬 마운트 + 웹(Drive) | `G:\내 드라이브\Chronos-Cloud\크로노스 시장자료` | 본인 Drive `내 드라이브\Chronos-Cloud\크로노스 시장자료` | 시장·전략 연구 원본과 분석 양식. 상세 구성은 [저장 위치 안내](CHRONOS_STORAGE_LAYOUT.md). 별도 개인 `시장 상황 분석`과 구분. |
+| 본체 작업 사본 | 로컬 전용 | `D:\chronos-system\chronos-fleet-worktrees` | 없음(작업 브랜치 로컬 보관) | 브랜치별 개발·문서 작업 worktree. [개발 격리](PLATFORM_DEVELOPMENT_ISOLATION.md) 참조. 기존 역사 worktree는 보존하며, 오래된 worktree·기존 채팅 재개 시에도 과거 규칙 대신 현행 본체 정본([CHRONOS_MAP.md](CHRONOS_MAP.md), [CHRONOS_DEV_PRINCIPLES.md](CHRONOS_DEV_PRINCIPLES.md))을 참조한다. |
+| 전략 연구 저장소 | 로컬 전용 | `D:\chronos-system\chronos-research` | 없음(로컬 Git 전용) | 독립 로컬 Git 연구 저장소(`RESEARCH_ONLY`). `README.md`, `HARNESS_VERIFICATION.md`, `DATA_CATALOG.csv`. |
+| 투자 상담 (Advisor) | 로컬 전용 (배포 원본은 GitHub) | `D:\chronos-system\chronos-advisor` | 배포 원본: [config/chronos-advisor](https://github.com/pool7816-maker/chronos-fleet/tree/master/config/chronos-advisor) | 읽기 전용 상담 프로젝트(`AGENTS.md`, `README.md`). 본체 `chronos_mcp/` stdio 도구로 연결. |
+| 보호된 운영·개발 자료 | 로컬 전용 | `D:\chronos-system\chronos-data` | 없음(비공개 로컬 보호) | 운영 DB(`db\chronos.db`), 브로커·복구 증거·인증 및 개발 자료(`development-materials\`, 과거 정책·심사 역사 자료는 `development-materials\policy-review\`). |
+| 비상 복구 참고 | 로컬 전용 | `D:\chronos-system\chronos-backup-info` | 비공개 복구 전용(일반 개발 웹 접근 비대상) | 개인 비상 복구 안내 및 운영 메모. |
+| Drive 운영 백업·과거 보관 | 로컬 마운트 + 비공개 Drive | `G:\내 드라이브\Chronos-Cloud\운영 백업`, `과거 보관` | 본인 비공개 Drive 전용(일반 공유·개발 미러 비대상) | 암호화 운영 백업과 퇴역 DB 보존본. 상세 위치·경계는 [저장 위치 안내](CHRONOS_STORAGE_LAYOUT.md). |
+| 본체 Python 환경 | 로컬 전용 | `D:\chronos-system\chronos-fleet\venv\Scripts\python.exe` | 없음 | 본체 가상환경(작업 시 실제 환경 적합성 확인). |
 
 보호된 원장·계좌·비밀키·백업 내용은 이 문서에 복제하지 않는다.
 
