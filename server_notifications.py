@@ -24,6 +24,7 @@ ROOT = Path(__file__).resolve().parent
 CONTRACT = 'chronos.notifications.v1'
 BROKER_CONTRACT = 'chronos.broker_notifications.v1'
 RISK_CONTRACT = 'chronos.portfolio_risk_notifications.v1'
+BROKER_GROUP_KIND = 'BROKER_GROUP'
 BROKER_PROFILE_NAME = 'broker-notifications.json'
 RISK_PROFILE_NAME = 'portfolio-risk-notifications.json'
 RISK_EVENT = 'PORTFOLIO_TRIM_REVIEW'
@@ -32,6 +33,46 @@ MAX_BYTES = 8 * 1024 * 1024
 STATUSES = {'WAITING', 'INFLIGHT', 'ACCEPTED', 'RETRY', 'REJECTED', 'UNKNOWN', 'ACKNOWLEDGED', 'FILTERED'}
 LABELS = {**monitor.LABELS, 'MONITOR_UNAVAILABLE': '정기 감시 기록이 없거나 읽을 수 없음',
           'MONITOR_STALE': '정기 감시 기록 갱신이 중단됨'}
+_BROKER_GROUP_LABELS = {
+    'broker_pipeline': '증권사 수집·원장',
+    'broker_backup': '증권사 외부 백업',
+}
+_UNVERIFIED_LEDGER_REVIEW_BLOCKERS = frozenset((
+    'BROKER_LEDGER_PENDING', 'BROKER_PIPELINE_UNVERIFIED',
+    'BROKER_COLLECTION_UNVERIFIED', 'BROKER_REVIEW_UNVERIFIED', 'BROKER_REVIEW_STALE',
+))
+_UNVERIFIED_LEDGER_PENDING_BLOCKERS = frozenset((
+    'BROKER_PIPELINE_UNVERIFIED', 'BROKER_COLLECTION_UNVERIFIED', 'BROKER_REVIEW_UNVERIFIED',
+))
+_UNVERIFIED_COLLECTION_BLOCKERS = frozenset((
+    'BROKER_COLLECTION_UNVERIFIED', 'BROKER_TASK_NOT_READY',
+))
+_COLLECTION_SYMPTOM_CODES = frozenset((
+    'BROKER_MERITZ_COLLECTION_INCOMPLETE', 'BROKER_TOSS_COLLECTION_INCOMPLETE',
+    'BROKER_MERITZ_HISTORY_GAP', 'BROKER_TOSS_HISTORY_GAP', 'BROKER_INTRADAY_INCOMPLETE',
+))
+
+
+def _broker_group(code):
+    return 'broker_backup' if code.startswith('BROKER_BACKUP_') else 'broker_pipeline'
+
+
+def _broker_clear_unverified(code, active_codes):
+    if code == 'BROKER_LEDGER_REVIEW_REQUIRED':
+        return bool(_UNVERIFIED_LEDGER_REVIEW_BLOCKERS & active_codes)
+    if code == 'BROKER_LEDGER_PENDING':
+        return bool(_UNVERIFIED_LEDGER_PENDING_BLOCKERS & active_codes)
+    if code in _COLLECTION_SYMPTOM_CODES:
+        return bool(_UNVERIFIED_COLLECTION_BLOCKERS & active_codes)
+    return False
+
+
+def _severity_rank(severity):
+    return 0 if severity == 'critical' else 1
+
+
+def _severity_tag(severity):
+    return '[긴급]' if severity == 'critical' else '[주의]'
 
 
 def instant(value):
@@ -110,7 +151,103 @@ def load_risk_profile(config_path, config):
     return _load_route_profile(config_path, config, RISK_PROFILE_NAME)
 
 
+def validate_broker_group(payload):
+    fields = {'kind', 'group', 'event_id', 'code', 'severity', 'event', 'observed_at',
+              'events', 'active', 'unverified_cleared'}
+    if (not isinstance(payload, dict) or set(payload) != fields
+            or payload['kind'] != BROKER_GROUP_KIND
+            or payload['group'] not in _BROKER_GROUP_LABELS
+            or payload['code'] not in BROKER_LABELS
+            or payload['severity'] not in {'warning', 'critical'}
+            or payload['event'] not in {'OPEN', 'RECOVERED', 'PARTIAL_RECOVERED', 'STATE_CHANGED'}
+            or str(uuid.UUID(payload['event_id'])) != payload['event_id']
+            or not isinstance(payload['events'], list) or not 1 <= len(payload['events']) <= len(BROKER_LABELS)
+            or not isinstance(payload['active'], list) or len(payload['active']) > len(BROKER_LABELS)
+            or not isinstance(payload['unverified_cleared'], list)):
+        raise ValueError('Invalid broker group notification')
+    instant(payload['observed_at'])
+    seen_ids, seen_active = set(), set()
+    for item in payload['events']:
+        validate_event(item, broker=True)
+        if (item['event_id'] in seen_ids or item['observed_at'] != payload['observed_at']
+                or _broker_group(item['code']) != payload['group']):
+            raise ValueError('Conflicting broker group event')
+        seen_ids.add(item['event_id'])
+    if payload['event_id'] not in seen_ids:
+        raise ValueError('Missing primary broker group event')
+    for item in payload['active']:
+        if (not isinstance(item, dict) or set(item) != {'code', 'severity'}
+                or item['code'] not in BROKER_LABELS or item['code'] in seen_active
+                or _broker_group(item['code']) != payload['group']
+                or item['severity'] not in {'warning', 'critical'}):
+            raise ValueError('Invalid broker group active state')
+        seen_active.add(item['code'])
+    cleared_codes = {item['code'] for item in payload['events'] if item['event'] == 'RECOVERED'}
+    if (len(set(payload['unverified_cleared'])) != len(payload['unverified_cleared'])
+            or not set(payload['unverified_cleared']) <= cleared_codes):
+        raise ValueError('Invalid unverified cleared list')
+
+
+def render_broker_group(payload, *, sent_at=None):
+    validate_broker_group(payload)
+    stamp = instant(payload['observed_at']).astimezone(timezone(timedelta(hours=9))).strftime('%Y-%m-%d %H:%M:%S KST')
+    delayed = ''
+    if sent_at is not None and (instant(sent_at) - instant(payload['observed_at'])).total_seconds() > 600:
+        delivered = instant(sent_at).astimezone(timezone(timedelta(hours=9))).strftime('%Y-%m-%d %H:%M:%S KST')
+        delayed = f'\n지연 전달 · 전송 {delivered}'
+    unverified_set = set(payload['unverified_cleared'])
+    opened = sorted((item for item in payload['events'] if item['event'] == 'OPEN'),
+                    key=lambda item: (_severity_rank(item['severity']), item['code']))
+    resolved = sorted((item for item in payload['events']
+                       if item['event'] == 'RECOVERED' and item['code'] not in unverified_set),
+                      key=lambda item: (_severity_rank(item['severity']), item['code']))
+    unverified = sorted((item for item in payload['events']
+                         if item['event'] == 'RECOVERED' and item['code'] in unverified_set),
+                        key=lambda item: (_severity_rank(item['severity']), item['code']))
+    active = sorted(payload['active'], key=lambda item: (_severity_rank(item['severity']), item['code']))
+    opened_codes = {item['code'] for item in opened}
+    still_active = [item for item in active if item['code'] not in opened_codes]
+    domain = _BROKER_GROUP_LABELS[payload['group']]
+    if opened:
+        prefix = '긴급 장애·확인 필요' if any(item['severity'] == 'critical' for item in opened) else '장애·확인 필요'
+        header = f'크로노스 {domain} {prefix}'
+    elif resolved and active:
+        header = f'크로노스 {domain} 부분 복구 (남은 문제 있음)'
+    elif resolved and not unverified:
+        header = f'크로노스 {domain} 전체 복구'
+    else:
+        header = f'크로노스 {domain} 상태 변경 (복구 미확인)'
+    lines = [header]
+    if opened:
+        lines.append(f'[발생·악화 {len(opened)}건]')
+        for item in opened:
+            lines.append(f"- {_severity_tag(item['severity'])} {BROKER_LABELS[item['code']]}")
+    if resolved:
+        lines.append(f'[복구 확인 {len(resolved)}건]')
+        for item in resolved:
+            lines.append(f"- {BROKER_LABELS[item['code']]}")
+    if unverified:
+        lines.append(f'[미확인 전환 · 복구 아님 {len(unverified)}건]')
+        for item in unverified:
+            lines.append(f"- {BROKER_LABELS[item['code']]} (해소 증거 없음)")
+    if opened and still_active:
+        lines.append(f'[진행 중 문제 {len(still_active)}건]')
+        for item in still_active:
+            lines.append(f"- {_severity_tag(item['severity'])} {BROKER_LABELS[item['code']]}")
+    elif not opened and active:
+        lines.append(f'[남은 문제 · 미해소 {len(active)}건]')
+        for item in active:
+            lines.append(f"- {_severity_tag(item['severity'])} {BROKER_LABELS[item['code']]}")
+    extra_count = len(payload['events']) - 1
+    suffix = f' 외 {extra_count}건' if extra_count else ''
+    lines.append(f'발생 {stamp}{delayed}')
+    lines.append(f"사건 {payload['event_id']}{suffix}")
+    return '\n'.join(lines)
+
+
 def render(event,*,sent_at=None):
+    if isinstance(event, dict) and event.get('kind') == BROKER_GROUP_KIND:
+        return render_broker_group(event, sent_at=sent_at)
     broker = isinstance(event, dict) and event.get('code') in BROKER_LABELS
     risk = isinstance(event, dict) and event.get('code') == RISK_EVENT
     validate_event(event, broker=broker, risk=risk)
@@ -456,6 +593,132 @@ def _broker_transitions(state, current, observed):
     state['observed_at'] = observed.isoformat()
 
 
+def _broker_active_at(state, observed_at):
+    cutoff = instant(observed_at)
+    active = {}
+    for entry in sorted(state['entries'].values(), key=lambda e: e['sequence']):
+        event = entry['event']
+        if instant(event['observed_at']) > cutoff:
+            break
+        code = event['code']
+        if event['event'] == 'OPEN':
+            active[code] = event['severity']
+        else:
+            active.pop(code, None)
+    return active
+
+
+def _build_broker_payload(state, batch, group):
+    active_all = _broker_active_at(state, batch[0]['event']['observed_at'])
+    group_active = {code: sev for code, sev in active_all.items() if _broker_group(code) == group}
+    ordered = sorted(
+        batch,
+        key=lambda e: (
+            0 if e['event']['event'] == 'OPEN' else 1,
+            _severity_rank(e['event']['severity']),
+            e['sequence'],
+        ),
+    )
+    events = [entry['event'] for entry in ordered]
+    opened_codes = {item['code'] for item in events if item['event'] == 'OPEN'}
+    still_active = {code: sev for code, sev in group_active.items() if code not in opened_codes}
+    unverified_cleared = [
+        item['code'] for item in events
+        if item['event'] == 'RECOVERED' and _broker_clear_unverified(item['code'], set(group_active))
+    ]
+    resolved_codes = [
+        item['code'] for item in events
+        if item['event'] == 'RECOVERED' and item['code'] not in unverified_cleared
+    ]
+    if len(ordered) == 1 and not unverified_cleared:
+        single = events[0]
+        if (single['event'] == 'OPEN' and not still_active) or (single['event'] == 'RECOVERED' and not group_active):
+            return single
+    primary = events[0]
+    severity = ('critical' if any(item['severity'] == 'critical' for item in events)
+                or any(sev == 'critical' for sev in group_active.values()) else 'warning')
+    if opened_codes:
+        phase = 'OPEN'
+    elif resolved_codes and group_active:
+        phase = 'PARTIAL_RECOVERED'
+    elif resolved_codes and not unverified_cleared:
+        phase = 'RECOVERED'
+    else:
+        phase = 'STATE_CHANGED'
+    return {
+        'kind': BROKER_GROUP_KIND,
+        'group': group,
+        'event_id': primary['event_id'],
+        'code': primary['code'],
+        'severity': severity,
+        'event': phase,
+        'observed_at': primary['observed_at'],
+        'events': events,
+        'active': [{'code': code, 'severity': sev}
+                   for code, sev in sorted(group_active.items(), key=lambda pair: (_severity_rank(pair[1]), pair[0]))],
+        'unverified_cleared': unverified_cleared,
+    }
+
+
+def _dispatch_broker(config, path, state, now, sender):
+    eligible = sorted(
+        (entry for entry in state['entries'].values()
+         if entry['status'] in {'WAITING', 'RETRY'}),
+        key=lambda e: e['sequence'],
+    )
+    recent = state['last_attempt_at'] is not None and (now - instant(state['last_attempt_at'])).total_seconds() < 60
+    if not eligible or recent:
+        return recent
+    # Group by correlation domain; preserve chronological order inside each domain
+    # so a recovery never overtakes a rate-limited opening event, while letting an
+    # independent critical domain go before a warning-only domain.
+    by_group = {}
+    for entry in eligible:
+        by_group.setdefault(_broker_group(entry['event']['code']), []).append(entry)
+    ready_batches = []
+    for group, items in by_group.items():
+        head = items[0]
+        if head['status'] == 'RETRY' and instant(head['next_at']) > now:
+            continue
+        batch = [
+            item for item in items
+            if item['event']['observed_at'] == head['event']['observed_at']
+            and item['status'] == head['status']
+            and (item['status'] == 'WAITING' or instant(item['next_at']) <= now)
+        ]
+        has_critical = any(item['event']['severity'] == 'critical' for item in batch)
+        ready_batches.append((0 if has_critical else 1, head['sequence'], group, batch))
+    if not ready_batches:
+        return recent
+    ready_batches.sort(key=lambda row: (row[0], row[1]))
+    _, _, group, batch = ready_batches[0]
+    if any(entry['attempts'] >= 10000 for entry in batch):
+        raise ValueError('Delivery attempt limit')
+    payload = _build_broker_payload(state, batch, group)
+    for entry in batch:
+        entry.update(status='INFLIGHT', attempts=entry['attempts'] + 1, next_at=None)
+    state['last_attempt_at'] = now.isoformat()
+    _save(path, state)  # Must succeed before any egress.
+    try:
+        result = sender(config, payload)
+        if (not isinstance(result, dict) or set(result) != {'status', 'message_id', 'retry_seconds'}
+                or result['status'] not in {'ACCEPTED', 'RETRY', 'REJECTED', 'UNKNOWN'}):
+            raise ValueError('Invalid sender result')
+        if result['status'] == 'ACCEPTED' and (type(result['message_id']) is not int or result['message_id'] <= 0):
+            raise ValueError('Invalid provider ID')
+        delay = result['retry_seconds']
+        if result['status'] == 'RETRY' and (type(delay) is not int or not 60 <= delay <= 86400):
+            raise ValueError('Invalid retry delay')
+        next_at = (now + timedelta(seconds=delay)).isoformat() if result['status'] == 'RETRY' else None
+        for entry in batch:
+            entry.update(status=result['status'], message_id=result['message_id'], next_at=next_at)
+    except Exception:
+        for entry in batch:
+            entry.update(status='UNKNOWN', message_id=None, next_at=None)
+    _save(path, state)
+    return recent
+
+
 def run_broker(config, *, root=ROOT, now=None, sender=telegram):
     """Deliver broker transitions independently of the general heartbeat."""
     validate_config(config)
@@ -478,7 +741,7 @@ def run_broker(config, *, root=ROOT, now=None, sender=telegram):
         state = _delivery_state(previous, config, now, broker=True)
         _broker_transitions(state, current, observed)
         state['updated_at'] = now.isoformat()
-        _dispatch(config, path, state, now, sender, preserve_order=True)
+        _dispatch_broker(config, path, state, now, sender)
         _save(path, state)
     return summary(state, now)
 

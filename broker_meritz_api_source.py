@@ -30,6 +30,8 @@ def _with_latest_resources(history, account_pin):
     found, seen = set(), set()
     newer = {name: [] for name in resources}
     covered = {name: set() for name in resources}
+    latest_complete_hi = {name: None for name in ("orders", "transactions")}
+    deferred_failed = {name: set() for name in ("orders", "transactions")}
     for _ in range(MAX_SOURCE_RUNS):
         if pointer_raw is None:
             break
@@ -53,9 +55,21 @@ def _with_latest_resources(history, account_pin):
                 if not 0 <= hi-lo <= 32:raise ValueError('MERITZ_SETTLEMENT_API_SCOPE')
                 days = set(range(lo,hi+1))
                 if days <= covered[name]:continue  # a newer complete whole-day observation supersedes it
-                if scopes[resource]["account_scope_sha256"] != account_pin or observed["status"] != "COMPLETE":
+                if scopes[resource]["account_scope_sha256"] != account_pin:
+                    raise ValueError("MERITZ_SETTLEMENT_LATEST_INCOMPLETE")
+                if observed["status"] != "COMPLETE":
+                    # A prior FAILED attempt whose end day was already recovered by a newer COMPLETE
+                    # collection only leaves older overlap days; require those days to be covered
+                    # completely by earlier COMPLETE runs in this chain (zero gaps). PARTIAL responses
+                    # and unrecovered failures always fail closed.
+                    if (observed["status"] == "FAILED"
+                            and latest_complete_hi[name] is not None
+                            and hi <= latest_complete_hi[name]):
+                        deferred_failed[name].update(days - covered[name])
+                        continue
                     raise ValueError("MERITZ_SETTLEMENT_LATEST_INCOMPLETE")
                 selected.append(part);covered[name].update(days)
+                latest_complete_hi[name] = hi if latest_complete_hi[name] is None else max(latest_complete_hi[name], hi)
             if not selected:continue
             newer[name].append([{"from_day": part["from_day"], "to_day": part["to_day"], "resource": part["result"]}
                                 for part in selected])
@@ -66,6 +80,8 @@ def _with_latest_resources(history, account_pin):
             found.add(resource)
             first = min(first, *(part['from_day'] for part in selected))
             last = max(last, *(part['to_day'] for part in selected))
+    if any(deferred_failed[name] - covered[name] for name in ("orders", "transactions")):
+        raise ValueError("MERITZ_SETTLEMENT_LATEST_INCOMPLETE")
     if len(found) != 2 or state._read_pointer(root) != initial:
         raise ValueError("MERITZ_SETTLEMENT_SOURCE_CHANGED")
     # API validation replaces complete calendar days in list order. Preserve all
@@ -88,6 +104,7 @@ def _corroborate(bundle, account_pin):
     current = pointer_raw = state._read_pointer(root)
     target = bundle["review"]["settlement_day"]
     seen = set()
+    newer_complete_hi = None
     for _ in range(MAX_SOURCE_RUNS):
         if pointer_raw is None:
             break
@@ -100,9 +117,18 @@ def _corroborate(bundle, account_pin):
                                                   pointer["manifest_sha256"], seed_pin)
         finished = datetime.fromisoformat(result["finished_at"])
         for resource, observed, raw_source, window, evidence_pin in _run_windows(result, files, name, scopes, finished):
-            if resource != "meritz.transactions" or not window["from_day"] <= target <= window["to_day"]:
+            if resource != "meritz.transactions":
+                continue
+            if observed["status"] == "COMPLETE":
+                newer_complete_hi = (window["to_day"] if newer_complete_hi is None
+                                     else max(newer_complete_hi, window["to_day"]))
+            if not window["from_day"] <= target <= window["to_day"]:
                 continue
             if observed["status"] != "COMPLETE":
+                if (observed["status"] == "FAILED"
+                        and newer_complete_hi is not None
+                        and window["to_day"] <= newer_complete_hi):
+                    continue
                 raise ValueError("MERITZ_SETTLEMENT_LATEST_INCOMPLETE")
             sources = ([part["result"] for part in raw_source["segments"]]
                        if raw_source.get("contract") == PARTITION_CONTRACT else [raw_source])
@@ -139,6 +165,13 @@ def load_api_reviews(config):
                    if row.get("crcd") == "USD" and number(row["cntg_dqty"], zero=True) > 0})
     if len(keys) > 64:
         raise ValueError("MERITZ_SETTLEMENT_REVIEW_LIMIT")
+    baseline_end = date.fromisoformat(history["resources"]["transactions"][0]["to_day"])
+    recent_tx = history["resources"]["transactions"][1:]
+    retained_tx_start = min((date.fromisoformat(part["from_day"]) for part in recent_tx), default=None)
+    baseline_aged_out = (
+        retained_tx_start is not None
+        and (retained_tx_start - baseline_end).days > 1
+    )
     for order_day, order_no in keys:
         try:
             bundle = api_bundle(history, account_uuid=config["account_uuid"],
@@ -153,8 +186,13 @@ def load_api_reviews(config):
                 raise ValueError("MERITZ_SETTLEMENT_ORDER_ID")
             results[review_id] = (value, digest({"bundle": digest(bundle), "corroboration": evidence}))
         except (ValueError, TypeError, KeyError, AttributeError, OverflowError) as exc:
-            if str(exc) == "MERITZ_SETTLEMENT_RECONFIRMATION_REQUIRED":
+            code = str(exc)
+            if code == "MERITZ_SETTLEMENT_RECONFIRMATION_REQUIRED":
                 continue  # outside retained recent coverage; explicit historical recheck remains separate
+            if (baseline_aged_out
+                    and date.fromisoformat(order_day) <= baseline_end
+                    and code in ("MERITZ_SETTLEMENT_API_COVERAGE_GAP", "MERITZ_SETTLEMENT_CASH_ROW_AMBIGUOUS")):
+                continue  # baseline order whose settlement days aged out of MAX_SOURCE_RUNS retention
             rejected += 1
     # A settled cash movement without an eligible order must remain visible as
     # an exception, including older GTC orders outside the normal order window.

@@ -33,9 +33,13 @@ RESPONSE_HEADERS = frozenset(("content-type", "tr_cont", "tr_cont_key", "x-ratel
 MAX_BYTES = 4_000_000
 # Fixed public provider codes only. Provider messages and unknown values never
 # become exceptions, console output or a persisted authentication response.
-SAFE_ERROR_CODES = frozenset(("EGW00103", "EGW00121", "EGW00123", "invalid_client",
-    "invalid_request", "unauthorized_client", "invalid_scope", "ip-not-allowed",
-    "IP_NOT_ALLOWED", "UNAUTHORIZED", "FORBIDDEN", "TOO_MANY_REQUESTS"))
+SAFE_ERROR_CODES = frozenset(("EGW00103", "EGW00121", "EGW00123", "EGW00133", "EGW00200",
+    "IGW50024", "invalid_client", "invalid_request", "unauthorized_client", "invalid_scope",
+    "ip-not-allowed", "IP_NOT_ALLOWED", "UNAUTHORIZED", "FORBIDDEN", "TOO_MANY_REQUESTS"))
+_TOKEN_EXPIRED_CODES = frozenset(("EGW00121", "EGW00123"))
+_TRANSIENT_GET_STATUSES = frozenset((502, 503, 504))
+_CONNECT_TIMEOUT_SECONDS = 5.0
+_READ_TIMEOUT_SECONDS = 12.0
 
 
 class BrokerReadError(ValueError):
@@ -72,6 +76,7 @@ class ReadOnlySession:
         self._max_calls, self._calls = max_calls, 0
         self._max_total_bytes, self._total_bytes = max_total_bytes, 0
         self._token, self._token_until = None, 0.
+        self._token_refreshed = False
         self._auth_error = None
         self._session = None
         if sender is None:
@@ -87,21 +92,33 @@ class ReadOnlySession:
     def __repr__(self):
         return f"<ReadOnlySession provider={self.provider!r} calls={self._calls}>"
 
+    @property
+    def auth_error(self):
+        return self._auth_error
+
     def close(self):
         if self._session is not None:
             self._session.close()
         self._token = None
         self._credential = {}
 
+    def _can_retry(self, delay=3.):
+        return (self._retry_connect and self._calls < self._max_calls
+                and self._clock() + delay < self._deadline)
+
     def _request(self, method, path, *, headers, params, data):
         try:
+            return self._connect(method, path, headers=headers, params=params, data=data)
+        except requests.exceptions.ReadTimeout:
+            if method != "GET" or not self._can_retry(3.):
+                raise
+            self._next_request = max(self._next_request, self._clock() + 3.)
             return self._connect(method, path, headers=headers, params=params, data=data)
         except requests.exceptions.ConnectionError as error:
             reason = error.args[0] if error.args else None
             before_send = (isinstance(error, requests.exceptions.ConnectTimeout)
                            or isinstance(reason, MaxRetryError) and isinstance(reason.reason, NewConnectionError))
-            if (not self._retry_connect or not before_send or self._calls >= self._max_calls
-                    or self._clock() + 3. >= self._deadline):
+            if not before_send or not self._can_retry(3.):
                 raise
             self._next_request = max(self._next_request, self._clock() + 3.)
             return self._connect(method, path, headers=headers, params=params, data=data)
@@ -119,16 +136,22 @@ class ReadOnlySession:
         # Conservative one-shot pacing. ACCOUNT is the strictest Toss group.
         self._next_request = self._clock() + (1.05 if self.provider == "toss" and path == "/api/v1/accounts" else .3)
         return self._sender(method, BASES[self.provider] + path, headers=headers,
-            params=params, data=data, timeout=(min(3., remaining), min(5., remaining)),
+            params=params, data=data,
+            timeout=(min(_CONNECT_TIMEOUT_SECONDS, remaining), min(_READ_TIMEOUT_SECONDS, remaining)),
             allow_redirects=False, verify=True, stream=True)
 
-    def _send(self, method, path, *, headers, params=None, data=None):
+    def _send(self, method, path, *, headers, params=None, data=None, _retried_status=False):
         response = None
         try:
             response = self._request(method, path, headers=headers, params=params, data=data)
             status = response.status_code
             if 300 <= status < 400:
                 raise BrokerReadError("BROKER_REDIRECT_REFUSED")
+            if method == "GET" and status in _TRANSIENT_GET_STATUSES and not _retried_status and self._can_retry(3.):
+                response.close()
+                response = None
+                self._next_request = max(self._next_request, self._clock() + 3.)
+                return self._send(method, path, headers=headers, params=params, data=data, _retried_status=True)
             pieces, size = [], 0
             for piece in response.iter_content(chunk_size=65536):
                 if self._clock() >= self._deadline:
@@ -161,6 +184,14 @@ class ReadOnlySession:
                     "raw_body_utf8": raw.decode("utf-8"), "source_sha256": hashlib.sha256(raw).hexdigest()}
         except BrokerReadError:
             raise
+        except requests.exceptions.ConnectTimeout:
+            raise BrokerReadError("BROKER_CONNECT_TIMEOUT") from None
+        except requests.exceptions.ReadTimeout:
+            raise BrokerReadError("BROKER_READ_TIMEOUT") from None
+        except requests.exceptions.SSLError:
+            raise BrokerReadError("BROKER_TLS_FAILED") from None
+        except requests.exceptions.ConnectionError:
+            raise BrokerReadError("BROKER_CONNECTION_FAILED") from None
         except Exception:
             raise BrokerReadError("BROKER_TRANSPORT_OR_JSON_FAILED") from None
         finally:
@@ -221,4 +252,21 @@ class ReadOnlySession:
         outbound = {"Authorization": "Bearer " + token, **extra}
         if self.provider == "meritz":
             outbound["mac_address"] = self._mac
-        return self._send("GET", path, headers=outbound, params=dict(params))
+        try:
+            return self._send("GET", path, headers=outbound, params=dict(params))
+        except BrokerReadError as error:
+            code = str(error)
+            expired_token = (
+                any(code.endswith("_" + item) for item in _TOKEN_EXPIRED_CODES)
+                or (self.provider == "toss" and code in ("BROKER_HTTP_401", "BROKER_HTTP_401_UNAUTHORIZED"))
+            )
+            if (not expired_token or self._token_refreshed or self._auth_error is not None
+                    or self._calls + 2 > self._max_calls or self._clock() + 1. >= self._deadline):
+                raise
+            self._token_refreshed = True
+            self._token, self._token_until = None, 0.
+            token = self._access_token()
+            outbound = {"Authorization": "Bearer " + token, **extra}
+            if self.provider == "meritz":
+                outbound["mac_address"] = self._mac
+            return self._send("GET", path, headers=outbound, params=dict(params))

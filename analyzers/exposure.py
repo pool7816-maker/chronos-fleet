@@ -37,10 +37,14 @@ def _load_latest_market_values() -> tuple[dict, str | None]:
     return mv, auth.get("date")
 
 
-def _load_cash_usd() -> float:
-    """달러현금(trades CASH 순잔고, USD) — SGOV 통합 풀의 달러현금과 동일 산식."""
-    con = get_connection()
+def _load_cash_usd() -> float | None:
+    """달러현금(trades CASH 순잔고, USD) — SGOV 통합 풀의 달러현금과 동일 산식.
+
+    정상 0달러(조회 성공·행 없음)는 0.0을 반환하고, DB 조회 오류는 None을 반환한다.
+    """
+    con = None
     try:
+        con = get_connection()
         row = con.execute("""
             SELECT SUM(CASE WHEN action='BUY' THEN quantity ELSE -quantity END)
             FROM trades WHERE ticker='CASH' AND date <= ?
@@ -49,9 +53,10 @@ def _load_cash_usd() -> float:
         # 올리면 실질 탄약이 과대 표시(공격 여력 과대평가 방향 왜곡).
         return float(row[0] or 0.0)
     except Exception:
-        return 0.0
+        return None
     finally:
-        con.close()
+        if con is not None:
+            con.close()
 
 
 def compute_exposure(weights: dict | None = None,
@@ -81,6 +86,10 @@ def compute_exposure(weights: dict | None = None,
             return {"available": False,
                     "reason": "portfolio_daily_state 평가액 없음"}
         cash_usd = _load_cash_usd()
+        if cash_usd is None:
+            return {"available": False, "asof": asof,
+                    "reason": "현금 원장 조회 오류 — 정상 0달러와 구분",
+                    "cash_status": "UNAVAILABLE", "cash_usd": None}
         total = sum(mvs.values()) + cash_usd
         if total <= 0:
             return {"available": False, "reason": "총 평가액 0"}

@@ -213,7 +213,15 @@ def load_current_risk_budget() -> dict:
         for r in rows
         if finite_or_none(r.get("market_value_usd")) is not None
     }
-    cash_usd = float(_load_cash_usd())
+    raw_cash = _load_cash_usd()
+    if raw_cash is None:
+        return {
+            "available": False,
+            "asof": auth.get("date"),
+            "reason": "현금 원장 조회 오류 — 정상 0달러와 구분",
+            "cash_status": "UNAVAILABLE",
+        }
+    cash_usd = float(raw_cash)
     total = sum(market_values.values()) + cash_usd
     if total <= 0:
         return {"available": False, "reason": "순자산 평가액 0 이하"}

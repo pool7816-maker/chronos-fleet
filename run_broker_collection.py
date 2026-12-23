@@ -25,6 +25,22 @@ MANIFEST = 'chronos.broker_collection_manifest.v1'
 MAX_ROUNDS = 3
 RUN_SECONDS = 480
 MIN_FOLLOWUP_SECONDS = 30
+_IMMEDIATE_BLOCK_ERRORS = frozenset((
+    "BROKER_AUTH_RESPONSE_INVALID", "BROKER_BUDGET_EXHAUSTED", "PROBE_STORAGE_FAILED",
+))
+_IMMEDIATE_BLOCK_SUFFIXES = (
+    "_EGW00103", "_EGW00133", "_EGW00200", "_IGW50024",
+    "_invalid_client", "_unauthorized_client", "_invalid_scope",
+    "_ip-not-allowed", "_IP_NOT_ALLOWED", "_UNAUTHORIZED", "_FORBIDDEN", "_TOO_MANY_REQUESTS",
+)
+
+
+def _is_blocking_error(code):
+    return (
+        code in _IMMEDIATE_BLOCK_ERRORS
+        or code.startswith(("BROKER_HTTP_401", "BROKER_HTTP_403", "BROKER_HTTP_429"))
+        or any(code.endswith(suffix) for suffix in _IMMEDIATE_BLOCK_SUFFIXES)
+    )
 
 
 def account_scope_pin(provider, credential_pin, *, account_seq=None):
@@ -104,6 +120,7 @@ def run_once(state, lock, *, now, max_window_days=7, evidence_root=OUTPUT_ROOT,
     folder = evidence_root / ('broker-collection-' + now.astimezone(KST).strftime('%Y%m%d') + '-' + uuid.uuid4().hex[:12])
     writer = ServiceEvidenceWriter() if service else _PrivateWriter()
     recorders = {}
+    consecutive_errors = {}
     window_number = 0
     intraday_attempts = []
 
@@ -112,6 +129,9 @@ def run_once(state, lock, *, now, max_window_days=7, evidence_root=OUTPUT_ROOT,
 
     def read(provider, path, params, *, headers=None):
         recorder = recorders[provider]
+        session = sessions.get(provider)
+        if session is not None and session.auth_error is not None:
+            return recorder(path, params, headers=headers)
         current = time.monotonic()
         wait = max(0, last_read.get(provider, current - 1.05) + 1.05 - current)
         if current + wait >= deadline:
@@ -134,6 +154,7 @@ def run_once(state, lock, *, now, max_window_days=7, evidence_root=OUTPUT_ROOT,
                                                 max_calls=45, max_total_bytes=8_000_000, retry_connect=True)
         if provider not in recorders:
             recorders[provider] = _Recorder(sessions[provider], provider, str(folder), writer)
+        errors_before = len(recorders[provider].errors)
         def bound_read(path, params, *, headers=None):
             return read(provider, path, params, headers=headers)
 
@@ -149,11 +170,18 @@ def run_once(state, lock, *, now, max_window_days=7, evidence_root=OUTPUT_ROOT,
                 raise ValueError('ACCOUNT_SCOPE_CHANGED')
             extra = {'include_settlement_details': True} if include_settlement_details else {}
             reply = fetch_partitioned(window, lambda part: fetch_window(part, call=bound_read, account_seq=account, **extra))
+            history_errors = recorders[provider].errors[errors_before:]
+            intraday_errors = []
             if include_current_day and resource in HISTORY_DATE_BASIS:
                 from broker_intraday import attach
+                errors_before_intraday = len(recorders[provider].errors)
                 reply = attach(reply, window, now=now, fetch=lambda selected: fetch_partitioned(
                     selected, lambda part: fetch_window(part, call=bound_read, account_seq=account, **extra)))
-                intraday_attempts.append(reply['result']['intraday']['reply']['status'])
+                intraday_errors = recorders[provider].errors[errors_before_intraday:]
+                intra_reply = reply['result']['intraday']['reply']
+                if intraday_errors and intra_reply.get('status') != 'COMPLETE' and isinstance(intra_reply.get('result'), dict):
+                    intra_reply['result'] = {**intra_reply['result'], 'transport_error_codes': list(intraday_errors)}
+                intraday_attempts.append(intra_reply['status'])
                 if resource == 'toss.transactions':
                     from broker_toss_orders import collect as collect_orders
                     try:
@@ -164,9 +192,22 @@ def run_once(state, lock, *, now, max_window_days=7, evidence_root=OUTPUT_ROOT,
                     intraday_attempts.append(orders['summary']['status'])
         except Exception:
             blocked.add(provider)
-            return {'window': window, 'status': 'FAILED', 'result': {'reason_code': 'PROVIDER_SCOPE_OR_READ_FAILED'}}
-        if recorders[provider].errors:
-            blocked.add(provider)
+            new_errors = recorders[provider].errors[errors_before:]
+            failure = {'reason_code': 'PROVIDER_SCOPE_OR_READ_FAILED'}
+            if new_errors:
+                failure['transport_error_codes'] = list(new_errors)
+            return {'window': window, 'status': 'FAILED', 'result': failure}
+        new_errors = recorders[provider].errors[errors_before:]
+        if new_errors:
+            consecutive_errors[provider] = consecutive_errors.get(provider, 0) + 1
+            if (sessions[provider].auth_error is not None
+                    or any(_is_blocking_error(code) for code in new_errors)
+                    or consecutive_errors[provider] >= 2):
+                blocked.add(provider)
+            if history_errors and isinstance(reply.get('result'), dict) and reply.get('status') != 'COMPLETE':
+                reply['result'] = {**reply['result'], 'transport_error_codes': list(history_errors)}
+        else:
+            consecutive_errors[provider] = 0
         return {key: reply[key] for key in ('window', 'status', 'result')}
 
     def store(window, reply):

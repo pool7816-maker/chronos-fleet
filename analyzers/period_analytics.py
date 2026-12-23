@@ -254,20 +254,22 @@ def get_weekly_portfolio_return(
         con.close()
 
 
-def get_weekly_action_count(year: int, week: int) -> int:
-    """action_log에서 해당 ISO 주의 이행 건수 (executed=1)"""
+def get_weekly_action_count(year: int, week: int) -> int | None:
+    """action_log에서 해당 ISO 주의 이행 건수 (executed=1). 조회 오류 시 None."""
     monday, sunday = get_week_range(year, week)
-    con = get_connection()
+    con = None
     try:
+        con = get_connection()
         row = con.execute("""
             SELECT COUNT(*) FROM action_log
             WHERE date >= ? AND date <= ? AND executed = 1
         """, (monday.isoformat(), sunday.isoformat())).fetchone()
-        return row[0] if row else 0
+        return int(row[0]) if row and row[0] is not None else 0
     except Exception:
-        return 0
+        return None
     finally:
-        con.close()
+        if con is not None:
+            con.close()
 
 
 # ──────────────────────────────────────────────────────────────────────
@@ -363,6 +365,7 @@ def get_weekly_summary(
         "regime": regime,
         "portfolio": portfolio,
         "action_count": action_count,
+        "action_count_status": "UNAVAILABLE" if action_count is None else "OK",
         "n_days_indicators": max(
             (d.get("n", 0) for d in indicators.values()), default=0
         ),
@@ -602,20 +605,22 @@ def get_monthly_portfolio_return(
         con.close()
 
 
-def get_monthly_action_count(year: int, month: int) -> int:
-    """월간 매매 지시 이행 건수"""
+def get_monthly_action_count(year: int, month: int) -> int | None:
+    """월간 매매 지시 이행 건수. 정상 0건은 0, DB 조회 오류는 None을 반환한다."""
     first, last = get_month_range(year, month)
-    con = get_connection()
+    con = None
     try:
+        con = get_connection()
         row = con.execute("""
             SELECT COUNT(*) FROM action_log
             WHERE date >= ? AND date <= ? AND executed = 1
         """, (first.isoformat(), last.isoformat())).fetchone()
-        return row[0] if row else 0
+        return int(row[0]) if row and row[0] is not None else 0
     except Exception:
-        return 0
+        return None
     finally:
-        con.close()
+        if con is not None:
+            con.close()
 
 
 def get_12month_indicator_series(
@@ -676,6 +681,7 @@ def get_monthly_summary(
         "regime": regime,
         "portfolio": portfolio,
         "action_count": action_count,
+        "action_count_status": "UNAVAILABLE" if action_count is None else "OK",
         "n_days_indicators": max(
             (d.get("n", 0) for d in indicators.values()), default=0
         ),
@@ -1922,7 +1928,7 @@ if __name__ == "__main__":
     print(f"  ISO 주차: {ms['iso_week_labels']}")
     print(f"  데이터 일수: {ms['n_days_indicators']}")
     print(f"  레짐 일수: {ms['regime']['n_days']}")
-    print(f"  격발: {ms['action_count']}건")
+    print(f"  격발: {'미확인(조회 오류)' if ms['action_count'] is None else str(ms['action_count']) + '건'}")
     if "delta_indicators" in ms:
         print(f"  delta vs 직전월({ms['prev']['label']}):")
         for kw, d in list(ms["delta_indicators"].items())[:5]:
@@ -1959,7 +1965,7 @@ if __name__ == "__main__":
     print(f"  주: {s['label']} ({s['monday']} ~ {s['sunday']})")
     print(f"  지표 n_days: {s['n_days_indicators']}")
     print(f"  레짐 n_days: {s['regime']['n_days']}")
-    print(f"  격발: {s['action_count']}건")
+    print(f"  격발: {'미확인(조회 오류)' if s['action_count'] is None else str(s['action_count']) + '건'}")
     if "delta_indicators" in s:
         print(f"  delta vs 직전주({s['prev']['label']}):")
         for kw, d in s["delta_indicators"].items():

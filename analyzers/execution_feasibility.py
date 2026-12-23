@@ -47,12 +47,13 @@ def assess_action(
     """action_item 하나의 집행 가능성을 순수 계산한다."""
     action = str(item.get("action") or "").upper()
     ticker = item.get("ticker")
+    cash_val = finite_or_none(cash_usd)
     base = {
         "state": "INFO",
         "executable": False,
         "funding_source_required": False,
         "required_usd": None,
-        "cash_available_usd": round(float(cash_usd or 0.0), 2),
+        "cash_available_usd": round(float(cash_val), 2) if cash_val is not None else None,
         "cash_shortfall_usd": None,
         "paired_trade_usd": None,
         "new_cash_to_target_usd": None,
@@ -91,8 +92,12 @@ def assess_action(
         return {**base, "state": "REVIEW_REQUIRED",
                 "reason": "유효하지 않은 목표 비중"}
 
+    if cash_val is None:
+        return {**base, "state": "REVIEW_REQUIRED",
+                "reason": "가용 현금 조회 불가(미확인) — 정상 0달러로 추정하지 않음"}
+
     required = max(0.0, total * target_frac - current_mv)
-    available = max(0.0, float(cash_usd or 0.0))
+    available = max(0.0, float(cash_val))
     eps = float(EXECUTION_FEASIBILITY["cash_epsilon_usd"])
     if required <= eps:
         return {**base, "state": "NO_TRADE_NEEDED",
@@ -133,11 +138,20 @@ def _load_context() -> dict:
         for r in rows
         if r.get("ticker") and finite_or_none(r.get("market_value_usd")) is not None
     }
-    cash_usd = float(_load_cash_usd())
+    raw_cash = _load_cash_usd()
+    if raw_cash is None:
+        return {
+            "market_values": market_values,
+            "cash_usd": None,
+            "cash_status": "UNAVAILABLE",
+            "total_value_usd": None,
+        }
+    cash_usd = float(raw_cash)
     total = sum(market_values.values()) + cash_usd
     return {
         "market_values": market_values,
         "cash_usd": cash_usd,
+        "cash_status": "OK",
         "total_value_usd": total,
     }
 
@@ -167,11 +181,14 @@ def evaluate_action_items(
         item["execution"] = result
         evaluated.append(result)
         states[result["state"]] = states.get(result["state"], 0) + 1
+    total_val = finite_or_none(context.get("total_value_usd"))
+    cash_val = finite_or_none(context.get("cash_usd"))
     return {
         "observation_only": True,
         "trade_linked": False,
-        "total_value_usd": round(float(context.get("total_value_usd") or 0.0), 2),
-        "cash_usd": round(float(context.get("cash_usd") or 0.0), 2),
+        "total_value_usd": round(float(total_val), 2) if total_val is not None else None,
+        "cash_usd": round(float(cash_val), 2) if cash_val is not None else None,
+        "cash_status": "UNAVAILABLE" if cash_val is None else "OK",
         "states": states,
         "items": evaluated,
     }
