@@ -640,18 +640,35 @@
 - 문서: `docs/PHASE83_AUDIT_ERROR_FIXES.md`
 - 상태: 오류 재발 방지. 운영 DB·schema·전략 수치·자동 주문 권한 변경 없음
 
-## 8. 주제별 빠른 탐색
+## 8. Phase 85~128 및 이후 운영·문서 전환 이력
+
+### Phase 85~128 — 상담 정합·분리·플랫폼·세대 연구
+
+- Phase 85~108: 실응답 오탐·출처 정비·본체/어드바이저 분리·주 PC 통합 설치. 각 Phase 상세는 `docs/PHASE85_*.md`~`docs/PHASE108_*.md` 및 `chronos_handover_v2026.08.02.md` §19 참조.
+- Phase 109~128: 인수인계 재작성·판단 기록·기회 관찰 연구·세대 이력·방법론/새 창 정비. 상세는 `docs/PHASE109_*.md`~`docs/PHASE128_*.md` 및 `docs/TODO_NEXT.md` 참조.
+- 2026-10-13~11-26 플랫폼·증권사·운영 이전: `docs/PLATFORM_*.md`, `docs/BROKER_*.md`, `docs/CHRONOS_STORAGE_LAYOUT.md`, `chronos_handover_v2026.08.02.md` 상단 날짜별 기록 참조.
+
+### 2026-12-23 — 개발 문서 간소화 및 지도 통합
+
+- 날짜: 2026-12-23
+- 상태: 채택(개발 운영 문서 전환)
+- 핵심: 기존 상세 개발 운영 정책(v3.5 r3, `docs/CORE_GUARDRAILS.md`)과 미적용 B안 개정 후보(최신 후보 SHA-256 `e02c98d634b2ce8735f3171f637113bee72329534daf5a463efa1a3dc9a2c45a`, 잠정 심사 8/9회, 2026-12-23 Claude 웹 회신 PASS_WITH_NOTES이나 실행 적격·정식 채택 미확정)을 상시 개발 규칙에서 제외하고 역사 자료로 보관했다.
+- 현행 정본: `docs/CHRONOS_MAP.md`(지도), `docs/CHRONOS_DEV_PRINCIPLES.md`(한 페이지 개발 원칙), `docs/FAILURE_CASES.md`(실패·주의 사례)로 통합하고, `AGENTS.md`·`CLAUDE.md`·`docs/START_NEW_CHAT.md`를 간결한 진입 안내로 정리했다.
+- 보관 위치: 과거 정책·심사 산출물은 해시를 유지한 채 `D:\chronos-system\chronos-data\development-materials\policy-review\`에 보관한다(보관은 승인이나 효력 부여가 아님).
+- 불변 경계: 투자 Production Policy(`adaptive_growth_v2` / `M1_POLICY_TRANSITION_LIVE` / 자동 주문 OFF), 원장·운영 DB·보안·백업/복구·Advisor 읽기 전용 계약 및 기존 HOLD는 해제하지 않는다.
+
+## 9. 주제별 빠른 탐색
 
 | 바꾸려는 것 | 먼저 볼 역사 | 현재 권위 |
 |---|---|---|
 | 전략 비중·밴드 | Phase 13, 33~40, 44 | 인수인계서 §3~7, `config.py` |
 | 시장 지표·레짐 | Phase 8, 18~22, 30~32 | 인수인계서 §5·§10, `analyzers/regime.py` |
 | 보유·현금·세금 | Phase 10, 15, 26~29, 35, 39, 45~46, 67, 74~81 | 인수인계서 §8, 포트폴리오·원장 모듈 |
-| AI 상담·모델 | Phase 12, 14, 35~36, 39~42, 44, 47, 50~54, 69~78 | 인수인계서 §6·§12, Phase 47·54 설계, `ai_models.py`, `advisor/`, `chronos_mcp/` |
+| AI 상담·모델 | Phase 12, 14, 35~36, 39~42, 44, 47, 50~54, 69~78, 85~107 | 인수인계서 §6·§12, Phase 47·54 설계, `ai_models.py`, `advisor/`, `chronos_mcp/` |
 | 화면·성과 | Phase 15, 17, 19, 41~44, 58, 74~76, 81 | 인수인계서 §9·§11, `app.py` |
-| DB·수집·복구 | Phase 14, 20, 25, 27~32, 39, 74~78, 81 | 인수인계서 §10·§13~14 |
+| DB·수집·복구 | Phase 14, 20, 25, 27~32, 39, 74~78, 81, 108~128 | 인수인계서 §10·§13~14 |
 
-## 9. 이력이 문서에 없을 때
+## 10. 이력이 문서에 없을 때
 
 1. 현재 정본과 `docs/TODO_NEXT.md`에서 현행 상태를 먼저 확인한다.
 2. 이 색인에서 관련 Phase와 상태를 찾는다.

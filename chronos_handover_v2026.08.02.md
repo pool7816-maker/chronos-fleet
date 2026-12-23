@@ -1266,11 +1266,11 @@ Phase125~126은 통합 배포 전 작업 브랜치 범위이며 GitHub/Drive/공
 
 ## 0. 새 창에서 먼저 할 일
 
-1. 개발 작업이면 `AGENTS.md` → `CLAUDE.md` → 이 문서 → `docs/TODO_NEXT.md` 순서로 읽는다.
+1. 개발 작업이면 `docs/CHRONOS_MAP.md`와 `docs/CHRONOS_DEV_PRINCIPLES.md`를 기준으로 작업 위치와 필요한 문서(`AGENTS.md`, `CLAUDE.md`, 이 문서, `docs/TODO_NEXT.md`, `docs/FAILURE_CASES.md`)만 선택해 읽는다.
 2. 실제 접근 가능한 저장소 경로·브랜치·변경 파일을 확인한다. 참조 폴더가 보인다는 것과 로컬 도구 실행 권한은 다르다.
-3. `handover_sync.py --check`로 로컬 master·실제 GitHub·Drive 정본의 일치를 확인한다.
+3. 원격 배포·Drive 동기화가 요청 범위에 포함되거나 동기화 상태 확인이 필요할 때 `handover_sync.py --check`로 로컬 master·실제 GitHub·Drive 정본의 일치를 확인한다(일반 로컬 개발마다 강제하지 않음).
 4. 전략을 평가·변경한다면 방법론 정본을 먼저 읽고 설정·다이제스트·임계표와 대조한다.
-5. 사용자의 이번 요청 범위를 확인한 뒤 필요한 파일만 더 읽는다. 시스템 파악 요청만으로 수정·수집·주문·외부 전송을 시작하지 않는다.
+5. 사용자의 이번 요청 범위를 확인한 뒤 필요한 파일만 더 읽고, 일반 개발 요청은 수정·관련 시험·로컬 커밋까지 마무리한다. 시스템 파악만 요청받은 경우에는 수정·수집·주문·외부 전송을 시작하지 않는다.
 
 새 창에 붙여 넣을 짧은 시작문: `docs/START_NEW_CHAT.md`.
 코드/자료에 접근하지 못하면 확인하지 못한 범위를 말한다. 이 문서를 읽었다는 이유로 전체 코드·DB·클라우드를 검증했다고 주장하지 않는다.
@@ -1315,23 +1315,22 @@ Phase125~126은 통합 배포 전 작업 브랜치 범위이며 GitHub/Drive/공
 
 ### 1.2 현재 PC 경로와 이식 가능한 경로
 
-아래 D/G 경로는 현재 PC의 배치이며 새 PC에서는 달라질 수 있다.
-2026-11-11 운영 DB 경로를 설치 설정과 대조했다. 복구·다른 PC에 관한 실측 범위는 최신 TODO를 확인한다.
+아래 D/G 경로는 2026-11-26 운영 이전 이후 현재 PC의 배치이며 새 PC에서는 달라질 수 있다. 상세 이전 기준과 폴더 역할은 `docs/CHRONOS_STORAGE_LAYOUT.md`와 `docs/CHRONOS_MAP.md`를 따른다.
 
 | 대상 | 현재 위치 | 새 PC·역할 |
 |---|---|---|
-| 운영/개발 저장소 | `D:\chronos-fleet` | 로컬 디스크에 Git 복제. Drive 안에 코드 저장소를 두지 않음 |
-| 상담 프로젝트 | `D:\chronos-advisor` | 설치기가 만드는 형제 폴더. 독립 엔진 복사본이 아님 |
+| 운영/개발 저장소 | `D:\chronos-system\chronos-fleet` | 로컬 디스크에 Git 복제. Drive 안에 코드 저장소를 두지 않음 |
+| 상담 프로젝트 | `D:\chronos-system\chronos-advisor` | 설치기가 만드는 형제 폴더. 독립 엔진 복사본이 아님 |
 | 상담 배포 원본 | `config/chronos-advisor/AGENTS.md`, `config/chronos-advisor/README.md`, `config/chronos-advisor/.codex/config.toml` | 이 세 파일의 정본은 본체 저장소의 해당 폴더 |
-| 운영 DB | `D:\chronos-data\db\chronos.db` (v16, 선택 v15는 실제 적용 목록 확인) | 주 PC의 고정 저장소. 읽기·쓰기 권한은 설치 설정을 따른다 |
-| 보존 DB 원본 | `G:\내 드라이브\chronos-fleet-db\chronos.db` | retired. 재연결·역복사 금지 |
-| 수집 비밀값·백업 | 운영 DB 폴더의 비밀값 및 `D:\chronos-data\backups` | 값 출력·채팅 붙여넣기·Git 커밋 금지 |
-| 시장/기업/일지 자료 | `G:\내 드라이브\시장 상황 분석` | 허용된 로컬 Drive 미러에서 선별 읽기 |
+| 운영 DB | `D:\chronos-system\chronos-data\db\chronos.db` (실제 버전은 읽기 전용 조회와 `schema_migrations.py`로 확인) | 주 PC의 고정 저장소. 읽기·쓰기 권한은 설치 설정을 따른다 |
+| 보존 DB 원본 | `G:\내 드라이브\Chronos-Cloud\과거 보관\chronos-fleet-db\chronos.db` | retired. 재연결·역복사 금지 |
+| 수집 비밀값·백업 | 운영 DB 폴더의 비밀값 및 `D:\chronos-system\chronos-data\backups` | 값 출력·채팅 붙여넣기·Git 커밋 금지 |
+| 프로젝트 연구 자료 | `G:\내 드라이브\Chronos-Cloud\크로노스 시장자료` | 프로젝트 연구 원본·분석 양식. 별도 개인 `G:\내 드라이브\시장 상황 분석`과 구분 |
 | 외부 프로젝트용 폼 | 연구 루트 아래 `00. 시장 분석 폼` | `08. 포트폴리오 현황.txt`, `09. 투자 매매 기록.txt` 등 |
-| 인수인계 미러 | `G:\내 드라이브\GitHub for Desktop\chronos_handover_v2026.08.02.md` | 검증 후 배포하는 문서 복사본. 코드/DB 백업이 아님 |
+| 인수인계 미러 | `G:\내 드라이브\Chronos-Cloud\인수인계\GitHub for Desktop\chronos_handover_v2026.08.02.md` | 검증 후 배포하는 문서 복사본. 코드/DB 백업이 아님 |
 | PC별 설정 | 본체 루트 `chronos.local.json` | Git 제외, `host_config.py`가 소비 |
 | 선택 가격 캐시 | 본체 `logs/advisor_adjusted_prices.json` | 개인 로컬 캐시, Git 제외 |
-| 개발 분리 공간 | `.worktrees/`, `.claude/worktrees/`, `D:\chronos-fleet-worktrees` | 운영 master와 다름. 이름만 보고 삭제 금지 |
+| 개발 분리 공간 | `D:\chronos-system\chronos-fleet-worktrees` (기존 `.worktrees/`, `.claude/worktrees/` 포함) | 운영 master와 다름. 기존 역사 worktree를 일괄 삭제·수정하지 않음 |
 
 현재 PC는 `chronos.local.json`의 schema 3 / PRIMARY / PRODUCTION / API_ONLY 설정을 사용한다.
 `db_path/research_root/advisor_root/writer_host/host_role`을 해당 설정과 대조하고 환경변수 충돌 시 중단한다.
@@ -1744,19 +1743,22 @@ venv·구 PC 설정을 복사하지 않고 새 PC에서 생성한다.
 
 ## 14. 개발·검증·배포 계약
 
-기능·수정은 별도 `codex/*` worktree에서 한다. master 직접 편집·merge commit 금지.
-사용자 변경을 보존하고 DB 변경·실제 수집·외부 AI 호출·과금·삭제는 각각 요청 범위를 지킨다.
+공통 개발 원칙은 `docs/CHRONOS_DEV_PRINCIPLES.md`, 위치 안내는 `docs/CHRONOS_MAP.md`를 따른다.
+기능·수정은 별도 worktree 브랜치에서 한다. master 직접 편집·merge commit 금지.
+사용자 변경을 보존하며(사용자 변경이 있는 작업 폴더에 `git reset --hard` 금지, 실제 공동 작업자가 없으면 `Co-Authored-By` 푸터를 만들지 않음), 운영 DB 변경·실제 수집·외부 AI 호출·추가 과금·삭제는 각각 요청 범위를 지킨다.
 분류는 선택 위젯, 날짜/금액/수량은 구조화 위젯, 자유문 예외는 이유와 정적 검사로 관리한다.
 
-커밋 전 Python 전체 compile, `pytest -m "not live_api"`, `git diff --check` 필수.
+검증은 변경의 실제 영향에 맞춰 수행하고 일반 개발 요청의 로컬 커밋까지 자율적으로 마무리한다.
+코드·로직 변경에는 관련 `py_compile`, 회귀 시험(`pytest -m "not live_api"` 또는 관련 집중 시험), `git diff --check`를 활용하고, 문서 전용 변경에는 문언·링크·Diff·관련 문서 검사를 중심으로 확인한다(불필요한 전체 시험 반복 금지).
+`tests/conftest.py`와 `development_safety.py`의 개발·운영 DB 격리 장치(`docs/PLATFORM_DEVELOPMENT_ISOLATION.md`)는 우회하지 않는다.
 UI 변경은 실제 페이지 무쓰기·무네트워크, 계산 변경은 경계/실패/변이 회귀를 추가한다.
 현재 Windows 기준 Python 3.14.3/Streamlit 1.55.0/MCP 2.0.0.
 `requirements-windows.txt`는 전이 의존성 버전 고정이며 배포 wheel 해시 잠금까지 보장하지 않는다.
 CI는 Linux 3.12 전체 비-live, Windows 3.14 안전·설치 경로를 나누어 검사한다.
 
-승인된 배포 순서:
+일반 로컬 개발 작업에 원격 push나 Drive 동기화를 강제하지 않는다. 요청에 원격 반영·Drive 동기화가 포함된 경우("Google Drive 승인"/"Drive 동기화 승인"은 해당 작업의 push → apply → check 한 세트) 아래 순서로 종결한다.
 
-1. worktree 검증·커밋.
+1. worktree 검증·로컬 커밋.
 2. 깨끗한 로컬 master에 `--ff-only`.
 3. `git push origin master` 성공 확인.
 4. `handover_sync.py --apply`.
@@ -1840,6 +1842,8 @@ Phase 문서의 당시 승인/미완료/시험 숫자는 현재 상태보다 우
 
 | 작업 주제 | 읽을 파일 |
 |---|---|
+| 시스템 지도·개발 원칙·실패 사례 | `docs/CHRONOS_MAP.md`, `docs/CHRONOS_DEV_PRINCIPLES.md`, `docs/FAILURE_CASES.md` |
+| 저장 위치·개발 격리 | `docs/CHRONOS_STORAGE_LAYOUT.md`, `docs/PLATFORM_DEVELOPMENT_ISOLATION.md` |
 | 새 창 시작·현재 TODO | `docs/START_NEW_CHAT.md`, `docs/TODO_NEXT.md` |
 | 투자 논리 전체 | `docs/INVESTMENT_METHODOLOGY_ADAPTIVE_GROWTH_V2.md` |
 | 전략 간결 요약·수치 | `docs/METHODOLOGY_DIGEST.md`, `docs/THRESHOLDS.md` |

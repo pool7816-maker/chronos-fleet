@@ -35,9 +35,9 @@ OS 차원으로 격리하는 sandbox는 아니다. 운영의 제한 계정/ACL·
 
 ```powershell
 Set-Location WORKTREE
-& D:\chronos-fleet\venv\Scripts\python.exe -B -X utf8 validate_development.py --preflight
-& D:\chronos-fleet\venv\Scripts\python.exe -B -X utf8 validate_development.py --run focused tests/test_development_safety.py
-& D:\chronos-fleet\venv\Scripts\python.exe -B -X utf8 validate_development.py --run full
+& D:\chronos-system\chronos-fleet\venv\Scripts\python.exe -B -X utf8 validate_development.py --preflight
+& D:\chronos-system\chronos-fleet\venv\Scripts\python.exe -B -X utf8 validate_development.py --run focused tests/test_development_safety.py
+& D:\chronos-system\chronos-fleet\venv\Scripts\python.exe -B -X utf8 validate_development.py --run full
 ```
 
 운영 host profile/인증/DB를 복사해서 receipt를 맞추지 않는다. private server config의 hash가 다른 경우

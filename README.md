@@ -4,14 +4,15 @@
 
 Python/Streamlit 기반 투자 포트폴리오 관리 시스템.
 개인 1인용 프로젝트다. **주 PC를 교체할 때 이 저장소 하나로 본체와 어드바이저를 함께 설치**한다.
-운영 DB는 주 PC의 `D:\chronos-data\db\chronos.db`다. 11월 11일 작업 시작은 v14였으며,
-메리츠 v16의 첫 4건 기장 이후 전체 수집·토스 배당용 선택 v15의 실제 적용 여부는 [실행 결과](docs/BROKER_FULL_SYNC_20261111.md)와
-현재 스키마로 확인한다. 연구 자료는 지정 Google Drive에서
+운영 DB는 주 PC의 `D:\chronos-system\chronos-data\db\chronos.db`다. 실제 적용 스키마 버전은
+읽기 전용 조회와 [실행 결과](docs/BROKER_FULL_SYNC_20261111.md)·`schema_migrations.py`로 확인한다.
+연구 자료는 지정 Google Drive(`G:\내 드라이브\Chronos-Cloud\크로노스 시장자료`)에서
 읽으며 DB·투자자료·키는 GitHub에 올리지 않는다.
 
-새 개발 채팅을 시작할 때는 [붙여넣기 시작문](docs/START_NEW_CHAT.md)을 사용한다.
+작업 위치·자료 탐색은 [시스템 지도](docs/CHRONOS_MAP.md), 공통 개발 방법은 [개발 기본 원칙](docs/CHRONOS_DEV_PRINCIPLES.md),
+반복 주의 사례는 [실패 사례](docs/FAILURE_CASES.md), 새 개발 채팅 시작은 [시작 안내](docs/START_NEW_CHAT.md)를 사용한다.
 전체 목적·설계·자료 위치·운영 경계는 [시스템 인수인계](chronos_handover_v2026.08.02.md),
-실제 남은 작업은 [현재 TODO](docs/TODO_NEXT.md)를 먼저 읽는다.
+실제 남은 작업은 [현재 TODO](docs/TODO_NEXT.md)를 확인한다.
 
 ---
 
@@ -29,7 +30,7 @@ Python/Streamlit 기반 투자 포트폴리오 관리 시스템.
 ### 이미 설치된 PC
 
 ```bat
-cd <레포 경로>            :: 데스크탑 D:\chronos-fleet  /  노트북 C:\chronos-fleet
+cd <레포 경로>            :: 데스크탑 D:\chronos-system\chronos-fleet  /  노트북 C:\chronos-fleet
 venv\Scripts\activate
 streamlit run app.py
 ```
@@ -37,7 +38,7 @@ streamlit run app.py
 브라우저가 안 열리면 터미널에 표시되는 `http://localhost:8501` 접속.
 
 본체는 시장 모니터링·거래/현금·세금·계산기·일지 보관을 담당한다.
-AI 상담·정밀분석·회고 해석은 별도 `D:\chronos-advisor` 프로젝트에서 요청한다.
+AI 상담·정밀분석·회고 해석은 별도 `D:\chronos-system\chronos-advisor` 프로젝트에서 요청한다.
 Phase 106에서 본체 AI 메뉴/생성 호출을 제거했으며 기존 저장 기록은 유지한다.
 
 ---
@@ -46,13 +47,13 @@ Phase 106에서 본체 AI 메뉴/생성 호출을 제거했으며 기존 저장 
 
 | | 데스크탑 | 노트북 |
 |---|---|---|
-| 레포 | `D:\chronos-fleet` | `C:\chronos-fleet` |
-| 운영 DB | `D:\chronos-data\db\chronos.db` | 지정 읽기 전용 경로 |
+| 레포 | `D:\chronos-system\chronos-fleet` | `C:\chronos-fleet` |
+| 운영 DB | `D:\chronos-system\chronos-data\db\chronos.db` | 지정 읽기 전용 경로 |
 
 - **`run_collect.bat` 는 자기 위치 기준(`%~dp0`)으로 동작** → C/D 어디서 실행해도 됨. 경로 하드코딩 없음.
 - 현재 운영 경로와 기록자는 Git 제외 `chronos.local.json`과 대조한다.
   현재 지정 기록자는 `DESKTOP-M39QKF4`다. 주 PC는 API_ONLY이며 보조 PC와 상담은 읽기 전용이다.
-- `G:\내 드라이브\chronos-fleet-db\chronos.db`는 보존 원본이다. 재연결·역복사 금지.
+- `G:\내 드라이브\Chronos-Cloud\과거 보관\chronos-fleet-db\chronos.db`는 보존 원본이다. 재연결·역복사 금지.
 - 계획된 기록자 교체 때만 `CHRONOS_WRITER_HOST`를 새 PC의 호스트명으로
   명시하고 `health_check.py`에서 일치를 확인한다. 양쪽에 동시에 같은 값을
   설정해 쓰기 권한을 주지 않는다.
@@ -103,9 +104,9 @@ venv\Scripts\python.exe -X utf8 health_check.py
 
 - 스크립트: `run_collect.bat` (→ `collect_runtime.py`가 import 전 상태를 기록한 뒤
   `collect_all.py` 실행, 로그는 `logs\collect_log.txt`)
-- 현재 시장 수집 작업은 `ChronosFleet_Unattended_COLLECTOR`다.
-  증권사는 `ChronosFleet_BrokerEvidence_Daily`로 매일 10:20 KST 및 부팅 3분 뒤에 수집한다.
-  옛 `ChronosFleet_Collect`는 Disabled다.
+- 현재 시장 수집 작업은 `ChronosFleet_Unattended_COLLECTOR`(09:00 + 15:00 KST + StartWhenAvailable)다.
+  증권사는 `ChronosFleet_BrokerEvidence_Daily`로 매일 10:20 KST 및 부팅·절전 복귀 3분 뒤에 수집한다.
+  옛 `ChronosFleet_Collect`/`ChronosFleet_ServerPilot`은 Disabled다.
 - 스케줄러와 수동 수집은 지정 기록자 PC에서만 실행된다.
 - 수동 실행: `run_collect.bat` 더블클릭 또는
   `venv\Scripts\python.exe -X utf8 collect_runtime.py --source cli_manual`.
@@ -190,7 +191,7 @@ venv\Scripts\python.exe -X utf8 -m pytest -q
 
 Phase 47-C의 로컬 MCP 서버는 API 키 없이 사용자가 로그인한 네이티브 AI 앱에
 Chronos DecisionPacket과 가상 주문 계산을 읽기 전용으로 제공한다.
-사용자 전역에는 등록하지 않고 `D:\chronos-advisor` 전용 프로젝트에서만 노출한다.
+사용자 전역에는 등록하지 않고 `D:\chronos-system\chronos-advisor` 전용 프로젝트에서만 노출한다.
 이 전용 프로젝트의 Chronos 투자 질문은 접두어 없이 기본 처리한다. `크로노스 제외`나
 `일반 질문`을 명시하면 도구를 사용하지 않는다.
 
@@ -208,7 +209,7 @@ venv\Scripts\python.exe -X utf8 check_chronos_mcp_scope.py
 
 ### 8.2 별도 어드바이저와 구 공급자 점검 도구
 
-현재 상담은 `D:\chronos-advisor`에서 진행하며 본체의 AI 메뉴·공급자 선택은 제거됐다.
+현재 상담은 `D:\chronos-system\chronos-advisor`에서 진행하며 본체의 AI 메뉴·공급자 선택은 제거됐다.
 투자환경·방법론·거래·필요한 최신 일지를 읽기 전용 도구로 참조한다.
 설정·원본 폴더를 이번 UI 분리 때문에 옮길 필요는 없다. 코드 적용 후에는
 MCP를 재연결하고 새 상담을 시작한다.
@@ -241,9 +242,9 @@ venv\Scripts\python.exe -X utf8 handover_sync.py --check
 
 - `--apply`는 현재 브랜치가 깨끗한 `master`이고 로컬 HEAD, 로컬
   `origin/master` ref, 실제 GitHub 원격 SHA가 모두 같아야 실행된다.
-- Drive 대상은 G/H/I의 `내 드라이브\GitHub for Desktop`에서 단 하나만
+- Drive 대상은 `G:\내 드라이브\Chronos-Cloud\인수인계\GitHub for Desktop`(또는 기존 경로 설정)에서 단 하나만
   찾아야 한다. 여러 후보가 보이면 `CHRONOS_HANDOVER_MIRROR`로 정확한 파일을
-  지정한다.
+  지정한다. 일반 로컬 개발 작업에는 원격·Drive 동기화를 강제하지 않으며 요청된 동기화에만 사용한다.
 - Drive에서 로컬로 자동 역복사하지 않는다. 서로 다르면 Git 이력을 먼저
   통합·검증하고 push가 성공한 뒤 Drive를 갱신한다.
 
@@ -310,10 +311,13 @@ venv\Scripts\python.exe -X utf8 handover_sync.py --check
 - `collection_run` / `collection_stage` — 수집 실행·단계 3상태 원장
 - `config.py` — 임계값·운영 상수
 - `ai_models.py` — 구 공급자 점검 호환용 모델 레지스트리 / `collect_all.py` — 일일 수집
-- `docs/HISTORY_INDEX.md` — 초기 기반~Phase 44의 채택·기각·철회와 근거 문서 색인
+- `docs/CHRONOS_MAP.md` — Chronos 전체 위치·기능별 진입점·역할별 참조 지도
+- `docs/CHRONOS_DEV_PRINCIPLES.md` — 간결한 공통 개발 기본 원칙
+- `docs/FAILURE_CASES.md` — 반복 방지를 위한 실패·주의 사례
+- `docs/HISTORY_INDEX.md` — 초기 기반~최신까지의 채택·기각·철회와 근거 문서 색인
 - `docs/archive/HANDOVER_LEGACY_MANIFEST_v2026.07.19.md` — 구 인수인계서 원문 복구 봉인
 - `docs/INVESTMENT_METHODOLOGY_ADAPTIVE_GROWTH_V2.md` — 목표·자료·신호·밴드·전략·전술·행동·검증·과최적화 감사를 한 파일에 담은 독립 투자 운용 헌장
 - `docs/METHODOLOGY_DIGEST.md` — 위 완전본에서 파생된 AI용 압축 컨텍스트
-- 개발 규칙: **`CLAUDE.md`**, 투자방법론 정본:
+- 시스템 지도·개발 원칙: **`docs/CHRONOS_MAP.md`** · **`docs/CHRONOS_DEV_PRINCIPLES.md`**, 기술 컨텍스트: **`CLAUDE.md`**, 투자방법론 정본:
   **`docs/INVESTMENT_METHODOLOGY_ADAPTIVE_GROWTH_V2.md`**, 구현·운용 정본:
   **`chronos_handover_v2026.08.02.md`** 참조

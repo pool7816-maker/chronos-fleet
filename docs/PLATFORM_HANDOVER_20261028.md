@@ -137,6 +137,8 @@ drive_backup._run은 idle 30초/프로세스 90초이며 recovery_vault.deliver/
 
 ## 6. 새 채팅의 실행·검증·동기화 경계
 
+> 역사 기록 안내(2026-12-23): 아래 §6은 2026-10-28 당시의 부팅·동기화·경로(`D:\chronos-fleet`) 기준 기록이다. 현행 일반 개발의 시작·로컬 커밋·경로·동기화 안내는 [CHRONOS_MAP.md](CHRONOS_MAP.md), [CHRONOS_DEV_PRINCIPLES.md](CHRONOS_DEV_PRINCIPLES.md), [CHRONOS_STORAGE_LAYOUT.md](CHRONOS_STORAGE_LAYOUT.md)를 따른다(요청된 원격·Drive 동기화 시 `handover_sync.py` 안전 보호는 유지).
+
 AGENTS → CLAUDE → 호환 파일명 인수인계서 → TODO → 이 문서/새 시작문을 먼저 읽는다.
 읽기 전용 부팅으로 현재 CWD/branch/HEAD/수정 파일과 실제 D:\chronos-fleet master를 대조한다.
 운영 config를 개발 worktree에 복사하지 않는다. 필요 DB 읽기는 기존 파일 mode=ro/query_only의 같은
