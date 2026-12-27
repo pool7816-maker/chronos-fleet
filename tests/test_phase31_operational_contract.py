@@ -122,10 +122,11 @@ def test_ci_keeps_linux_full_suite_and_windows_314_installation_smoke():
     workflow = _read(".github/workflows/tests.yml")
     assert "runs-on: ubuntu-latest" in workflow
     assert 'python-version: "3.12"' in workflow
-    assert 'pytest -m "not live_api" -q' in workflow
+    assert 'pytest -m "not live_api and not windows_only" -q' in workflow
     assert "runs-on: windows-latest" in workflow
     assert 'python-version: "3.14"' in workflow
     assert "pip install -r requirements-windows.txt" in workflow
+    assert 'pytest -m "windows_only and not live_api" -q' in workflow
     assert "test_installation.py" in workflow
     assert "test_windows_installation.py" in workflow
     assert "test_db_resolution.py" in workflow
@@ -133,3 +134,4 @@ def test_ci_keeps_linux_full_suite_and_windows_314_installation_smoke():
     assert "test_collect_lease.py" in workflow
     assert "test_ui_write_boundary.py" in workflow
     assert "test_maintenance_safety.py" in workflow
+    assert "test_platform_ui_data.py" in workflow

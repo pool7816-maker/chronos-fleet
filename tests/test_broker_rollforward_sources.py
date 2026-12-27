@@ -152,6 +152,7 @@ def test_tampered_member_or_wrong_account_blocks_chain(private_archive, wrong_ac
         _read(private_archive)
 
 
+@pytest.mark.windows_only
 def test_pinned_archive_path_is_read_at_relocated_root_without_rewriting_config(private_archive, tmp_path, monkeypatch):
     legacy_parent = PureWindowsPath(tmp_path)
     system_root = legacy_parent / "chronos-system"

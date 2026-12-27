@@ -20,7 +20,7 @@ jobs:
           python-version: "3.12"
           cache: pip
       - run: pip install -r requirements.txt
-      - run: python -m pytest -m "not live_api" -q
+      - run: python -m pytest -m "not live_api and not windows_only" -q
 
   windows-safety-smoke:
     runs-on: windows-latest
@@ -50,3 +50,6 @@ jobs:
           tests/test_installation.py
           tests/test_windows_installation.py
           tests/test_chronos_mcp_scope.py
+          tests/test_platform_ui_data.py
+      - name: Windows-only tests
+        run: python -B -X utf8 -m pytest -m "windows_only and not live_api" -q

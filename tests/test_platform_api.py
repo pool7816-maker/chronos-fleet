@@ -303,11 +303,16 @@ def asgi(app,path="/api/v1/health",method="GET",headers=None,body=b"",client="12
     messages=[]
     async def run():
         sent=False
+        response_complete=asyncio.Event()
         async def receive():
             nonlocal sent
             if not sent: sent=True; return {"type":"http.request","body":body,"more_body":False}
+            await response_complete.wait()
             return {"type":"http.disconnect"}
-        async def send(message): messages.append(message)
+        async def send(message):
+            messages.append(message)
+            if message["type"]=="http.response.body" and not message.get("more_body",False):
+                response_complete.set()
         await app(scope,receive,send)
     asyncio.run(run())
     starts=[m for m in messages if m["type"]=="http.response.start"]
@@ -417,3 +422,17 @@ def test_http_record_retry_receipt_errors_and_limits(temp_db,monkeypatch):
     monkeypatch.setattr(core,"read_briefing",lambda:(_ for _ in ()).throw(RuntimeError("private SQL/path")))
     status,headers,body=asgi(app,"/api/v1/briefing")
     assert status==503 and b"private" not in body and b"no-store"==headers[b"cache-control"]
+
+
+def test_asgi_helper_waits_for_response_completion_before_disconnect():
+    from starlette.responses import StreamingResponse
+
+    async def chunks():
+        await asyncio.sleep(0.01)
+        yield b"app"
+
+    async def streaming_app(scope, receive, send):
+        await StreamingResponse(chunks(), media_type="text/html")(scope, receive, send)
+
+    status, headers, body = asgi(streaming_app, "/app/")
+    assert status == 200 and body == b"app" and headers[b"content-type"].startswith(b"text/html")

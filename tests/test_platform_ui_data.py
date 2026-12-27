@@ -97,6 +97,8 @@ def test_read_only_host_disables_form_without_trial_write(temp_db,monkeypatch):
 
 
 def test_authenticated_static_files_csp_manifest_and_path_guard(tmp_path):
+    from starlette.testclient import TestClient
+
     (tmp_path/'index.html').write_text('app',encoding='utf-8')
     (tmp_path/'manifest.webmanifest').write_text('{}',encoding='utf-8')
     (tmp_path/'secret.json').write_text('{"secret":true}',encoding='utf-8')
@@ -105,8 +107,26 @@ def test_authenticated_static_files_csp_manifest_and_path_guard(tmp_path):
     status,headers,body=asgi(app,'/app/')
     assert status==200 and body==b'app' and b"script-src 'self'" in headers[b'content-security-policy']
     assert headers[b'cache-control']==b'no-store'
-    assert asgi(app,'/app/manifest.webmanifest')[1][b'content-type'].startswith(b'application/manifest+json')
-    assert asgi(app,'/app/../secret.json')[0]==404 and asgi(app,'/app/secret.json')[0]==404
+    m_status,m_headers,m_body=asgi(app,'/app/manifest.webmanifest')
+    assert m_status==200 and m_body==b'{}' and m_headers[b'content-type'].startswith(b'application/manifest+json')
+    t_status,_,t_body=asgi(app,'/app/../secret.json')
+    s_status,_,s_body=asgi(app,'/app/secret.json')
+    assert t_status==404 and json.loads(t_body)['code']=='WEB_NOT_FOUND'
+    assert s_status==404 and json.loads(s_body)['code']=='WEB_NOT_FOUND'
+    with TestClient(app,base_url='http://chronos.example.ts.net',client=('127.0.0.1',1234)) as client:
+        assert client.get('/app/').status_code==401
+        auth={'tailscale-user-login':OWNER}
+        index=client.get('/app/',headers=auth)
+        assert index.status_code==200 and index.content==b'app'
+        assert "script-src 'self'" in index.headers['content-security-policy']
+        assert index.headers['cache-control']=='no-store'
+        manifest=client.get('/app/manifest.webmanifest',headers=auth)
+        assert manifest.status_code==200 and manifest.content==b'{}'
+        assert manifest.headers['content-type'].startswith('application/manifest+json')
+        escaped=client.get('/app/%2e%2e/secret.json',headers=auth)
+        secret=client.get('/app/secret.json',headers=auth)
+        assert escaped.status_code==404 and escaped.json()['code']=='WEB_NOT_FOUND'
+        assert secret.status_code==404 and secret.json()['code']=='WEB_NOT_FOUND'
 
 
 def test_manifest_icons_and_no_private_browser_cache():

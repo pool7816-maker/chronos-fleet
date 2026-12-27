@@ -1,10 +1,13 @@
 from copy import deepcopy
 from datetime import datetime, timezone
+import re
 import socket
 
 import pytest
 from server_backup import create_backup, sha256
 import recovery_host_plan as planner
+
+pytestmark = pytest.mark.windows_only
 
 
 def reviewed_now():
@@ -66,8 +69,16 @@ def test_plan_preserves_every_migration_and_proposes_only_frozen_readonly_host(s
     assert {r["code"] for r in p["requirements"]}==set(planner.REQUIREMENTS) and all(r["state"]=="UNVERIFIED" for r in p["requirements"])
 
 
-@pytest.mark.parametrize("problem", ["manifest","same-host","nested-db","research-move","wrong-source","development","retired"])
-def test_ambiguous_or_retired_authority_never_becomes_target_writer(selected,problem):
+@pytest.mark.parametrize("problem,expected", [
+    ("manifest", "Reviewed immutable backup manifest changed"),
+    ("same-host", "Explicit different physical target host required"),
+    ("nested-db", "Separate fixed-storage DB descriptor outside target checkout required"),
+    ("research-move", "Existing live Drive research-root contract must be preserved"),
+    ("wrong-source", "Backup source differs from the reviewed writer profile"),
+    ("development", "Current PRIMARY/PRODUCTION schema-3 source profile required"),
+    ("retired", "Retired source cannot become a recovery authority"),
+])
+def test_ambiguous_or_retired_authority_never_becomes_target_writer(selected,problem,expected):
     manifest,sha,profile,target=selected
     if problem=="manifest": sha="0"*64
     elif problem=="same-host": target["host"]=profile["writer_host"]
@@ -78,7 +89,8 @@ def test_ambiguous_or_retired_authority_never_becomes_target_writer(selected,pro
     else:
         from pathlib import Path
         Path(profile["db_path"]+".retired.json").write_text("preserved retirement marker",encoding="utf-8")
-    with pytest.raises((ValueError,RuntimeError)): planner.build(manifest,sha,profile,target,reviewed_at=reviewed_now())
+    with pytest.raises(ValueError,match=re.escape(expected)):
+        planner.build(manifest,sha,profile,target,reviewed_at=reviewed_now())
 
 
 def test_separate_drive_descriptor_does_not_touch_actual_target(selected):

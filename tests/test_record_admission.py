@@ -165,6 +165,7 @@ def test_http_denial_health_recovery_and_replay_without_backup(temp_db, bundle):
     assert status == 503 and json.loads(body)["code"] == "BACKUP_NOT_READY"
 
 
+@pytest.mark.windows_only
 def test_opt_in_and_real_writer_preflight_without_migration_or_network(installed, tmp_path, monkeypatch, external_test_storage):
     # The actual startup gate rejects storage inside its checkout. Use a real
     # sibling test directory instead of weakening ROOT/path/host checks.
